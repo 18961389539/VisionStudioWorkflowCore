@@ -27,6 +27,32 @@ public sealed class Batch2TryRuntimeTests
         Assert.Equal(2, tryReport.Summary["attempts"]);
         Assert.Equal(true, tryReport.Summary["succeeded"]);
         Assert.Equal(true, tryReport.Summary["handled"]);
+        Assert.Equal(true, tryReport.Summary["retryable"]);
+        Assert.Contains("deterministic-pipeline-body", Convert.ToString(tryReport.Summary["retryableReason"]));
+        Assert.Contains("InvalidOperationException", Convert.ToString(tryReport.Summary["attemptTimingsJson"]));
+    }
+
+    [Fact]
+    public async Task Try_ExceptionWhitelistPreventsRetryForUnlistedFailure()
+    {
+        var body = new FailOnceNode(alwaysFail: false);
+        await using var provider = Provider(body);
+        var workflow = Workflow(3) with
+        {
+            Nodes = Workflow(3).Nodes.Select(node => node.Id == "try"
+                ? Node("try", "flow.try", new Dictionary<string, object?>
+                {
+                    ["maxRetries"] = 3, ["retryDelayMs"] = 0, ["retryOnExceptions"] = "ArgumentException"
+                })
+                : node).ToArray()
+        };
+        var result = await provider.GetRequiredService<WorkflowCoreVisionRunner>().RunAsync(workflow);
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(1, body.Attempts);
+        var marker = Assert.Single(result.NodeReports, report => report.NodeId == "try");
+        Assert.Equal(1, Convert.ToInt32(marker.Summary["attempts"]));
+        Assert.Contains(result.NodeReports, report => report.NodeId == "error-route");
     }
 
     [Fact]
@@ -71,11 +97,23 @@ public sealed class Batch2TryRuntimeTests
     }
 
     [Fact]
-    public void Try_RejectsNondeterministicOrWorkflowCoreBodyBeforeExecution()
+    public async Task Try_NonRetryableBodyRunsOnceAndReportsRetryableFalse()
     {
-        var registry = Registry(new FailOnceNode(alwaysFail: false), executionMode: VisionExecutionMode.WorkflowCore);
-        var error = Assert.Throws<InvalidOperationException>(() => new VisionWorkflowCompiler(registry).Compile(Workflow(1)));
-        Assert.Contains("deterministic built-in Pipeline", error.Message, StringComparison.OrdinalIgnoreCase);
+        var body = new FailOnceNode(alwaysFail: false);
+        await using var provider = Provider(body, VisionExecutionMode.WorkflowCore);
+
+        var compiled = new VisionWorkflowCompiler(provider.GetRequiredService<VisionNodeRegistry>()).Compile(Workflow(1));
+        Assert.Contains(compiled.Warnings, warning => warning.Code == "flow.try.non-retryable");
+
+        var result = await provider.GetRequiredService<WorkflowCoreVisionRunner>().RunAsync(Workflow(1));
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(1, body.Attempts);
+        var marker = Assert.Single(result.NodeReports, report => report.NodeId == "try");
+        Assert.Equal(false, marker.Summary["retryable"]);
+        Assert.Equal(1, Convert.ToInt32(marker.Summary["attempts"]));
+        Assert.Contains("body-not-eligible", Convert.ToString(marker.Summary["retryableReason"]), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(result.NodeReports, report => report.NodeId == "error-route");
+        Assert.DoesNotContain(result.NodeReports, report => report.NodeId == "success-route");
     }
 
     [Fact]

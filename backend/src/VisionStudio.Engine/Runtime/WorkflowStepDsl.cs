@@ -46,6 +46,13 @@ internal static class WorkflowStepDsl
             Inputs: new Dictionary<string, string> { ["SegmentId"] = JsonSerializer.Serialize(segmentId) },
             NextStepId: nextStepId);
 
+    public static WorkflowDslStep ForEachCompletionStep(string stepType, string loopNodeId, string? nextStepId)
+        => new(
+            $"{loopNodeId}.__foreach_done",
+            stepType,
+            Inputs: new Dictionary<string, string> { ["LoopNodeId"] = JsonSerializer.Serialize(loopNodeId) },
+            NextStepId: nextStepId);
+
     public static WorkflowDslStep ImplicitJoinStep(string stepType, string joinId, string? nextStepId)
         => new(
             joinId,

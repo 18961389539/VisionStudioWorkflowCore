@@ -114,6 +114,12 @@ public sealed class NodeExecutionContext
     /// <summary>节点开始执行时所属循环的零基迭代号；循环体外为 null。</summary>
     public int? LoopIteration { get; init; }
 
+    /// <summary>节点开始执行时所属循环的迭代总数；forEach 为当前集合长度，while/repeat 为预算。</summary>
+    public int? LoopTotal { get; init; }
+
+    /// <summary>所属循环从开始到本节点执行的累计耗时（毫秒）；循环体外为 null。</summary>
+    public double? LoopElapsedMs { get; init; }
+
     public VisionValue RequireValue(string port)
     {
         if (!_inputs.TryGetValue(port, out var value))

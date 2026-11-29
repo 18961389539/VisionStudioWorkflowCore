@@ -111,12 +111,18 @@ public sealed partial class VisionWorkflowCompiler
     {
         private readonly Dictionary<string, IReadOnlyList<string>> _segments = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<CompileWarning> _warnings = [];
+        private readonly Dictionary<string, TryRetryEligibility> _tryRetryEligibility = new(StringComparer.OrdinalIgnoreCase);
 
         public CompileContext(IReadOnlyList<EdgeDefinition> edges) => Edges = edges;
         public IReadOnlyList<EdgeDefinition> Edges { get; }
 
         public void AddWarning(CompileWarning warning) => _warnings.Add(warning);
         public IReadOnlyList<CompileWarning> SnapshotWarnings() => [.. _warnings];
+
+        public void RegisterTryRetryEligibility(string nodeId, TryRetryEligibility eligibility)
+            => _tryRetryEligibility[nodeId] = eligibility;
+        public IReadOnlyDictionary<string, TryRetryEligibility> SnapshotTryRetryEligibility()
+            => new Dictionary<string, TryRetryEligibility>(_tryRetryEligibility, StringComparer.OrdinalIgnoreCase);
 
         public void RegisterSegment(string segmentId, IReadOnlyList<string> nodeIds)
         {
@@ -136,5 +142,9 @@ public sealed partial class VisionWorkflowCompiler
     private sealed record CompileResult(
         IReadOnlyList<WorkflowDslStep> Steps,
         IReadOnlyList<string> VisualOrder,
-        IReadOnlyList<StructuredControlRegion> ControlRegions);
+        IReadOnlyList<StructuredControlRegion> ControlRegions)
+    {
+        public IReadOnlyDictionary<string, TryRetryEligibility> TryRetryEligibility { get; init; }
+            = new Dictionary<string, TryRetryEligibility>(StringComparer.OrdinalIgnoreCase);
+    }
 }

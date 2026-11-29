@@ -86,11 +86,15 @@ public sealed class RepeatLoopNode : IVisionNodeExecutor
         var total = connected ? (int)Math.Round(context.RequireNumber("count")) : parameterCount;
         if (total is < 1 || total > MaxCountCeiling)
             throw new InvalidOperationException($"flow.repeat count must be within 1..{MaxCountCeiling}; got {total}.");
+        var maxWallClockMs = node.GetInt("maxWallClockMs", 0);
+        if (maxWallClockMs is < 0 or > 86_400_000)
+            throw new InvalidOperationException("flow.repeat maxWallClockMs must be within 0..86400000 (0 disables the wall-clock budget).");
 
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
             ("count", total),
-            ("countSource", connected ? "input" : "parameter"));
+            ("countSource", connected ? "input" : "parameter"),
+            ("maxWallClockMs", maxWallClockMs));
 
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -102,6 +106,7 @@ public sealed class RepeatLoopNode : IVisionNodeExecutor
             {
                 ["count"] = total,
                 ["countSource"] = connected ? "input" : "parameter",
+                ["maxWallClockMs"] = maxWallClockMs,
                 ["diagnostics"] = diagnostics
             }));
     }

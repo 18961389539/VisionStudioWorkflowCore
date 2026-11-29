@@ -67,6 +67,9 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
     private readonly string _implicitJoinStepType = typeof(VisionImplicitJoinStep).AssemblyQualifiedName
         ?? throw new InvalidOperationException("Cannot resolve VisionImplicitJoinStep assembly name.");
 
+    private readonly string _forEachCompletionStepType = typeof(VisionForEachCompletionStep).AssemblyQualifiedName
+        ?? throw new InvalidOperationException("Cannot resolve VisionForEachCompletionStep assembly name.");
+
     /// <summary>通用循环（flow.while / flow.repeat / flow.break）的迭代步类型。</summary>
     private readonly string _loopStepType = typeof(VisionLoopStep).AssemblyQualifiedName
         ?? throw new InvalidOperationException("Cannot resolve VisionLoopStep assembly name.");
@@ -108,7 +111,10 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
             compiled.VisualOrder,
             context.SnapshotSegments(),
             compiled.ControlRegions,
-            context.SnapshotWarnings());
+            context.SnapshotWarnings())
+        {
+            TryRetryEligibility = compiled.TryRetryEligibility
+        };
     }
 }
 
@@ -119,4 +125,8 @@ public sealed record CompiledWorkflow(
     IReadOnlyList<string> OrderedNodeIds,
     IReadOnlyDictionary<string, IReadOnlyList<string>> PipelineSegments,
     IReadOnlyList<StructuredControlRegion> ControlRegions,
-    IReadOnlyList<CompileWarning> Warnings);
+    IReadOnlyList<CompileWarning> Warnings)
+{
+    public IReadOnlyDictionary<string, TryRetryEligibility> TryRetryEligibility { get; init; }
+        = new Dictionary<string, TryRetryEligibility>(StringComparer.OrdinalIgnoreCase);
+}

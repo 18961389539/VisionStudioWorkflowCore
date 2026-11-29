@@ -6,6 +6,26 @@ namespace VisionStudio.Engine.Runtime;
 
 public sealed record VisionNodeFault(string NodeId, Exception Exception, string Error);
 
+/// <summary>flow.forEach continueOnError 汇总的一条失败项；Index 是当前集合的零基序号。</summary>
+public sealed record ForEachIterationFailure(int Index, int? SourceIndex, string NodeId, string Error);
+
+/// <summary>flow.merge 的到达台账：arrived/missing 使用合并节点上的控制端口名。</summary>
+public sealed record MergeArrivalView(
+    IReadOnlyList<string> ArrivedCases,
+    IReadOnlyList<string> MissingCases,
+    string Policy,
+    bool PolicySatisfied,
+    bool Duplicate);
+
+/// <summary>flow.while 每轮条件采样记录：requireFreshCondition 失败时可定位缺失迭代号与来源。</summary>
+public sealed record LoopConditionSample(int Iteration, string NodeId, string Port, bool Executed, bool? Condition);
+
+/// <summary>flow.try 的重试资格：非确定性/带动作的 body 不再被编译期拒绝，而是明确报告 retryable=false。</summary>
+public sealed record TryRetryEligibility(bool Retryable, string Reason)
+{
+    public static TryRetryEligibility Pipeline { get; } = new(true, "deterministic-pipeline-body");
+}
+
 /// <summary>
 /// Per-run in-memory state. Workflow Core owns scheduling; this object owns native vision data.
 /// persistState=false is required because OpenCV Mat must never cross a persistence boundary.
@@ -19,6 +39,8 @@ public sealed class VisionWorkflowData : IDisposable
     /// <summary>序列化节点图像捕获的预算检查与记账：并行分支会并发捕获，读-判-写必须原子。</summary>
     private readonly object _imageGate = new();
     private readonly List<IDisposable> _ownedResources = [];
+    private readonly Dictionary<string, List<IDisposable>> _resourcesByNode = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<IDisposable, int> _resourceRefCounts = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentQueue<NodeRunReport> _nodeReports = new();
     private readonly ConcurrentQueue<VisionOverlay> _overlays = new();
     private readonly ConcurrentDictionary<string, bool> _branchConditions = new(StringComparer.OrdinalIgnoreCase);
@@ -32,6 +54,19 @@ public sealed class VisionWorkflowData : IDisposable
     private readonly ConcurrentDictionary<string, string> _loopKinds = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _nodeExecutionCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _loopConditionStartCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, int> _loopGenerations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _loopEndTokens = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, int> _forEachIterationIndices = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _forEachIterationFailed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, ConcurrentQueue<ForEachIterationFailure>> _forEachFailures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _mergeExecutions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, ConcurrentQueue<LoopConditionSample>> _loopConditionSamples = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _loopStartTicks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _loopLastEndTicks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, ConcurrentQueue<double>> _loopIterationTimings = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyDictionary<string, TryRetryEligibility> _tryRetryEligibility =
+        new Dictionary<string, TryRetryEligibility>(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<StructuredControlRegion> _controlRegions = [];
     private readonly ConcurrentDictionary<string, bool> _trySucceeded = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _tryRegionGate = new();
     private readonly object _tryAttemptGate = new();
@@ -187,6 +222,173 @@ public sealed class VisionWorkflowData : IDisposable
         _loopCounters[nodeId] = 0;
         _loopTotals[nodeId] = total;
         _loopConditionStartCounts.TryRemove(nodeId, out _);
+        // 每次进入循环生成新的代数：嵌套循环每轮重新进入内层循环时，loopEnd 的迭代 token 必须重新唯一，
+        // 否则“第 2 轮外层的第 1 次内层迭代”会被误判为重放。
+        _loopGenerations.AddOrUpdate(nodeId, 1, (_, value) => value + 1);
+        var started = Stopwatch.GetTimestamp();
+        _loopStartTicks[nodeId] = started;
+        _loopLastEndTicks[nodeId] = started;
+        _loopIterationTimings.TryRemove(nodeId, out _);
+    }
+
+    /// <summary>累计一轮循环耗时；每轮结束时由 VisionLoopStep 调用，用于逐迭代性能诊断。</summary>
+    public void RecordLoopIteration(string nodeId)
+    {
+        var now = Stopwatch.GetTimestamp();
+        var last = _loopLastEndTicks.TryGetValue(nodeId, out var previous) ? previous : now;
+        var elapsedMs = Stopwatch.GetElapsedTime(last, now).TotalMilliseconds;
+        _loopIterationTimings.GetOrAdd(nodeId, _ => new ConcurrentQueue<double>()).Enqueue(elapsedMs);
+        _loopLastEndTicks[nodeId] = now;
+    }
+
+    public double LoopElapsedMs(string nodeId)
+        => _loopStartTicks.TryGetValue(nodeId, out var started)
+            ? Stopwatch.GetElapsedTime(started).TotalMilliseconds
+            : 0;
+
+    public IReadOnlyList<double> LoopIterationTimings(string nodeId)
+        => _loopIterationTimings.TryGetValue(nodeId, out var queue) ? queue.ToArray() : [];
+
+    /// <summary>当前循环调用的代数（BeginLoop 递增）；用于构造不会被嵌套循环误撞的迭代 token。</summary>
+    public int LoopGeneration(string nodeId) => _loopGenerations.TryGetValue(nodeId, out var value) ? value : 0;
+
+    /// <summary>
+    /// 登记一次 loopEnd 到达。token 由运行 + 循环 + 代数 + 迭代号组成；同一 token 第二次出现
+    /// 说明旧迭代被重放，必须拒绝而不是再次进入循环体。
+    /// </summary>
+    public string RegisterLoopEndToken(string loopNodeId, int iteration)
+    {
+        var token = $"{RunId ?? "run"}:{loopNodeId}:{LoopGeneration(loopNodeId)}:{iteration}";
+        if (!_loopEndTokens.TryAdd(token, loopNodeId))
+            throw new InvalidOperationException(
+                $"flow.loopEnd '{loopNodeId}' received a replayed iteration token '{token}'; the loop body must not re-enter a completed iteration.");
+        return token;
+    }
+
+    /// <summary>进入 forEach 的某一项：索引变化时清除上一项的失败标记（同一项内后续节点会被跳过）。</summary>
+    public void BeginForEachIteration(string loopNodeId, int index)
+    {
+        if (_forEachIterationIndices.TryGetValue(loopNodeId, out var current) && current == index)
+        {
+            // 同一项的后续节点：保留失败标记。
+            return;
+        }
+        _forEachIterationIndices[loopNodeId] = index;
+        _forEachIterationFailed[loopNodeId] = false;
+    }
+
+    public bool IsForEachIterationFailed(string loopNodeId)
+        => _forEachIterationFailed.TryGetValue(loopNodeId, out var failed) && failed;
+
+    public void MarkForEachIterationFailed(string loopNodeId) => _forEachIterationFailed[loopNodeId] = true;
+
+    /// <summary>记录一条 forEach 失败项，并把 failedCount / failedItemsJson 写回循环节点输出。</summary>
+    public void RecordForEachFailure(string loopNodeId, int index, int? sourceIndex, string nodeId, Exception exception)
+    {
+        var queue = _forEachFailures.GetOrAdd(loopNodeId, _ => new ConcurrentQueue<ForEachIterationFailure>());
+        queue.Enqueue(new ForEachIterationFailure(index, sourceIndex, nodeId, exception.Message));
+        MarkForEachIterationFailed(loopNodeId);
+        var failures = queue.ToArray();
+        if (OutputsByNode.TryGetValue(loopNodeId, out var outputs))
+        {
+            var updated = new Dictionary<string, VisionValue>(outputs, StringComparer.OrdinalIgnoreCase)
+            {
+                ["failedCount"] = VisionValue.Integer(failures.Length),
+                ["failedItemsJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(failures)),
+                ["itemValid"] = VisionValue.Boolean(false)
+            };
+            OutputsByNode[loopNodeId] = updated;
+        }
+    }
+
+    public IReadOnlyList<ForEachIterationFailure> ForEachFailures(string loopNodeId)
+        => _forEachFailures.TryGetValue(loopNodeId, out var queue) ? queue.ToArray() : [];
+
+    /// <summary>
+    /// forEach 完成时清空逐项上下文：done 路径不能读到最后一轮的 index/center 等残留值。
+    /// 计数、失败台账和原始列表保留。
+    /// </summary>
+    public void CompleteForEach(string loopNodeId)
+    {
+        if (!OutputsByNode.TryGetValue(loopNodeId, out var existing)) return;
+        var processedCount = existing.TryGetValue("count", out var count) && count.Value is long value ? value : 0;
+        var outputs = new Dictionary<string, VisionValue>(existing, StringComparer.OrdinalIgnoreCase)
+        {
+            ["index"] = VisionValue.Integer(-1),
+            ["sourceIndex"] = VisionValue.Integer(-1),
+            ["center"] = VisionValue.Point(new VisionPoint2D(0, 0)),
+            ["circle"] = VisionValue.Circle(new VisionCircle(0, 0, 0)),
+            ["rectangle"] = VisionValue.Rectangle(new VisionRectangle2D(0, 0, 0, 0)),
+            ["x"] = VisionValue.Double(0),
+            ["y"] = VisionValue.Double(0),
+            ["itemValid"] = VisionValue.Boolean(false),
+            ["processedCount"] = VisionValue.Integer(processedCount),
+            ["exitSource"] = VisionValue.String("completed"),
+            ["totalElapsedMs"] = VisionValue.Double(Math.Round(LoopElapsedMs(loopNodeId), 3))
+        };
+        outputs.Remove("confidence");
+        outputs.Remove("classId");
+        OutputsByNode[loopNodeId] = outputs;
+    }
+
+    /// <summary>节点位于哪个 flow.forEach 循环体内；不在任何 forEach 体内返回 null。</summary>
+    public string? ForEachLoopForNode(string nodeId)
+        => _forEachBodyLoops.TryGetValue(nodeId, out var loopId) ? loopId : null;
+
+    /// <summary>当前 forEach 迭代项（Index 来自循环节点的 index 输出，SourceIndex 来自原始检测）。</summary>
+    public (int Index, int? SourceIndex)? CurrentForEachItem(string loopNodeId)
+    {
+        if (!OutputsByNode.TryGetValue(loopNodeId, out var outputs)) return null;
+        if (!outputs.TryGetValue("index", out var indexValue) || indexValue.Value is not long index) return null;
+        int? sourceIndex = null;
+        if (outputs.TryGetValue("sourceIndex", out var sourceValue) && sourceValue.Value is long source) sourceIndex = (int)source;
+        else if (ForEachCollections.TryGetValue(loopNodeId, out var collection) && index >= 0 && index < collection.Count)
+            sourceIndex = collection[(int)index].SourceIndex;
+        return ((int)index, sourceIndex);
+    }
+
+    /// <summary>
+    /// flow.merge 的到达台账：从结构化控制区域反推“哪个分支实际到达”，并给出缺失端口。
+    /// 非结构化/旧版线性控制流返回 null，调用方保持原有标记语义。
+    /// </summary>
+    public MergeArrivalView? DescribeMergeArrival(string mergeNodeId, string? executionScope = null)
+    {
+        var region = _controlRegions.FirstOrDefault(candidate =>
+            candidate.JoinNodeId.Equals(mergeNodeId, StringComparison.OrdinalIgnoreCase) &&
+            candidate.Kind is "If" or "IfBoolean" or "Switch" or "Try");
+        if (region is null) return null;
+
+        var incoming = Definition.Edges
+            .Where(edge => WorkflowGraph.IsControlEdge(edge) && edge.TargetNodeId.Equals(mergeNodeId, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        var portByBranch = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var edge in incoming)
+        {
+            var branch = region.BranchNodeIds.FirstOrDefault(pair => pair.Value.Contains(edge.SourceNodeId, StringComparer.OrdinalIgnoreCase));
+            if (string.IsNullOrEmpty(branch.Key))
+                throw new InvalidOperationException(
+                    $"flow.merge '{mergeNodeId}' input '{edge.TargetPort}' is not reachable from any branch of {region.Kind} '{region.ControlNodeId}'.");
+            portByBranch[branch.Key] = edge.TargetPort;
+        }
+        if (portByBranch.Count != portByBranch.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count())
+            throw new InvalidOperationException(
+                $"flow.merge '{mergeNodeId}' assigns more than one branch to the same input port; each branch needs its own reachable merge port.");
+
+        var executedBranch = region.Kind switch
+        {
+            "If" or "IfBoolean" => _branchConditions.TryGetValue(region.ControlNodeId, out var condition) && condition ? "true" : "false",
+            "Switch" => _switchSelections.TryGetValue(region.ControlNodeId, out var selected) ? selected : string.Empty,
+            "Try" => _trySucceeded.TryGetValue(region.ControlNodeId, out var succeeded) && succeeded ? "success" : "error",
+            _ => string.Empty
+        };
+        var arrived = portByBranch.TryGetValue(executedBranch, out var port) ? new[] { port } : [];
+        var allPorts = incoming.Select(edge => edge.TargetPort).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var missing = allPorts.Where(candidate => !arrived.Contains(candidate, StringComparer.OrdinalIgnoreCase)).ToArray();
+        var policy = RequireNode(mergeNodeId).GetString("policy", "any").Trim().ToLowerInvariant();
+        var satisfied = policy == "all" ? missing.Length == 0 : arrived.Length > 0;
+        // 同一个 merge 在循环里每轮都会合法执行一次；重复 token 只在同一轮/同一迭代内判定。
+        var duplicate = !_mergeExecutions.TryAdd(executionScope ?? mergeNodeId, true);
+        return new MergeArrivalView(arrived, missing, policy, satisfied, duplicate);
     }
 
     public void SetLoopCondition(string nodeId, bool condition) => _loopConditions[nodeId] = condition;
@@ -204,6 +406,17 @@ public sealed class VisionWorkflowData : IDisposable
 
     public bool WasLoopConditionSourceExecuted(string loopNodeId, string sourceNodeId) =>
         _loopConditionStartCounts.TryGetValue(loopNodeId, out var start) && GetNodeExecutionCount(sourceNodeId) > start;
+
+    /// <summary>记录一次 while 条件采样；迭代号采用 1 基，与 node 文档/验收口径一致。</summary>
+    public void RecordLoopConditionSample(string loopNodeId, int iteration, string sourceNodeId, string sourcePort,
+        bool executed, bool? condition)
+    {
+        var queue = _loopConditionSamples.GetOrAdd(loopNodeId, _ => new ConcurrentQueue<LoopConditionSample>());
+        queue.Enqueue(new LoopConditionSample(iteration, sourceNodeId, sourcePort, executed, condition));
+    }
+
+    public IReadOnlyList<LoopConditionSample> LoopConditionSamples(string loopNodeId)
+        => _loopConditionSamples.TryGetValue(loopNodeId, out var queue) ? queue.ToArray() : [];
 
     private long GetNodeExecutionCount(string nodeId) =>
         _nodeExecutionCounts.TryGetValue(nodeId, out var value) ? value : 0;
@@ -223,8 +436,30 @@ public sealed class VisionWorkflowData : IDisposable
         var outputs = new Dictionary<string, VisionValue>(existing, StringComparer.OrdinalIgnoreCase)
         {
             ["iterations"] = VisionValue.Integer(iterations),
-            ["exitReason"] = VisionValue.String(reason)
+            ["exitReason"] = VisionValue.String(reason),
+            // exitSource 是稳定机器可读码；exitReason 保留既有 completed/break 语义。
+            ["exitSource"] = VisionValue.String(reason switch
+            {
+                "break" => "manualBreak",
+                "conditionFalse" => "conditionFalse",
+                "iterationLimit" => "iterationLimit",
+                "timeBudgetExceeded" => "timeBudgetExceeded",
+                "completed" => "completed",
+                _ => reason
+            }),
+            ["limitReached"] = VisionValue.Boolean(reason == "iterationLimit"),
+            ["totalElapsedMs"] = VisionValue.Double(Math.Round(LoopElapsedMs(nodeId), 3)),
+            ["iterationTimingsJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(
+                LoopIterationTimings(nodeId).Select(ms => Math.Round(ms, 3)).ToArray()))
         };
+        var samples = LoopConditionSamples(nodeId);
+        if (samples.Count > 0)
+        {
+            var retained = samples.TakeLast(200).ToArray();
+            outputs["conditionSampleCount"] = VisionValue.Integer(samples.Count);
+            outputs["conditionSamplesJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(retained));
+            outputs["conditionSource"] = VisionValue.String($"{retained[^1].NodeId}.{retained[^1].Port}");
+        }
         OutputsByNode[nodeId] = outputs;
     }
 
@@ -264,6 +499,12 @@ public sealed class VisionWorkflowData : IDisposable
         _trySucceeded[nodeId] = succeeded;
         _controlFlowDecisions[nodeId] = new ControlFlowDecision(nodeId, "flow.try", [succeeded ? "success" : "error"], succeeded ? "success" : "error", succeeded);
     }
+
+    public void ConfigureTryRetryEligibility(IReadOnlyDictionary<string, TryRetryEligibility> eligibility)
+        => _tryRetryEligibility = eligibility;
+
+    public TryRetryEligibility RetryEligibilityFor(string nodeId)
+        => _tryRetryEligibility.TryGetValue(nodeId, out var eligibility) ? eligibility : TryRetryEligibility.Pipeline;
 
     public void BeginTryAttempt(string nodeId, int attempt, IReadOnlyList<string> bodyNodeIds)
     {
@@ -376,6 +617,7 @@ public sealed class VisionWorkflowData : IDisposable
     /// <summary>Configures Parallel branch scoping and ForEach any-NG aggregation from structured regions.</summary>
     public void ConfigureParallelDispositions(IReadOnlyList<StructuredControlRegion> regions)
     {
+        _controlRegions = regions;
         ParallelDispositions = ParallelDispositionTracker.FromRegions(regions);
         _forEachBodyLoops = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var region in regions.Where(region => region.Kind.Equals("ForEach", StringComparison.OrdinalIgnoreCase)))
@@ -782,16 +1024,68 @@ public sealed class VisionWorkflowData : IDisposable
 
     public IReadOnlyList<VisionOverlay> SnapshotOverlays() => _overlays.ToArray();
 
-    public void TrackOutputs(IReadOnlyDictionary<string, VisionValue> outputs)
+    public void TrackOutputs(IReadOnlyDictionary<string, VisionValue> outputs) => TrackOutputs(string.Empty, outputs);
+
+    /// <summary>
+    /// 记录节点输出持有的可释放资源。保存节点归属与引用计数，使并行分支被取消/失败时可以
+    /// 只释放该分支的资源；仍被其他分支引用的对象保留到运行结束。
+    /// </summary>
+    public void TrackOutputs(string nodeId, IReadOnlyDictionary<string, VisionValue> outputs)
     {
         lock (_resourceGate)
         {
+            if (string.IsNullOrWhiteSpace(nodeId))
+            {
+                foreach (var resource in outputs.Values.Select(v => v.Value).OfType<IDisposable>())
+                    if (_ownedResources.All(x => !ReferenceEquals(x, resource))) _ownedResources.Add(resource);
+                return;
+            }
+
+            if (!_resourcesByNode.TryGetValue(nodeId, out var owned))
+                _resourcesByNode[nodeId] = owned = [];
             foreach (var resource in outputs.Values.Select(v => v.Value).OfType<IDisposable>())
             {
-                if (_ownedResources.Any(x => ReferenceEquals(x, resource))) continue;
-                _ownedResources.Add(resource);
+                if (owned.Any(x => ReferenceEquals(x, resource))) continue;
+                owned.Add(resource);
+                _resourceRefCounts[resource] = _resourceRefCounts.TryGetValue(resource, out var count) ? count + 1 : 1;
+                if (_ownedResources.All(x => !ReferenceEquals(x, resource))) _ownedResources.Add(resource);
             }
         }
+    }
+
+    /// <summary>释放一个节点持有的资源与输出；返回实际处置的资源数。</summary>
+    public int ReleaseNodeResources(string nodeId)
+    {
+        lock (_resourceGate)
+        {
+            if (!_resourcesByNode.Remove(nodeId, out var resources)) return 0;
+            var released = 0;
+            foreach (var resource in resources)
+            {
+                if (_resourceRefCounts.TryGetValue(resource, out var count) && count > 1)
+                {
+                    _resourceRefCounts[resource] = count - 1;
+                    continue;
+                }
+                _resourceRefCounts.Remove(resource);
+                _ownedResources.RemoveAll(candidate => ReferenceEquals(candidate, resource));
+                try { resource.Dispose(); released++; } catch { /* 释放失败不得掩盖原始分支错误 */ }
+            }
+            OutputsByNode.TryRemove(nodeId, out _);
+            return released;
+        }
+    }
+
+    /// <summary>并行分支被取消/失败时释放该分支已产出的图像等资源；设备/连接仍由运行级租约收尾。</summary>
+    public int ReleaseBranchResources(string regionId, string branchName)
+    {
+        var region = _controlRegions.FirstOrDefault(candidate =>
+            candidate.ControlNodeId.Equals(regionId, StringComparison.OrdinalIgnoreCase) &&
+            candidate.BranchNodeIds.ContainsKey(branchName));
+        if (region is null || !region.BranchNodeIds.TryGetValue(branchName, out var nodeIds)) return 0;
+        var released = 0;
+        foreach (var nodeId in nodeIds) released += ReleaseNodeResources(nodeId);
+        return released;
     }
 
     public ReplayInputArtifact? BuildReplayInput()

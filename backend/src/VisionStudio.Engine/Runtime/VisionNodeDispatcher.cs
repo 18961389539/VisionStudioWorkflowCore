@@ -44,7 +44,9 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         string? workflowId,
         bool isDebugRun,
         string? enclosingLoopId = null,
-        int? loopIteration = null)
+        int? loopIteration = null,
+        int? loopTotal = null,
+        double? loopElapsedMs = null)
     {
         var registration = registry.Require(node.Type);
         ValidateInputs(node, registration.Catalog, inputs);
@@ -66,7 +68,9 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
                 WorkflowId = workflowId,
                 IsDebugRun = isDebugRun,
                 EnclosingLoopId = enclosingLoopId,
-                LoopIteration = loopIteration
+                LoopIteration = loopIteration,
+                LoopTotal = loopTotal,
+                LoopElapsedMs = loopElapsedMs
             };
             result = await ExecuteWithTimeoutAsync(registration, node, context, timeoutMs, cancellationToken);
         }

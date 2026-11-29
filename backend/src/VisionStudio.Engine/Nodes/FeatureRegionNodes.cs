@@ -126,6 +126,12 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
         using var gray = ColorChannels.Gray(source);
         using var domain = DefectNodeHelpers.Domain(gray, source.Width, source.Height, scoped, context);
         var count = domain.AreaCenter(out double _, out double _);
+        // 统计口径证据：统计的是哪张图、ROI/域是否真正生效、源像素与有效像素各是多少。
+        var sourceKind = context.TryGetValue("domainImage", out _) ? "domainImage" : "image";
+        var regionApplied = scoped is not null || context.TryGetValue("region", out _);
+        var sourcePixelCount = (long)source.Width * source.Height;
+        var grayConversion = source.Mat.Channels() == 1 ? "identity-8bit"
+            : source.Mat.Channels() == 4 ? "bgra-to-gray-8bit" : "bgr-to-gray-8bit";
         var bins = new long[256]; var cdf = new double[256];
         if (count > 0)
         {
@@ -149,9 +155,20 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
             ["histogramSchemaVersion"] = VisionValue.Integer(1),
             ["binMin"] = VisionValue.Double(0), ["binMax"] = VisionValue.Double(255),
             ["cdfLast"] = VisionValue.Double(cdf[^1]),
-            ["percentileMethod"] = VisionValue.String(percentileMethod == "linear" ? "linear" : "nearestRank")
+            ["percentileMethod"] = VisionValue.String(percentileMethod == "linear" ? "linear" : "nearestRank"),
+            ["sourceKind"] = VisionValue.String(sourceKind),
+            ["regionApplied"] = VisionValue.Boolean(regionApplied),
+            ["domainPixelCount"] = VisionValue.Integer(count),
+            ["sourcePixelCount"] = VisionValue.Integer(sourcePixelCount),
+            ["grayConversion"] = VisionValue.String(grayConversion)
         };
-        var summary = new Dictionary<string, object?> { ["found"] = count > 0, ["pixelCount"] = count, ["algorithmBackend"] = "jlvision", ["histogramSchemaVersion"] = 1, ["percentileMethod"] = percentileMethod };
+        var summary = new Dictionary<string, object?>
+        {
+            ["found"] = count > 0, ["pixelCount"] = count, ["algorithmBackend"] = "jlvision",
+            ["histogramSchemaVersion"] = 1, ["percentileMethod"] = percentileMethod,
+            ["sourceKind"] = sourceKind, ["regionApplied"] = regionApplied,
+            ["domainPixelCount"] = count, ["sourcePixelCount"] = sourcePixelCount, ["grayConversion"] = grayConversion
+        };
         double? meanOut = null, stdOut = null, lowOut = null, highOut = null;
         if (count > 0)
         {
@@ -167,6 +184,9 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
             ("mean", meanOut), ("stdDev", stdOut), ("percentileLow", lowOut), ("percentileHigh", highOut),
             ("percentileMethod", percentileMethod), ("histogramSchemaVersion", 1),
             ("binMin", 0), ("binMax", 255), ("cdfLast", cdf[^1]),
+            ("sourceKind", sourceKind), ("regionApplied", regionApplied),
+            ("domainPixelCount", count), ("sourcePixelCount", sourcePixelCount),
+            ("grayConversion", grayConversion),
             ("width", source.Width), ("height", source.Height));
         outputs["diagnostics"] = VisionValue.String(diag);
         summary["diagnostics"] = diag;

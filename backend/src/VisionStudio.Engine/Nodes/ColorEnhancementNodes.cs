@@ -171,6 +171,13 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
     {
         cancellationToken.ThrowIfCancellationRequested();
         var (source, scoped) = RegionNodeHelpers.Source(context);
+        // 度量在参考校验之前确定：失败诊断也要报告实际请求的公式，而不是固定写 CIE76。
+        var metricName = CoordinateValidation.RequireNonEmpty(node.GetString("metric", "CIE76"), "metric").Trim().ToUpperInvariant() switch
+        {
+            "CIE76" => "CIE76",
+            "CIEDE2000" => "CIEDE2000",
+            _ => throw new InvalidOperationException("measure.colorDifference metric must be CIE76 or CIEDE2000.")
+        };
         using var current = ColorChannels.Create(source, "lab");
         var hasReference = context.TryGetValue("reference", out var referenceValue);
         VisionImage? constant = null; ColorChannels? reference = null;
@@ -190,7 +197,9 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                     var failureDiag = CoordinateValidation.Diagnostics(Type, ("found", false), ("reason", reason),
                         ("referenceFrame", image.CoordinateFrame), ("currentFrame", source.CoordinateFrame),
                         ("registrationResidualPx", residual), ("maxRegistrationResidualPx", maxResidual),
-                        ("alignmentValid", false), ("metric", "CIE76"));
+                        ("alignmentValid", false), ("metric", metricName),
+                        ("whitePoint", "D65"), ("observer", "CIE 1931 2-degree"),
+                        ("referenceSource", "image"));
                     return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
                     {
                         ["found"] = VisionValue.Boolean(false), ["alignmentValid"] = VisionValue.Boolean(false),
@@ -209,9 +218,9 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 constant = VisionImage.Own(new Mat(1, 1, MatType.CV_8UC3, new Scalar(blue, green, red)));
                 reference = ColorChannels.Create(constant, "lab");
             }
-            using var d1 = Difference(current.First, reference.First, hasReference); using var d2 = Difference(current.Second, reference.Second, hasReference); using var d3 = Difference(current.Third, reference.Third, hasReference);
-            using var s1 = d1.MultImage(d1, 1d, 0d); using var s2 = d2.MultImage(d2, 1d, 0d); using var s3 = d3.MultImage(d3, 1d, 0d);
-            using var sum12 = s1.AddImage(s2, 1d, 0d); using var sum = sum12.AddImage(s3, 1d, 0d); using var distance = sum.SqrtImage();
+            using var distance = metricName == "CIEDE2000"
+                ? Ciede2000Distance(current, reference, source.Width, source.Height, hasReference, cancellationToken)
+                : Cie76Distance(current, reference, hasReference);
             using var domain = DefectNodeHelpers.Domain(distance, source.Width, source.Height, scoped, context);
             var differenceRegion = JLVisionRegions.FromNative(domain, source.Width, source.Height, cancellationToken);
             var differenceArea = JLVisionRegions.PixelArea(differenceRegion);
@@ -247,6 +256,10 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 ["thresholdEnabled"] = VisionValue.Boolean(thresholdEnabled), ["deltaEThreshold"] = VisionValue.Double(threshold),
                 ["withinTolerance"] = VisionValue.Boolean(withinTolerance), ["evaluationState"] = VisionValue.String(evaluationState),
                 ["reason"] = VisionValue.String(evaluationReason),
+                ["metric"] = VisionValue.String(metricName),
+                ["whitePoint"] = VisionValue.String("D65"), ["observer"] = VisionValue.String("CIE 1931 2-degree"),
+                ["srgbConversion"] = VisionValue.String("sRGB EOTF -> linear RGB -> XYZ(D65) -> CIELAB"),
+                ["referenceSource"] = VisionValue.String(hasReference ? "image" : "srgb-constant"),
                 ["p50DeltaE"] = VisionValue.Double(p50), ["p90DeltaE"] = VisionValue.Double(p90),
                 ["p95DeltaE"] = VisionValue.Double(p95), ["p99DeltaE"] = VisionValue.Double(p99)
             };
@@ -260,7 +273,9 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 ["found"] = found, ["area"] = area, ["differenceArea"] = differenceArea, ["defectArea"] = thresholdEnabled ? defectArea : null,
                 ["thresholdEnabled"] = thresholdEnabled, ["deltaEThreshold"] = threshold, ["withinTolerance"] = withinTolerance,
                 ["evaluationState"] = evaluationState, ["reason"] = evaluationReason,
-                ["metric"] = "CIE76", ["referenceSource"] = hasReference ? "image" : "srgb-constant", ["algorithmBackend"] = "jlvision"
+                ["metric"] = metricName, ["whitePoint"] = "D65", ["observer"] = "CIE 1931 2-degree",
+                ["srgbConversion"] = "sRGB EOTF -> linear RGB -> XYZ(D65) -> CIELAB",
+                ["referenceSource"] = hasReference ? "image" : "srgb-constant", ["algorithmBackend"] = "jlvision"
             };
             if (found)
             {
@@ -270,7 +285,9 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
             }
             summary["p50DeltaE"] = p50; summary["p90DeltaE"] = p90; summary["p95DeltaE"] = p95; summary["p99DeltaE"] = p99;
             summary["clippedDeltaECount"] = overflow;
-            var colorDiag = CoordinateValidation.Diagnostics(Type, ("found", found), ("area", area), ("metric", "CIE76"),
+            var colorDiag = CoordinateValidation.Diagnostics(Type, ("found", found), ("area", area), ("metric", metricName),
+                ("whitePoint", "D65"), ("observer", "CIE 1931 2-degree"),
+                ("srgbConversion", "sRGB EOTF -> linear RGB -> XYZ(D65) -> CIELAB"),
                 ("referenceSource", hasReference ? "image" : "srgb-constant"), ("alignmentValid", true),
                 ("referenceFrame", hasReference ? referenceValue!.Require<VisionImage>("reference").CoordinateFrame : "constant"),
                 ("currentFrame", source.CoordinateFrame),
@@ -331,6 +348,126 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
         }
         return (At(.5), At(.9), At(.95), At(.99), overflow);
     }
+
+    /// <summary>CIE76：逐像素 Lab 欧氏距离，保持历史输出、阈值与分位数口径不变。</summary>
+    private static JlImage Cie76Distance(ColorChannels current, ColorChannels reference, bool image)
+    {
+        using var d1 = Difference(current.First, reference.First, image);
+        using var d2 = Difference(current.Second, reference.Second, image);
+        using var d3 = Difference(current.Third, reference.Third, image);
+        using var s1 = d1.MultImage(d1, 1d, 0d); using var s2 = d2.MultImage(d2, 1d, 0d); using var s3 = d3.MultImage(d3, 1d, 0d);
+        using var sum12 = s1.AddImage(s2, 1d, 0d); using var sum = sum12.AddImage(s3, 1d, 0d);
+        return sum.SqrtImage();
+    }
+
+    /// <summary>逐像素 CIEDE2000（kL=kC=kH=1，D65/2°）；常量参考色只读取一次，图像参考逐像素配对。</summary>
+    private static JlImage Ciede2000Distance(ColorChannels current, ColorChannels reference, int width, int height, bool hasReference, CancellationToken cancellationToken)
+    {
+        using var currentL = JLVisionImages.ToMat(current.First);
+        using var currentA = JLVisionImages.ToMat(current.Second);
+        using var currentB = JLVisionImages.ToMat(current.Third);
+        using var referenceL = JLVisionImages.ToMat(reference.First);
+        using var referenceA = JLVisionImages.ToMat(reference.Second);
+        using var referenceB = JLVisionImages.ToMat(reference.Third);
+        var currentLRows = currentL.AsRows<float>();
+        var currentARows = currentA.AsRows<float>();
+        var currentBRows = currentB.AsRows<float>();
+        var referenceLRows = referenceL.AsRows<float>();
+        var referenceARows = referenceA.AsRows<float>();
+        var referenceBRows = referenceB.AsRows<float>();
+        var values = new float[checked(width * height)];
+        if (hasReference)
+        {
+            for (var row = 0; row < height; row++)
+            {
+                if ((row & 31) == 0) cancellationToken.ThrowIfCancellationRequested();
+                var currentLRow = currentLRows[row]; var currentARow = currentARows[row]; var currentBRow = currentBRows[row];
+                var referenceLRow = referenceLRows[row]; var referenceARow = referenceARows[row]; var referenceBRow = referenceBRows[row];
+                for (var column = 0; column < width; column++)
+                    values[row * width + column] = (float)Ciede2000(
+                        currentLRow[column], currentARow[column], currentBRow[column],
+                        referenceLRow[column], referenceARow[column], referenceBRow[column]);
+            }
+        }
+        else
+        {
+            var referenceLValue = referenceLRows[0][0];
+            var referenceAValue = referenceARows[0][0];
+            var referenceBValue = referenceBRows[0][0];
+            for (var row = 0; row < height; row++)
+            {
+                if ((row & 31) == 0) cancellationToken.ThrowIfCancellationRequested();
+                var currentLRow = currentLRows[row]; var currentARow = currentARows[row]; var currentBRow = currentBRows[row];
+                for (var column = 0; column < width; column++)
+                    values[row * width + column] = (float)Ciede2000(
+                        currentLRow[column], currentARow[column], currentBRow[column],
+                        referenceLValue, referenceAValue, referenceBValue);
+            }
+        }
+        using var mat = Mat.FromPixelData(height, width, MatType.CV_32FC1, values);
+        return JLVisionImages.FromMat(mat);
+    }
+
+    /// <summary>CIEDE2000 色差（kL=kC=kH=1，Sharma 2005 公式口径）。</summary>
+    private static double Ciede2000(double l1, double a1, double b1, double l2, double a2, double b2)
+    {
+        const double pow25To7 = 6103515625d;
+        var c1 = Math.Sqrt(a1 * a1 + b1 * b1);
+        var c2 = Math.Sqrt(a2 * a2 + b2 * b2);
+        var cBar = (c1 + c2) / 2;
+        var cBar7 = Pow7(cBar);
+        var g = .5 * (1 - Math.Sqrt(cBar7 / (cBar7 + pow25To7)));
+        var a1Prime = (1 + g) * a1;
+        var a2Prime = (1 + g) * a2;
+        var c1Prime = Math.Sqrt(a1Prime * a1Prime + b1 * b1);
+        var c2Prime = Math.Sqrt(a2Prime * a2Prime + b2 * b2);
+        var h1Prime = HueAngle(b1, a1Prime);
+        var h2Prime = HueAngle(b2, a2Prime);
+        var deltaLPrime = l2 - l1;
+        var deltaCPrime = c2Prime - c1Prime;
+        double deltaHPrime;
+        if (c1Prime * c2Prime == 0) deltaHPrime = 0;
+        else
+        {
+            var hueDifference = h2Prime - h1Prime;
+            if (hueDifference > 180) hueDifference -= 360;
+            else if (hueDifference < -180) hueDifference += 360;
+            deltaHPrime = 2 * Math.Sqrt(c1Prime * c2Prime) * Math.Sin(hueDifference * Math.PI / 360);
+        }
+        var lBarPrime = (l1 + l2) / 2;
+        var cBarPrime = (c1Prime + c2Prime) / 2;
+        double hBarPrime;
+        if (c1Prime * c2Prime == 0) hBarPrime = h1Prime + h2Prime;
+        else
+        {
+            var hueSum = h1Prime + h2Prime;
+            hBarPrime = Math.Abs(h1Prime - h2Prime) <= 180 ? hueSum / 2 : hueSum < 360 ? (hueSum + 360) / 2 : (hueSum - 360) / 2;
+        }
+        var hBarRadians = hBarPrime * Math.PI / 180;
+        var t = 1 - .17 * Math.Cos(hBarRadians - Math.PI / 6) + .24 * Math.Cos(2 * hBarRadians)
+            + .32 * Math.Cos(3 * hBarRadians + Math.PI / 30) - .20 * Math.Cos(4 * hBarRadians - 63 * Math.PI / 180);
+        var deltaTheta = 30 * Math.Exp(-Math.Pow((hBarPrime - 275) / 25, 2));
+        var cBarPrime7 = Pow7(cBarPrime);
+        var rC = 2 * Math.Sqrt(cBarPrime7 / (cBarPrime7 + pow25To7));
+        var lOffset = lBarPrime - 50;
+        var sL = 1 + .015 * lOffset * lOffset / Math.Sqrt(20 + lOffset * lOffset);
+        var sC = 1 + .045 * cBarPrime;
+        var sH = 1 + .015 * cBarPrime * t;
+        var rT = -Math.Sin(2 * deltaTheta * Math.PI / 180) * rC;
+        var lTerm = deltaLPrime / sL;
+        var cTerm = deltaCPrime / sC;
+        var hTerm = deltaHPrime / sH;
+        return Math.Sqrt(lTerm * lTerm + cTerm * cTerm + hTerm * hTerm + rT * cTerm * hTerm);
+    }
+
+    private static double HueAngle(double b, double aPrime)
+    {
+        if (aPrime == 0 && b == 0) return 0;
+        var degrees = Math.Atan2(b, aPrime) * 180 / Math.PI;
+        return degrees < 0 ? degrees + 360 : degrees;
+    }
+
+    private static double Pow7(double value) { var cube = value * value * value; return cube * cube * value; }
 
     private static JlImage Difference(JlImage current, JlImage reference, bool image)
     {

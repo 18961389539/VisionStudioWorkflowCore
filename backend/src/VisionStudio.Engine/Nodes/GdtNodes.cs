@@ -99,6 +99,39 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
         if (datumName.Length is < 1 or > 16)
             throw new InvalidOperationException("tolerance.datum datumName must be 1..16 characters.");
         var flipAxis = node.GetBool("flipAxis", false);
+        var maxFitRms = node.GetDouble("maxFitRms", 0);
+        var minSupportLength = node.GetDouble("minSupportLength", 0);
+        if (!double.IsFinite(maxFitRms) || maxFitRms < 0 || !double.IsFinite(minSupportLength) || minSupportLength < 0)
+            throw new InvalidOperationException("tolerance.datum maxFitRms/minSupportLength must be finite and >= 0 (0 disables each).");
+        DatumFitQuality? quality = null;
+        if (context.TryGetValue("quality", out var qualityValue))
+        {
+            var qualityJson = qualityValue.Require<string>("quality");
+            try
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(qualityJson);
+                if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+                    throw new InvalidOperationException("tolerance.datum quality must be a JSON object with fitRms/supportLength/sampleCount.");
+                double? fitRms = null; double? supportLength = null; int? sampleCount = null;
+                foreach (var property in document.RootElement.EnumerateObject())
+                {
+                    var key = property.Name;
+                    if (key.Equals("fitRms", StringComparison.OrdinalIgnoreCase) || key.Equals("rmsError", StringComparison.OrdinalIgnoreCase))
+                        fitRms = property.Value.GetDouble();
+                    else if (key.Equals("supportLength", StringComparison.OrdinalIgnoreCase) || key.Equals("length", StringComparison.OrdinalIgnoreCase))
+                        supportLength = property.Value.GetDouble();
+                    else if (key.Equals("sampleCount", StringComparison.OrdinalIgnoreCase) || key.Equals("inlierCount", StringComparison.OrdinalIgnoreCase))
+                        sampleCount = property.Value.GetInt32();
+                }
+                if (fitRms is < 0 || supportLength is < 0 || sampleCount is < 0)
+                    throw new InvalidOperationException("tolerance.datum quality values must be non-negative.");
+                quality = new DatumFitQuality(fitRms, supportLength, sampleCount);
+            }
+            catch (System.Text.Json.JsonException ex)
+            {
+                throw new InvalidOperationException("tolerance.datum quality is not valid JSON: " + ex.Message, ex);
+            }
+        }
 
         var line = context.Require<VisionLine2D>("primary");
         GdtMath.Finite(line.Start.X, line.Start.Y, line.End.X, line.End.Y);
@@ -142,6 +175,11 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
 
         var angleDeg = GdtMath.NormalizeAngle(Math.Atan2(uy, ux) * 180.0 / Math.PI);
         var pose = new VisionPose2D(origin.X, origin.Y, angleDeg);
+        // 基准线很短或拟合很差时，位姿数值仍然“看起来正常”：datumQuality 让这一风险显式可见。
+        var datumQuality = quality is null ? "unknown"
+            : maxFitRms > 0 && (quality.FitRms is null || quality.FitRms > maxFitRms) ? "insufficient"
+            : minSupportLength > 0 && (quality.SupportLength is null || quality.SupportLength < minSupportLength) ? "insufficient"
+            : "ok";
 
         var datumJson = System.Text.Json.JsonSerializer.Serialize(new
         {
@@ -153,6 +191,10 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
             angleDeg,
             length,
             offsetConvention = "signedDistanceFromDrawingAxis; positive=+90degNormalSide; independentOfFlipAxis",
+            datumQuality,
+            quality = quality is null
+                ? null
+                : new { fitRms = quality.FitRms, supportLength = quality.SupportLength, sampleCount = quality.SampleCount, status = datumQuality },
             secondary = secondaryPoint is null
                 ? null
                 : new
@@ -166,7 +208,9 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
             Type,
             ("datum", datumName), ("unit", unit), ("originX", origin.X), ("originY", origin.Y),
             ("angleDeg", angleDeg), ("length", length), ("secondaryOffset", secondaryOffset),
-            ("absoluteOffset", absoluteOffset), ("side", secondarySide), ("flipAxis", flipAxis));
+            ("absoluteOffset", absoluteOffset), ("side", secondarySide), ("flipAxis", flipAxis),
+            ("datumQuality", datumQuality), ("fitRms", quality?.FitRms), ("supportLength", quality?.SupportLength),
+            ("qualitySampleCount", quality?.SampleCount), ("maxFitRms", maxFitRms), ("minSupportLength", minSupportLength));
 
         var outputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
         {
@@ -176,9 +220,13 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
             ["axisAngleDeg"] = VisionValue.Double(angleDeg),
             ["length"] = VisionValue.Double(length),
             ["unit"] = VisionValue.String(unit),
+            ["datumQuality"] = VisionValue.String(datumQuality),
             ["datumJson"] = VisionValue.String(datumJson),
             ["diagnostics"] = VisionValue.String(diagnostics)
         };
+        if (quality?.FitRms is { } qualityFitRms) outputs["fitRms"] = VisionValue.Double(qualityFitRms);
+        if (quality?.SupportLength is { } qualitySupportLength) outputs["supportLength"] = VisionValue.Double(qualitySupportLength);
+        if (quality?.SampleCount is { } qualityCount) outputs["qualitySampleCount"] = VisionValue.Integer(qualityCount);
         if (secondaryOffset is { } offset)
         {
             outputs["secondaryOffset"] = VisionValue.Double(offset);
@@ -202,9 +250,14 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
                 ["datum"] = datumName, ["unit"] = unit, ["originX"] = origin.X, ["originY"] = origin.Y,
                 ["angleDeg"] = angleDeg, ["length"] = length, ["secondaryOffset"] = secondaryOffset,
                 ["absoluteOffset"] = absoluteOffset, ["side"] = secondarySide,
-                ["flipAxis"] = flipAxis, ["diagnostics"] = diagnostics
+                ["flipAxis"] = flipAxis, ["datumQuality"] = datumQuality,
+                ["fitRms"] = quality?.FitRms, ["supportLength"] = quality?.SupportLength,
+                ["qualitySampleCount"] = quality?.SampleCount, ["diagnostics"] = diagnostics
             }, overlays));
     }
+
+    /// <summary>上游基准线拟合的可选质量证据：缺省表示未提供，不等于质量合格。</summary>
+    private sealed record DatumFitQuality(double? FitRms, double? SupportLength, int? SampleCount);
 }
 
 /// <summary>
@@ -554,6 +607,40 @@ public sealed class RunoutToleranceNode : IVisionNodeExecutor
 
         var runout = values[maxIndex] - values[minIndex];
         var mean = sum / values.Length;
+        // 逐点读数 + 最大角度缺口：只给高低点无法复现 FIM，也看不出漏采区域。
+        var readings = Enumerable.Range(0, samples.Count).Select(index =>
+        {
+            var local = GdtMath.ToDatum(datum, samples[index]);
+            return new
+            {
+                index,
+                angleDeg = Math.Round(angles[index], 6),
+                x = Math.Round(samples[index].X, 6),
+                y = Math.Round(samples[index].Y, 6),
+                datumX = Math.Round(local.X, 6),
+                datumY = Math.Round(local.Y, 6),
+                value = Math.Round(values[index], 6)
+            };
+        }).ToArray();
+        var readingsJson = System.Text.Json.JsonSerializer.Serialize(readings);
+        double maxGapDeg = 0, gapStartDeg = 0, gapEndDeg = 0;
+        var gapStartSampleIndex = -1;
+        if (mode == "radial")
+        {
+            var order = Enumerable.Range(0, samples.Count).OrderBy(index => angles[index]).ToArray();
+            for (var slot = 0; slot < order.Length; slot++)
+            {
+                var current = order[slot];
+                var next = order[(slot + 1) % order.Length];
+                var nextAngle = slot + 1 < order.Length ? angles[next] : angles[next] + 360;
+                var gap = nextAngle - angles[current];
+                if (gap <= maxGapDeg) continue;
+                maxGapDeg = gap;
+                gapStartDeg = angles[current];
+                gapEndDeg = nextAngle;
+                gapStartSampleIndex = current;
+            }
+        }
         var toleranceEnabled = tolerance > 0;
         var within = toleranceEnabled && runout <= tolerance + 1e-9;
         var evaluationState = !toleranceEnabled ? "not-evaluated" : within ? "pass" : "fail";
@@ -563,6 +650,9 @@ public sealed class RunoutToleranceNode : IVisionNodeExecutor
             ("unit", unit), ("mode", mode), ("sampleCount", samples.Count),
             ("runout", runout), ("minValue", values[minIndex]), ("maxValue", values[maxIndex]),
             ("meanValue", mean), ("coverageDeg", coverageDeg), ("tolerance", tolerance),
+            ("readingsJsonCount", readings.Length),
+            ("maxAngularGapDeg", mode == "radial" ? maxGapDeg : null),
+            ("maxAngularGapStartIndex", mode == "radial" ? gapStartSampleIndex : null),
             ("measurementKind", "planar-projection"), ("datumAxisAngleDeg", datum.ThetaDeg),
             ("totalRunout3DSupported", false), ("withinTolerance", within));
 
@@ -579,6 +669,7 @@ public sealed class RunoutToleranceNode : IVisionNodeExecutor
             ["evaluationState"] = VisionValue.String(evaluationState),
             ["samplingPlanValid"] = VisionValue.Boolean(true),
             ["coverageDeg"] = VisionValue.Double(coverageDeg),
+            ["readingsJson"] = VisionValue.String(readingsJson),
             // 本节点只处理像平面内的投影轮廓，不能表征主轴倾斜/轴线直线度/真实三维全跳动。
             ["measurementKind"] = VisionValue.String("planar-projection"),
             ["projectionPlane"] = VisionValue.String("XY"),
@@ -593,6 +684,10 @@ public sealed class RunoutToleranceNode : IVisionNodeExecutor
             outputs["coverageDeg"] = VisionValue.Double(coverageDeg);
             outputs["highAngleDeg"] = VisionValue.Double(angles[maxIndex]);
             outputs["lowAngleDeg"] = VisionValue.Double(angles[minIndex]);
+            outputs["maxAngularGapDeg"] = VisionValue.Double(maxGapDeg);
+            outputs["maxAngularGapStartDeg"] = VisionValue.Double(gapStartDeg);
+            outputs["maxAngularGapEndDeg"] = VisionValue.Double(gapEndDeg);
+            outputs["maxAngularGapStartIndex"] = VisionValue.Integer(gapStartSampleIndex);
         }
 
         var pointOverlays = new List<VisionOverlay>
@@ -617,6 +712,7 @@ public sealed class RunoutToleranceNode : IVisionNodeExecutor
                 ["withinTolerance"] = within, ["toleranceEnabled"] = toleranceEnabled,
                 ["evaluationState"] = evaluationState, ["samplingPlanValid"] = true,
                 ["measurementKind"] = "planar-projection", ["projectionPlane"] = "XY",
+                ["readingsJson"] = readingsJson,
                 ["datumAxisAngleDeg"] = datum.ThetaDeg, ["totalRunout3DSupported"] = false,
                 ["datumApplied"] = true, ["diagnostics"] = diagnostics
             }, pointOverlays));

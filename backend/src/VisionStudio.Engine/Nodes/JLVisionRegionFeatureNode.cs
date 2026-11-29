@@ -61,7 +61,10 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
         }
 
         // 未知分量名过去会被原生层省略却仍返回 found=true：这里显式拒绝。
+        // 多分量按规范顺序去重输出，同时在 values 中回显请求列表与实际计算列表。
         var mode = node.GetString("mode", string.Empty).Trim();
+        string[] requestedComponents = [];
+        string[] computedComponents = [];
         if (key == "regionFeatures")
         {
             string[] knownRegion = ["area", "row", "column", "width", "height", "circularity", "compactness", "convexity",
@@ -69,9 +72,15 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
                 "smallest_rectangle1", "smallest_rectangle2", "inner_circle", "inner_rectangle1", "diameter_region",
                 "moments_central", "moments_central_invar", "moments_second", "moments_second_invar", "moments_second_relative_invar",
                 "moments_third", "moments_third_invar"];
-            foreach (var part in (mode.Length == 0 ? "area" : mode).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            requestedComponents = (mode.Length == 0 ? "area" : mode)
+                .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            foreach (var part in requestedComponents)
                 if (!knownRegion.Contains(part, StringComparer.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"JLVision region feature 'regionFeatures' has unknown component name '{part}'.");
+            requestedComponents = requestedComponents.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            computedComponents = knownRegion
+                .Where(name => requestedComponents.Contains(name, StringComparer.OrdinalIgnoreCase)).ToArray();
+            mode = string.Join(",", computedComponents);
         }
         else if (key is "grayFeatures" or "shapeHistoAll" or "shapeHistoPoint")
         {
@@ -79,8 +88,11 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
                 ? ["mean", "deviation", "entropy", "area", "min", "max", "range", "median", "skewness", "kurtosis"]
                 : ["convexity", "circularity", "compactness", "rectangularity", "eccentricity", "orientation"];
             var requested = mode.Length == 0 ? (key == "grayFeatures" ? "mean" : "convexity") : mode;
-            if (!knownNamed.Contains(requested, StringComparer.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"JLVision region feature '{key}' has unknown component name '{requested}'.");
+            var canonical = knownNamed.FirstOrDefault(name => name.Equals(requested, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"JLVision region feature '{key}' has unknown component name '{requested}'.");
+            requestedComponents = [canonical];
+            computedComponents = [canonical];
+            mode = canonical;
         }
 
         using var native = JLVisionRegions.ToNative(source);
@@ -113,13 +125,18 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
             };
 
             var result = feature.Run(args);
-            var payload = new Dictionary<string, double>(StringComparer.Ordinal) { ["value"] = result.Value };
+            var payload = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["value"] = result.Value,
+                ["requestedComponents"] = requestedComponents,
+                ["computedComponents"] = computedComponents,
+                ["schemaVersion"] = 1,
+                ["regionWidth"] = source.Width,
+                ["regionHeight"] = source.Height,
+                ["imageWidth"] = imageSource?.Width ?? 0,
+                ["imageHeight"] = imageSource?.Height ?? 0
+            };
             foreach (var (name, value) in result.Extra) payload[name] = value;
-            payload["schemaVersion"] = 1;
-            payload["regionWidth"] = source.Width;
-            payload["regionHeight"] = source.Height;
-            payload["imageWidth"] = imageSource?.Width ?? 0;
-            payload["imageHeight"] = imageSource?.Height ?? 0;
 
             using var overlaySurface = JLVisionNodeSupport.Canvas(source.Width, source.Height);
             JLVisionNodeSupport.DrawRegionRuns(overlaySurface, source, new OpenCvSharp.Scalar(80, 160, 255));
@@ -139,8 +156,12 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
                 ["region"] = VisionValue.Region(source),
                 ["overlay"] = VisionValue.Image(VisionImage.Own(overlaySurface.Clone())),
                 ["feature"] = VisionValue.String(key),
+                ["requestedComponents"] = VisionValue.String(string.Join(",", requestedComponents)),
+                ["computedComponents"] = VisionValue.String(string.Join(",", computedComponents)),
+                ["componentCount"] = VisionValue.Integer(computedComponents.Length),
                 ["diagnostics"] = VisionValue.String(JLVisionNodeSupport.Diagnostics(
                     node.Type, "standard", 0, ("found", true), ("feature", key), ("components", source.Components.Count),
+                    ("requestedComponents", requestedComponents), ("computedComponents", computedComponents),
                     ("value", result.Value), ("valuesSchemaVersion", 1), ("unit", valueUnit),
                     ("regionWidth", source.Width), ("regionHeight", source.Height),
                     ("imageWidth", imageSource?.Width ?? 0), ("imageHeight", imageSource?.Height ?? 0)))
@@ -154,6 +175,8 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
                 ["featureLabel"] = feature.Label,
                 ["parametersUsed"] = feature.Note,
                 ["value"] = result.Value,
+                ["requestedComponents"] = requestedComponents,
+                ["computedComponents"] = computedComponents,
                 ["components"] = source.Components.Count,
                 ["values"] = payload
             };

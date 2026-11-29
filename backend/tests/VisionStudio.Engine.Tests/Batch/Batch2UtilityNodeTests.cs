@@ -26,7 +26,9 @@ public sealed class Batch2UtilityNodeTests
         Assert.Equal(delayMs, (int)result.Summary["requestedMs"]!);
         Assert.Equal(Math.Round(elapsed, 3), (double)result.Summary["elapsedMs"]!);
         using var cts = new CancellationTokenSource(20);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await node.ExecuteAsync(new(new Dictionary<string, VisionValue>()), Definition(node.Type, "{\"delayMs\":600000}"), cts.Token));
+        var cancelled = await node.ExecuteAsync(new(new Dictionary<string, VisionValue>()), Definition(node.Type, "{\"delayMs\":600000}"), cts.Token);
+        Assert.True(cancelled.Outputs["cancelled"].Require<bool>("cancelled"));
+        Assert.Contains("remainingMs", cancelled.Outputs["diagnostics"].Require<string>("diagnostics"));
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await Run(node, new(), "{\"delayMs\":600001}"));
     }
 

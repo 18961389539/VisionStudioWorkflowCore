@@ -108,10 +108,13 @@ public sealed class VisionPipelineExecutor(VisionNodeRuntime nodeRuntime)
                     // 兄弟失败或本分支超时：记录为 cancelled，不抢占根因归因。
                     var reason = ResolveCancellationReason(data, regionId, branch, timeoutMs);
                     data.CancelBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, reason);
+                    // 已取消的分支不会再被 Join 消费；释放其图像等输出资源，避免等待运行结束才回收。
+                    data.ReleaseBranchResources(regionId, branch.BranchName);
                 }
                 catch (Exception ex)
                 {
                     data.FailBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, ex.Message);
+                    data.ReleaseBranchResources(regionId, branch.BranchName);
                     Interlocked.CompareExchange(ref firstFailure, ex, null);
                     foreach (var sibling in branches)
                     {

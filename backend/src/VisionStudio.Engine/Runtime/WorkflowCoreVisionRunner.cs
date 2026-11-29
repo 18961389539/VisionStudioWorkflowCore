@@ -48,6 +48,7 @@ public sealed class WorkflowCoreVisionRunner(
             data.WorkflowScope = planLease.Key;
             data.PipelineSegments = compiled.PipelineSegments;
             data.ConfigureParallelDispositions(compiled.ControlRegions);
+            data.ConfigureTryRetryEligibility(compiled.TryRetryEligibility);
             EnsureDebugSideEffectsAllowed(workflow, compiled.OrderedNodeIds, options, plans);
 
             data.BeginExecutionTimeline();
@@ -85,6 +86,10 @@ public sealed class WorkflowCoreVisionRunner(
                 error = $"Debug target '{options?.TargetNodeId}' was not reached on the executed control-flow path.";
             if (error is null && !workflowComplete)
                 error = $"Workflow Core status: {instance.Status}";
+            // 节点把取消结果交回调度层（如 flow.delay cancelled=true）时，Workflow Core 可能以
+            // “未完成但无异常”收尾；调用方主动取消仍必须是 Cancelled，而不是未知状态。
+            if (!workflowComplete && cancellationToken.IsCancellationRequested)
+                error = "Run was cancelled before completion.";
             // The internal watchdog cancels the run token, so node faults surface as cancellation messages.
             // Attribute the cause so the text agrees with the timeout error code below.
             if (error is not null && timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -126,7 +131,7 @@ public sealed class WorkflowCoreVisionRunner(
                 // so the interrupted lifecycle states are re-derived here too: data.Error is set by the node
                 // runtime whenever a node faults, including cancellation-induced faults.
                 ErrorCode = fault is null
-                    ? null
+                    ? !workflowComplete && cancellationToken.IsCancellationRequested ? VisionRunErrorCodes.Cancelled : null
                     : cancellationToken.IsCancellationRequested ? VisionRunErrorCodes.Cancelled
                     : timeout.IsCancellationRequested ? VisionRunErrorCodes.Timeout
                     : fault.Exception is NodeTimeoutException ? VisionRunErrorCodes.NodeTimeout

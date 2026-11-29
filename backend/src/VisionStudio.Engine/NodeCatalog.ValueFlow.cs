@@ -195,7 +195,7 @@ public static partial class BuiltInNodeCatalog
             "If",
             "Flow",
             [ExecIn, new("value", VisionDataType.Double), new("previous", VisionDataType.Boolean, Required: false)],
-            [new("true", VisionDataType.Control), new("false", VisionDataType.Control), new("condition", VisionDataType.Boolean), new("value", VisionDataType.Double), new("margin", VisionDataType.Double), new("diagnostics", VisionDataType.String)],
+            [new("true", VisionDataType.Control), new("false", VisionDataType.Control), new("condition", VisionDataType.Boolean), new("value", VisionDataType.Double), new("margin", VisionDataType.Double), new("distanceToNearestBoundary", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String)],
             [
                 new(
                     "operator",
@@ -219,23 +219,26 @@ public static partial class BuiltInNodeCatalog
                     new("Inside range", "range")
                 ], Description: "Threshold compares one value. Inside range checks a closed window and ignores the operator."),
                 new("tolerance", "Tolerance", "number", 1e-9, 0, 1000000, 1e-9, Group: "Condition", Description: "Used only for == and != in threshold mode. Differences must be strictly less than this band; 0 requires exact equality.", VisibleWhen: new("mode", ["threshold"])) { VisibleWhenAll = [new("operator", ["==", "!="])] },
-                new("rangeMin", "Range Minimum", "number", 0, -99999999, 99999999, 1, Group: "Condition", Description: "Inclusive lower bound used only in range mode. Must not exceed Range Maximum.", VisibleWhen: new("mode", ["range"])),
-                new("rangeMax", "Range Maximum", "number", 100, -99999999, 99999999, 1, Group: "Condition", Description: "Inclusive upper bound used only in range mode.", VisibleWhen: new("mode", ["range"])),
+                new("rangeMin", "Range Minimum", "number", 0, -99999999, 99999999, 1, Group: "Condition", Description: "Lower bound used only in range mode. Must not exceed Range Maximum.", VisibleWhen: new("mode", ["range"])),
+                new("rangeMax", "Range Maximum", "number", 100, -99999999, 99999999, 1, Group: "Condition", Description: "Upper bound used only in range mode.", VisibleWhen: new("mode", ["range"])),
+                new("includeMin", "Include Lower Bound", "boolean", true, Group: "Condition", Description: "true = value >= rangeMin; false = value > rangeMin.", VisibleWhen: new("mode", ["range"])),
+                new("includeMax", "Include Upper Bound", "boolean", true, Group: "Condition", Description: "true = value <= rangeMax; false = value < rangeMax.", VisibleWhen: new("mode", ["range"])),
                 new("hysteresis", "Hysteresis", "number", 0, 0, 1000000, 0.001, Group: "Hysteresis", Description: "Applied only when the previous condition input is connected. There is no memory across runs. 0 disables it.")
             ,
 
                 ],
-            "Compare a number and branch true or false. Threshold mode keeps the original operators, with a configurable equality tolerance. Inside-range mode checks a closed window. Hysteresis uses the optional previous condition and does not remember state across runs. Emits condition, echoed value, signed margin and JSON diagnostics.",
+            "Compare a number and branch true or false. Threshold mode keeps the original operators, with a configurable equality tolerance. Inside-range mode supports open/closed endpoints via includeMin/includeMax and reports distanceToNearestBoundary for process stability analysis. Hysteresis uses the optional previous condition and does not remember state across runs. Emits condition, echoed value, signed margin and JSON diagnostics.",
             "builtin"),
         new(
             "flow.result",
             "Result / Disposition",
             "Flow",
-            [ExecIn, new("pass", VisionDataType.Boolean)],
-            [new("pass", VisionDataType.Boolean), new("disposition", VisionDataType.String), new("resetScope", VisionDataType.Boolean), new("sticky", VisionDataType.Boolean), new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), Next],
+            [ExecIn, new("pass", VisionDataType.Boolean), new("review", VisionDataType.Boolean, Required: false)],
+            [new("pass", VisionDataType.Boolean), new("review", VisionDataType.Boolean, Required: false), new("disposition", VisionDataType.String), new("resetScope", VisionDataType.Boolean), new("sticky", VisionDataType.Boolean), new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), Next],
             [new("okLabel", "OK Label", "text", "OK", Description: "Disposition string when pass is true."),
                 new("ngLabel", "NG Label", "text", "NG", Description: "Disposition string when pass is false."),
                 new("sticky", "Sticky NG", "boolean", false, Group: "Disposition", Description: "When true, an NG in this scope stays NG across later writes until a reset; default false keeps overwrite so a retry that finally passes can clear the earlier NG."),
+                new("reviewLabel", "Review Label", "text", "REVIEW", Group: "Disposition", Description: "Third disposition used when review=true; must be non-empty and distinct from the OK/NG labels."),
                 new("reset", "Reset Scope Before Writing", "boolean", false, Group: "Disposition", Description: "Clears the disposition of this scope before applying pass, which is the explicit way to recover from a sticky NG."),
 
 

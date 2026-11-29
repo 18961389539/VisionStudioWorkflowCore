@@ -246,10 +246,35 @@ public sealed class SpurGearNode : IVisionNodeExecutor
         var overPins = d * Math.Cos(alpha) / Math.Cos(alphaPin) + pin;
         if (teeth % 2 == 1) overPins = d * Math.Cos(alpha) / Math.Cos(alphaPin) * Math.Cos(Math.PI / (2 * teeth)) + pin;
 
+        // 齿轮公式审计：标准/版本、变位修正、跨齿数选择规则与直齿假设全部随结果落盘。
+        var formulaAuditJson = JsonSerializer.Serialize(new
+        {
+            standard = "ISO 21771 simplified involute (2D spur)",
+            formulaVersion = "gear-math-v1",
+            helixAngleDeg = 0,
+            helixAssumedZero = true,
+            profileShift = shift,
+            profileShiftApplied = Math.Abs(shift) > 1e-12,
+            spanTeeth = k,
+            spanTeethSelection = "k=round(z*alpha/pi+0.5)",
+            module,
+            teeth,
+            pressureAngleDeg = alpha * 180 / Math.PI,
+            pinDiameter = pin,
+            pinDiameterSource = pinParam > 0 ? "parameter" : "auto-1.728m",
+            terms = new
+            {
+                pitchDiameter = d, baseDiameter = db, outsideDiameter = da, rootDiameter = df,
+                circularPitch, involuteAlpha = invAlpha, spanLength = span, baseToothThickness = baseTooth,
+                invPin, overPins
+            }
+        });
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("module", module), ("teeth", teeth),
             ("pressureAngleDeg", alpha * 180 / Math.PI), ("profileShift", shift), ("spanTeeth", k),
             ("pitchDiameter", d), ("baseDiameter", db), ("outsideDiameter", da), ("rootDiameter", df),
             ("pinDiameter", pin), ("pinDiameterSource", pinParam > 0 ? "parameter" : "auto"),
+            ("formulaStandard", "ISO 21771 simplified involute (2D spur)"), ("formulaVersion", "gear-math-v1"),
+            ("spanTeethSelection", "k=round(z*alpha/pi+0.5)"), ("helixAngleDeg", 0), ("helixAssumedZero", true),
             ("unit", unit), ("dimensionalUseAllowed", dimensionalUseAllowed));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -262,6 +287,12 @@ public sealed class SpurGearNode : IVisionNodeExecutor
                 ["baseToothThickness"] = VisionValue.Double(baseTooth),
                 ["autoPinDiameter"] = VisionValue.Double(1.728 * module),
                 ["pinDiameterSource"] = VisionValue.String(pinParam > 0 ? "parameter" : "auto"),
+                ["formulaStandard"] = VisionValue.String("ISO 21771 simplified involute (2D spur)"),
+                ["formulaVersion"] = VisionValue.String("gear-math-v1"),
+                ["spanTeethSelection"] = VisionValue.String("k=round(z*alpha/pi+0.5)"),
+                ["profileShiftApplied"] = VisionValue.Boolean(Math.Abs(shift) > 1e-12),
+                ["helixAngleDeg"] = VisionValue.Double(0), ["helixAssumedZero"] = VisionValue.Boolean(true),
+                ["formulaAuditJson"] = VisionValue.String(formulaAuditJson),
                 ["unit"] = VisionValue.String(unit), ["dimensionalUseAllowed"] = VisionValue.Boolean(dimensionalUseAllowed),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
@@ -271,6 +302,9 @@ public sealed class SpurGearNode : IVisionNodeExecutor
                 ["rootDiameter"] = df, ["circularPitch"] = circularPitch, ["spanTeeth"] = k, ["spanLength"] = span,
                 ["pinDiameter"] = pin, ["measurementOverPins"] = overPins, ["baseToothThickness"] = baseTooth,
                 ["autoPinDiameter"] = 1.728 * module, ["pinDiameterSource"] = pinParam > 0 ? "parameter" : "auto",
+                ["formulaStandard"] = "ISO 21771 simplified involute (2D spur)", ["formulaVersion"] = "gear-math-v1",
+                ["spanTeethSelection"] = "k=round(z*alpha/pi+0.5)", ["profileShiftApplied"] = Math.Abs(shift) > 1e-12,
+                ["helixAngleDeg"] = 0, ["helixAssumedZero"] = true, ["formulaAuditJson"] = formulaAuditJson,
                 ["unit"] = unit, ["dimensionalUseAllowed"] = dimensionalUseAllowed,
                 ["module"] = module, ["teeth"] = teeth, ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             }));
@@ -390,11 +424,20 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
         var shares = contributions.Select((c, index) =>
         {
             var sigma = c.Plus / 6 + c.Minus / 6;
+            var signedNominal = c.Sign * c.Nominal;
+            var upperContribution = signedNominal + (c.Sign > 0 ? c.Plus : c.Minus);
+            var lowerContribution = signedNominal - (c.Sign > 0 ? c.Minus : c.Plus);
             var item = new Dictionary<string, object?>
             {
-                ["name"] = c.Name, ["sign"] = c.Sign, ["nominal"] = Math.Round(c.Sign * c.Nominal, 6),
+                ["name"] = c.Name, ["sign"] = c.Sign, ["nominal"] = Math.Round(signedNominal, 6),
+                ["signedNominal"] = Math.Round(signedNominal, 6),
+                // 图纸口径的上下偏差与符号无关，单独保留，避免审查时从 sign 反推。
+                ["plusDeviation"] = Math.Round(c.Plus, 6), ["minusDeviation"] = Math.Round(c.Minus, 6),
                 ["upper"] = Math.Round(c.Sign > 0 ? c.Plus : c.Minus, 6),
                 ["lower"] = Math.Round(c.Sign > 0 ? c.Minus : c.Plus, 6),
+                // 该环对尺寸链极值的带符号贡献：直接相加即可复核 worstCaseMax/Min。
+                ["upperContribution"] = Math.Round(upperContribution, 6),
+                ["lowerContribution"] = Math.Round(lowerContribution, 6),
                 ["sigma"] = Math.Round(sigma, 6),
                 ["nominalSource"] = index < wiredPorts.Length && wiredPorts[index] ? "port" : "json"
             };
@@ -505,7 +548,8 @@ public sealed class DatumReferenceFrameNode : IVisionNodeExecutor
         var secondaryAngle = secondary.Line.AngleDeg;
 
         double? originOffset = null;
-        if (context.TryGetValue("tertiary", out var tertiaryValue))
+        var tertiaryProvided = context.TryGetValue("tertiary", out var tertiaryValue);
+        if (tertiaryProvided)
         {
             var tertiary = tertiaryValue.Require<VisionPoint2D>("tertiary");
             ToleranceGeometry.Finite(tertiary.X, tertiary.Y);
@@ -533,32 +577,36 @@ public sealed class DatumReferenceFrameNode : IVisionNodeExecutor
             intersectionDistanceToSegments = Math.Round(intersectionDistanceToSegments, 6),
             intersectionDistanceA = Math.Round(intersectionDistanceA, 6),
             intersectionDistanceB = Math.Round(intersectionDistanceB, 6),
-            originUnreliable, datumValid
+            originUnreliable, datumValid, tertiaryProvided, originOffset
         });
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("datum", name),
             ("orthogonalityErrorDeg", orthogonality), ("primaryAngleDeg", angle), ("secondaryAngleDeg", secondaryAngle),
             ("withinTolerance", within), ("unit", unit), ("conditionNumber", conditionNumber),
             ("intersectionDistanceToSegments", intersectionDistanceToSegments),
-            ("originUnreliable", originUnreliable), ("datumValid", datumValid),
+            ("originUnreliable", originUnreliable), ("datumValid", datumValid), ("tertiaryProvided", tertiaryProvided),
             ("maxConditionNumber", maxConditionNumber), ("maxIntersectionDistance", maxIntersectionDistance));
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
+        var outputs = new Dictionary<string, VisionValue>
             {
                 ["found"] = VisionValue.Boolean(true), ["pose"] = VisionValue.Pose(pose),
                 ["origin"] = VisionValue.Point(origin), ["primaryAngleDeg"] = VisionValue.Double(angle),
                 ["secondaryAngleDeg"] = VisionValue.Double(secondaryAngle), ["orthogonalityErrorDeg"] = VisionValue.Double(orthogonality),
-                ["originOffset"] = originOffset is { } offset ? VisionValue.Double(offset) : VisionValue.Double(0),
+                ["tertiaryProvided"] = VisionValue.Boolean(tertiaryProvided),
                 ["conditionNumber"] = VisionValue.Double(conditionNumber),
                 ["intersectionDistanceToSegments"] = VisionValue.Double(intersectionDistanceToSegments),
                 ["originUnreliable"] = VisionValue.Boolean(originUnreliable),
                 ["datumValid"] = VisionValue.Boolean(datumValid),
                 ["datumJson"] = VisionValue.String(payload), ["withinTolerance"] = VisionValue.Boolean(within),
                 ["diagnostics"] = VisionValue.String(diagnostics)
-            },
+            };
+        // 未连接 tertiary 时省略 originOffset：0 是合法真实值，不能用它表达“没有提供”。
+        if (originOffset is { } tertiaryOffset) outputs["originOffset"] = VisionValue.Double(tertiaryOffset);
+        return ValueTask.FromResult(new NodeExecutorResult(
+            outputs,
             new Dictionary<string, object?>
             {
                 ["found"] = true, ["datum"] = name, ["origin"] = origin, ["orthogonalityErrorDeg"] = orthogonality,
                 ["primaryAngleDeg"] = angle, ["secondaryAngleDeg"] = secondaryAngle, ["originOffset"] = originOffset,
+                ["tertiaryProvided"] = tertiaryProvided,
                 ["withinTolerance"] = within, ["unit"] = unit, ["conditionNumber"] = conditionNumber,
                 ["intersectionDistanceToSegments"] = intersectionDistanceToSegments,
                 ["originUnreliable"] = originUnreliable, ["datumValid"] = datumValid,

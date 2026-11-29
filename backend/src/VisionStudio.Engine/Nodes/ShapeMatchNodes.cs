@@ -560,18 +560,23 @@ var debugImage = context.TryGetValue("debugImage", out _)
             ["poseValid"] = VisionValue.Boolean(true),
             ["poseThetaDeg"] = VisionValue.Double(currentPose.ThetaDeg),
             ["deltaThetaDeg"] = VisionValue.Double(thetaDeg),
+            ["anglePeriodDeg"] = VisionValue.Double(anglePeriodDeg),
+            ["normalizedAngleDifferenceDeg"] = VisionValue.Double(thetaDeg),
             ["referenceIntegrity"] = VisionValue.String(referenceIntegrity),
             ["basePose"] = VisionValue.Pose(basePose)
         };
         if (poseQuality is { } qualityOut) outputs["poseQuality"] = VisionValue.Double(qualityOut);
-        var overlays = new List<VisionOverlay>();
+        // 参考 ROI 与修正后 ROI 同时可见：非对称特征落错侧时能直接看出来，而不是只看 Δθ。
+        List<VisionOverlay> overlays =
+        [
+            .. RoiDebugOverlays(roi, "roi-transform-base", "基准 ROI", "#faad14"),
+            .. RoiDebugOverlays(transformed, "roi-transform-corrected", "修正后 ROI", "#13c2c2")
+        ];
         if (debugImage is not null)
         {
             // A cloned pass-through image gives the run-image viewer the same coordinate space
             // in which both ROIs and the base/current poses are defined.
             outputs["image"] = VisionValue.Image(debugImage.CloneOwned());
-            overlays.AddRange(RoiDebugOverlays(roi, "roi-transform-base", "基准 ROI", "#faad14"));
-            overlays.AddRange(RoiDebugOverlays(transformed, "roi-transform-corrected", "修正后 ROI", "#13c2c2"));
             overlays.Add(new VisionOverlay("roi-transform-base-pose", VisionOverlayType.Point,
                 Label: "基准位姿", X: basePose.X, Y: basePose.Y, Stroke: "#faad14", StrokeWidth: 3));
             overlays.Add(new VisionOverlay("roi-transform-base-pose-label", VisionOverlayType.Text,
@@ -593,6 +598,8 @@ var debugImage = context.TryGetValue("debugImage", out _)
             {
                 ["roiType"] = transformed.Type.ToString(),
                 ["thetaDeg"] = Math.Round(thetaDeg, 4),
+                ["anglePeriodDeg"] = anglePeriodDeg,
+                ["normalizedAngleDifferenceDeg"] = Math.Round(thetaDeg, 4),
                 ["basePose"] = $"{basePose.X:0.##},{basePose.Y:0.##},{basePose.ThetaDeg:0.##}",
                 ["currentPose"] = $"{currentPose.X:0.##},{currentPose.Y:0.##},{currentPose.ThetaDeg:0.##}",
                 ["regionCenter"] = $"{center.X:0.##},{center.Y:0.##}",

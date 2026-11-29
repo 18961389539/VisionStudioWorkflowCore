@@ -40,7 +40,6 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
         var tolerance = node.GetDouble("tolerance", 0);
         if (!double.IsFinite(tolerance) || tolerance is < 0 or > 1_000_000)
             throw new InvalidOperationException("tolerance.profile tolerance must be finite within 0..1000000 (0 disables).");
-
         var samples = context.Require<IReadOnlyList<VisionPoint2D>>("samples");
         if (samples.Count > ToleranceGeometry.MaxPoints)
             throw new InvalidOperationException(
@@ -56,6 +55,16 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
         if (hasLine == hasCircle)
             throw new InvalidOperationException(
                 "tolerance.profile requires exactly one nominal: nominalLine or nominalCircle.");
+
+        var gateEnabled = tolerance > 0;
+        var measurementOnly = node.GetBool("measurementOnly", false);
+        // tolerance=0 不再静默算合格：报告场景必须显式声明 measurementOnly，避免配方漏配公差被当成 PASS。
+        if (!gateEnabled && !measurementOnly)
+            throw new InvalidOperationException(
+                "tolerance.profile tolerance=0 disables the gate; set measurementOnly=true to report the profile without a judgement.");
+        var unit = node.GetString("unit", "px").Trim();
+        if (unit.Length is < 1 or > 16)
+            throw new InvalidOperationException("tolerance.profile unit must be 1..16 characters (label only, no conversion).");
 
         var deviations = new double[samples.Count];
         var nominalRadius = 0d;
@@ -148,8 +157,7 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
 
         var worstPointIndex = mode == "unilateralinside" ? minIndex : maxIndex;
         var worstSignedDeviation = deviations[worstPointIndex];
-        var gateEnabled = tolerance > 0;
-        var within = !gateEnabled || (profile <= tolerance + epsilon && crossed == 0);
+        var within = gateEnabled && profile <= tolerance + epsilon && crossed == 0;
 
         // 稀疏采样会漏掉两点之间的窄高点：贴着公差上限时要求加密复测，而不是直接放行。
         // 圆基准用弦高 s²/(8R) 作误差上界；直线基准没有曲率可依，取保守的半个采样间距。
@@ -160,11 +168,13 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
         var denseResampleRequired = !samplingDensitySufficient && within && profile > tolerance * 0.8;
         if (denseResampleRequired) within = false;
 
-        var reason = !gateEnabled ? "tolerance-disabled"
+        var reason = !gateEnabled ? "measurement-only"
             : crossed > 0 ? "crossed-material-side"
             : profile > tolerance + epsilon ? "profile-exceeded"
             : denseResampleRequired ? "dense-resample-required"
             : "ok";
+        var evaluationState = !gateEnabled ? "not-evaluated" : within ? "pass" : "fail";
+        var calibrationSource = unit.Equals("px", StringComparison.OrdinalIgnoreCase) ? "pixel-uncalibrated" : "declared-unit";
         var worstPoint = samples[worstPointIndex];
 
         var diagnostics = CoordinateValidation.Diagnostics(
@@ -177,6 +187,8 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
             ("meanSampleSpacing", meanSampleSpacing), ("maxAdjacentPointDistance", maxAdjacentPointDistance),
             ("samplingErrorBoundPx", samplingErrorBoundPx),
             ("coverageLength", coverageLength), ("samplingDensitySufficient", samplingDensitySufficient),
+            ("gateEnabled", gateEnabled), ("measurementOnly", measurementOnly), ("unit", unit),
+            ("calibrationSource", calibrationSource), ("evaluationState", evaluationState),
             ("reason", reason), ("withinTolerance", within));
 
         return ValueTask.FromResult(new NodeExecutorResult(
@@ -200,6 +212,10 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
                 ["samplingErrorBoundPx"] = VisionValue.Double(samplingErrorBoundPx),
                 ["coverageLength"] = VisionValue.Double(coverageLength),
                 ["samplingDensitySufficient"] = VisionValue.Boolean(samplingDensitySufficient),
+                ["gateEnabled"] = VisionValue.Boolean(gateEnabled),
+                ["evaluationState"] = VisionValue.String(evaluationState),
+                ["unit"] = VisionValue.String(unit),
+                ["calibrationSource"] = VisionValue.String(calibrationSource),
                 ["reason"] = VisionValue.String(reason),
                 ["withinTolerance"] = VisionValue.Boolean(within),
                 ["diagnostics"] = VisionValue.String(diagnostics)
@@ -215,6 +231,8 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
                 ["samplingErrorBoundPx"] = samplingErrorBoundPx, ["coverageLength"] = coverageLength,
                 ["samplingDensitySufficient"] = samplingDensitySufficient,
                 ["nominal"] = hasLine ? "line" : "circle", ["nominalType"] = hasLine ? "line" : "circle",
+                ["gateEnabled"] = gateEnabled, ["evaluationState"] = evaluationState,
+                ["unit"] = unit, ["calibrationSource"] = calibrationSource,
                 ["reason"] = reason, ["withinTolerance"] = within,
                 ["diagnostics"] = diagnostics
             }));

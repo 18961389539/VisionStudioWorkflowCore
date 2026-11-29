@@ -247,6 +247,9 @@ public static class Batch5PrecisionCatalog
                 new("ignoredStationsJson", VisionDataType.String, Required: false), new("acceptanceMetric", VisionDataType.String),
                 new("axialSpanUsed", VisionDataType.Double), new("axialCoverageRatio", VisionDataType.Double),
                 new("minAxialCoverageRatio", VisionDataType.Double),
+                new("requestedSpan", VisionDataType.Double), new("fitSpan", VisionDataType.Double), new("lineSpan", VisionDataType.Double),
+                new("extrapolatePx", VisionDataType.Double), new("extrapolatedLine", VisionDataType.Line2D, Required: false),
+                new("angleUncertaintyDeg", VisionDataType.Double, Required: false),
                 new("sampleCount", VisionDataType.Integer, Required: false),
                 new("ignoredCount", VisionDataType.Integer, Required: false),
                 new("searchLine", VisionDataType.Line2D),
@@ -292,10 +295,12 @@ public static class Batch5PrecisionCatalog
                     [new("All points (maximum residual)", "all"), new("Robust inliers (RMS)", "robust")],
                     Description: "Default all prevents outlier rejection from hiding defects. robust explicitly accepts the post-rejection RMS."),
                 new("minAxialCoverageRatio", "Min Axial Coverage (0=off)", "number", 0, 0, 1, 0.05, Group: "Fit",
-                    Description: "Require the used edge points to span at least this fraction of the caliper span. Count alone is not enough: three clustered points can fit a numerically stable line that says nothing about the measured edge.")
+                    Description: "Require the used edge points to span at least this fraction of the caliper span. Count alone is not enough: three clustered points can fit a numerically stable line that says nothing about the measured edge."),
+                new("extrapolatePx", "Extrapolate Line (0=off)", "number", 0, 0, 100000, 0.5, Unit: "px", Group: "Output",
+                    Description: "Extend the fitted line this far on both ends into extrapolatedLine without changing line. fitSpan/requestedSpan/lineSpan make the measured versus extrapolated extent explicit so downstream position checks cannot mistake an extrapolated segment for measured support.")
             ,
                 ],
-            "Caliper line measurement with orthogonal RMS fit error, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Out-of-image profiles are clipped without changing their direction and the visible profile lines are shown in the result. Green points were used for the fit; orange points were ignored. Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and the parallel sampling layout into the current image. ROI inputs are already in current image coordinates. The minimum valid caliper gate is checked after outlier rejection.",
+            "Caliper line measurement with orthogonal RMS fit error, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Out-of-image profiles are clipped without changing their direction and the visible profile lines are shown in the result. Green points were used for the fit; orange points were ignored. requestedSpan is the requested caliper span, fitSpan is the extent of the returned fitted line from retained points, lineSpan adds extrapolatePx on both ends, and angleUncertaintyDeg is the slope standard error from the retained residuals and axial spread (omitted when not estimable). Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and the parallel sampling layout into the current image. ROI inputs are already in current image coordinates. The minimum valid caliper gate is checked after outlier rejection.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true), RoiImageBindings: [new("roi", "image")]),
         new(
@@ -312,6 +317,10 @@ public static class Batch5PrecisionCatalog
             [
                 new("image", VisionDataType.Image),
                 new("found", VisionDataType.Boolean),
+                new("sourceBitDepth", VisionDataType.Integer),
+                new("normalizationMode", VisionDataType.String),
+                new("grayScale", VisionDataType.Double),
+                new("contrastUnit", VisionDataType.String),
                 new("circle", VisionDataType.Circle, Required: false),
                 new("center", VisionDataType.Point2D, Required: false),
                 new("radius", VisionDataType.Double, Required: false),
@@ -349,7 +358,16 @@ public static class Batch5PrecisionCatalog
                     VisibleWhen: new("samplingMode", ["step"])),
                 new("radialBand", "Radial Search Half-Width", "number", 8, 1, 500, 1, Unit: "px", Group: "Sampling",
                     Description: "Searches from max(0, nominal radius minus this value) to nominal radius plus this value; the radial search never crosses the center."),
-                new("minContrast", "Min Contrast", "number", 8, 0, 255, 1, Unit: "gray", Group: "Sampling", Description: "Minimum edge contrast in gray levels required to accept a spoke sample."),
+                new("minContrast", "Min Contrast", "number", 8, 0, 255, 1, Unit: "gray", Group: "Sampling", Description: "Minimum edge contrast in 8-bit gray levels required to accept a spoke sample."),
+                new("inputBitDepth", "Input Bit Depth", "select", "auto", Group: "Sampling", Options:
+                [
+                    new("Auto (UInt16 full range)", "auto"),
+                    new("8 bit", "8"),
+                    new("10 bit", "10"),
+                    new("12 bit", "12"),
+                    new("14 bit", "14"),
+                    new("16 bit", "16")
+                ], Description: "Effective bit depth of a UInt16 source. Auto keeps the legacy full-range 1/257 mapping; 10/12/14/16 maps 0..(2^bits-1) to 0..255 so minContrast keeps its physical meaning. Ignored for 8-bit images. sourceBitDepth/normalizationMode/grayScale record what actually happened."),
                 new("polarity", "Polarity", "select", "Any", Options:
                 [
                     new("Any", "Any"),
@@ -385,7 +403,7 @@ public static class Batch5PrecisionCatalog
                 new("maxAngularGapDeg", "Max Angular Gap (0=off)", "number", 0, 0, 360, 1, Unit: "deg", Group: "Coverage",
                     Description: "Reject the fit when the largest angular hole between used spokes exceeds this, even if total coverage passes.")
             ],
-            "Caliper circle measurement with selectable radial sampling, edge direction, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Each radial segment is clipped to the image while preserving its direction. Optional rigid px-to-px transform maps the reference circle input/nominal center and arc angles into the current image; do not also supply an already corrected circle. ROI inputs are already in current image coordinates. Without transform the optional circle input is used directly in the current image. The minimum valid caliper gate is checked after outlier rejection.",
+            "Caliper circle measurement with selectable radial sampling, edge direction, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale. For UInt16 sources inputBitDepth selects the normalization: auto keeps the legacy full-range 1/257 mapping, while 10/12/14/16 maps 0..(2^bits-1) to 0..255 so minContrast is physically comparable. sourceBitDepth/normalizationMode/grayScale/contrastUnit (8-bit-gray-levels) record the actual conversion; the 8-bit path is unchanged. Each radial segment is clipped to the image while preserving its direction. Optional rigid px-to-px transform maps the reference circle input/nominal center and arc angles into the current image; do not also supply an already corrected circle. ROI inputs are already in current image coordinates. Without transform the optional circle input is used directly in the current image. The minimum valid caliper gate is checked after outlier rejection.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true), RoiImageBindings: [new("roi", "image")]),
         new(
@@ -599,6 +617,7 @@ public static class Batch5PrecisionCatalog
                 new("poseSource", VisionDataType.String, Required: false), new("poseValid", VisionDataType.Boolean, Required: false),
                 new("poseQuality", VisionDataType.Double, Required: false),
                 new("poseThetaDeg", VisionDataType.Double, Required: false), new("deltaThetaDeg", VisionDataType.Double, Required: false),
+                new("anglePeriodDeg", VisionDataType.Double, Required: false), new("normalizedAngleDifferenceDeg", VisionDataType.Double, Required: false),
                 new("basePose", VisionDataType.Pose2D, Required: false),
                 new("referenceIntegrity", VisionDataType.String, Required: false),
                 new("referenceHash", VisionDataType.String, Required: false),
@@ -644,7 +663,7 @@ public static class Batch5PrecisionCatalog
             ,
 
                 ],
-            "Rigid ROI follow after locate: p' = R(dTheta)(p − base) + current. Reference capture is atomic: image bytes, dimensions, SHA-256 hash, base/current pose, ROI version and UTC time are emitted together; a validation failure leaves the previous complete reference untouched. currentPose port wins over currentX/Y/Theta parameters and a bad port fails explicitly (poseSource reports which was used); poseQuality can gate on locator confidence. Wire: currentPose from matching; roi → measurement ROI ports; transform → measurement transform. Output transform maps ReferenceImage→CurrentImage. anglePeriodDeg 180 for half-turn-symmetric models, 360 when orientation is unique. Rotated rectangles become polygons. Do not transform already-corrected geometry twice.",
+            "Rigid ROI follow after locate: p' = R(dTheta)(p − base) + current. Reference capture is atomic: image bytes, dimensions, SHA-256 hash, base/current pose, ROI version and UTC time are emitted together; a validation failure leaves the previous complete reference untouched. currentPose port wins over currentX/Y/Theta parameters and a bad port fails explicitly (poseSource reports which was used); poseQuality can gate on locator confidence. Wire: currentPose from matching; roi → measurement ROI ports; transform → measurement transform. Output transform maps ReferenceImage→CurrentImage. deltaThetaDeg/normalizedAngleDifferenceDeg are folded into ±anglePeriodDeg/2 and anglePeriodDeg is echoed, so a 180° symmetry cannot be mistaken for a unique orientation. Overlays draw both the reference and transformed ROI (even without debugImage) so an asymmetric feature on the wrong side is visible. Rotated rectangles become polygons. Do not transform already-corrected geometry twice.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true), Frames: [new(NodeImageFramePolicy.InputFrame, InputPort: "debugImage", FallbackFrame: "CurrentImage", Transform: NodeTransformFramePolicy.RoiReference)], OutputFrames: [new(NodeOutputFrameSource.ImageInput, OutputPort: "roi", InputPort: "debugImage")], RoiImageBindings: [new("roi", "debugImage")]),
         new("contour.fromMask", "Contour From Mask", "Contour", [new("exec", VisionDataType.Control), new("image", VisionDataType.Image)],

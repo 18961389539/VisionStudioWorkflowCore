@@ -127,6 +127,12 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                     Stroke: "#91d5ff", StrokeWidth: 0.8));
 
                 var profile = SubpixelEdgeCore.SampleProfile(gray, mask, profileStart, profileEnd, sampleWidth, out _, out var spacing, cancellationToken);
+                var (validSegments, longestSegment) = ProfileSegments(profile);
+                var profileDx = profileEnd.X - profileStart.X;
+                var profileDy = profileEnd.Y - profileStart.Y;
+                var profileLength = MeasurementMath.Hypot(profileDx, profileDy);
+                var directionX = profileLength > 0 ? profileDx / profileLength : 0;
+                var directionY = profileLength > 0 ? profileDy / profileLength : 0;
                 var measurement = JLVisionPairMeasurement.Find(profile, spacing, polarity, threshold, cancellationToken);
                 var qualified = measurement.Pairs.Where(pair => pair.Width >= minimum - 1e-9
                     && (maximum == 0 || pair.Width <= maximum + 1e-9)).ToArray();
@@ -136,7 +142,8 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                     else noPair++;
                     var missReason = measurement.Pairs.Count > 0 ? "no-pair-within-width-range" : measurement.Reason;
                     stations.Add(CaliperStation.Miss(i, missReason, profileClamped, measurement.SampleCount, measurement.Pairs.Count,
-                        includeProfiles ? DownsampleProfile(profile, profileSampleCap) : null));
+                        includeProfiles ? DownsampleProfile(profile, profileSampleCap) : null,
+                        profileStart, profileEnd, spacing, directionX, directionY, validSegments, longestSegment));
                     continue;
                 }
 
@@ -153,6 +160,7 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 stations.Add(new CaliperStation(i, true, "ok", selected.Width, selected.Strength, first, second, center,
                     selected.FirstAmplitude, selected.SecondAmplitude, measurement.SampleCount, qualified.Length,
                     measurement.Pairs.Count - qualified.Length, profileClamped,
+                    profileStart, profileEnd, spacing, directionX, directionY, validSegments, longestSegment,
                     includeProfiles ? DownsampleProfile(profile, profileSampleCap) : null));
 
                 overlays.Add(VisionGeometryHelpers.OverlayLine($"caliper-array-width-{i}", new(first, second), "#52c41a", 2));
@@ -289,6 +297,24 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
         finally { owned?.Dispose(); }
     }
 
+    /// <summary>有效连续段数/最长段：ROI 空洞会切断剖面，给下游一个可复算的连续性证据。</summary>
+    private static (int Segments, int Longest) ProfileSegments(double[] profile)
+    {
+        var segments = 0;
+        var longest = 0;
+        for (var index = 0; index < profile.Length;)
+        {
+            while (index < profile.Length && !double.IsFinite(profile[index])) index++;
+            var start = index;
+            while (index < profile.Length && double.IsFinite(profile[index])) index++;
+            var length = index - start;
+            if (length == 0) continue;
+            segments++;
+            longest = Math.Max(longest, length);
+        }
+        return (segments, longest);
+    }
+
     private static double[]? DownsampleProfile(double[] profile, int cap)
     {
         if (profile.Length == 0) return [];
@@ -318,10 +344,20 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
         int PairCount,
         int RejectedByWidth,
         bool ProfileClipped,
+        VisionPoint2D? ProfileStart,
+        VisionPoint2D? ProfileEnd,
+        double? Spacing,
+        double? DirectionX,
+        double? DirectionY,
+        int ValidSegmentCount,
+        int LongestValidSegment,
         double[]? Profile)
     {
-        public static CaliperStation Miss(int index, string reason, bool clipped = false, int sampleCount = 0, int candidatePairs = 0, double[]? profile = null)
-            => new(index, false, reason, null, null, null, null, null, null, null, sampleCount, 0, candidatePairs, clipped, profile);
+        public static CaliperStation Miss(int index, string reason, bool clipped = false, int sampleCount = 0, int candidatePairs = 0,
+            double[]? profile = null, VisionPoint2D? profileStart = null, VisionPoint2D? profileEnd = null, double? spacing = null,
+            double? directionX = null, double? directionY = null, int validSegmentCount = 0, int longestValidSegment = 0)
+            => new(index, false, reason, null, null, null, null, null, null, null, sampleCount, 0, candidatePairs, clipped,
+                profileStart, profileEnd, spacing, directionX, directionY, validSegmentCount, longestValidSegment, profile);
 
         public Dictionary<string, object?> ToJsonObject()
         {
@@ -335,6 +371,18 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["rejectedByWidth"] = RejectedByWidth,
                 ["profileClipped"] = ProfileClipped
             };
+            // includeProfiles 之外的坐标契约也保留：只有灰度数组无法复原亚像素位置，也无法解释 ROI 空洞。
+            if (ProfileStart is not null) map["profileStart"] = Point(ProfileStart.Value);
+            if (ProfileEnd is not null) map["profileEnd"] = Point(ProfileEnd.Value);
+            if (Spacing is not null) map["spacing"] = Round(Spacing.Value);
+            if (DirectionX is not null && DirectionY is not null)
+                map["profileDirection"] = new { x = Round(DirectionX.Value), y = Round(DirectionY.Value) };
+            if (Profile is not null)
+            {
+                map["validSegmentCount"] = ValidSegmentCount;
+                map["longestValidSegment"] = LongestValidSegment;
+                map["profile"] = Profile.Select(Round).ToArray();
+            }
             if (Width is not null) map["width"] = Round(Width.Value);
             if (Strength is not null) map["strength"] = Round(Strength.Value);
             if (Point1 is not null) map["point1"] = Point(Point1.Value);
@@ -342,7 +390,6 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
             if (Center is not null) map["center"] = Point(Center.Value);
             if (FirstAmplitude is not null) map["firstAmplitude"] = Round(FirstAmplitude.Value);
             if (SecondAmplitude is not null) map["secondAmplitude"] = Round(SecondAmplitude.Value);
-            if (Profile is not null) map["profile"] = Profile.Select(Round).ToArray();
             return map;
         }
 

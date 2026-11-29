@@ -176,7 +176,7 @@ public sealed class LoopNodeTests
         Assert.Equal(success, result.Success);
         if (!success)
         {
-            Assert.Contains("did not execute in this iteration", result.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("did not execute in iteration", result.Error, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(VisionRunErrorCodes.NodeFailure, result.ErrorCode);
             Assert.Contains(result.NodeReports, report => report.NodeId == "loop" && !report.Success);
         }
@@ -198,8 +198,22 @@ public sealed class LoopNodeTests
         var result = await provider.GetRequiredService<WorkflowCoreVisionRunner>().RunAsync(
             WithFreshCondition(workflow with { Nodes = nodes, Edges = edges }));
         Assert.False(result.Success);
-        Assert.Contains("did not execute in this iteration", result.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("did not execute in iteration 1", result.Error, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(1, result.NodeReports.Count(report => report.NodeId == "body"));
+    }
+
+    [Fact]
+    public void WhileConditionOutsideBody_ProducesCompileWarning()
+    {
+        var workflow = WhileWorkflow(stopAfter: 999, maxIterations: 2);
+        var nodes = workflow.Nodes.Select(node => node.Id == "start" ? Node("start", "test.counter", "{\"stopAfter\":999}") : node).ToArray();
+        var edges = workflow.Edges.Select(edge => edge.Id == "cond" ? edge with { SourceNodeId = "start" } : edge).ToArray();
+        var compiled = new VisionWorkflowCompiler(Registry()).Compile(workflow with { Nodes = nodes, Edges = edges });
+
+        var warning = Assert.Single(compiled.Warnings);
+        Assert.Equal("flow.while.condition-outside-body", warning.Code);
+        Assert.Equal("loop", warning.NodeId);
+        Assert.Contains("constant across iterations", warning.Message);
     }
 
     [Fact]
@@ -369,6 +383,7 @@ public sealed class LoopNodeTests
         services.AddTransient<VisionNodeStep>();
         services.AddTransient<VisionPipelineStep>();
         services.AddTransient<VisionLoopStep>();
+        services.AddTransient<VisionForEachCompletionStep>();
         services.AddSingleton<WorkflowPlanCache>();
         services.AddTransient<WorkflowCoreVisionRunner>();
         services.AddSingleton<WorkflowDebugSessionService>();

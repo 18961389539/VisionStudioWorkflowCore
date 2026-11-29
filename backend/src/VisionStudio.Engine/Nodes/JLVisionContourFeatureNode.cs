@@ -66,6 +66,7 @@ public sealed class JLVisionContourFeatureNode : IVisionNodeExecutor
             throw new InvalidOperationException($"JLVision contour feature '{key}' requires a contour2 input.");
 
         JlXLDCont? second = null;
+        VisionContour? secondContour = null;
         try
         {
             if (feature.NeedsSecond)
@@ -73,7 +74,8 @@ public sealed class JLVisionContourFeatureNode : IVisionNodeExecutor
                 var secondContours = context.Require<IReadOnlyList<VisionContour>>("contour2");
                 if (secondContours.Count == 0) throw new InvalidOperationException("第二组轮廓为空，无法计算轮廓间特征。");
                 secondIndex = AdvancedJl.Integer(node, "secondIndex", 0, 0, secondContours.Count - 1);
-                second = ToXld(secondContours[secondIndex]);
+                secondContour = secondContours[secondIndex];
+                second = ToXld(secondContour);
             }
 
             using var primary = ToXld(selectedContour);
@@ -102,9 +104,62 @@ public sealed class JLVisionContourFeatureNode : IVisionNodeExecutor
                 : "count";
             var valueUnit = valueKind == "area" ? "px²" : valueKind == "length" ? "px" : "count";
             var selectedContours = new[] { selectedContour };
-            var viewport = JLVisionNodeSupport.PreviewViewport(selectedContour.Points);
+            var viewportPoints = selectedContour.Points.ToList();
+            if (secondContour is not null) viewportPoints.AddRange(secondContour.Points);
+            if (key is "distanceLc" or "distanceSc")
+            {
+                viewportPoints.Add(new VisionPoint2D(column, row));
+                viewportPoints.Add(new VisionPoint2D(column2, row2));
+            }
+            else if (key == "distancePc")
+            {
+                viewportPoints.Add(new VisionPoint2D(column, row));
+            }
+            var viewport = JLVisionNodeSupport.PreviewViewport(viewportPoints);
             using var overlaySurface = JLVisionNodeSupport.Canvas(viewport.Width, viewport.Height);
             JLVisionNodeSupport.DrawPreviewContours(overlaySurface, selectedContours, new OpenCvSharp.Scalar(0, 255, 255), viewport);
+            // 参与几何全部可见：第二轮廓、查询点、参考线段，而不是只画主轮廓。
+            if (secondContour is not null)
+                JLVisionNodeSupport.DrawPreviewContours(overlaySurface, new[] { secondContour }, new OpenCvSharp.Scalar(255, 255, 0), viewport);
+            if (key is "distanceLc" or "distanceSc")
+                OpenCvSharp.Cv2.Line(overlaySurface, viewport.Project(new VisionPoint2D(column, row)),
+                    viewport.Project(new VisionPoint2D(column2, row2)), new OpenCvSharp.Scalar(255, 128, 0), 1, OpenCvSharp.LineTypes.AntiAlias);
+            if (key == "distancePc")
+                OpenCvSharp.Cv2.Circle(overlaySurface, viewport.Project(new VisionPoint2D(column, row)), 3,
+                    new OpenCvSharp.Scalar(0, 128, 255), -1);
+            string? distancePairAuditJson = null;
+            if (key == "distanceCc" && secondContour is not null)
+            {
+                var primaryPoints = selectedContour.Points;
+                var secondaryPoints = secondContour.Points;
+                if (primaryPoints.Count > 0 && secondaryPoints.Count > 0
+                    && (long)primaryPoints.Count * secondaryPoints.Count <= 4_000_000)
+                {
+                    double minimum = double.MaxValue, maximum = 0;
+                    VisionPoint2D minA = default, minB = default, maxA = default, maxB = default;
+                    foreach (var pointA in primaryPoints)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var nearest = double.MaxValue; var nearestB = default(VisionPoint2D);
+                        foreach (var pointB in secondaryPoints)
+                        {
+                            var distance = MeasurementMath.Hypot(pointA.X - pointB.X, pointA.Y - pointB.Y);
+                            if (distance < nearest) { nearest = distance; nearestB = pointB; }
+                        }
+                        if (nearest < minimum) { minimum = nearest; minA = pointA; minB = nearestB; }
+                        if (nearest > maximum) { maximum = nearest; maxA = pointA; maxB = nearestB; }
+                    }
+                    distancePairAuditJson = JsonSerializer.Serialize(new
+                    {
+                        min = new { a = new { x = Math.Round(minA.X, 6), y = Math.Round(minA.Y, 6) }, b = new { x = Math.Round(minB.X, 6), y = Math.Round(minB.Y, 6) }, distance = Math.Round(minimum, 6) },
+                        max = new { a = new { x = Math.Round(maxA.X, 6), y = Math.Round(maxA.Y, 6) }, b = new { x = Math.Round(maxB.X, 6), y = Math.Round(maxB.Y, 6) }, distance = Math.Round(maximum, 6) }
+                    }, JsonOptions);
+                    OpenCvSharp.Cv2.Line(overlaySurface, viewport.Project(minA), viewport.Project(minB), new OpenCvSharp.Scalar(0, 0, 255), 1);
+                    OpenCvSharp.Cv2.Line(overlaySurface, viewport.Project(maxA), viewport.Project(maxB), new OpenCvSharp.Scalar(255, 0, 255), 1);
+                    OpenCvSharp.Cv2.Circle(overlaySurface, viewport.Project(minA), 2, new OpenCvSharp.Scalar(0, 0, 255), -1);
+                    OpenCvSharp.Cv2.Circle(overlaySurface, viewport.Project(maxA), 2, new OpenCvSharp.Scalar(255, 0, 255), -1);
+                }
+            }
             var outputs = new Dictionary<string, VisionValue>
             {
                 ["found"] = VisionValue.Boolean(true), ["reason"] = VisionValue.String("ok"),
@@ -118,12 +173,17 @@ public sealed class JLVisionContourFeatureNode : IVisionNodeExecutor
                 ["overlay"] = VisionValue.Image(VisionImage.Own(overlaySurface.Clone())),
                 ["pointCount"] = VisionValue.Integer(pointCount),
                 ["feature"] = VisionValue.String(key),
+                ["overlayRoles"] = VisionValue.String("primary" + (secondContour is null ? "" : ",second")
+                    + (key is "distanceLc" or "distanceSc" or "distancePc" ? ",reference" : "")
+                    + (distancePairAuditJson is null ? "" : ",minPair,maxPair")),
                 ["diagnostics"] = VisionValue.String(JLVisionNodeSupport.Diagnostics(
                     node.Type, "standard", 0, ("found", true), ("feature", key), ("value", result.Value),
                     ("valueKind", valueKind), ("unit", valueUnit), ("pointCount", pointCount),
                     ("selectedIndex", selectedIndex), ("secondIndex", feature.NeedsSecond ? secondIndex : null),
+                    ("secondPointCount", secondContour?.Points.Count), ("distancePairAudit", distancePairAuditJson),
                     ("inputCount", contours.Count), ("previewTransform", viewport)))
             };
+            if (distancePairAuditJson is not null) outputs["distancePairAuditJson"] = VisionValue.String(distancePairAuditJson);
             var summary = new Dictionary<string, object?>
             {
                 ["algorithmBackend"] = "jlvision",
@@ -133,7 +193,8 @@ public sealed class JLVisionContourFeatureNode : IVisionNodeExecutor
                 ["unit"] = valueUnit,
                 ["parametersUsed"] = feature.Note,
                 ["value"] = result.Value,
-                ["values"] = values
+                ["values"] = values,
+                ["distancePairAuditJson"] = distancePairAuditJson
             };
             return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
         }

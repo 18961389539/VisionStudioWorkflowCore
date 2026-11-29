@@ -72,6 +72,9 @@ public static class MeasurementGapCatalog
             [Found, new("sampleCount", VisionDataType.Integer), new("coverageDeg", VisionDataType.Double),
              new("circle", VisionDataType.Circle), new("center", VisionDataType.Point2D), new("radius", VisionDataType.Double),
              new("startAngleDeg", VisionDataType.Double), new("endAngleDeg", VisionDataType.Double), new("sweepDeg", VisionDataType.Double),
+             new("angleRange", VisionDataType.String), new("sweepDirection", VisionDataType.String),
+             new("startPointIndex", VisionDataType.Integer), new("endPointIndex", VisionDataType.Integer),
+             new("startPoint", VisionDataType.Point2D), new("endPoint", VisionDataType.Point2D),
              new("arcLength", VisionDataType.Double), new("chordLength", VisionDataType.Double),
              new("minRadius", VisionDataType.Double, Required: false), new("maxRadius", VisionDataType.Double, Required: false),
              new("deviation", VisionDataType.Double, Required: false), new("rms", VisionDataType.Double, Required: false),
@@ -89,7 +92,7 @@ public static class MeasurementGapCatalog
                 new("maxDeviation", "Max Radial Deviation (0=off)", "number", 0, 0, 1000000, 0.1, Unit: "px", Group: "Limits",
                     Description: "Optional form gate: withinTolerance reports (maxRadius-minRadius) <= limit. 0 disables the gate."),
             ],
-            "Fits a circular arc to one contour and reports it in arc terms: sweepDeg, arcLength, chordLength and the start/end angles — what a fillet or a radius callout needs, and what measure.fitCircle (whole-circle least squares) does not give. conditionNumber = 1/(1-cos(sweep/2)) and radiusUncertainty = rms/(1-cos(sweep/2)) expose how strongly a short arc amplifies noise into the radius; exceeding either configured bound returns found=false / reason=arc-observability-weak. Input is canonically angle-ordered; separated arcs or discontinuous point groups return found=false. start/end angles and chordLength use the two points bounding the largest angular gap.", "builtin",
+            "Fits a circular arc to one contour and reports it in arc terms: sweepDeg, arcLength, chordLength and the start/end angles — what a fillet or a radius callout needs, and what measure.fitCircle (whole-circle least squares) does not give. conditionNumber = 1/(1-cos(sweep/2)) and radiusUncertainty = rms/(1-cos(sweep/2)) expose how strongly a short arc amplifies noise into the radius; exceeding either configured bound returns found=false / reason=arc-observability-weak. Input is canonically angle-ordered; separated arcs or discontinuous point groups return found=false. start/end angles are normalized to [0,360) with angleRange/sweepDirection declared, and startPointIndex/endPointIndex plus startPoint/endPoint identify the two samples bounding the largest angular gap so a downstream arc cannot be connected backwards.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: []),
 
         // ── P2：最小区域 / 极限圆 ───────────────────────────────────────
@@ -101,7 +104,8 @@ public static class MeasurementGapCatalog
              new("iterations", VisionDataType.Integer), new("startCount", VisionDataType.Integer),
              new("converged", VisionDataType.Boolean), new("optimalityGap", VisionDataType.Double),
              new("gateMetric", VisionDataType.String), new("evaluationState", VisionDataType.String),
-             new("reason", VisionDataType.String),
+             new("reason", VisionDataType.String), new("contactsJson", VisionDataType.String),
+             new("innerContactCount", VisionDataType.Integer), new("outerContactCount", VisionDataType.Integer),
              new("withinTolerance", VisionDataType.Boolean), Diagnostics, Next],
             [
                 Index,
@@ -122,7 +126,7 @@ public static class MeasurementGapCatalog
                 new("radiusTolerance", "Radius Tolerance", "number", 0, 0, 1000000, .0001, Unit: "px", Group: "Limits",
                     Description: "Allowed absolute radius deviation; required when nominalRadius is set on MCCI/MIC."),
             ],
-            "Extremal circle fits that a least-squares fit cannot give: minimum zone (ISO 1101), minimum circumscribed (shaft limit) and maximum inscribed (hole limit). Wire: contours -> circle/zoneWidth/lsqRadius. Runs five deterministic pattern searches (least-squares centre plus four +/-10%-radius probes) and reports converged/optimalityGap/startCount, so a local optimum cannot pass as the metrology limit; exhausting maxIterations yields found=false with reason=not-converged. Gates follow the drawing: minZone compares zoneWidth with maxZoneWidth, while MCCI/MIC compare radius with nominalRadius +/- radiusTolerance (falling back to maxZoneWidth when no nominal radius is set); gateMetric/gateValue/gateLimit echo the quantity actually judged. The search never depends on point order; withinTolerance is false when no gate is configured, and evaluationState marks that case as not-evaluated. Units: pixels.", "builtin",
+            "Extremal circle fits that a least-squares fit cannot give: minimum zone (ISO 1101), minimum circumscribed (shaft limit) and maximum inscribed (hole limit). Wire: contours -> circle/zoneWidth/lsqRadius. Runs five deterministic pattern searches (least-squares centre plus four +/-10%-radius probes) and reports converged/optimalityGap/startCount, so a local optimum cannot pass as the metrology limit; exhausting maxIterations yields found=false with reason=not-converged. Gates follow the drawing: minZone compares zoneWidth with maxZoneWidth, while MCCI/MIC compare radius with nominalRadius +/- radiusTolerance (falling back to maxZoneWidth when no nominal radius is set); gateMetric/gateValue/gateLimit echo the quantity actually judged. The search never depends on point order; withinTolerance is false when no gate is configured, and evaluationState marks that case as not-evaluated. contactsJson lists the inner/outer contact samples (index, x, y, radius) and definingSet=mode-dependent, with innerContactCount/outerContactCount; the overlay colours inner/outer contacts and the least-squares centre so the zone width can be reviewed point by point. Units: pixels.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: []),
 
         // ── P1：曲率 / 圆角定位 ────────────────────────────────────────
@@ -131,6 +135,7 @@ public static class MeasurementGapCatalog
             [Found, new("sampleCount", VisionDataType.Integer), new("minRadius", VisionDataType.Double),
              new("minRadiusPoint", VisionDataType.Point2D), new("maxCurvature", VisionDataType.Double),
              new("meanCurvature", VisionDataType.Double), new("cornerCount", VisionDataType.Integer),
+             new("cornerSuppressedCount", VisionDataType.Integer), new("minCornerSpacingPx", VisionDataType.Double),
              new("cornerJson", VisionDataType.String), new("withinTolerance", VisionDataType.Boolean),
              new("windowMode", VisionDataType.String, Required: false), new("windowLength", VisionDataType.Double, Required: false),
              new("actualWindowLength", VisionDataType.Double, Required: false), new("windowLengthCv", VisionDataType.Double, Required: false),
@@ -144,13 +149,15 @@ public static class MeasurementGapCatalog
                     Description: "When set, the contour is first resampled so 2*fittingWindow+1 points span exactly this arc length. Use it when point density is non-uniform and the same point count would mean different physical spans."),
                 new("cornerRadius", "Corner Radius Threshold (0=off)", "number", 0, 0, 1000000, .01, Unit: "px", Group: "Curvature",
                     Description: "Local minima of the radius below this value count as corners. 0 counts none, so cornerCount stays 0 while minRadius is still reported."),
+                new("minCornerSpacing", "Min Corner Spacing (0=auto)", "number", 0, 0, 1000000, .01, Unit: "px", Group: "Curvature",
+                    Description: "Arc-length separation required between corner peaks. 0 derives it as 2*fittingWindow*meanArcStep. Index-based suppression merged real adjacent fillets when sample density changed; cornerSuppressedCount reports how many peaks were merged."),
                 new("minRadius", "Minimum Radius", "number", 0, 0, 1000000, .01, Unit: "px", Group: "Limits",
                     Description: "Require global minimum radius >= this value. 0 disables; mutually exclusive with maxCurvature."),
                 new("maxCurvature", "Maximum Curvature", "number", 0, 0, 1000000, .0001, Unit: "1/px", Group: "Limits",
                     Description: "Require global maximum curvature <= this value. 0 disables; mutually exclusive with minRadius."),
                 Closed,
             ],
-            "Sliding local circle fit along one contour: radius series, global minimum radius and its location, plus corners wherever the radius dips below cornerRadius. Wire: contours -> minRadius/minRadiusPoint/cornerCount. This is how a fillet radius or a bend line is located; segmentContours only splits the contour and never reports radii. Units: pixels.", "builtin",
+            "Sliding local circle fit along one contour: radius series, global minimum radius and its location, plus corners wherever the radius dips below cornerRadius. Wire: contours -> minRadius/minRadiusPoint/cornerCount. Corners are non-maximum suppressed by arc-length separation (minCornerSpacing, 0=auto 2*window*meanArcStep), so real adjacent fillets are not merged when point density changes; cornerJson carries index/radius/arcLength/salience/turnSign for each kept corner and cornerSuppressedCount records the merged peaks. This is how a fillet radius or a bend line is located; segmentContours only splits the contour and never reports radii. Units: pixels.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: []),
 
         // ── P1：轮廓滤波 / 粗糙度 ─────────────────────────────────────
@@ -164,7 +171,12 @@ public static class MeasurementGapCatalog
              new("usableLength", VisionDataType.Double, Required: false), new("kernelTruncated", VisionDataType.Boolean, Required: false),
              new("retainedPointCount", VisionDataType.Integer, Required: false), new("droppedHeadLength", VisionDataType.Double, Required: false),
              new("droppedTailLength", VisionDataType.Double, Required: false), new("usableLengthRatio", VisionDataType.Double, Required: false),
-             new("length", VisionDataType.Double), new("removedPointCount", VisionDataType.Integer), Diagnostics, Next],
+             new("length", VisionDataType.Double), new("removedPointCount", VisionDataType.Integer),
+             new("unit", VisionDataType.String), new("cutoffSource", VisionDataType.String),
+             new("cutoffDerivationInput", VisionDataType.Double), new("autoCutoffInputLength", VisionDataType.Double),
+             new("calibrationScale", VisionDataType.Double), new("unitConversionSource", VisionDataType.String),
+             new("cutoffPhysical", VisionDataType.Double, Required: false),
+             Diagnostics, Next],
             [
                 Index,
                 new("cutoffWavelength", "Cutoff Wavelength (0=auto)", "number", 0, 0, 1000000, .1, Unit: "px", Group: "Filter",
@@ -174,8 +186,14 @@ public static class MeasurementGapCatalog
                 MaxInputGap, ProfileEndEffect,
                 MinUsableLength, MinRetainedPoints, AllowTruncatedKernel,
                 OpenProfile,
+                new("unit", "Unit Label", "text", "px", Group: "Calibration",
+                    Description: "Label only. px keeps pixel mode; any other label enables cutoffPhysical and reports unitConversionSource=calibrationScale."),
+                new("calibrationScale", "Physical Units per Pixel", "number", 1, 1e-12, 1000000, 0.000001, Group: "Calibration",
+                    Description: "Physical units per pixel used to convert cutoffPhysical to the pixel cutoff actually used."),
+                new("cutoffPhysical", "Physical Cutoff (0=off)", "number", 0, 0, 1000000, .001, Group: "Calibration",
+                    Description: "Locks the Gaussian cutoff in physical units; requires a non-px unit. Overrides cutoffWavelength so the same physical cutoff survives resolution changes."),
             ],
-            "Splits a nominally straight sampled edge into waviness and residual using a Gaussian filter on an axial grid. maxInputGap=0 is an automatic 3-step limit, not 'off': larger holes are rejected with the gap indices so a linear bridge cannot fabricate waviness. Discard mode rejects a truncated kernel unless allowTruncatedKernel=true, and minUsableLength/minRetainedPoints guard against a result whose ends carry no support. Reports retainedPointCount, droppedHeadLength, droppedTailLength and usableLengthRatio alongside the usable pixel span, actual sample spacing and largest input gap.", "builtin",
+            "Splits a nominally straight sampled edge into waviness and residual using a Gaussian filter on an axial grid. maxInputGap=0 is an automatic 3-step limit, not 'off': larger holes are rejected with the gap indices so a linear bridge cannot fabricate waviness. Discard mode rejects a truncated kernel unless allowTruncatedKernel=true, and minUsableLength/minRetainedPoints guard against a result whose ends carry no support. Reports retainedPointCount, droppedHeadLength, droppedTailLength and usableLengthRatio alongside the usable pixel span, actual sample spacing and largest input gap. cutoffSource/cutoffDerivationInput/autoCutoffInputLength make the automatic length/5 derivation auditable; cutoffPhysical with a non-px unit locks the physical cutoff and unitConversionSource states whether calibrationScale or raw pixels were used.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: []),
 
         new("measure.roughness", "Profile Roughness", "Measurement",
@@ -193,6 +211,12 @@ public static class MeasurementGapCatalog
              new("evaluationStartTruncated", VisionDataType.Boolean, Required: false), new("evaluationSpanRequested", VisionDataType.Double, Required: false),
              new("reason", VisionDataType.String, Required: false),
              new("gateEnabled", VisionDataType.Boolean, Required: false), new("unit", VisionDataType.String, Required: false),
+             new("measurementKind", VisionDataType.String), new("calibrationScale", VisionDataType.Double),
+             new("cutoffSource", VisionDataType.String),
+             new("raPhysical", VisionDataType.Double, Required: false), new("rqPhysical", VisionDataType.Double, Required: false),
+             new("rzPhysical", VisionDataType.Double, Required: false), new("rpPhysical", VisionDataType.Double, Required: false),
+             new("rvPhysical", VisionDataType.Double, Required: false), new("rmaxPhysical", VisionDataType.Double, Required: false),
+             new("cutoffPhysical", VisionDataType.Double, Required: false), new("evaluationLengthPhysical", VisionDataType.Double, Required: false),
              new("withinTolerance", VisionDataType.Boolean), Diagnostics, Next],
             [
                 new("index", "Zero-based Index", "number", 0, 0, 1999, 1,
@@ -209,9 +233,17 @@ public static class MeasurementGapCatalog
                 new("maxRa", "Max Ra (0=off)", "number", 0, 0, 1000000, .001, Unit: "px", Group: "Limits",
                     Description: "Optional gate: withinTolerance reports ra <= limit. 0 disables it."),
                 new("maxRz", "Max Rz (0=off)", "number", 0, 0, 1000000, .001, Unit: "px", Group: "Limits",
-                    Description: "Optional gate on the multi-sampling-length Rz. When fewer than three sampling lengths are available, rzValidForRating=false and the gate refuses to pass.")
+                    Description: "Optional gate on the multi-sampling-length Rz. When fewer than three sampling lengths are available, rzValidForRating=false and the gate refuses to pass."),
+                new("unit", "Unit Label", "text", "px", Group: "Calibration",
+                    Description: "Label only. px keeps pixelReadOnly mode (no physical outputs). Any other label requires calibrationScale and enables the *Physical outputs."),
+                new("calibrationScale", "Physical Units per Pixel", "number", 1, 1e-12, 1000000, 0.000001, Group: "Calibration",
+                    Description: "Physical units per pixel (for example mm/px). Used to convert ra/rq/rz/rp/rv/rmax, cutoff and evaluation length to the declared unit; the pixel values remain unchanged."),
+                new("cutoffPhysical", "Physical Cutoff (0=off)", "number", 0, 0, 1000000, .001, Group: "Calibration",
+                    Description: "Locks the cutoff wavelength in physical units; requires a non-px unit. It is converted to pixels with calibrationScale so the same recipe keeps its physical cutoff across resolutions."),
+                new("evaluationLengthPhysical", "Physical Evaluation Length (0=all)", "number", 0, 0, 1000000, .001, Group: "Calibration",
+                    Description: "Locks the evaluation window length in physical units; requires a non-px unit. 0 uses the full usable span.")
             ],
-            "Estimates roughness trends in pixels from a nominally straight sampled image edge. This image-based estimate does not replace a calibrated contact profilometer or a certified roughness measurement. rz is the average of the sampling lengths only when rzValidForRating=true; otherwise rzWholeWindow carries the whole-window peak-to-valley range and an Rz gate refuses to pass. evaluationStartPx fixes the window origin, and evaluationStartIndex/evaluationEndIndex/evaluationStartU/evaluationEndU report exactly which samples were evaluated so several windows can be compared.", "builtin",
+            "Estimates roughness trends in pixels from a nominally straight sampled image edge. This image-based estimate does not replace a calibrated contact profilometer or a certified roughness measurement. rz is the average of the sampling lengths only when rzValidForRating=true; otherwise rzWholeWindow carries the whole-window peak-to-valley range and an Rz gate refuses to pass. evaluationStartPx fixes the window origin, and evaluationStartIndex/evaluationEndIndex/evaluationStartU/evaluationEndU report exactly which samples were evaluated so several windows can be compared. cutoffSource (physical|pixel-parameter|auto-length/5), cutoffDerivationInput and calibrationScale make the cutoff derivation auditable; with a non-px unit the *Physical outputs convert ra/rq/rz/rp/rv/rmax/cutoff/evaluationLength, while unit=px reports measurementKind=pixelReadOnly with no physical outputs. Physical cutoff/evaluation length are rejected in px mode instead of being silently ignored.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: []),
 
         // ── P2：轮廓间距 ──────────────────────────────────────────────
@@ -220,6 +252,11 @@ public static class MeasurementGapCatalog
             [Found, new("sampleCount", VisionDataType.Integer), new("distance", VisionDataType.Double),
              new("minDistance", VisionDataType.Double), new("maxDistance", VisionDataType.Double), new("meanDistance", VisionDataType.Double),
              new("closestPointA", VisionDataType.Point2D), new("closestPointB", VisionDataType.Point2D),
+             new("closestReferenceSegmentIndex", VisionDataType.Integer), new("closestProjectionT", VisionDataType.Double),
+             new("closestArcLengthA", VisionDataType.Double), new("closestArcLengthB", VisionDataType.Double),
+             new("farthestPointA", VisionDataType.Point2D), new("farthestPointB", VisionDataType.Point2D),
+             new("farthestDistance", VisionDataType.Double), new("farthestReferenceSegmentIndex", VisionDataType.Integer),
+             new("farthestProjectionT", VisionDataType.Double), new("farthestArcLengthA", VisionDataType.Double), new("farthestArcLengthB", VisionDataType.Double),
              new("direction", VisionDataType.String, Required: false), new("directedAToB", VisionDataType.Double, Required: false),
              new("directedBToA", VisionDataType.Double, Required: false), new("symmetricDistance", VisionDataType.Double, Required: false),
              new("symmetricGap", VisionDataType.Double, Required: false),
@@ -249,7 +286,7 @@ public static class MeasurementGapCatalog
                 new("closed", "Closed Contour", "boolean", true,
                     Description: "Treat both polylines as closed when sampling."),
             ],
-            "Nearest and farthest distance between two polylines, with the actual closest point pair. Wire: contours + referenceContours -> distance/closestPointA/closestPointB. direction selects A→B, B→A or the symmetric worst case; directedAToB, directedBToA, symmetricDistance and symmetricGap are always emitted, because a one-way sweep silently ignores features that exist only on the reference contour. Distances use exact point-to-segment projection against every reference segment. min/maxSamplingErrorBoundPx bound source-sampling approximation; sampleStep controls accuracy, not geometry. Units: pixels.", "builtin",
+            "Nearest and farthest distance between two polylines, with the true segment projection point pair. Wire: contours + referenceContours -> distance/closestPointA/closestPointB. direction selects A→B, B→A or the symmetric worst case; directedAToB, directedBToA, symmetricDistance and symmetricGap are always emitted, because a one-way sweep silently ignores features that exist only on the reference contour. Distances use exact point-to-segment projection against every reference segment. closestPointB/farthestPointB are projections on segments (not discrete vertices); closest/farthestReferenceSegmentIndex, closest/farthestProjectionT and closest/farthestArcLengthA/B make the pair traceable on both polylines. min/maxSamplingErrorBoundPx bound source-sampling approximation; sampleStep controls accuracy, not geometry. Units: pixels.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: []),
 
         // ── P2：螺纹 ─────────────────────────────────────────────────
@@ -300,6 +337,10 @@ public static class MeasurementGapCatalog
              new("spanLength", VisionDataType.Double), new("pinDiameter", VisionDataType.Double),
              new("measurementOverPins", VisionDataType.Double), new("baseToothThickness", VisionDataType.Double),
              new("autoPinDiameter", VisionDataType.Double, Required: false), new("pinDiameterSource", VisionDataType.String, Required: false),
+             new("formulaStandard", VisionDataType.String), new("formulaVersion", VisionDataType.String),
+             new("spanTeethSelection", VisionDataType.String), new("profileShiftApplied", VisionDataType.Boolean),
+             new("helixAngleDeg", VisionDataType.Double), new("helixAssumedZero", VisionDataType.Boolean),
+             new("formulaAuditJson", VisionDataType.String),
              new("unit", VisionDataType.String, Required: false), new("dimensionalUseAllowed", VisionDataType.Boolean, Required: false),
              Diagnostics, Next],
             [
@@ -316,7 +357,7 @@ public static class MeasurementGapCatalog
                 new("unit", "Unit Label", "text", "mm", Group: "Reporting",
                     Description: "One unit contract for module and pinDiameter; no conversion is applied. unit=px sets dimensionalUseAllowed=false."),
             ],
-            "Closed-form spur-gear geometry from module, tooth count and pressure angle: pitch/base/outside/root diameters, circular pitch, span length W_k with its k, and measurement over pins. Combinations are validated before evaluation (tip/root relation, span teeth, involute domain and derived pin diameter); unusable combinations return found=false / reason=invalid-gear-combination with the offending values. module and pinDiameter share the unit label echoed on the result. This is arithmetic, not vision — no input ports, deterministic output. Helical gears are out of scope (helix angle assumed 0).", "builtin",
+            "Closed-form spur-gear geometry from module, tooth count and pressure angle: pitch/base/outside/root diameters, circular pitch, span length W_k with its k, and measurement over pins. Combinations are validated before evaluation (tip/root relation, span teeth, involute domain and derived pin diameter); unusable combinations return found=false / reason=invalid-gear-combination with the offending values. module and pinDiameter share the unit label echoed on the result. This is arithmetic, not vision — no input ports, deterministic output. formulaStandard/formulaVersion (ISO 21771 simplified involute, gear-math-v1), spanTeethSelection, profileShiftApplied, helixAngleDeg=0/helixAssumedZero and formulaAuditJson record the formula assumptions and every intermediate term so two recipes can be audited. Helical gears are out of scope (helix angle assumed 0).", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
 
         // ── P1：公差叠加 ─────────────────────────────────────────────
@@ -368,6 +409,7 @@ public static class MeasurementGapCatalog
             [Found, new("pose", VisionDataType.Pose2D), new("origin", VisionDataType.Point2D),
              new("primaryAngleDeg", VisionDataType.Double), new("secondaryAngleDeg", VisionDataType.Double),
              new("orthogonalityErrorDeg", VisionDataType.Double), new("originOffset", VisionDataType.Double, Required: false),
+             new("tertiaryProvided", VisionDataType.Boolean),
              new("conditionNumber", VisionDataType.Double, Required: false), new("intersectionDistanceToSegments", VisionDataType.Double, Required: false),
              new("originUnreliable", VisionDataType.Boolean, Required: false), new("datumValid", VisionDataType.Boolean, Required: false),
              new("datumJson", VisionDataType.String), new("withinTolerance", VisionDataType.Boolean), Diagnostics, Next],
@@ -385,7 +427,7 @@ public static class MeasurementGapCatalog
                 new("unit", "Unit Label", "text", "px", Group: "Reporting",
                     Description: "Label only, no conversion (1..16 chars)."),
             ],
-            "Two-datum reference frame: the origin is the A|B intersection (not a projected point), X follows datum A, and the orthogonality error of B is reported as the datum's own contribution. conditionNumber and intersectionDistanceToSegments expose how far the intersection is extrapolated; either limit sets originUnreliable=true. datumValid = withinTolerance && !originUnreliable, so a geometrically constructible but unusable datum is visible to downstream tolerance nodes instead of looking like a pass. Image-plane (2D) only.", "builtin",
+            "Two-datum reference frame: the origin is the A|B intersection (not a projected point), X follows datum A, and the orthogonality error of B is reported as the datum's own contribution. conditionNumber and intersectionDistanceToSegments expose how far the intersection is extrapolated; either limit sets originUnreliable=true. datumValid = withinTolerance && !originUnreliable, so a geometrically constructible but unusable datum is visible to downstream tolerance nodes instead of looking like a pass. originOffset is only emitted when tertiary is connected (tertiaryProvided=true) and datumJson records tertiaryProvided, so a missing third datum can never be confused with a real offset of 0. Image-plane (2D) only.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: []),
 
         // ── P1：几何构造族 ───────────────────────────────────────────

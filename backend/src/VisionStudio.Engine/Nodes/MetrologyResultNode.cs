@@ -51,6 +51,8 @@ public sealed class MetrologyResultNode : IVisionNodeExecutor
         }
         if (name.Length > 0 && matchingNames > 1)
             conflicts.Add(new { index = -1, name, conflict = "ambiguous-selection", matches = matchingNames });
+        // 结果清单让 UI 在选择前就能显示名称、序号与几何摘要；名称歧义时不标记任何对象为 selected。
+        var manifestJson = BuildManifest(results, name.Length == 0 || matchingNames == 1 ? selected : null);
 
         if (conflicts.Count > 0)
         {
@@ -58,19 +60,21 @@ public sealed class MetrologyResultNode : IVisionNodeExecutor
             var failDiag = CoordinateValidation.Diagnostics(Type,
                 ("selector", name.Length > 0 ? "name" : "index"), ("found", false),
                 ("status", "name-conflict"), ("reason", "authored-name-conflict"),
-                ("count", results.Count), ("conflictCount", conflicts.Count), ("conflictsJson", conflictJson));
+                ("count", results.Count), ("conflictCount", conflicts.Count), ("conflictsJson", conflictJson),
+                ("requestedName", name), ("resultsJson", manifestJson));
             return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
             {
                 ["found"] = VisionValue.Boolean(false), ["count"] = VisionValue.Integer(results.Count),
                 ["name"] = VisionValue.String(name), ["kind"] = VisionValue.String(""),
                 ["authoredId"] = VisionValue.Integer(-1), ["status"] = VisionValue.String("name-conflict"),
                 ["reason"] = VisionValue.String("authored-name-conflict"), ["geometryValid"] = VisionValue.Boolean(false),
-                ["conflictsJson"] = VisionValue.String(conflictJson),
+                ["conflictsJson"] = VisionValue.String(conflictJson), ["resultsJson"] = VisionValue.String(manifestJson),
                 ["diagnostics"] = VisionValue.String(failDiag)
             }, new Dictionary<string, object?>
             {
                 ["found"] = false, ["status"] = "name-conflict", ["reason"] = "authored-name-conflict",
-                ["conflictCount"] = conflicts.Count, ["conflictsJson"] = conflictJson, ["diagnostics"] = failDiag
+                ["conflictCount"] = conflicts.Count, ["conflictsJson"] = conflictJson,
+                ["resultsJson"] = manifestJson, ["diagnostics"] = failDiag
             }));
         }
 
@@ -84,14 +88,15 @@ public sealed class MetrologyResultNode : IVisionNodeExecutor
             ("selector", name.Length > 0 ? "name" : "index"), ("requestedName", name),
             ("requestedIndex", name.Length > 0 ? null : (object)(int)index),
             ("found", found), ("status", status), ("reason", reason),
-            ("count", results.Count), ("selectedIndex", selectedIndex), ("kind", selected?.Kind),
-            ("geometryValid", found));
+            ("count", results.Count), ("selectedIndex", selectedIndex), ("selectedName", selected?.Name ?? name),
+            ("kind", selected?.Kind), ("geometryValid", found), ("resultsJson", manifestJson));
         var outputs = new Dictionary<string, VisionValue>
         {
             ["found"] = VisionValue.Boolean(found), ["count"] = VisionValue.Integer(results.Count),
             ["authoredId"] = VisionValue.Integer(selectedIndex), ["status"] = VisionValue.String(status),
             ["reason"] = VisionValue.String(reason), ["geometryValid"] = VisionValue.Boolean(found),
             ["name"] = VisionValue.String(selected?.Name ?? name), ["kind"] = VisionValue.String(selected?.Kind ?? ""),
+            ["resultsJson"] = VisionValue.String(manifestJson),
             ["diagnostics"] = VisionValue.String(diag)
         };
         if (found)
@@ -108,9 +113,50 @@ public sealed class MetrologyResultNode : IVisionNodeExecutor
         {
             ["found"] = found, ["name"] = selected?.Name ?? name, ["index"] = selectedIndex,
             ["authoredId"] = selectedIndex, ["status"] = status, ["reason"] = reason, ["geometryValid"] = found,
-            ["kind"] = selected?.Kind, ["selector"] = name.Length > 0 ? "name" : "index", ["diagnostics"] = diag
+            ["kind"] = selected?.Kind, ["selector"] = name.Length > 0 ? "name" : "index",
+            ["resultsJson"] = manifestJson, ["diagnostics"] = diag
         }));
     }
+
+    /// <summary>结果清单：每个授权对象一行，含序号、名称、类型、状态与几何摘要，用于 UI 预览并支持按名/按序核对。</summary>
+    private static string BuildManifest(IReadOnlyList<VisionMetrologyResult> results, VisionMetrologyResult? selected)
+    {
+        var items = new List<object>(results.Count);
+        foreach (var item in results)
+        {
+            var geometry = new Dictionary<string, object?>(StringComparer.Ordinal);
+            // 失败对象可能携带上一轮的陈旧/非有限几何：清单只预览成功对象，且非有限值写 null，
+            // 不能让 JSON 序列化抢先抛错而掩盖真正的几何校验或 not-measured 语义。
+            if (item.Found)
+            {
+                if (item.Center is { } center) geometry["center"] = new { x = Finite(center.X), y = Finite(center.Y) };
+                if (item.Circle is { } circle) geometry["circle"] = new { x = Finite(circle.X), y = Finite(circle.Y), radius = Finite(circle.Radius) };
+                if (item.Line is { } line)
+                    geometry["line"] = new
+                    {
+                        start = new { x = Finite(line.Start.X), y = Finite(line.Start.Y) },
+                        end = new { x = Finite(line.End.X), y = Finite(line.End.Y) }
+                    };
+                if (item.Rectangle is { } rectangle)
+                    geometry["rectangle"] = new { x = Finite(rectangle.X), y = Finite(rectangle.Y), width = Finite(rectangle.Width), height = Finite(rectangle.Height), angleDeg = Finite(rectangle.AngleDeg) };
+                if (item.Pose is { } pose) geometry["pose"] = new { x = Finite(pose.X), y = Finite(pose.Y), thetaDeg = Finite(pose.ThetaDeg) };
+                if (item.ResidualPx is { } residual) geometry["residualPx"] = Finite(residual);
+            }
+            items.Add(new
+            {
+                index = item.Index,
+                name = item.Name,
+                kind = item.Kind,
+                found = item.Found,
+                status = item.Found ? "found" : "not-measured",
+                selected = ReferenceEquals(item, selected),
+                geometry = geometry.Count == 0 ? null : geometry
+            });
+        }
+        return System.Text.Json.JsonSerializer.Serialize(items);
+    }
+
+    private static double? Finite(double value) => double.IsFinite(value) ? value : null;
 
     private static void ValidateGeometry(VisionMetrologyResult result)
     {

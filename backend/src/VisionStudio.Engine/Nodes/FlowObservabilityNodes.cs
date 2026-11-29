@@ -25,6 +25,11 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
     /// <summary>单条日志的字符上限，防止把整幅 OCR 文本或大 JSON 灌进日志。</summary>
     public const int MaxMessageLength = 4096;
 
+    /// <summary>常见凭据键值对；只遮蔽值，保留键名便于排障时判断字段存在。</summary>
+    private static readonly Regex SensitivePair = new(
+        @"(?i)\b(password|passwd|pwd|token|secret|authorization|api[_-]?key|access[_-]?key)\b(\s*[:=]\s*)([^\s,;]+)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -40,8 +45,29 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
         if (message.Length > MaxMessageLength)
             throw new InvalidOperationException($"flow.log message exceeds {MaxMessageLength} characters; shorten it or pass a summary instead of full payloads.");
 
-        // 宿主日志：级别映射到 ILogger；未注入 logger 时（单元测试直接 new）只写运行报告。
-        if (logger is { } host)
+        var stationId = ReadContextValue(context, node, "stationId");
+        var batchId = ReadContextValue(context, node, "batchId");
+        var measurement = ReadContextValue(context, node, "measurement");
+        var redactSensitive = node.GetBool("redactSensitive", true);
+        if (redactSensitive)
+        {
+            message = Redact(message);
+            stationId = Redact(stationId);
+            batchId = Redact(batchId);
+            measurement = Redact(measurement);
+        }
+
+        var sampleEvery = node.GetInt("sampleEvery", 1);
+        if (sampleEvery is < 1 or > 1_000_000)
+            throw new InvalidOperationException("flow.log sampleEvery must be within 1..1000000.");
+        // 循环内按迭代号采样；warning/error 永远保留，避免把异常样本采没。
+        var sampledOut = sampleEvery > 1 && context.LoopIteration is { } loopIteration &&
+                         loopIteration % sampleEvery != 0 && severity < 2;
+        var logged = !sampledOut;
+        var droppedCount = sampledOut ? 1 : 0;
+        string? loggerError = null;
+        // 宿主日志：级别映射到 ILogger；logger 失败不得中断检测流程，只降级为 logged=false。
+        if (!sampledOut && logger is { } host)
         {
             var hostLevel = severity switch
             {
@@ -50,7 +76,15 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
                 2 => LogLevel.Warning,
                 _ => LogLevel.Error
             };
-            host.Log(hostLevel, "flow.log [{NodeId}] {Message}", node.Id, message);
+            try
+            {
+                host.Log(hostLevel, "flow.log [{NodeId}] {Message}", node.Id, message);
+            }
+            catch (Exception ex)
+            {
+                logged = false;
+                loggerError = ex.Message;
+            }
         }
 
         var diagnostics = CoordinateValidation.Diagnostics(
@@ -59,7 +93,19 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
             ("severity", severity),
             ("charCount", message.Length),
             ("message", Clip(message)),
-            ("hostLogger", logger is not null));
+            ("runId", context.RunId),
+            ("nodeId", node.Id),
+            ("stationId", stationId),
+            ("batchId", batchId),
+            ("measurement", measurement),
+            ("redactSensitive", redactSensitive),
+            ("sampleEvery", sampleEvery),
+            ("loopIteration", context.LoopIteration),
+            ("sampledOut", sampledOut),
+            ("droppedCount", droppedCount),
+            ("hostLogger", logger is not null),
+            ("logged", logged),
+            ("loggerError", loggerError));
 
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -67,7 +113,8 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
                 ["message"] = VisionValue.String(message),
                 ["level"] = VisionValue.String(level),
                 ["severity"] = VisionValue.Integer(severity),
-                ["logged"] = VisionValue.Boolean(true),
+                ["logged"] = VisionValue.Boolean(logged),
+                ["droppedCount"] = VisionValue.Integer(droppedCount),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>
@@ -76,9 +123,26 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
                 ["severity"] = severity,
                 ["message"] = Clip(message),
                 ["charCount"] = message.Length,
+                ["runId"] = context.RunId,
+                ["nodeId"] = node.Id,
+                ["stationId"] = stationId,
+                ["batchId"] = batchId,
+                ["measurement"] = measurement,
+                ["logged"] = logged,
+                ["droppedCount"] = droppedCount,
+                ["sampleEvery"] = sampleEvery,
+                ["loopIteration"] = context.LoopIteration,
+                ["loggerError"] = loggerError,
                 ["diagnostics"] = diagnostics
             }));
     }
+
+    private static string ReadContextValue(NodeExecutionContext context, NodeDefinition node, string name)
+        => context.TryGetValue(name, out var connected)
+            ? connected.Require<string>(name)
+            : node.GetString(name, string.Empty);
+
+    private static string Redact(string text) => SensitivePair.Replace(text, match => match.Groups[1].Value + match.Groups[2].Value + "***");
 
     /// <summary>严格解析级别：接受 debug/info/warning（含 warn 别名）/error，拼错时明确失败而不是默认成 info。</summary>
     private static (string Level, int Severity) ReadLevel(NodeDefinition node)

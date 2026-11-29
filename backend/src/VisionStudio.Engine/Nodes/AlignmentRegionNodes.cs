@@ -532,6 +532,10 @@ var a = context.Require<VisionLine2D>("a"); var b = context.Require<VisionLine2D
             {
                 // 射线落在 B 的延长线上：距离可算但没有物理意义，只作为覆盖率证据保留。
                 samples.Add(new(i, p, end, u, distance, Math.Abs(distance), false, "outside-b-segment"));
+                // 叠加层用灰色区分无效射线，现场一眼能看出采样空洞来自哪一段。
+                if (overlays.Count < 402)
+                    overlays.Add(new VisionOverlay($"spacing-skip-{i}", VisionOverlayType.Line,
+                        X: p.X, Y: p.Y, X2: end.X, Y2: end.Y, Stroke: "#bfbfbf", StrokeWidth: 1, Label: "skipped"));
                 continue;
             }
             distances.Add(Math.Abs(distance));

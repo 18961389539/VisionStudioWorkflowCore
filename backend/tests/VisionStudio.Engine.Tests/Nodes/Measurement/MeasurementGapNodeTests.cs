@@ -71,7 +71,7 @@ public sealed class MeasurementGapNodeTests
                 ["samples"] = VisionValue.PointList(points),
                 ["nominalLine"] = VisionValue.Line(new VisionLine2D(new(0, 0), new(100, 0)))
             }),
-            Def("tolerance.profile"), CancellationToken.None);
+            Def("tolerance.profile", """{"measurementOnly":true}"""), CancellationToken.None);
         Assert.True(profile.Outputs["found"].Require<bool>("found"));
         Assert.Equal(0d, profile.Outputs["profile"].Require<double>("profile"), 6);
     }

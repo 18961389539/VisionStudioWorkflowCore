@@ -47,6 +47,8 @@ internal static class JlVisionOperatorCatalog
                 new("valuesSchemaVersion", VisionDataType.Integer), new("unit", VisionDataType.String),
                 new("imageWidth", VisionDataType.Integer), new("imageHeight", VisionDataType.Integer),
                 new("overlay", VisionDataType.Image), new("feature", VisionDataType.String),
+                new("requestedComponents", VisionDataType.String), new("computedComponents", VisionDataType.String),
+                new("componentCount", VisionDataType.Integer),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("feature", "Feature", "select", "area", Group: "Operation", Options:
@@ -67,6 +69,7 @@ internal static class JlVisionOperatorCatalog
             "(grayFeatures, areaCenterGray, entropy, fuzzy entropy/perimeter, plane deviation, noise distribution, gray histograms/projections, text line orientation/slant, shape histograms). " +
             "Value outputs the primary scalar; Values is schemaVersion=1 JSON with every named component plus feature, region/image dimensions and unit. " +
             "Runtime contracts are checked before the native call: image-driven features require a non-empty image, point indices must be integers inside the canvas, grayHistoRange needs min < max and a legal bin count, and unknown regionFeatures/grayFeatures/shapeHisto component names fail explicitly instead of being silently omitted. " +
+            "Component names are trimmed, de-duplicated and re-ordered into the documented canonical order; requestedComponents/computedComponents/componentCount and the same arrays inside Values make the requested-versus-computed set auditable. " +
             "Features that need pixels validate the image input up front instead of failing inside the native call.",
             "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
 
@@ -263,6 +266,7 @@ internal static class JlVisionOperatorCatalog
                 new("areaFeature", VisionDataType.String, Required: false), new("values", VisionDataType.String),
                 new("contour", VisionDataType.Contour), new("overlay", VisionDataType.Image),
                 new("pointCount", VisionDataType.Integer), new("inputCount", VisionDataType.Integer), new("selectedIndex", VisionDataType.Integer), new("feature", VisionDataType.String),
+                new("overlayRoles", VisionDataType.String), new("distancePairAuditJson", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("feature", "Feature", "select", "areaCenter", Group: "Operation", Options:
@@ -284,7 +288,7 @@ internal static class JlVisionOperatorCatalog
             "and distances to a second contour, a point, a line or a segment. " +
             "XLD features are computed on the contour itself (no region fill), so they stay valid for open or self-touching edges where region statistics would fail. " +
             "areaCenter's primary value is a point count, not an area: valueKind/unit mark this and areaFeature names the explicit area feature to use for sizing. " +
-            "values always includes row, column and pointCount. Invalid distance modes and zero-length line/segment references are rejected before the native call with reason=invalid-distance-mode / zero-length-reference.",
+            "values always includes row, column and pointCount. Invalid distance modes and zero-length line/segment references are rejected before the native call with reason=invalid-distance-mode / zero-length-reference. The overlay draws every participating geometry (primary yellow, second contour cyan, query point/reference line orange) and, for distanceCc on inputs up to 4M point pairs, the min/max distance pairs; distancePairAuditJson returns those pairs so values.min/max can be reviewed directly and overlayRoles lists what was drawn.",
             "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
 
         new("jlvision.measure1d", "1D Edge Measurement", "Measurement",
@@ -293,6 +297,8 @@ internal static class JlVisionOperatorCatalog
                 new("count", VisionDataType.Integer), new("found", VisionDataType.Boolean),
                 new("measurementValid", VisionDataType.Boolean), new("invalidCount", VisionDataType.Integer),
                 new("reason", VisionDataType.String, Required: false), new("effectiveProfileLength", VisionDataType.Double, Required: false),
+                new("shape", VisionDataType.String, Required: false), new("nativeMethod", VisionDataType.String, Required: false),
+                new("grayConversion", VisionDataType.String, Required: false), new("nativeCompatibility", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("shape", "Measure Shape", "select", "rectangle", Options:
@@ -313,8 +319,6 @@ internal static class JlVisionOperatorCatalog
                 new("angleStart", "Angle Start", "number", -180, -360, 360, 1, Unit: "deg", Group: "Geometry", VisibleWhen: new("shape", ["arc"]), Description: "Arc start angle in degrees."),
                 new("angleExtent", "Angle Extent", "number", 360, 0, 720, 1, Unit: "deg", Group: "Geometry", VisibleWhen: new("shape", ["arc"]), Description: "Arc sweep angle in degrees."),
                 new("annulusRadius", "Annulus Radius", "number", 10, 0.1, 1e9, 0.5, Unit: "px", Group: "Geometry", VisibleWhen: new("shape", ["arc"]), Description: "Half width of the annulus."),
-                new("translateRow", "Translate Row (unused)", "number", 0, -1e9, 1e9, 0.5, Group: "Geometry", Internal: true, Description: "Reserved: native TranslateMeasure corrupts the handle, so this value is ignored."),
-                new("translateColumn", "Translate Column (unused)", "number", 0, -1e9, 1e9, 0.5, Group: "Geometry", Internal: true, Description: "Reserved: native TranslateMeasure corrupts the handle, so this value is ignored."),
                 new("sigma", "Sigma", "number", 1, 0.4, 100, 0.1, Group: "Measure", VisibleWhen: new("method", ["measurePos", "measurePairs", "measureThresh"]), Description: "Gaussian smoothing of the 1D profile."),
                 new("threshold", "Threshold", "number", 30, 0.5, 255, 1, Group: "Measure", VisibleWhen: new("method", ["measurePos", "measurePairs", "measureThresh"]), Description: "Minimum edge amplitude."),
                 new("transition", "Transition", "select", "all", Options:
@@ -333,7 +337,7 @@ internal static class JlVisionOperatorCatalog
             "Coordinates are x=column,y=row in pixels. Missing pair endpoints or invalid width invalidate the measurement instead of silently dropping columns. " +
             "Unlike measure.caliper this node goes through the native measure object, which is what enables arc profiles and gray projection. " +
             "Native quirks of JLVisionLib 1.0.0 honored here: output tuples have inconsistent lengths; pair width falls back to endpoint distance and is always emitted with widthValid, " +
-            "and TranslateMeasure / GetMeasureParam / ResetFuzzyMeasure corrupt or fail the measure handle, so translateRow/translateColumn are intentionally ignored.",
+            "and TranslateMeasure / GetMeasureParam / ResetFuzzyMeasure corrupt or fail the measure handle, so no translate parameters are exposed (nativeCompatibility reports this downgrade). diagnostics also records the actual shape/method, effective profile length and gray conversion so a seemingly ignored setting is visible.",
             "builtin", new VisionToolCapabilities(EmitsOverlay: true))
     ];
 }

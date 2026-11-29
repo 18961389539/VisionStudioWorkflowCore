@@ -399,20 +399,60 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
             throw new InvalidOperationException(
                 $"measure.fitRectangle.insufficientPoints: {input.Count} contour(s) supplied but none has at least {minimumFitPoints} points (largest={largest}).");
         }
+        var algorithm = node.GetString("algorithm", "tukey");
+        var maxClosureDistance = AdvancedJl.Number(node, "maxClosureDistance", 0, 0);
+        var clipEndPoints = AdvancedJl.Integer(node, "clipEndPoints", 0);
+        var fitIterations = AdvancedJl.Integer(node, "iterations", 5, 1, 1000);
+        var clippingFactor = AdvancedJl.Number(node, "clippingFactor", 2, .01, 100);
         if (input.Count > 0)
         {
             using var contours = JlContourCodec.ToNative(input);
-            contours.FitRectangle2ContourXld(node.GetString("algorithm", "tukey"), requestedMaxPoints,
-                AdvancedJl.Number(node, "maxClosureDistance", 0, 0), AdvancedJl.Integer(node, "clipEndPoints", 0), AdvancedJl.Integer(node, "iterations", 5, 1, 1000),
-                AdvancedJl.Number(node, "clippingFactor", 2, .01, 100), out JlTuple rows, out var columns, out var angles, out var lengths1, out var lengths2, out var orders);
+            contours.FitRectangle2ContourXld(algorithm, requestedMaxPoints,
+                maxClosureDistance, clipEndPoints, fitIterations,
+                clippingFactor, out JlTuple rows, out var columns, out var angles, out var lengths1, out var lengths2, out var orders);
             using (rows) using (columns) using (angles) using (lengths1) using (lengths2) using (orders)
                 for (var i = 0; i < rows.Length; i++) rectangles.Add(new(columns[i].D, rows[i].D, 2 * lengths1[i].D, 2 * lengths2[i].D, -angles[i].D * 180 / Math.PI));
         }
         var index = AdvancedJl.Integer(node, "index", 0);
+        // 稳定选择：contourId 按上游 VisionContour.Index 查找，避免轮廓重排后 index 指向别的工件。
+        var contourId = AdvancedJl.Integer(node, "contourId", -1, -1, int.MaxValue);
+        var selectedIndex = index;
+        if (contourId >= 0)
+        {
+            selectedIndex = -1;
+            for (var i = 0; i < input.Count; i++)
+                if (input[i].Index == contourId) { selectedIndex = i; break; }
+            if (selectedIndex < 0)
+                throw new InvalidOperationException(
+                    $"measure.fitRectangle.contourIdNotFound: no contour with Index={contourId} in the input list.");
+        }
         var minEdgeCoverage = AdvancedJl.Number(node, "minEdgeCoverage", .5, 0, 1);
         var minInlierRatio = AdvancedJl.Number(node, "minInlierRatio", .5, 0, 1);
         var residualTolerance = AdvancedJl.Number(node, "residualTolerance", 2, 0, 1000000);
-        outputs["found"] = VisionValue.Boolean(index < rectangles.Count); outputs["count"] = VisionValue.Integer(rectangles.Count); outputs["rectangles"] = VisionValue.String(AdvancedJl.Json(rectangles));
+        outputs["found"] = VisionValue.Boolean(selectedIndex >= 0 && selectedIndex < rectangles.Count); outputs["count"] = VisionValue.Integer(rectangles.Count); outputs["rectangles"] = VisionValue.String(AdvancedJl.Json(rectangles));
+        // 每个矩形携带来源轮廓 Index/列表位置、采样与拟合参数，重排后仍可追溯。
+        outputs["rectanglesJson"] = VisionValue.String(AdvancedJl.Json(
+            Enumerable.Range(0, input.Count).Select(i => new
+            {
+                listIndex = i,
+                contourIndex = input[i].Index,
+                pointCount = input[i].Points.Count,
+                fitted = i < rectangles.Count,
+                rectangle = i < rectangles.Count
+                    ? new { x = rectangles[i].X, y = rectangles[i].Y, width = rectangles[i].Width, height = rectangles[i].Height, angleDeg = rectangles[i].AngleDeg }
+                    : null,
+                algorithm,
+                requestedMaxPoints,
+                minRequiredPoints = minimumFitPoints,
+                maxClosureDistance,
+                clipEndPoints,
+                iterations = fitIterations,
+                clippingFactor
+            }).ToArray()));
+        outputs["requestedIndex"] = VisionValue.Integer(index);
+        outputs["selectedIndex"] = VisionValue.Integer(selectedIndex);
+        outputs["requestedContourId"] = VisionValue.Integer(contourId);
+        outputs["selectedContourId"] = VisionValue.Integer(selectedIndex >= 0 && selectedIndex < input.Count ? input[selectedIndex].Index : -1);
         outputs["requestedMaxPoints"] = VisionValue.Integer(requestedMaxPoints);
         outputs["minRequiredPoints"] = VisionValue.Integer(minimumFitPoints);
         outputs["inputContourCount"] = VisionValue.Integer(input.Count);
@@ -425,10 +465,10 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
         var inlierRatio = 0d;
         var evaluatedPointCount = 0;
         var usableForDimension = false;
-        if (index < rectangles.Count && index < input.Count)
+        if (selectedIndex >= 0 && selectedIndex < rectangles.Count && selectedIndex < input.Count)
         {
-            var rectangle = rectangles[index];
-            var points = input[index].Points;
+            var rectangle = rectangles[selectedIndex];
+            var points = input[selectedIndex].Points;
             var angle = rectangle.AngleDeg * Math.PI / 180;
             var cos = Math.Cos(angle); var sin = Math.Sin(angle);
             var halfWidth = rectangle.Width / 2; var halfHeight = rectangle.Height / 2;
@@ -475,9 +515,9 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
         outputs["residualTolerancePx"] = VisionValue.Double(residualTolerance);
         outputs["evaluatedPointCount"] = VisionValue.Integer(evaluatedPointCount);
         outputs["usableForDimension"] = VisionValue.Boolean(usableForDimension);
-        if (index < rectangles.Count)
+        if (selectedIndex >= 0 && selectedIndex < rectangles.Count)
         {
-            var rectangle = rectangles[index]; outputs["rectangle"] = VisionValue.Rectangle(rectangle); outputs["center"] = VisionValue.Point(new(rectangle.X, rectangle.Y)); outputs["pose"] = VisionValue.Pose(new(rectangle.X, rectangle.Y, rectangle.AngleDeg));
+            var rectangle = rectangles[selectedIndex]; outputs["rectangle"] = VisionValue.Rectangle(rectangle); outputs["center"] = VisionValue.Point(new(rectangle.X, rectangle.Y)); outputs["pose"] = VisionValue.Pose(new(rectangle.X, rectangle.Y, rectangle.AngleDeg));
         }
         return ValueTask.FromResult(AdvancedJl.Result(node, "fitRectangle2ContourXld", outputs));
     }

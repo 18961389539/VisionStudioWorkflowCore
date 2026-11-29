@@ -23,6 +23,7 @@ public static class FlowSemantics
     public static bool IsMerge(string type) => Is(type, BuiltInNodeTypes.FlowMerge);
     public static bool IsJoinOrMerge(string type) => IsJoin(type) || IsMerge(type);
     public static bool IsResult(string type) => Is(type, BuiltInNodeTypes.FlowResult);
+    public static bool IsDelay(string type) => Is(type, BuiltInNodeTypes.FlowDelay);
     public static bool IsIterativeOrRetry(string type) => IsLoop(type) || IsTry(type);
 
     public static string LoopKind(string type) =>

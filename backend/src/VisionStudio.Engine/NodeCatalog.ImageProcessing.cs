@@ -356,6 +356,9 @@ public static partial class BuiltInNodeCatalog
                 new("requestedSearchLine", VisionDataType.Line2D),
                 new("effectiveSearchLine", VisionDataType.Line2D),
                 new("clippedLengthRatio", VisionDataType.Double),
+                new("filterBackend", VisionDataType.String),
+                new("effectiveSigma", VisionDataType.Double),
+                new("fallbackReason", VisionDataType.String),
                 new("candidateCount", VisionDataType.Integer),
                 new("ambiguous", VisionDataType.Boolean),
                 new("strengthMargin", VisionDataType.Double, Required: false),
@@ -393,7 +396,7 @@ public static partial class BuiltInNodeCatalog
                     Description: "When the runner-up edge with the same polarity is within this strength margin, found=false with reason=ambiguous-edge and no point is emitted, so noise cannot silently switch the measured edge."),
                 new("diagnosticsLevel", "Diagnostics Level", "select", "standard", Options: [new("Minimal", "minimal"), new("Standard", "standard"), new("Verbose", "verbose")], Description: "Diagnostic detail level.")
             ],
-            "Single-caliper grayscale edge location along a configurable search line. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Select edge polarity and search order, refine to subpixel, and optionally mask with ROI. No qualified edge returns found=false. Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and sampling direction into the current image.",
+            "Single-caliper grayscale edge location along a configurable search line. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Select edge polarity and search order, refine to subpixel, and optionally mask with ROI. No qualified edge returns found=false. Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and sampling direction into the current image. filterBackend/effectiveSigma/fallbackReason state whether the profile actually used the Gaussian filter or fell back to the managed local gradient for short (<8 sample) segments, where sigma is ignored; short/long segment counts are recorded in diagnostics.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true), RoiImageBindings: [new("roi", "image")]),
         new(
@@ -417,11 +420,14 @@ public static partial class BuiltInNodeCatalog
                 new("selectionRule", VisionDataType.String),
                 new("unit", VisionDataType.String),
                 new("dimensionalUseAllowed", VisionDataType.Boolean),
+                new("roiApplied", VisionDataType.Boolean), new("touchesRoiBoundary", VisionDataType.Boolean),
+                new("roiBoundaryDistancePx", VisionDataType.Double, Required: false),
+                new("roiBoundaryBasis", VisionDataType.String), new("roiTouchReason", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), Next
             ],
             [new("minArea", "Min Area", "number", 500, 1, 99999999, 10, Unit: "px²", Group: "Contour", Description: "Minimum contour area in px^2; contours below it are ignored. No accepted contour fails with distinct reasons: noContours vs allContoursBelowMinArea."),
              new("unit", "Unit Label", "text", "px", Group: "Reporting", Description: "Label only, no conversion. px sets dimensionalUseAllowed=false so downstream sizing cannot release a pixel value as a physical dimension.")],
-            "Minimum-area rotated rectangle around the largest accepted contour. Emits rectangle, centre, pose, angle, width/height, contour area, aspect ratio, candidateCount/filteredCount/selectedIndex and JSON diagnostics. unit=px marks dimensionalUseAllowed=false; declare mm or another physical unit when the input is calibrated.",
+            "Minimum-area rotated rectangle around the largest accepted contour. Emits rectangle, centre, pose, angle, width/height, contour area, aspect ratio, candidateCount/filteredCount/selectedIndex and JSON diagnostics. A ROI can clip a part, yet the minimum rectangle still returns; roiApplied/touchesRoiBoundary/roiBoundaryDistancePx (basis=axis-aligned-roi-bounds, touch within 1 px) flag that the contour reaches the ROI boundary and reason=contour-touches-roi-boundary asks for a larger ROI. unit=px marks dimensionalUseAllowed=false; declare mm or another physical unit when the input is calibrated.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true)),
         new(

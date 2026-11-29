@@ -37,6 +37,8 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
         double? tolerance = null;
         double? rangeMin = null;
         double? rangeMax = null;
+        var includeMin = node.GetBool("includeMin", true);
+        var includeMax = node.GetBool("includeMax", true);
         if (mode == "threshold")
         {
             compare = node.GetDouble("threshold", 15000);
@@ -68,7 +70,9 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
                 throw new InvalidOperationException("flow.if range bounds must be finite.");
             if (rangeMin.Value > rangeMax.Value)
                 throw new InvalidOperationException($"flow.if rangeMin {rangeMin.Value} is greater than rangeMax {rangeMax.Value}.");
-            raw = value >= rangeMin.Value && value <= rangeMax.Value;
+            var aboveMin = includeMin ? value >= rangeMin.Value : value > rangeMin.Value;
+            var belowMax = includeMax ? value <= rangeMax.Value : value < rangeMax.Value;
+            raw = aboveMin && belowMax;
         }
 
         var condition = raw;
@@ -78,18 +82,28 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
             var previous = previousValue.Require<bool>("previous");
             hysteresisApplied = true;
             condition = mode == "range"
-                ? ApplyRangeHysteresis(value, rangeMin!.Value, rangeMax!.Value, hysteresis, previous)
+                ? ApplyRangeHysteresis(value, rangeMin!.Value, rangeMax!.Value, hysteresis, previous, includeMin, includeMax)
                 : ApplyThresholdHysteresis(value, compare!.Value, op!, tolerance ?? 0, hysteresis, previous);
         }
 
         var margin = mode == "range" ? Math.Min(value - rangeMin!.Value, rangeMax!.Value - value) : value - compare!.Value;
+        var distanceToNearestBoundary = mode == "range"
+            ? Math.Min(Math.Abs(value - rangeMin!.Value), Math.Abs(value - rangeMax!.Value))
+            : double.NaN;
         if (!double.IsFinite(margin)) throw new InvalidOperationException("flow.if margin exceeds the finite numeric range.");
         var diag = CoordinateValidation.Diagnostics(Type,
             ("value", value), ("threshold", compare), ("operator", op), ("mode", mode),
-            ("rangeMin", rangeMin), ("rangeMax", rangeMax), ("tolerance", tolerance),
-            ("rawCondition", raw), ("condition", condition), ("margin", margin), ("hysteresisApplied", hysteresisApplied));
+            ("rangeMin", rangeMin), ("rangeMax", rangeMax), ("includeMin", includeMin), ("includeMax", includeMax),
+            ("tolerance", tolerance), ("rawCondition", raw), ("condition", condition), ("margin", margin),
+            ("distanceToNearestBoundary", distanceToNearestBoundary), ("hysteresisApplied", hysteresisApplied));
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["condition"] = VisionValue.Boolean(condition), ["value"] = VisionValue.Double(value),
+            ["margin"] = VisionValue.Double(margin), ["diagnostics"] = VisionValue.String(diag)
+        };
+        if (mode == "range") outputs["distanceToNearestBoundary"] = VisionValue.Double(distanceToNearestBoundary);
         return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue> { ["condition"] = VisionValue.Boolean(condition), ["value"] = VisionValue.Double(value), ["margin"] = VisionValue.Double(margin), ["diagnostics"] = VisionValue.String(diag) },
+            outputs,
             new Dictionary<string, object?>
             {
                 ["value"] = Math.Round(value, 3),
@@ -98,9 +112,12 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
                 ["mode"] = mode,
                 ["rangeMin"] = rangeMin,
                 ["rangeMax"] = rangeMax,
+                ["includeMin"] = includeMin,
+                ["includeMax"] = includeMax,
                 ["tolerance"] = tolerance,
                 ["rawCondition"] = raw,
                 ["condition"] = condition,
+                ["distanceToNearestBoundary"] = mode == "range" ? distanceToNearestBoundary : null,
                 ["hysteresisApplied"] = hysteresisApplied,
                 ["diagnostics"] = diag
             }));
@@ -121,10 +138,15 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
     private static bool NearlyEqual(double value, double compare, double tolerance)
         => tolerance <= 0 ? value == compare : Math.Abs(value - compare) < tolerance;
 
-    private static bool ApplyRangeHysteresis(double value, double rangeMin, double rangeMax, double hysteresis, bool previous)
-        => previous
-            ? value >= rangeMin - hysteresis && value <= rangeMax + hysteresis
-            : value >= rangeMin + hysteresis && value <= rangeMax - hysteresis;
+    private static bool ApplyRangeHysteresis(double value, double rangeMin, double rangeMax, double hysteresis, bool previous,
+        bool includeMin, bool includeMax)
+    {
+        var lower = previous ? rangeMin - hysteresis : rangeMin + hysteresis;
+        var upper = previous ? rangeMax + hysteresis : rangeMax - hysteresis;
+        var aboveMin = includeMin ? value >= lower : value > lower;
+        var belowMax = includeMax ? value <= upper : value < upper;
+        return aboveMin && belowMax;
+    }
 }
 public sealed class ParallelMarkerNode : IVisionNodeExecutor
 {
@@ -263,32 +285,41 @@ public sealed class ResultDispositionNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
         var pass = context.Require<bool>("pass");
+        var review = context.TryGetValue("review", out var reviewValue) && reviewValue.Require<bool>("review");
         var okLabel = node.GetString("okLabel", "OK").Trim();
         var ngLabel = node.GetString("ngLabel", "NG").Trim();
-        if (string.IsNullOrWhiteSpace(okLabel) || string.IsNullOrWhiteSpace(ngLabel))
-            throw new InvalidOperationException("flow.result okLabel and ngLabel must be non-empty.");
-        if (okLabel.Length > 32 || ngLabel.Length > 32)
+        var reviewLabel = node.GetString("reviewLabel", "REVIEW").Trim();
+        if (string.IsNullOrWhiteSpace(okLabel) || string.IsNullOrWhiteSpace(ngLabel) || string.IsNullOrWhiteSpace(reviewLabel))
+            throw new InvalidOperationException("flow.result okLabel, ngLabel and reviewLabel must be non-empty.");
+        if (okLabel.Equals(ngLabel, StringComparison.Ordinal) || okLabel.Equals(reviewLabel, StringComparison.Ordinal) ||
+            ngLabel.Equals(reviewLabel, StringComparison.Ordinal))
+            throw new InvalidOperationException("flow.result okLabel, ngLabel and reviewLabel must be distinct.");
+        if (okLabel.Length > 32 || ngLabel.Length > 32 || reviewLabel.Length > 32)
             throw new InvalidOperationException("flow.result labels must be at most 32 characters.");
         var reset = node.GetBool("reset", false);
         var sticky = node.GetBool("sticky", false);
-        var disposition = pass ? okLabel : ngLabel;
-        var diag = CoordinateValidation.Diagnostics(Type, ("pass", pass), ("disposition", disposition),
-            ("okLabel", okLabel), ("ngLabel", ngLabel), ("sticky", sticky), ("reset", reset), ("nodeId", node.Id));
+        var disposition = review ? reviewLabel : pass ? okLabel : ngLabel;
+        var warningCount = review ? 1 : 0;
+        var diag = CoordinateValidation.Diagnostics(Type, ("pass", pass), ("review", review), ("disposition", disposition),
+            ("okLabel", okLabel), ("ngLabel", ngLabel), ("reviewLabel", reviewLabel),
+            ("sticky", sticky), ("reset", reset), ("nodeId", node.Id));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["pass"] = VisionValue.Boolean(pass),
+                ["review"] = VisionValue.Boolean(review),
                 ["disposition"] = VisionValue.String(disposition),
                 // 运行时据此清空本作用域的旧值，再写入本次结果（显式重置）。
                 ["resetScope"] = VisionValue.Boolean(reset),
                 ["sticky"] = VisionValue.Boolean(sticky),
-                ["warningCount"] = VisionValue.Integer(0),
+                ["warningCount"] = VisionValue.Integer(warningCount),
                 ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>
             {
-                ["pass"] = pass, ["disposition"] = disposition, ["okLabel"] = okLabel, ["ngLabel"] = ngLabel,
-                ["sticky"] = sticky, ["reset"] = reset, ["nodeId"] = node.Id, ["warningCount"] = 0,
+                ["pass"] = pass, ["review"] = review, ["disposition"] = disposition,
+                ["okLabel"] = okLabel, ["ngLabel"] = ngLabel, ["reviewLabel"] = reviewLabel,
+                ["sticky"] = sticky, ["reset"] = reset, ["nodeId"] = node.Id, ["warningCount"] = warningCount,
                 ["diagnostics"] = diag
             }));
     }

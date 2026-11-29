@@ -64,6 +64,9 @@ var sourceImage = context.RequireImage("image");
         var minAxialCoverageRatio = SubpixelEdgeCore.RequireFiniteParameter(node, "minAxialCoverageRatio", 0);
         if (minAxialCoverageRatio is < 0 or > 1)
             throw new InvalidOperationException("measure.caliperLine minAxialCoverageRatio must be within 0..1 (0 disables).");
+        var extrapolatePx = SubpixelEdgeCore.RequireFiniteParameter(node, "extrapolatePx", 0);
+        if (extrapolatePx is < 0 or > 100000)
+            throw new InvalidOperationException("measure.caliperLine extrapolatePx must be within 0..100000 (0 disables).");
         var roi = ContourNodesHelper.ResolveRoi(context, node);
 
         Mat? mask = null;
@@ -127,6 +130,9 @@ var sourceImage = context.RequireImage("image");
                     strengths.Add(edge.Strength);
                 }
                 var fit = FitCaliperLine(points, maxFitOutliers, fitOutlierThreshold);
+                var fitSpan = fit?.Line.Length ?? 0;
+                var lineSpan = fitSpan + 2 * extrapolatePx;
+                var angleUncertaintyDeg = FitAngleUncertaintyDeg(fit, points);
                 var allResiduals = fit is not null ? LineResiduals(Enumerable.Range(0, points.Count).ToArray(), points, fit.Line) : [];
                 var allRms = allResiduals.Length > 0 ? Math.Sqrt(allResiduals.Sum(r => r * r) / allResiduals.Length) : (double?)null;
                 var allMax = allResiduals.Length > 0 ? allResiduals.Max() : (double?)null;
@@ -158,8 +164,14 @@ var sourceImage = context.RequireImage("image");
                     ["acceptanceMetric"] = VisionValue.String(acceptanceMetric),
                     ["axialSpanUsed"] = VisionValue.Double(axialSpanUsed),
                     ["axialCoverageRatio"] = VisionValue.Double(axialCoverageRatio),
-                    ["minAxialCoverageRatio"] = VisionValue.Double(minAxialCoverageRatio)
+                    ["minAxialCoverageRatio"] = VisionValue.Double(minAxialCoverageRatio),
+                    // 拟合线只覆盖保留点的投影范围：把请求跨度和实际跨度分开，避免下游把外推段当真实量测。
+                    ["requestedSpan"] = VisionValue.Double(span),
+                    ["fitSpan"] = VisionValue.Double(fitSpan),
+                    ["lineSpan"] = VisionValue.Double(lineSpan),
+                    ["extrapolatePx"] = VisionValue.Double(extrapolatePx)
                 };
+                if (angleUncertaintyDeg is { } uncertainty) outputs["angleUncertaintyDeg"] = VisionValue.Double(uncertainty);
 
                 if (fit is not null)
                 {
@@ -178,6 +190,19 @@ var sourceImage = context.RequireImage("image");
                         outputs["point"] = VisionValue.Point(fit.Point);
                         outputs["line"] = VisionValue.Line(fit.Line);
                         outputs["strength"] = VisionValue.Double(usedStrengths.Average());
+                        if (extrapolatePx > 0)
+                        {
+                            var ux = (fit.Line.End.X - fit.Line.Start.X) / fit.Line.Length;
+                            var uy = (fit.Line.End.Y - fit.Line.Start.Y) / fit.Line.Length;
+                            var extended = new VisionLine2D(
+                                new(fit.Line.Start.X - ux * extrapolatePx, fit.Line.Start.Y - uy * extrapolatePx),
+                                new(fit.Line.End.X + ux * extrapolatePx, fit.Line.End.Y + uy * extrapolatePx));
+                            outputs["extrapolatedLine"] = VisionValue.Line(extended);
+                            overlays.Add(new VisionOverlay("caliper-line-extrapolated", VisionOverlayType.Line,
+                                Label: $"extrapolated ±{extrapolatePx:0.##} px",
+                                X: extended.Start.X, Y: extended.Start.Y, X2: extended.End.X, Y2: extended.End.Y,
+                                Stroke: "#faad14", StrokeWidth: 1.5));
+                        }
                     }
                     overlays.AddRange(usedPoints.Select((point, index) => new VisionOverlay(
                         $"caliper-line-fit-point-{index}", VisionOverlayType.Point, X: point.X, Y: point.Y, Stroke: "#52c41a", StrokeWidth: 2.5)));
@@ -229,6 +254,11 @@ var sourceImage = context.RequireImage("image");
                         ["minContrast"] = minContrast,
                         ["edgeLength"] = edgeLength,
                         ["effectiveCaliperSpan"] = span,
+                        ["requestedSpan"] = span,
+                        ["fitSpan"] = fitSpan,
+                        ["lineSpan"] = lineSpan,
+                        ["extrapolatePx"] = extrapolatePx,
+                        ["angleUncertaintyDeg"] = angleUncertaintyDeg,
                         ["rejectedCalipers"] = failures,
                         ["maxFitOutliers"] = maxFitOutliers,
                         ["fitOutlierThreshold"] = fitOutlierThreshold,
@@ -267,6 +297,25 @@ var sourceImage = context.RequireImage("image");
         {
             mask?.Dispose();
         }
+    }
+
+    /// <summary>斜率标准误 → 角度不确定度（度）。支撑点过少或跨度退化时返回 null，而不是伪造 0。</summary>
+    private static double? FitAngleUncertaintyDeg(CaliperLineFitResult? fit, IReadOnlyList<VisionPoint2D> points)
+    {
+        if (fit is null || fit.UsedIndices.Length < 3 || fit.Line.Length < 1e-9) return null;
+        var used = fit.UsedIndices.Select(index => points[index]).ToArray();
+        var ux = (fit.Line.End.X - fit.Line.Start.X) / fit.Line.Length;
+        var uy = (fit.Line.End.Y - fit.Line.Start.Y) / fit.Line.Length;
+        var cx = used.Average(point => point.X);
+        var cy = used.Average(point => point.Y);
+        var positions = used.Select(point => (point.X - cx) * ux + (point.Y - cy) * uy).ToArray();
+        var mean = positions.Average();
+        var sxx = positions.Sum(value => (value - mean) * (value - mean));
+        var dof = used.Length - 2;
+        if (dof <= 0 || sxx <= 1e-12) return null;
+        var residuals = LineResiduals(fit.UsedIndices, points, fit.Line);
+        var standardError = Math.Sqrt(residuals.Sum(value => value * value) / dof / sxx);
+        return double.IsFinite(standardError) ? Math.Atan(standardError) * 180 / Math.PI : null;
     }
 
     private sealed record CaliperLineFitResult(VisionPoint2D Point, VisionLine2D Line, double Error, int[] UsedIndices, int[] IgnoredIndices);
@@ -379,6 +428,8 @@ public sealed class CaliperCircleNode : IVisionNodeExecutor, IVisionNodeDefiniti
 var sourceImage = context.RequireImage("image");
         if (sourceImage.Mat.Empty())
             throw new InvalidOperationException("Caliper circle measurement requires a non-empty image.");
+        // UInt16 的归一化必须与实际位深一致：10/12 bit 相机按满量程 1/257 压到 0..255 会让 minContrast 失去物理含义。
+        var inputBitDepth = PreprocessImageHelpers.InputBitDepth(node, Type);
 
         // circle 输入端口（可来自 roi.transform 的动态圆）优先于参数。
         var center = new VisionPoint2D(node.GetDouble("centerX", 320), node.GetDouble("centerY", 240));
@@ -443,7 +494,15 @@ var sourceImage = context.RequireImage("image");
         {
             if (roi is not null)
                 mask = roi.BuildMaskForMeasurement(sourceImage.Mat.Size(), cancellationToken);
-            var gray = PreprocessImageHelpers.ToGray8(sourceImage.Mat, out var autoGray, out var owned);
+            var gray = PreprocessImageHelpers.ToGray8(sourceImage.Mat, out var autoGray, out var owned, inputBitDepth);
+            // 记录源位深与归一化方式，让 minContrast（8-bit gray）在不同相机配置下可解释。
+            var sourceDepth = sourceImage.Mat.Depth();
+            var sourceBitDepth = sourceDepth == MatType.CV_8U ? 8 : sourceDepth == MatType.CV_16U ? 16 : 32;
+            var grayScale = sourceDepth == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d;
+            var normalizationMode = sourceDepth == MatType.CV_8U ? "identity-8bit"
+                : sourceDepth == MatType.CV_16U
+                    ? inputBitDepth is { } bits ? $"uint16-{bits}bit-to-8bit" : "uint16-full-range-to-8bit"
+                    : "numeric-saturate-to-8bit";
             try
             {
                 var angles = samplingMode == "count"
@@ -563,6 +622,10 @@ var sourceImage = context.RequireImage("image");
                 {
                     ["image"] = VisionValue.Image(sourceImage.CloneOwned()),
                     ["found"] = VisionValue.Boolean(found),
+                    ["sourceBitDepth"] = VisionValue.Integer(sourceBitDepth),
+                    ["normalizationMode"] = VisionValue.String(normalizationMode),
+                    ["grayScale"] = VisionValue.Double(grayScale),
+                    ["contrastUnit"] = VisionValue.String("8-bit-gray-levels"),
                     ["sampleCount"] = VisionValue.Integer(fit?.UsedIndices.Length ?? edgePoints.Count),
                     ["ignoredCount"] = VisionValue.Integer(fit?.IgnoredIndices.Length ?? 0),
                     ["acceptanceMetric"] = VisionValue.String(acceptanceMetric),
@@ -598,6 +661,10 @@ var sourceImage = context.RequireImage("image");
                 {
                     ["found"] = found,
                     ["reason"] = reason,
+                    ["sourceBitDepth"] = sourceBitDepth,
+                    ["normalizationMode"] = normalizationMode,
+                    ["grayScale"] = grayScale,
+                    ["contrastUnit"] = "8-bit-gray-levels",
                     ["spokes"] = angles.Length,
                     ["sampleCount"] = fit?.UsedIndices.Length ?? edgePoints.Count,
                     ["edgePoints"] = edgePoints.Count,

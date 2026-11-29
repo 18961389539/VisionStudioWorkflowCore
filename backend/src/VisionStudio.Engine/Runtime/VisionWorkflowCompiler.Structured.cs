@@ -13,7 +13,23 @@ public sealed partial class VisionWorkflowCompiler
     {
         var ir = new StructuredWorkflowIrBuilder(workflow, controlEdges).Build();
         var steps = CompileSequence(ir.Root, continuationStepId: null, context);
-        return new CompileResult(steps, ir.VisualOrder, ir.Regions);
+        // flow.merge 只用于互斥分支汇合：policy=all 永远等不到另一条分支，必须显式披露。
+        foreach (var region in ir.Regions.Where(region => region.Kind is "If" or "IfBoolean" or "Switch" or "Try"))
+        {
+            var merge = workflow.Nodes.FirstOrDefault(node => node.Id.Equals(region.JoinNodeId, StringComparison.OrdinalIgnoreCase));
+            if (merge is null || !FlowSemantics.IsMerge(merge.Type) ||
+                !merge.GetString("policy", "any").Trim().Equals("all", StringComparison.OrdinalIgnoreCase))
+                continue;
+            context.AddWarning(new CompileWarning(
+                "flow.merge.all-unreachable",
+                $"flow.merge '{merge.Id}' policy=all can never be satisfied by exclusive {region.Kind} branches; "
+                + "policySatisfied will be false and missingCases lists the branches that did not run. Use flow.join for all-branch parallel collection.",
+                merge.Id));
+        }
+        return new CompileResult(steps, ir.VisualOrder, ir.Regions)
+        {
+            TryRetryEligibility = context.SnapshotTryRetryEligibility()
+        };
     }
 
     private IReadOnlyList<WorkflowDslStep> CompileSequence(
@@ -60,9 +76,18 @@ public sealed partial class VisionWorkflowCompiler
                     break;
 
                 case StructuredTryIr attempt:
-                    ValidateTryBody(attempt, context.Edges);
+                {
+                    var eligibility = ValidateTryBody(attempt, context.Edges);
+                    context.RegisterTryRetryEligibility(attempt.Node.Id, eligibility);
+                    if (attempt.Node.GetInt("maxRetries", 0) > 0 && !eligibility.Retryable)
+                        context.AddWarning(new CompileWarning(
+                            "flow.try.non-retryable",
+                            $"flow.try '{attempt.Node.Id}' requests retries but its body is not retryable ({eligibility.Reason}); it will run once and report retryable=false. "
+                            + "Automatic retry requires a deterministic built-in Pipeline node with an explicit empty Actions declaration.",
+                            attempt.Node.Id));
                     steps.AddRange(CompileTry(attempt, nextStepId, context, loopNodeId));
                     break;
+                }
 
                 case StructuredForEachIr loop:
                     steps.AddRange(CompileForEach(loop, nextStepId, context, loopNodeId));
@@ -172,12 +197,13 @@ public sealed partial class VisionWorkflowCompiler
     {
         var primitiveId = $"{loop.Node.Id}.__foreach";
         var marker = CreateVisionStep(loop.Node.Id, primitiveId, enclosingLoopNodeId);
+        var completion = WorkflowStepDsl.ForEachCompletionStep(_forEachCompletionStepType, loop.Node.Id, continuationStepId);
         var foreachPrimitive = WorkflowStepDsl.Foreach(
             primitiveId,
             $"data.ForEachCollections[{JsonSerializer.Serialize(loop.Node.Id)}]",
             CompileSequence(loop.Body, continuationStepId: null, context, loop.Node.Id),
-            nextStepId: continuationStepId);
-        return [marker, foreachPrimitive];
+            nextStepId: completion.Id);
+        return [marker, foreachPrimitive, completion];
     }
 
     /// <summary>
@@ -192,6 +218,15 @@ public sealed partial class VisionWorkflowCompiler
         string? enclosingLoopNodeId)
     {
         var loopId = loop.Node.Id;
+        if (loop.Kind.Equals("while", StringComparison.OrdinalIgnoreCase) &&
+            loop.ConditionSource is { } conditionSource &&
+            !loop.Body.NodeIds.Contains(conditionSource.NodeId, StringComparer.OrdinalIgnoreCase))
+            context.AddWarning(new CompileWarning(
+                "flow.while.condition-outside-body",
+                $"flow.while '{loopId}' samples condition '{conditionSource.NodeId}.{conditionSource.Port}' outside the loop body; it is constant across iterations and only the iteration budget can end the loop. "
+                + "Wire a Boolean produced inside the body (for example flow.result.pass) or enable requireFreshCondition to fail when the source is not refreshed.",
+                loopId));
+
         var whileId = $"{loopId}.__while";
         var beginId = $"{loopId}.__loop_begin";
         var endId = $"{loopId}.__loop_end";
@@ -241,7 +276,11 @@ public sealed partial class VisionWorkflowCompiler
     private WorkflowDslStep CreateLoopStep(string stepId, string loopNodeId, string action, string kind, LoopConditionSource? source, string? nextStepId = null)
         => WorkflowStepDsl.LoopControlStep(_loopStepType, stepId, loopNodeId, action, kind, source, nextStepId);
 
-    private void ValidateTryBody(StructuredTryIr attempt, IReadOnlyList<EdgeDefinition> edges)
+    /// <summary>
+    /// Try body 的结构约束仍然编译期失败；但“是否可重试”改为可观察契约：
+    /// 非确定性/带动作节点允许执行一次并通过 retryable=false 报告，不再把无重试需求的 try 一并拒绝。
+    /// </summary>
+    private TryRetryEligibility ValidateTryBody(StructuredTryIr attempt, IReadOnlyList<EdgeDefinition> edges)
     {
         if (attempt.Body.Items.Any(item => item is not StructuredNodeIr))
             throw new InvalidOperationException($"Try '{attempt.Node.Id}' body must be a linear sequence of pure compute nodes; nested control regions are not supported.");
@@ -257,8 +296,9 @@ public sealed partial class VisionWorkflowCompiler
             if (!string.Equals(catalog.PluginId, "builtin", StringComparison.OrdinalIgnoreCase) ||
                 VisionExecutionPolicy.Resolve(catalog) != VisionExecutionMode.Pipeline ||
                 catalog.Capabilities?.Deterministic == false || catalog.Actions is not { Count: 0 })
-                throw new InvalidOperationException($"Try '{attempt.Node.Id}' cannot retry body node '{bodyNode.Id}' ({bodyNode.Type}); automatic retry requires a deterministic built-in Pipeline node with an explicit empty Actions declaration.");
+                return new TryRetryEligibility(false, $"body-not-eligible:{bodyNode.Id}({bodyNode.Type})");
         }
+        return TryRetryEligibility.Pipeline;
     }
 
     private IReadOnlyList<WorkflowDslStep> CompileParallel(

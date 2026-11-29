@@ -13,24 +13,65 @@ public sealed class DelayNode : IVisionNodeExecutor
         if (maximum is < 1 or > 600000 || milliseconds < 0 || milliseconds > maximum)
             throw new InvalidOperationException("Delay must be within 0..maxDelayMs, and maxDelayMs within 1..600000.");
         var precision = ResultFileWriter.Choice(node, "precision", "standard", "standard", "hires");
+        var jitterMs = node.GetDouble("jitterMs", 0);
+        if (!double.IsFinite(jitterMs) || jitterMs is < 0 or > 600000 || milliseconds + jitterMs > maximum)
+            throw new InvalidOperationException("Delay jitterMs must be finite, >= 0, and delayMs + jitterMs must not exceed maxDelayMs.");
+        var jitterAppliedMs = jitterMs > 0 ? Random.Shared.NextDouble() * jitterMs : 0;
+        var effectiveDelayMs = milliseconds + jitterAppliedMs;
         var startedUtc = DateTimeOffset.UtcNow;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        while (true)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var remaining = milliseconds - System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            if (remaining <= 0) break;
-            if (precision == "hires" && remaining <= 1) { Thread.SpinWait(64); continue; }
-            await Task.Delay(Math.Max(1, (int)Math.Floor(remaining - (precision == "hires" ? 1 : 0))), cancellationToken).ConfigureAwait(false);
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var remaining = effectiveDelayMs - System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (remaining <= 0) break;
+                if (precision == "hires" && remaining <= 1) { Thread.SpinWait(64); continue; }
+                await Task.Delay(Math.Max(1, (int)Math.Floor(remaining - (precision == "hires" ? 1 : 0))), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 取消是可预期生命周期事件：返回可追溯结果（cancelled=true），由调度层决定不再执行 next。
+            var cancelledElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            var remainingMs = Math.Max(0, effectiveDelayMs - cancelledElapsed);
+            var cancelledDiagnostics = CoordinateValidation.Diagnostics(Type,
+                ("requestedMs", milliseconds), ("effectiveDelayMs", effectiveDelayMs), ("jitterAppliedMs", jitterAppliedMs),
+                ("elapsedMs", cancelledElapsed), ("remainingMs", remainingMs), ("precision", precision), ("cancelled", true));
+            return new(new Dictionary<string, VisionValue>
+            {
+                ["requestedMs"] = VisionValue.Integer(milliseconds),
+                ["effectiveDelayMs"] = VisionValue.Double(effectiveDelayMs),
+                ["jitterAppliedMs"] = VisionValue.Double(jitterAppliedMs),
+                ["elapsedMs"] = VisionValue.Double(cancelledElapsed),
+                ["startedUtc"] = VisionValue.String(startedUtc.ToString("O")),
+                ["finishedUtc"] = VisionValue.String(DateTimeOffset.UtcNow.ToString("O")),
+                ["cancelled"] = VisionValue.Boolean(true),
+                ["diagnostics"] = VisionValue.String(cancelledDiagnostics)
+            }, new Dictionary<string, object?>
+            {
+                ["requestedMs"] = milliseconds, ["effectiveDelayMs"] = Math.Round(effectiveDelayMs, 3),
+                ["jitterAppliedMs"] = Math.Round(jitterAppliedMs, 3), ["elapsedMs"] = Math.Round(cancelledElapsed, 3),
+                ["remainingMs"] = Math.Round(remainingMs, 3), ["precision"] = precision,
+                ["cancelled"] = true, ["diagnostics"] = cancelledDiagnostics
+            });
         }
         var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var finishedUtc = DateTimeOffset.UtcNow;
-        var diagnostics = CoordinateValidation.Diagnostics(Type, ("requestedMs", milliseconds), ("elapsedMs", elapsed), ("precision", precision));
+        var overshootMs = Math.Max(0, elapsed - effectiveDelayMs);
+        var diagnostics = CoordinateValidation.Diagnostics(Type, ("requestedMs", milliseconds), ("effectiveDelayMs", effectiveDelayMs),
+            ("jitterAppliedMs", jitterAppliedMs), ("elapsedMs", elapsed), ("overshootMs", overshootMs),
+            ("precision", precision), ("cancelled", false));
         return new(new Dictionary<string, VisionValue> { ["requestedMs"] = VisionValue.Integer(milliseconds),
-            ["elapsedMs"] = VisionValue.Double(elapsed), ["startedUtc"] = VisionValue.String(startedUtc.ToString("O")),
+            ["effectiveDelayMs"] = VisionValue.Double(effectiveDelayMs), ["jitterAppliedMs"] = VisionValue.Double(jitterAppliedMs),
+            ["elapsedMs"] = VisionValue.Double(elapsed), ["overshootMs"] = VisionValue.Double(overshootMs),
+            ["startedUtc"] = VisionValue.String(startedUtc.ToString("O")),
             ["finishedUtc"] = VisionValue.String(finishedUtc.ToString("O")), ["cancelled"] = VisionValue.Boolean(false),
             ["diagnostics"] = VisionValue.String(diagnostics) }, new Dictionary<string, object?> { ["requestedMs"] = milliseconds,
-            ["elapsedMs"] = Math.Round(elapsed, 3), ["precision"] = precision, ["diagnostics"] = diagnostics });    }
+            ["effectiveDelayMs"] = Math.Round(effectiveDelayMs, 3), ["jitterAppliedMs"] = Math.Round(jitterAppliedMs, 3),
+            ["elapsedMs"] = Math.Round(elapsed, 3), ["overshootMs"] = Math.Round(overshootMs, 3),
+            ["precision"] = precision, ["cancelled"] = false, ["diagnostics"] = diagnostics });    }
 }
 public sealed class BooleanIfConditionNode : IVisionNodeExecutor
 {
@@ -42,13 +83,28 @@ public sealed class BooleanIfConditionNode : IVisionNodeExecutor
         var condition = context.Require<bool>("condition");
         var trueLabel = node.GetString("trueLabel", "true").Trim();
         var falseLabel = node.GetString("falseLabel", "false").Trim();
-        if (node.GetBool("strictLabels", true) && (string.IsNullOrWhiteSpace(trueLabel) || string.IsNullOrWhiteSpace(falseLabel)))
-            throw new InvalidOperationException("flow.ifBoolean trueLabel and falseLabel must be non-empty.");
+        if (node.GetBool("strictLabels", true) &&
+            (string.IsNullOrWhiteSpace(trueLabel) || string.IsNullOrWhiteSpace(falseLabel) ||
+             string.Equals(trueLabel, falseLabel, StringComparison.Ordinal)))
+            throw new InvalidOperationException("flow.ifBoolean trueLabel and falseLabel must be non-empty and distinct when strictLabels=true.");
         if (trueLabel.Length > 32 || falseLabel.Length > 32)
             throw new InvalidOperationException("flow.ifBoolean labels must be at most 32 characters.");
         var branch = condition ? trueLabel : falseLabel;
         var diag = CoordinateValidation.Diagnostics(Type, ("condition", condition), ("branch", branch), ("trueLabel", trueLabel), ("falseLabel", falseLabel));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue> { ["condition"] = VisionValue.Boolean(condition), ["branch"] = VisionValue.String(branch), ["label"] = VisionValue.String(branch), ["diagnostics"] = VisionValue.String(diag) }, new Dictionary<string, object?> { ["condition"] = condition, ["branch"] = branch, ["diagnostics"] = diag }));
+        var branchId = condition ? "true" : "false";
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
+        {
+            ["condition"] = VisionValue.Boolean(condition),
+            ["branch"] = VisionValue.String(branch),
+            ["label"] = VisionValue.String(branch),
+            ["branchId"] = VisionValue.String(branchId),
+            ["parentNodeId"] = VisionValue.String(node.Id),
+            ["diagnostics"] = VisionValue.String(diag)
+        }, new Dictionary<string, object?>
+        {
+            ["condition"] = condition, ["branch"] = branch, ["branchId"] = branchId,
+            ["parentNodeId"] = node.Id, ["diagnostics"] = diag
+        }));
     }
 }
 public sealed class SwitchNode : IVisionNodeExecutor
@@ -122,7 +178,7 @@ public sealed class SwitchNode : IVisionNodeExecutor
     {
         cancellationToken.ThrowIfCancellationRequested();
         var value = context.RequireValue("value"); var cases = ReadCases(node);
-        var key = Convert.ToString(value.Value, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+        var (key, valueKind) = StringifyValue(value);
         // 扫码/OCR 文本常带尾随空格或 \r；先裁剪再判长度，避免把可用的值当超长拒绝。
         if (node.GetBool("trimValues", false)) key = key.Trim();
         if (key.Length > 256) throw new InvalidOperationException("flow.switch input value text is too long (max 256 chars).");
@@ -130,8 +186,41 @@ public sealed class SwitchNode : IVisionNodeExecutor
         var index = Array.FindIndex(cases, item => string.Equals(item.Label, key, comparison));
         var matched = index >= 0;
         var selected = matched ? cases[index].Port : "default";
-        var diag = CoordinateValidation.Diagnostics(Type, ("value", key), ("selected", selected), ("matched", matched), ("caseCount", cases.Length), ("caseIndex", matched ? index : -1), ("comparison", comparison == StringComparison.OrdinalIgnoreCase ? "ignoreCase" : "ordinal"));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue> { ["selected"] = VisionValue.String(selected), ["selectedCase"] = VisionValue.String(selected), ["matched"] = VisionValue.Boolean(matched), ["caseCount"] = VisionValue.Integer(cases.Length), ["diagnostics"] = VisionValue.String(diag) }, new Dictionary<string, object?> { ["selected"] = selected, ["caseCount"] = cases.Length, ["diagnostics"] = diag }));
+        var defaultReason = matched ? string.Empty : key.Length == 0 ? "empty-value" : "no-matching-case";
+        var valueSummary = key.Length <= 64 ? key : key[..64] + "…";
+        var diag = CoordinateValidation.Diagnostics(Type, ("value", key), ("valueKind", valueKind), ("selected", selected),
+            ("matched", matched), ("caseCount", cases.Length), ("caseIndex", matched ? index : -1),
+            ("defaultReason", defaultReason), ("valueSummary", valueSummary),
+            ("comparison", comparison == StringComparison.OrdinalIgnoreCase ? "ignoreCase" : "ordinal"));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
+        {
+            ["selected"] = VisionValue.String(selected), ["selectedCase"] = VisionValue.String(selected),
+            ["matched"] = VisionValue.Boolean(matched), ["caseCount"] = VisionValue.Integer(cases.Length),
+            ["defaultReason"] = VisionValue.String(defaultReason), ["valueSummary"] = VisionValue.String(valueSummary),
+            ["diagnostics"] = VisionValue.String(diag)
+        }, new Dictionary<string, object?>
+        {
+            ["selected"] = selected, ["caseCount"] = cases.Length, ["valueKind"] = valueKind,
+            ["defaultReason"] = defaultReason, ["valueSummary"] = valueSummary, ["diagnostics"] = diag
+        }));
+    }
+
+    /// <summary>
+    /// 只对文本/布尔/数值/null 定义字符串化规则；图像、几何、列表等复杂值不再走隐式 ToString()。
+    /// 规则固定使用不变文化，避免不同宿主区域设置影响分支选择。
+    /// </summary>
+    private static (string Text, string Kind) StringifyValue(VisionValue value)
+    {
+        if (value.Value is null) return (string.Empty, "null");
+        return value.Value switch
+        {
+            string text => (text, "string"),
+            bool boolean => (boolean ? "True" : "False", "boolean"),
+            byte or short or int or long => (Convert.ToString(value.Value, System.Globalization.CultureInfo.InvariantCulture)!, "integer"),
+            float or double or decimal => (Convert.ToString(value.Value, System.Globalization.CultureInfo.InvariantCulture)!, "number"),
+            _ => throw new InvalidOperationException(
+                $"flow.switch value type '{value.Type}' cannot be converted to a branch key; connect a string, integer, number, boolean or null value.")
+        };
     }
 }
 public sealed class FlowMergeNode : IVisionNodeExecutor
@@ -146,15 +235,28 @@ public sealed class FlowMergeNode : IVisionNodeExecutor
         var id = node.Id.Trim();
         var policy = node.GetString("policy", "any").Trim().ToLowerInvariant();
         if (policy is not ("any" or "all")) throw new InvalidOperationException("flow.merge policy must be any or all.");
-        var diag = CoordinateValidation.Diagnostics(Type, ("merged", true), ("marker", "merge"), ("nodeId", id), ("boundary", "merge"), ("semantics", "selected-branch"), ("legacyPolicyIgnored", policy == "all"));
+        // arrivedCases/missingCases 由运行时按结构化控制区域与分支决策补齐；执行器先给出可消费的空值。
+        var diag = CoordinateValidation.Diagnostics(Type, ("merged", true), ("marker", "merge"), ("nodeId", id),
+            ("boundary", "merge"), ("semantics", "selected-branch"), ("policy", policy));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["merged"] = VisionValue.Boolean(true),
                 ["nodeId"] = VisionValue.String(id),
+                ["mergePolicy"] = VisionValue.String(policy),
+                ["arrivedCases"] = VisionValue.StringList([]),
+                ["missingCases"] = VisionValue.StringList([]),
+                ["policySatisfied"] = VisionValue.Boolean(true),
+                ["duplicateToken"] = VisionValue.Boolean(false),
                 ["diagnostics"] = VisionValue.String(diag)
             },
-            new Dictionary<string, object?> { ["merged"] = true, ["nodeId"] = id, ["boundary"] = "merge", ["diagnostics"] = diag }));
+            new Dictionary<string, object?>
+            {
+                ["merged"] = true, ["nodeId"] = id, ["boundary"] = "merge",
+                ["mergePolicy"] = policy, ["arrivedCases"] = Array.Empty<string>(),
+                ["missingCases"] = Array.Empty<string>(), ["policySatisfied"] = true,
+                ["duplicateToken"] = false, ["diagnostics"] = diag
+            }));
     }
 }
 public sealed class FlowTryNode : IVisionNodeExecutor
@@ -167,7 +269,8 @@ public sealed class FlowTryNode : IVisionNodeExecutor
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue> {
             ["succeeded"] = VisionValue.Boolean(false), ["errorMessage"] = VisionValue.String(""),
             ["attempts"] = VisionValue.Integer(0), ["elapsedMs"] = VisionValue.Double(0),
-            ["retried"] = VisionValue.Boolean(false), ["diagnostics"] = VisionValue.String(diagnostics)
-        }, new Dictionary<string, object?> { ["phase"] = "try" }));
+            ["retried"] = VisionValue.Boolean(false), ["retryable"] = VisionValue.Boolean(true),
+            ["retryableReason"] = VisionValue.String("pending-body"), ["diagnostics"] = VisionValue.String(diagnostics)
+        }, new Dictionary<string, object?> { ["phase"] = "try", ["retryable"] = true, ["retryableReason"] = "pending-body" }));
     }
 }

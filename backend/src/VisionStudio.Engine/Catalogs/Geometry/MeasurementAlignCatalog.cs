@@ -44,6 +44,8 @@ public static class MeasurementAlignCatalog
                 new("pointCount", VisionDataType.Integer),
                 new("iterations", VisionDataType.Integer),
                 new("converged", VisionDataType.Boolean),
+                new("thinningMethod", VisionDataType.String, Required: false),
+                new("residualHotspotsJson", VisionDataType.String, Required: false),
                 Found,
                 Diagnostics,
                 Next
@@ -65,7 +67,7 @@ public static class MeasurementAlignCatalog
                 new("tolerancePx", "Convergence Tolerance (px)", "number", 0.0001, 1e-9, 10, 0.0001,
                     Group: "Fit", Description: "Stop when both the incremental rotation and the incremental translation fall below this value. Smaller than the measurement resolution is pointless."),
                 new("maxPoints", "Point Budget", "number", 600, 60, 1500, 20,
-                    Group: "Data", Description: "Both contours are thinned to at most this many points before matching. Cost grows with the square of this number: 600 keeps a 40-iteration fit in the tens of milliseconds."),
+                    Group: "Data", Description: "Both contours are thinned to at most this many original vertices by arc length (not by input index) before matching, so short burrs and local deformation are not skipped by a stride. Cost grows with the square of this number: 600 keeps a 40-iteration fit in the tens of milliseconds."),
                 new("initialRotationDeg", "Initial Rotation (deg)", "number", 0, -180, 180, 0.5, Unit: "deg",
                     Group: "Initial Alignment", Description: "Starting rotation applied before the first iteration. Needed when the part may be flipped or rotated far from the nominal, because ICP only converges to the nearest local minimum. Ignored when autoInitialRotation is on."),
                 new("autoInitialRotation", "Auto Initial Rotation", "boolean", true,
@@ -73,7 +75,7 @@ public static class MeasurementAlignCatalog
                 new("closedReference", "Closed Reference", "boolean", true,
                     Group: "Data", Description: "Treat the reference polyline as a closed loop (last point connects back to the first). Turn off for open profiles such as a machined edge that does not wrap around.")
             ],
-            "Rigid scale=1 is enforced; similarity mode reports scaleDeviation and gates on scaleTolerance/minScale/maxScale so a good residual cannot hide a real size error. Rigid (or similarity) best-fit alignment of a measured contour onto a reference contour, the step every GD&T node silently assumes. Trimmed ICP matches each measured point to the nearest segment of the reference polyline, drops the worst trimFraction, and solves the optimal 2D transform in closed form (Kabsch); no SVD and no randomness, so the same input always gives the same transform. Emits the transform, the aligned point list and the residual statistics BEFORE alignment is discarded — feed alignedPoints to tolerance.profile / measure.contourDeviation and the residual becomes the form error. rmsError is sqrt(mean(distance²)) over all sampled points. found requires converged=true and finite transform/residuals; non-converged or degenerate fits are rejected. Budget: measured/reference are thinned to maxPoints, so a 20k-point contour is fitted on its envelope, not on every pixel.",
+            "Rigid scale=1 is enforced; similarity mode reports scaleDeviation and gates on scaleTolerance/minScale/maxScale so a good residual cannot hide a real size error. Rigid (or similarity) best-fit alignment of a measured contour onto a reference contour, the step every GD&T node silently assumes. Trimmed ICP matches each measured point to the nearest segment of the reference polyline, drops the worst trimFraction, and solves the optimal 2D transform in closed form (Kabsch); no SVD and no randomness, so the same input always gives the same transform. Emits the transform, the aligned point list and the residual statistics BEFORE alignment is discarded — feed alignedPoints to tolerance.profile / measure.contourDeviation and the residual becomes the form error. rmsError is sqrt(mean(distance²)) over all sampled points. found requires converged=true and finite transform/residuals; non-converged or degenerate fits are rejected. Budget: measured/reference are thinned to maxPoints by arc length (thinningMethod=arcLength), so a 20k-point contour is fitted on evenly spaced original vertices, not on every pixel; residualHotspotsJson lists the ten worst post-alignment residuals with their source indices for field diagnosis.",
             "builtin"),
 
         new("measure.fitCircleFixedRadius", "Fixed Radius Circle Fit", "Measurement",

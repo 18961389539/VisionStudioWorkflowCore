@@ -159,7 +159,7 @@ public sealed class Batch4IterationTests
 
     private static ServiceProvider Provider()
     {
-        var s=new ServiceCollection();s.AddLogging();s.AddWorkflow();s.AddWorkflowDSL();var registry=Registry();s.AddSingleton(registry);s.AddSingleton<VisionNodeDispatcher>();s.AddSingleton<VisionNodeRuntime>();s.AddSingleton<VisionPipelineExecutor>();s.AddSingleton<VisionWorkflowCompiler>();s.AddTransient<VisionNodeStep>();s.AddTransient<VisionPipelineStep>();s.AddSingleton<WorkflowPlanCache>();s.AddTransient<WorkflowCoreVisionRunner>();s.AddSingleton<WorkflowDebugSessionService>();return s.BuildServiceProvider();
+        var s=new ServiceCollection();s.AddLogging();s.AddWorkflow();s.AddWorkflowDSL();var registry=Registry();s.AddSingleton(registry);s.AddSingleton<VisionNodeDispatcher>();s.AddSingleton<VisionNodeRuntime>();s.AddSingleton<VisionPipelineExecutor>();s.AddSingleton<VisionWorkflowCompiler>();s.AddTransient<VisionNodeStep>();s.AddTransient<VisionPipelineStep>();s.AddTransient<VisionForEachCompletionStep>();s.AddSingleton<WorkflowPlanCache>();s.AddTransient<WorkflowCoreVisionRunner>();s.AddSingleton<WorkflowDebugSessionService>();return s.BuildServiceProvider();
     }
     private static VisionNodeRegistry Registry()
     {

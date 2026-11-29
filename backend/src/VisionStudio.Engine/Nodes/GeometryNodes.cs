@@ -428,6 +428,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                     : clippedLength < 2
                         ? SubpixelEdgeCore.EdgeResult.NotFound("search-line-clipped-too-short")
                         : SampleAndFind();
+                var filter = ProfileFilter(profile, sigma);
                 SubpixelEdgeCore.EdgeResult SampleAndFind()
                 {
                     profile = SubpixelEdgeCore.SampleProfile(gray, mask, start, end, sampleWidth, out _, out spacing, cancellationToken);
@@ -473,6 +474,11 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                     outputs["requestedSearchLine"] = VisionValue.Line(search);
                     outputs["effectiveSearchLine"] = VisionValue.Line(searchLine);
                     outputs["clippedLengthRatio"] = VisionValue.Double(requestedLength > 0 ? clippedLength / requestedLength : 0);
+                    // 短剖面会退到忽略 sigma 的托管梯度：把实际滤波器/有效 sigma 显式化，
+                    // 避免同一参数在不同图像尺寸下产生无法解释的定位差异。
+                    outputs["filterBackend"] = VisionValue.String(filter.Backend);
+                    outputs["effectiveSigma"] = VisionValue.Double(filter.EffectiveSigma);
+                    outputs["fallbackReason"] = VisionValue.String(filter.FallbackReason);
                     outputs["reason"] = VisionValue.String(reason);
                     var ambiguityMargin = Math.Max(0, SubpixelEdgeCore.RequireFiniteParameter(node, "ambiguityMargin", 0));
                     var rivals = candidates is null || !edge.Found
@@ -533,6 +539,11 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                         ("searchLineSource", context.TryGetValue("searchLine", out _) ? "port" : "parameters"),
                         ("effectiveSampleWidth", sampleWidth), ("fallbackUsed", profile.Length > 0 && profile.Length < 8),
                         ("fallbackReason", profile.Length > 0 && profile.Length < 8 ? "short-profile-gradient" : "none"));
+                if (nodeType == "measure.caliper")
+                    diag += " " + CoordinateValidation.Diagnostics(nodeType,
+                        ("filterBackend", filter.Backend), ("effectiveSigma", filter.EffectiveSigma),
+                        ("fallbackReason", filter.FallbackReason),
+                        ("shortProfileSegments", filter.ShortSegments), ("longProfileSegments", filter.LongSegments));
                 outputs["diagnostics"] = VisionValue.String(diag);
                 return ValueTask.FromResult(new NodeExecutorResult(outputs,
                     new Dictionary<string, object?>
@@ -549,6 +560,9 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                         ["direction"] = direction,
                         ["refine"] = refine,
                         ["sigma"] = sigma,
+                        ["filterBackend"] = filter.Backend,
+                        ["effectiveSigma"] = filter.EffectiveSigma,
+                        ["fallbackReason"] = filter.FallbackReason,
                         [contrastParameter] = minContrast,
                         ["sampleWidth"] = sampleWidth,
                         ["lineClampedToImage"] = clamped,
@@ -562,6 +576,33 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
         finally { mask?.Dispose(); }
     }
 
+    /// <summary>
+    /// 与 JLVisionEdgeMeasurement 的 8 样本闸门保持一致：短剖面走 local-gradient（忽略 sigma），
+    /// 长剖面走高斯；混合剖面两者都有。输出证据而不是让参数“看似生效”。
+    /// </summary>
+    private static (string Backend, double EffectiveSigma, string FallbackReason, int ShortSegments, int LongSegments) ProfileFilter(
+        double[] profile, double sigma)
+    {
+        var shortSegments = 0;
+        var longSegments = 0;
+        for (var index = 0; index < profile.Length;)
+        {
+            while (index < profile.Length && !double.IsFinite(profile[index])) index++;
+            var start = index;
+            while (index < profile.Length && double.IsFinite(profile[index])) index++;
+            var length = index - start;
+            if (length >= 8) longSegments++;
+            else if (length >= 3) shortSegments++;
+        }
+        var backend = longSegments > 0 && shortSegments > 0 ? "mixed"
+            : longSegments > 0 ? "gaussian"
+            : shortSegments > 0 ? "local-gradient"
+            : "none";
+        var fallbackReason = shortSegments > 0
+            ? longSegments > 0 ? "mixed-short-profile" : "short-profile-gradient"
+            : "none";
+        return (backend, longSegments > 0 ? sigma : 0, fallbackReason, shortSegments, longSegments);
+    }
 }
 
 public sealed class RotatedRectangleNode : IVisionNodeExecutor
@@ -605,6 +646,22 @@ var sourceImage = context.RequireImage("image");
 
         var best = candidates[0];
 
+        // ROI 触边检测：轮廓贴到 ROI 边界时，最小矩形仍可能“正常返回”，但工件已被裁掉一部分。
+        var roiBounds = RoiAxisAlignedBounds(roi);
+        var touchesRoiBoundary = false;
+        var roiBoundaryDistance = double.PositiveInfinity;
+        if (roiBounds is { } bounds)
+        {
+            foreach (var point in best.Contour)
+            {
+                var distance = Math.Min(
+                    Math.Min(point.X - bounds.Left, bounds.Right - point.X),
+                    Math.Min(point.Y - bounds.Top, bounds.Bottom - point.Y));
+                roiBoundaryDistance = Math.Min(roiBoundaryDistance, distance);
+                if (distance <= 1.0) touchesRoiBoundary = true;
+            }
+        }
+
         var rr = JLVisionOperators.MinAreaRect(best.Contour);
         var rectangle = new VisionRectangle2D(rr.Center.X, rr.Center.Y, rr.Size.Width, rr.Size.Height, rr.Angle);
         var points = rr.Points().Select(p => new VisionOverlayPoint(p.X, p.Y)).ToArray();
@@ -615,8 +672,7 @@ var sourceImage = context.RequireImage("image");
             new VisionOverlay("rotated-rect-label", VisionOverlayType.Text, Label: $"{rectangle.Width:0.0}×{rectangle.Height:0.0} @{rectangle.AngleDeg:0.0}°", X: rectangle.X + 8, Y: rectangle.Y - 8, Stroke: "#ffc069", StrokeWidth: 1)
         };
 
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
+        var rotatedRectOutputs = new Dictionary<string, VisionValue>
             {
                 ["image"] = VisionValue.Image(sourceImage),
                 ["rectangle"] = VisionValue.Rectangle(rectangle),
@@ -633,8 +689,16 @@ var sourceImage = context.RequireImage("image");
                 ["selectionRule"] = VisionValue.String("largestArea"),
                 ["unit"] = VisionValue.String(unit),
                 ["dimensionalUseAllowed"] = VisionValue.Boolean(dimensionalUseAllowed),
-                ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type, ("width", rectangle.Width), ("height", rectangle.Height), ("angleDeg", rectangle.AngleDeg), ("contourArea", best.Area), ("minArea", minArea), ("candidateContours", contours.Length), ("filteredContours", filteredCount), ("selectedIndex", selectedIndex), ("unit", unit), ("dimensionalUseAllowed", dimensionalUseAllowed)))
-            },
+                ["roiApplied"] = VisionValue.Boolean(roiBounds is not null),
+                ["touchesRoiBoundary"] = VisionValue.Boolean(touchesRoiBoundary),
+                ["roiBoundaryBasis"] = VisionValue.String(roiBounds is null ? "none" : "axis-aligned-roi-bounds"),
+                ["roiTouchReason"] = VisionValue.String(!touchesRoiBoundary ? "none" : "contour-touches-roi-boundary"),
+                ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type, ("width", rectangle.Width), ("height", rectangle.Height), ("angleDeg", rectangle.AngleDeg), ("contourArea", best.Area), ("minArea", minArea), ("candidateContours", contours.Length), ("filteredContours", filteredCount), ("selectedIndex", selectedIndex), ("unit", unit), ("dimensionalUseAllowed", dimensionalUseAllowed), ("roiApplied", roiBounds is not null), ("touchesRoiBoundary", touchesRoiBoundary), ("roiBoundaryDistancePx", double.IsFinite(roiBoundaryDistance) ? roiBoundaryDistance : null)))
+            };
+        if (double.IsFinite(roiBoundaryDistance))
+            rotatedRectOutputs["roiBoundaryDistancePx"] = VisionValue.Double(roiBoundaryDistance);
+        return ValueTask.FromResult(new NodeExecutorResult(
+            rotatedRectOutputs,
             new Dictionary<string, object?>
             {
                 ["center"] = $"({rectangle.X:0.0},{rectangle.Y:0.0})",
@@ -644,9 +708,46 @@ var sourceImage = context.RequireImage("image");
                 ["contourArea"] = Math.Round(best.Area, 2),
                 ["candidateCount"] = contours.Length, ["filteredCount"] = filteredCount,
                 ["selectedIndex"] = selectedIndex, ["selectionRule"] = "largestArea",
-                ["unit"] = unit, ["dimensionalUseAllowed"] = dimensionalUseAllowed
+                ["unit"] = unit, ["dimensionalUseAllowed"] = dimensionalUseAllowed,
+                ["roiApplied"] = roiBounds is not null, ["touchesRoiBoundary"] = touchesRoiBoundary,
+                ["roiBoundaryDistancePx"] = double.IsFinite(roiBoundaryDistance) ? roiBoundaryDistance : null
             },
             overlays));
+    }
+
+    /// <summary>ROI 的轴对齐包络：矩形/圆/多边形/笔刷都用同一包络判断“轮廓是否贴边”。</summary>
+    private static (double Left, double Top, double Right, double Bottom)? RoiAxisAlignedBounds(VisionRoi? roi)
+    {
+        if (roi is null) return null;
+        switch (roi.Type)
+        {
+            case VisionRoiType.Rectangle:
+            {
+                var left = roi.X ?? 0;
+                var top = roi.Y ?? 0;
+                return (left, top, left + (roi.Width ?? 0), top + (roi.Height ?? 0));
+            }
+            case VisionRoiType.Circle:
+            {
+                var centerX = roi.X ?? 0;
+                var centerY = roi.Y ?? 0;
+                var radius = roi.Radius ?? 0;
+                return (centerX - radius, centerY - radius, centerX + radius, centerY + radius);
+            }
+            case VisionRoiType.Polygon when roi.Points is { Count: > 0 } points:
+                return (points.Min(point => point.X), points.Min(point => point.Y),
+                    points.Max(point => point.X), points.Max(point => point.Y));
+            case VisionRoiType.Brush when roi.Strokes is { Count: > 0 } strokes:
+            {
+                var half = strokes.Max(stroke => Math.Max(0, stroke.Width) / 2);
+                var all = strokes.SelectMany(stroke => stroke.Points).ToArray();
+                if (all.Length == 0) return null;
+                return (all.Min(point => point.X) - half, all.Min(point => point.Y) - half,
+                    all.Max(point => point.X) + half, all.Max(point => point.Y) + half);
+            }
+            default:
+                return null;
+        }
     }
 }
 

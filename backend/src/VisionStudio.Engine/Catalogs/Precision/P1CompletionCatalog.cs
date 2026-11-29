@@ -147,6 +147,8 @@ internal static class P1CompletionCatalog
                 new("meanSampleSpacing", VisionDataType.Double, Required: false), new("maxAdjacentPointDistance", VisionDataType.Double, Required: false),
                 new("samplingErrorBoundPx", VisionDataType.Double, Required: false),
                 new("coverageLength", VisionDataType.Double, Required: false), new("samplingDensitySufficient", VisionDataType.Boolean, Required: false),
+                new("gateEnabled", VisionDataType.Boolean), new("evaluationState", VisionDataType.String),
+                new("unit", VisionDataType.String), new("calibrationSource", VisionDataType.String),
                 new("reason", VisionDataType.String, Required: false),
                 new("worstPoint", VisionDataType.Point2D), new("withinTolerance", VisionDataType.Boolean),
                 new("diagnostics", VisionDataType.String), Next
@@ -159,9 +161,13 @@ internal static class P1CompletionCatalog
                     new("Unilateral inside (cavity side)", "unilateralInside")
                 ], Description: "Bilateral reports the full band width max-min. Unilateral reports only the allowed side and fails when any sample crosses to the other side - the metrology-room reading."),
                 new("tolerance", "Profile Tolerance", "number", 0, 0, 1000000, 0.001, Group: "Limits",
-                    Description: "Total width of the profile zone (the value in the feature control frame). 0 disables the gate; utilization is not reported, compare profile directly."),
+                    Description: "Total width of the profile zone (the value in the feature control frame). 0 disables the gate and requires measurementOnly=true; withinTolerance stays false and evaluationState=not-evaluated."),
+                new("measurementOnly", "Measurement Only", "boolean", false, Group: "Limits",
+                    Description: "Required when tolerance=0. Makes report-only usage explicit so a recipe that forgot the tolerance cannot be mistaken for a PASS."),
+                new("unit", "Unit Label", "text", "px", Group: "Reporting",
+                    Description: "Label only, no conversion (1..16 chars). px reports calibrationSource=pixel-uncalibrated; any other label reports declared-unit."),
             ],
-            "Profile of a line against a theoretical nominal: signed normal distance from every sample point to the nominal line or circle. Wire: samples PointList + exactly one of nominalLine/nominalCircle -> profile/max/min/mean/rms/crossedSampleCount, plus firstCrossedIndex/worstPointIndex/worstSignedDeviation for direct troubleshooting. nominalType states whether a line or a circle was used. Positive deviation means the +90 degree side of the line (below a left-to-right line) or outside the circle. Bilateral profile is max-min; unilateral modes report the allowed side only and count samples that crossed over. meanSampleSpacing/maxAdjacentPointDistance/coverageLength expose the sampling grid: when a sparse grid would miss a narrow high point within 20% of the limit, withinTolerance turns false with reason=dense-resample-required instead of passing. Fewer than 3 samples returns found=false. Units follow the input coordinates; the nominal must be theoretical, not a golden-part fit.",
+            "Profile of a line against a theoretical nominal: signed normal distance from every sample point to the nominal line or circle. Wire: samples PointList + exactly one of nominalLine/nominalCircle -> profile/max/min/mean/rms/crossedSampleCount, plus firstCrossedIndex/worstPointIndex/worstSignedDeviation for direct troubleshooting. nominalType states whether a line or a circle was used. Positive deviation means the +90 degree side of the line (below a left-to-right line) or outside the circle. Bilateral profile is max-min; unilateral modes report the allowed side only and count samples that crossed over. gateEnabled/evaluationState separate a real gate from report-only mode: tolerance=0 requires measurementOnly=true, withinTolerance stays false and reason=measurement-only, so a missing tolerance is never read as a pass. unit and calibrationSource (pixel-uncalibrated|declared-unit) state the reporting basis. meanSampleSpacing/maxAdjacentPointDistance/coverageLength expose the sampling grid: when a sparse grid would miss a narrow high point within 20% of the limit, withinTolerance turns false with reason=dense-resample-required instead of passing. Fewer than 3 samples returns found=false. Units follow the input coordinates; the nominal must be theoretical, not a golden-part fit.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: [])
     ];

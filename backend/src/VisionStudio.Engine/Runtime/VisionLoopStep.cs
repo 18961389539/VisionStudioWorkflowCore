@@ -57,13 +57,17 @@ public sealed class VisionLoopStep : StepBodyAsync
             case "end":
                 var iterations = data.IncrementLoopCounter(LoopNodeId);
                 var budget = data.GetLoopTotal(LoopNodeId);
+                data.RecordLoopIteration(LoopNodeId);
                 bool condition;
                 string? exitReason = null;
                 var broken = data.IsLoopBroken(LoopNodeId);
                 if (Kind.Equals("repeat", StringComparison.OrdinalIgnoreCase))
                 {
-                    condition = iterations < budget;
+                    var maxWallClockMs = data.RequireNode(LoopNodeId).GetInt("maxWallClockMs", 0);
+                    var timeBudgetExceeded = maxWallClockMs > 0 && data.LoopElapsedMs(LoopNodeId) >= maxWallClockMs;
+                    condition = iterations < budget && !timeBudgetExceeded;
                     if (broken) exitReason = "break";
+                    else if (timeBudgetExceeded) exitReason = "timeBudgetExceeded";
                     else if (!condition) exitReason = "completed";
                 }
                 else
@@ -78,8 +82,10 @@ public sealed class VisionLoopStep : StepBodyAsync
                     {
                         if (requireFresh && !data.WasLoopConditionSourceExecuted(LoopNodeId, SourceNodeId))
                         {
+                            data.RecordLoopConditionSample(LoopNodeId, iterations, SourceNodeId, SourcePort, executed: false, condition: null);
                             var error = new InvalidOperationException(
-                                $"flow.while '{LoopNodeId}' condition source '{SourceNodeId}.{SourcePort}' did not execute in this iteration.");
+                                $"flow.while '{LoopNodeId}' condition source '{SourceNodeId}.{SourcePort}' did not execute in iteration {iterations}; "
+                                + "the previous value was not reused (requireFreshCondition=true).");
                             data.RecordFault(LoopNodeId, error);
                             var observation = data.BeginNodeObservation();
                             data.AddReport(new NodeRunReport(LoopNodeId, "flow.while", false, 0,
@@ -89,6 +95,7 @@ public sealed class VisionLoopStep : StepBodyAsync
                             throw error;
                         }
                         var sampledCondition = SampleCondition(data);
+                        data.RecordLoopConditionSample(LoopNodeId, iterations, SourceNodeId, SourcePort, executed: true, condition: sampledCondition);
                         condition = sampledCondition && (budget <= 0 || iterations < budget);
                         if (broken) exitReason = "break";
                         else if (!sampledCondition) exitReason = "conditionFalse";

@@ -19,6 +19,7 @@ public static class BuiltInNodeTypes
     public const string FlowJoin = "flow.join";
     public const string FlowMerge = "flow.merge";
     public const string FlowResult = "flow.result";
+    public const string FlowDelay = "flow.delay";
 
     public const string ImageAcquire = "image.acquire";
     public const string CameraSyncCapture = "camera.syncCapture";

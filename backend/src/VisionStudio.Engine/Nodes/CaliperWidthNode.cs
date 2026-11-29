@@ -95,13 +95,18 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 return true;
             }).ToArray();
             var found = qualifiedPairs.Length > 0;
-            var selected = !found ? default : direction switch
+            // 与选择器同序排列，次优对才是真正的“下一个候选”，而不是碰巧数组里的下一项。
+            var orderedPairs = !found ? Array.Empty<JLVisionPairMeasurement.Pair>() : direction switch
             {
-                "firstfromstart" => qualifiedPairs[0],
-                "firstfromend" => qualifiedPairs[^1],
-                "closestwidth" => qualifiedPairs.OrderBy(pair => Math.Abs(pair.Width - nominal)).ThenByDescending(pair => pair.Strength).First(),
-                _ => qualifiedPairs.OrderByDescending(pair => pair.Strength).ThenBy(pair => pair.First).First()
+                "firstfromstart" => qualifiedPairs,
+                "firstfromend" => qualifiedPairs.Reverse().ToArray(),
+                "closestwidth" => qualifiedPairs.OrderBy(pair => Math.Abs(pair.Width - nominal)).ThenByDescending(pair => pair.Strength).ToArray(),
+                _ => qualifiedPairs.OrderByDescending(pair => pair.Strength).ThenBy(pair => pair.First).ToArray()
             };
+            var selected = found ? orderedPairs[0] : default;
+            var runnerUp = orderedPairs.Length > 1 ? orderedPairs[1] : (JLVisionPairMeasurement.Pair?)null;
+            var selectedPairIndex = found ? Array.IndexOf(qualifiedPairs, selected) : -1;
+            var runnerUpPairIndex = runnerUp is { } runnerUpPair ? Array.IndexOf(qualifiedPairs, runnerUpPair) : -1;
             var reason = found ? "ok"
                 : qualified.Length > 0 ? "edge-pair-spans-mask-break"
                 : measurement.Pairs.Count > 0 ? "no-pair-within-width-range"
@@ -129,6 +134,8 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["maskBreakIndicesJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(maskBreaks)),
                 ["continuityRejectedCount"] = VisionValue.Integer(continuityRejected),
                 ["minEdgeSegmentSamples"] = VisionValue.Integer(minEdgeSegmentSamples),
+                ["candidatePairCount"] = VisionValue.Integer(measurement.Pairs.Count),
+                ["selectedPairIndex"] = VisionValue.Integer(selectedPairIndex),
                 ["toleranceEnabled"] = VisionValue.Boolean(toleranceEnabled)
             };
             var widthDeviation = 0d;
@@ -150,6 +157,17 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 widthOutOfTolerance = toleranceEnabled && !withinTolerance;
                 outputs["widthDeviation"] = VisionValue.Double(widthDeviation);
                 outputs["widthOutOfTolerance"] = VisionValue.Boolean(widthOutOfTolerance);
+                // 两端边缘幅值 + 次优对差值：direction=closestWidth 选错目标时能直接看出竞争关系。
+                outputs["firstAmplitude"] = VisionValue.Double(selected.FirstAmplitude);
+                outputs["secondAmplitude"] = VisionValue.Double(selected.SecondAmplitude);
+                if (runnerUp is { } selectedRunnerUp)
+                {
+                    outputs["runnerUpPairIndex"] = VisionValue.Integer(runnerUpPairIndex);
+                    outputs["runnerUpWidth"] = VisionValue.Double(selectedRunnerUp.Width);
+                    outputs["runnerUpStrength"] = VisionValue.Double(selectedRunnerUp.Strength);
+                    outputs["widthDeltaToRunnerUp"] = VisionValue.Double(Math.Abs(selected.Width - selectedRunnerUp.Width));
+                    outputs["strengthDeltaToRunnerUp"] = VisionValue.Double(selected.Strength - selectedRunnerUp.Strength);
+                }
                 overlays.Add(VisionGeometryHelpers.OverlayLine("caliper-width-result", new(first, second), "#52c41a", 3));
                 overlays.Add(new("caliper-width-first", VisionOverlayType.Point, X: first.X, Y: first.Y, Stroke: "#f5222d", StrokeWidth: 4));
                 overlays.Add(new("caliper-width-second", VisionOverlayType.Point, X: second.X, Y: second.Y, Stroke: "#f5222d", StrokeWidth: 4));
@@ -170,6 +188,12 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ("continuousSegmentCount", segments.Count), ("longestContinuousSamples", longestContinuousSamples),
                 ("maskBreakCount", maskBreaks.Count), ("continuityRejectedCount", continuityRejected),
                 ("minEdgeSegmentSamples", minEdgeSegmentSamples),
+                ("candidatePairCount", measurement.Pairs.Count), ("selectedPairIndex", selectedPairIndex),
+                ("runnerUpPairIndex", runnerUpPairIndex),
+                ("firstAmplitude", found ? selected.FirstAmplitude : null),
+                ("secondAmplitude", found ? selected.SecondAmplitude : null),
+                ("widthDeltaToRunnerUp", runnerUp is { } diagRunnerUp ? Math.Abs(selected.Width - diagRunnerUp.Width) : null),
+                ("strengthDeltaToRunnerUp", runnerUp is { } diagRunnerUp2 ? selected.Strength - diagRunnerUp2.Strength : null),
                 ("widthDeviation", found ? widthDeviation : null), ("toleranceEnabled", toleranceEnabled),
                 ("withinTolerance", withinTolerance), ("evaluationState", evaluationState),
                 ("roi", roi?.Type.ToString() ?? "FullImage"));
@@ -182,6 +206,10 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["firstAmplitude"] = found ? selected.FirstAmplitude : null,
                 ["secondAmplitude"] = found ? selected.SecondAmplitude : null,
                 ["candidatePairCount"] = measurement.Pairs.Count, ["pairCount"] = qualified.Length,
+                ["selectedPairIndex"] = selectedPairIndex, ["runnerUpPairIndex"] = runnerUpPairIndex,
+                ["runnerUpWidth"] = runnerUp?.Width, ["runnerUpStrength"] = runnerUp?.Strength,
+                ["widthDeltaToRunnerUp"] = runnerUp is { } summaryRunnerUp ? Math.Abs(selected.Width - summaryRunnerUp.Width) : null,
+                ["strengthDeltaToRunnerUp"] = runnerUp is { } summaryRunnerUp2 ? selected.Strength - summaryRunnerUp2.Strength : null,
                 ["rejectedByWidth"] = measurement.Pairs.Count - qualified.Length,
                 ["continuousPairCount"] = qualifiedPairs.Length,
                 ["continuousSegmentCount"] = segments.Count, ["longestContinuousSamples"] = longestContinuousSamples,

@@ -24,9 +24,18 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         string nodeId,
         CancellationToken cancellationToken,
         string? enclosingLoopId = null,
-        int? loopIteration = null)
+        int? loopIteration = null,
+        int? loopTotal = null,
+        double? loopElapsedMs = null)
     {
         var node = data.RequireNode(nodeId);
+
+        // continueOnError 的当前项已经失败：跳过本轮剩余节点，等待 Foreach 原语进入下一项。
+        if (enclosingLoopId is not null &&
+            data.ForEachLoopForNode(node.Id) is { } failedLoop &&
+            failedLoop.Equals(enclosingLoopId, StringComparison.OrdinalIgnoreCase) &&
+            data.IsForEachIterationFailed(failedLoop))
+            return VisionNodeRuntimeOutcome.Skipped;
 
         var debugDecision = data.BeforeNode(node.Id);
         if (debugDecision == StepDebugDecision.Skip)
@@ -55,14 +64,14 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             using (captureCaliperDiagnostic ? CaliperCircleDiagnosticCapture.Begin(diagnostic => caliperDiagnostic = diagnostic) : null)
             using (captureCaliperEdgeDiagnostic ? CaliperEdgeDiagnosticCapture.Begin(diagnostic => caliperEdgeDiagnostic = diagnostic) : null)
                 result = await dispatcher.ExecuteAsync(node, inputs, data.WorkflowScope, cancellationToken, data.RunId, data.ModelAssets,
-                    data.Definition.Id, data.DebugMode != DebugRunMode.Full, enclosingLoopId, loopIteration);
+                    data.Definition.Id, data.DebugMode != DebugRunMode.Full, enclosingLoopId, loopIteration, loopTotal, loopElapsedMs);
             if (FlowSemantics.IsTry(node.Type))
                 result = await ExecuteTryBodyAsync(data, node, result, cancellationToken);
             sw.Stop();
 
             data.OutputsByNode[node.Id] = result.Outputs;
             data.RecordNodeExecution(node.Id);
-            data.TrackOutputs(result.Outputs);
+            data.TrackOutputs(node.Id, result.Outputs);
             data.AddOverlays(node.Id, result.Overlays);
             if (data.CaptureNodeImages) data.CaptureNodeImage(node.Id, result.Outputs);
 
@@ -91,6 +100,10 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 condition.Type == VisionDataType.Boolean && condition.Value is bool branchCondition)
             {
                 data.SetBranchCondition(node.Id, branchCondition, node.Type);
+                // 条件来源节点必须可追溯：断线/陈旧值排查不能只看最终分支。
+                if (data.IncomingDataEdges(node.Id).FirstOrDefault(edge =>
+                        edge.TargetPort.Equals("condition", StringComparison.OrdinalIgnoreCase)) is { } conditionEdge)
+                    reportSummary = new Dictionary<string, object?>(reportSummary) { ["conditionSource"] = conditionEdge.SourceNodeId };
             }
 
             if (FlowSemantics.IsSwitch(node.Type) &&
@@ -121,6 +134,32 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 if (!result.Outputs.TryGetValue("total", out var totalValue) || totalValue.Value is not long total || total is < 1)
                     throw new InvalidOperationException($"flow.repeat '{node.Id}' did not publish a positive iteration total.");
                 data.BeginLoop(node.Id, "repeat", (int)total);
+            }
+            else if (FlowSemantics.IsForEach(node.Type))
+            {
+                var count = result.Outputs.TryGetValue("detections", out var detections) &&
+                            detections.Value is IReadOnlyList<VisionDetection> list ? list.Count : 0;
+                data.BeginLoop(node.Id, "forEach", count);
+            }
+
+            // loopEnd 的迭代 token 由运行时登记：同一 loop 代数 + 迭代号只能出现一次。
+            if (FlowSemantics.IsLoopEnd(node.Type))
+            {
+                if (string.IsNullOrWhiteSpace(enclosingLoopId))
+                    throw new InvalidOperationException($"flow.loopEnd '{node.Id}' must execute inside a loop body.");
+                var iteration = loopIteration ?? data.GetLoopCounter(enclosingLoopId);
+                var total = loopTotal ?? data.GetLoopTotal(enclosingLoopId);
+                var token = data.RegisterLoopEndToken(enclosingLoopId, iteration);
+                var loopOutputs = new Dictionary<string, VisionValue>(result.Outputs, StringComparer.OrdinalIgnoreCase)
+                {
+                    ["loopId"] = VisionValue.String(enclosingLoopId),
+                    ["loopIteration"] = VisionValue.Integer(iteration),
+                    ["loopTotal"] = VisionValue.Integer(total),
+                    ["loopElapsedMs"] = VisionValue.Double(Math.Round(data.LoopElapsedMs(enclosingLoopId), 3)),
+                    ["loopToken"] = VisionValue.String(token)
+                };
+                result = result with { Outputs = loopOutputs };
+                data.OutputsByNode[node.Id] = loopOutputs;
             }
 
             if (FlowSemantics.IsResult(node.Type))
@@ -210,6 +249,39 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 }
             }
 
+            var mergeScope = enclosingLoopId is null
+                ? node.Id
+                : $"{node.Id}:{enclosingLoopId}:{data.LoopGeneration(enclosingLoopId)}:{loopIteration}";
+            if (FlowSemantics.IsMerge(node.Type) && data.DescribeMergeArrival(node.Id, mergeScope) is { } mergeArrival)
+            {
+                var mergeOutputs = new Dictionary<string, VisionValue>(result.Outputs, StringComparer.OrdinalIgnoreCase)
+                {
+                    ["arrivedCases"] = VisionValue.StringList(mergeArrival.ArrivedCases),
+                    ["missingCases"] = VisionValue.StringList(mergeArrival.MissingCases),
+                    ["mergePolicy"] = VisionValue.String(mergeArrival.Policy),
+                    ["policySatisfied"] = VisionValue.Boolean(mergeArrival.PolicySatisfied),
+                    ["duplicateToken"] = VisionValue.Boolean(mergeArrival.Duplicate),
+                    ["arrivalOrder"] = VisionValue.StringList(mergeArrival.ArrivedCases),
+                    ["arrivalOrderJson"] = VisionValue.String(JsonSerializer.Serialize(
+                        mergeArrival.ArrivedCases.Select(caseName => new { caseName, elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 3) }))),
+                    ["mergeElapsedMs"] = VisionValue.Double(sw.Elapsed.TotalMilliseconds)
+                };
+                result = result with { Outputs = mergeOutputs };
+                data.OutputsByNode[node.Id] = mergeOutputs;
+                reportSummary = new Dictionary<string, object?>(reportSummary)
+                {
+                    [NodeSummaryKeys.MergePolicy] = mergeArrival.Policy,
+                    [NodeSummaryKeys.MergeSatisfied] = mergeArrival.PolicySatisfied,
+                    ["policySatisfied"] = mergeArrival.PolicySatisfied,
+                    [NodeSummaryKeys.JoinDuplicate] = mergeArrival.Duplicate,
+                    ["duplicateToken"] = mergeArrival.Duplicate,
+                    ["arrivedCases"] = mergeArrival.ArrivedCases,
+                    ["missingCases"] = mergeArrival.MissingCases,
+                    ["arrivalOrder"] = mergeArrival.ArrivedCases,
+                    ["mergeElapsedMs"] = sw.Elapsed.TotalMilliseconds
+                };
+            }
+
             data.AddReport(new NodeRunReport(
                 node.Id,
                 node.Type,
@@ -229,6 +301,48 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         catch (Exception ex)
         {
             sw.Stop();
+
+            // flow.forEach continueOnError：当前项失败只记录并跳过本轮剩余节点，不把整个运行置为失败。
+            // 失败项必须带索引/检测标识，后续项由 Foreach 原语继续调度。
+            // 取消与主动失败（flow.fail）必须终止整次运行，不能被“继续下一项”吞掉。
+            var forEachLoopId = ex is OperationCanceledException or IntentionalWorkflowFailureException
+                ? null
+                : data.ForEachLoopForNode(node.Id);
+            // 循环基础设施（loopEnd / merge / join）的错误是重放或图结构问题，不能被“继续下一项”掩盖。
+            if (forEachLoopId is not null &&
+                (FlowSemantics.IsLoopEnd(node.Type) || FlowSemantics.IsMerge(node.Type) || FlowSemantics.IsJoin(node.Type)))
+                forEachLoopId = null;
+            var forEachItem = forEachLoopId is null ? null : data.CurrentForEachItem(forEachLoopId);
+            if (forEachLoopId is not null && data.RequireNode(forEachLoopId).GetBool("continueOnError", false))
+            {
+                var index = forEachItem?.Index ?? -1;
+                var sourceIndex = forEachItem?.SourceIndex;
+                var continuedError = ForEachFailureText(forEachLoopId, index, sourceIndex, node.Id, ex);
+                data.RecordForEachFailure(forEachLoopId, index, sourceIndex, node.Id, ex);
+                data.AddReport(new NodeRunReport(
+                    node.Id,
+                    node.Type,
+                    false,
+                    sw.Elapsed.TotalMilliseconds,
+                    new Dictionary<string, object?>
+                    {
+                        ["loopId"] = forEachLoopId,
+                        ["index"] = index,
+                        ["sourceIndex"] = sourceIndex,
+                        ["continuedOnError"] = true,
+                        ["diagnostics"] = continuedError
+                    },
+                    continuedError,
+                    phase,
+                    SnapshotValues(inputs),
+                    new Dictionary<string, VisionValueSnapshot>(),
+                    observation.Sequence,
+                    observation.StartOffsetMs,
+                    observation.StartOffsetMs + sw.Elapsed.TotalMilliseconds));
+                data.AfterNode(node.Id);
+                return VisionNodeRuntimeOutcome.Skipped;
+            }
+
             // 并行调度层主动取消（兄弟分支失败/本分支超时）不是程序缺陷：根因已由抛出方记录，
             // 这里再记一次会抢走错误码（超时分支会退化成 node_failure）。
             var schedulerCancellation = ex is OperationCanceledException ? data.CancellationReasonForNode(node.Id) : null;
@@ -236,8 +350,13 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             // 抢在取消之前又发出一条设备命令。
             if (schedulerCancellation is null && ex is not OperationCanceledException)
                 data.CancelSiblingBranches(node.Id, ParallelCancellationReasons.SiblingFailed);
-            if (schedulerCancellation is null) data.RecordFault(node.Id, ex);
-            var failureSummary = FailureSummary(data, ex, cancellationToken);
+            // forEach 未开启 continueOnError 时仍快速失败，但错误文本必须带当前索引与检测标识。
+            var effectiveException = ex;
+            if (forEachLoopId is not null && ex is not NodeTimeoutException and not IntentionalWorkflowFailureException)
+                effectiveException = new InvalidOperationException(
+                    ForEachFailureText(forEachLoopId, forEachItem?.Index ?? -1, forEachItem?.SourceIndex, node.Id, ex), ex);
+            if (schedulerCancellation is null) data.RecordFault(node.Id, effectiveException);
+            var failureSummary = FailureSummary(data, effectiveException, cancellationToken);
             if (schedulerCancellation is not null)
                 failureSummary = new Dictionary<string, object?>(failureSummary)
                 {
@@ -252,16 +371,20 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 false,
                 sw.Elapsed.TotalMilliseconds,
                 failureSummary,
-                schedulerCancellation is null ? ex.Message : $"cancelled by {schedulerCancellation}",
+                schedulerCancellation is null ? effectiveException.Message : $"cancelled by {schedulerCancellation}",
                 phase,
                 SnapshotValues(inputs),
                 new Dictionary<string, VisionValueSnapshot>(),
                 observation.Sequence,
                 observation.StartOffsetMs,
                 observation.StartOffsetMs + sw.Elapsed.TotalMilliseconds));
-            throw;
+            if (ReferenceEquals(effectiveException, ex)) throw;
+            throw effectiveException;
         }
     }
+
+    private static string ForEachFailureText(string loopId, int index, int? sourceIndex, string nodeId, Exception exception)
+        => $"[flow.forEach {loopId} index={index} sourceIndex={(sourceIndex?.ToString() ?? "unknown")} node={nodeId}] {exception.Message}";
 
     private async ValueTask<NodeExecutorResult> ExecuteTryBodyAsync(
         VisionWorkflowData data,
@@ -274,18 +397,30 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         var captureStack = node.GetBool("captureStack", false);
         var body = data.GetTryBodyNodeIds(node.Id);
         if (body.Count == 0) throw new InvalidOperationException($"Try '{node.Id}' body must not be empty.");
-        var maxRetries = node.GetInt("maxRetries", 0);
+        var retryEligibility = data.RetryEligibilityFor(node.Id);
+        var requestedRetries = node.GetInt("maxRetries", 0);
+        // 非确定性/带动作 body 只执行一次：资格仍要可观察（retryable=false），但不能重复产生副作用。
+        var maxRetries = retryEligibility.Retryable ? requestedRetries : 0;
         var retryDelayMs = node.GetInt("retryDelayMs", 100);
-        if (maxRetries is < 0 or > 3 || retryDelayMs is < 0 or > 5000)
-            throw new InvalidOperationException($"Try '{node.Id}' retry settings exceed supported bounds (maxRetries 0-3, retryDelayMs 0-5000).");
+        var maxRetryDelayMs = node.GetInt("maxRetryDelayMs", 60000);
+        var backoff = Nodes.ResultFileWriter.Choice(node, "backoff", "fixed", "fixed", "exponential");
+        var retryOnExceptions = (node.GetString("retryOnExceptions", string.Empty) ?? string.Empty)
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .ToArray();
+        if (requestedRetries is < 0 or > 3 || retryDelayMs is < 0 or > 5000 || maxRetryDelayMs is < 0 or > 60000)
+            throw new InvalidOperationException($"Try '{node.Id}' retry settings exceed supported bounds (maxRetries 0-3, retryDelayMs 0-5000, maxRetryDelayMs 0-60000).");
+        if (retryOnExceptions.Length > 16 || retryOnExceptions.Any(name => name.Length > 128))
+            throw new InvalidOperationException("flow.try retryOnExceptions accepts at most 16 exception names, each up to 128 characters.");
 
         Exception? lastError = null;
         var attempts = 0;
         var succeeded = false;
         var hadHandledFailures = false;
+        var attemptTimings = new List<object>();
         for (var attempt = 1; attempt <= maxRetries + 1; attempt++)
         {
             attempts = attempt;
+            var attemptStarted = Stopwatch.GetTimestamp();
             data.BeginTryAttempt(node.Id, attempt, body);
             var attemptedNodeId = node.Id;
             try
@@ -302,6 +437,12 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 }
                 succeeded = !data.Halted;
                 lastError = null;
+                attemptTimings.Add(new
+                {
+                    attempt,
+                    elapsedMs = Math.Round(Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds, 3),
+                    success = true, failureCode = (string?)null
+                });
                 break;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -314,9 +455,24 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 lastError = ex;
                 hadHandledFailures = true;
                 data.ClearHandledTryError(attemptedNodeId, ex);
+                var failureCode = ex.GetType().Name;
+                attemptTimings.Add(new
+                {
+                    attempt,
+                    elapsedMs = Math.Round(Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds, 3),
+                    success = false, failureCode
+                });
                 if (ex is OperationCanceledException || attempt > maxRetries) break;
-                if (retryDelayMs > 0)
-                    await Task.Delay(retryDelayMs, cancellationToken).ConfigureAwait(false);
+                if (retryOnExceptions.Length > 0 && !retryOnExceptions.Any(name =>
+                        failureCode.Equals(name, StringComparison.OrdinalIgnoreCase) ||
+                        ex.GetType().FullName?.Equals(name, StringComparison.OrdinalIgnoreCase) == true ||
+                        ex.GetType().FullName?.EndsWith("." + name, StringComparison.OrdinalIgnoreCase) == true))
+                    break;
+                var delayMs = backoff == "exponential"
+                    ? Math.Min(maxRetryDelayMs <= 0 ? 60000 : maxRetryDelayMs, retryDelayMs * Math.Pow(2, attempt - 1))
+                    : retryDelayMs;
+                if (delayMs > 0)
+                    await Task.Delay((int)Math.Round(delayMs), cancellationToken).ConfigureAwait(false);
             }
             finally { data.EndTryAttempt(); }
         }
@@ -327,8 +483,13 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var stackTrace = captureStack && lastError is not null ? lastError.ToString() : null;
         if (stackTrace?.Length > 65536) stackTrace = stackTrace[..65536];
+        var attemptTimingsJson = JsonSerializer.Serialize(attemptTimings);
         var diagnostics = CoordinateValidation.Diagnostics(node.Type, ("succeeded", succeeded), ("error", errorText),
-            ("attempts", attempts), ("retried", attempts > 1), ("elapsedMs", elapsedMs), ("failurePolicy", failurePolicy), ("stackTrace", stackTrace));
+            ("attempts", attempts), ("retried", attempts > 1), ("elapsedMs", elapsedMs), ("failurePolicy", failurePolicy),
+            ("retryable", retryEligibility.Retryable), ("retryableReason", retryEligibility.Reason),
+            ("retriesRequested", requestedRetries), ("retriesEffective", maxRetries), ("backoff", backoff),
+            ("maxRetryDelayMs", maxRetryDelayMs), ("retryOnExceptions", retryOnExceptions),
+            ("attemptTimingsJson", attemptTimingsJson), ("stackTrace", stackTrace));
         if (!succeeded && failurePolicy == "rethrow" && lastError is not null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(lastError).Throw();
         var outputs = new Dictionary<string, VisionValue>(marker.Outputs)
@@ -336,6 +497,10 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             ["succeeded"] = VisionValue.Boolean(succeeded),
             ["errorMessage"] = VisionValue.String(errorText),
             ["attempts"] = VisionValue.Integer(attempts), ["retried"] = VisionValue.Boolean(attempts > 1),
+            ["retryable"] = VisionValue.Boolean(retryEligibility.Retryable),
+            ["retryableReason"] = VisionValue.String(retryEligibility.Reason),
+            ["backoff"] = VisionValue.String(backoff),
+            ["attemptTimingsJson"] = VisionValue.String(attemptTimingsJson),
             ["elapsedMs"] = VisionValue.Double(elapsedMs), ["diagnostics"] = VisionValue.String(diagnostics)
         };
         return new NodeExecutorResult(outputs, new Dictionary<string, object?>(marker.Summary)
@@ -343,7 +508,10 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             ["succeeded"] = succeeded,
             ["error"] = errorText,
             ["attempts"] = attempts,
-            ["handled"] = hadHandledFailures, ["elapsedMs"] = elapsedMs, ["retried"] = attempts > 1, ["diagnostics"] = diagnostics
+            ["handled"] = hadHandledFailures, ["elapsedMs"] = elapsedMs, ["retried"] = attempts > 1,
+            ["retryable"] = retryEligibility.Retryable, ["retryableReason"] = retryEligibility.Reason,
+            ["retriesRequested"] = requestedRetries, ["retriesEffective"] = maxRetries,
+            ["backoff"] = backoff, ["attemptTimingsJson"] = attemptTimingsJson, ["diagnostics"] = diagnostics
         });
     }
 

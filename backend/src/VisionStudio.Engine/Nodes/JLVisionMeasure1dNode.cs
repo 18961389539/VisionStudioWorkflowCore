@@ -111,6 +111,11 @@ public sealed class JLVisionMeasure1dNode : IVisionNodeExecutor
         if (effectiveProfileLength < 8)
             return ValueTask.FromResult(GeometryFailure("insufficient-profile-samples"));
 
+        var sourceDepth = source.Mat.Depth();
+        var grayConversion = sourceDepth == OpenCvSharp.MatType.CV_8U
+            ? source.Mat.Channels() == 1 ? "identity-8bit" : "bgr-to-gray-8bit"
+            : sourceDepth == OpenCvSharp.MatType.CV_16U ? "uint16-full-range-to-8bit" : "numeric-saturate-to-8bit";
+        const string nativeCompatibility = "translateMeasure/fuzzyMeasure/measureParam-unavailable";
         var gray = PreprocessImageHelpers.ToGray8(source.Mat, out _, out var ownedGray);
         using (ownedGray)
         using (var image = JLVisionImages.FromMat(gray))
@@ -217,10 +222,15 @@ public sealed class JLVisionMeasure1dNode : IVisionNodeExecutor
                 ["measurementValid"] = VisionValue.Boolean(validRows.Count > 0 && invalidReasons.Count == 0),
                 ["reason"] = VisionValue.String(payload.measurementValid ? "ok" : invalidReasons.Count > 0 ? "invalid-measurement-row" : "no-edges"),
                 ["effectiveProfileLength"] = VisionValue.Double(effectiveProfileLength),
+                ["shape"] = VisionValue.String(shape), ["nativeMethod"] = VisionValue.String(method.ToString()),
+                ["grayConversion"] = VisionValue.String(grayConversion),
+                ["nativeCompatibility"] = VisionValue.String(nativeCompatibility),
                 ["invalidCount"] = VisionValue.Integer(invalidReasons.Count),
                 ["diagnostics"] = VisionValue.String(JLVisionNodeSupport.Diagnostics(
                     node.Type, payload.measurementValid ? "standard" : "invalid-measurement-row", invalidReasons.Count,
-                    ("shape", shape), ("method", method.ToString()), ("count", validRows.Count),
+                    ("shape", shape), ("method", method.ToString()), ("nativeMethod", method.ToString()),
+                    ("effectiveProfileLength", effectiveProfileLength), ("grayConversion", grayConversion),
+                    ("nativeCompatibility", nativeCompatibility), ("count", validRows.Count),
                     ("invalidReasons", invalidReasons.Distinct().ToArray()), ("schemaVersion", 1)))
             };
             var summary = new Dictionary<string, object?>
@@ -231,6 +241,8 @@ public sealed class JLVisionMeasure1dNode : IVisionNodeExecutor
                 ["count"] = validRows.Count,
                 ["schemaVersion"] = 1,
                 ["measurementValid"] = payload.measurementValid,
+                ["effectiveProfileLength"] = effectiveProfileLength, ["grayConversion"] = grayConversion,
+                ["nativeCompatibility"] = nativeCompatibility,
                 ["invalidReasons"] = payload.invalidReasons,
                 ["sigma"] = sigma,
                 ["threshold"] = threshold,

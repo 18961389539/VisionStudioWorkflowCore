@@ -43,6 +43,50 @@ internal static class BestFitMath
         return result;
     }
 
+    /// <summary>
+    /// 按弧长抽稀：等弧长目标距离上挑选最近的原始顶点，不插值、不制造新几何。
+    /// 索引抽稀会在短毛刺/局部变形处漏采样；返回的源段索引用于残差热点回溯。
+    /// </summary>
+    internal static (VisionPoint2D[] Points, int[] SourceIndices) ThinByArcLength(
+        IReadOnlyList<VisionPoint2D> source, int maxPoints, bool closed)
+    {
+        if (source.Count <= maxPoints)
+            return (source.ToArray(), Enumerable.Range(0, source.Count).ToArray());
+
+        var count = source.Count;
+        var segmentCount = closed ? count : count - 1;
+        var cumulative = new double[segmentCount + 1];
+        for (var index = 0; index < segmentCount; index++)
+        {
+            var a = source[index];
+            var b = source[(index + 1) % count];
+            cumulative[index + 1] = cumulative[index] + double.Hypot(b.X - a.X, b.Y - a.Y);
+        }
+        var total = cumulative[segmentCount];
+        if (!(total > 1e-12))
+        {
+            var fallback = Thin(source, maxPoints);
+            var fallbackIndices = Enumerable.Range(0, fallback.Length)
+                .Select(index => (int)Math.Round(index * (double)(count - 1) / Math.Max(1, fallback.Length - 1)))
+                .ToArray();
+            return (fallback, fallbackIndices);
+        }
+
+        var points = new VisionPoint2D[maxPoints];
+        var indices = new int[maxPoints];
+        var cursor = 0;
+        for (var slot = 0; slot < maxPoints; slot++)
+        {
+            var target = closed ? total * slot / maxPoints : total * slot / (maxPoints - 1);
+            while (cursor < segmentCount - 1 && cumulative[cursor + 1] < target) cursor++;
+            // 严格小于才后移：等距平局固定取前一个顶点，避免浮点抖动让两条同构轮廓抽到不同顶点。
+            var pick = cumulative[cursor + 1] - target < target - cumulative[cursor] ? cursor + 1 : cursor;
+            indices[slot] = pick % count;
+            points[slot] = source[indices[slot]];
+        }
+        return (points, indices);
+    }
+
     /// <summary>点到折线（可闭合）最近点的精确解；段数受 maxPoints 约束，无需空间索引。</summary>
     internal static (double Distance, VisionPoint2D Point) NearestOnPolyline(
         VisionPoint2D[] polyline, bool closed, VisionPoint2D point)
@@ -305,8 +349,9 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
                 measuredRaw.Count, referenceRaw.Count, timer));
         }
 
-        var measured = BestFitMath.Thin(measuredRaw, maxPoints);
-        var reference = BestFitMath.Thin(referenceRaw, maxPoints + 1);
+        var (measured, measuredIndices) = BestFitMath.ThinByArcLength(measuredRaw, maxPoints, closed);
+        // 参考轮廓与实测轮廓使用相同密度：不同密度会让最近段对应在相邻弦之间跳动，ICP 无法收敛。
+        var (reference, _) = BestFitMath.ThinByArcLength(referenceRaw, maxPoints, closed);
 
         // 初值：质心对齐 + 可选整圈粗搜，然后跑 trimmed ICP 精修。
         var sourceCentre = BestFitMath.Centroid(measured);
@@ -323,6 +368,7 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
         var residualSum = 0d;
         var residualMax = 0d;
         var inliers = 0;
+        var hotspots = new List<(int SourceIndex, VisionPoint2D Point, double Distance)>(measured.Length);
         for (var index = 0; index < measured.Length; index++)
         {
             var point = current.Apply(measured[index]);
@@ -331,7 +377,19 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
             residualSum += distance;
             if (distance > residualMax) residualMax = distance;
             if (distance <= tolerance * 1000) inliers++;
+            hotspots.Add((measuredIndices[index], point, distance));
         }
+        // 残差热点按距离降序取前 10 个：现场可直接回到原始轮廓的对应段复查，而不是只看到 RMS。
+        var residualHotspotsJson = JsonSerializer.Serialize(hotspots
+            .OrderByDescending(item => item.Distance)
+            .Take(10)
+            .Select(item => new
+            {
+                sourceIndex = item.SourceIndex,
+                x = Math.Round(item.Point.X, 6),
+                y = Math.Round(item.Point.Y, 6),
+                distance = Math.Round(item.Distance, 6)
+            }));
         var rms = measured.Length > 0 ? Math.Sqrt(residualSquares / measured.Length) : 0;
         var mean = measured.Length > 0 ? residualSum / measured.Length : 0;
         var scaleDeviation = current.Scale - 1;
@@ -369,6 +427,7 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
             ["rmsError"] = rms, ["maxError"] = residualMax, ["meanError"] = mean,
             ["inlierCount"] = inliers, ["pointCount"] = measuredRaw.Count, ["iterations"] = iterations,
             ["converged"] = converged,
+            ["thinningMethod"] = "arcLength", ["residualHotspotsJson"] = residualHotspotsJson,
             ["found"] = found,
             ["reason"] = found ? "ok" : !scaleWithinTolerance
                 ? allowScale ? "scale-outside-tolerance" : "rigid-scale-violated"
@@ -385,7 +444,9 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
             ("scaleGateEnabled", scaleGateEnabled), ("scaleWithinTolerance", scaleWithinTolerance),
             ("scaleTolerance", scaleTolerance), ("minScale", minScale), ("maxScale", maxScale),
             ("rmsError", rms), ("maxError", residualMax), ("meanError", mean),
-            ("inlierCount", inliers), ("elapsedMs", timer.Elapsed.TotalMilliseconds));
+            ("inlierCount", inliers), ("thinningMethod", "arcLength"),
+            ("residualHotspotCount", Math.Min(10, hotspots.Count)),
+            ("elapsedMs", timer.Elapsed.TotalMilliseconds));
         summary["diagnostics"] = diagnostics;
 
         return ValueTask.FromResult(new NodeExecutorResult(
@@ -407,6 +468,8 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
                 ["rmsError"] = VisionValue.Double(rms),
                 ["maxError"] = VisionValue.Double(residualMax),
                 ["meanError"] = VisionValue.Double(mean),
+                ["thinningMethod"] = VisionValue.String("arcLength"),
+                ["residualHotspotsJson"] = VisionValue.String(residualHotspotsJson),
                 ["inlierCount"] = VisionValue.Integer(inliers),
                 ["pointCount"] = VisionValue.Integer(measuredRaw.Count),
                 ["iterations"] = VisionValue.Integer(iterations),
