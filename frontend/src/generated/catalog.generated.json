@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "8f9cc447bece0e824e1b195ad009bcf96ad81dc078585aedbce1ea7cd166b2cd",
+  "hash": "61ce46439cbc23664f33902046a3ebd688e1f4473b6d9c402b48793a1fae39c6",
   "items": [
     {
       "type": "image.acquire",
@@ -15932,6 +15932,16 @@
           "required": true
         },
         {
+          "name": "branchId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "parentNodeId",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -15967,7 +15977,7 @@
           "label": "Strict Labels",
           "type": "boolean",
           "defaultValue": true,
-          "description": "Reject blank branch labels."
+          "description": "Reject blank or identical branch labels so trace records can always identify the executed branch."
         }
       ],
       "description": "Choose the true or false path from the Boolean condition input, then converge the paths at a Join. Also emits the condition, the selected branch name (true/false) and JSON diagnostics for run tracing.",
@@ -16097,6 +16107,21 @@
           "required": true
         },
         {
+          "name": "effectiveDelayMs",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "jitterAppliedMs",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "overshootMs",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -16145,6 +16170,17 @@
           "description": "Hard upper bound rejected at configure/runtime for delayMs."
         },
         {
+          "name": "jitterMs",
+          "label": "Jitter (ms)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 600000,
+          "step": 1,
+          "unit": "ms",
+          "description": "Optional random jitter added to delayMs (uniform 0..jitterMs) so stations can be staggered. delayMs + jitterMs must not exceed maxDelayMs."
+        },
+        {
           "name": "precision",
           "label": "Timing Precision",
           "type": "select",
@@ -16162,7 +16198,7 @@
           "description": "Whether to spin-wait the final millisecond for tighter elapsedMs."
         }
       ],
-      "description": "Wait for the configured duration; cancellation stops the wait immediately. Reports requested and measured elapsed time in JSON diagnostics; out-of-range delays fail deterministically.",
+      "description": "Wait for the configured duration; optional jitter staggers stations and the actual overshoot is reported for scheduler diagnostics. Cancellation stops the wait immediately and returns cancelled=true with the remaining request time, without executing next. Reports requested/effective/measured elapsed time in JSON diagnostics; out-of-range delays fail deterministically.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -16368,6 +16404,46 @@
           "required": true
         },
         {
+          "name": "arrivedCases",
+          "dataType": "StringList",
+          "required": false
+        },
+        {
+          "name": "missingCases",
+          "dataType": "StringList",
+          "required": false
+        },
+        {
+          "name": "mergePolicy",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "policySatisfied",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "duplicateToken",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "arrivalOrder",
+          "dataType": "StringList",
+          "required": false
+        },
+        {
+          "name": "arrivalOrderJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "mergeElapsedMs",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -16394,11 +16470,11 @@
               "value": "all"
             }
           ],
-          "description": "Documented merge readiness policy for host scheduling.",
+          "description": "any releases after the first arrived branch; all requires every configured branch port to arrive and is therefore never satisfied by an exclusive If/Switch/Try convergence, where missingCases names the ports that did not arrive. Duplicate arrivals are reported via duplicateToken.",
           "internal": true
         }
       ],
-      "description": "Converge selected If/Switch branches. A real incoming branch is required by structured workflow compilation. Emits a JSON diagnostics marker so merged runs remain traceable in node summaries.",
+      "description": "Converge selected If/Switch branches. The runtime records which merge input actually arrived and reports arrivedCases/missingCases plus policySatisfied; a replayed arrival sets duplicateToken instead of silently merging twice. A real incoming branch is required by structured workflow compilation.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -16458,7 +16534,37 @@
           "required": true
         },
         {
+          "name": "inputCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "skippedCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "processedCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "exitSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "totalElapsedMs",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "index",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "sourceIndex",
           "dataType": "Integer",
           "required": false
         },
@@ -16498,6 +16604,21 @@
           "required": false
         },
         {
+          "name": "itemValid",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "failedCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "failedItemsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "isEmpty",
           "dataType": "Boolean",
           "required": true
@@ -16519,9 +16640,127 @@
           "step": 1,
           "description": "Integer hard item-count limit (1-500); exceeding it fails the loop instead of silently truncating.",
           "integer": true
+        },
+        {
+          "name": "continueOnError",
+          "label": "Continue On Error",
+          "type": "boolean",
+          "defaultValue": false,
+          "description": "false = the first item failure fails the run with index/sourceIndex in the error. true = record the failure, skip the remaining body nodes of that item and continue with the next item; failedCount/failedItemsJson accumulate the failures."
+        },
+        {
+          "name": "step",
+          "label": "Step",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1,
+          "max": 1000,
+          "step": 1,
+          "group": "Filter",
+          "description": "Keep every Nth detection after the class/confidence/position filters (1 = all).",
+          "integer": true
+        },
+        {
+          "name": "minConfidence",
+          "label": "Min Confidence (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Filter",
+          "description": "Drop detections whose confidence is below this value; detections without confidence are dropped while the gate is on."
+        },
+        {
+          "name": "classIdFilter",
+          "label": "Class ID (-1=all)",
+          "type": "number",
+          "defaultValue": -1,
+          "min": -1,
+          "max": 1000000,
+          "step": 1,
+          "group": "Filter",
+          "description": "Keep only detections with this class id; -1 disables the filter.",
+          "integer": true
+        },
+        {
+          "name": "filterByPosition",
+          "label": "Filter By Position",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Filter",
+          "description": "Keep only detections whose centroid is inside minX..maxX and minY..maxY."
+        },
+        {
+          "name": "minX",
+          "label": "Min X",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -100000000,
+          "max": 100000000,
+          "step": 1,
+          "group": "Filter",
+          "description": "Inclusive lower X bound for the centroid position filter.",
+          "visibleWhen": {
+            "parameter": "filterByPosition",
+            "values": [
+              "true"
+            ]
+          }
+        },
+        {
+          "name": "maxX",
+          "label": "Max X",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -100000000,
+          "max": 100000000,
+          "step": 1,
+          "group": "Filter",
+          "description": "Inclusive upper X bound for the centroid position filter.",
+          "visibleWhen": {
+            "parameter": "filterByPosition",
+            "values": [
+              "true"
+            ]
+          }
+        },
+        {
+          "name": "minY",
+          "label": "Min Y",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -100000000,
+          "max": 100000000,
+          "step": 1,
+          "group": "Filter",
+          "description": "Inclusive lower Y bound for the centroid position filter.",
+          "visibleWhen": {
+            "parameter": "filterByPosition",
+            "values": [
+              "true"
+            ]
+          }
+        },
+        {
+          "name": "maxY",
+          "label": "Max Y",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -100000000,
+          "max": 100000000,
+          "step": 1,
+          "group": "Filter",
+          "description": "Inclusive upper Y bound for the centroid position filter.",
+          "visibleWhen": {
+            "parameter": "filterByPosition",
+            "values": [
+              "true"
+            ]
+          }
         }
       ],
-      "description": "Sequentially execute the structured body once for each DetectionList item in input order. The body receives current index/center/circle/rectangle/x/y and optional confidence/classId; the loop fails when item count exceeds maxItems.",
+      "description": "Sequentially execute the structured body once for each DetectionList item in input order. The body receives current index/sourceIndex/center/circle/rectangle/x/y and optional confidence/classId; itemValid is false on the done route/empty list so stale per-item values cannot leak. The loop fails when item count exceeds maxItems. continueOnError turns item failures into a summarized failedCount/failedItemsJson ledger instead of failing the run.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -16597,6 +16836,11 @@
           "name": "margin",
           "dataType": "Double",
           "required": true
+        },
+        {
+          "name": "distanceToNearestBoundary",
+          "dataType": "Double",
+          "required": false
         },
         {
           "name": "diagnostics",
@@ -16715,7 +16959,7 @@
           "max": 99999999,
           "step": 1,
           "group": "Condition",
-          "description": "Inclusive lower bound used only in range mode. Must not exceed Range Maximum.",
+          "description": "Lower bound used only in range mode. Must not exceed Range Maximum.",
           "visibleWhen": {
             "parameter": "mode",
             "values": [
@@ -16732,7 +16976,35 @@
           "max": 99999999,
           "step": 1,
           "group": "Condition",
-          "description": "Inclusive upper bound used only in range mode.",
+          "description": "Upper bound used only in range mode.",
+          "visibleWhen": {
+            "parameter": "mode",
+            "values": [
+              "range"
+            ]
+          }
+        },
+        {
+          "name": "includeMin",
+          "label": "Include Lower Bound",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Condition",
+          "description": "true = value >= rangeMin; false = value > rangeMin.",
+          "visibleWhen": {
+            "parameter": "mode",
+            "values": [
+              "range"
+            ]
+          }
+        },
+        {
+          "name": "includeMax",
+          "label": "Include Upper Bound",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Condition",
+          "description": "true = value <= rangeMax; false = value < rangeMax.",
           "visibleWhen": {
             "parameter": "mode",
             "values": [
@@ -16752,7 +17024,7 @@
           "description": "Applied only when the previous condition input is connected. There is no memory across runs. 0 disables it."
         }
       ],
-      "description": "Compare a number and branch true or false. Threshold mode keeps the original operators, with a configurable equality tolerance. Inside-range mode checks a closed window. Hysteresis uses the optional previous condition and does not remember state across runs. Emits condition, echoed value, signed margin and JSON diagnostics.",
+      "description": "Compare a number and branch true or false. Threshold mode keeps the original operators, with a configurable equality tolerance. Inside-range mode supports open/closed endpoints via includeMin/includeMax and reports distanceToNearestBoundary for process stability analysis. Hysteresis uses the optional previous condition and does not remember state across runs. Emits condition, echoed value, signed margin and JSON diagnostics.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -16965,6 +17237,21 @@
           "name": "message",
           "dataType": "String",
           "required": false
+        },
+        {
+          "name": "stationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "batchId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "measurement",
+          "dataType": "String",
+          "required": false
         }
       ],
       "outputs": [
@@ -16987,6 +17274,11 @@
           "name": "logged",
           "dataType": "Boolean",
           "required": true
+        },
+        {
+          "name": "droppedCount",
+          "dataType": "Integer",
+          "required": false
         },
         {
           "name": "diagnostics",
@@ -17033,9 +17325,52 @@
           "defaultValue": "",
           "group": "Log",
           "description": "Text recorded in the host log and the run report. The message input overrides it; empty text is logged as-is (observability must not stop the line). Compose strings with value.string when the text depends on measurements."
+        },
+        {
+          "name": "stationId",
+          "label": "Station ID",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Context",
+          "description": "Optional station identifier copied into the structured summary and diagnostics. A wired stationId input takes precedence."
+        },
+        {
+          "name": "batchId",
+          "label": "Batch ID",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Context",
+          "description": "Optional batch identifier copied into the structured summary and diagnostics. A wired batchId input takes precedence."
+        },
+        {
+          "name": "measurement",
+          "label": "Measurement",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Context",
+          "description": "Optional measured-value summary copied into the structured summary and diagnostics. A wired measurement input takes precedence."
+        },
+        {
+          "name": "redactSensitive",
+          "label": "Redact Sensitive Values",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Context",
+          "description": "Mask values of password/token/secret/authorization/api-key fields before writing to the host log, outputs and diagnostics. The run id and node id are always recorded."
+        },
+        {
+          "name": "sampleEvery",
+          "label": "Sample Every N Iterations",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1,
+          "max": 1000000,
+          "step": 1,
+          "group": "Sampling",
+          "description": "Inside a loop, log only every Nth iteration (1 = all). warning/error are always logged; dropped calls return logged=false and droppedCount=1."
         }
       ],
-      "description": "Write a custom log line without leaving the workflow: the text goes to the host log (via Microsoft.Extensions.Logging, tagged with the run and node id) and into this node's run report so it is visible in the trace panel. Wire: exec in, next out; optional message input overrides the message parameter. Levels are debug/info/warning/error and map to host log levels plus a numeric severity (0-3). No template expansion — build the text with value.string first. Messages are capped at 4096 characters; oversized text fails instead of being silently cut. This node never fails on empty messages.",
+      "description": "Write a custom log line without leaving the workflow: the text goes to the host log (via Microsoft.Extensions.Logging, tagged with the run and node id) and into this node's run report so it is visible in the trace panel. Wire: exec in, next out; optional message input overrides the message parameter. Levels are debug/info/warning/error and map to host log levels plus a numeric severity (0-3). No template expansion — build the text with value.string first. Messages are capped at 4096 characters; oversized text fails instead of being silently cut. This node never fails on empty messages. A host logger failure degrades to logged=false with the reason in diagnostics instead of stopping the run. The summary always carries runId/nodeId plus optional stationId/batchId/measurement; sensitive key/value pairs are masked by default.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -17085,6 +17420,31 @@
           "required": true
         },
         {
+          "name": "loopId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "loopIteration",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "loopTotal",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "loopElapsedMs",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "loopToken",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -17096,7 +17456,7 @@
           "label": "Emit Iteration Hint",
           "type": "boolean",
           "defaultValue": false,
-          "description": "When true, stamp an iteration-hint flag into diagnostics for host tooling."
+          "description": "When true, diagnostics include the enclosing loop id, iteration, total and run id. The loopToken output is always emitted and a replayed token is rejected by the runtime."
         }
       ],
       "description": "Marks the end of a loop body (flow.forEach, flow.while or flow.repeat) and returns control to its paired loop node. It cannot be used as an arbitrary graph jump. Emits a JSON diagnostics boundary marker.",
@@ -17279,6 +17639,26 @@
           "required": false
         },
         {
+          "name": "exitSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "limitReached",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "totalElapsedMs",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "iterationTimingsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -17296,6 +17676,18 @@
           "group": "Limits",
           "description": "Number of body iterations (1-100000) used when the count input is not connected; a connected count input wins.",
           "integer": true
+        },
+        {
+          "name": "maxWallClockMs",
+          "label": "Max Wall Clock (ms, 0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 86400000,
+          "step": 100,
+          "unit": "ms",
+          "group": "Limits",
+          "description": "Optional loop-level wall-clock budget. When exceeded, the loop exits with exitReason=timeBudgetExceeded instead of running the remaining count."
         }
       ],
       "description": "Fixed-count loop: run the body exactly count times. Wire: exec in, body out to the body sequence, done to the continuation, optional count input overrides the parameter; the body must end at flow.loopEnd wired back to the repeat input. Inside the body, index (0-based), iteration (1-based), total and isLast are available as ordinary data ports. After done, iterations and exitReason distinguish completed and break. A count of 0 or a negative count fails instead of silently skipping.",
@@ -17328,6 +17720,11 @@
           "name": "pass",
           "dataType": "Boolean",
           "required": true
+        },
+        {
+          "name": "review",
+          "dataType": "Boolean",
+          "required": false
         }
       ],
       "outputs": [
@@ -17335,6 +17732,11 @@
           "name": "pass",
           "dataType": "Boolean",
           "required": true
+        },
+        {
+          "name": "review",
+          "dataType": "Boolean",
+          "required": false
         },
         {
           "name": "disposition",
@@ -17389,6 +17791,14 @@
           "defaultValue": false,
           "group": "Disposition",
           "description": "When true, an NG in this scope stays NG across later writes until a reset; default false keeps overwrite so a retry that finally passes can clear the earlier NG."
+        },
+        {
+          "name": "reviewLabel",
+          "label": "Review Label",
+          "type": "text",
+          "defaultValue": "REVIEW",
+          "group": "Disposition",
+          "description": "Third disposition used when review=true; must be non-empty and distinct from the OK/NG labels."
         },
         {
           "name": "reset",
@@ -17446,6 +17856,16 @@
           "name": "caseCount",
           "dataType": "Integer",
           "required": true
+        },
+        {
+          "name": "defaultReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "valueSummary",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "diagnostics",
@@ -17573,7 +17993,7 @@
           "description": "Compare case-insensitively. Labels that differ only by case then collide and are rejected instead of silently matching the first one."
         }
       ],
-      "description": "Choose one matching path. Each branch keeps its port ID when renamed or reordered. Match is exact by default; trimValues/ignoreCase relax it for scanner and OCR text. Unmatched values take the default path and report matched=false. Converge all configured paths at the corresponding Flow Merge ports. Emits case count and JSON diagnostics.",
+      "description": "Choose one matching path. Each branch keeps its port ID when renamed or reordered. Match is exact by default; trimValues/ignoreCase relax it for scanner and OCR text. The input is stringified deterministically: null becomes an empty string, booleans use True/False, numbers use the invariant culture, strings pass through; images, geometry, lists and other complex values fail with a diagnostic instead of an implicit ToString(). Unmatched values take the default path and report matched=false. Converge all configured paths at the corresponding Flow Merge ports. Emits case count, value kind and JSON diagnostics.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -17646,6 +18066,26 @@
           "name": "retried",
           "dataType": "Boolean",
           "required": true
+        },
+        {
+          "name": "retryable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "retryableReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "backoff",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "attemptTimingsJson",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -17670,7 +18110,45 @@
           "step": 10,
           "unit": "ms",
           "group": "Retry",
-          "description": "Delay between retry attempts in milliseconds."
+          "description": "Base delay between retry attempts in milliseconds."
+        },
+        {
+          "name": "backoff",
+          "label": "Backoff",
+          "type": "select",
+          "defaultValue": "fixed",
+          "options": [
+            {
+              "label": "Fixed delay",
+              "value": "fixed"
+            },
+            {
+              "label": "Exponential",
+              "value": "exponential"
+            }
+          ],
+          "group": "Retry",
+          "description": "fixed uses retryDelayMs every attempt; exponential doubles the delay per attempt and caps it at maxRetryDelayMs."
+        },
+        {
+          "name": "maxRetryDelayMs",
+          "label": "Max Retry Delay (ms)",
+          "type": "number",
+          "defaultValue": 60000,
+          "min": 0,
+          "max": 60000,
+          "step": 100,
+          "unit": "ms",
+          "group": "Retry",
+          "description": "Cap for exponential backoff (0 uses 60000 ms)."
+        },
+        {
+          "name": "retryOnExceptions",
+          "label": "Retry On Exceptions",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Retry",
+          "description": "Optional comma-separated exception names (simple or full type name). When set, only matching failures are retried; other failures run once and route to error."
         },
         {
           "name": "failurePolicy",
@@ -17725,7 +18203,7 @@
           "internal": true
         }
       ],
-      "description": "Catch body failures and route to success or error. Automatic retries are limited to linear deterministic built-in Pipeline compute nodes with no declared actions; cancellation is never retried. Connect body/success to merge case1/case2; route mode also requires error/default. Stop mode permits omitting the error branch.",
+      "description": "Catch body failures and route to success or error. Automatic retries are limited to linear deterministic built-in Pipeline compute nodes with no declared actions; cancellation is never retried. fixed/exponential backoff is capped by maxRetryDelayMs, and retryOnExceptions narrows retries to matching exception names. attemptTimingsJson records per-attempt elapsed time and failure code. A body that is not retryable still runs once: retryable=false and retryableReason identify why, and requested retries are clamped to zero. Connect body/success to merge case1/case2; route mode also requires error/default. Stop mode permits omitting the error branch.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -17801,6 +18279,41 @@
         },
         {
           "name": "exitReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "exitSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "limitReached",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "totalElapsedMs",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "iterationTimingsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "conditionSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "conditionSampleCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "conditionSamplesJson",
           "dataType": "String",
           "required": false
         },
@@ -27390,6 +27903,26 @@
           "required": false
         },
         {
+          "name": "shape",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "nativeMethod",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "grayConversion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "nativeCompatibility",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -27592,30 +28125,6 @@
           }
         },
         {
-          "name": "translateRow",
-          "label": "Translate Row (unused)",
-          "type": "number",
-          "defaultValue": 0,
-          "min": -1000000000,
-          "max": 1000000000,
-          "step": 0.5,
-          "group": "Geometry",
-          "description": "Reserved: native TranslateMeasure corrupts the handle, so this value is ignored.",
-          "internal": true
-        },
-        {
-          "name": "translateColumn",
-          "label": "Translate Column (unused)",
-          "type": "number",
-          "defaultValue": 0,
-          "min": -1000000000,
-          "max": 1000000000,
-          "step": 0.5,
-          "group": "Geometry",
-          "description": "Reserved: native TranslateMeasure corrupts the handle, so this value is ignored.",
-          "internal": true
-        },
-        {
           "name": "sigma",
           "label": "Sigma",
           "type": "number",
@@ -27716,7 +28225,7 @@
           "advanced": true
         }
       ],
-      "description": "JLVision native 1D measure object: builds a rectangle2 or arc measure, then runs MeasurePos, MeasurePairs, MeasureThresh or MeasureProjection. Geometry is validated before the native call: measure lengths, radius/annulus, arc sweep and the profile-image intersection; degenerate or short profiles return found=false with a stable reason (invalid-measure-length, invalid-annulus-radius, zero-arc-extent, center-outside-image, profile-outside-image, insufficient-profile-samples) instead of relying on a non-empty row list. Edges use schemaVersion=1 with method-specific payloads: {schemaVersion,method,shape,unit,coordinateOrder,edges,invalidCount,invalidReasons,measurementValid}. Position/threshold edges contain position:{x,y}, amplitude and distance; pair edges contain first/second points, amplitudes, width and widthValid; projection edges contain a native-order gray projection sample. Coordinates are x=column,y=row in pixels. Missing pair endpoints or invalid width invalidate the measurement instead of silently dropping columns. Unlike measure.caliper this node goes through the native measure object, which is what enables arc profiles and gray projection. Native quirks of JLVisionLib 1.0.0 honored here: output tuples have inconsistent lengths; pair width falls back to endpoint distance and is always emitted with widthValid, and TranslateMeasure / GetMeasureParam / ResetFuzzyMeasure corrupt or fail the measure handle, so translateRow/translateColumn are intentionally ignored.",
+      "description": "JLVision native 1D measure object: builds a rectangle2 or arc measure, then runs MeasurePos, MeasurePairs, MeasureThresh or MeasureProjection. Geometry is validated before the native call: measure lengths, radius/annulus, arc sweep and the profile-image intersection; degenerate or short profiles return found=false with a stable reason (invalid-measure-length, invalid-annulus-radius, zero-arc-extent, center-outside-image, profile-outside-image, insufficient-profile-samples) instead of relying on a non-empty row list. Edges use schemaVersion=1 with method-specific payloads: {schemaVersion,method,shape,unit,coordinateOrder,edges,invalidCount,invalidReasons,measurementValid}. Position/threshold edges contain position:{x,y}, amplitude and distance; pair edges contain first/second points, amplitudes, width and widthValid; projection edges contain a native-order gray projection sample. Coordinates are x=column,y=row in pixels. Missing pair endpoints or invalid width invalidate the measurement instead of silently dropping columns. Unlike measure.caliper this node goes through the native measure object, which is what enables arc profiles and gray projection. Native quirks of JLVisionLib 1.0.0 honored here: output tuples have inconsistent lengths; pair width falls back to endpoint distance and is always emitted with widthValid, and TranslateMeasure / GetMeasureParam / ResetFuzzyMeasure corrupt or fail the measure handle, so no translate parameters are exposed (nativeCompatibility reports this downgrade). diagnostics also records the actual shape/method, effective profile length and gray conversion so a seemingly ignored setting is visible.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -27792,6 +28301,36 @@
         {
           "name": "sweepDeg",
           "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "angleRange",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "sweepDirection",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "startPointIndex",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "endPointIndex",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "startPoint",
+          "dataType": "Point2D",
+          "required": true
+        },
+        {
+          "name": "endPoint",
+          "dataType": "Point2D",
           "required": true
         },
         {
@@ -27914,7 +28453,7 @@
           "description": "Optional form gate: withinTolerance reports (maxRadius-minRadius) <= limit. 0 disables the gate."
         }
       ],
-      "description": "Fits a circular arc to one contour and reports it in arc terms: sweepDeg, arcLength, chordLength and the start/end angles — what a fillet or a radius callout needs, and what measure.fitCircle (whole-circle least squares) does not give. conditionNumber = 1/(1-cos(sweep/2)) and radiusUncertainty = rms/(1-cos(sweep/2)) expose how strongly a short arc amplifies noise into the radius; exceeding either configured bound returns found=false / reason=arc-observability-weak. Input is canonically angle-ordered; separated arcs or discontinuous point groups return found=false. start/end angles and chordLength use the two points bounding the largest angular gap.",
+      "description": "Fits a circular arc to one contour and reports it in arc terms: sweepDeg, arcLength, chordLength and the start/end angles — what a fillet or a radius callout needs, and what measure.fitCircle (whole-circle least squares) does not give. conditionNumber = 1/(1-cos(sweep/2)) and radiusUncertainty = rms/(1-cos(sweep/2)) expose how strongly a short arc amplifies noise into the radius; exceeding either configured bound returns found=false / reason=arc-observability-weak. Input is canonically angle-ordered; separated arcs or discontinuous point groups return found=false. start/end angles are normalized to [0,360) with angleRange/sweepDirection declared, and startPointIndex/endPointIndex plus startPoint/endPoint identify the two samples bounding the largest angular gap so a downstream arc cannot be connected backwards.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -28044,6 +28583,16 @@
           "required": true
         },
         {
+          "name": "thinningMethod",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "residualHotspotsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "found",
           "dataType": "Boolean",
           "required": true
@@ -28153,7 +28702,7 @@
           "max": 1500,
           "step": 20,
           "group": "Data",
-          "description": "Both contours are thinned to at most this many points before matching. Cost grows with the square of this number: 600 keeps a 40-iteration fit in the tens of milliseconds."
+          "description": "Both contours are thinned to at most this many original vertices by arc length (not by input index) before matching, so short burrs and local deformation are not skipped by a stride. Cost grows with the square of this number: 600 keeps a 40-iteration fit in the tens of milliseconds."
         },
         {
           "name": "initialRotationDeg",
@@ -28187,7 +28736,7 @@
           "advanced": true
         }
       ],
-      "description": "Rigid scale=1 is enforced; similarity mode reports scaleDeviation and gates on scaleTolerance/minScale/maxScale so a good residual cannot hide a real size error. Rigid (or similarity) best-fit alignment of a measured contour onto a reference contour, the step every GD&T node silently assumes. Trimmed ICP matches each measured point to the nearest segment of the reference polyline, drops the worst trimFraction, and solves the optimal 2D transform in closed form (Kabsch); no SVD and no randomness, so the same input always gives the same transform. Emits the transform, the aligned point list and the residual statistics BEFORE alignment is discarded — feed alignedPoints to tolerance.profile / measure.contourDeviation and the residual becomes the form error. rmsError is sqrt(mean(distance²)) over all sampled points. found requires converged=true and finite transform/residuals; non-converged or degenerate fits are rejected. Budget: measured/reference are thinned to maxPoints, so a 20k-point contour is fitted on its envelope, not on every pixel.",
+      "description": "Rigid scale=1 is enforced; similarity mode reports scaleDeviation and gates on scaleTolerance/minScale/maxScale so a good residual cannot hide a real size error. Rigid (or similarity) best-fit alignment of a measured contour onto a reference contour, the step every GD&T node silently assumes. Trimmed ICP matches each measured point to the nearest segment of the reference polyline, drops the worst trimFraction, and solves the optimal 2D transform in closed form (Kabsch); no SVD and no randomness, so the same input always gives the same transform. Emits the transform, the aligned point list and the residual statistics BEFORE alignment is discarded — feed alignedPoints to tolerance.profile / measure.contourDeviation and the residual becomes the form error. rmsError is sqrt(mean(distance²)) over all sampled points. found requires converged=true and finite transform/residuals; non-converged or degenerate fits are rejected. Budget: measured/reference are thinned to maxPoints by arc length (thinningMethod=arcLength), so a 20k-point contour is fitted on evenly spaced original vertices, not on every pixel; residualHotspotsJson lists the ten worst post-alignment residuals with their source indices for field diagnosis.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -28671,7 +29220,7 @@
           "internal": true
         }
       ],
-      "description": "Multi-station edge-pair width array (Cognex Caliper Tool / HALCON measure_pairs style). Places caliperCount search profiles parallel to the authored search line, spaced along the edge-normal direction over edgeLength (or the search-line length when 0). Each station reuses native JLVision pair measurement with the same polarity, threshold, width filter and pair-selection rules as measure.caliperWidth. Outputs aggregate width mean/min/max/std/cv, validCount, mean center/strength, and calipersJson with per-station status, geometry and optional profile samples. found requires minValidCalipers, minValidRatio, span and continuous-block coverage, and optional maxWidthStd. invalidStations lists every missing station and reason. Linear layout only—circular arrays use measure.caliperCircle. No interactive score-curve editor. Supports ROI masks and rigid px-to-px transforms; results stay in image pixels.",
+      "description": "Multi-station edge-pair width array (Cognex Caliper Tool / HALCON measure_pairs style). Places caliperCount search profiles parallel to the authored search line, spaced along the edge-normal direction over edgeLength (or the search-line length when 0). Each station reuses native JLVision pair measurement with the same polarity, threshold, width filter and pair-selection rules as measure.caliperWidth. Outputs aggregate width mean/min/max/std/cv, validCount, mean center/strength, and calipersJson with per-station status, geometry and optional profile samples. Every sampled station also carries the profile coordinate contract: profileStart/profileEnd, spacing, profileDirection, validSegmentCount and longestValidSegment, so a downsampled gray array can still be mapped back to image coordinates and ROI gaps are explainable. found requires minValidCalipers, minValidRatio, span and continuous-block coverage, and optional maxWidthStd. invalidStations lists every missing station and reason. Linear layout only—circular arrays use measure.caliperCircle. No interactive score-curve editor. Supports ROI masks and rigid px-to-px transforms; results stay in image pixels.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": true,
@@ -28734,6 +29283,26 @@
         {
           "name": "found",
           "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "sourceBitDepth",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "normalizationMode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "grayScale",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "contrastUnit",
+          "dataType": "String",
           "required": true
         },
         {
@@ -28995,7 +29564,42 @@
           "step": 1,
           "unit": "gray",
           "group": "Sampling",
-          "description": "Minimum edge contrast in gray levels required to accept a spoke sample."
+          "description": "Minimum edge contrast in 8-bit gray levels required to accept a spoke sample."
+        },
+        {
+          "name": "inputBitDepth",
+          "label": "Input Bit Depth",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (UInt16 full range)",
+              "value": "auto"
+            },
+            {
+              "label": "8 bit",
+              "value": "8"
+            },
+            {
+              "label": "10 bit",
+              "value": "10"
+            },
+            {
+              "label": "12 bit",
+              "value": "12"
+            },
+            {
+              "label": "14 bit",
+              "value": "14"
+            },
+            {
+              "label": "16 bit",
+              "value": "16"
+            }
+          ],
+          "group": "Sampling",
+          "description": "Effective bit depth of a UInt16 source. Auto keeps the legacy full-range 1/257 mapping; 10/12/14/16 maps 0..(2^bits-1) to 0..255 so minContrast keeps its physical meaning. Ignored for 8-bit images. sourceBitDepth/normalizationMode/grayScale record what actually happened.",
+          "advanced": true
         },
         {
           "name": "polarity",
@@ -29197,7 +29801,7 @@
           "internal": true
         }
       ],
-      "description": "Caliper circle measurement with selectable radial sampling, edge direction, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Each radial segment is clipped to the image while preserving its direction. Optional rigid px-to-px transform maps the reference circle input/nominal center and arc angles into the current image; do not also supply an already corrected circle. ROI inputs are already in current image coordinates. Without transform the optional circle input is used directly in the current image. The minimum valid caliper gate is checked after outlier rejection.",
+      "description": "Caliper circle measurement with selectable radial sampling, edge direction, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale. For UInt16 sources inputBitDepth selects the normalization: auto keeps the legacy full-range 1/257 mapping, while 10/12/14/16 maps 0..(2^bits-1) to 0..255 so minContrast is physically comparable. sourceBitDepth/normalizationMode/grayScale/contrastUnit (8-bit-gray-levels) record the actual conversion; the 8-bit path is unchanged. Each radial segment is clipped to the image while preserving its direction. Optional rigid px-to-px transform maps the reference circle input/nominal center and arc angles into the current image; do not also supply an already corrected circle. ROI inputs are already in current image coordinates. Without transform the optional circle input is used directly in the current image. The minimum valid caliper gate is checked after outlier rejection.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": true,
@@ -29300,6 +29904,21 @@
         {
           "name": "clippedLengthRatio",
           "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "filterBackend",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "effectiveSigma",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "fallbackReason",
+          "dataType": "String",
           "required": true
         },
         {
@@ -29541,7 +30160,7 @@
           "internal": true
         }
       ],
-      "description": "Single-caliper grayscale edge location along a configurable search line. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Select edge polarity and search order, refine to subpixel, and optionally mask with ROI. No qualified edge returns found=false. Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and sampling direction into the current image.",
+      "description": "Single-caliper grayscale edge location along a configurable search line. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Select edge polarity and search order, refine to subpixel, and optionally mask with ROI. No qualified edge returns found=false. Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and sampling direction into the current image. filterBackend/effectiveSigma/fallbackReason state whether the profile actually used the Gaussian filter or fell back to the managed local gradient for short (<8 sample) segments, where sigma is ignored; short/long segment counts are recorded in diagnostics.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": true,
@@ -29670,6 +30289,36 @@
           "name": "minAxialCoverageRatio",
           "dataType": "Double",
           "required": true
+        },
+        {
+          "name": "requestedSpan",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "fitSpan",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "lineSpan",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "extrapolatePx",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "extrapolatedLine",
+          "dataType": "Line2D",
+          "required": false
+        },
+        {
+          "name": "angleUncertaintyDeg",
+          "dataType": "Double",
+          "required": false
         },
         {
           "name": "sampleCount",
@@ -29964,6 +30613,19 @@
           "advanced": true
         },
         {
+          "name": "extrapolatePx",
+          "label": "Extrapolate Line (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 100000,
+          "step": 0.5,
+          "unit": "px",
+          "group": "Output",
+          "description": "Extend the fitted line this far on both ends into extrapolatedLine without changing line. fitSpan/requestedSpan/lineSpan make the measured versus extrapolated extent explicit so downstream position checks cannot mistake an extrapolated segment for measured support.",
+          "advanced": true
+        },
+        {
           "name": "roi",
           "label": "ROI",
           "type": "roi",
@@ -29972,7 +30634,7 @@
           "internal": true
         }
       ],
-      "description": "Caliper line measurement with orthogonal RMS fit error, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Out-of-image profiles are clipped without changing their direction and the visible profile lines are shown in the result. Green points were used for the fit; orange points were ignored. Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and the parallel sampling layout into the current image. ROI inputs are already in current image coordinates. The minimum valid caliper gate is checked after outlier rejection.",
+      "description": "Caliper line measurement with orthogonal RMS fit error, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Out-of-image profiles are clipped without changing their direction and the visible profile lines are shown in the result. Green points were used for the fit; orange points were ignored. requestedSpan is the requested caliper span, fitSpan is the extent of the returned fitted line from retained points, lineSpan adds extrapolatePx on both ends, and angleUncertaintyDeg is the slope standard error from the retained residuals and axial spread (omitted when not estimable). Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and the parallel sampling layout into the current image. ROI inputs are already in current image coordinates. The minimum valid caliper gate is checked after outlier rejection.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": true,
@@ -30066,6 +30728,51 @@
           "name": "pairCount",
           "dataType": "Integer",
           "required": true
+        },
+        {
+          "name": "candidatePairCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "selectedPairIndex",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "firstAmplitude",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "secondAmplitude",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "runnerUpPairIndex",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "runnerUpWidth",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "runnerUpStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "widthDeltaToRunnerUp",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "strengthDeltaToRunnerUp",
+          "dataType": "Double",
+          "required": false
         },
         {
           "name": "continuousPairCount",
@@ -30367,7 +31074,7 @@
           "internal": true
         }
       ],
-      "description": "Native subpixel edge-pair measurement of bright strips, dark gaps and line widths. Returns width along the search line, ordered endpoints and center; supports width filtering and nominal-width selection. Place the line perpendicular to the target boundaries for perpendicular width. continuousSegmentCount/longestContinuousSamples/maskBreakIndicesJson expose how ROI holes split the profile, and pairs that would bridge a mask break are rejected (reason=edge-pair-spans-mask-break), because a width across a hole has no physical meaning. Uses Gaussian sigma=1 and at least 8 contiguous profile samples. No qualifying pair returns found=false with no width or points. Supports rigid px-to-px localization transforms; outputs remain in image pixels.",
+      "description": "Native subpixel edge-pair measurement of bright strips, dark gaps and line widths. Returns width along the search line, ordered endpoints and center; supports width filtering and nominal-width selection. Place the line perpendicular to the target boundaries for perpendicular width. Selection evidence is structured: candidatePairCount, selectedPairIndex, firstAmplitude/secondAmplitude, and runnerUpPairIndex/runnerUpWidth/runnerUpStrength plus widthDeltaToRunnerUp/strengthDeltaToRunnerUp show why a pair won, especially when direction=closestwidth could pick the wrong target. continuousSegmentCount/longestContinuousSamples/maskBreakIndicesJson expose how ROI holes split the profile, and pairs that would bridge a mask break are rejected (reason=edge-pair-spans-mask-break), because a width across a hole has no physical meaning. Uses Gaussian sigma=1 and at least 8 contiguous profile samples. No qualifying pair returns found=false with no width or points. Supports rigid px-to-px localization transforms; outputs remain in image pixels.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": true,
@@ -30673,6 +31380,26 @@
           "required": true
         },
         {
+          "name": "toleranceEnabled",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "withinTolerance",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "reason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "evaluationState",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -30690,9 +31417,45 @@
           "unit": "px",
           "group": "Relation",
           "description": "External/internal tangency and containment are decided within this tolerance instead of an exact 1e-9 comparison. Report it alongside the relation."
+        },
+        {
+          "name": "minGap",
+          "label": "Min Gap (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 10000000,
+          "step": 0.01,
+          "unit": "px",
+          "group": "Limits",
+          "description": "Optional lower clearance limit. Only evaluated for separate circles; a tangent/overlapping/contained pair fails with reason=gap-undefined instead of treating NaN as a pass."
+        },
+        {
+          "name": "maxGap",
+          "label": "Max Gap (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 10000000,
+          "step": 0.01,
+          "unit": "px",
+          "group": "Limits",
+          "description": "Optional upper clearance limit for separate circles; must be >= minGap when both are enabled."
+        },
+        {
+          "name": "maxCenterDistance",
+          "label": "Max Centre Distance (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 10000000,
+          "step": 0.01,
+          "unit": "px",
+          "group": "Limits",
+          "description": "Optional centre-distance gate that works for every relation, including contained/tangent pairs where gap is undefined."
         }
       ],
-      "description": "gap is the minimum circumference clearance only for separate circles. It is NaN with gapValid=false for tangent, intersecting and contained circles; never interpret a contained circle's negative gap as interference. disksIntersect includes tangency and containment; boundariesIntersect includes external/internal tangency. relation is separate|tangent|overlapping|contained.",
+      "description": "gap is the minimum circumference clearance only for separate circles. It is NaN with gapValid=false for tangent, intersecting and contained circles; never interpret a contained circle's negative gap as interference. disksIntersect includes tangency and containment; boundariesIntersect includes external/internal tangency. relation is separate|tangent|overlapping|contained. Optional minGap/maxGap/maxCenterDistance gates set withinTolerance; with no gate toleranceEnabled=false and evaluationState=not-evaluated, so the geometric relation is never silently reported as a PASS. A configured gap gate fails with reason=gap-undefined when gap is not physical.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -30794,6 +31557,31 @@
         {
           "name": "lowAngleDeg",
           "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "readingsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "maxAngularGapDeg",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxAngularGapStartDeg",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxAngularGapEndDeg",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxAngularGapStartIndex",
+          "dataType": "Integer",
           "required": false
         },
         {
@@ -30921,7 +31709,7 @@
           "description": "Label only, no conversion (1..16 chars). Use mm when the upstream coordinates are calibrated."
         }
       ],
-      "description": "Circular or total runout as the full indicator movement (max minus min) of sampled surface points, measured in the datum frame from tolerance.datum. Wire: samples PointList + datum Pose2D (both required), plus datumUnit/datumValid from the datum node to reject unit mismatches and invalid datums. radial mode evaluates distance to the datum axis; axial mode evaluates the coordinate along it. Outputs runout, min/max/mean reading, the high/low points (and their angles in radial mode) and coverageDeg (angular coverage in radial mode, axial reading span in axial mode). measurementKind=planar-projection, projectionPlane=XY, datumAxisAngleDeg and totalRunout3DSupported=false state the 2D boundary explicitly: spindle tilt, axis straightness and true 3D total runout are not modelled. Radial sampling requires minCoverageDeg; axial sampling requires minAxialSamples and optional minAxialSpan. A disabled tolerance reports toleranceEnabled=false, evaluationState=not-evaluated and withinTolerance=false. Fewer than 3 samples or insufficient coverage returns found=false.",
+      "description": "Circular or total runout as the full indicator movement (max minus min) of sampled surface points, measured in the datum frame from tolerance.datum. Wire: samples PointList + datum Pose2D (both required), plus datumUnit/datumValid from the datum node to reject unit mismatches and invalid datums. radial mode evaluates distance to the datum axis; axial mode evaluates the coordinate along it. Outputs runout, min/max/mean reading, the high/low points (and their angles in radial mode) and coverageDeg (angular coverage in radial mode, axial reading span in axial mode). readingsJson lists every sample with index/angleDeg/x/y/datumX/datumY/value, so the FIM can be reproduced; in radial mode maxAngularGapDeg/maxAngularGapStartDeg/maxAngularGapEndDeg/maxAngularGapStartIndex locate the largest unsampled arc. measurementKind=planar-projection, projectionPlane=XY, datumAxisAngleDeg and totalRunout3DSupported=false state the 2D boundary explicitly: spindle tilt, axis straightness and true 3D total runout are not modelled. Radial sampling requires minCoverageDeg; axial sampling requires minAxialSamples and optional minAxialSpan. A disabled tolerance reports toleranceEnabled=false, evaluationState=not-evaluated and withinTolerance=false. Fewer than 3 samples or insufficient coverage returns found=false.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -31186,7 +31974,7 @@
     },
     {
       "type": "measure.colorDifference",
-      "displayName": "Color Difference (Delta E 76)",
+      "displayName": "Color Difference (Delta E)",
       "category": "Measurement",
       "inputs": [
         {
@@ -31292,6 +32080,31 @@
           "required": true
         },
         {
+          "name": "metric",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "whitePoint",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "observer",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "srgbConversion",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "referenceSource",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "p50DeltaE",
           "dataType": "Double",
           "required": true
@@ -31338,6 +32151,24 @@
         }
       ],
       "parameters": [
+        {
+          "name": "metric",
+          "label": "Delta E Metric",
+          "type": "select",
+          "defaultValue": "CIE76",
+          "options": [
+            {
+              "label": "CIE76 (Lab Euclidean, legacy)",
+              "value": "CIE76"
+            },
+            {
+              "label": "CIEDE2000 (perceptual)",
+              "value": "CIEDE2000"
+            }
+          ],
+          "group": "Color",
+          "description": "Color-difference formula. CIE76 keeps the legacy per-pixel Lab Euclidean distance; CIEDE2000 applies perceptual weighting (kL=kC=kH=1) to the same D65 Lab pairs."
+        },
         {
           "name": "referenceRed",
           "label": "Reference Red (0-255)",
@@ -31409,7 +32240,7 @@
           "description": "Defect threshold. 0 keeps the legacy full-difference region; > 0 splits the result into differenceRegion (every nonzero delta) and defectRegion (>= threshold), and withinTolerance means no pixel exceeds it."
         }
       ],
-      "description": "Pixelwise CIE76 ΔE in sRGB/D65 Lab. A reference image must be explicitly registered and carry a residual within the configured gate; otherwise found=false and no scalar is emitted. Wire: aligned same-size reference image or a constant sRGB color; optional domain. deltaE is the mean of per-pixel distances, not the distance between mean colors. With deltaEThreshold the node separates the full difference region from the above-threshold defect region: region/area follow the active gate (defect when the threshold is on), while differenceRegion/differenceArea always describe the complete difference and defectRegion/defectArea the exceedance. p50/p90/p95/p99 delta E and clippedDeltaECount make the distribution auditable, so a tiny number of bad pixels cannot hide behind a mean. Empty regions omit scalars. For patch consistency, not semantic segmentation.",
+      "description": "Pixelwise Delta E in sRGB/D65 Lab with D65 white point and 2-degree observer. metric selects CIE76 (legacy Lab Euclidean distance) or CIEDE2000 (perceptual weighting, kL=kC=kH=1); the constant reference color or reference image is converted through the same sRGB EOTF -> linear RGB -> XYZ(D65) -> CIELAB path, reported by srgbConversion/referenceSource. A reference image must be explicitly registered and carry a residual within the configured gate; otherwise found=false and no scalar is emitted. Wire: aligned same-size reference image or a constant sRGB color; optional domain. deltaE is the mean of per-pixel distances, not the distance between mean colors. With deltaEThreshold the node separates the full difference region from the above-threshold defect region: region/area follow the active gate (defect when the threshold is on), while differenceRegion/differenceArea always describe the complete difference and defectRegion/defectArea the exceedance. p50/p90/p95/p99 delta E and clippedDeltaECount make the distribution auditable, so a tiny number of bad pixels cannot hide behind a mean. Empty regions omit scalars. For patch consistency, not semantic segmentation.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -31476,6 +32307,16 @@
         {
           "name": "cornerCount",
           "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "cornerSuppressedCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "minCornerSpacingPx",
+          "dataType": "Double",
           "required": true
         },
         {
@@ -31581,6 +32422,18 @@
           "description": "Local minima of the radius below this value count as corners. 0 counts none, so cornerCount stays 0 while minRadius is still reported."
         },
         {
+          "name": "minCornerSpacing",
+          "label": "Min Corner Spacing (0=auto)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.01,
+          "unit": "px",
+          "group": "Curvature",
+          "description": "Arc-length separation required between corner peaks. 0 derives it as 2*fittingWindow*meanArcStep. Index-based suppression merged real adjacent fillets when sample density changed; cornerSuppressedCount reports how many peaks were merged."
+        },
+        {
           "name": "minRadius",
           "label": "Minimum Radius",
           "type": "number",
@@ -31612,7 +32465,7 @@
           "description": "Treat the polyline as closed when sampling (repeats the first point implicitly)."
         }
       ],
-      "description": "Sliding local circle fit along one contour: radius series, global minimum radius and its location, plus corners wherever the radius dips below cornerRadius. Wire: contours -> minRadius/minRadiusPoint/cornerCount. This is how a fillet radius or a bend line is located; segmentContours only splits the contour and never reports radii. Units: pixels.",
+      "description": "Sliding local circle fit along one contour: radius series, global minimum radius and its location, plus corners wherever the radius dips below cornerRadius. Wire: contours -> minRadius/minRadiusPoint/cornerCount. Corners are non-maximum suppressed by arc-length separation (minCornerSpacing, 0=auto 2*window*meanArcStep), so real adjacent fillets are not merged when point density changes; cornerJson carries index/radius/arcLength/salience/turnSign for each kept corner and cornerSuppressedCount records the merged peaks. This is how a fillet radius or a bend line is located; segmentContours only splits the contour and never reports radii. Units: pixels.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -31689,6 +32542,61 @@
         {
           "name": "closestPointB",
           "dataType": "Point2D",
+          "required": true
+        },
+        {
+          "name": "closestReferenceSegmentIndex",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "closestProjectionT",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "closestArcLengthA",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "closestArcLengthB",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "farthestPointA",
+          "dataType": "Point2D",
+          "required": true
+        },
+        {
+          "name": "farthestPointB",
+          "dataType": "Point2D",
+          "required": true
+        },
+        {
+          "name": "farthestDistance",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "farthestReferenceSegmentIndex",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "farthestProjectionT",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "farthestArcLengthA",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "farthestArcLengthB",
+          "dataType": "Double",
           "required": true
         },
         {
@@ -31846,7 +32754,7 @@
           "description": "Treat both polylines as closed when sampling."
         }
       ],
-      "description": "Nearest and farthest distance between two polylines, with the actual closest point pair. Wire: contours + referenceContours -> distance/closestPointA/closestPointB. direction selects A→B, B→A or the symmetric worst case; directedAToB, directedBToA, symmetricDistance and symmetricGap are always emitted, because a one-way sweep silently ignores features that exist only on the reference contour. Distances use exact point-to-segment projection against every reference segment. min/maxSamplingErrorBoundPx bound source-sampling approximation; sampleStep controls accuracy, not geometry. Units: pixels.",
+      "description": "Nearest and farthest distance between two polylines, with the true segment projection point pair. Wire: contours + referenceContours -> distance/closestPointA/closestPointB. direction selects A→B, B→A or the symmetric worst case; directedAToB, directedBToA, symmetricDistance and symmetricGap are always emitted, because a one-way sweep silently ignores features that exist only on the reference contour. Distances use exact point-to-segment projection against every reference segment. closestPointB/farthestPointB are projections on segments (not discrete vertices); closest/farthestReferenceSegmentIndex, closest/farthestProjectionT and closest/farthestArcLengthA/B make the pair traceable on both polylines. min/maxSamplingErrorBoundPx bound source-sampling approximation; sampleStep controls accuracy, not geometry. Units: pixels.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -31955,6 +32863,16 @@
           "name": "feature",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "overlayRoles",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "distancePairAuditJson",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "diagnostics",
@@ -32400,7 +33318,7 @@
           }
         }
       ],
-      "description": "Computes one JLVision XLD contour feature for the explicitly selected input contour: area with centroid, circularity, compactness, convexity, rectangularity, orientation, eccentricity with bulkiness, elliptic axis, maximum-chord diameter, height/width ratio, second-order moments, point count, closed flag, and distances to a second contour, a point, a line or a segment. XLD features are computed on the contour itself (no region fill), so they stay valid for open or self-touching edges where region statistics would fail. areaCenter's primary value is a point count, not an area: valueKind/unit mark this and areaFeature names the explicit area feature to use for sizing. values always includes row, column and pointCount. Invalid distance modes and zero-length line/segment references are rejected before the native call with reason=invalid-distance-mode / zero-length-reference.",
+      "description": "Computes one JLVision XLD contour feature for the explicitly selected input contour: area with centroid, circularity, compactness, convexity, rectangularity, orientation, eccentricity with bulkiness, elliptic axis, maximum-chord diameter, height/width ratio, second-order moments, point count, closed flag, and distances to a second contour, a point, a line or a segment. XLD features are computed on the contour itself (no region fill), so they stay valid for open or self-touching edges where region statistics would fail. areaCenter's primary value is a point count, not an area: valueKind/unit mark this and areaFeature names the explicit area feature to use for sizing. values always includes row, column and pointCount. Invalid distance modes and zero-length line/segment references are rejected before the native call with reason=invalid-distance-mode / zero-length-reference. The overlay draws every participating geometry (primary yellow, second contour cyan, query point/reference line orange) and, for distanceCc on inputs up to 4M point pairs, the min/max distance pairs; distancePairAuditJson returns those pairs so values.min/max can be reviewed directly and overlayRoles lists what was drawn.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -32699,6 +33617,11 @@
           "name": "secondary",
           "dataType": "Point2D",
           "required": false
+        },
+        {
+          "name": "quality",
+          "dataType": "String",
+          "required": false
         }
       ],
       "outputs": [
@@ -32740,6 +33663,26 @@
         {
           "name": "side",
           "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "datumQuality",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "supportLength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualitySampleCount",
+          "dataType": "Integer",
           "required": false
         },
         {
@@ -32787,9 +33730,33 @@
           "defaultValue": "px",
           "group": "Datum",
           "description": "Label only, no conversion (1..16 chars). Use mm when the upstream coordinates are already calibrated, so reports and traces read correctly."
+        },
+        {
+          "name": "maxFitRms",
+          "label": "Max Fit RMS (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.001,
+          "unit": "px",
+          "group": "Quality",
+          "description": "Optional quality threshold for the primary datum line fit supplied on quality. Exceeding it sets datumQuality=insufficient; without quality evidence datumQuality stays unknown."
+        },
+        {
+          "name": "minSupportLength",
+          "label": "Min Support Length (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.1,
+          "unit": "px",
+          "group": "Quality",
+          "description": "Optional minimum supporting length of the primary datum fit. A short datum line cannot localize the frame reliably, so datumQuality becomes insufficient."
         }
       ],
-      "description": "Builds a 2D datum reference frame from a primary datum line (A) plus an optional secondary point (B). Origin is B projected onto A, or the line midpoint when B is absent; the X axis follows A and can be flipped. Wire: primary (and secondary) → pose/origin/axisAngleDeg, then into tolerance.position / tolerance.runout / coordinate.* which expect a Pose2D; also wire unit into their datumUnit port so a px/mm mismatch is rejected. secondaryOffset is the signed perpendicular distance of B from the drawing axis (the unflipped A direction), positive on the +90° normal side; flipAxis changes the +X direction but not this sign. absoluteOffset/side report the same bias without sign and side ∈ {positive, negative}. datumJson records unit, both axes and the offset convention. Zero-length lines fail. Image-plane (2D) only.",
+      "description": "Builds a 2D datum reference frame from a primary datum line (A) plus an optional secondary point (B). Origin is B projected onto A, or the line midpoint when B is absent; the X axis follows A and can be flipped. Wire: primary (and secondary) → pose/origin/axisAngleDeg, then into tolerance.position / tolerance.runout / coordinate.* which expect a Pose2D; also wire unit into their datumUnit port so a px/mm mismatch is rejected. secondaryOffset is the signed perpendicular distance of B from the drawing axis (the unflipped A direction), positive on the +90° normal side; flipAxis changes the +X direction but not this sign. absoluteOffset/side report the same bias without sign and side ∈ {positive, negative}. datumJson records unit, both axes, the offset convention and datumQuality. Wire upstream line-fit evidence into quality as {fitRms|rmsError, supportLength, sampleCount}; datumQuality becomes ok/insufficient against maxFitRms/minSupportLength, and stays unknown when no evidence is wired, so a short or poorly fitted datum can trigger re-inspection. Zero-length lines fail. Image-plane (2D) only.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -32867,6 +33834,11 @@
           "name": "originOffset",
           "dataType": "Double",
           "required": false
+        },
+        {
+          "name": "tertiaryProvided",
+          "dataType": "Boolean",
+          "required": true
         },
         {
           "name": "conditionNumber",
@@ -32970,7 +33942,7 @@
           "description": "Label only, no conversion (1..16 chars)."
         }
       ],
-      "description": "Two-datum reference frame: the origin is the A|B intersection (not a projected point), X follows datum A, and the orthogonality error of B is reported as the datum's own contribution. conditionNumber and intersectionDistanceToSegments expose how far the intersection is extrapolated; either limit sets originUnreliable=true. datumValid = withinTolerance && !originUnreliable, so a geometrically constructible but unusable datum is visible to downstream tolerance nodes instead of looking like a pass. Image-plane (2D) only.",
+      "description": "Two-datum reference frame: the origin is the A|B intersection (not a projected point), X follows datum A, and the orthogonality error of B is reported as the datum's own contribution. conditionNumber and intersectionDistanceToSegments expose how far the intersection is extrapolated; either limit sets originUnreliable=true. datumValid = withinTolerance && !originUnreliable, so a geometrically constructible but unusable datum is visible to downstream tolerance nodes instead of looking like a pass. originOffset is only emitted when tertiary is connected (tertiaryProvided=true) and datumJson records tertiaryProvided, so a missing third datum can never be confused with a real offset of 0. Image-plane (2D) only.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -33271,6 +34243,11 @@
           "name": "point12",
           "dataType": "Point2D",
           "required": false
+        },
+        {
+          "name": "points",
+          "dataType": "PointList",
+          "required": false
         }
       ],
       "outputs": [
@@ -33367,9 +34344,9 @@
           "type": "number",
           "defaultValue": 0,
           "min": 0,
-          "max": 12,
+          "max": 20000,
           "step": 1,
-          "description": "Minimum supporting points after MAD outlier removal. Three points can define a circle, so require more when confidence matters."
+          "description": "Minimum supporting points after MAD outlier removal. Three points can define a circle, so require more when confidence matters; the points PointList allows more than 12."
         },
         {
           "name": "minInlierRatio",
@@ -33382,7 +34359,7 @@
           "description": "Minimum inlierCount / pointCount. Guards against a few points faking a high-confidence circle."
         }
       ],
-      "description": "Fit 3..12 Point2D inputs with JLVision. Emit circle/center/radius plus robust inlier RMS, maximum residual, full-point RMS and actual support count/ratio. Refinement retains at least three supporting points and supports cancellation. Gates (maxRmsError, minInlierCount, minInlierRatio) return found=false with a stable reason while keeping the circle and residuals for review; all gates off yields evaluationState=not-evaluated.",
+      "description": "Fit 3..12 Point2D inputs with JLVision, or wire a PointList (up to 20000 points) into points for a full contour. Connecting both the points port and any point1..point12 input is rejected instead of merging point orders. Emit circle/center/radius plus robust inlier RMS, maximum residual, full-point RMS and actual support count/ratio. Refinement retains at least three supporting points and supports cancellation. Gates (maxRmsError, minInlierCount, minInlierRatio) return found=false with a stable reason while keeping the circle and residuals for review; all gates off yields evaluationState=not-evaluated.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -33401,12 +34378,6 @@
         {
           "source": "FittedPoints",
           "outputPort": "center"
-        }
-      ],
-      "minimumConnectedInputs": [
-        {
-          "dataType": "Point2D",
-          "count": 3
         }
       ],
       "declaresActions": true,
@@ -33608,9 +34579,21 @@
           "max": 1,
           "step": 0.05,
           "description": "Minimum inlierCount / pointCount. 0 disables; 0.8 requires most inputs to support the line."
+        },
+        {
+          "name": "seedInlierThresholdPx",
+          "label": "Seed Inlier Threshold (0=auto)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 100,
+          "step": 0.01,
+          "unit": "px",
+          "group": "Quality",
+          "description": "Residual threshold of the pair-consensus seed before JLVision refinement. 0 derives it from maxRmsError (at least 0.75 px), otherwise 2 px. The effective value and its source are recorded in diagnostics as seedInlierThresholdPx/seedThresholdSource."
         }
       ],
-      "description": "Fit 2..12 Point2D inputs with JLVision. Emit line/length/angle plus robust inlier RMS, maximum residual, full-point RMS and actual support count/ratio. angleMod180/directionSign/polarityKnown make the signed direction explicit, so a reversed point order only flips angle by 180°. Gates (maxRmsError, minInlierCount, minInlierRatio) return found=false with a stable reason (rms-exceeded, insufficient-inliers, insufficient-inlier-ratio) while keeping the fitted line for review; all gates off yields evaluationState=not-evaluated.",
+      "description": "Fit 2..12 Point2D inputs with JLVision. Emit line/length/angle plus robust inlier RMS, maximum residual, full-point RMS and actual support count/ratio. angleMod180/directionSign/polarityKnown make the signed direction explicit, so a reversed point order only flips angle by 180°. Gates (maxRmsError, minInlierCount, minInlierRatio) return found=false with a stable reason (rms-exceeded, insufficient-inliers, insufficient-inlier-ratio) while keeping the fitted line for review; all gates off yields evaluationState=not-evaluated. The pair-consensus seed threshold is parameterised (seedInlierThresholdPx) so sub-pixel noise or calibrated units do not silently rely on a fixed 2 px assumption; diagnostics record the effective value and whether it came from the parameter, maxRmsError or the default.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -33914,6 +34897,31 @@
           "required": true
         },
         {
+          "name": "sourceKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "regionApplied",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "domainPixelCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "sourcePixelCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "grayConversion",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -34003,7 +35011,7 @@
           "description": "nearestRank returns the 8-bit bin that reaches the target count; linear interpolates inside the CDF and can express sub-gray percentiles. The chosen method is echoed on the result."
         }
       ],
-      "description": "Native 256-bin histogram over selected pixels ∩ image domain. Connect exactly one of image or domainImage; optional region restricts further. bins/cdf are typed NumberList outputs with histogramSchemaVersion=1, fixed bin boundaries [0,255] and cdfLast=1 for a non-empty domain, so downstream code no longer has to parse or guess the JSON strings. 8-bit color converts to gray. An empty domain emits found=false, pixelCount=0 and zero bins/CDF; scalar statistics are omitted.",
+      "description": "Native 256-bin histogram over selected pixels ∩ image domain. Connect exactly one of image or domainImage; optional region restricts further. bins/cdf are typed NumberList outputs with histogramSchemaVersion=1, fixed bin boundaries [0,255] and cdfLast=1 for a non-empty domain, so downstream code no longer has to parse or guess the JSON strings. 8-bit color converts to gray. sourceKind (image|domainImage), regionApplied, domainPixelCount/sourcePixelCount and grayConversion (identity-8bit|bgr-to-gray-8bit|bgra-to-gray-8bit) state what was actually counted, so an empty-domain or ROI-scope problem is visible without guessing. An empty domain emits found=false, pixelCount=0 and zero bins/CDF; scalar statistics are omitted.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -34044,6 +35052,16 @@
       "outputs": [
         {
           "name": "angleError",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "rawAngleDeg",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "signedAngleError",
           "dataType": "Double",
           "required": true
         },
@@ -34140,7 +35158,7 @@
           "description": "Explicitly turns the angle gate on. Leaves 0 as a true zero tolerance instead of overloading it as 'off'; defaults to maxAngleErrorDeg > 0 for backward compatibility."
         }
       ],
-      "description": "Orientation quality of two fitted line segments, as parallelism (mode=parallel, error from 0°) or perpendicularity (mode=perpendicular, error from 90°). orientationDeviation is the endpoint drift of B measured perpendicular to A (parallel) or along A (perpendicular) over evaluationLength = B length; zoneWidth restates the same drift under zoneWidthBasis=endpointSpread and is NOT a form-inclusive GD&T tolerance zone. toleranceEnabled separates 'gate off' from a real zero tolerance. Reversing endpoints does not change angleError. Image-plane geometry only.",
+      "description": "Orientation quality of two fitted line segments, as parallelism (mode=parallel, error from 0°) or perpendicularity (mode=perpendicular, error from 90°). rawAngleDeg is the signed A→B angle (-180..180]; signedAngleError folds it (relative to 0° or 90°) into (-90..90] so +θ/-θ and 90°/-90° are distinguishable, while angleError stays unsigned for the tolerance decision. orientationDeviation is the endpoint drift of B measured perpendicular to A (parallel) or along A (perpendicular) over evaluationLength = B length; zoneWidth restates the same drift under zoneWidthBasis=endpointSpread and is NOT a form-inclusive GD&T tolerance zone. toleranceEnabled separates 'gate off' from a real zero tolerance. Reversing endpoints does not change angleError (signedAngleError may flip). Image-plane geometry only.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -34852,6 +35870,21 @@
           "required": true
         },
         {
+          "name": "contactsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "innerContactCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "outerContactCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
           "name": "withinTolerance",
           "dataType": "Boolean",
           "required": true
@@ -34960,7 +35993,7 @@
           "description": "Allowed absolute radius deviation; required when nominalRadius is set on MCCI/MIC."
         }
       ],
-      "description": "Extremal circle fits that a least-squares fit cannot give: minimum zone (ISO 1101), minimum circumscribed (shaft limit) and maximum inscribed (hole limit). Wire: contours -> circle/zoneWidth/lsqRadius. Runs five deterministic pattern searches (least-squares centre plus four +/-10%-radius probes) and reports converged/optimalityGap/startCount, so a local optimum cannot pass as the metrology limit; exhausting maxIterations yields found=false with reason=not-converged. Gates follow the drawing: minZone compares zoneWidth with maxZoneWidth, while MCCI/MIC compare radius with nominalRadius +/- radiusTolerance (falling back to maxZoneWidth when no nominal radius is set); gateMetric/gateValue/gateLimit echo the quantity actually judged. The search never depends on point order; withinTolerance is false when no gate is configured, and evaluationState marks that case as not-evaluated. Units: pixels.",
+      "description": "Extremal circle fits that a least-squares fit cannot give: minimum zone (ISO 1101), minimum circumscribed (shaft limit) and maximum inscribed (hole limit). Wire: contours -> circle/zoneWidth/lsqRadius. Runs five deterministic pattern searches (least-squares centre plus four +/-10%-radius probes) and reports converged/optimalityGap/startCount, so a local optimum cannot pass as the metrology limit; exhausting maxIterations yields found=false with reason=not-converged. Gates follow the drawing: minZone compares zoneWidth with maxZoneWidth, while MCCI/MIC compare radius with nominalRadius +/- radiusTolerance (falling back to maxZoneWidth when no nominal radius is set); gateMetric/gateValue/gateLimit echo the quantity actually judged. The search never depends on point order; withinTolerance is false when no gate is configured, and evaluationState marks that case as not-evaluated. contactsJson lists the inner/outer contact samples (index, x, y, radius) and definingSet=mode-dependent, with innerContactCount/outerContactCount; the overlay colours inner/outer contacts and the least-squares centre so the zone width can be reviewed point by point. Units: pixels.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -35440,6 +36473,11 @@
           "required": true
         },
         {
+          "name": "clampReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "withinSegment",
           "dataType": "Boolean",
           "required": true
@@ -35484,7 +36522,7 @@
           "description": "When enabled, a projection outside the segment fails with reason=outside-segment instead of measuring the endpoint distance."
         }
       ],
-      "description": "distance/closestPoint follow the selected line or segment; projectedPoint, lineDistance and signedDistance always use the infinite line. For a horizontal line pointing along +X, points below the line have a negative signedDistance; reversing the line direction flips the sign. It is not an endpoint distance. rawProjectionT is the unclamped parameter, projectionT is the value actually used, and projectionClamped reports whether it was clamped to the endpoints.",
+      "description": "distance/closestPoint follow the selected line or segment; projectedPoint, lineDistance and signedDistance always use the infinite line. For a horizontal line pointing along +X, points below the line have a negative signedDistance; reversing the line direction flips the sign. It is not an endpoint distance. rawProjectionT is the unclamped parameter, projectionT is the value actually used, projectionClamped reports whether it was clamped to the endpoints and clampReason distinguishes not-clamped (segment=false) from clamped-to-start/clamped-to-end/none. The overlay draws the reference segment, its endpoints, the closest-point distance and, when different, the infinite-line projection.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -35609,6 +36647,41 @@
           "required": true
         },
         {
+          "name": "unit",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "cutoffSource",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "cutoffDerivationInput",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "autoCutoffInputLength",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "calibrationScale",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "unitConversionSource",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "cutoffPhysical",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -35722,9 +36795,42 @@
           "defaultValue": false,
           "description": "Treat the polyline as closed when sampling (repeats the first point implicitly).",
           "advanced": true
+        },
+        {
+          "name": "unit",
+          "label": "Unit Label",
+          "type": "text",
+          "defaultValue": "px",
+          "group": "Calibration",
+          "description": "Label only. px keeps pixel mode; any other label enables cutoffPhysical and reports unitConversionSource=calibrationScale.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationScale",
+          "label": "Physical Units per Pixel",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1E-12,
+          "max": 1000000,
+          "step": 1E-06,
+          "group": "Calibration",
+          "description": "Physical units per pixel used to convert cutoffPhysical to the pixel cutoff actually used.",
+          "advanced": true
+        },
+        {
+          "name": "cutoffPhysical",
+          "label": "Physical Cutoff (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.001,
+          "group": "Calibration",
+          "description": "Locks the Gaussian cutoff in physical units; requires a non-px unit. Overrides cutoffWavelength so the same physical cutoff survives resolution changes.",
+          "advanced": true
         }
       ],
-      "description": "Splits a nominally straight sampled edge into waviness and residual using a Gaussian filter on an axial grid. maxInputGap=0 is an automatic 3-step limit, not 'off': larger holes are rejected with the gap indices so a linear bridge cannot fabricate waviness. Discard mode rejects a truncated kernel unless allowTruncatedKernel=true, and minUsableLength/minRetainedPoints guard against a result whose ends carry no support. Reports retainedPointCount, droppedHeadLength, droppedTailLength and usableLengthRatio alongside the usable pixel span, actual sample spacing and largest input gap.",
+      "description": "Splits a nominally straight sampled edge into waviness and residual using a Gaussian filter on an axial grid. maxInputGap=0 is an automatic 3-step limit, not 'off': larger holes are rejected with the gap indices so a linear bridge cannot fabricate waviness. Discard mode rejects a truncated kernel unless allowTruncatedKernel=true, and minUsableLength/minRetainedPoints guard against a result whose ends carry no support. Reports retainedPointCount, droppedHeadLength, droppedTailLength and usableLengthRatio alongside the usable pixel span, actual sample spacing and largest input gap. cutoffSource/cutoffDerivationInput/autoCutoffInputLength make the automatic length/5 derivation auditable; cutoffPhysical with a non-px unit locks the physical cutoff and unitConversionSource states whether calibrationScale or raw pixels were used.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -35855,6 +36961,26 @@
           "required": false
         },
         {
+          "name": "gateEnabled",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "evaluationState",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "unit",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "calibrationSource",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "reason",
           "dataType": "String",
           "required": false
@@ -35912,10 +37038,26 @@
           "max": 1000000,
           "step": 0.001,
           "group": "Limits",
-          "description": "Total width of the profile zone (the value in the feature control frame). 0 disables the gate; utilization is not reported, compare profile directly."
+          "description": "Total width of the profile zone (the value in the feature control frame). 0 disables the gate and requires measurementOnly=true; withinTolerance stays false and evaluationState=not-evaluated."
+        },
+        {
+          "name": "measurementOnly",
+          "label": "Measurement Only",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Limits",
+          "description": "Required when tolerance=0. Makes report-only usage explicit so a recipe that forgot the tolerance cannot be mistaken for a PASS."
+        },
+        {
+          "name": "unit",
+          "label": "Unit Label",
+          "type": "text",
+          "defaultValue": "px",
+          "group": "Reporting",
+          "description": "Label only, no conversion (1..16 chars). px reports calibrationSource=pixel-uncalibrated; any other label reports declared-unit."
         }
       ],
-      "description": "Profile of a line against a theoretical nominal: signed normal distance from every sample point to the nominal line or circle. Wire: samples PointList + exactly one of nominalLine/nominalCircle -> profile/max/min/mean/rms/crossedSampleCount, plus firstCrossedIndex/worstPointIndex/worstSignedDeviation for direct troubleshooting. nominalType states whether a line or a circle was used. Positive deviation means the +90 degree side of the line (below a left-to-right line) or outside the circle. Bilateral profile is max-min; unilateral modes report the allowed side only and count samples that crossed over. meanSampleSpacing/maxAdjacentPointDistance/coverageLength expose the sampling grid: when a sparse grid would miss a narrow high point within 20% of the limit, withinTolerance turns false with reason=dense-resample-required instead of passing. Fewer than 3 samples returns found=false. Units follow the input coordinates; the nominal must be theoretical, not a golden-part fit.",
+      "description": "Profile of a line against a theoretical nominal: signed normal distance from every sample point to the nominal line or circle. Wire: samples PointList + exactly one of nominalLine/nominalCircle -> profile/max/min/mean/rms/crossedSampleCount, plus firstCrossedIndex/worstPointIndex/worstSignedDeviation for direct troubleshooting. nominalType states whether a line or a circle was used. Positive deviation means the +90 degree side of the line (below a left-to-right line) or outside the circle. Bilateral profile is max-min; unilateral modes report the allowed side only and count samples that crossed over. gateEnabled/evaluationState separate a real gate from report-only mode: tolerance=0 requires measurementOnly=true, withinTolerance stays false and reason=measurement-only, so a missing tolerance is never read as a pass. unit and calibrationSource (pixel-uncalibrated|declared-unit) state the reporting basis. meanSampleSpacing/maxAdjacentPointDistance/coverageLength expose the sampling grid: when a sparse grid would miss a narrow high point within 20% of the limit, withinTolerance turns false with reason=dense-resample-required instead of passing. Fewer than 3 samples returns found=false. Units follow the input coordinates; the nominal must be theoretical, not a golden-part fit.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -36095,6 +37237,61 @@
           "required": false
         },
         {
+          "name": "measurementKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "calibrationScale",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "cutoffSource",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "raPhysical",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "rqPhysical",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "rzPhysical",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "rpPhysical",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "rvPhysical",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "rmaxPhysical",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "cutoffPhysical",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "evaluationLengthPhysical",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "withinTolerance",
           "dataType": "Boolean",
           "required": true
@@ -36223,9 +37420,54 @@
           "group": "Limits",
           "description": "Optional gate on the multi-sampling-length Rz. When fewer than three sampling lengths are available, rzValidForRating=false and the gate refuses to pass.",
           "advanced": true
+        },
+        {
+          "name": "unit",
+          "label": "Unit Label",
+          "type": "text",
+          "defaultValue": "px",
+          "group": "Calibration",
+          "description": "Label only. px keeps pixelReadOnly mode (no physical outputs). Any other label requires calibrationScale and enables the *Physical outputs.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationScale",
+          "label": "Physical Units per Pixel",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1E-12,
+          "max": 1000000,
+          "step": 1E-06,
+          "group": "Calibration",
+          "description": "Physical units per pixel (for example mm/px). Used to convert ra/rq/rz/rp/rv/rmax, cutoff and evaluation length to the declared unit; the pixel values remain unchanged.",
+          "advanced": true
+        },
+        {
+          "name": "cutoffPhysical",
+          "label": "Physical Cutoff (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.001,
+          "group": "Calibration",
+          "description": "Locks the cutoff wavelength in physical units; requires a non-px unit. It is converted to pixels with calibrationScale so the same recipe keeps its physical cutoff across resolutions.",
+          "advanced": true
+        },
+        {
+          "name": "evaluationLengthPhysical",
+          "label": "Physical Evaluation Length (0=all)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.001,
+          "group": "Calibration",
+          "description": "Locks the evaluation window length in physical units; requires a non-px unit. 0 uses the full usable span.",
+          "advanced": true
         }
       ],
-      "description": "Estimates roughness trends in pixels from a nominally straight sampled image edge. This image-based estimate does not replace a calibrated contact profilometer or a certified roughness measurement. rz is the average of the sampling lengths only when rzValidForRating=true; otherwise rzWholeWindow carries the whole-window peak-to-valley range and an Rz gate refuses to pass. evaluationStartPx fixes the window origin, and evaluationStartIndex/evaluationEndIndex/evaluationStartU/evaluationEndU report exactly which samples were evaluated so several windows can be compared.",
+      "description": "Estimates roughness trends in pixels from a nominally straight sampled image edge. This image-based estimate does not replace a calibrated contact profilometer or a certified roughness measurement. rz is the average of the sampling lengths only when rzValidForRating=true; otherwise rzWholeWindow carries the whole-window peak-to-valley range and an Rz gate refuses to pass. evaluationStartPx fixes the window origin, and evaluationStartIndex/evaluationEndIndex/evaluationStartU/evaluationEndU report exactly which samples were evaluated so several windows can be compared. cutoffSource (physical|pixel-parameter|auto-length/5), cutoffDerivationInput and calibrationScale make the cutoff derivation auditable; with a non-px unit the *Physical outputs convert ra/rq/rz/rp/rv/rmax/cutoff/evaluationLength, while unit=px reports measurementKind=pixelReadOnly with no physical outputs. Physical cutoff/evaluation length are rejected in px mode instead of being silently ignored.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -36281,6 +37523,11 @@
           "required": true
         },
         {
+          "name": "rectanglesJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "count",
           "dataType": "Integer",
           "required": true
@@ -36288,6 +37535,26 @@
         {
           "name": "found",
           "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requestedIndex",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "selectedIndex",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "requestedContourId",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "selectedContourId",
+          "dataType": "Integer",
           "required": true
         },
         {
@@ -36482,11 +37749,23 @@
           "max": 9999,
           "step": 1,
           "group": "Output",
-          "description": "Zero-based index selecting the primary rectangle; rectangles always contains every result.",
+          "description": "Zero-based list position selecting the primary rectangle; rectangles always contains every result. Prefer contourId for released recipes, because reordering the upstream contour list changes this position.",
+          "advanced": true
+        },
+        {
+          "name": "contourId",
+          "label": "Contour ID (-1=off)",
+          "type": "number",
+          "defaultValue": -1,
+          "min": -1,
+          "max": 9999,
+          "step": 1,
+          "group": "Output",
+          "description": "Select the primary rectangle by the upstream VisionContour.Index instead of list position. Fails with contourIdNotFound when no contour carries that Index; requestedIndex/selectedIndex/requestedContourId/selectedContourId make the resolution explicit.",
           "advanced": true
         }
       ],
-      "description": "Fits each input contour with FitRectangle2ContourXld. Unlike the minimum-area rectangle, this fits edge geometry rather than bounding extent; the output position is the center, sizes are full width/height, and the angle follows the image coordinate system. Robust success does not prove the four edges were supported, so edgeCoverageJson/minEdgeCoverage/residualRms/residualMax/inlierRatio are reported and usableForDimension turns false when any edge is under-covered or too few points are inliers. A successful robust fit on an arc or a heavily damaged contour can still be geometrically valid but meaningless for sizing. Empty input returns found=false without error.",
+      "description": "Fits each input contour with FitRectangle2ContourXld. Unlike the minimum-area rectangle, this fits edge geometry rather than bounding extent; the output position is the center, sizes are full width/height, and the angle follows the image coordinate system. Robust success does not prove the four edges were supported, so edgeCoverageJson/minEdgeCoverage/residualRms/residualMax/inlierRatio are reported and usableForDimension turns false when any edge is under-covered or too few points are inliers. A successful robust fit on an arc or a heavily damaged contour can still be geometrically valid but meaningless for sizing. rectanglesJson carries per-result provenance (listIndex, contourIndex, pointCount, fitted, rectangle geometry, algorithm, requestedMaxPoints, clipping setup), and contourId selects the primary result by stable contour Index instead of list position. Empty input returns found=false without error.",
       "capabilities": {
         "supportsRoi": false,
         "emitsOverlay": false,
@@ -36582,6 +37861,21 @@
         {
           "name": "feature",
           "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "requestedComponents",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "computedComponents",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "componentCount",
+          "dataType": "Integer",
           "required": true
         },
         {
@@ -37207,7 +38501,7 @@
           }
         }
       ],
-      "description": "Computes one JLVision JlRegion feature for the input region: geometry (area, circularity, compactness, convexity, rectangularity, Euler number, eccentricity, elliptic axis, roundness, height/width ratio, smallest circle/rectangle1/rectangle2, inner circle/rectangle, diameter, holes), moments (2nd/3rd order, central and invariant), run-length features, named regionFeatures queries, and image-driven statistics (grayFeatures, areaCenterGray, entropy, fuzzy entropy/perimeter, plane deviation, noise distribution, gray histograms/projections, text line orientation/slant, shape histograms). Value outputs the primary scalar; Values is schemaVersion=1 JSON with every named component plus feature, region/image dimensions and unit. Runtime contracts are checked before the native call: image-driven features require a non-empty image, point indices must be integers inside the canvas, grayHistoRange needs min < max and a legal bin count, and unknown regionFeatures/grayFeatures/shapeHisto component names fail explicitly instead of being silently omitted. Features that need pixels validate the image input up front instead of failing inside the native call.",
+      "description": "Computes one JLVision JlRegion feature for the input region: geometry (area, circularity, compactness, convexity, rectangularity, Euler number, eccentricity, elliptic axis, roundness, height/width ratio, smallest circle/rectangle1/rectangle2, inner circle/rectangle, diameter, holes), moments (2nd/3rd order, central and invariant), run-length features, named regionFeatures queries, and image-driven statistics (grayFeatures, areaCenterGray, entropy, fuzzy entropy/perimeter, plane deviation, noise distribution, gray histograms/projections, text line orientation/slant, shape histograms). Value outputs the primary scalar; Values is schemaVersion=1 JSON with every named component plus feature, region/image dimensions and unit. Runtime contracts are checked before the native call: image-driven features require a non-empty image, point indices must be integers inside the canvas, grayHistoRange needs min < max and a legal bin count, and unknown regionFeatures/grayFeatures/shapeHisto component names fail explicitly instead of being silently omitted. Component names are trimmed, de-duplicated and re-ordered into the documented canonical order; requestedComponents/computedComponents/componentCount and the same arrays inside Values make the requested-versus-computed set auditable. Features that need pixels validate the image input up front instead of failing inside the native call.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -37312,6 +38606,16 @@
         },
         {
           "name": "deltaThetaDeg",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "anglePeriodDeg",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "normalizedAngleDifferenceDeg",
           "dataType": "Double",
           "required": false
         },
@@ -37529,7 +38833,7 @@
           "internal": true
         }
       ],
-      "description": "Rigid ROI follow after locate: p' = R(dTheta)(p − base) + current. Reference capture is atomic: image bytes, dimensions, SHA-256 hash, base/current pose, ROI version and UTC time are emitted together; a validation failure leaves the previous complete reference untouched. currentPose port wins over currentX/Y/Theta parameters and a bad port fails explicitly (poseSource reports which was used); poseQuality can gate on locator confidence. Wire: currentPose from matching; roi → measurement ROI ports; transform → measurement transform. Output transform maps ReferenceImage→CurrentImage. anglePeriodDeg 180 for half-turn-symmetric models, 360 when orientation is unique. Rotated rectangles become polygons. Do not transform already-corrected geometry twice.",
+      "description": "Rigid ROI follow after locate: p' = R(dTheta)(p − base) + current. Reference capture is atomic: image bytes, dimensions, SHA-256 hash, base/current pose, ROI version and UTC time are emitted together; a validation failure leaves the previous complete reference untouched. currentPose port wins over currentX/Y/Theta parameters and a bad port fails explicitly (poseSource reports which was used); poseQuality can gate on locator confidence. Wire: currentPose from matching; roi → measurement ROI ports; transform → measurement transform. Output transform maps ReferenceImage→CurrentImage. deltaThetaDeg/normalizedAngleDifferenceDeg are folded into ±anglePeriodDeg/2 and anglePeriodDeg is echoed, so a 180° symmetry cannot be mistaken for a unique orientation. Overlays draw both the reference and transformed ROI (even without debugImage) so an asymmetric feature on the wrong side is visible. Rotated rectangles become polygons. Do not transform already-corrected geometry twice.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": true,
@@ -37660,6 +38964,31 @@
           "required": true
         },
         {
+          "name": "roiApplied",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "touchesRoiBoundary",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "roiBoundaryDistancePx",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "roiBoundaryBasis",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "roiTouchReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -37700,7 +39029,7 @@
           "internal": true
         }
       ],
-      "description": "Minimum-area rotated rectangle around the largest accepted contour. Emits rectangle, centre, pose, angle, width/height, contour area, aspect ratio, candidateCount/filteredCount/selectedIndex and JSON diagnostics. unit=px marks dimensionalUseAllowed=false; declare mm or another physical unit when the input is calibrated.",
+      "description": "Minimum-area rotated rectangle around the largest accepted contour. Emits rectangle, centre, pose, angle, width/height, contour area, aspect ratio, candidateCount/filteredCount/selectedIndex and JSON diagnostics. A ROI can clip a part, yet the minimum rectangle still returns; roiApplied/touchesRoiBoundary/roiBoundaryDistancePx (basis=axis-aligned-roi-bounds, touch within 1 px) flag that the contour reaches the ROI boundary and reason=contour-touches-roi-boundary asks for a larger ROI. unit=px marks dimensionalUseAllowed=false; declare mm or another physical unit when the input is calibrated.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": true,
@@ -37752,6 +39081,16 @@
         {
           "name": "samplesJson",
           "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "samplesJsonSchemaVersion",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "signedDistanceAvailable",
+          "dataType": "Boolean",
           "required": true
         },
         {
@@ -37910,7 +39249,7 @@
           "description": "Tolerance gate on max sampled distance; 0 disables. Sets withinTolerance."
         }
       ],
-      "description": "Compare already aligned polylines in the same pixel coordinates. Uniform arc-length samples are measured to reference segments with JLVision. deviation is the maximum sampled distance; mean/RMS pool both directions when symmetric=true. samplingErrorBoundPx (half the largest sample spacing) and deviationUpperBoundPx make the sampling blind spot explicit: when the deviation fits but deviation + bound does not, withinTolerance turns false with reason=dense-resample-required. For closed contours the comparison is repeated at three start phases; phaseDeviationSpreadPx and screeningOnly report phase sensitivity. Sample budgets reject overflow rather than truncate. Missing/insufficient contours return found=false.",
+      "description": "Compare already aligned polylines in the same pixel coordinates. Uniform arc-length samples are measured to reference segments with JLVision. deviation is the maximum sampled distance; mean/RMS pool both directions when symmetric=true. samplingErrorBoundPx (half the largest sample spacing) and deviationUpperBoundPx make the sampling blind spot explicit: when the deviation fits but deviation + bound does not, withinTolerance turns false with reason=dense-resample-required. For closed contours the comparison is repeated at three start phases; phaseDeviationSpreadPx and screeningOnly report phase sensitivity. samplesJson uses schema v2: each record carries index/direction/x/y/arcLength/samplingStep/distance/signedDistance/referenceSegmentIndex, so the payload is bounded per record and the nearest reference segment is traceable; signedDistanceAvailable=false marks the large-input fallback where only unsigned JLVision distance is reported. Sample budgets reject overflow rather than truncate. Missing/insufficient contours return found=false.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -38060,6 +39399,21 @@
           "required": false
         },
         {
+          "name": "fitMethod",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "unit",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "radialResidualsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "withinTolerance",
           "dataType": "Boolean",
           "required": false
@@ -38141,7 +39495,7 @@
           "description": "Optional roundness tolerance; withinTolerance reports (maxRadius-minRadius) <= limit. 0 disables the gate."
         }
       ],
-      "description": "Sampled roundness: JLVision geometric least-squares circle on one contour (≥6 distinct points). Wire: contours → found/circle/radius/deviation/rms/outOfRoundPct. Coverage is 360° minus the largest sample gap; total coverage is not enough, so maxGapDeg and minPointsPerSector gate spatial uniformity across eight 45° sectors. A MAD-trimmed robust circle is fitted as a control; robustCenterShift/robustRadiusShift expose whether a single burr dragged the least-squares circle, and exceeding maxRobustShift sets robustAgreement=false and withinTolerance=false. resultReleasable combines the tolerance gate, sampling uniformity and robust agreement. Collinear/ill-conditioned samples fail; insufficient coverage → found=false. Units: pixels.",
+      "description": "Sampled roundness: JLVision geometric least-squares circle on one contour (≥6 distinct points). Wire: contours → found/circle/radius/deviation/rms/outOfRoundPct. radialResidualsJson lists every sample sorted by angle with index/angleDeg/radius/signedResidual, so lobing and eccentricity can be reviewed instead of only the radial range; fitMethod and unit state the fit and unit. Coverage is 360° minus the largest sample gap; total coverage is not enough, so maxGapDeg and minPointsPerSector gate spatial uniformity across eight 45° sectors. A MAD-trimmed robust circle is fitted as a control; robustCenterShift/robustRadiusShift expose whether a single burr dragged the least-squares circle, and exceeding maxRobustShift sets robustAgreement=false and withinTolerance=false. resultReleasable combines the tolerance gate, sampling uniformity and robust agreement. Collinear/ill-conditioned samples fail; insufficient coverage → found=false. Units: pixels.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -38208,6 +39562,26 @@
         {
           "name": "relativeDeviation",
           "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxPositiveError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxNegativeError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxPositiveIndex",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "maxNegativeIndex",
+          "dataType": "Integer",
           "required": false
         },
         {
@@ -38313,7 +39687,7 @@
           "description": "Set when the input intentionally contains only one edge of a thick band. Without it, closed input or a two-sided residual split returns found=false / reason=suspected-closed-or-double-edge."
         }
       ],
-      "description": "Sampled straightness: JLVision least-squares line fit on one contour (≥3 distinct points). fitMethod states which definition deviation follows; lsDeviation and minimumZoneDeviation are both reported so the LS peak-to-peak is never silently treated as a minimum zone. closureGap/closedInput and suspectedDoubleEdge detect a closed thick band or two edges entering the same point set, which returns found=false unless singleEdgeDeclared=true. Supply one measured edge. Degenerate fits fail; too few points → found=false. Units: pixels.",
+      "description": "Sampled straightness: JLVision least-squares line fit on one contour (≥3 distinct points). fitMethod states which definition deviation follows; lsDeviation and minimumZoneDeviation are both reported so the LS peak-to-peak is never silently treated as a minimum zone. maxPositiveError/maxNegativeError keep the signed extremes and maxPositiveIndex/maxNegativeIndex point back to the measured samples; the overlay draws the fit line plus every residual (red positive, blue negative). closureGap/closedInput and suspectedDoubleEdge detect a closed thick band or two edges entering the same point set, which returns found=false unless singleEdgeDeclared=true. Supply one measured edge. Degenerate fits fail; too few points → found=false. Units: pixels.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -38393,6 +39767,11 @@
           "required": false
         },
         {
+          "name": "resultsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "center",
           "dataType": "Point2D",
           "required": false
@@ -38463,7 +39842,7 @@
           }
         }
       ],
-      "description": "Select one typed metrology result by name or authored index. Names are trimmed and validated on load: blank or duplicate names are listed in conflictsJson and the node returns found=false / status=name-conflict instead of silently taking the first match. Missing or failed objects return found=false, authoredId and status/reason, and geometryValid=false with no geometry ports assigned, so a downstream node cannot reuse stale cached geometry. Reject duplicate object indices, lists over 512 objects, and invalid geometry or residuals in a successful selected result.",
+      "description": "Select one typed metrology result by name or authored index. resultsJson previews every authored object with index/name/kind/found/status/selected and a compact geometry summary, so the full result list is auditable before selecting; diagnostics repeat both selectedName and selectedIndex. Names are trimmed and validated on load: blank or duplicate names are listed in conflictsJson and the node returns found=false / status=name-conflict instead of silently taking the first match. Missing or failed objects return found=false, authoredId and status/reason, and geometryValid=false with no geometry ports assigned, so a downstream node cannot reuse stale cached geometry. Reject duplicate object indices, lists over 512 objects, and invalid geometry or residuals in a successful selected result.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -38558,6 +39937,41 @@
           "required": false
         },
         {
+          "name": "formulaStandard",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "formulaVersion",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "spanTeethSelection",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "profileShiftApplied",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "helixAngleDeg",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "helixAssumedZero",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "formulaAuditJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "unit",
           "dataType": "String",
           "required": false
@@ -38646,7 +40060,7 @@
           "description": "One unit contract for module and pinDiameter; no conversion is applied. unit=px sets dimensionalUseAllowed=false."
         }
       ],
-      "description": "Closed-form spur-gear geometry from module, tooth count and pressure angle: pitch/base/outside/root diameters, circular pitch, span length W_k with its k, and measurement over pins. Combinations are validated before evaluation (tip/root relation, span teeth, involute domain and derived pin diameter); unusable combinations return found=false / reason=invalid-gear-combination with the offending values. module and pinDiameter share the unit label echoed on the result. This is arithmetic, not vision — no input ports, deterministic output. Helical gears are out of scope (helix angle assumed 0).",
+      "description": "Closed-form spur-gear geometry from module, tooth count and pressure angle: pitch/base/outside/root diameters, circular pitch, span length W_k with its k, and measurement over pins. Combinations are validated before evaluation (tip/root relation, span teeth, involute domain and derived pin diameter); unusable combinations return found=false / reason=invalid-gear-combination with the offending values. module and pinDiameter share the unit label echoed on the result. This is arithmetic, not vision — no input ports, deterministic output. formulaStandard/formulaVersion (ISO 21771 simplified involute, gear-math-v1), spanTeethSelection, profileShiftApplied, helixAngleDeg=0/helixAssumedZero and formulaAuditJson record the formula assumptions and every intermediate term so two recipes can be audited. Helical gears are out of scope (helix angle assumed 0).",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
