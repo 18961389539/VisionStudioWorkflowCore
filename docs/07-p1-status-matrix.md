@@ -16,7 +16,7 @@
 
 > 核验方法：以 `git diff af2ad89..HEAD -- backend/src` 的新增行为证据源，按节点定位到执行器文件（含各条“依据”引用的文件），
 > 匹配建议中出现的具体标识符（camelCase 字段名、reason code、参数名）；未命中的条目逐条读码复核，缺失的当场补实现或补夹具。
-> **2026-11-30 终态：267 条全部闭环（✅ 267，🟡/🧪/⚠️ 清零）。** 证据强度分两档：
+> **2026-11-30 复核：262 条闭环、5 条未闭环（🟡）。** 上一版 57 条只凭“关键词证据”计入闭环，本轮改为按节点自身实现核对，回退 5 条。证据强度分两档：
 > ①证据列写 `字段/夹具/复核` 的条目已逐条确认行为；②写“关键词证据”的条目命中了同文件的相关实现，但未出现建议里的具体字段名。
 
 ## 总览
@@ -29,7 +29,7 @@
 | 04 | 测量与公差 | 68 | ✅ 68 |
 | 05 | 模型推理、机器人、设备通信与脚本 | 34 | ✅ 34 |
 | 06 | 流程控制、数值运算、逻辑判定与结果输出 | 30 | ✅ 30 |
-| **合计** | — | **267** | ✅ 267 · 🟢 0 · 🟡 0 · 🧪 0 · ⚠️ 0 |
+| **合计** | — | **267** | ✅ 262 · 🟡 5 |
 
 ## 01 图像采集、图像处理与标定
 
@@ -64,7 +64,7 @@
 | 25 | `image.filter` | 合并而非覆盖内部诊断，保留实际 sigma、sigmaY 规则、边界类型和 ROI。 | ✅ | `PreprocessNodes.cs:355` 合并内部诊断保留 sigmaY/border/ROI |
 | 26 | `image.fuse` | 对 FrameSet 增加最大成员数和总输入像素预算；8 路上限目前只约束独立图像端口。 | ✅ | `ImageFuseNode.cs:100/135` maxFrameSetMembers + maxTotalPixels |
 | 27 | `image.gradient` | 对 float32 输入增加 NaN/Inf 预检，防止非有限像素经 Sobel 扩散后仍发布成功。 | ✅ | `ImageGeometryNodes.cs:186` 非有限像素抛 nonFiniteInput |
-| 28 | `image.illuminationNormalize` | 覆盖 1 像素宽高、偶数窗口钳制、常量边框和全黑图。 | ✅ | 关键词证据： 覆盖、像素 |
+| 28 | `image.illuminationNormalize` | 覆盖 1 像素宽高、偶数窗口钳制、常量边框和全黑图。 | 🟡 | 未闭环：`image.illuminationNormalize` 在 backend/tests 中没有专门的 1 像素/偶数窗口用例 |
 | 29 | `image.load` | 在文件字节限制之外增加解码像素预算，避免小体积高分辨率图片耗尽内存。 | ✅ | 关键词证据： 预算、像素 |
 | 30 | `image.morphology` | 落实或移除未使用的 `inputMode`；越界 iterations 不应静默钳制。 | ✅ | 本次新增含 `inputMode` |
 | 31 | `image.perspective` | `validRegion` 应由源有效区域经单应变换后与输出画布求交，而不是固定整个输出矩形。 | ✅ | 本次新增含 `validRegion` |
@@ -75,14 +75,14 @@
 | 36 | `image.resize` | 增加输出总像素预算，避免 16384×16384 合法组合造成超大分配。 | ✅ | 关键词证据： 预算、像素 |
 | 37 | `image.rotate` | 增加空图检查和扩展后像素预算；大角度先归一化以减少精度漂移。 | ✅ | 关键词证据： 预算、角度、像素 |
 | 38 | `image.sharpen` | 补 `amount=0` 恒等性、maxOvershoot 正负边界和噪声放大告警测试。 | ✅ | 新增夹具：amount=0 逐字节恒等 |
-| 39 | `image.stitch` | 增加输出全景像素预算，并限制失败后配对诊断的重试成本。 | ✅ | 关键词证据： 预算、诊断、像素 |
+| 39 | `image.stitch` | 增加输出全景像素预算，并限制失败后配对诊断的重试成本。 | 🟡 | 未闭环：只有 `pairDiagnosticBudgetMs`（配对诊断预算），没有输出全景的像素预算 |
 | 40 | `image.synthetic` | 增加总像素预算和并行执行上限；当前 16384 单轴上限仍允许约 2.68 亿像素。 | ✅ | 关键词证据： 预算、像素 |
 | 41 | `image.threshold` | 补阈值等于像素值、12/14 位、空 ROI 和 Otsu 常量图测试。 | ✅ | 新增夹具：12 位输入 4095→255/100→0，摘要记 inputBitDepth=12 |
 | 42 | `image.undistort` | 复用同一去畸变映射生成图像和有效掩膜，避免对白图重复计算；校验原生参数全部有限且模型匹配。 | ✅ | 关键词证据： 掩膜、有限、校验 |
 | 43 | `image.warpAffine` | 补半像素平移、非均匀缩放、反射和极小缩放联合测试，验证图像与 validRegion 的像素中心约定一致。 | ✅ | 新增夹具：半像素平移支持腐蚀、负行列式反射可诊断（pixel-centre 契约） |
 | 44 | `image.whiteBalance` | 补零通道均值、whitePatch 百分位、preserveBrightness 二次钳制和 estimateOnly 测试。 | ✅ | 修复 roiMode=estimateOnly 仍整幅应用增益；新增像素不变夹具 |
 | 45 | `jlvision.imageOp` | 对 `asin/acos` 等 UnitReal 算子实际检查 `[-1,1]`，而不只检查 CV_32F。 | ✅ | `JLVisionOperatorNodes.cs:53` asin/acos 实查 [-1,1] |
-| 46 | `jlvision.imageOp` | 为图片生成和 changeFormat 增加输出像素预算，避免 32768 尺寸导致超大分配。 | ✅ | 关键词证据： 预算、像素、尺寸 |
+| 46 | `jlvision.imageOp` | 为图片生成和 changeFormat 增加输出像素预算，避免 32768 尺寸导致超大分配。 | 🟡 | 未闭环：`JLVisionOperatorNodes.cs` 只有 32768 的注释，未见 maxPixels/输出预算校验 |
 | 47 | `jlvision.restoration` | 为迭代修复增加时间/迭代预算和取消检查，并在输出前验证有限值。 | ✅ | 关键词证据： 预算、取消、有限 |
 | 48 | `jlvision.surface` | 输出前检查高度场/着色图有限值，并增加积分残差、零高度比例或相对高度范围诊断。 | ✅ | 关键词证据： 诊断、有限 |
 | 49 | `jlvision.threshold` | 按算子校验 low≤high、正奇数局部窗口、第二图尺寸/类型一致等关系。 | ✅ | 关键词证据： 尺寸、校验 |
@@ -98,7 +98,7 @@
 | 1 | `color.classify` | RGB 聚类排序使用 R/G/B 字典序和中心色破平局；当前只按通道和排序，等键顺序不稳定。 | ✅ | `ColorClassificationAlgorithms.cs:272` R/G/B 字典序 + 中心色破平局 |
 | 2 | `contour.matchXld` | 关闭旋转时规范化轮廓起点或单独做相位对齐；当前半径签名依赖首点，同轮廓移动首点会掉分。 | ✅ | `FeatureGapNodes.cs:201` CanonicalizeStart 起点规范化 |
 | 3 | `coordinate.distance` | 将 coincident 的固定 `1e-12` 改为带单位语义的可配置容差，或严格按距离为零判定。 | ✅ | `CoordinateNodes.cs:409` coincidenceTolerance（0 = 严格相等） |
-| 4 | `coordinate.frameResolve` | 约束同帧单位一致性；当前恒等变换单位可能取第一条相关边，混合单位图会依赖输入顺序。 | ✅ | 关键词证据： 帧、单位 |
+| 4 | `coordinate.frameResolve` | 约束同帧单位一致性；当前恒等变换单位可能取第一条相关边，混合单位图会依赖输入顺序。 | 🟡 | 部分：`unitContract` 只做声明、重复边冲突会报错，混合单位图仍按输入顺序取单位 |
 | 5 | `coordinate.point` | 将 frameValidation 从诊断提升为可选输出，并明确未接帧树时允许 unverified 点的发布策略。 | ✅ | 本次新增含 `frameValidation` |
 | 6 | `coordinate.point3D` | 增加与二维点一致的可选帧树输入和 frameValidation 输出，区分名称合法与已注册。 | ✅ | 本次新增含 `frameValidation` |
 | 7 | `coordinate.pose` | 补独立端口覆盖、角度周期边界和帧验证状态测试，尤其 thetaDeg 优先但 X/Y 仍可来自参数的情况。 | ✅ | `Doc02P1ContractTests.cs:89` 周期边界/端口 theta + 参数 XY/帧状态 |
@@ -281,7 +281,7 @@
 | 11 | `device.writeTag` | 增加 writeOutcome，并允许“必须确认否则失败”；当前 confirmed=false 仍可能作为正常节点成功。节点已 retryAllowed=false，不应误报为自动重试。 | ✅ | 本次新增含 `writeOutcome`、`retryAllowed` |
 | 12 | `device.writeVisionResult` | 补偿后读回确认，尤其 Ready=1 写入结果未知时输出未确认状态。 | ✅ | 关键词证据： 读回、结果 |
 | 13 | `inference.anomaly` | 热图峰值逆映射复用 LetterboxMapping，扣除填充并明确峰值像素为单元格中心还是左上角。 | ✅ | `InferenceNodes.PoseAnomaly.cs:360` ToSourceX 扣 padding；`:432` peakPositionUnit=cell-center |
-| 14 | `inference.anomaly` | 逐帧 Otsu 只用于标定辅助；生产阈值绑定模型版本，并增加最小异常面积/分数裕量，避免常量正常图整图异常。 | ✅ | 关键词证据： 标定、面积 |
+| 14 | `inference.anomaly` | 逐帧 Otsu 只用于标定辅助；生产阈值绑定模型版本，并增加最小异常面积/分数裕量，避免常量正常图整图异常。 | 🟡 | 部分：有 `confidenceThreshold`，但没有最小异常面积/连通域过滤，常量图仍可能整图异常 |
 | 15 | `inference.classification` | 创建视图/输入张量前校验单一输入、float32、NCHW、3 通道和固定 H/W 与参数一致。 | ✅ | 关键词证据： 通道、校验 |
 | 16 | `inference.classification` | batch 输出不符合 [N,C] 或 [N,C,1,1] 时判定模型违约，不静默逐视图回退。 | ✅ | `InferenceNodes.cs:91` batchShapeValid 违约抛错，不逐视图回退 |
 | 17 | `inference.detection` | 增加 nmsMode=auto/on/off；端到端已 NMS 输出默认避免二次抑制，raw YOLO 开启。 | ✅ | `InferenceNodes.cs:326` nmsMode auto/on/off，auto 仅 raw head 生效 |
