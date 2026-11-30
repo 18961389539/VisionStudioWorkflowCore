@@ -179,6 +179,14 @@ public sealed class ImageGradientNode : IVisionNodeExecutor
 
         var source = context.RequireImage("image");
         ImageGeometryMath.ValidateNumericDepth(source.Mat, Type);
+        if (source.Mat.Depth() == MatType.CV_32F)
+        {
+            var samples = (long)source.Mat.Total() * source.Mat.Channels();
+            var nonFinite = samples - PreprocessP1Diagnostics.FiniteCount(source.Mat);
+            if (nonFinite > 0)
+                throw new InvalidOperationException(
+                    $"image.gradient.nonFiniteInput: {nonFinite} float sample(s) are NaN or Inf. Sobel/Scharr would spread them across the whole magnitude map; clean the source first.");
+        }
 
         var op = (node.GetString("operator", "sobel") ?? "sobel").Trim().ToLowerInvariant();
         if (op is not ("sobel" or "scharr"))

@@ -112,20 +112,20 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
                 using var document = System.Text.Json.JsonDocument.Parse(qualityJson);
                 if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
                     throw new InvalidOperationException("tolerance.datum quality must be a JSON object with fitRms/supportLength/sampleCount.");
-                double? fitRms = null; double? supportLength = null; int? sampleCount = null;
+                double? parsedFitRms = null; double? supportLength = null; int? sampleCount = null;
                 foreach (var property in document.RootElement.EnumerateObject())
                 {
                     var key = property.Name;
                     if (key.Equals("fitRms", StringComparison.OrdinalIgnoreCase) || key.Equals("rmsError", StringComparison.OrdinalIgnoreCase))
-                        fitRms = property.Value.GetDouble();
+                        parsedFitRms = property.Value.GetDouble();
                     else if (key.Equals("supportLength", StringComparison.OrdinalIgnoreCase) || key.Equals("length", StringComparison.OrdinalIgnoreCase))
                         supportLength = property.Value.GetDouble();
                     else if (key.Equals("sampleCount", StringComparison.OrdinalIgnoreCase) || key.Equals("inlierCount", StringComparison.OrdinalIgnoreCase))
                         sampleCount = property.Value.GetInt32();
                 }
-                if (fitRms is < 0 || supportLength is < 0 || sampleCount is < 0)
+                if (parsedFitRms is < 0 || supportLength is < 0 || sampleCount is < 0)
                     throw new InvalidOperationException("tolerance.datum quality values must be non-negative.");
-                quality = new DatumFitQuality(fitRms, supportLength, sampleCount);
+                quality = new DatumFitQuality(parsedFitRms, supportLength, sampleCount);
             }
             catch (System.Text.Json.JsonException ex)
             {
@@ -154,6 +154,9 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
         double? absoluteOffset = null;
         string? secondarySide = null;
         VisionPoint2D? secondaryPoint = null;
+        double? projectionT = null;
+        var outsideSupport = false;
+        var allowOriginExtrapolation = node.GetBool("allowOriginExtrapolation", false);
         if (context.TryGetValue("secondary", out var secondaryValue))
         {
             secondaryPoint = secondaryValue.Require<VisionPoint2D>("secondary");
@@ -161,6 +164,8 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
             var rx = secondaryPoint.Value.X - line.Start.X;
             var ry = secondaryPoint.Value.Y - line.Start.Y;
             var along = rx * ux + ry * uy;
+            projectionT = along / length;
+            outsideSupport = projectionT < -1e-9 || projectionT > 1 + 1e-9;
             origin = new VisionPoint2D(line.Start.X + along * ux, line.Start.Y + along * uy);
             // 有符号垂距相对“未翻转的图纸轴”定义，正值 = 落在轴 +90° 法向一侧
             // （右向轴时即图像下方，Y 向下）。flipAxis 只翻转 +X 指向，不改变本符号。
@@ -181,6 +186,10 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
             : minSupportLength > 0 && (quality.SupportLength is null || quality.SupportLength < minSupportLength) ? "insufficient"
             : "ok";
 
+        // 原点不确定度：基准线拟合残差，叠加 B 点投影离支撑中点的杠杆放大。
+        var originUncertainty = quality?.FitRms is { } fitRms
+            ? fitRms * (1 + (projectionT is { } t ? 2 * Math.Abs(t - 0.5) : 0))
+            : (double?)null;
         var datumJson = System.Text.Json.JsonSerializer.Serialize(new
         {
             name = datumName,
@@ -191,6 +200,11 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
             angleDeg,
             length,
             offsetConvention = "signedDistanceFromDrawingAxis; positive=+90degNormalSide; independentOfFlipAxis",
+            projectionT,
+            outsideSupport,
+            allowOriginExtrapolation,
+            originUncertainty,
+            originUncertaintyKind = "fitRms*lever(projectionT)",
             datumQuality,
             quality = quality is null
                 ? null
@@ -204,12 +218,22 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
                 }
         });
 
+        // 质量未知/不足或仍用像素单位时，位姿只保留作诊断，不能作为下游放行依据。
+        var originWithinSupport = !outsideSupport || allowOriginExtrapolation;
+        var datumValid = datumQuality == "ok" && originWithinSupport;
+        var datumCalibrated = !string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase);
+        var releaseAllowed = datumValid && datumCalibrated;
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
             ("datum", datumName), ("unit", unit), ("originX", origin.X), ("originY", origin.Y),
             ("angleDeg", angleDeg), ("length", length), ("secondaryOffset", secondaryOffset),
+            ("projectionT", projectionT), ("outsideSupport", outsideSupport),
+            ("originWithinSupport", originWithinSupport), ("allowOriginExtrapolation", allowOriginExtrapolation),
+            ("originUncertainty", originUncertainty), ("originUncertaintyKind", "fitRms*lever(projectionT)"),
             ("absoluteOffset", absoluteOffset), ("side", secondarySide), ("flipAxis", flipAxis),
-            ("datumQuality", datumQuality), ("fitRms", quality?.FitRms), ("supportLength", quality?.SupportLength),
+            ("datumQuality", datumQuality), ("datumValid", datumValid), ("datumCalibrated", datumCalibrated),
+            ("releaseAllowed", releaseAllowed),
+            ("fitRms", quality?.FitRms), ("supportLength", quality?.SupportLength),
             ("qualitySampleCount", quality?.SampleCount), ("maxFitRms", maxFitRms), ("minSupportLength", minSupportLength));
 
         var outputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
@@ -221,7 +245,13 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
             ["length"] = VisionValue.Double(length),
             ["unit"] = VisionValue.String(unit),
             ["datumQuality"] = VisionValue.String(datumQuality),
+            ["datumValid"] = VisionValue.Boolean(datumValid),
+            ["releaseAllowed"] = VisionValue.Boolean(releaseAllowed),
             ["datumJson"] = VisionValue.String(datumJson),
+            ["projectionT"] = VisionValue.Double(projectionT ?? 0),
+            ["outsideSupport"] = VisionValue.Boolean(outsideSupport),
+            ["originWithinSupport"] = VisionValue.Boolean(originWithinSupport),
+            ["originUncertainty"] = VisionValue.Double(originUncertainty ?? 0),
             ["diagnostics"] = VisionValue.String(diagnostics)
         };
         if (quality?.FitRms is { } qualityFitRms) outputs["fitRms"] = VisionValue.Double(qualityFitRms);
@@ -251,6 +281,7 @@ public sealed class DatumFrameNode : IVisionNodeExecutor
                 ["angleDeg"] = angleDeg, ["length"] = length, ["secondaryOffset"] = secondaryOffset,
                 ["absoluteOffset"] = absoluteOffset, ["side"] = secondarySide,
                 ["flipAxis"] = flipAxis, ["datumQuality"] = datumQuality,
+                ["datumValid"] = datumValid, ["datumCalibrated"] = datumCalibrated, ["releaseAllowed"] = releaseAllowed,
                 ["fitRms"] = quality?.FitRms, ["supportLength"] = quality?.SupportLength,
                 ["qualitySampleCount"] = quality?.SampleCount, ["diagnostics"] = diagnostics
             }, overlays));
@@ -445,6 +476,11 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
             effectiveTolerance = useX && useY ? Math.Min(effectiveX, effectiveY) : Math.Max(effectiveX, effectiveY);
         }
 
+        var releaseAllowed = within && datumConnected && datumCalibrated;
+        var evaluationState = !gateEnabled ? "measurement-only"
+            : !datumConnected ? "not-evaluated-no-datum"
+            : !datumCalibrated ? "not-evaluated-pixel-unit"
+            : within ? "pass" : "fail";
         var basicTarget = GdtMath.FromDatum(datum, new VisionPoint2D(basicX, basicY));
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
@@ -454,6 +490,8 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
             ("positionDeviation", positionDeviation), ("effectiveTolerance", effectiveTolerance),
             ("bonus", bonus), ("utilization", utilization), ("measuredSize", measuredSize),
             ("withinTolerance", within), ("datumApplied", datumConnected), ("datumSource", datumSource),
+            ("datumAngleDeg", datum.ThetaDeg), ("zoneRotationSource", datumConnected ? "datum-axis" : "identity"),
+            ("releaseAllowed", releaseAllowed), ("evaluationState", evaluationState),
             ("gateEnabled", gateEnabled), ("activeAxes", activeAxes), ("gateDisabledReason", gateDisabledReason));
 
         var outputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
@@ -472,6 +510,8 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
             ["activeAxes"] = VisionValue.String(activeAxes),
             ["datumSource"] = VisionValue.String(datumSource),
             ["datumCalibrated"] = VisionValue.Boolean(datumCalibrated),
+            ["releaseAllowed"] = VisionValue.Boolean(releaseAllowed),
+            ["evaluationState"] = VisionValue.String(evaluationState),
             ["diagnostics"] = VisionValue.String(diagnostics)
         };
         if (gateDisabledReason is not null)
@@ -494,9 +534,11 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
         }
         else if (toleranceX > 0 || toleranceY > 0)
         {
+            // 矩形公差带随基准轴旋转，而不是按图像轴对齐绘制。
             overlays.Add(new VisionOverlay("position-zone", VisionOverlayType.Rectangle,
-                X: basicTarget.X - toleranceX, Y: basicTarget.Y - toleranceY,
-                Width: 2 * toleranceX, Height: 2 * toleranceY, Label: $"±{toleranceX:0.###}/±{toleranceY:0.###}"));
+                X: basicTarget.X, Y: basicTarget.Y,
+                Width: 2 * toleranceX, Height: 2 * toleranceY, AngleDeg: datum.ThetaDeg,
+                Label: $"±{toleranceX:0.###}/±{toleranceY:0.###} @ datum {datum.ThetaDeg:0.##}°"));
         }
 
         return ValueTask.FromResult(new NodeExecutorResult(outputs,
@@ -508,6 +550,7 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
                 ["positionDeviation"] = positionDeviation, ["effectiveTolerance"] = effectiveTolerance,
                 ["bonus"] = bonus, ["utilization"] = utilization, ["measuredSize"] = measuredSize,
                 ["withinTolerance"] = within, ["datumApplied"] = datumConnected, ["datumSource"] = datumSource,
+                ["releaseAllowed"] = releaseAllowed, ["evaluationState"] = evaluationState,
                 ["datumCalibrated"] = datumCalibrated, ["gateEnabled"] = gateEnabled, ["activeAxes"] = activeAxes,
                 ["gateDisabledReason"] = gateDisabledReason, ["diagnostics"] = diagnostics
             }, overlays));
@@ -589,8 +632,30 @@ public sealed class RunoutToleranceNode : IVisionNodeExecutor
         }
 
         var coverageDeg = mode == "radial" ? Coverage(angles) : values.Max() - values.Min();
+        var maxAngularGapLimit = node.GetDouble("maxAngularGapDeg", 0);
+        if (!double.IsFinite(maxAngularGapLimit) || maxAngularGapLimit is < 0 or > 360)
+            throw new InvalidOperationException("tolerance.runout maxAngularGapDeg must be within 0..360 (0 disables the independent gap gate).");
+        double maxGapDeg = 0, gapStartDeg = 0, gapEndDeg = 0;
+        var gapStartSampleIndex = -1;
+        if (mode == "radial")
+        {
+            var order = Enumerable.Range(0, samples.Count).OrderBy(index => angles[index]).ToArray();
+            for (var slot = 0; slot < order.Length; slot++)
+            {
+                var current = order[slot];
+                var next = order[(slot + 1) % order.Length];
+                var nextAngle = slot + 1 < order.Length ? angles[next] : angles[next] + 360;
+                var gap = nextAngle - angles[current];
+                if (gap <= maxGapDeg) continue;
+                maxGapDeg = gap;
+                gapStartDeg = angles[current];
+                gapEndDeg = nextAngle;
+                gapStartSampleIndex = current;
+            }
+        }
         var samplingPlanValid = mode == "radial"
             ? coverageDeg + 1e-9 >= minCoverageDeg
+              && (maxAngularGapLimit <= 0 || maxGapDeg <= maxAngularGapLimit + 1e-9)
             : samples.Count >= minAxialSamples && coverageDeg + 1e-9 >= minAxialSpan;
         if (!samplingPlanValid)
             return ValueTask.FromResult(SamplingPlanFailure(samples.Count, mode, coverageDeg, minCoverageDeg, minAxialSamples, minAxialSpan));
@@ -623,27 +688,13 @@ public sealed class RunoutToleranceNode : IVisionNodeExecutor
             };
         }).ToArray();
         var readingsJson = System.Text.Json.JsonSerializer.Serialize(readings);
-        double maxGapDeg = 0, gapStartDeg = 0, gapEndDeg = 0;
-        var gapStartSampleIndex = -1;
-        if (mode == "radial")
-        {
-            var order = Enumerable.Range(0, samples.Count).OrderBy(index => angles[index]).ToArray();
-            for (var slot = 0; slot < order.Length; slot++)
-            {
-                var current = order[slot];
-                var next = order[(slot + 1) % order.Length];
-                var nextAngle = slot + 1 < order.Length ? angles[next] : angles[next] + 360;
-                var gap = nextAngle - angles[current];
-                if (gap <= maxGapDeg) continue;
-                maxGapDeg = gap;
-                gapStartDeg = angles[current];
-                gapEndDeg = nextAngle;
-                gapStartSampleIndex = current;
-            }
-        }
         var toleranceEnabled = tolerance > 0;
         var within = toleranceEnabled && runout <= tolerance + 1e-9;
         var evaluationState = !toleranceEnabled ? "not-evaluated" : within ? "pass" : "fail";
+        var sortedForStep = angles.OrderBy(angle => angle).ToArray();
+        var angularStepDeg = sortedForStep.Length > 1 ? 360d / sortedForStep.Length : 0;
+        // 两次采样之间的窄峰无法从现有数据证明；接近阈值时明确要求加密复测。
+        var recheckRecommended = toleranceEnabled && Math.Abs(runout - tolerance) <= Math.Max(maxGapDeg, angularStepDeg);
 
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
@@ -652,7 +703,11 @@ public sealed class RunoutToleranceNode : IVisionNodeExecutor
             ("meanValue", mean), ("coverageDeg", coverageDeg), ("tolerance", tolerance),
             ("readingsJsonCount", readings.Length),
             ("maxAngularGapDeg", mode == "radial" ? maxGapDeg : null),
+            ("maxAngularGapLimitDeg", mode == "radial" ? maxAngularGapLimit : null),
             ("maxAngularGapStartIndex", mode == "radial" ? gapStartSampleIndex : null),
+            ("angularStepDeg", angularStepDeg),
+            ("samplingDirection", "increasing atan2 angle; image y-down => clockwise on screen"),
+            ("recheckRecommended", recheckRecommended),
             ("measurementKind", "planar-projection"), ("datumAxisAngleDeg", datum.ThetaDeg),
             ("totalRunout3DSupported", false), ("withinTolerance", within));
 
@@ -688,6 +743,10 @@ public sealed class RunoutToleranceNode : IVisionNodeExecutor
             outputs["maxAngularGapStartDeg"] = VisionValue.Double(gapStartDeg);
             outputs["maxAngularGapEndDeg"] = VisionValue.Double(gapEndDeg);
             outputs["maxAngularGapStartIndex"] = VisionValue.Integer(gapStartSampleIndex);
+            outputs["maxAngularGapLimitDeg"] = VisionValue.Double(maxAngularGapLimit);
+            outputs["angularStepDeg"] = VisionValue.Double(angularStepDeg);
+            outputs["samplingDirection"] = VisionValue.String("increasing atan2 angle; image y-down => clockwise on screen");
+            outputs["recheckRecommended"] = VisionValue.Boolean(recheckRecommended);
         }
 
         var pointOverlays = new List<VisionOverlay>

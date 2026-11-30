@@ -89,6 +89,25 @@ public sealed class WorkflowModuleTests
     }
 
     [Fact]
+    public async Task V052NewVersion_CompilesExpandedGraphBeforeCommitting()
+    {
+        using var env = new TempWebHostEnvironment();
+        var runtime = CreateRuntime(env);
+        var extracted = await runtime.Authoring.ExtractAsync(new(
+            Workflow(128), ["threshold"], "threshold-stage", "Threshold Stage", null, null), default);
+        var broken = extracted.Version.Workflow with
+        {
+            Edges = [.. extracted.Version.Workflow.Edges, new EdgeDefinition("bad-edge", "missing-node", "next", "threshold", "exec")]
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runtime.Authoring.AddVersionAsync("threshold-stage", new(broken, "broken graph"), default));
+
+        var stored = await runtime.Store.GetAsync("threshold-stage", default);
+        Assert.Equal(1, stored!.LatestVersion);
+    }
+
+    [Fact]
     public async Task V052SchemaV15_CreatesImmutableWorkflowModuleTables()
     {
         using var env = new TempWebHostEnvironment();
@@ -104,6 +123,20 @@ public sealed class WorkflowModuleTests
             command.Parameters.AddWithValue("$name", table);
             Assert.Equal(1L, Convert.ToInt64(await command.ExecuteScalarAsync()));
         }
+    }
+
+    [Fact]
+    public async Task V052Expansion_RejectsGraphsAboveGlobalNodeBudget()
+    {
+        using var env = new TempWebHostEnvironment();
+        var runtime = CreateRuntime(env);
+        var nodes = Enumerable.Range(0, 4097)
+            .Select(index => new NodeDefinition($"n{index}", "image.synthetic", null, null, null))
+            .ToArray();
+        var workflow = new WorkflowDefinition("module-budget", "Module budget", nodes, []);
+
+        var error = await Assert.ThrowsAsync<ApiConflictException>(() => runtime.Expander.ExpandAsync(workflow, default));
+        Assert.Contains("global node budget", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     private static RuntimeBundle CreateRuntime(TempWebHostEnvironment env)

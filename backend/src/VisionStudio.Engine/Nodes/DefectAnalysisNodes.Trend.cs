@@ -27,6 +27,15 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
         if (series.Count > 100000) throw new InvalidOperationException("defect.trend series budget exceeded (max 100000 samples).");
         if (series.Any(value => !double.IsFinite(value)))
             throw new InvalidOperationException("defect.trend series contains a non-finite value.");
+        var negativePolicy = (node.GetString("negativePolicy", "reject") ?? "reject").Trim().ToLowerInvariant();
+        if (negativePolicy is not ("reject" or "allow"))
+            throw new InvalidOperationException("defect.trend negativePolicy must be reject or allow.");
+        if (negativePolicy == "reject")
+        {
+            for (var i = 0; i < series.Count; i++)
+                if (series[i] < 0)
+                    throw new InvalidOperationException($"defect.trend stage=negative-value: sampleIndex={i}, value={series[i]}; defect counts cannot be negative. Set negativePolicy=allow for generic numeric series (LCL is then not clamped to zero).");
+        }
 
         var window = node.GetInt("window", 5);
         if (window is < 2 or > 1000) throw new InvalidOperationException("defect.trend window must be within 2..1000.");
@@ -54,30 +63,48 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
         var baseline = new double[baselineCount];
         for (var index = 0; index < baselineCount; index++) baseline[index] = series[index];
 
-        var mean = baseline.Average();
-        var variance = baseline.Sum(value => (value - mean) * (value - mean)) / Math.Max(1, baselineCount - 1);
+        // Welford 增量均值/方差：避免先求和再相减在大基数小波动时丢失有效位或溢出。
+        var mean = 0d; var m2 = 0d;
+        for (var index = 0; index < baselineCount; index++)
+        {
+            var delta = baseline[index] - mean;
+            mean += delta / (index + 1);
+            m2 += delta * (baseline[index] - mean);
+        }
+        var variance = m2 / Math.Max(1, baselineCount - 1);
         var sigma = Math.Sqrt(variance);
         var sigmaZero = sigma <= 1e-12;
         if (sigmaZero) sigma = 0;
         var ucl = mean + sigmaK * sigma;
-        var lcl = Math.Max(0, mean - sigmaK * sigma);
+        // 通用数值序列的 LCL 不应截零；只有缺陷计数（negativePolicy=reject）才以 0 为下界。
+        var lcl = negativePolicy == "reject" ? Math.Max(0, mean - sigmaK * sigma) : mean - sigmaK * sigma;
         var last = series[^1];
         var start = Math.Max(0, series.Count - window);
-        var movingAverage = 0d;
-        for (var index = start; index < series.Count; index++) movingAverage += series[index];
+        var movingAverage = 0d; var movingCompensation = 0d;
+        for (var index = start; index < series.Count; index++)
+        {
+            var corrected = series[index] - movingCompensation;
+            var next = movingAverage + corrected;
+            movingCompensation = (next - movingAverage) - corrected;
+            movingAverage = next;
+        }
         movingAverage /= series.Count - start;
 
-        // 最小二乘斜率（每样本单位），用下标当 x。
-        double sumX = 0, sumY = 0, sumXy = 0, sumXx = 0;
+        // 最小二乘斜率：x/y 都先中心化，避免大坐标/大均值下的乘积溢出与相减抵消。
+        var centreX = (series.Count - 1) / 2d;
+        var sumXy = 0d; var sumXx = 0d;
         for (var index = 0; index < series.Count; index++)
         {
-            sumX += index; sumY += series[index];
-            sumXy += index * series[index]; sumXx += (double)index * index;
+            var dx = index - centreX;
+            sumXy += dx * (series[index] - mean);
+            sumXx += dx * dx;
         }
-        var denominator = series.Count * sumXx - sumX * sumX;
-        var slope = Math.Abs(denominator) < 1e-12 ? 0 : (series.Count * sumXy - sumX * sumY) / denominator;
+        var slope = sumXx < 1e-12 ? 0 : sumXy / sumXx;
+        if (!double.IsFinite(mean) || !double.IsFinite(sigma) || !double.IsFinite(ucl) || !double.IsFinite(lcl) || !double.IsFinite(slope) || !double.IsFinite(movingAverage))
+            throw new InvalidOperationException($"defect.trend stage=numeric-overflow: mean={mean}, sigma={sigma}, ucl={ucl}, lcl={lcl}, slope={slope}, movingAverage={movingAverage}; values exceed the finite double range after centering.");
+        // outOfControl 描述"当前"状态，只评价最新样本；历史异常不能永久点亮当前报警。
         var outOfControl = sigmaZero
-            ? series.Any(value => Math.Abs(value - mean) > 1e-12)
+            ? Math.Abs(last - mean) > 1e-12
             : last > ucl || last < lcl;
         var direction = Math.Abs(slope) < 1e-9 ? "flat" : slope > 0 ? "rising" : "falling";
         timer.Stop();
@@ -88,6 +115,8 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
             ("baselineStartIndex", 0), ("baselineEndIndex", baselineCount - 1), ("sigmaZero", sigmaZero),
             ("last", last), ("movingAverage", movingAverage), ("slope", slope), ("direction", direction),
             ("outOfControl", outOfControl), ("sigmaK", sigmaK), ("window", window),
+            ("negativePolicy", negativePolicy), ("lclClampedToZero", negativePolicy == "reject"),
+            ("accumulation", "welford+centered-regression"),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
 
         return ValueTask.FromResult(new NodeExecutorResult(
@@ -192,6 +221,20 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
 
         var maxSamples = node.GetInt("maxSamples", 50);
         if (maxSamples is < 1 or > 10000) throw new InvalidOperationException("defect.dataset maxSamples must be within 1..10000.");
+        var maxDatasetSamples = node.GetInt("maxDatasetSamples", 5000);
+        if (maxDatasetSamples is < 1 or > 100000)
+            throw new InvalidOperationException("defect.dataset maxDatasetSamples must be within 1..100000.");
+        var maxDatasetBytes = node.GetDouble("maxDatasetBytes", 1_073_741_824);
+        if (!double.IsFinite(maxDatasetBytes) || maxDatasetBytes is < 1_048_576 or > 1_099_511_627_776)
+            throw new InvalidOperationException("defect.dataset maxDatasetBytes must be within 1 MiB..1 TiB.");
+        var quotaPolicy = (node.GetString("quotaPolicy", "reject") ?? "reject").Trim().ToLowerInvariant();
+        if (quotaPolicy is not ("reject" or "stop"))
+            throw new InvalidOperationException("defect.dataset quotaPolicy must be reject or stop.");
+        var cropPolicy = (node.GetString("cropPolicy", "clamp") ?? "clamp").Trim().ToLowerInvariant();
+        if (cropPolicy is not ("clamp" or "skip-clipped"))
+            throw new InvalidOperationException("defect.dataset cropPolicy must be clamp or skip-clipped.");
+        var includeSourceGeometry = node.GetBool("includeSourceGeometry", true);
+        var includeAbsolutePath = node.GetBool("includeAbsolutePath", true);
         var sampling = (node.GetString("samplingStrategy", "detection-order") ?? "detection-order").Trim().ToLowerInvariant();
         if (sampling is not ("detection-order" or "class-stratified" or "severity"))
             throw new InvalidOperationException("defect.dataset samplingStrategy must be detection-order, class-stratified or severity.");
@@ -211,7 +254,11 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         var lockPath = Path.Combine(root, ".defect-dataset.lock");
         using var directoryLock = AcquireDirectoryLock(lockPath);
         var indexPath = Path.Combine(root, "index.json");
-        var existing = LoadIndex(root, indexPath, dataset, conflict == "overwrite");
+        var existing = LoadIndex(root, indexPath, dataset, conflict == "overwrite", out var existingBytes);
+        var existingSampleCount = conflict == "overwrite" ? 0 : existing.Samples.Count;
+        if (conflict != "overwrite" && existingSampleCount >= maxDatasetSamples && quotaPolicy == "reject")
+            throw new InvalidOperationException($"defect.dataset stage=dataset-sample-quota: existingSamples={existingSampleCount}, maxDatasetSamples={maxDatasetSamples}; prune the dataset or raise the quota.");
+        var datasetBytes = conflict == "overwrite" ? 0L : existingBytes;
 
         var extension = format == "png" ? ".png" : ".jpg";
         var selected = sampling switch
@@ -228,6 +275,8 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         var indexSamples = new List<DatasetIndexSample>();
         var saved = 0;
         var skipped = 0;
+        var clippedSkipped = 0;
+        var quotaStopped = false;
         string? stagingDirectory = null;
         string? generationDirectory = null;
         try
@@ -243,6 +292,20 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
             foreach (var detection in selectedDetections)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (existingSampleCount + saved >= maxDatasetSamples)
+                {
+                    if (quotaPolicy == "reject")
+                        throw new InvalidOperationException($"defect.dataset stage=dataset-sample-quota: existingSamples={existingSampleCount}, newSamples={saved}, maxDatasetSamples={maxDatasetSamples}; no index was modified.");
+                    quotaStopped = true;
+                    break;
+                }
+                if (datasetBytes >= (long)maxDatasetBytes)
+                {
+                    if (quotaPolicy == "reject")
+                        throw new InvalidOperationException($"defect.dataset stage=dataset-byte-quota: existingBytes={existingBytes}, newBytes={datasetBytes - (conflict == "overwrite" ? 0 : existingBytes)}, maxDatasetBytes={(long)maxDatasetBytes}; no index was modified.");
+                    quotaStopped = true;
+                    break;
+                }
                 var requestedX = (int)Math.Floor(detection.BoundingBox.X) - margin;
                 var requestedY = (int)Math.Floor(detection.BoundingBox.Y) - margin;
                 var requestedWidth = (int)Math.Ceiling(detection.BoundingBox.Width) + margin * 2;
@@ -252,6 +315,11 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                 var width = Math.Clamp(requestedWidth, 1, image.Width - x);
                 var height = Math.Clamp(requestedHeight, 1, image.Height - y);
                 var overflow = new { left = Math.Max(0, -requestedX), top = Math.Max(0, -requestedY), right = Math.Max(0, requestedX + requestedWidth - image.Width), bottom = Math.Max(0, requestedY + requestedHeight - image.Height) };
+                if (cropPolicy == "skip-clipped" && (overflow.left > 0 || overflow.top > 0 || overflow.right > 0 || overflow.bottom > 0))
+                {
+                    clippedSkipped++;
+                    continue;
+                }
                 using var crop = new Mat(image.Mat, new Rect(x, y, width, height));
                 using var owned = crop.Clone();
 
@@ -281,35 +349,48 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                     ? [new ImageEncodingParam(ImwriteFlags.JpegQuality, quality)]
                     : [new ImageEncodingParam(ImwriteFlags.PngCompression, 3)];
                 Cv2.ImEncode(extension, owned, out var bytes, parameters);
+                if (datasetBytes + bytes.Length > (long)maxDatasetBytes)
+                {
+                    if (quotaPolicy == "reject")
+                        throw new InvalidOperationException($"defect.dataset stage=dataset-byte-quota: existingBytes={existingBytes}, newBytes={datasetBytes - (conflict == "overwrite" ? 0 : existingBytes) + bytes.Length}, maxDatasetBytes={(long)maxDatasetBytes}; no index was modified.");
+                    quotaStopped = true;
+                    break;
+                }
                 var hash = Convert.ToHexString(SHA256.HashData(bytes));
                 WriteFileAtomically(targetPath, bytes, overwrite: false);
                 saved++;
+                datasetBytes += bytes.Length;
                 indexSamples.Add(new DatasetIndexSample
                 {
                     File = relativeFile.Replace('\\', '/'), Sha256 = hash, Width = width, Height = height
                 });
-                samples.Add(new
+                var sampleRecord = new Dictionary<string, object?>
                 {
-                    id = $"{dataset}#{detection.Index}",
-                    file = Path.GetFileName(targetPath),
-                    path = (conflict == "overwrite" ? Path.Combine(root, relativeFile) : targetPath).Replace('\\', '/'),
-                    sha256 = hash,
-                    sourceSha256 = sourceHash,
-                    sourceWidth = image.Width,
-                    sourceHeight = image.Height,
-                    requestedCrop = new { x = requestedX, y = requestedY, width = requestedWidth, height = requestedHeight },
-                    crop = new { x, y, width, height },
-                    clippedOverflow = overflow,
-                    cropContract = "intersect-with-image; no padding",
-                    cropWidth = width,
-                    cropHeight = height,
-                    classId = detection.ClassId,
-                    area = Math.Round(detection.Area, 2),
-                    x = Math.Round(detection.X, 2),
-                    y = Math.Round(detection.Y, 2),
-                    width = Math.Round(detection.Width, 2),
-                    height = Math.Round(detection.Height, 2)
-                });
+                    ["id"] = $"{dataset}#{detection.Index}",
+                    ["file"] = Path.GetFileName(targetPath),
+                    ["sha256"] = hash,
+                    ["sourceSha256"] = sourceHash,
+                    ["sourceWidth"] = image.Width,
+                    ["sourceHeight"] = image.Height,
+                    ["requestedCrop"] = new { x = requestedX, y = requestedY, width = requestedWidth, height = requestedHeight },
+                    ["crop"] = new { x, y, width, height },
+                    ["clippedOverflow"] = overflow,
+                    ["cropContract"] = "intersect-with-image; no padding",
+                    ["cropWidth"] = width,
+                    ["cropHeight"] = height,
+                    ["classId"] = detection.ClassId,
+                    ["metadataPolicy"] = includeSourceGeometry ? "full" : "desensitized"
+                };
+                if (includeAbsolutePath) sampleRecord["path"] = (conflict == "overwrite" ? Path.Combine(root, relativeFile) : targetPath).Replace('\\', '/');
+                if (includeSourceGeometry)
+                {
+                    sampleRecord["area"] = Math.Round(detection.Area, 2);
+                    sampleRecord["x"] = Math.Round(detection.X, 2);
+                    sampleRecord["y"] = Math.Round(detection.Y, 2);
+                    sampleRecord["width"] = Math.Round(detection.Width, 2);
+                    sampleRecord["height"] = Math.Round(detection.Height, 2);
+                }
+                samples.Add(sampleRecord);
             }
 
             if (conflict == "overwrite" && saved > 0)
@@ -345,6 +426,13 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
             ("dataset", dataset), ("directory", root), ("format", format), ("maxSamples", maxSamples),
             ("cropMarginPx", margin), ("conflictPolicy", conflict), ("exclusiveDirectory", true),
             ("indexValidated", existing.Samples.Count > 0 || !File.Exists(indexPath)),
+            ("maxDatasetSamples", maxDatasetSamples), ("maxDatasetBytes", (long)maxDatasetBytes),
+            ("existingSampleCount", existingSampleCount), ("datasetSampleCount", existingSampleCount + saved),
+            ("existingBytes", existingBytes), ("datasetBytes", datasetBytes),
+            ("quotaPolicy", quotaPolicy), ("quotaStopped", quotaStopped),
+            ("cropPolicy", cropPolicy), ("clippedSkippedCount", clippedSkipped),
+            ("includeSourceGeometry", includeSourceGeometry), ("includeAbsolutePath", includeAbsolutePath),
+            ("hashValidation", "streaming"),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
 
         return ValueTask.FromResult(new NodeExecutorResult(
@@ -356,6 +444,8 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                 ["unexportedCount"] = VisionValue.Integer(unexportedCount),
                 ["samplesJson"] = VisionValue.String(JsonSerializer.Serialize(samples)),
                 ["found"] = VisionValue.Boolean(saved > 0),
+                ["quotaStopped"] = VisionValue.Boolean(quotaStopped),
+                ["clippedSkippedCount"] = VisionValue.Integer(clippedSkipped),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
@@ -365,6 +455,8 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                 ["selectedDetectionIndices"] = selectedDetections.Select(d => d.Index).ToArray(),
                 ["dataset"] = dataset, ["directory"] = root.Replace('\\', '/'),
                 ["format"] = format, ["conflictPolicy"] = conflict, ["exclusiveDirectory"] = true,
+                ["datasetSampleCount"] = existingSampleCount + saved, ["datasetBytes"] = datasetBytes,
+                ["quotaStopped"] = quotaStopped, ["clippedSkippedCount"] = clippedSkipped,
                 ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                 ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
             }));
@@ -393,8 +485,9 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         }
     }
 
-    private static DatasetIndex LoadIndex(string root, string indexPath, string dataset, bool requireIndexForOverwrite)
+    private static DatasetIndex LoadIndex(string root, string indexPath, string dataset, bool requireIndexForOverwrite, out long existingBytes)
     {
+        existingBytes = 0;
         if (!File.Exists(indexPath))
         {
             if (requireIndexForOverwrite && Directory.EnumerateFiles(root, "*", SearchOption.TopDirectoryOnly)
@@ -424,9 +517,11 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
             var path = WorkspacePathSecurity.ResolveRelative(root, sample.File, "dataset index sample");
             if (!File.Exists(path))
                 throw new InvalidOperationException($"defect.dataset index references missing sample '{sample.File}'.");
-            var actual = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
-            if (!string.Equals(actual, sample.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"defect.dataset index hash mismatch for sample '{sample.File}'.");
+            // 流式哈希：校验过程的内存占用不随历史样本总字节线性增长。
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920))
+                if (!string.Equals(Convert.ToHexString(SHA256.HashData(stream)), sample.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"defect.dataset index hash mismatch for sample '{sample.File}'.");
+            existingBytes += new FileInfo(path).Length;
         }
         return index;
     }

@@ -64,7 +64,10 @@ internal static class FeatureDetectionAlgorithms
         using var response = new Mat();
         Cv2.CornerMinEigenVal(analysis, response, blockSize);
         var ranked = points.Select(point => (Point: point, Response: SampleResponse(response, point)))
-            .OrderByDescending(entry => entry.Response);
+            // Equal responses must not depend on input order: X/Y are the stable secondary keys.
+            .OrderByDescending(entry => entry.Response)
+            .ThenBy(entry => entry.Point.X)
+            .ThenBy(entry => entry.Point.Y);
         var selected = new List<(VisionPoint2D Point, double Response)>();
         foreach (var candidate in ranked)
         {
@@ -146,7 +149,13 @@ internal static class FeatureDetectionAlgorithms
         }
 
         var deduped = new List<EllipseCandidate>();
-        foreach (var candidate in candidates.OrderByDescending(item => item.SupportPoints))
+        foreach (var candidate in candidates
+            .OrderByDescending(item => item.SupportPoints)
+            .ThenBy(item => item.CenterX)
+            .ThenBy(item => item.CenterY)
+            .ThenBy(item => item.SemiMajor)
+            .ThenBy(item => item.SemiMinor)
+            .ThenBy(item => item.AngleDeg))
         {
             var tolerance = Math.Max(2.0, 0.1 * candidate.SemiMinor);
             var duplicate = deduped.Any(existing =>
@@ -193,9 +202,10 @@ internal static class FeatureDetectionAlgorithms
                 Cv2.Multiply(responseNormalized, responseNormalized, squaredNormalized);
                 energies[index] = Cv2.Mean(squaredNormalized).Val0;
                 if (energyMode == "sum") Cv2.Add(accumulated, squaredNormalized, accumulated);
-                else
+                // 方向图在两种 energyMode 下都有定义：sum 模式给出“能量最大的方向”，
+                // 旧实现让 bestDirection 保持全零，输出了一张看似有效却恒为 0° 的伪方向图。
+                using (var improved = new Mat())
                 {
-                    using var improved = new Mat();
                     Cv2.Compare(squaredNormalized, best, improved, CmpTypes.GT);
                     squaredNormalized.CopyTo(best, improved);
                     bestDirection.SetTo(Scalar.All((float)degrees), improved);
@@ -208,9 +218,8 @@ internal static class FeatureDetectionAlgorithms
             Cv2.Multiply(response, response, squared);
             energies[index] = Cv2.Mean(squared).Val0;
             if (energyMode == "sum") Cv2.Add(accumulated, squared, accumulated);
-            else
+            using (var improved = new Mat())
             {
-                using var improved = new Mat();
                 Cv2.Compare(squared, best, improved, CmpTypes.GT);
                 squared.CopyTo(best, improved);
                 bestDirection.SetTo(Scalar.All((float)degrees), improved);

@@ -9,7 +9,7 @@ public static partial class BuiltInNodeCatalog
             "Transform Point",
             "Coordinate",
             [ExecIn, new("point", VisionDataType.Point2D), new("transform", VisionDataType.Transform2D), new("sourceImageId", VisionDataType.String, Required: false)],
-            [new("point", VisionDataType.CoordinatePoint2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("sourceImageId", VisionDataType.String), new("sourcePixelX", VisionDataType.Double), new("sourcePixelY", VisionDataType.Double), new("transformId", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
+            [new("point", VisionDataType.CoordinatePoint2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("sourceImageId", VisionDataType.String), new("sourcePixelX", VisionDataType.Double), new("sourcePixelY", VisionDataType.Double), new("transformId", VisionDataType.String), new("provenanceComplete", VisionDataType.Boolean, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
                 new("sourceImageId", "Source Image ID", "text", "unattributed", Description: "Provenance identifier for the source image; a connected sourceImageId port takes precedence. Required to distinguish equal pixels from different cameras/ROIs.")
             ],
@@ -19,10 +19,12 @@ public static partial class BuiltInNodeCatalog
             "coordinate.transformPoint3D",
             "Transform 3D Point",
             "Coordinate",
-            [ExecIn, new("point", VisionDataType.CoordinatePoint3D), new("transform", VisionDataType.Transform3D)],
-            [new("point", VisionDataType.CoordinatePoint3D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("z", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
-            [],
-            "Transform a frame-aware 3D point through a rigid row-major Transform3D. Requires exact source-frame and translation-unit matches, validates the 4x4 rigid transform, and emits target coordinates plus frame, unit and JSON diagnostics.",
+            [ExecIn, new("point", VisionDataType.CoordinatePoint3D), new("transform", VisionDataType.Transform3D), new("sourceImageId", VisionDataType.String, Required: false)],
+            [new("point", VisionDataType.CoordinatePoint3D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("z", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("transformId", VisionDataType.String, Required: false), new("diagnostics", VisionDataType.String), Next],
+            [
+                new("sourceImageId", "Source Image ID", "text", "unattributed", Description: "Provenance identifier recorded in diagnostics; a connected sourceImageId port takes precedence.") { OverriddenByPorts = ["sourceImageId"] }
+            ],
+            "Transform a frame-aware 3D point through a rigid row-major Transform3D. Requires exact source-frame and translation-unit matches, validates the 4x4 rigid transform (homogeneous/orthogonality/determinant residuals) with stable error codes, and emits target coordinates plus frame, unit, transformId and JSON diagnostics.",
             "builtin"),
         new(
             "coordinate.transformLine",
@@ -40,22 +42,24 @@ public static partial class BuiltInNodeCatalog
             "Transform Pose",
             "Coordinate",
             [ExecIn, new("pose", VisionDataType.Pose2D), new("transform", VisionDataType.Transform2D)],
-            [new("pose", VisionDataType.CoordinatePose2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
+            [new("pose", VisionDataType.CoordinatePose2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("handednessChanged", VisionDataType.Boolean, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
+                new("allowReflection", "Allow Mirrored Transform", "boolean", false, Description: "Off by default: a transform with a negative determinant mirrors orientation and is rejected. Enable only when the mirror is intentional (for example a documented axis flip)."),
                 ],
-            "Transform X/Y and local orientation into a named target frame through a validated Transform2D. Orientation is the normalized Jacobian local-X-axis mapping (correct for shear/nonuniform scale); diagnostics identify rigid vs non-rigid distortion and retain source pixels/transform ID.",
+            "Transform X/Y and local orientation into a named target frame through a validated Transform2D. Orientation is the normalized Jacobian local-X-axis mapping (correct for shear/nonuniform scale); diagnostics identify rigid vs non-rigid distortion, handedness (mirror) changes, and retain source pixels/transform ID. Mirrored transforms are rejected unless allowReflection=true.",
             "builtin"),
         new(
             "coordinate.point",
             "Coordinate Point",
             "Coordinate",
             [ExecIn, new("x", VisionDataType.Double, Required: false), new("y", VisionDataType.Double, Required: false), new("tree", VisionDataType.FrameTree2D, Required: false)],
-            [new("point", VisionDataType.CoordinatePoint2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
+            [new("point", VisionDataType.CoordinatePoint2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("frameValidation", VisionDataType.String, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
                 new("x", "X", "number", 20, -1000000, 1000000, 0.001, Unit: "target", Group: "Point", Description: "Used when the X input is not connected.") { OverriddenByPorts = ["x"] },
                 new("y", "Y", "number", 10, -1000000, 1000000, 0.001, Unit: "target", Group: "Point", Description: "Used when the Y input is not connected.") { OverriddenByPorts = ["y"] },
                 new("frame", "Frame", "text", "Workpiece", Group: "Point", Description: "Must be non-empty. When a frame tree is connected, the name must exist on that tree. There is no global frame registry."),
-                new("unit", "Unit", "select", "mm", Options: [new("mm", "mm"), new("cm", "cm"), new("m", "m")], Group: "Point", Description: "Coordinate unit carried on the point, e.g. px or mm.")
+                new("unit", "Unit", "select", "mm", Options: [new("mm", "mm"), new("cm", "cm"), new("m", "m")], Group: "Point", Description: "Coordinate unit carried on the point, e.g. px or mm."),
+                new("requireVerifiedFrame", "Require Verified Frame", "boolean", false, Group: "Point", Description: "When enabled, publishing fails if no frame tree is connected (frameValidation=unverified). Off by default so offline/debug recipes can still emit points.")
             ,
                 ],
             "Create a coordinate-aware reference point. Optional X/Y inputs override the constants so a match or detection can drive the point. Values must be finite. Without a tree the frame is marked unverified in diagnostics; a connected tree marks it verified and rejects unknown frames.",
@@ -64,17 +68,18 @@ public static partial class BuiltInNodeCatalog
             "coordinate.point3D",
             "Coordinate Point 3D",
             "Coordinate",
-            [ExecIn, new("x", VisionDataType.Double, Required: false), new("y", VisionDataType.Double, Required: false), new("z", VisionDataType.Double, Required: false)],
+            [ExecIn, new("x", VisionDataType.Double, Required: false), new("y", VisionDataType.Double, Required: false), new("z", VisionDataType.Double, Required: false), new("tree", VisionDataType.FrameTree2D, Required: false)],
             [new("point", VisionDataType.CoordinatePoint3D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("z", VisionDataType.Double),
              new("magnitude", VisionDataType.Double), new("xyMagnitude", VisionDataType.Double),
              new("azimuthDeg", VisionDataType.Double), new("azimuthDefined", VisionDataType.Boolean), new("elevationDeg", VisionDataType.Double),
-             new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
+             new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("frameValidation", VisionDataType.String, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
                 new("x", "X", "number", 0, -1000000, 1000000, 0.001, Unit: "target", Group: "Point", Description: "X in the named frame. Optional X input overrides this constant; must be finite within +/-1e9.") { OverriddenByPorts = ["x"] },
                 new("y", "Y", "number", 0, -1000000, 1000000, 0.001, Unit: "target", Group: "Point", Description: "Y in the named frame. Optional Y input overrides this constant; must be finite within +/-1e9.") { OverriddenByPorts = ["y"] },
                 new("z", "Z", "number", 0, -1000000, 1000000, 0.001, Unit: "target", Group: "Point", Description: "Z in the named frame. Optional Z input overrides this constant; must be finite within +/-1e9.") { OverriddenByPorts = ["z"] },
                 new("frame", "Frame", "text", "Workpiece", Group: "Point", Description: "Non-empty frame name stamped on the CoordinatePoint3D. There is no global registry; downstream transforms must match this name."),
-                new("unit", "Unit", "select", "mm", Options: [new("mm", "mm"), new("cm", "cm"), new("m", "m")], Group: "Point", Description: "Length unit carried with the point. Downstream transforms must use the same unit.")
+                new("unit", "Unit", "select", "mm", Options: [new("mm", "mm"), new("cm", "cm"), new("m", "m")], Group: "Point", Description: "Length unit carried with the point. Downstream transforms must use the same unit."),
+                new("requireVerifiedFrame", "Require Verified Frame", "boolean", false, Group: "Point", Description: "When enabled, publishing fails if no frame tree is connected (frameValidation=unverified). Off by default so offline/debug recipes can still emit points.")
             ,
                 ],
             "Create a frame-aware 3D coordinate point. Optional X/Y/Z inputs override constants. Emits magnitude, XY magnitude, azimuth and elevation (deg) plus JSON diagnostics. Coordinates must be finite within +/-1e9; frame must be non-empty; unit is mm/cm/m.",
@@ -84,10 +89,11 @@ public static partial class BuiltInNodeCatalog
             "Coordinate Distance",
             "Coordinate",
             [ExecIn, new("pointA", VisionDataType.CoordinatePoint2D), new("pointB", VisionDataType.CoordinatePoint2D)],
-            [new("measurement", VisionDataType.Measurement), new("distance", VisionDataType.Double), new("dx", VisionDataType.Double), new("dy", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next],
+            [new("measurement", VisionDataType.Measurement), new("distance", VisionDataType.Double), new("dx", VisionDataType.Double), new("dy", VisionDataType.Double), new("coincident", VisionDataType.Boolean, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
 
                 new("metric", "Distance Metric", "select", "euclidean", Options: [new("Euclidean", "euclidean"), new("Manhattan", "manhattan")], Description: "Distance metric between the two coordinate points; both keep signed dx/dy."),
+                new("coincidenceTolerance", "Coincidence Tolerance (0=exact)", "number", 0, 0, 1e9, 0.001, Description: "Distances at or below this value are reported as coincident. 0 means coincident only when the distance is exactly zero, so the flag can never contradict the distance."),
                 ],
             "Distance between two frame-aware points, only when frame and unit match exactly. dx=B.x-A.x and dy=B.y-A.y; Measurement retains start/end/metric. Mismatch diagnostics list both frames/units and the mismatch type; no automatic conversion.",
             "builtin"),
@@ -116,7 +122,7 @@ public static partial class BuiltInNodeCatalog
             "Inverse Transform",
             "Coordinate",
             [ExecIn, new("transform", VisionDataType.Transform2D)],
-            [new("transform", VisionDataType.Transform2D), new("sourceFrame", VisionDataType.String), new("targetFrame", VisionDataType.String), new("determinant", VisionDataType.Double), new("inputDeterminant", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next],
+            [new("transform", VisionDataType.Transform2D), new("sourceFrame", VisionDataType.String), new("targetFrame", VisionDataType.String), new("determinant", VisionDataType.Double), new("inputDeterminant", VisionDataType.Double), new("roundTripResidual", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
 
                 ],
@@ -127,12 +133,12 @@ public static partial class BuiltInNodeCatalog
             "Compose Transform",
             "Coordinate",
             [ExecIn, new("transformA", VisionDataType.Transform2D), new("transformB", VisionDataType.Transform2D)],
-            [new("transform", VisionDataType.Transform2D), new("sourceFrame", VisionDataType.String), new("targetFrame", VisionDataType.String), new("determinant", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next],
+            [new("transform", VisionDataType.Transform2D), new("sourceFrame", VisionDataType.String), new("targetFrame", VisionDataType.String), new("viaFrame", VisionDataType.String, Required: false), new("determinant", VisionDataType.Double), new("conditionNumber", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
 
                 new("order", "Compose Order", "select", "outerInner", Options: [new("Outer*Inner", "outerInner"), new("Inner*Outer", "innerOuter")], Description: "Matrix multiply order when composing transforms."),
                 ],
-            "Compose A:S->M with B:M->T to produce S->T, enforcing frame/unit compatibility and rejecting singular or non-finite transforms. order=outerInner (default) runs Compose(A,B) and requires A.target == B.source; order=innerOuter runs Compose(B,A) and requires B.target == A.source. For image geometry with the default order, compose roi.transform (ReferenceImage->CurrentImage) as A with image.crop (CurrentImage->CropImage) as B. Emits frames, determinant and JSON diagnostics.",
+            "Compose A:S->M with B:M->T to produce S->T, enforcing frame/unit compatibility and rejecting singular or non-finite transforms. order=outerInner (default) runs Compose(A,B) and requires A.target == B.source; order=innerOuter runs Compose(B,A) and requires B.target == A.source. For image geometry with the default order, compose roi.transform (ReferenceImage->CurrentImage) as A with image.crop (CurrentImage->CropImage) as B. Emits the actual viaFrame, determinants, condition numbers, input matrices and JSON diagnostics.",
             "builtin", TransformFrames: new(NodeTransformFramePolicy.Compose, PrimaryPort: "transformA", SecondaryPort: "transformB")),
         new(
             "coordinate.frameTree",
@@ -168,13 +174,14 @@ public static partial class BuiltInNodeCatalog
             "Coordinate Pose",
             "Coordinate",
             [ExecIn, new("x", VisionDataType.Double, Required: false), new("y", VisionDataType.Double, Required: false), new("thetaDeg", VisionDataType.Double, Required: false), new("tree", VisionDataType.FrameTree2D, Required: false)],
-            [new("pose", VisionDataType.CoordinatePose2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
+            [new("pose", VisionDataType.CoordinatePose2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("frameValidation", VisionDataType.String, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
                 new("x", "X", "number", 500, -1000000, 1000000, 0.001, Group: "Pose", Description: "Used when the X input is not connected.") { OverriddenByPorts = ["x"] },
                 new("y", "Y", "number", 200, -1000000, 1000000, 0.001, Group: "Pose", Description: "Used when the Y input is not connected.") { OverriddenByPorts = ["y"] },
                 new("thetaDeg", "Theta", "number", 0, -3600, 3600, 0.001, Unit: "deg", Group: "Pose", Description: "Used when the theta input is not connected. The output angle is normalized to (-180, 180].") { OverriddenByPorts = ["thetaDeg"] },
                 new("frame", "Frame", "text", "RobotBase", Group: "Pose", Description: "Must be non-empty. When a frame tree is connected, the name must exist on that tree. There is no global frame registry."),
-                new("unit", "Unit", "select", "mm", Options: [new("mm", "mm"), new("cm", "cm"), new("m", "m")], Group: "Pose", Description: "Length unit stamped on the pose; it does not convert the numeric X/Y values.")
+                new("unit", "Unit", "select", "mm", Options: [new("mm", "mm"), new("cm", "cm"), new("m", "m")], Group: "Pose", Description: "Length unit stamped on the pose; it does not convert the numeric X/Y values."),
+                new("requireVerifiedFrame", "Require Verified Frame", "boolean", false, Group: "Pose", Description: "When enabled, publishing fails if no frame tree is connected (frameValidation=unverified). Off by default so offline/debug recipes can still emit poses.")
             ,
                 ],
             "Create a frame-aware 2D pose. Optional X/Y/theta inputs override the constants so a match result can drive the pose. Values must be finite and theta is normalized to (-180, 180]. Without a tree the frame is marked unverified in diagnostics; a connected tree marks it verified and rejects unknown frames.",
@@ -183,8 +190,8 @@ public static partial class BuiltInNodeCatalog
             "coordinate.poseToTransform",
             "Pose to Transform",
             "Coordinate",
-            [ExecIn, new("pose", VisionDataType.CoordinatePose2D)],
-            [new("transform", VisionDataType.Transform2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("sourceFrame", VisionDataType.String), new("targetFrame", VisionDataType.String), new("unit", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
+            [ExecIn, new("pose", VisionDataType.CoordinatePose2D), new("tree", VisionDataType.FrameTree2D, Required: false)],
+            [new("transform", VisionDataType.Transform2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("sourceFrame", VisionDataType.String), new("targetFrame", VisionDataType.String), new("unit", VisionDataType.String), new("frameValidation", VisionDataType.String, Required: false), new("diagnostics", VisionDataType.String), Next],
             [new("sourceFrame", "Source Frame", "text", "Tool", Group: "Frames", Description: "Child/tool frame named by the new transform; must differ from the pose frame."),
 
                 ],
@@ -195,19 +202,19 @@ public static partial class BuiltInNodeCatalog
             "Transform Coordinate Point",
             "Coordinate",
             [ExecIn, new("point", VisionDataType.CoordinatePoint2D), new("transform", VisionDataType.Transform2D)],
-            [new("point", VisionDataType.CoordinatePoint2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("sourceFrame", VisionDataType.String), new("determinant", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next],
+            [new("point", VisionDataType.CoordinatePoint2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("sourceFrame", VisionDataType.String), new("determinant", VisionDataType.Double), new("conditionNumber", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
                 ],
-            "Transform a frame-aware point through another engineering-frame Transform2D. Mismatch diagnostics list both frame/unit values; transformed coordinates are finite and bounded, with input/output and determinant recorded.",
+            "Transform a frame-aware point through another engineering-frame Transform2D. Mismatch diagnostics list both frame/unit values; transformed coordinates are finite and bounded, with input/output, determinant and a scale-aware condition-number gate recorded.",
             "builtin"),
         new(
             "coordinate.transformCoordinatePose",
             "Transform Coordinate Pose",
             "Coordinate",
             [ExecIn, new("pose", VisionDataType.CoordinatePose2D), new("transform", VisionDataType.Transform2D)],
-            [new("pose", VisionDataType.CoordinatePose2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
+            [new("pose", VisionDataType.CoordinatePose2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("conditionNumber", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String), Next],
             [],
-            "Transform a frame-aware pose through another engineering-frame Transform2D. Orientation uses normalized Jacobian local-X-axis mapping; diagnostics flag shear/nonuniform-scale distortion and list both frame/unit values on mismatch.",
+            "Transform a frame-aware pose through another engineering-frame Transform2D. Orientation uses normalized Jacobian local-X-axis mapping; diagnostics flag shear/nonuniform-scale distortion, list both frame/unit values on mismatch, and record the condition number and Jacobian columns. Degenerate or ill-conditioned Jacobians are rejected.",
             "builtin"),
     ];
 }

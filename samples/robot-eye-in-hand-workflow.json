@@ -91,6 +91,7 @@
       "parameters": {
         "robot": "ABB",
         "guidanceMode": "EyeInHand",
+        "poseSource": "EyeInHand",
         "expectedFrame": "RobotBase"
       }
     },
@@ -126,6 +127,7 @@
         "timeoutMs": 10000,
         "maxRetries": 1,
         "retryDelayMs": 100,
+        "allowSimulatedRobot": true,
         "autoAck": true
       }
     }

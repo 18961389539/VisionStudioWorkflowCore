@@ -252,7 +252,7 @@ public sealed class BatchRaise71ScoreFloorTests
         await using var manager = new RobotManager();
         manager.Register(new VirtualAbbRobotAdapter());
         var node = new RobotCurrentPoseNode(manager);
-        var result = await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", """{"robotId":"virtual-abb-1"}"""), CancellationToken.None);
+        var result = await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", """{"robotId":"virtual-abb-1","autoConnect":true}"""), CancellationToken.None);
         Assert.Contains("robot.currentPose", result.Outputs["diagnostics"].Require<string>("diagnostics"));
         Assert.True(result.Outputs.ContainsKey("pose"));
         Assert.True(result.Outputs.ContainsKey("connection"));

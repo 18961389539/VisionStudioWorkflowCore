@@ -203,7 +203,8 @@ public readonly record struct VisionCircle(double X, double Y, double Radius);
 /// <summary>A metrology object's typed result. Index refers to the authored object order, including failed objects.</summary>
 public sealed record VisionMetrologyResult(int Index, string Name, string Kind, bool Found,
     VisionPoint2D? Center = null, VisionCircle? Circle = null, VisionLine2D? Line = null,
-    VisionRectangle2D? Rectangle = null, VisionPose2D? Pose = null, double? ResidualPx = null);
+    VisionRectangle2D? Rectangle = null, VisionPose2D? Pose = null, double? ResidualPx = null,
+    string? QualityStatus = null, bool? QualityKnown = null);
 
 /// <summary>
 /// 批次一（2026-10-13 节点补齐）：多目标检测结果条目——DetectionList 的负载元素。

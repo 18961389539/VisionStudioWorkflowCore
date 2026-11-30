@@ -79,6 +79,8 @@ public sealed class Batch2UtilityNodeTests
         Assert.True(File.Exists(path));
         Assert.True(new FileInfo(path).Length > 0);
         Assert.Equal(new FileInfo(path).Length, (long)result.Outputs["bytesWritten"].Value!);
+        Assert.True(result.Outputs["published"].Require<bool>("published"));
+        Assert.True(result.Outputs["persisted"].Require<bool>("persisted"));
         await Assert.ThrowsAsync<IOException>(async () => await Run(node, new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) }, JsonSerializer.Serialize(new { path })));
         await Assert.ThrowsAnyAsync<Exception>(async () => await Run(node, new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) }, JsonSerializer.Serialize(new { path = Path.Combine(dir, "bad.ext") })));
         Directory.Delete(dir, true);
@@ -95,6 +97,8 @@ public sealed class Batch2UtilityNodeTests
         Assert.Contains("String", text);
         Assert.Contains("a,", text);
         Assert.True((long)result.Outputs["bytesWritten"].Value! > 0);
+        Assert.True(result.Outputs["published"].Require<bool>("published"));
+        Assert.True(result.Outputs["persisted"].Require<bool>("persisted"));
         await Assert.ThrowsAsync<IOException>(async () => await Run(new ExportResultNode(), new() { ["value"] = VisionValue.String("second") }, JsonSerializer.Serialize(new { path, format })));
         Directory.Delete(dir, true);
     }
@@ -127,6 +131,40 @@ public sealed class Batch2UtilityNodeTests
         Assert.Equal("检测完成", result.Outputs["body"].Value);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await Run(executor, new(), "{\"url\":\"https://localhost/\",\"maxResponseBytes\":3}"));
         Assert.Contains("maxResponseBytes=3", error.Message);
+    }
+
+    [Fact]
+    public async Task HttpRequest_TotalDeadlineStopsNewAttemptsAndHonorsRetryAfter()
+    {
+        var calls = 0;
+        var deadlineNode = new HttpRequestNode(new HttpClient(new StubHandler((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        })));
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await Run(deadlineNode, new(), "{\"url\":\"https://localhost/\",\"retries\":5,\"retryDelayMs\":1000,\"totalTimeoutMs\":50}"));
+        Assert.Equal(1, calls);
+        var diagnostics = JsonDocument.Parse(Assert.IsType<string>(error.Data["diagnostics"]));
+        Assert.True(diagnostics.RootElement.GetProperty("deadlineExceeded").GetBoolean());
+        Assert.Equal(50, diagnostics.RootElement.GetProperty("totalTimeoutMs").GetInt32());
+
+        calls = 0;
+        var retryNode = new HttpRequestNode(new HttpClient(new StubHandler((_, _) =>
+        {
+            calls++;
+            if (calls == 1)
+            {
+                var tooMany = new HttpResponseMessage((HttpStatusCode)429);
+                tooMany.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMilliseconds(60));
+                return Task.FromResult(tooMany);
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok") });
+        })));
+        var retried = await Run(retryNode, new(), "{\"url\":\"https://localhost/\",\"retries\":1,\"retryDelayMs\":0}");
+        Assert.Equal(2, calls);
+        Assert.Equal(2L, retried.Outputs["attempts"].Require<long>("attempts"));
+        Assert.True(retried.Outputs["retryAfterMs"].Require<long>("retryAfterMs") >= 50);
     }
 
     [Fact]

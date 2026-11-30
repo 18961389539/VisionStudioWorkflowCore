@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using VisionStudio.Engine.Algorithms;
 
@@ -39,6 +40,9 @@ public sealed class ContourToPointsNode : IVisionNodeExecutor
         }
 
         double stepUsed;
+        var stepRule = "requested";
+        var indexStride = 0;
+        int[]? sourceIndices = null;
         VisionPoint2D[] samples;
         switch (mode.ToLowerInvariant())
         {
@@ -47,39 +51,53 @@ public sealed class ContourToPointsNode : IVisionNodeExecutor
                 samples = closed ? points.Append(points[0]).ToArray() : points;
                 length = Perimeter(points, closed);
                 stepUsed = 0;
+                stepRule = "input-point-spacing";
+                sourceIndices = Enumerable.Range(0, points.Length).Concat(closed ? [0] : []).ToArray();
                 break;
             case "uniform":
                 var stride = Math.Max(1, (int)Math.Ceiling(points.Length / (double)budget));
                 var thinned = new List<VisionPoint2D>();
-                for (var i = 0; i < points.Length; i += stride) thinned.Add(points[i]);
+                var thinnedIndices = new List<int>();
+                for (var i = 0; i < points.Length; i += stride) { thinned.Add(points[i]); thinnedIndices.Add(i); }
                 samples = thinned.Count >= 2 ? thinned.ToArray() : [points[0], points[^1]];
+                if (thinned.Count < 2) thinnedIndices = [0, points.Length - 1];
+                sourceIndices = thinnedIndices.ToArray();
+                indexStride = stride;
                 length = Perimeter(points, closed);
                 stepUsed = 0;
+                stepRule = "index-stride";
                 break;
             case "arclength":
                 samples = ProfileMath.Resample(points, closed, step, budget);
                 length = Perimeter(points, closed);
-                stepUsed = step;
+                // 长度不能整除请求步长时，实际间距由样本数反算：closed=length/L，open=length/(L-1)。
+                stepUsed = length / Math.Max(1, closed ? samples.Length : samples.Length - 1);
+                stepRule = "actual-uniform-spacing";
                 break;
             default:
                 throw new InvalidOperationException($"contour.toPoints resample mode '{mode}' is not supported (arcLength | uniform | everyPoint).");
         }
 
+        var sourceIndicesJson = sourceIndices is null ? null : System.Text.Json.JsonSerializer.Serialize(sourceIndices);
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("pointCount", samples.Length),
-            ("length", length), ("stepUsed", stepUsed), ("resample", mode), ("closed", closed),("sourceClosed",sourceClosed),
+            ("length", length), ("stepUsed", stepUsed), ("stepRule", stepRule), ("requestedStep", step), ("indexStride", indexStride),
+            ("sourceIndexMapped", sourceIndices is not null), ("resample", mode), ("closed", closed),("sourceClosed",sourceClosed),
             ("closurePolicy","closed appends first point only for everyPoint; arcLength excludes duplicate endpoint"),
             ("includesClosingEndpoint",closed && mode.Equals("everyPoint",StringComparison.OrdinalIgnoreCase)),("estimatedCount",estimatedCount),("maxPoints",budget));
+        var outputsByMode = new Dictionary<string, VisionValue>
+        {
+            ["pointList"] = VisionValue.PointList(samples), ["found"] = VisionValue.Boolean(true),
+            ["pointCount"] = VisionValue.Integer(samples.Length), ["length"] = VisionValue.Double(length),
+            ["sourceClosed"] = VisionValue.Boolean(sourceClosed), ["closurePolicy"] = VisionValue.String("explicit closed parameter overrides source; everyPoint repeats first point, arcLength does not"),
+            ["stepUsed"] = VisionValue.Double(stepUsed), ["diagnostics"] = VisionValue.String(diagnostics)
+        };
+        if (sourceIndicesJson is not null) outputsByMode["sourceIndicesJson"] = VisionValue.String(sourceIndicesJson);
         return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
-            {
-                ["pointList"] = VisionValue.PointList(samples), ["found"] = VisionValue.Boolean(true),
-                ["pointCount"] = VisionValue.Integer(samples.Length), ["length"] = VisionValue.Double(length),
-                ["sourceClosed"] = VisionValue.Boolean(sourceClosed), ["closurePolicy"] = VisionValue.String("explicit closed parameter overrides source; everyPoint repeats first point, arcLength does not"),
-                ["stepUsed"] = VisionValue.Double(stepUsed), ["diagnostics"] = VisionValue.String(diagnostics)
-            },
+            outputsByMode,
             new Dictionary<string, object?>
             {
                 ["found"] = true, ["pointCount"] = samples.Length, ["length"] = length, ["stepUsed"] = stepUsed,
+                ["stepRule"] = stepRule, ["indexStride"] = indexStride, ["sourceIndicesJson"] = sourceIndicesJson,
                 ["resample"] = mode, ["closed"] = closed, ["unit"] = "px", ["algorithmBackend"] = "managed",
                 ["diagnostics"] = diagnostics
             },
@@ -109,10 +127,48 @@ public sealed class ArcFitNode : IVisionNodeExecutor
         if (!double.IsFinite(coverageLimit) || coverageLimit is < 0 or > 359) throw new InvalidOperationException("measure.arcFit minCoverageDeg must be 0..359.");
         var maxDeviation = node.GetDouble("maxDeviation", 0);
         if (!double.IsFinite(maxDeviation) || maxDeviation < 0) throw new InvalidOperationException("measure.arcFit maxDeviation must be finite and >= 0 (0 disables the gate).");
+        var fitModel = (node.GetString("fitModel", "arcGap") ?? "arcGap").Trim().ToLowerInvariant();
+        if (fitModel is not ("arcgap" or "fullcircle"))
+            throw new InvalidOperationException("measure.arcFit fitModel must be arcGap or fullCircle.");
+        var fullCircle = fitModel == "fullcircle";
+        var robustFit = node.GetBool("robustFit", false);
+        var minInlierRatio = node.GetDouble("minInlierRatio", 0.6);
+        if (!double.IsFinite(minInlierRatio) || minInlierRatio is <= 0 or > 1)
+            throw new InvalidOperationException("measure.arcFit minInlierRatio must be within (0,1].");
 
         var points = ProfileMath.SelectContour(context, node, false);
         if (points.Distinct().Count() < 4)
             return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, "insufficient-points", nodeType: Type));
+        var sourcePointCount = points.Length;
+        var rejectedPointIndices = new List<int>();
+        if (robustFit)
+        {
+            // 径向 MAD 迭代剔除：噪声弧/短弧里单个毛刺会把代数圆拉偏，先稳健化再拟合。
+            var working = points.Select((point, index) => (Point: point, Index: index)).ToList();
+            for (var iteration = 0; iteration < 3 && working.Count >= 4; iteration++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var fit = JLVisionPointFitting.Circle(working.Select(item => item.Point).ToArray());
+                var fitRadii = working.Select(item => MeasurementMath.Hypot(item.Point.X - fit.X, item.Point.Y - fit.Y)).ToArray();
+                var median = Median(fitRadii);
+                var mad = Median(fitRadii.Select(radius => Math.Abs(radius - median)).ToArray());
+                var limit = Math.Max(1e-6, 3 * 1.4826 * mad);
+                var inliers = working.Where((item, index) => Math.Abs(fitRadii[index] - median) <= limit).ToList();
+                if (inliers.Count == working.Count) break;
+                foreach (var removed in working.Where(item => !inliers.Contains(item))) rejectedPointIndices.Add(removed.Index);
+                working = inliers;
+            }
+            if (working.Count < 4)
+                return ValueTask.FromResult(ToleranceGeometry.Missing(working.Count, "robust-fit-insufficient-inliers", nodeType: Type));
+            var inlierRatio = working.Count / (double)sourcePointCount;
+            if (inlierRatio + 1e-9 < minInlierRatio)
+                return ValueTask.FromResult(ToleranceGeometry.Missing(working.Count, "robust-fit-inlier-ratio-below-limit", new()
+                {
+                    ["inlierCount"] = VisionValue.Integer(working.Count), ["sourcePointCount"] = VisionValue.Integer(sourcePointCount),
+                    ["inlierRatio"] = VisionValue.Double(inlierRatio), ["minInlierRatio"] = VisionValue.Double(minInlierRatio)
+                }, nodeType: Type));
+            points = working.Select(item => item.Point).ToArray();
+        }
 
         var circle = JLVisionPointFitting.Circle(points);
         ToleranceGeometry.Finite(circle.X, circle.Y, circle.Radius);
@@ -127,26 +183,55 @@ public sealed class ArcFitNode : IVisionNodeExecutor
         var internalGaps = angles.Skip(1).Select((angle, i) => angle - angles[i]).OrderBy(value => value).ToArray();
         var typicalGap = internalGaps.Length == 0 ? 0 : internalGaps[internalGaps.Length / 2];
         var discontinuityLimit = Math.Max(2, typicalGap * 6);
-        if (internalGaps.Any(value => value > discontinuityLimit))
-            return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, "multiple-arcs-or-discontinuous-input", nodeType: Type));
-        var gap = angles[0] + 360 - angles[^1];
-        var gapEnd = angles[0]; var gapStart = angles[^1];
-        for (var i = 1; i < angles.Length; i++)
+        // 分段诊断：把角度排序后的连续簇列出来；多段输入在 arcGap 模式下明确失败。
+        var segmentInfos = new List<object>();
+        var segmentStart = 0;
+        for (var i = 1; i <= angles.Length; i++)
         {
-            var candidate = angles[i] - angles[i - 1];
-            if (candidate > gap) { gap = candidate; gapStart = angles[i - 1]; gapEnd = angles[i]; }
+            if (i < angles.Length && angles[i] - angles[i - 1] <= discontinuityLimit) continue;
+            segmentInfos.Add(new
+            {
+                index = segmentInfos.Count,
+                startAngleDeg = Math.Round(((angles[segmentStart] % 360) + 360) % 360, 4),
+                endAngleDeg = Math.Round(((angles[i - 1] % 360) + 360) % 360, 4),
+                pointCount = i - segmentStart,
+                sweepDeg = Math.Round(angles[i - 1] - angles[segmentStart], 4)
+            });
+            segmentStart = i;
         }
-        var sweep = 360 - gap;
-        if (sweep + 1e-9 < coverageLimit)
-            return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, "insufficient-arc-coverage",
-                new() { ["coverageDeg"] = VisionValue.Double(sweep) }, nodeType: Type));
+        var wrapGap = angles[0] + 360 - angles[^1];
+        var segmentsJson = JsonSerializer.Serialize(segmentInfos);
+        if (!fullCircle && segmentInfos.Count > 1)
+            return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, "multiple-arcs-or-discontinuous-input", new()
+            {
+                ["segmentCount"] = VisionValue.Integer(segmentInfos.Count),
+                ["segmentsJson"] = VisionValue.String(segmentsJson),
+                ["discontinuityLimitDeg"] = VisionValue.Double(discontinuityLimit)
+            }, nodeType: Type));
+        double sweep; double gap = 0; double gapStart = 0; double gapEnd = 0;
+        if (fullCircle)
+        {
+            sweep = 360;
+        }
+        else
+        {
+            gap = wrapGap; gapEnd = angles[0]; gapStart = angles[^1];
+            for (var i = 1; i < angles.Length; i++)
+            {
+                var candidate = angles[i] - angles[i - 1];
+                if (candidate > gap) { gap = candidate; gapStart = angles[i - 1]; gapEnd = angles[i]; }
+            }
+            sweep = 360 - gap;
+            if (sweep + 1e-9 < coverageLimit)
+                return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, "insufficient-arc-coverage",
+                    new() { ["coverageDeg"] = VisionValue.Double(sweep), ["segmentsJson"] = VisionValue.String(segmentsJson) }, nodeType: Type));
+        }
 
-        // 弧段端点是"缺口两侧"的角度，正好是采样点的首/末角。
-        // 角度统一归一到 [0,360)：下游不会因为 -180/180 跨零把弧接反。
-        var startItem = ordered.First(item => item.Angle == gapEnd);
-        var endItem = ordered.First(item => item.Angle == gapStart);
-        var startAngle = ((gapEnd % 360) + 360) % 360;
-        var endAngle = ((gapStart % 360) + 360) % 360;
+        // 弧段端点是"缺口两侧"的角度，正好是采样点的首/末角；整圆模型不使用缺口推断。
+        var startItem = fullCircle ? ordered[0] : ordered.First(item => item.Angle == gapEnd);
+        var endItem = fullCircle ? ordered[^1] : ordered.First(item => item.Angle == gapStart);
+        var startAngle = ((startItem.Angle % 360) + 360) % 360;
+        var endAngle = ((endItem.Angle % 360) + 360) % 360;
         var radii = points.Select(p => MeasurementMath.Hypot(p.X - circle.X, p.Y - circle.Y)).ToArray();
         var minimum = radii.Min(); var maximum = radii.Max();
         var rms = Math.Sqrt(radii.Average(r => (r - circle.Radius) * (r - circle.Radius)));
@@ -179,13 +264,24 @@ public sealed class ArcFitNode : IVisionNodeExecutor
             startItem.Point.X - endItem.Point.X,
             startItem.Point.Y - endItem.Point.Y);
         var arcLength = sweep * Math.PI / 180 * circle.Radius;
+        var rejectedPointIndicesJson = JsonSerializer.Serialize(rejectedPointIndices);
+        // 拟合点集有界输出，便于现场核对哪些点参与了拟合。
+        var fitPointsTruncated = ordered.Length > 2000;
+        var fitPointsJson = JsonSerializer.Serialize(ordered.Take(2000).Select(item => new { x = item.Point.X, y = item.Point.Y }));
+        const string radiusUncertaintyKind = "geometric-sensitivity";
 
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("sampleCount", points.Length),
-            ("radius", circle.Radius), ("sweepDeg", sweep), ("coverageDeg", sweep), ("arcLength", arcLength),
+            ("sourcePointCount", sourcePointCount), ("fitModel", fitModel), ("radius", circle.Radius),
+            ("sweepDeg", sweep), ("coverageDeg", sweep), ("arcLength", arcLength),
             ("chordLength", chord), ("deviation", deviation), ("rms", rms), ("conditionNumber", conditionNumber),
-            ("radiusUncertainty", radiusUncertainty), ("observabilityOk", observabilityOk), ("withinTolerance", within),
+            ("radiusUncertainty", radiusUncertainty), ("radiusUncertaintyKind", radiusUncertaintyKind),
+            ("observabilityOk", observabilityOk), ("withinTolerance", within),
             ("angleRange", "[0,360)"), ("sweepDirection", "increasing-angle-from-start-to-end"),
-            ("startPointIndex", startItem.Index), ("endPointIndex", endItem.Index));
+            ("startPointIndex", startItem.Index), ("endPointIndex", endItem.Index),
+            ("segmentCount", segmentInfos.Count), ("segmentsJson", segmentsJson),
+            ("discontinuityLimitDeg", discontinuityLimit), ("gapDeg", gap),
+            ("robustFit", robustFit), ("rejectedPointCount", rejectedPointIndices.Count),
+            ("rejectedPointIndicesJson", rejectedPointIndicesJson), ("fitPointsTruncated", fitPointsTruncated));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -202,6 +298,14 @@ public sealed class ArcFitNode : IVisionNodeExecutor
                 ["maxRadius"] = VisionValue.Double(maximum), ["deviation"] = VisionValue.Double(deviation),
                 ["rms"] = VisionValue.Double(rms), ["conditionNumber"] = VisionValue.Double(conditionNumber),
                 ["radiusUncertainty"] = VisionValue.Double(radiusUncertainty),
+                ["radiusUncertaintyKind"] = VisionValue.String(radiusUncertaintyKind),
+                ["fitModel"] = VisionValue.String(fitModel),
+                ["segmentCount"] = VisionValue.Integer(segmentInfos.Count),
+                ["segmentsJson"] = VisionValue.String(segmentsJson),
+                ["rejectedPointCount"] = VisionValue.Integer(rejectedPointIndices.Count),
+                ["rejectedPointIndicesJson"] = VisionValue.String(rejectedPointIndicesJson),
+                ["fitPointCount"] = VisionValue.Integer(Math.Min(ordered.Length, 2000)),
+                ["fitPointsJson"] = VisionValue.String(fitPointsJson),
                 ["observabilityOk"] = VisionValue.Boolean(observabilityOk),
                 ["withinTolerance"] = VisionValue.Boolean(within),
                 ["diagnostics"] = VisionValue.String(diagnostics)
@@ -210,6 +314,9 @@ public sealed class ArcFitNode : IVisionNodeExecutor
             {
                 ["found"] = true, ["radius"] = circle.Radius, ["sweepDeg"] = sweep, ["arcLength"] = arcLength,
                 ["chordLength"] = chord, ["deviation"] = deviation, ["rms"] = rms, ["sampleCount"] = points.Length,
+                ["fitModel"] = fitModel, ["segmentCount"] = segmentInfos.Count,
+                ["radiusUncertaintyKind"] = radiusUncertaintyKind,
+                ["rejectedPointCount"] = rejectedPointIndices.Count,
                 ["angleRange"] = "[0,360)", ["sweepDirection"] = "increasing-angle-from-start-to-end",
                 ["startPointIndex"] = startItem.Index, ["endPointIndex"] = endItem.Index,
                 ["conditionNumber"] = conditionNumber, ["radiusUncertainty"] = radiusUncertainty,
@@ -218,6 +325,14 @@ public sealed class ArcFitNode : IVisionNodeExecutor
                 ["algorithmBackend"] = "jlvision", ["diagnostics"] = diagnostics
             },
             [new("arc-fit", VisionOverlayType.Circle, X: circle.X, Y: circle.Y, Radius: circle.Radius, Label: $"R{circle.Radius:0.###} @ {sweep:0.#} deg")]));
+    }
+
+    private static double Median(double[] values)
+    {
+        if (values.Length == 0) return 0;
+        var copy = (double[])values.Clone();
+        Array.Sort(copy);
+        return copy.Length % 2 == 1 ? copy[copy.Length / 2] : (copy[copy.Length / 2 - 1] + copy[copy.Length / 2]) / 2;
     }
 }
 
@@ -240,6 +355,9 @@ public sealed class MinimumZoneCircleNode : IVisionNodeExecutor
         if (maxIterations is < 10 or > 10000) throw new InvalidOperationException("measure.mzCircle maxIterations must be within 10..10000.");
         var maxZone = node.GetDouble("maxZoneWidth", 0);
         if (!double.IsFinite(maxZone) || maxZone < 0) throw new InvalidOperationException("measure.mzCircle maxZoneWidth must be finite and >= 0 (0 disables the gate).");
+        var minCoverageDeg = node.GetDouble("minCoverageDeg", 0);
+        if (!double.IsFinite(minCoverageDeg) || minCoverageDeg is < 0 or > 360)
+            throw new InvalidOperationException("measure.mzCircle minCoverageDeg must be within 0..360 (0 disables).");
         var nominalRadius = node.GetDouble("nominalRadius", 0);
         var radiusTolerance = node.GetDouble("radiusTolerance", 0);
         if (!double.IsFinite(nominalRadius) || nominalRadius < 0) throw new InvalidOperationException("measure.mzCircle nominalRadius must be finite and >= 0 (0 keeps the zone-width gate).");
@@ -322,12 +440,14 @@ public sealed class MinimumZoneCircleNode : IVisionNodeExecutor
         var radialDistances = points.Select(point => MeasurementMath.Hypot(point.X - final.Cx, point.Y - final.Cy)).ToArray();
         var innerRadius = radialDistances.Min();
         var outerRadius = radialDistances.Max();
+        // 数值搜索不会让多于一个点精确落在极值半径上，因此“接触”按区宽/精度容差定义。
+        var contactTolerance = Math.Max(Math.Max(precision, 1e-6), final.Width * 0.05);
         var innerContacts = Enumerable.Range(0, points.Length)
-            .Where(index => Math.Abs(radialDistances[index] - innerRadius) <= 1e-9)
+            .Where(index => radialDistances[index] - innerRadius <= contactTolerance)
             .Select(index => new { index, x = Math.Round(points[index].X, 6), y = Math.Round(points[index].Y, 6), radius = Math.Round(radialDistances[index], 6) })
             .ToArray();
         var outerContacts = Enumerable.Range(0, points.Length)
-            .Where(index => Math.Abs(radialDistances[index] - outerRadius) <= 1e-9)
+            .Where(index => outerRadius - radialDistances[index] <= contactTolerance)
             .Select(index => new { index, x = Math.Round(points[index].X, 6), y = Math.Round(points[index].Y, 6), radius = Math.Round(radialDistances[index], 6) })
             .ToArray();
         var contactsJson = JsonSerializer.Serialize(new
@@ -356,15 +476,33 @@ public sealed class MinimumZoneCircleNode : IVisionNodeExecutor
             "zoneWidth" => final.Width <= maxZone + 1e-9,
             _ => false
         };
+        // 接触点验证：极限圆必须由足够多的边界点支撑；短弧即便数学上收敛也不能宣称最小区域。
+        var contactVerificationOk = mode switch
+        {
+            "minimumcircumscribed" => outerContacts.Length >= 2,
+            "maximuminscribed" => innerContacts.Length >= 2,
+            _ => innerContacts.Length >= 2 && outerContacts.Length >= 2
+        };
+        var pointAngles = points.Select(point => ((Math.Atan2(point.Y - final.Cy, point.X - final.Cx) * 180 / Math.PI) % 360 + 360) % 360).Order().ToArray();
+        var largestAngleGap = pointAngles.Length > 1 ? pointAngles[0] + 360 - pointAngles[^1] : 360;
+        for (var index = 1; index < pointAngles.Length; index++) largestAngleGap = Math.Max(largestAngleGap, pointAngles[index] - pointAngles[index - 1]);
+        var angleCoverageDeg = pointAngles.Length > 1 ? Math.Max(0, 360 - largestAngleGap) : 0;
+        var coverageOk = minCoverageDeg <= 0 || angleCoverageDeg + 1e-9 >= minCoverageDeg;
         var evaluationState = gateMetric == "none" ? "not-evaluated" : within ? "pass" : "fail";
-        var found = converged;
-        var reason = !converged ? "not-converged" : evaluationState == "not-evaluated" ? "not-evaluated" : within ? "ok" : "tolerance-exceeded";
+        var found = converged && contactVerificationOk && coverageOk;
+        var reason = !converged ? "not-converged"
+            : !contactVerificationOk ? "contact-verification-insufficient"
+            : !coverageOk ? "insufficient-angular-coverage"
+            : evaluationState == "not-evaluated" ? "not-evaluated" : within ? "ok" : "tolerance-exceeded";
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", found), ("reason", reason), ("mode", mode),
             ("radius", final.Radius), ("zoneWidth", final.Width), ("lsqRadius", lsq.Radius), ("centerShift", shift),
             ("iterations", iterations), ("startCount", starts.Length), ("converged", converged), ("optimalityGap", optimalityGap),
             ("convergenceTolerance", convergenceTolerance), ("sampleCount", points.Length),
             ("gateMetric", gateMetric), ("gateValue", gateValue), ("gateLimit", gateLimit), ("withinTolerance", within),
-            ("evaluationState", evaluationState), ("innerContactCount", innerContacts.Length), ("outerContactCount", outerContacts.Length));
+            ("evaluationState", evaluationState), ("innerContactCount", innerContacts.Length), ("outerContactCount", outerContacts.Length),
+            ("contactVerificationOk", contactVerificationOk), ("angleCoverageDeg", angleCoverageDeg), ("minCoverageDeg", minCoverageDeg),
+            ("coverageOk", coverageOk), ("optimalityBasis", "multi-start deterministic pattern search; not a global-optimum proof"),
+            ("globalOptimalityProven", false));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -373,6 +511,11 @@ public sealed class MinimumZoneCircleNode : IVisionNodeExecutor
                 ["center"] = VisionValue.Point(new VisionPoint2D(final.Cx, final.Cy)), ["radius"] = VisionValue.Double(final.Radius),
                 ["zoneWidth"] = VisionValue.Double(final.Width), ["lsqRadius"] = VisionValue.Double(lsq.Radius),
                 ["centerShift"] = VisionValue.Double(shift), ["iterations"] = VisionValue.Integer(iterations),
+                ["contactVerificationOk"] = VisionValue.Boolean(contactVerificationOk),
+                ["angleCoverageDeg"] = VisionValue.Double(angleCoverageDeg),
+                ["coverageOk"] = VisionValue.Boolean(coverageOk),
+                ["globalOptimalityProven"] = VisionValue.Boolean(false),
+                ["optimalityBasis"] = VisionValue.String("multi-start deterministic pattern search; not a global-optimum proof"),
                 ["converged"] = VisionValue.Boolean(converged), ["optimalityGap"] = VisionValue.Double(optimalityGap),
                 ["startCount"] = VisionValue.Integer(starts.Length),
                 ["gateMetric"] = VisionValue.String(gateMetric), ["evaluationState"] = VisionValue.String(evaluationState),
@@ -503,7 +646,9 @@ public sealed class ContourCurvatureNode : IVisionNodeExecutor
             var variance = windowLengths.Average(value => (value - actualWindowLength) * (value - actualWindowLength));
             windowLengthCv = Math.Sqrt(variance) / actualWindowLength;
         }
-        var windowUniformityOk = windowMode == "arcLength" ? windowLengthCv <= 0.05 : windowLengthCv <= 0.25;
+        // 窗口一致性必须有足够样本支撑：只剩一两个完整窗口时 CV 恒接近 0，不能当作均匀。
+        var windowUniformityOk = windowLengths.Count >= 2
+            && (windowMode == "arcLength" ? windowLengthCv <= 0.05 : windowLengthCv <= 0.25);
         var arcLengths = new double[count];
         for (var index = 1; index < count; index++)
             arcLengths[index] = arcLengths[index - 1]
@@ -564,9 +709,16 @@ public sealed class ContourCurvatureNode : IVisionNodeExecutor
             }
         }
 
-        var within = !toleranceEnabled ? false
-            : minRadiusLimit > 0 ? minEntry.r >= minRadiusLimit : 1 / minEntry.r <= maxCurvatureLimit;
-        var evaluationState = toleranceEnabled ? within ? "pass" : "fail" : "not-evaluated";
+        var limitPassed = minRadiusLimit > 0 ? minEntry.r >= minRadiusLimit : 1 / minEntry.r <= maxCurvatureLimit;
+        var within = toleranceEnabled && windowUniformityOk && limitPassed;
+        var reason = !toleranceEnabled ? "tolerance-disabled"
+            : !windowUniformityOk ? "window-non-uniform"
+            : !limitPassed ? "radius-or-curvature-exceeded"
+            : "ok";
+        var evaluationState = !toleranceEnabled ? "not-evaluated" : reason == "window-non-uniform" ? "insufficient-evidence" : within ? "pass" : "fail";
+        var invalidWindowIndices = Enumerable.Range(0, count).Where(i => !double.IsFinite(radii[i])).Take(256).ToArray();
+        var invalidWindowCount = count - fitted;
+        var invalidWindowRatio = count > 0 ? invalidWindowCount / (double)count : 0;
 
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("sampleCount", count),
             ("minRadius", minEntry.r), ("minRadiusIndex", minEntry.i), ("meanCurvature", meanCurvature),
@@ -575,7 +727,11 @@ public sealed class ContourCurvatureNode : IVisionNodeExecutor
             ("window", window), ("cornerRadius", cornerRadius),
             ("windowMode", windowMode), ("windowLength", windowLengthPx), ("actualWindowLength", actualWindowLength),
             ("windowLengthCv", windowLengthCv), ("windowUniformityOk", windowUniformityOk), ("resampleStepPx", resampleStepPx),
-            ("toleranceEnabled", toleranceEnabled), ("evaluationState", evaluationState), ("withinTolerance", within));
+            ("requestedWindowCount", count), ("fittedWindowCount", fitted), ("windowLengthSampleCount", windowLengths.Count),
+            ("invalidWindowCount", invalidWindowCount), ("invalidWindowRatio", invalidWindowRatio),
+            ("invalidWindowIndicesJson", JsonSerializer.Serialize(invalidWindowIndices)),
+            ("toleranceEnabled", toleranceEnabled), ("reason", reason),
+            ("evaluationState", evaluationState), ("withinTolerance", within));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -595,6 +751,11 @@ public sealed class ContourCurvatureNode : IVisionNodeExecutor
                 ["windowMode"] = VisionValue.String(windowMode), ["windowLength"] = VisionValue.Double(windowLengthPx),
                 ["actualWindowLength"] = VisionValue.Double(actualWindowLength), ["windowLengthCv"] = VisionValue.Double(windowLengthCv),
                 ["windowUniformityOk"] = VisionValue.Boolean(windowUniformityOk),
+                ["requestedWindowCount"] = VisionValue.Integer(count), ["fittedWindowCount"] = VisionValue.Integer(fitted),
+                ["invalidWindowCount"] = VisionValue.Integer(invalidWindowCount),
+                ["invalidWindowRatio"] = VisionValue.Double(invalidWindowRatio),
+                ["invalidWindowIndicesJson"] = VisionValue.String(JsonSerializer.Serialize(invalidWindowIndices)),
+                ["reason"] = VisionValue.String(reason),
                 ["evaluationState"] = VisionValue.String(evaluationState), ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>
@@ -644,6 +805,9 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
         var minUsableLength = node.GetDouble("minUsableLength", 0);
         var minRetainedPoints = node.GetInt("minRetainedPoints", 0);
         var allowTruncatedKernel = node.GetBool("allowTruncatedKernel", false);
+        var reflectTruncationPolicy = (node.GetString("reflectTruncationPolicy", "report") ?? "report").Trim().ToLowerInvariant();
+        if (reflectTruncationPolicy is not ("report" or "fail"))
+            throw new InvalidOperationException("measure.profileFilter reflectTruncationPolicy must be report or fail.");
         if (!double.IsFinite(minUsableLength) || minUsableLength < 0 || minRetainedPoints is < 0 or > 10000000)
             throw new InvalidOperationException("measure.profileFilter minUsableLength/minRetainedPoints must be >= 0 (0 disables each).");
 
@@ -677,6 +841,14 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
         var droppedTailLength = u[^1] - u[end - 1];
         var usableLengthRatio = length > 1e-12 ? usableLength / length : 0;
         // discard 模式下核被截断意味着边缘支撑不足：默认拒绝，只有显式声明才允许。
+        // reflect 模式的核截断此前被静默接受；默认至少显式报告，可配置为失败。
+        if (reflect && kernelTruncated && reflectTruncationPolicy == "fail" && !allowTruncatedKernel)
+            return ValueTask.FromResult(ToleranceGeometry.Missing(retainedPointCount, "kernel-truncated-reflect", new()
+            {
+                ["requestedKernelRadius"] = VisionValue.Integer(requestedRadius),
+                ["effectiveKernelRadius"] = VisionValue.Integer(edge),
+                ["reflectTruncationPolicy"] = VisionValue.String(reflectTruncationPolicy)
+            }, nodeType: Type));
         if (!reflect && kernelTruncated && !allowTruncatedKernel)
             return ValueTask.FromResult(ToleranceGeometry.Missing(retainedPointCount, "kernel-truncated", new()
             {
@@ -740,7 +912,17 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
                 ["unitConversionSource"] = VisionValue.String(calibrated ? "calibrationScale" : "pixel"),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             };
-        if (calibrated) filterOutputs["cutoffPhysical"] = VisionValue.Double(cutoff * calibrationScale);
+        if (calibrated)
+        {
+            // 像素幅值不能直接与物理图纸公差比较：标定后同时给出物理量，供下游判定直接引用。
+            filterOutputs["cutoffPhysical"] = VisionValue.Double(cutoff * calibrationScale);
+            filterOutputs["residualPeakPhysical"] = VisionValue.Double(residualPeak * calibrationScale);
+            filterOutputs["residualRmsPhysical"] = VisionValue.Double(residualRms * calibrationScale);
+            filterOutputs["wavinessPeakPhysical"] = VisionValue.Double(wavinessPeak * calibrationScale);
+            filterOutputs["usableLengthPhysical"] = VisionValue.Double(usableLength * calibrationScale);
+            filterOutputs["actualSampleStepPhysical"] = VisionValue.Double(actualStep * calibrationScale);
+            filterOutputs["physicalUnit"] = VisionValue.String(unit);
+        }
         return ValueTask.FromResult(new NodeExecutorResult(filterOutputs,
             new Dictionary<string, object?>
             {
@@ -751,6 +933,11 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
                 ["wavinessPeak"] = wavinessPeak, ["residualRms"] = residualRms, ["unit"] = unit,
                 ["cutoffSource"] = cutoffSource, ["cutoffDerivationInput"] = cutoffDerivationInput,
                 ["calibrationScale"] = calibrationScale, ["unitConversionSource"] = calibrated ? "calibrationScale" : "pixel",
+                ["residualPeakPhysical"] = calibrated ? residualPeak * calibrationScale : (double?)null,
+                ["residualRmsPhysical"] = calibrated ? residualRms * calibrationScale : (double?)null,
+                ["wavinessPeakPhysical"] = calibrated ? wavinessPeak * calibrationScale : (double?)null,
+                ["usableLengthPhysical"] = calibrated ? usableLength * calibrationScale : (double?)null,
+                ["physicalUnit"] = calibrated ? unit : "px",
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             }));
     }
@@ -877,11 +1064,18 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
         var raOk = maxRa <= 0 || ra <= maxRa;
         var rzOk = maxRz <= 0 || rzValidForRating && rz <= maxRz;
         var within = raOk && rzOk;
-        var reason = raOk && rzOk ? "ok" : !raOk ? "ra-exceeded" : "rz-not-ratable-or-exceeded";
+        var gateEnabled = maxRa > 0 || maxRz > 0;
+        var reason = !gateEnabled ? "tolerance-disabled" : raOk && rzOk ? "ok" : !raOk ? "ra-exceeded" : "rz-not-ratable-or-exceeded";
+        // 横向采样率声明：每个截止波长只有少数几个采样点时，峰谷幅值会被系统性低估（混叠）。
+        // 已强制 cutoff > 2*step（Nyquist 下限），但 2~5 点/波长仍属欠采样风险区。
+        var samplesPerCutoff = cutoff / Math.Max(actualStep, 1e-12);
+        var nyquistOk = samplesPerCutoff > 2;
+        var undersampledRisk = nyquistOk && samplesPerCutoff < 5;
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("sampleCount", window.Length),
             ("cutoff", cutoff), ("evaluationLength", evaluated), ("ra", ra), ("rq", rq), ("rz", rz),
             ("rzWholeWindow", rzWholeWindow), ("rzValidForRating", rzValidForRating), ("rmax", rmax),
-            ("samplingLengths", rzValues.Count), ("withinTolerance", within), ("gateEnabled", maxRa > 0 || maxRz > 0),
+            ("samplingLengths", rzValues.Count), ("withinTolerance", within), ("gateEnabled", gateEnabled),
+            ("raGateEnabled", maxRa > 0), ("rzGateEnabled", maxRz > 0),
             ("evaluationStartIndex", windowStart), ("evaluationEndIndex", windowEnd - 1),
             ("evaluationStartU", u[windowStart]), ("evaluationEndU", u[windowEnd - 1]),
             ("availableStartU", u[start]), ("evaluationStartTruncated", evaluationStartTruncated),
@@ -890,7 +1084,11 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
             ("calibrationScale", calibrationScale), ("calibrationSource", calibrated ? "parameter" : "pixel-default"),
             ("cutoffSource", cutoffSource), ("cutoffDerivationInput", cutoffDerivationInput),
             ("cutoffPhysical", calibrated ? cutoff * calibrationScale : null),
-            ("evaluationLengthPhysical", calibrated ? evaluated * calibrationScale : null));
+            ("evaluationLengthPhysical", calibrated ? evaluated * calibrationScale : null),
+            ("samplesPerCutoff", samplesPerCutoff), ("nyquistOk", nyquistOk),
+            ("nyquistDefinition", "cutoff must exceed 2 sample intervals; >=5 recommended for reliable amplitude"),
+            ("undersampledRisk", undersampledRisk),
+            ("amplitudeBiasRisk", undersampledRisk ? "Ra/Rz may be underestimated" : "none-declared"));
         var roughnessOutputs = new Dictionary<string, VisionValue>
             {
                 ["found"] = VisionValue.Boolean(true), ["sampleCount"] = VisionValue.Integer(window.Length),
@@ -908,7 +1106,9 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
                 ["evaluationSpanRequested"] = VisionValue.Double(requestedLength),
                 ["actualSampleStep"] = VisionValue.Double(actualStep), ["maxObservedInputGap"] = VisionValue.Double(inputGap),
                 ["rzSamplingLengths"] = VisionValue.Integer(rzValues.Count), ["kernelTruncated"] = VisionValue.Boolean(kernelTruncated),
-                ["gateEnabled"] = VisionValue.Boolean(maxRa > 0), ["unit"] = VisionValue.String(unit),
+                ["gateEnabled"] = VisionValue.Boolean(gateEnabled), ["unit"] = VisionValue.String(unit),
+                ["samplesPerCutoff"] = VisionValue.Double(samplesPerCutoff), ["nyquistOk"] = VisionValue.Boolean(nyquistOk),
+                ["undersampledRisk"] = VisionValue.Boolean(undersampledRisk),
                 ["measurementKind"] = VisionValue.String(calibrated ? "calibratedPhysical" : "pixelReadOnly"),
                 ["calibrationScale"] = VisionValue.Double(calibrationScale), ["cutoffSource"] = VisionValue.String(cutoffSource),
                 ["diagnostics"] = VisionValue.String(diagnostics)
@@ -937,8 +1137,10 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
                 ["cutoff"] = cutoff, ["evaluationLength"] = evaluated, ["sampleCount"] = window.Length,
                 ["actualSampleStep"] = actualStep, ["maxObservedInputGap"] = inputGap, ["endEffect"] = endEffect,
                 ["rzSamplingLengths"] = rzValues.Count, ["kernelTruncated"] = kernelTruncated,
-                ["gateEnabled"] = maxRa > 0, ["measurementKind"] = calibrated ? "calibratedPhysical" : "pixelReadOnly",
+                ["gateEnabled"] = gateEnabled, ["measurementKind"] = calibrated ? "calibratedPhysical" : "pixelReadOnly",
                 ["zeroCrossings"] = crossings, ["withinTolerance"] = within, ["maxRa"] = maxRa,
+                ["samplesPerCutoff"] = samplesPerCutoff, ["nyquistOk"] = nyquistOk,
+                ["undersampledRisk"] = undersampledRisk,
                 ["unit"] = unit, ["calibrationScale"] = calibrationScale, ["cutoffSource"] = cutoffSource,
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             }));
@@ -973,10 +1175,16 @@ public sealed class ContourDistanceNode : IVisionNodeExecutor
         if (a.Length < 2 || b.Length < 2)
             return ValueTask.FromResult(ToleranceGeometry.Missing(0, "insufficient-points", nodeType: Type));
 
+        var timer = Stopwatch.StartNew();
         var sa = ProfileMath.Resample(a, closed, step, budget);
         var sb = ProfileMath.Resample(b, closed, step, budget);
         var forward = Sweep(sa, b);
-        var backward = Sweep(sb, a);
+        // 单向模式不承担反向全量扫描；symmetric/bToA 才需要。
+        var backward = direction == "atob" ? new SweepResult(0, 0, 0, default!, default!) : Sweep(sb, a);
+        var targetSegments = closed ? b.Length : b.Length - 1;
+        var reverseSegments = closed ? a.Length : a.Length - 1;
+        var segmentComparisons = (long)sa.Length * targetSegments
+            + (direction == "atob" ? 0 : (long)sb.Length * reverseSegments);
 
         var directedAToB = forward.Max;
         var directedBToA = backward.Max;
@@ -1001,9 +1209,21 @@ public sealed class ContourDistanceNode : IVisionNodeExecutor
         // A source sample is at most half a grid step from any omitted source point.
         var minSamplingErrorBoundPx = step / 2;
         var maxSamplingErrorBoundPx = step;
-        var within = limit <= 0 || reported <= limit;
+        // 采样可能漏掉峰/窄间隙：阈值附近必须按保守上界评价，或明确要求加密复测。
+        var conservativeDistance = reported + maxSamplingErrorBoundPx;
+        var gateEnabled = limit > 0;
+        var denseResampleRequired = gateEnabled && reported <= limit && conservativeDistance > limit;
+        var within = gateEnabled && conservativeDistance <= limit;
+        var reason = !gateEnabled ? "tolerance-disabled"
+            : reported > limit ? "distance-exceeded"
+            : denseResampleRequired ? "dense-resample-required"
+            : "ok";
+        timer.Stop();
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true),
             ("sampleCount", sa.Length + sb.Length), ("mode", mode), ("direction", direction),
+            ("conservativeDistance", conservativeDistance), ("gateEnabled", gateEnabled),
+            ("denseResampleRequired", denseResampleRequired), ("reason", reason),
+            ("segmentComparisons", segmentComparisons), ("elapsedMs", timer.Elapsed.TotalMilliseconds),
             ("directedAToB", directedAToB), ("directedBToA", directedBToA),
             ("symmetricDistance", symmetricDistance), ("symmetricGap", symmetricGap),
             ("minDistance", reportedMinimum), ("maxDistance", reportedMaximum), ("meanDistance", reportedMean),
@@ -1036,6 +1256,10 @@ public sealed class ContourDistanceNode : IVisionNodeExecutor
                 ["farthestArcLengthB"] = VisionValue.Double(farthest.Farthest.TargetArcLength),
                 ["minSamplingErrorBoundPx"] = VisionValue.Double(minSamplingErrorBoundPx),
                 ["maxSamplingErrorBoundPx"] = VisionValue.Double(maxSamplingErrorBoundPx),
+                ["conservativeDistance"] = VisionValue.Double(conservativeDistance),
+                ["denseResampleRequired"] = VisionValue.Boolean(denseResampleRequired),
+                ["reason"] = VisionValue.String(reason),
+                ["segmentComparisons"] = VisionValue.Integer(segmentComparisons),
                 ["withinTolerance"] = VisionValue.Boolean(within), ["diagnostics"] = VisionValue.String(diagnostics)
             };
         return ValueTask.FromResult(new NodeExecutorResult(
@@ -1048,6 +1272,9 @@ public sealed class ContourDistanceNode : IVisionNodeExecutor
                 ["symmetricDistance"] = symmetricDistance, ["symmetricGap"] = symmetricGap,
                 ["sampleCount"] = sa.Length + sb.Length,
                 ["farthestDistance"] = farthest.Farthest.Distance,
+                ["conservativeDistance"] = conservativeDistance, ["denseResampleRequired"] = denseResampleRequired,
+                ["segmentComparisons"] = segmentComparisons, ["reason"] = reason,
+                ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                 ["withinTolerance"] = within, ["limit"] = limit, ["unit"] = "px",
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             },

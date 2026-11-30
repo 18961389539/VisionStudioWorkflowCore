@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
@@ -52,6 +53,27 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
         // Screening is O(rounds x samples) CalibrateHandEye calls. Without a cap a 1000-sample set with
         // successive accepted removals would run ~500k solves and blow the node timeout.
         var maxRejections = node.GetInt("maxRejections", 20);
+        var maxSolverCalls = ProtocolFraming.RequireRange(node.GetInt("maxSolverCalls", 10_000), 1, 500_000, "calibration.handEye3D maxSolverCalls");
+        var maxSolverMs = node.GetDouble("maxSolverMs", 30_000);
+        if (!double.IsFinite(maxSolverMs) || maxSolverMs is < 0 or > 600_000)
+            throw new InvalidOperationException("calibration.handEye3D maxSolverMs must be finite within 0..600000 (0 disables the wall-clock budget).");
+        var solverStarted = Stopwatch.GetTimestamp();
+        var solverCalls = 0;
+        double[] SolveBudgeted(Func<double[]> solve, string stage)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            solverCalls++;
+            if (solverCalls > maxSolverCalls)
+                throw new SolverBudgetExceededException(
+                    $"calibration.handEye3D.solverBudgetExceeded: stage '{stage}' would start solver call {solverCalls}, above maxSolverCalls={maxSolverCalls}. " +
+                    "Reduce maxRejections/sample count or raise the budget explicitly.");
+            var elapsedMs = Stopwatch.GetElapsedTime(solverStarted).TotalMilliseconds;
+            if (maxSolverMs > 0 && elapsedMs > maxSolverMs)
+                throw new SolverBudgetExceededException(
+                    $"calibration.handEye3D.solverBudgetExceeded: stage '{stage}' reached {elapsedMs:0} ms, above maxSolverMs={maxSolverMs:0}. " +
+                    "Reduce maxRejections/sample count or raise the budget explicitly.");
+            return solve();
+        }
         var minRmsImprovement = node.GetDouble("minRmsImprovement", 0.5);
         var crossCheckTranslationLimit = node.GetDouble("crossCheckTranslationLimit", 0);
         var crossCheckRotationLimitDeg = node.GetDouble("crossCheckRotationLimitDeg", 0);
@@ -84,7 +106,7 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
         var rejected = new List<int>();
         var rejectionHistory = new List<object>();
         var rejectionStopReason = outlierRejection != "iterative" ? "not-requested" : maxRejections == 0 ? "disabled" : "max-rejections";
-        var cameraToRobot = SolveSubset(samples, kept, eyeInHand, method);
+        var cameraToRobot = SolveBudgeted(() => SolveSubset(samples, kept, eyeInHand, method), "initial");
         var outlierFloor = 1e-6 * Math.Max(1, robotTranslationSpan);
         if (outlierRejection == "iterative" && maxRejections > 0)
         {
@@ -100,8 +122,8 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
                 {
                     var trial = kept.Where((_, j) => j != k).ToList();
                     double[] trialFit;
-                    try { trialFit = SolveSubset(samples, trial, eyeInHand, method); }
-                    catch (Exception ex) when (ex is OpenCVException or InvalidOperationException) { continue; }
+                    try { trialFit = SolveBudgeted(() => SolveSubset(samples, trial, eyeInHand, method), "trial"); }
+                    catch (Exception ex) when (ex is OpenCVException or InvalidOperationException and not SolverBudgetExceededException) { continue; }
                     var trialRms = KeptTranslationRms(samples, trial, trialFit, eyeInHand);
                     if (trialRms < bestRms) { bestRms = trialRms; bestPosition = k; bestFit = trialFit; }
                 }
@@ -180,11 +202,11 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
         {
             try
             {
-                var crossFit = SolveSubset(samples, kept, eyeInHand, ParseMethod(crossCheckMethodName));
+                var crossFit = SolveBudgeted(() => SolveSubset(samples, kept, eyeInHand, ParseMethod(crossCheckMethodName)), "cross-check");
                 crossCheckTranslationDelta = TranslationDistance(cameraToRobot, crossFit);
                 crossCheckAngleDeltaDeg = RotationDistanceDeg(cameraToRobot, crossFit);
             }
-            catch (Exception ex) when (ex is OpenCVException or InvalidOperationException)
+            catch (Exception ex) when (ex is OpenCVException or InvalidOperationException and not SolverBudgetExceededException)
             {
                 if (crossCheckTranslationLimit > 0 || crossCheckRotationLimitDeg > 0)
                     throw new InvalidOperationException($"Cross-check method {crossCheckMethodName} failed while a publication gate was enabled: {ex.Message}", ex);
@@ -264,13 +286,14 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
             ("crossCheckTranslationLimit", crossCheckTranslationLimit), ("crossCheckRotationLimitDeg", crossCheckRotationLimitDeg),
             ("residualToSpanRatio", residualToSpanRatio), ("unitWarning", unitWarning),
             ("crossCheckMethod", crossCheckMethodName), ("crossCheckTranslationDelta", crossCheckTranslationDelta), ("crossCheckAngleDeltaDeg", crossCheckAngleDeltaDeg),
+            ("solverCalls", solverCalls), ("maxSolverCalls", maxSolverCalls),
+            ("solverElapsedMs", Stopwatch.GetElapsedTime(solverStarted).TotalMilliseconds), ("maxSolverMs", maxSolverMs),
             ("sourceFrame", sourceFrame), ("targetFrame", targetFrame), ("unit", unit));
         outputs["diagnostics"] = VisionValue.String(diag); summary["diagnostics"] = diag;
         return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
     }
 
-    private static HandEyeCalibrationMethod ParseMethod(string name) => name switch
-    {
+    private static HandEyeCalibrationMethod ParseMethod(string name) => name switch    {
         "TSAI" => HandEyeCalibrationMethod.TSAI,
         "PARK" => HandEyeCalibrationMethod.PARK,
         "HORAUD" => HandEyeCalibrationMethod.HORAUD,
@@ -492,3 +515,6 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
     }
     private static double Dot4(double[] a, double[] b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
 }
+
+/// <summary>Distinct from solver/data errors so iterative trial catches cannot swallow a budget stop.</summary>
+internal sealed class SolverBudgetExceededException(string message) : InvalidOperationException(message);

@@ -326,20 +326,21 @@ public sealed class RunCounterPersistence : BackgroundService
         }
     }
 
-    /// <summary>内容有变化才写盘；原子替换由 <see cref="RunCounterSnapshotFile"/> 负责。</summary>
-    public async Task FlushAsync(CancellationToken cancellationToken = default)
+    /// <summary>内容有变化才写盘；原子替换由 <see cref="RunCounterSnapshotFile"/> 负责。返回是否真正持久化。</summary>
+    public async Task<bool> FlushAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var snapshots = _store.Snapshot();
             var json = RunCounterSnapshotFile.Serialize(snapshots);
-            if (string.Equals(json, _lastWritten, StringComparison.Ordinal)) return;
+            if (string.Equals(json, _lastWritten, StringComparison.Ordinal)) return true;
 
             await Task.Run(() => RunCounterSnapshotFile.Save(_path, snapshots), cancellationToken)
                 .ConfigureAwait(false);
             _lastWritten = json;
             MarkWriteSucceeded();
+            return true;
         }
         catch (OperationCanceledException)
         {
@@ -350,6 +351,7 @@ public sealed class RunCounterPersistence : BackgroundService
             // 落盘失败不阻断采集：下一个采样窗口会重试。但失败必须留痕且**可见**——
             // 这条路径以前只记 warning，磁盘满时日志被刷屏、界面又看不到，等于静默失效。
             MarkWriteFailed(ex);
+            return false;
         }
         finally
         {
@@ -462,12 +464,13 @@ public sealed class RunCounterPersistence : BackgroundService
 /// <summary>Adapts the host snapshot writer to the engine's explicit flush contract.</summary>
 public sealed class RunCounterSnapshotFlusher(RunCounterPersistence persistence, IRunCounterStore store) : IRunCounterSnapshotFlusher
 {
-    public async Task<long> FlushAsync(string scope, string counterId, CancellationToken cancellationToken = default)
+    public async Task<RunCounterFlushResult> FlushAsync(string scope, string counterId, CancellationToken cancellationToken = default)
     {
-        await persistence.FlushAsync(cancellationToken).ConfigureAwait(false);
+        var persisted = await persistence.FlushAsync(cancellationToken).ConfigureAwait(false);
         var snapshot = store.Snapshot().FirstOrDefault(item =>
             string.Equals(item.Scope, scope, StringComparison.Ordinal) &&
             string.Equals(item.CounterId, counterId, StringComparison.Ordinal));
-        return snapshot?.Count ?? 0;
+        return new RunCounterFlushResult(persisted, snapshot?.Count ?? 0,
+            persisted ? null : persistence.Status().LastError ?? "snapshot-write-failed");
     }
 }

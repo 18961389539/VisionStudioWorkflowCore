@@ -128,6 +128,9 @@ internal static class FrequencyFilterAlgorithms
                 // 频谱掩膜是周期性的，不能按普通图像边界处理。
                 Cv2.GaussianBlur(mask, mask, new Size(0, 0), options.MaskBlurPx, options.MaskBlurPx, BorderTypes.Wrap);
             if (options.KeepDc) mask.Set(0, 0, 1f);
+            // 诊断必须描述“最终增益大于零”的频谱比例：模糊把硬边界摊成过渡带，
+            // keepDc 又强制放行 DC；沿用原始硬掩膜的计数会在 1xN 高通等场景误报空掩膜。
+            passRatio = (double)Cv2.CountNonZero(mask) / (width * height);
             return mask;
         }
         catch { mask.Dispose(); throw; }

@@ -27,8 +27,9 @@ internal static class P1CompletionCatalog
                 new("maxMembers", "Max Members per Cluster (0=off)", "number", 0, 0, 50000, 1, Group: "Limits", Description: "Bound transitive chain growth; oversized clusters fail or split according to limitPolicy."),
                 new("maxSpanPx", "Max Cluster Span (0=off)", "number", 0, 0, 1e9, 1, Unit: "px", Group: "Limits", Description: "Maximum bounding-box width or height of a cluster; 0 disables."),
                 new("limitPolicy", "Cluster Limit Policy", "select", "fail", Options: [new("Fail", "fail"), new("Split oversized clusters", "split")], Group: "Limits", Description: "fail refuses unbounded clusters; split emits bounded chunks and reports splitClusterCount."),
+                new("maxCandidatePairs", "Max Candidate Pairs", "number", 1000000, 1000, 100000000, 1000, Group: "Limits", Description: "Budget for bounding-box gap evaluations in the x-sweep. Dense overlapping inputs fail explicitly instead of running unbounded."),
             ],
-            "Merge nearby detections into one defect each: two boxes join when the gap between them is at most linkDistancePx. Wire: detections -> detections/count/mergedCount. The merged area is the sum of member areas and the merged perimeter is the sum of member perimeters, so circularity of a cluster is a coarse filter only - rebuild the true outline with region/contour nodes when the shape matters. A cluster keeps its class id only when every member shares it. Deterministic and order-independent (union-find over a spatial bucket grid).",
+            "Merge nearby detections into one defect each: two boxes join when the gap between them is at most linkDistancePx. Wire: detections -> detections/count/mergedCount. The merged area is the sum of member areas and the merged perimeter is the sum of member perimeters, so circularity of a cluster is a coarse filter only - rebuild the true outline with region/contour nodes when the shape matters. A cluster keeps its class id only when every member shares it. Deterministic and order-independent: union-find over an x-sorted sweep, members are reported in source-index order and clusters are sorted by bounding box then smallest member index, so an input permutation does not change the cluster set or its order. Candidate gap evaluations are capped by maxCandidatePairs.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: []),
 
@@ -47,8 +48,12 @@ internal static class P1CompletionCatalog
                     Description: "Ordered rule list; the first matching rule wins. Fields: name, classId, minArea, maxArea, minAspect, maxAspect, minCircularity, maxCircularity. 0 or an omitted field disables that bound. Aspect is long side over short side. Business classId must be 1..10000; 0 is reserved for unclassified."),
                 new("rejectUnclassified", "Reject Unclassified", "boolean", true, Group: "Rules",
                     Description: "Count detections that match no rule as NG (default). Turn it off while tuning a new rule set so unmatched blobs do not fail the part."),
+                new("maxDetections", "Maximum Input Detections", "number", 5000, 1, 50000, 100, Group: "Limits",
+                    Description: "Refuse oversized input lists before building per-detection diagnostics."),
+                new("maxDiagnosticEntries", "Max Diagnostic Entries", "number", 200, 1, 5000, 1, Group: "Limits",
+                    Description: "Upper bound for per-detection rule diagnostics; diagnosticsTruncated reports when entries were dropped. Counts and rule hash are always complete."),
             ],
-            "Grade each detection by an ordered rule table and stamp its class id. Wire: detections -> detections (ClassId set)/ngCount/ok/classCountsJson. Rules are matched on area, aspect ratio and circularity only - intensity-based grading needs a separate node because it requires the source image. Unmatched detections get ClassId=0 (unclassified) and count as NG unless rejectUnclassified is off. Duplicate names, duplicate class ids and inverted ranges fail loudly instead of silently never matching.",
+            "Grade each detection by an ordered rule table and stamp its class id. Wire: detections -> detections (ClassId set)/ngCount/ok/classCountsJson. Rules are matched on area, aspect ratio and circularity only - intensity-based grading needs a separate node because it requires the source image. Unmatched detections get ClassId=0 (unclassified) and count as NG unless rejectUnclassified is off. Duplicate names, duplicate class ids and inverted or out-of-range bounds (aspect < 1, circularity > 1) fail loudly instead of silently never matching. Per-detection diagnostics are capped by maxDiagnosticEntries; the total count and rules hash stay complete.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: []),
 
@@ -86,7 +91,12 @@ internal static class P1CompletionCatalog
                 ], Description: "Mean is the fast default for noise averaging. Median rejects a bright speck that only appears in one frame but costs O(N) per pixel. Min/max suit multi-exposure fusion and dark/bright reference building."),
                 new("maxPixels", "Maximum Input Pixels", "number", 16000000, 1000, 200000000, 1000000, Group: "Limits",
                     Description: "Hard cap on the input area. Median holds every input plus the output in memory, so a full-resolution stack multiplies quickly."),
-            ],
+                new("maxFrameSetMembers", "Maximum FrameSet Cameras", "number", 8, 2, 64, 1, Group: "Limits",
+                    Description: "Reject a synchronized FrameSet with more camera images than this before any fuse buffer is allocated."),
+                new("maxTotalPixels", "Maximum Total Input Pixels", "number", 64000000, 1000, 1000000000, 1000000, Unit: "px", Group: "Limits",
+                    Description: "Cap on input count x frame area. Fusion holds all inputs plus the output, so this prevents a valid per-image size from multiplying into an out-of-memory stack."),
+            
+                new("referenceGrid", "Reference Grid", "text", "", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Fuse registered images pixel by pixel using mean, median, min or max. Images must share size, channel count and depth. Connect two to eight individual image inputs or one synchronized FrameSet. For raw camera images, extract each frame, register and warp it to a shared reference grid, then connect the aligned images to the individual inputs. The default alignment policy checks known coordinate frame metadata, and FrameSet diagnostics list the camera IDs. Mean uses float64 for 32-bit integer, float32 and float64 inputs, float32 for other depths, then converts back to the source depth with saturation. Median supports 8-bit inputs.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: []),
@@ -128,7 +138,12 @@ internal static class P1CompletionCatalog
                     new("Unknown", "unknown"), new("Steady", "steady"), new("Decelerating", "decelerating"),
                     new("Reversing", "reversing"), new("Stopped", "stopped")
                 ], Description: "Robot targets are blocked unless the line is steady, or stopped with zero speed. A connected motionState port overrides this value."),
-            ],
+            
+                new("encoderLatchedAt", "Encoder Latched At", "text", "", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("encoderSampleId", "Encoder Sample Id", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },
+                new("maxEncoderAgeMs", "Max Encoder Age Ms", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("previousEncoderSampleId", "Previous Encoder Sample Id", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },
+                new("triggeredAt", "Triggered At", "text", "", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Conveyor tracking math: encoder counts to engineering position, plus the travel distance accumulated during the trigger delay. Wire: encoder -> position/triggerOffset/compensatedPosition/unit. compensatedPosition is emitted only when the configured line direction is confirmed, the observed direction matches, motion is steady (or stopped at zero speed), and compensationSign agrees with the line direction; otherwise targetAllowed=false and no robot target is published. This node reads no hardware: the host latches the encoder count and direction state, which keeps the calibration in the recipe and out of the camera driver. Failures: countsPerUnit <= 0, negative delay or speed.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: []),
@@ -152,7 +167,16 @@ internal static class P1CompletionCatalog
                 new("reason", VisionDataType.String, Required: false),
                 new("worstPoint", VisionDataType.Point2D), new("withinTolerance", VisionDataType.Boolean),
                 new("diagnostics", VisionDataType.String), Next
-            ],
+            
+                ,new("nominalExtentCoveredRatio", VisionDataType.Double, Required: false),
+                new("nominalExtentKind", VisionDataType.String, Required: false),
+                new("nominalExtentLength", VisionDataType.Double, Required: false),
+                new("outsideNominalExtentCount", VisionDataType.Integer, Required: false),
+                new("outsideNominalExtentIndicesJson", VisionDataType.String, Required: false),
+                new("sampleOrderDirection", VisionDataType.String, Required: false),
+                new("sampleOrderReversals", VisionDataType.Integer, Required: false),
+                new("sampleOrderValid", VisionDataType.Boolean, Required: false),
+                new("sortedForSamplingError", VisionDataType.Boolean, Required: false),],
             [
                 new("mode", "Tolerance Zone", "select", "bilateral", Group: "Zone", Options:
                 [

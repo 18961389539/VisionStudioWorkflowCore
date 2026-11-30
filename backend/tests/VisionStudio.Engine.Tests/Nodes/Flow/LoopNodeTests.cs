@@ -217,6 +217,16 @@ public sealed class LoopNodeTests
     }
 
     [Fact]
+    public void WhileConditionInsideConditionalBranch_ProducesCompileWarning()
+    {
+        var compiled = new VisionWorkflowCompiler(Registry()).Compile(SkippedConditionWorkflow());
+
+        var warning = Assert.Single(compiled.Warnings, item => item.Code == "flow.while.condition-in-branch");
+        Assert.Equal("loop", warning.NodeId);
+        Assert.Contains("lastConditionSampleIteration", warning.Message);
+    }
+
+    [Fact]
     public async Task FreshConditionDoesNotBlockBreakBeforeConditionSource()
     {
         await using var provider = Provider();

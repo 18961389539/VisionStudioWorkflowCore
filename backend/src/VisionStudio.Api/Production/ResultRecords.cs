@@ -18,15 +18,15 @@ public sealed class SqliteResultRecordStore(IVisionStudioDbFactory dbFactory) : 
     public async Task AppendAsync(ResultRecord record, CancellationToken cancellationToken = default)
         => _ = await AppendCoreAsync(record, null, checkConflict: false, cancellationToken);
 
-    public async Task<(string RecordId, int PayloadBytes, bool Reused)> AppendIdempotentAsync(
+    public async Task<(string RecordId, int PayloadBytes, bool Reused, string CommittedPayloadSha256)> AppendIdempotentAsync(
         ResultRecord record, string idempotencyKey, CancellationToken cancellationToken = default)
     {
         ValidateIdempotencyKey(idempotencyKey);
-        var (recordId, payloadBytes, reused, _) = await AppendCoreAsync(record, idempotencyKey, checkConflict: false, cancellationToken);
-        return (recordId, payloadBytes, reused);
+        var (recordId, payloadBytes, reused, _, committedHash) = await AppendCoreAsync(record, idempotencyKey, checkConflict: false, cancellationToken);
+        return (recordId, payloadBytes, reused, committedHash);
     }
 
-    public Task<(string RecordId, int PayloadBytes, bool Reused, bool Conflict)> AppendCheckedIdempotentAsync(
+    public Task<(string RecordId, int PayloadBytes, bool Reused, bool Conflict, string CommittedPayloadSha256)> AppendCheckedIdempotentAsync(
         ResultRecord record, string idempotencyKey, CancellationToken cancellationToken = default)
     {
         ValidateIdempotencyKey(idempotencyKey);
@@ -39,7 +39,7 @@ public sealed class SqliteResultRecordStore(IVisionStudioDbFactory dbFactory) : 
             throw new ArgumentException("Idempotency key must be non-empty and at most 256 characters.", nameof(idempotencyKey));
     }
 
-    private async Task<(string RecordId, int PayloadBytes, bool Reused, bool Conflict)> AppendCoreAsync(
+    private async Task<(string RecordId, int PayloadBytes, bool Reused, bool Conflict, string CommittedPayloadSha256)> AppendCoreAsync(
         ResultRecord record, string? idempotencyKey, bool checkConflict, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -53,7 +53,7 @@ public sealed class SqliteResultRecordStore(IVisionStudioDbFactory dbFactory) : 
         {
             var existing = await db.ResultRecords
                 .Where(x => x.Dataset == record.Dataset && x.IdempotencyKey == idempotencyKey)
-                .Select(x => new { x.Id, x.RecordKey, x.PayloadJson })
+                .Select(x => new { x.Id, x.RecordKey, x.PayloadJson, x.PayloadSha256 })
                 .FirstOrDefaultAsync(cancellationToken);
             if (existing is not null)
             {
@@ -61,7 +61,10 @@ public sealed class SqliteResultRecordStore(IVisionStudioDbFactory dbFactory) : 
                 var conflict = checkConflict && (!string.Equals(existing.RecordKey, record.RecordKey, StringComparison.Ordinal) ||
                     !string.Equals(existing.PayloadJson, record.PayloadJson, StringComparison.Ordinal));
                 if (transaction is not null) await transaction.CommitAsync(cancellationToken);
-                return (existing.Id, bytes, true, conflict);
+                var committedHash = string.IsNullOrWhiteSpace(existing.PayloadSha256)
+                    ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(existing.PayloadJson))).ToLowerInvariant()
+                    : existing.PayloadSha256;
+                return (existing.Id, bytes, true, conflict, committedHash);
             }
         }
 
@@ -88,7 +91,10 @@ public sealed class SqliteResultRecordStore(IVisionStudioDbFactory dbFactory) : 
             ExceptionDispatchInfo.Capture(sqliteEx).Throw();
         }
         if (transaction is not null) await transaction.CommitAsync(cancellationToken);
-        return (record.Id, record.PayloadBytes, false, false);
+        var newHash = string.IsNullOrWhiteSpace(record.PayloadSha256)
+            ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(record.PayloadJson))).ToLowerInvariant()
+            : record.PayloadSha256;
+        return (record.Id, record.PayloadBytes, false, false, newHash);
     }
 
     /// <summary>按数据集读取最近的记录（新的在前）。报表与对账使用，节点不调用。</summary>

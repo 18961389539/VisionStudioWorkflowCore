@@ -55,10 +55,13 @@ public readonly record struct RunCounterReading(long Count, long Total, long Pas
 ///
 /// 线程安全：并行分支可能同时触发同一个计数器，所有读写都在实例锁内完成。
 /// </summary>
+/// <summary>Explicit outcome of a snapshot flush: a count is only "last written" when Persisted=true.</summary>
+public sealed record RunCounterFlushResult(bool Persisted, long LastWrittenCount, string? Error);
+
 public interface IRunCounterSnapshotFlusher
 {
-    /// <summary>Flushes the current counter snapshot and returns the last durably written count.</summary>
-    Task<long> FlushAsync(string scope, string counterId, CancellationToken cancellationToken = default);
+    /// <summary>Flushes the current counter snapshot and reports whether it was durably written.</summary>
+    Task<RunCounterFlushResult> FlushAsync(string scope, string counterId, CancellationToken cancellationToken = default);
 }
 
 public interface IRunCounterStore

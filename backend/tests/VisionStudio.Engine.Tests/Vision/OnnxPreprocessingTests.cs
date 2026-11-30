@@ -70,6 +70,48 @@ public sealed class OnnxPreprocessingTests
     }
 
     [Fact]
+    public void SegmentationLetterboxMappingUsesActualMaskResolutionAndRejectsNonUniformStride()
+    {
+        var exact = OnnxInferenceHelpers.ResolveLetterboxMapMapping(64, 32, 8, 8, 8, 8);
+        Assert.Equal((8, 8), (exact.InputWidth, exact.InputHeight));
+
+        // Stride-4 export: the mask canvas is 160x160 while the model input is 640x640.
+        var downsampled = OnnxInferenceHelpers.ResolveLetterboxMapMapping(64, 32, 160, 160, 640, 640);
+        Assert.Equal((160, 160), (downsampled.InputWidth, downsampled.InputHeight));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            OnnxInferenceHelpers.ResolveLetterboxMapMapping(64, 32, 160, 80, 640, 480));
+
+        // The crop is computed in mask space (8x8), not from the configured 8x8 input only.
+        using var modelMask = new Mat(8, 8, MatType.CV_8UC1, Scalar.All(1));
+        var mapping = new LetterboxMapping(sourceWidth: 4, sourceHeight: 2, inputWidth: 8, inputHeight: 8, letterbox: true);
+        using var cropped = OnnxSegmentationNode.UnletterboxMask(modelMask, mapping);
+        Assert.Equal(new Size(8, 4), cropped.Size());
+    }
+
+    [Fact]
+    public void AnomalyLetterboxCropRemovesPaddingAndRestoresPeakCellCentres()
+    {
+        // 640x480 source letterboxed into 640x640: content rows 80..559. Put a stronger value in
+        // the top padding and a real peak in the content; only the content peak may survive.
+        var map = new float[640 * 640];
+        map[20 * 640 + 320] = 100f;
+        map[320 * 640 + 320] = 1f;
+
+        var crop = OnnxAnomalyNode.CropLetterboxMap(map, 640, 640, 640, 480, 640, 640, letterbox: true, CancellationToken.None);
+
+        Assert.Equal((640, 480), (crop.Width, crop.Height));
+        Assert.Equal((0, 80), (crop.PadX, crop.PadY));
+        var stat = InferenceStats.AnomalyMap(crop.Values, crop.Width, crop.Height, threshold: 0.5);
+        Assert.Equal(1f, stat.Peak, 6);
+        Assert.Equal((320, 240), (stat.PeakX, stat.PeakY));
+
+        // Cell centre + padding, mapped back through the same letterbox transform.
+        Assert.Equal(320.5, crop.Mapping!.Value.ToSourceX(crop.PadX + stat.PeakX + 0.5), 6);
+        Assert.Equal(240.5, crop.Mapping!.Value.ToSourceY(crop.PadY + stat.PeakY + 0.5), 6);
+    }
+
+    [Fact]
     public void SegmentationOverlayBlendsLabelledPixelsAndKeepsBackground()
     {
         using var source = new Mat(1, 2, MatType.CV_8UC3);
@@ -78,7 +120,7 @@ public sealed class OnnxPreprocessingTests
         using var mask = new Mat(1, 2, MatType.CV_8UC1, Scalar.All(0));
         mask.Set(0, 1, (byte)1);
 
-        using var overlay = OnnxSegmentationNode.BuildOverlay(source, mask, maskClassOffset: 0);
+        using var overlay = OnnxSegmentationNode.BuildOverlay(source, mask, maskClassOffset: 0, backgroundClass: 0);
 
         Assert.Equal(source.At<Vec3b>(0, 0), overlay.At<Vec3b>(0, 0));
         var color = InferenceStats.SegmentationColorBgr(2); // classId 1 -> palette slot 2
@@ -86,6 +128,26 @@ public sealed class OnnxPreprocessingTests
         Assert.Equal((byte)((200 + color.B) / 2), blended.Item0);
         Assert.Equal((byte)((210 + color.G) / 2), blended.Item1);
         Assert.Equal((byte)((220 + color.R) / 2), blended.Item2);
+    }
+
+    [Fact]
+    public void SegmentationOverlayDrawsMultiClassClassZeroUnlessConfiguredAsBackground()
+    {
+        using var source = new Mat(1, 2, MatType.CV_8UC3, Scalar.All(0));
+        using var mask = new Mat(1, 2, MatType.CV_8UC1, Scalar.All(0));
+        mask.Set(0, 1, (byte)3);
+
+        // Multi-class class 0 is a real class: automatic background (-1) must colour it.
+        using var automatic = OnnxSegmentationNode.BuildOverlay(source, mask, maskClassOffset: 0);
+        var class0Color = InferenceStats.SegmentationColorBgr(1);
+        Assert.Equal(new Vec3b((byte)(class0Color.B / 2), (byte)(class0Color.G / 2), (byte)(class0Color.R / 2)),
+            automatic.At<Vec3b>(0, 0));
+        Assert.NotEqual(default(Vec3b), automatic.At<Vec3b>(0, 1));
+
+        // Explicit backgroundClass=0 keeps class 0 at the source colour.
+        using var explicitBackground = OnnxSegmentationNode.BuildOverlay(source, mask, maskClassOffset: 0, backgroundClass: 0);
+        Assert.Equal(default(Vec3b), explicitBackground.At<Vec3b>(0, 0));
+        Assert.NotEqual(default(Vec3b), explicitBackground.At<Vec3b>(0, 1));
     }
 
     [Fact]

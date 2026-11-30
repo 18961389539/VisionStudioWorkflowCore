@@ -25,11 +25,6 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
     /// <summary>单条日志的字符上限，防止把整幅 OCR 文本或大 JSON 灌进日志。</summary>
     public const int MaxMessageLength = 4096;
 
-    /// <summary>常见凭据键值对；只遮蔽值，保留键名便于排障时判断字段存在。</summary>
-    private static readonly Regex SensitivePair = new(
-        @"(?i)\b(password|passwd|pwd|token|secret|authorization|api[_-]?key|access[_-]?key)\b(\s*[:=]\s*)([^\s,;]+)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -51,10 +46,10 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
         var redactSensitive = node.GetBool("redactSensitive", true);
         if (redactSensitive)
         {
-            message = Redact(message);
-            stationId = Redact(stationId);
-            batchId = Redact(batchId);
-            measurement = Redact(measurement);
+            message = SecretRedaction.Redact(message);
+            stationId = SecretRedaction.Redact(stationId);
+            batchId = SecretRedaction.Redact(batchId);
+            measurement = SecretRedaction.Redact(measurement);
         }
 
         var sampleEvery = node.GetInt("sampleEvery", 1);
@@ -63,10 +58,11 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
         // 循环内按迭代号采样；warning/error 永远保留，避免把异常样本采没。
         var sampledOut = sampleEvery > 1 && context.LoopIteration is { } loopIteration &&
                          loopIteration % sampleEvery != 0 && severity < 2;
-        var logged = !sampledOut;
+        var reportRecorded = !sampledOut;
+        var hostLogWritten = false;
         var droppedCount = sampledOut ? 1 : 0;
         string? loggerError = null;
-        // 宿主日志：级别映射到 ILogger；logger 失败不得中断检测流程，只降级为 logged=false。
+        // 宿主日志：级别映射到 ILogger；logger 失败不得中断检测流程，只降级为宿主写入=false。
         if (!sampledOut && logger is { } host)
         {
             var hostLevel = severity switch
@@ -79,13 +75,16 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
             try
             {
                 host.Log(hostLevel, "flow.log [{NodeId}] {Message}", node.Id, message);
+                hostLogWritten = true;
             }
             catch (Exception ex)
             {
-                logged = false;
-                loggerError = ex.Message;
+                loggerError = SecretRedaction.Redact(ex.Message);
             }
         }
+        // Legacy `logged` means the entry exists in the run report; hostLogWritten is the separate
+        // proof that ILogger actually accepted it.
+        var logged = reportRecorded;
 
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
@@ -104,6 +103,8 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
             ("sampledOut", sampledOut),
             ("droppedCount", droppedCount),
             ("hostLogger", logger is not null),
+            ("hostLogWritten", hostLogWritten),
+            ("reportRecorded", reportRecorded),
             ("logged", logged),
             ("loggerError", loggerError));
 
@@ -114,6 +115,8 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
                 ["level"] = VisionValue.String(level),
                 ["severity"] = VisionValue.Integer(severity),
                 ["logged"] = VisionValue.Boolean(logged),
+                ["hostLogWritten"] = VisionValue.Boolean(hostLogWritten),
+                ["reportRecorded"] = VisionValue.Boolean(reportRecorded),
                 ["droppedCount"] = VisionValue.Integer(droppedCount),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
@@ -129,6 +132,8 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
                 ["batchId"] = batchId,
                 ["measurement"] = measurement,
                 ["logged"] = logged,
+                ["hostLogWritten"] = hostLogWritten,
+                ["reportRecorded"] = reportRecorded,
                 ["droppedCount"] = droppedCount,
                 ["sampleEvery"] = sampleEvery,
                 ["loopIteration"] = context.LoopIteration,
@@ -141,8 +146,6 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
         => context.TryGetValue(name, out var connected)
             ? connected.Require<string>(name)
             : node.GetString(name, string.Empty);
-
-    private static string Redact(string text) => SensitivePair.Replace(text, match => match.Groups[1].Value + match.Groups[2].Value + "***");
 
     /// <summary>严格解析级别：接受 debug/info/warning（含 warn 别名）/error，拼错时明确失败而不是默认成 info。</summary>
     private static (string Level, int Severity) ReadLevel(NodeDefinition node)
@@ -159,6 +162,40 @@ public sealed class FlowLogNode(ILogger<FlowLogNode>? logger = null) : IVisionNo
     }
 
     private static string Clip(string text) => text.Length <= 200 ? text : text[..200] + "…";
+}
+
+/// <summary>
+/// Shared secret masking for everything that reaches logs, run reports or observers.
+/// Masking only values keeps key names visible for troubleshooting.
+/// </summary>
+internal static class SecretRedaction
+{
+    private static readonly Regex SensitivePair = new(
+        @"(?i)\b(password|passwd|pwd|token|secret|authorization|api[_-]?key|access[_-]?key)\b(\s*[:=]\s*)([^\s,;&]+)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex BearerToken = new(
+        @"(?i)\b(bearer)\s+[A-Za-z0-9\-._~+/]+=*", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex BasicToken = new(
+        @"(?i)\b(basic)\s+[A-Za-z0-9+/]+=*", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex UrlUserInfo = new(
+        @"(?i)(https?://)[^/\s@]+@", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex SensitiveQuery = new(
+        @"(?i)([?&](?:token|access_token|api[_-]?key|key|secret|signature|sig|password)=)[^&\s]+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex SmtpPassword = new(
+        @"(?i)\b(smtp[_-]?(?:password|passwd|pwd))\b(\s*[:=]\s*)([^\s,;&]+)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    public static string Redact(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        text = UrlUserInfo.Replace(text, "$1***:***@");
+        text = BearerToken.Replace(text, "$1 ***");
+        text = BasicToken.Replace(text, "$1 ***");
+        text = SensitiveQuery.Replace(text, "$1***");
+        text = SmtpPassword.Replace(text, match => match.Groups[1].Value + match.Groups[2].Value + "***");
+        return SensitivePair.Replace(text, match => match.Groups[1].Value + match.Groups[2].Value + "***");
+    }
 }
 
 /// <summary>
@@ -206,8 +243,11 @@ public sealed class FlowFailNode : IVisionNodeExecutor
             throw new InvalidOperationException($"flow.fail message must be at most {MaxMessageLength} characters.");
         message = Sanitize(message);
         if (message.Length == 0) message = "Workflow stopped by flow.fail.";
+        // Failure text reaches reports/observers verbatim; mask credentials without changing the failure code.
+        message = SecretRedaction.Redact(message);
 
         var details = ReadDetails(context, node);
+        if (details is not null) details = SecretRedaction.Redact(details);
 
         // 抛出前不写任何输出：运行器把它记成失败节点，并把 intentional/failureCode 写进运行报表。
         throw new IntentionalWorkflowFailureException(code, $"[{code}] {message}", details);

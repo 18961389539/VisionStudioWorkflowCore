@@ -47,10 +47,46 @@ public sealed class InferenceNodeOnnxTests
         AssertKeypoint(keypoints[5], 5, 20, 12, 0.9);
         AssertKeypoint(keypoints[6], 6, 44, 12, 0.8);
         AssertKeypoint(keypoints[7], 7, 20, 24, 0.2);
+        Assert.True(keypoints[5].GetProperty("confidenceVisible").GetBoolean());
+        Assert.True(keypoints[5].GetProperty("inBounds").GetBoolean());
+        Assert.True(keypoints[5].GetProperty("visible").GetBoolean());
+        Assert.False(keypoints[7].GetProperty("confidenceVisible").GetBoolean());
+        Assert.True(keypoints[7].GetProperty("inBounds").GetBoolean());
+        Assert.False(keypoints[7].GetProperty("visible").GetBoolean());
+        Assert.True(withSkeleton.Outputs.ContainsKey("diagnostics"));
+        using var poseDiagnostics = JsonDocument.Parse(withSkeleton.Outputs["diagnostics"].Require<string>("diagnostics"));
+        Assert.Equal("yolo", poseDiagnostics.RootElement.GetProperty("layout").GetString());
+        Assert.True(poseDiagnostics.RootElement.GetProperty("outOfBoundsKeypointCount").GetInt32() >= 0);
 
         Assert.NotEqual(default(Vec3b), overlay.Mat.At<Vec3b>(12, 32));
         Assert.Equal(default(Vec3b), pointsOnly.Mat.At<Vec3b>(12, 32));
         Assert.Equal(default(Vec3b), overlay.Mat.At<Vec3b>(24, 20));
+    }
+
+    [Fact]
+    public void PoseOverlayNeverDrawsOrConnectsKeypointsOutsideTheImage()
+    {
+        using var source = new Mat(20, 20, MatType.CV_8UC3, Scalar.All(0));
+        // Everything except keypoints 0 and 1 is parked far outside; the box is outside too,
+        // so only keypoint 1 may change pixels. If bounds filtering regressed, the edge (0,1)
+        // would leave a visible stroke through (5,10).
+        var keypoints = new double[17 * 3];
+        for (var k = 0; k < 17; k++)
+        {
+            keypoints[k * 3] = -100;
+            keypoints[k * 3 + 1] = -100;
+            keypoints[k * 3 + 2] = 1.0;
+        }
+        keypoints[0 * 3] = -5; keypoints[0 * 3 + 1] = 5;   // out of bounds, edge (0,1)
+        keypoints[1 * 3] = 15; keypoints[1 * 3 + 1] = 15;  // in bounds
+        var pose = new OnnxPoseNode.PoseCandidate(100, 100, 120, 120, 0.9, 0, keypoints, 100, 100, 120, 120);
+
+        using var overlay = OnnxPoseNode.BuildPoseOverlay(source, [pose], numKeypoints: 17, keypointDims: 3,
+            keypointThreshold: 0.5, drawSkeleton: true);
+
+        Assert.NotEqual(default(Vec3b), overlay.At<Vec3b>(15, 15));
+        Assert.Equal(default(Vec3b), overlay.At<Vec3b>(10, 5));
+        Assert.Equal(default(Vec3b), overlay.At<Vec3b>(0, 0));
     }
 
     [Theory]
@@ -99,6 +135,12 @@ public sealed class InferenceNodeOnnxTests
         Assert.Equal("row-major, alternating background/foreground runs", root.GetProperty("maskRunOrder").GetString());
         var instances = root.GetProperty("instances").EnumerateArray().ToArray();
         Assert.Equal(new[] { 0, 1 }, instances.Select(instance => instance.GetProperty("classId").GetInt32()));
+        var instanceIds = instances.Select(instance => instance.GetProperty("instanceId").GetString()).ToArray();
+        Assert.All(instanceIds, id => Assert.False(string.IsNullOrWhiteSpace(id)));
+        Assert.Equal(instanceIds.Length, instanceIds.Distinct().Count());
+        var ownershipIds = root.GetProperty("ownership").EnumerateArray()
+            .Select(entry => entry.GetProperty("instanceId").GetString()).ToArray();
+        Assert.Equal(instanceIds, ownershipIds);
         Assert.All(instances, instance =>
         {
             Assert.Equal(384, instance.GetProperty("area").GetInt32());
@@ -108,6 +150,15 @@ public sealed class InferenceNodeOnnxTests
             Assert.Equal(64 * 32, runs.Sum());
             Assert.Equal(384, runs.Where((_, index) => index % 2 == 1).Sum());
         });
+
+        // Stable content ids: re-running the same frame yields the same ids in the same order.
+        var rerun = await Run(new OnnxInstanceSegmentationNode(), "inference-instance-seg.onnx",
+            ("outputName", useNamedOutputs ? "instances" : ""),
+            ("protoOutputName", useNamedOutputs ? "prototypes" : ""),
+            ("includeMaskRuns", true));
+        using var rerunDetail = JsonDocument.Parse(rerun.Outputs["instances"].Require<VisionJson>("instances").Text);
+        Assert.Equal(instanceIds, rerunDetail.RootElement.GetProperty("instances").EnumerateArray()
+            .Select(instance => instance.GetProperty("instanceId").GetString()).ToArray());
 
         // result is a decode summary; the instance payload is emitted once, on the instances port.
         using var resultDoc = JsonDocument.Parse(result.Outputs["result"].Require<string>("result"));

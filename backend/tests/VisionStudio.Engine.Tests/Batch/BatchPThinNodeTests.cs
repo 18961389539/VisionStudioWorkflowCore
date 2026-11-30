@@ -110,10 +110,93 @@ public sealed class BatchPThinNodeTests
         await using var manager = new RobotManager();
         manager.Register(new VirtualAbbRobotAdapter());
         var node = new RobotCurrentPoseNode(manager);
-        var result = await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", """{"robotId":"virtual-abb-1"}"""), CancellationToken.None);
+        var result = await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", """{"robotId":"virtual-abb-1","autoConnect":true}"""), CancellationToken.None);
         Assert.Contains("robot.currentPose", (string)result.Outputs["diagnostics"].Value!);
         Assert.Equal("Connected", result.Outputs["connection"].Value);
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", """{"robotId":"  "}"""), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RobotCurrentPose_ValidatesPoseAndHandshakeFreshnessAndSequence()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var descriptor = new RobotDescriptor(
+            "fake", "Fake", "V", "M", "sim", "RobotBase", "mm",
+            RobotConnectionState.Connected, RobotHandshakeState.Ready,
+            new RobotHandshakeSignals(now, CommandId: 5),
+            new VisionCoordinatePose2D(1, 2, 0, "RobotBase", "mm"), null, 5, false, false, null,
+            new RobotRuntimeSettings(), new RobotCapabilities(), now, Simulated: true);
+        var adapter = new FakePoseAdapter(descriptor);
+        await using var manager = new RobotManager();
+        manager.Register(adapter);
+        var node = new RobotCurrentPoseNode(manager);
+        const string gates = """{"robotId":"fake","maxPoseAgeMs":1000,"maxHandshakeAgeMs":1000}""";
+
+        var ok = await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", gates), CancellationToken.None);
+        Assert.True((bool)ok.Outputs["dataFresh"].Value!);
+        Assert.True((bool)ok.Outputs["simulated"].Value!);
+        Assert.Contains("capabilities", ok.Outputs["diagnostics"].Require<string>("diagnostics"));
+
+        // Fresh descriptor, old handshake: only the handshake gate may fail.
+        adapter.Descriptor = descriptor with
+        {
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Handshake = new RobotHandshakeSignals(DateTimeOffset.UtcNow.AddSeconds(-10), CommandId: 6)
+        };
+        var staleHandshake = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", gates), CancellationToken.None));
+        Assert.Contains("handshake data is stale", staleHandshake.Message);
+
+        // Fresh handshake, old pose snapshot: only the pose gate may fail.
+        adapter.Descriptor = descriptor with
+        {
+            UpdatedAt = DateTimeOffset.UtcNow.AddSeconds(-10),
+            Handshake = new RobotHandshakeSignals(DateTimeOffset.UtcNow, CommandId: 7)
+        };
+        var stalePose = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", gates), CancellationToken.None));
+        Assert.Contains("pose data is stale", stalePose.Message);
+
+        // Command ids must not move backwards between reads.
+        adapter.Descriptor = descriptor with
+        {
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Handshake = new RobotHandshakeSignals(DateTimeOffset.UtcNow, CommandId: 4)
+        };
+        var regressed = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", gates), CancellationToken.None));
+        Assert.Contains("sequenceRegressed", regressed.Message);
+
+        // Reading must not connect by default.
+        adapter.Descriptor = descriptor with { ConnectionState = RobotConnectionState.Disconnected, UpdatedAt = DateTimeOffset.UtcNow };
+        var noReconnect = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await node.ExecuteAsync(Ctx(new()), Def("robot.currentPose", """{"robotId":"fake"}"""), CancellationToken.None));
+        Assert.Contains("Auto Connect", noReconnect.Message);
+    }
+
+    private sealed class FakePoseAdapter(RobotDescriptor descriptor) : IRobot2DAdapter
+    {
+        public RobotDescriptor Descriptor { get; set; } = descriptor;
+        public string Id => Descriptor.Id;
+        public string Name => Descriptor.Name;
+        public string Vendor => Descriptor.Vendor;
+        public string Model => Descriptor.Model;
+        public string Driver => Descriptor.Driver;
+        public string BaseFrame => Descriptor.BaseFrame;
+        public string Unit => Descriptor.Unit;
+        public RobotCapabilities Capabilities => Descriptor.Capabilities;
+        public RobotDescriptor Snapshot() => Descriptor;
+        public Task ConnectAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task DisconnectAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ApplySettingsAsync(RobotRuntimeSettings settings, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<RobotCommandReceipt> SendTargetAsync(VisionRobotTarget2D target, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<RobotCommandReceipt> MoveToAsync(VisionRobotTarget2D target, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task AcknowledgeAsync(long commandId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ResetFaultAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

@@ -86,7 +86,10 @@ public sealed class CustomConvolutionNode : IVisionNodeExecutor
             throw new InvalidOperationException($"image.convolve anchorX must be -1 (center) or 0..{cols - 1}.");
         if (anchorY < -1 || anchorY >= rows)
             throw new InvalidOperationException($"image.convolve anchorY must be -1 (center) or 0..{rows - 1}.");
-        var anchor = anchorX < 0 || anchorY < 0 ? (Point?)null : new Point(anchorX, anchorY);
+        if (anchorX < 0 != anchorY < 0)
+            throw new InvalidOperationException(
+                $"image.convolve anchorX/anchorY must both be -1 (auto centre) or both be explicit coordinates; got anchorX={anchorX}, anchorY={anchorY}. OpenCV has no half-auto anchor.");
+        var anchor = anchorX < 0 ? (Point?)null : new Point(anchorX, anchorY);
 
         var borderType = node.GetString("borderType", "reflect101").Trim().ToLowerInvariant();
         var border = borderType switch
@@ -105,8 +108,7 @@ public sealed class CustomConvolutionNode : IVisionNodeExecutor
 
         return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
         {
-            (int Low, int High, double Ratio) saturation = source.Mat.Depth() == MatType.CV_8U
-                ? PreprocessP1Diagnostics.ByteSaturation(image.Mat, 255) : (0, 0, 0);
+            var saturation = PreprocessP1Diagnostics.Saturation(image.Mat);
             var diagnostics = CoordinateValidation.Diagnostics(
                 Type,
                 ("kernelWidth", cols), ("kernelHeight", rows), ("kernelSum", kernelSum),
@@ -115,7 +117,9 @@ public sealed class CustomConvolutionNode : IVisionNodeExecutor
                 ("anchorX", anchor?.X ?? cols / 2), ("anchorY", anchor?.Y ?? rows / 2),
                 ("anchorMode", anchor is null ? "center" : "explicit"),
                 ("inputMin", inputRange.Min), ("inputMax", inputRange.Max),
-                ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High), ("saturatedRatio", saturation.Ratio),
+                ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High),
+                ("saturatedRatio", saturation.Ratio), ("nonFinitePixels", saturation.NonFinite),
+                ("saturationDomain", saturation.Domain),
                 ("borderType", borderType), ("elapsedMs", timer.Elapsed.TotalMilliseconds));
             return new NodeExecutorResult(
                 new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
@@ -223,8 +227,8 @@ public sealed class FftFilterNode : IVisionNodeExecutor
         }).ToArray();
         var channelMeansJson = System.Text.Json.JsonSerializer.Serialize(channelMeans);
         var outputRange = PreprocessP1Diagnostics.Range(image.Mat);
-        var saturatedHigh = 0;
-        var saturatedLow = 0;
+        long saturatedHigh = 0;
+        long saturatedLow = 0;
         if (source.Mat.Depth() == MatType.CV_8U)
         {
             var saturation = PreprocessP1Diagnostics.ByteSaturation(image.Mat, 255);

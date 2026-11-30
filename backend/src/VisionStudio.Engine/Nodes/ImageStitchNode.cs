@@ -37,6 +37,15 @@ public sealed class ImageStitchNode : IVisionNodeExecutor
         var maxInputPixels = node.GetInt("maxInputPixels", 64_000_000);
         if (maxInputPixels is < 1 or > 500_000_000)
             throw new InvalidOperationException("image.stitch maxInputPixels must be within 1..500000000.");
+        var maxOutputPixels = node.GetInt("maxOutputPixels", 64_000_000);
+        if (maxOutputPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("image.stitch maxOutputPixels must be within 1000..500000000.");
+        var maxPairRetries = node.GetInt("maxPairRetries", 8);
+        if (maxPairRetries is < 0 or > 64)
+            throw new InvalidOperationException("image.stitch maxPairRetries must be within 0..64.");
+        var pairDiagnosticBudgetMs = node.GetDouble("pairDiagnosticBudgetMs", 2000);
+        if (!double.IsFinite(pairDiagnosticBudgetMs) || pairDiagnosticBudgetMs is < 0 or > 60_000)
+            throw new InvalidOperationException("image.stitch pairDiagnosticBudgetMs must be 0 (off) or within 1..60000.");
         var portPolicy = node.GetString("portPolicy", "reject").Trim().ToLowerInvariant();
         if (portPolicy is not ("reject" or "compact"))
             throw new InvalidOperationException("image.stitch portPolicy must be reject or compact.");
@@ -108,8 +117,18 @@ public sealed class ImageStitchNode : IVisionNodeExecutor
             if (status != Stitcher.Status.OK)
             {
                 var pairDiagnostics = new List<object>();
+                var pairTimer = Stopwatch.StartNew();
+                var pairRetriesSkipped = 0;
+                var pairBudgetExhausted = false;
                 for (var index = 0; index + 1 < copies.Count; index++)
                 {
+                    if (pairDiagnostics.Count >= maxPairRetries || (pairDiagnosticBudgetMs > 0 && pairTimer.Elapsed.TotalMilliseconds >= pairDiagnosticBudgetMs))
+                    {
+                        pairBudgetExhausted = true;
+                        pairRetriesSkipped = copies.Count - 1 - index;
+                        break;
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
                     using var pairStitcher = Stitcher.Create(mode == "scans" ? Stitcher.Mode.Scans : Stitcher.Mode.Panorama);
                     using var pairOutput = new Mat();
                     var pairStatus = pairStitcher.Stitch([copies[index], copies[index + 1]], pairOutput);
@@ -125,10 +144,14 @@ public sealed class ImageStitchNode : IVisionNodeExecutor
                 }
                 var pairJson = System.Text.Json.JsonSerializer.Serialize(pairDiagnostics);
                 throw new InvalidOperationException(
-                    $"image.stitch failed with {status}; check overlap, texture and ordering, or switch mode between panorama and scans. Pair diagnostics: {pairJson}");
+                    $"image.stitch failed with {status}; check overlap, texture and ordering, or switch mode between panorama and scans. " +
+                    $"Pair diagnostics: {pairJson} (attempted={pairDiagnostics.Count}, skipped={pairRetriesSkipped}, budgetExhausted={pairBudgetExhausted}).");
             }
             if (panorama.Empty())
                 throw new InvalidOperationException("image.stitch produced an empty panorama.");
+            if ((long)panorama.Width * panorama.Height > maxOutputPixels)
+                throw new InvalidOperationException(
+                    $"image.stitch.panoramaPixelBudgetExceeded: panorama is {panorama.Width}x{panorama.Height} ({(long)panorama.Width * panorama.Height} px), above maxOutputPixels={maxOutputPixels}; downscale inputs or raise the budget.");
 
             Mat? stitched = panorama;
             panorama = null;
@@ -166,6 +189,9 @@ public sealed class ImageStitchNode : IVisionNodeExecutor
                     ("inputSources", inputSources), ("cameraIds", cameraIds), ("cameraOrder", cameraOrder),
                     ("inputContracts", inputContracts),
                     ("portPolicy", portPolicy), ("cameraOrderMode", cameraOrderMode),
+                    ("maxInputPixels", maxInputPixels), ("maxOutputPixels", maxOutputPixels),
+                    ("maxPairRetries", maxPairRetries), ("pairDiagnosticBudgetMs", pairDiagnosticBudgetMs),
+                    ("outputPixels", (long)result.Width * result.Height),
                     ("width", result.Width),
                     ("height", result.Height),
                     ("channels", result.Mat.Channels()),

@@ -225,7 +225,17 @@ public sealed class ContourThicknessTests
         Assert.False(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
         Assert.False(result.Outputs["coverageComplete"].Require<bool>("coverageComplete"));
         Assert.Equal(reason, result.Outputs["reason"].Require<string>("reason"));
-        Assert.Equal("[]", result.Outputs["samplesJson"].Require<string>("samplesJson"));
+        // P1：pairing 失败保留有界部分样本与无效索引；其它失败仍不发布任何样本。
+        if (reason.EndsWith("-pairing-failed", StringComparison.Ordinal))
+        {
+            using var samples = JsonDocument.Parse(result.Outputs["samplesJson"].Require<string>("samplesJson"));
+            Assert.True(samples.RootElement.ValueKind == JsonValueKind.Array);
+            Assert.NotEqual("[]", result.Outputs["invalidSampleIndicesJson"].Require<string>("invalidSampleIndicesJson"));
+        }
+        else
+        {
+            Assert.Equal("[]", result.Outputs["samplesJson"].Require<string>("samplesJson"));
+        }
         foreach (var key in new[] { "minThickness", "maxThickness", "meanThickness", "stdDev", "variation", "minLine", "minInnerPoint", "minOuterPoint" })
             Assert.False(result.Outputs.ContainsKey(key), key);
     }

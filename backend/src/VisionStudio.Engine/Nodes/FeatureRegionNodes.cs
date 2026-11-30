@@ -156,6 +156,9 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
             ["binMin"] = VisionValue.Double(0), ["binMax"] = VisionValue.Double(255),
             ["cdfLast"] = VisionValue.Double(cdf[^1]),
             ["percentileMethod"] = VisionValue.String(percentileMethod == "linear" ? "linear" : "nearestRank"),
+            ["percentileDefinition"] = VisionValue.String(percentileMethod == "linear"
+                ? "linear: order statistic at p*(n-1), interpolated between floor/ceil ranks"
+                : "nearestRank: ceil(p*n)-th sample value (1-based)"),
             ["sourceKind"] = VisionValue.String(sourceKind),
             ["regionApplied"] = VisionValue.Boolean(regionApplied),
             ["domainPixelCount"] = VisionValue.Integer(count),
@@ -182,7 +185,11 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
         }
         var diag = CoordinateValidation.Diagnostics(Type, ("found", count > 0), ("pixelCount", count), ("lowPercent", low), ("highPercent", high),
             ("mean", meanOut), ("stdDev", stdOut), ("percentileLow", lowOut), ("percentileHigh", highOut),
-            ("percentileMethod", percentileMethod), ("histogramSchemaVersion", 1),
+            ("percentileMethod", percentileMethod),
+            ("percentileDefinition", percentileMethod == "linear"
+                ? "linear: order statistic at p*(n-1), interpolated between floor/ceil ranks"
+                : "nearestRank: ceil(p*n)-th sample value (1-based)"),
+            ("histogramSchemaVersion", 1),
             ("binMin", 0), ("binMax", 255), ("cdfLast", cdf[^1]),
             ("sourceKind", sourceKind), ("regionApplied", regionApplied),
             ("domainPixelCount", count), ("sourcePixelCount", sourcePixelCount),
@@ -196,17 +203,35 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
         double Quantile(double percent)
         {
             if (count == 0) return 0;
-            var target = percentileMethod == "linear" ? percent / 100.0 * count : Math.Max(1d, percent / 100 * count);
-            long sum = 0;
+            if (percentileMethod != "linear")
+            {
+                // nearestRank：第 ceil(p*n) 个（1 基）样本值。
+                var rank = Math.Max(1d, Math.Ceiling(percent / 100d * count));
+                long cumulativeRank = 0;
+                for (var i = 0; i < bins.Length; i++)
+                {
+                    cumulativeRank += bins[i];
+                    if (cumulativeRank >= rank) return i;
+                }
+                return 255;
+            }
+            // linear：按 (n-1) 插值口径：position=p*(n-1)，在第 floor/ceil 两个顺序统计量之间线性插值。
+            var position = percent / 100d * (count - 1);
+            var lowerRank = (long)Math.Floor(position);
+            var upperRank = Math.Min(count - 1, lowerRank + 1);
+            var fraction = position - lowerRank;
+            var lowerValue = OrderStatistic(lowerRank);
+            var upperValue = OrderStatistic(upperRank);
+            return Math.Clamp(lowerValue + fraction * (upperValue - lowerValue), 0, 255);
+        }
+
+        double OrderStatistic(long zeroBasedRank)
+        {
+            long cumulative = 0;
             for (var i = 0; i < bins.Length; i++)
             {
-                var before = sum;
-                sum += bins[i];
-                if (sum < target) continue;
-                if (percentileMethod == "nearestrank" || sum == before) return i;
-                // CDF 线性插值：结果落在 (i-1, i] 区间，8 位灰度以下也能表达亚灰度分位。
-                var fraction = (target / count - before / (double)count) / (sum / (double)count - before / (double)count);
-                return Math.Clamp((i - 1) + fraction, 0, 255);
+                cumulative += bins[i];
+                if (cumulative > zeroBasedRank) return i;
             }
             return 255;
         }
@@ -228,6 +253,21 @@ public sealed class RegionFromRoiNode : IVisionNodeExecutor
             throw new InvalidOperationException("ROI canvas must be 1..16384 per axis and at most 64000000 pixels.");
         var roi = context.TryGetValue("roi", out var input) ? input.Require<VisionRoi>("roi") : node.GetRoi();
         if (roi is null) throw new InvalidOperationException("Connect a ROI or configure a valid roi parameter.");
+        var maxRoiPoints = node.GetInt("maxRoiPoints", 100_000);
+        if (maxRoiPoints is < 1 or > 1_000_000)
+            throw new InvalidOperationException("region.fromRoi maxRoiPoints must be within 1..1000000.");
+        var maxBrushOperations = node.GetInt("maxBrushOperations", 10_000);
+        if (maxBrushOperations is < 0 or > 100_000)
+            throw new InvalidOperationException("region.fromRoi maxBrushOperations must be within 0..100000.");
+        var polygonPoints = roi.Points?.Count ?? 0;
+        var brushPoints = roi.Strokes?.Sum(stroke => stroke.Points?.Count ?? 0) ?? 0;
+        var brushOperations = roi.Strokes?.Count ?? 0;
+        if (polygonPoints + brushPoints > maxRoiPoints)
+            throw new InvalidOperationException(
+                $"region.fromRoi.rasterizationBudgetExceeded: roi has {polygonPoints + brushPoints} point(s) (polygon={polygonPoints}, brush={brushPoints}), above maxRoiPoints={maxRoiPoints}.");
+        if (brushOperations > maxBrushOperations)
+            throw new InvalidOperationException(
+                $"region.fromRoi.rasterizationBudgetExceeded: roi has {brushOperations} brush stroke(s), above maxBrushOperations={maxBrushOperations}.");
         var originalBounds = RoiBounds(roi);
         var brushWarnings = new List<object>();
         var brushAudit = roi.Type == VisionRoiType.Brush ? AuditBrush(roi, width, height, cancellationToken, brushWarnings) : [];
@@ -248,11 +288,16 @@ public sealed class RegionFromRoiNode : IVisionNodeExecutor
         var clippedPixels = Math.Max(0d, rasterizedArea - JLVisionRegions.PixelArea(clippedRegion));
         var clippedRatio = rasterizedArea > 0 ? clippedPixels / rasterizedArea : 0d;
         var outputBounds = RegionBounds(outputRegion);
-        var warnings = brushWarnings.ToArray();
+        var warnings = new List<object>(brushWarnings);
         if (roi.Type == VisionRoiType.Brush && outputArea == 0)
-            warnings = [.. warnings, new { code = "brush-erased-all", message = "All brush pixels were erased; found=false." }];
+            warnings.Add(new { code = "brush-erased-all", message = "All brush pixels were erased; found=false." });
+        if (rasterizedArea <= 0)
+            warnings.Add(new { code = "roi-outside-canvas", message = $"ROI type {roi.Type} intersects no canvas pixel; found=false." });
+        else if (clippedRatio > 0.5)
+            warnings.Add(new { code = "roi-clipped", clippedRatio, clippedPixels, message = "More than half of the ROI lies outside the canvas; enlarge the canvas or move the ROI." });
+        var warningArray = warnings.ToArray();
         var auditJson = JsonSerializer.Serialize(brushAudit);
-        var warningsJson = JsonSerializer.Serialize(warnings);
+        var warningsJson = JsonSerializer.Serialize(warningArray);
         var diagnostics = CoordinateValidation.Diagnostics(Type, new (string Key, object? Value)[]
         {
             ("found", outputArea > 0), ("width", width), ("height", height),
@@ -260,12 +305,14 @@ public sealed class RegionFromRoiNode : IVisionNodeExecutor
             ("effectiveBounds", outputBounds),
             ("rasterizedArea", rasterizedArea), ("clippedPixels", clippedPixels), ("clippedRatio", clippedRatio),
             ("invert", node.GetBool("invert", false)), ("complementArea", node.GetBool("invert", false) ? outputArea : 0),
-            ("brushOperationCount", brushAudit.Count), ("warningCount", warnings.Length)
+            ("brushOperationCount", brushAudit.Count), ("roiPointCount", polygonPoints + brushPoints),
+            ("maxRoiPoints", maxRoiPoints), ("brushStrokeCount", brushOperations), ("maxBrushOperations", maxBrushOperations),
+            ("warningCount", warningArray.Length)
         });
         var outputs = new Dictionary<string, VisionValue>(result.Outputs)
         {
             ["diagnostics"] = VisionValue.String(diagnostics), ["brushAudit"] = VisionValue.String(auditJson),
-            ["warningsJson"] = VisionValue.String(warningsJson), ["warningCount"] = VisionValue.Integer(warnings.Length)
+            ["warningsJson"] = VisionValue.String(warningsJson), ["warningCount"] = VisionValue.Integer(warningArray.Length)
         };
         var summary = new Dictionary<string, object?>(result.Summary)
         {
@@ -274,7 +321,7 @@ public sealed class RegionFromRoiNode : IVisionNodeExecutor
             ["rasterizedArea"] = rasterizedArea, ["clippedPixels"] = clippedPixels, ["clippedRatio"] = clippedRatio,
             ["complementArea"] = node.GetBool("invert", false) ? outputArea : 0,
             ["brushOperationCount"] = brushAudit.Count, ["brushAudit"] = brushAudit,
-            ["warningCount"] = warnings.Length, ["warnings"] = warnings, ["diagnostics"] = diagnostics
+            ["warningCount"] = warningArray.Length, ["warnings"] = warningArray, ["diagnostics"] = diagnostics
         };
         return ValueTask.FromResult(result with { Outputs = outputs, Summary = summary });
     }
@@ -452,6 +499,13 @@ internal static class RegionShapeProcessing
         var unionFirst = node.GetBool("unionFirst", false);
         var inputObjectCount = source.Components.Count;
         var inputPixelArea = JLVisionRegions.PixelArea(source);
+        var maxHullPoints = node.GetInt("maxHullPoints", 2_000_000);
+        if (maxHullPoints is < 1000 or > 100_000_000)
+            throw new InvalidOperationException("region.convexHull maxHullPoints must be within 1000..100000000.");
+        if (operation == "hull" && inputPixelArea > maxHullPoints)
+            throw new InvalidOperationException(
+                $"region.convexHull.pointBudgetExceeded: stage=hull candidateBound={inputPixelArea:0} inputPixels, above maxHullPoints={maxHullPoints}. Simplify the region before computing its hull.");
+        var skeletonObjectsBefore = operation == "skeleton" ? source.Components.Count : 0;
         using var native = JLVisionRegions.ToNative(source);
         using var input = unionFirst ? native.Union1() : native.CopyObj(1, -1);
         using var inputFilled = operation == "hull" ? input.FillUp() : null;
@@ -495,6 +549,13 @@ internal static class RegionShapeProcessing
             if (operation == "boundary" && mode == "outer" && inputPixelArea >= (double)source.Width * source.Height)
                 boundaryWarnings.Add(new { code = "full-canvas-boundary-incomplete", message = "No background pixels exist outside a full-canvas region." });
             warningCount += boundaryWarnings.Count;
+            var skeletonObjectsAfter = operation == "skeleton" ? region.Components.Count : 0;
+            var prunedToEmpty = operation == "skeleton" && skeletonObjectsBefore > 0 && region.Components.Count == 0;
+            if (prunedToEmpty)
+            {
+                warningCount++;
+                boundaryWarnings.Add(new { code = "skeleton-pruned-to-empty", message = $"pruneLength={pruneLength} removed every skeleton object ({skeletonObjectsBefore} before pruning)." });
+            }
             var diag = CoordinateValidation.Diagnostics(nodeType, new (string Key, object? Value)[]
             {
                 ("operation", operation), ("boundaryMode", mode), ("unionFirst", unionFirst),
@@ -505,9 +566,14 @@ internal static class RegionShapeProcessing
                 ("length", metrics.Length), ("endpoints", metrics.Endpoints), ("junctions", metrics.Junctions),
                 ("vertexCount", metrics.VertexCount), ("emptyInput", inputPixelArea <= 0),
                 ("pruneLength", pruneLength), ("prunedPixels", prunedPixels),
+                ("skeletonObjectsBefore", skeletonObjectsBefore), ("skeletonObjectsAfter", skeletonObjectsAfter),
+                ("prunedToEmpty", prunedToEmpty),
                 ("skeletonPixelsBeforePrune", beforeMetrics.Length), ("skeletonPixelsAfterPrune", metrics.Length),
                 ("endpointsBeforePrune", beforeMetrics.Endpoints), ("endpointsAfterPrune", metrics.Endpoints),
                 ("junctionsBeforePrune", beforeMetrics.Junctions), ("junctionsAfterPrune", metrics.Junctions),
+                ("hullPointBudget", operation == "hull" ? maxHullPoints : null),
+                ("hullCandidateBound", operation == "hull" ? inputPixelArea : null),
+                ("boundaryNeighborhood", operation == "boundary" ? "4-connected edge pixels of the raster; canvas edge counts as boundary" : null),
                 ("bridgedObjectPairs", bridgedPairs), ("warningCount", warningCount),
                 ("addedArea", addedArea), ("holeFilledArea", holeFilledArea), ("concavityFilledArea", concavityFilledArea),
                 ("geometricLength", geometricLength), ("touchedCanvasSides", touchedSides),
@@ -599,16 +665,21 @@ internal static class RegionShapeMetrics
 
     internal static int MissingOutsidePixels(VisionRegion region, string[] sides)
     {
-        var count = 0;
-        if (sides.Contains("top")) count += region.Width;
-        if (sides.Contains("bottom")) count += region.Width;
-        if (sides.Contains("left")) count += region.Height;
-        if (sides.Contains("right")) count += region.Height;
-        if (sides.Contains("top") && sides.Contains("left")) count--;
-        if (sides.Contains("top") && sides.Contains("right")) count--;
-        if (sides.Contains("bottom") && sides.Contains("left")) count--;
-        if (sides.Contains("bottom") && sides.Contains("right")) count--;
-        return count;
+        // 只统计"贴边区域像素缺失的画布外邻居"，不是整条画布边长：
+        // 顶/底边按行程长度累加，左/右边每行最多一个边界像素。
+        var top = sides.Contains("top"); var bottom = sides.Contains("bottom");
+        var left = sides.Contains("left"); var right = sides.Contains("right");
+        long count = 0;
+        foreach (var component in region.Components)
+        foreach (var run in component.Runs)
+        {
+            var length = run.EndColumn - run.StartColumn + 1;
+            if (top && run.Row == 0) count += length;
+            if (bottom && run.Row == region.Height - 1) count += length;
+            if (left && run.StartColumn == 0) count++;
+            if (right && run.EndColumn == region.Width - 1) count++;
+        }
+        return (int)Math.Min(int.MaxValue, count);
     }
 
     public readonly record struct Metrics(double Length, long Endpoints, long Junctions, long VertexCount);

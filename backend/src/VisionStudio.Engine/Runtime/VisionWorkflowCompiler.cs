@@ -77,7 +77,12 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
     private readonly string _dataType = typeof(VisionWorkflowData).AssemblyQualifiedName
         ?? throw new InvalidOperationException("Cannot resolve VisionWorkflowData assembly name.");
 
-    public CompiledWorkflow Compile(WorkflowDefinition workflow)
+    /// <param name="allowUnconnectedRequiredInputs">
+    /// Used only when validating a reusable module itself: its boundary inputs are intentionally
+    /// unconnected until a caller wires them, but every other compile rule (types, structured flow,
+    /// frames, parameters) still applies. A caller workflow is always compiled with the default false.
+    /// </param>
+    public CompiledWorkflow Compile(WorkflowDefinition workflow, bool allowUnconnectedRequiredInputs = false)
     {
         // 已合并的旧节点类型在编译入口改写为规范类型（含参数补齐），旧文档因此无需手工迁移。
         workflow = NodeTypeMigration.Normalize(workflow);
@@ -88,7 +93,7 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
         if (workflow.Nodes.Any(x => x.Id.StartsWith(ReservedPipelinePrefix, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException($"Node IDs beginning with '{ReservedPipelinePrefix}' are reserved for the compiled hybrid runtime.");
 
-        ValidateCatalogAndEdges(workflow);
+        ValidateCatalogAndEdges(workflow, allowUnconnectedRequiredInputs);
 
         var hash = GetPlanCacheKey(workflow);
         var workflowCoreId = $"vision-{Sanitize(workflow.Id)}-{hash}";
@@ -96,6 +101,7 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
         var byId = workflow.Nodes.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
 
         var controlEdges = workflow.Edges.Where(edge => WorkflowGraph.IsControlEdge(edge, byId, registry)).ToArray();
+        WarnNumberListExpectedCount(workflow, controlEdges, context);
         var compiled = controlEdges.Length == 0
             ? CompileLegacyLinear(workflow, context)
             : CompileStructured(workflow, controlEdges, context);
@@ -115,6 +121,34 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
         {
             TryRetryEligibility = compiled.TryRetryEligibility
         };
+    }
+
+    /// <summary>
+    /// value.numberList expectedCount is also checked at runtime, but a static mismatch is visible
+    /// at compile time and should not wait for the first production part to fail.
+    /// </summary>
+    private static void WarnNumberListExpectedCount(WorkflowDefinition workflow, IReadOnlyList<EdgeDefinition> controlEdges, CompileContext context)
+    {
+        string[] ports = ["a", "b", "c", "d", "e", "f", "g", "h"];
+        var controlIds = controlEdges.Select(edge => edge.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in workflow.Nodes.Where(node => node.Type.Equals("value.numberList", StringComparison.OrdinalIgnoreCase)))
+        {
+            var expected = node.GetInt("expectedCount", 0);
+            if (expected <= 0) continue;
+            var wired = workflow.Edges
+                .Where(edge => !controlIds.Contains(edge.Id)
+                    && edge.TargetNodeId.Equals(node.Id, StringComparison.OrdinalIgnoreCase)
+                    && ports.Contains(edge.TargetPort, StringComparer.OrdinalIgnoreCase))
+                .Select(edge => edge.TargetPort.ToLowerInvariant())
+                .Distinct(StringComparer.Ordinal)
+                .Count();
+            if (wired == expected) continue;
+            context.AddWarning(new CompileWarning(
+                "value.numberList.expectedCount",
+                $"value.numberList '{node.Id}' declares expectedCount={expected} but {wired} of the a..h ports are statically wired; "
+                + "runtime still validates conditional branches, but a static mismatch fails on the first part.",
+                node.Id));
+        }
     }
 }
 

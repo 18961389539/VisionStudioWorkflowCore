@@ -186,13 +186,20 @@ public sealed class PolarUnwrapNode : IVisionNodeExecutor
         if (total > 16_000_000) throw new InvalidOperationException($"image.polarUnwrap would allocate {total} pixels; lower the sample counts.");
 
         Mat? output = null;
+        Mat? validMask = null;
         try
         {
-            output = PreprocessEnhancementAlgorithms.UnwrapPolar(
+            var unwrap = PreprocessEnhancementAlgorithms.UnwrapPolar(
                 sourceMat, cx, cy, inner, outer, startAngle, sweep, direction, radial, angular, inter, cancellationToken);
+            output = unwrap.Image;
+            validMask = unwrap.ValidMask;
             cancellationToken.ThrowIfCancellationRequested();
             var image = VisionImage.Own(output);
             output = null;
+            var validMaskImage = VisionImage.Own(validMask);
+            validMask = null;
+            var validRatio = unwrap.ValidRatio;
+            var outOfBoundsSamples = unwrap.OutOfBoundsSamples;
             var sign = direction == "clockwise" ? 1 : -1;
             var sourceAngles = Enumerable.Range(0, angular)
                 .Select(x => startAngle + sign * sweep * (x + .5) / angular)
@@ -207,11 +214,16 @@ public sealed class PolarUnwrapNode : IVisionNodeExecutor
                     ("angleNormalization", "source angles are not wrapped; output columns are left-to-right samples"),
                     ("autoOuterLimit", autoOuterLimit), ("autoOuterRule", hasCircle ? "min(circle.radius, nearest-image-border)" : "nearest-image-border"),
                     ("radialSamples", radial), ("angularSamples", angular), ("pixelBudget", total),
+                    ("validRatio", validRatio), ("outOfBoundsSamples", outOfBoundsSamples),
+                    ("validMaskRule", "255 where the sampled source coordinate is inside the image; outside samples are filled with 0, not replicated"),
                     ("width", angular), ("height", radial));
                 return new NodeExecutorResult(
                     new Dictionary<string, VisionValue>
                     {
                         ["image"] = VisionValue.Image(image),
+                        ["validMask"] = VisionValue.Image(validMaskImage),
+                        ["validRatio"] = VisionValue.Double(validRatio),
+                        ["outOfBoundsSamples"] = VisionValue.Integer(outOfBoundsSamples),
                         ["width"] = VisionValue.Integer(angular),
                         ["height"] = VisionValue.Integer(radial),
                         ["centerX"] = VisionValue.Double(cx), ["centerY"] = VisionValue.Double(cy),
@@ -225,6 +237,7 @@ public sealed class PolarUnwrapNode : IVisionNodeExecutor
                         ["centerX"] = cx, ["centerY"] = cy, ["innerRadius"] = inner, ["outerRadius"] = outer,
                         ["angleStartDeg"] = startAngle, ["angleSweepDeg"] = sweep, ["direction"] = direction,
                         ["sourceAnglesJson"] = sourceAnglesJson, ["angleConvention"] = "y-down-clockwise-positive",
+                        ["validRatio"] = validRatio, ["outOfBoundsSamples"] = outOfBoundsSamples,
                         ["interpolation"] = interpolation, ["width"] = angular, ["height"] = radial,
                         ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
                     });
@@ -233,6 +246,7 @@ public sealed class PolarUnwrapNode : IVisionNodeExecutor
         finally
         {
             output?.Dispose();
+            validMask?.Dispose();
         }
     }
 }
@@ -265,21 +279,41 @@ public sealed class BilateralFilterNode : IVisionNodeExecutor
         if (!double.IsFinite(sigmaSpace) || sigmaSpace is < 1 or > 500)
             throw new InvalidOperationException("image.bilateral sigmaSpace must be within 1..500.");
         if (diameter == 0) diameter = sigmaSpace >= 50 ? 9 : 5;
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("image.bilateral maxPixels must be within 1000..500000000.");
+        var totalInputPixels = (long)sourceMat.Width * sourceMat.Height;
+        if (totalInputPixels > maxPixels)
+            throw new InvalidOperationException(
+                $"image.bilateral.pixelBudgetExceeded: image is {sourceMat.Width}x{sourceMat.Height} ({totalInputPixels} px), above maxPixels={maxPixels}.");
 
         var roi = context.TryGetValue("roi", out var roiValue) ? roiValue.Require<VisionRoi>("roi") : node.GetRoi();
         using var mask = roi?.BuildMask(sourceMat.Size(), cancellationToken);
         var roiStats = PreprocessP1Diagnostics.Roi(mask, sourceMat.Size());
         if (roiStats.Count <= 0)
             throw new InvalidOperationException("image.bilateral ROI selects no pixels.");
-        var totalPixels = (long)sourceMat.Width * sourceMat.Height;
+        var totalPixels = totalInputPixels;
         var roiOutsidePixels = totalPixels - roiStats.Count;
         var effectiveNeighborhoodWidth = Math.Min(diameter, sourceMat.Width);
         var effectiveNeighborhoodHeight = Math.Min(diameter, sourceMat.Height);
+        Rect? filterRegion = null;
+        if (roi is not null && roiStats.Count < totalPixels)
+        {
+            // 滤波半径约 diameter/2；halo 取 diameter 保证 ROI 内每个像素的邻居都来自真实源图。
+            var halo = Math.Max(1, diameter);
+            var bounds = roiStats.Bounds;
+            var left = Math.Max(0, bounds.X - halo);
+            var top = Math.Max(0, bounds.Y - halo);
+            var right = Math.Min(sourceMat.Width, bounds.Right + halo);
+            var bottom = Math.Min(sourceMat.Height, bounds.Bottom + halo);
+            if (right > left && bottom > top) filterRegion = new Rect(left, top, right - left, bottom - top);
+        }
+        var filterRegionPixels = filterRegion is { } region ? (long)region.Width * region.Height : totalPixels;
 
         Mat? output = null;
         try
         {
-            output = PreprocessEnhancementAlgorithms.Bilateral(sourceMat, mask, diameter, sigmaColor, sigmaSpace, cancellationToken);
+            output = PreprocessEnhancementAlgorithms.Bilateral(sourceMat, mask, diameter, sigmaColor, sigmaSpace, cancellationToken, filterRegion);
             var image = VisionImage.Own(output);
             output = null;
             return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
@@ -290,8 +324,12 @@ public sealed class BilateralFilterNode : IVisionNodeExecutor
                     ("sigmaColor", sigmaColor), ("sigmaSpace", sigmaSpace), ("roiApplied", roi is not null),
                     ("roiHalfOpen", true), ("roiBounds", $"{roiStats.Bounds.X},{roiStats.Bounds.Y},{roiStats.Bounds.Width},{roiStats.Bounds.Height}"),
                     ("roiInsidePixels", roiStats.Count), ("roiOutsidePixels", roiOutsidePixels),
+                    ("filterRegion", filterRegion is { } filteredRegion ? $"{filteredRegion.X},{filteredRegion.Y},{filteredRegion.Width},{filteredRegion.Height}" : "full-image"),
+                    ("filterRegionPixels", filterRegionPixels), ("maxPixels", maxPixels),
                     ("effectiveNeighborhoodWidth", effectiveNeighborhoodWidth), ("effectiveNeighborhoodHeight", effectiveNeighborhoodHeight),
-                    ("boundarySampling", "OpenCV BORDER_DEFAULT (reflect101); filtering uses full-image neighbours, then ROI is composited"),
+                    ("boundarySampling", filterRegion is null
+                        ? "OpenCV BORDER_DEFAULT (reflect101) on the full image"
+                        : "OpenCV BORDER_DEFAULT (reflect101) on the ROI+halo crop; the halo keeps real source neighbours for every ROI pixel"),
                     ("width", image.Width), ("height", image.Height), ("channels", image.Mat.Channels()));
                 return new NodeExecutorResult(
                     new Dictionary<string, VisionValue>

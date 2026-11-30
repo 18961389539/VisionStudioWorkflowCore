@@ -7,7 +7,9 @@ var options = WorkerArguments.Parse(args);
 var scriptCatalog = BuiltInNodeCatalog.Items.Single(item =>
     string.Equals(item.Type, "script.csharp", StringComparison.OrdinalIgnoreCase));
 using var registry = new VisionNodeRegistry();
-registry.Register(scriptCatalog, new CSharpScriptNode(), "builtin");
+// The host verifies the server-side approval before dispatching over the authenticated pipe.
+registry.Register(scriptCatalog, new CSharpScriptNode(new VisionStudio.Engine.Scripting.InProcessScriptExecutionBackend(),
+    new VisionStudio.Engine.Scripting.TransportScriptApprovalStore(), trustHostTransport: true), "builtin");
 
 await PluginWorkerHost.RunAsync(
     options.PipeName,

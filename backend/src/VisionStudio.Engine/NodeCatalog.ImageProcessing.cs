@@ -27,7 +27,11 @@ public static partial class BuiltInNodeCatalog
             ,
                 new("weights", "Gray Weights", "select", "bt601", VisibleWhen: new("channel", ["gray", "luminance"]),
                     Options: [new("BT.601", "bt601"), new("BT.709", "bt709"), new("Average", "avg")],
-                    Description: "Luma weights for RGB to gray (gray/luminance only). BT.601 uses the native conversion; BT.709 and Average use per-channel weighting.")],
+                    Description: "Luma weights for RGB to gray (gray/luminance only). BT.601 uses the native conversion; BT.709 and Average use per-channel weighting.")
+                ,new("borderType", "Border Type", "text", "default", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("kernelSize", "Kernel Size", "number", 5, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },
+                new("sigmaX", "Sigma X", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("sigmaY", "Sigma Y", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Extract one channel (gray/B/G/R or HSV H/S/V, plus average/max gray) as a single-channel image. Gray/luminance also selects luma weights. Color channels require color input; unknown channels fail deterministically.",
             "builtin",
             new VisionToolCapabilities(EmitsOverlay: false)),
@@ -58,7 +62,9 @@ public static partial class BuiltInNodeCatalog
             "Morphology",
             "Preprocess",
             [ExecIn, new("image", VisionDataType.Image)],
-            [new("image", VisionDataType.Image), new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double), new("stdIntensity", VisionDataType.Double), new("nonZeroCount", VisionDataType.Integer), new("diagnostics", VisionDataType.String, Required: false), Next],
+            [new("image", VisionDataType.Image), new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double), new("stdIntensity", VisionDataType.Double), new("nonZeroCount", VisionDataType.Integer), new("diagnostics", VisionDataType.String, Required: false), Next
+                ,new("foregroundRatio", VisionDataType.Double, Required: false),
+                new("threshold", VisionDataType.Double, Required: false),],
             [
                 new("operation", "Operation", "select", "open", Group: "Operation", Options:
                 [
@@ -84,7 +90,14 @@ public static partial class BuiltInNodeCatalog
                     VisibleWhen: new("operation", ["whiteTopHat", "blackBottomHat", "gradient"]), Description: "Rectangular structuring-element width for white top-hat, black bottom-hat and gradient (odd, 1..255)."),
                 new("kernelHeight", "Kernel Height", "number", 15, 1, 255, 2, Group: "Gray Kernel",
                     VisibleWhen: new("operation", ["whiteTopHat", "blackBottomHat", "gradient"]), Description: "Rectangular structuring-element height for white top-hat, black bottom-hat and gradient (odd, 1..255).")
-            ],
+            
+                ,new("blockSize", "Block Size", "number", 31, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },
+                new("c", "C", "number", 5, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("inputMode", "Input Mode", "text", "auto", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("invert", "Invert", "boolean", false, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("maskSemantics", "Mask Semantics", "text", "nonzero", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("maxValue", "Max Value", "number", 255, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("method", "Method", "text", "mean", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Image morphology: erode/dilate/open/close for binary cleanup; white/black top-hat and gradient for gray feature extraction. Gray modes convert color to gray and use a rectangular odd kernel. Oversized kernels merge or erase small objects.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false)),
@@ -117,7 +130,12 @@ public static partial class BuiltInNodeCatalog
                 new("height", VisionDataType.Double, Required: false),
                 new("blobs", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), Next
-            ],
+            
+                ,new("areaDefinition", VisionDataType.String, Required: false),
+                new("circularityDefinition", VisionDataType.String, Required: false),
+                new("eulerNumberAvailable", VisionDataType.Boolean, Required: false),
+                new("holeCountAvailable", VisionDataType.Boolean, Required: false),
+                new("perimeterDefinition", VisionDataType.String, Required: false),],
             [
                 new("mode", "Blob Mode", "select", "all", Options:
                 [new("All Blobs", "all"), new("Largest Blob", "largest")], Group: "Mode", Description: "all returns every filtered blob up to Max Count; largest returns the qualifying blob with the largest area. The filters and Min Area apply in both modes; Max Count, Sort By and Descending are used only by all."),
@@ -261,12 +279,13 @@ public static partial class BuiltInNodeCatalog
             "Edge / Canny",
             "Feature",
             [ExecIn, new("image", VisionDataType.Image)],
-            [new("image", VisionDataType.Image), new("edgeCount", VisionDataType.Integer), new("found", VisionDataType.Boolean), new("chainCount", VisionDataType.Integer), new("longestChain", VisionDataType.Integer), new("chains", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
+            [new("image", VisionDataType.Image), new("edgeCount", VisionDataType.Integer), new("found", VisionDataType.Boolean), new("chainCount", VisionDataType.Integer), new("emittedChainCount", VisionDataType.Integer, Required: false), new("truncated", VisionDataType.Boolean, Required: false), new("longestChain", VisionDataType.Integer), new("chains", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
             [
                 new("lowThreshold", "Low Threshold", "number", 50, 0, 255, 1, Unit: "gray", Group: "Edge", Description: "Canny low hysteresis threshold (0..255, <= highThreshold)."),
                 new("highThreshold", "High Threshold", "number", 150, 0, 255, 1, Unit: "gray", Group: "Edge", Description: "Canny high hysteresis threshold (0..255, >= lowThreshold)."),
                 new("blurSize", "Blur Kernel (0=off)", "number", 0, 0, 7, 2, Unit: "px", Group: "Edge", Description: "Optional Gaussian pre-blur; must be 0, 3, 5, or 7."),
-                new("subpixel", "Subpixel Chain Points", "boolean", false, Group: "Edge", Description: "Refine chain points along the local gradient (parabolic peak interpolation) and include them in the chains JSON, stride-sampled to at most 200 points per chain.")
+                new("subpixel", "Subpixel Chain Points", "boolean", false, Group: "Edge", Description: "Refine chain points along the local gradient (parabolic peak interpolation) and include them in the chains JSON, stride-sampled to at most 200 points per chain."),
+                new("maxPixels", "Max Pixels", "number", 50000000, 1, 500000000, 1000, Unit: "px", Group: "Limits", Description: "Reject images above this pixel count before allocating Canny buffers; empty images and non-8-bit depths fail with stable diagnostics.")
 
 
                 ],
@@ -288,8 +307,10 @@ public static partial class BuiltInNodeCatalog
                 new("confidence", VisionDataType.Double, Required: false),
                 new("count", VisionDataType.Integer),
                 new("candidateCount", VisionDataType.Integer),
+                new("truncated", VisionDataType.Boolean, Required: false), new("roiTouchCount", VisionDataType.Integer, Required: false), new("roiTouchLinesJson", VisionDataType.String, Required: false),
                 new("lines", VisionDataType.String), new("diagnostics", VisionDataType.String), Next
-            ],
+            
+                ,new("mergedCount", VisionDataType.Integer, Required: false),],
             [
                 new("houghThreshold", "Minimum Edge Evidence", "number", 45, 1, 500, 1, Group: "Detection", Description: "Hough accumulator threshold for line votes."),
                 new("minLength", "Min Length", "number", 60, 1, 4000, 1, Unit: "px", Group: "Detection", Description: "Minimum accepted line length in pixels."),
@@ -322,6 +343,8 @@ public static partial class BuiltInNodeCatalog
                 new("confidence", VisionDataType.Double, Required: false),
                 new("count", VisionDataType.Integer),
                 new("candidateCount", VisionDataType.Integer),
+                new("refinedCount", VisionDataType.Integer, Required: false), new("houghFallbackCount", VisionDataType.Integer, Required: false), new("qualityRejectedCount", VisionDataType.Integer, Required: false), new("reasonCode", VisionDataType.String, Required: false),
+                new("truncated", VisionDataType.Boolean, Required: false),
                 new("circles", VisionDataType.String), new("diagnostics", VisionDataType.String), Next
             ],
             [
@@ -336,7 +359,10 @@ public static partial class BuiltInNodeCatalog
             ,
 
 
-                ],
+                
+                new("maxRmsError", "Max Rms Error", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("minCoverageDeg", "Min Coverage Deg", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("minInliers", "Min Inliers", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },],
             "Detect multiple circles: candidates are refined against Canny edge points with a robust geometric circle fit and ranked by inlier support (not largest radius). Returns found=false when no circle qualifies; circles JSON lists center, radius, RMS error and inliers per circle.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true)),
@@ -365,7 +391,13 @@ public static partial class BuiltInNodeCatalog
                 new("runnerUpPoint", VisionDataType.Point2D, Required: false),
                 new("reason", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), Next
-            ],
+            
+                ,new("contrastUnit", VisionDataType.String, Required: false),
+                new("effectiveSampleWidth", VisionDataType.Integer, Required: false),
+                new("fallbackUsed", VisionDataType.Boolean, Required: false),
+                new("normalizationMode", VisionDataType.String, Required: false),
+                new("searchLineSource", VisionDataType.String, Required: false),
+                new("sourceBitDepth", VisionDataType.Integer, Required: false),],
             [
                 new("startX", "Start X", "number", 120, -10000000, 10000000, 1, Unit: "px", Group: "Search Line", Description: "Search-line start X in pixels.") { OverriddenByPorts = ["searchLine"] },
                 new("startY", "Start Y", "number", 240, -10000000, 10000000, 1, Unit: "px", Group: "Search Line", Description: "Search-line start Y in pixels.") { OverriddenByPorts = ["searchLine"] },
@@ -394,7 +426,9 @@ public static partial class BuiltInNodeCatalog
                 new("sigma", "Sigma", "number", 1, 0.4, 100, 0.1, Group: "Sampling", Description: "Gaussian smoothing sigma of the native 1D edge filter. Larger values suppress noise but can blur closely spaced edges; profiles shorter than 8 samples use a managed gradient fallback that ignores sigma. The default 1 preserves previous behavior."),
                 new("ambiguityMargin", "Ambiguity Margin (0=off)", "number", 0, 0, 255, 0.5, Group: "Sampling",
                     Description: "When the runner-up edge with the same polarity is within this strength margin, found=false with reason=ambiguous-edge and no point is emitted, so noise cannot silently switch the measured edge."),
-                new("diagnosticsLevel", "Diagnostics Level", "select", "standard", Options: [new("Minimal", "minimal"), new("Standard", "standard"), new("Verbose", "verbose")], Description: "Diagnostic detail level.")
+                new("diagnosticsLevel", "Diagnostics Level", "select", "standard", Options: [new("Minimal", "minimal"), new("Standard", "standard"), new("Verbose", "verbose")], Description: "Diagnostic detail level."),
+                new("inputBitDepth", "Input Bit Depth (0=auto)", "number", 0, 0, 16, 1, Group: "Sampling",
+                    Description: "Declares the source bit depth when a 16-bit image has been normalized. 0 auto-detects; sourceBitDepth/normalizationMode/contrastUnit=normalized-8bit record the effective contract.") { Integer = true }
             ],
             "Single-caliper grayscale edge location along a configurable search line. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Select edge polarity and search order, refine to subpixel, and optionally mask with ROI. No qualified edge returns found=false. Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and sampling direction into the current image. filterBackend/effectiveSigma/fallbackReason state whether the profile actually used the Gaussian filter or fell back to the managed local gradient for short (<8 sample) segments, where sigma is ignored; short/long segment counts are recorded in diagnostics.",
             "builtin",
@@ -424,7 +458,8 @@ public static partial class BuiltInNodeCatalog
                 new("roiBoundaryDistancePx", VisionDataType.Double, Required: false),
                 new("roiBoundaryBasis", VisionDataType.String), new("roiTouchReason", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), Next
-            ],
+            
+                ,new("dimensionalUseBlockedReason", VisionDataType.String, Required: false),],
             [new("minArea", "Min Area", "number", 500, 1, 99999999, 10, Unit: "px²", Group: "Contour", Description: "Minimum contour area in px^2; contours below it are ignored. No accepted contour fails with distinct reasons: noContours vs allContoursBelowMinArea."),
              new("unit", "Unit Label", "text", "px", Group: "Reporting", Description: "Label only, no conversion. px sets dimensionalUseAllowed=false so downstream sizing cannot release a pixel value as a physical dimension.")],
             "Minimum-area rotated rectangle around the largest accepted contour. Emits rectangle, centre, pose, angle, width/height, contour area, aspect ratio, candidateCount/filteredCount/selectedIndex and JSON diagnostics. A ROI can clip a part, yet the minimum rectangle still returns; roiApplied/touchesRoiBoundary/roiBoundaryDistancePx (basis=axis-aligned-roi-bounds, touch within 1 px) flag that the contour reaches the ROI boundary and reason=contour-touches-roi-boundary asks for a larger ROI. unit=px marks dimensionalUseAllowed=false; declare mm or another physical unit when the input is calibrated.",
@@ -459,10 +494,11 @@ public static partial class BuiltInNodeCatalog
             "Line Angle",
             "Geometry",
             [ExecIn, new("lineA", VisionDataType.Line2D), new("lineB", VisionDataType.Line2D)],
-            [new("angle", VisionDataType.Double), new("signedAngleDeg", VisionDataType.Double), new("lineALength", VisionDataType.Double), new("lineBLength", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next],
+            [new("angle", VisionDataType.Double), new("signedAngleDeg", VisionDataType.Double), new("lineALength", VisionDataType.Double), new("lineBLength", VisionDataType.Double), new("parallel", VisionDataType.Boolean, Required: false), new("perpendicular", VisionDataType.Boolean, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
+                new("angleToleranceDeg", "Angle Tolerance", "number", 0.01, 0, 5, 0.01, Unit: "deg", Group: "Classification", Description: "Tolerance for the parallel/perpendicular flags. A fixed 1e-9 comparison is almost always false for noisy measured lines; 0.01 deg classifies near-axis lines consistently."),
                 ],
-            "Acute angle in [0,90] deg and signed angle in [-180,180) deg between two non-degenerate Line2D values. +180 maps to -180 for deterministic opposite-direction results. Zero-length or non-finite lines fail with stable lineA/lineB error codes; diagnostics record both conventions, line lengths and parallel/perpendicular flags.",
+            "Acute angle in [0,90] deg and signed angle in [-180,180) deg between two non-degenerate Line2D values. +180 maps to -180 for deterministic opposite-direction results. Zero-length or non-finite lines fail with stable lineA/lineB error codes; diagnostics record both conventions, line lengths, endpoint directions and tolerance-based parallel/perpendicular flags.",
             "builtin",
             new VisionToolCapabilities(EmitsOverlay: true)),
         new(
@@ -505,7 +541,8 @@ public static partial class BuiltInNodeCatalog
 
 
 
-                ],
+                
+                new("minHullAreaRatio", "Min Hull Area Ratio", "number", 0.0001, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Coordinate-normalized, rank-revealing least-squares planar homography from image coordinates to a named target frame. Requires at least four finite, spatially distributed pairs; reports per-pair residuals and supports optional RMSE and maximum-point-error gates. Singular or poorly conditioned geometry fails deterministically.",
             "builtin",
             new VisionToolCapabilities(EmitsOverlay: false)),

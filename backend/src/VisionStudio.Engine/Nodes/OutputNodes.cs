@@ -39,6 +39,21 @@ public sealed class SaveImageNode : IVisionNodeExecutor, IVisionNodeDefinitionVa
     }
 
     internal static void Commit(string tempPath, string path, bool overwrite) => File.Move(tempPath, path, overwrite);
+
+    /// <summary>
+    /// Writes the staging file through the OS cache to stable storage before the atomic rename.
+    /// Without the flush, a power loss can publish a renamed but half-written file: the rename is
+    /// durable while the content is not. Persisted is distinct from published on purpose.
+    /// </summary>
+    internal static async Task WriteDurableAsync(string path, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            81920, FileOptions.Asynchronous | FileOptions.WriteThrough);
+        await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        stream.Flush(flushToDisk: true);
+    }
+
     internal static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch { /* preserve the original failure */ } }
 }
 
@@ -57,6 +72,7 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
         Timeout = Timeout.InfiniteTimeSpan
     };
     private readonly HttpClient _client = httpClient ?? SharedClient;
+    private readonly bool _validateEgress = httpClient is null;
     public string Type => "output.httpRequest";
 
     public async ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
@@ -65,7 +81,12 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
         var uriText = (context.TryGetValue("url", out var urlInput) ? urlInput.Require<string>("url") : node.GetString("url", string.Empty)).Trim();
         if (!Uri.TryCreate(uriText, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new InvalidOperationException("HTTP request URL must be an absolute http or https URL.");
+        var allowPrivateNetwork = node.GetBool("allowPrivateNetwork", false);
+        if (_validateEgress)
+            await EnsureEgressAllowedAsync(uri, allowPrivateNetwork, cancellationToken).ConfigureAwait(false);
         var timeoutMs = Integer(node, "timeoutMs", 10000, 1, 120000);
+        // 单次尝试预算之外的总 deadline：重试不会把一次请求的整体耗时放大到 N×timeout。
+        var totalTimeoutMs = Integer(node, "totalTimeoutMs", 0, 0, 600000);
         var maxResponseBytes = Integer(node, "maxResponseBytes", 1048576, 1, 67108864);
         var methodText = node.GetString("method", "GET").Trim().ToUpperInvariant();
         if (methodText is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE" or "HEAD")) throw new InvalidOperationException($"Unsupported HTTP method '{methodText}'.");
@@ -108,20 +129,34 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
         Exception? lastError = null;
         var attempts = 0;
         var responseComplete = false;
+        var deadlineExceeded = false;
+        var retryAfterMs = 0;
+        var retryAfterUsedMs = 0;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             for (var attempt = 0; attempt <= retries; attempt++)
             {
+                var elapsedMsBeforeAttempt = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                var remainingMs = totalTimeoutMs > 0 ? (int)Math.Max(0, totalTimeoutMs - elapsedMsBeforeAttempt) : int.MaxValue;
+                if (totalTimeoutMs > 0 && remainingMs <= 0)
+                {
+                    deadlineExceeded = true;
+                    lastError = new TaskCanceledException(
+                        $"HTTP total deadline of {totalTimeoutMs} ms elapsed before attempt {attempt + 1}; no new attempt was started.");
+                    break;
+                }
                 attempts = attempt + 1;
                 responseComplete = false; lastBody = null;
                 cancellationToken.ThrowIfCancellationRequested();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(timeoutMs);
+                var attemptTimeoutMs = totalTimeoutMs > 0 ? Math.Min(timeoutMs, remainingMs) : timeoutMs;
+                timeout.CancelAfter(attemptTimeoutMs);
                 try
                 {
                     lastResponse?.Dispose(); lastResponse = null;
-                    lastResponse = await SendWithSafeRedirectsAsync(method, uri, body, contentType, idempotencyKey, timeout.Token).ConfigureAwait(false);
+                    retryAfterMs = 0;
+                    lastResponse = await SendWithSafeRedirectsAsync(method, uri, body, contentType, idempotencyKey, allowPrivateNetwork, timeout.Token).ConfigureAwait(false);
                     lastBody = await ReadBoundedBodyAsync(lastResponse.Content, maxResponseBytes, timeout.Token).ConfigureAwait(false);
                     responseComplete = true;
                     if (lastResponse.IsSuccessStatusCode) break;
@@ -132,11 +167,14 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
                     var retryable = code is 408 or 429 || code is >= 500 and < 600;
                     if (attempt == retries || !retryable)
                         break; // do not retry most 4xx
+                    if (code == 429)
+                        retryAfterMs = ReadRetryAfterMs(lastResponse, 30000);
+                    if (retryAfterMs > 0) retryAfterUsedMs = retryAfterMs;
                 }
                 catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
                 {
                     // Preserve OperationCanceledException so callers/tests treating linked timeout as cancel still work.
-                    lastError = new TaskCanceledException($"HTTP request timed out after {timeoutMs} ms (attempts={attempts}/{retries + 1}; retrySuppressed={retrySuppressed}; reason={retrySuppressedReason ?? "none"}).", ex);
+                    lastError = new TaskCanceledException($"HTTP request timed out after {attemptTimeoutMs} ms (attempts={attempts}/{retries + 1}; retrySuppressed={retrySuppressed}; reason={retrySuppressedReason ?? "none"}).", ex);
                     if (attempt == retries) break;
                 }
                 catch (HttpRequestException ex)
@@ -145,7 +183,22 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
                     if (attempt == retries) break;
                 }
                 if (attempt < retries)
-                    await Task.Delay(Math.Min(retryDelayMs * (attempt + 1), 30000), cancellationToken).ConfigureAwait(false);
+                {
+                    var delay = Math.Max(retryDelayMs * (attempt + 1), retryAfterMs);
+                    if (totalTimeoutMs > 0)
+                    {
+                        var left = totalTimeoutMs - (int)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        if (left <= 0)
+                        {
+                            deadlineExceeded = true;
+                            lastError = new TaskCanceledException(
+                                $"HTTP total deadline of {totalTimeoutMs} ms elapsed after attempt {attempts}; no new attempt was started.");
+                            break;
+                        }
+                        delay = Math.Min(delay, left);
+                    }
+                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                }
             }
 
             var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -160,6 +213,7 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
                 ("success", success), ("attempts", attempts), ("retries", retries), ("timeoutMs", timeoutMs),
                 ("elapsedMs", elapsedMs), ("responseLength", responseBody.Length), ("requestBytes", requestBytes),
                 ("requestedRetries", requestedRetries), ("retrySuppressed", retrySuppressed), ("retrySuppressedReason", retrySuppressedReason), ("idempotencyKeyPresent", idempotencyKey.Length > 0),
+                ("totalTimeoutMs", totalTimeoutMs), ("deadlineExceeded", deadlineExceeded), ("retryAfterMs", retryAfterUsedMs),
                 ("idempotencyHeader", idempotencyKey.Length > 0 ? "Idempotency-Key" : null),
                 ("idempotencyNormalization", "trim+printable-ascii"),
                 ("requestBodySource", hasValueInput ? "value-json" : hasBodyInput ? "body-input" : "parameter"));
@@ -189,11 +243,15 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
                 ["attemptCount"] = VisionValue.Integer(attempts), ["warningCount"] = VisionValue.Integer(warnings),
                 ["responseLength"] = VisionValue.Integer(responseBody.Length),
                 ["elapsedMs"] = VisionValue.Double(elapsedMs),
+                ["totalTimeoutMs"] = VisionValue.Integer(totalTimeoutMs),
+                ["deadlineExceeded"] = VisionValue.Boolean(deadlineExceeded),
+                ["retryAfterMs"] = VisionValue.Integer(retryAfterUsedMs),
                 ["diagnostics"] = VisionValue.String(diag)
             }, new Dictionary<string, object?>
             {
                 ["statusCode"] = statusCode, ["reasonPhrase"] = reasonPhrase, ["responseLength"] = responseBody.Length,
-                ["attempts"] = attempts, ["elapsedMs"] = Math.Round(elapsedMs, 3), ["warningCount"] = warnings, ["retrySuppressed"] = retrySuppressed, ["retrySuppressedReason"] = retrySuppressedReason, ["diagnostics"] = diag
+                ["attempts"] = attempts, ["elapsedMs"] = Math.Round(elapsedMs, 3), ["warningCount"] = warnings, ["retrySuppressed"] = retrySuppressed, ["retrySuppressedReason"] = retrySuppressedReason,
+                ["deadlineExceeded"] = deadlineExceeded, ["retryAfterMs"] = retryAfterUsedMs, ["diagnostics"] = diag
             });
         }
         finally { lastResponse?.Dispose(); }
@@ -201,12 +259,14 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
 
     private async Task<HttpResponseMessage> SendWithSafeRedirectsAsync(
         HttpMethod method, Uri uri, string body, string contentType, string idempotencyKey,
-        CancellationToken cancellationToken)
+        bool allowPrivateNetwork, CancellationToken cancellationToken)
     {
         var currentMethod = method;
         var currentUri = uri;
         for (var redirect = 0; redirect <= 5; redirect++)
         {
+            if (_validateEgress)
+                await EnsureEgressAllowedAsync(currentUri, allowPrivateNetwork, cancellationToken).ConfigureAwait(false);
             using var request = new HttpRequestMessage(currentMethod, currentUri);
             if (idempotencyKey.Length > 0) request.Headers.Add("Idempotency-Key", idempotencyKey);
             if (currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head && body.Length > 0)
@@ -251,12 +311,27 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
         throw new HttpRequestException("HTTP redirect chain exceeded 5 hops.");
     }
 
+    /// <summary>Default-deny egress guard against SSRF: loopback, link-local, private, CGNAT and metadata ranges.</summary>
+    private static Task EnsureEgressAllowedAsync(Uri uri, bool allowPrivateNetwork, CancellationToken cancellationToken)
+        => NetworkEgressPolicy.EnsureAllowedAsync(uri, allowPrivateNetwork, "output.httpRequest", cancellationToken);
+
     private static int Integer(NodeDefinition node, string name, int fallback, int min, int max)
     {
         var value = node.GetDouble(name, fallback);
         if (!double.IsFinite(value) || value != Math.Truncate(value) || value < min || value > max)
             throw new InvalidOperationException($"HTTP {name} 必须为 {min}..{max} 内的整数。");
         return (int)value;
+    }
+
+    /// <summary>429 Retry-After（秒或 HTTP 日期）转成有界毫秒，避免恶意/错误的大值阻塞流程。</summary>
+    private static int ReadRetryAfterMs(HttpResponseMessage response, int maxMs)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        if (retryAfter is null) return 0;
+        var milliseconds = retryAfter.Delta is { } delta ? delta.TotalMilliseconds
+            : retryAfter.Date is { } date ? (date - DateTimeOffset.UtcNow).TotalMilliseconds
+            : 0;
+        return (int)Math.Clamp(milliseconds, 0, maxMs);
     }
 
     private static async Task<string> ReadBoundedBodyAsync(HttpContent content, int maxBytes, CancellationToken cancellationToken)

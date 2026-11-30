@@ -44,6 +44,9 @@ public sealed class DefectClusterNode : IVisionNodeExecutor
         var maxDetections = node.GetInt("maxDetections", 5000);
         if (maxDetections is < 1 or > 50000)
             throw new InvalidOperationException("defect.cluster maxDetections must be within 1..50000.");
+        var maxCandidatePairs = node.GetInt("maxCandidatePairs", 1_000_000);
+        if (maxCandidatePairs is < 1000 or > 100_000_000)
+            throw new InvalidOperationException("defect.cluster maxCandidatePairs must be within 1000..100000000.");
         var maxMembers = node.GetInt("maxMembers", 0);
         var maxSpan = node.GetDouble("maxSpanPx", 0);
         var limitPolicy = (node.GetString("limitPolicy", "fail") ?? "fail").Trim().ToLowerInvariant();
@@ -79,11 +82,13 @@ public sealed class DefectClusterNode : IVisionNodeExecutor
         // 扫描线加速：按左边界排序，只与"左边界仍在当前右边界 + linkDistance 之内"的后续检测比较。
         // 用外接矩形（不是圆心）分桶会把相距 2px 但分处两格的两条划痕漏掉，所以这里按 x 扫描，
         // 任意可能合并的一对必然满足 X 邻接条件，复杂度 O(n log n + k)。
+        long candidatePairs = 0;
         if (linkDistance >= 0)
         {
             var order = Enumerable.Range(0, input.Count)
                 .OrderBy(index => input[index].BoundingBox.X)
                 .ThenBy(index => input[index].BoundingBox.Y)
+                .ThenBy(index => index)
                 .ToArray();
             for (var position = 0; position < order.Length; position++)
             {
@@ -94,6 +99,9 @@ public sealed class DefectClusterNode : IVisionNodeExecutor
                     cancellationToken.ThrowIfCancellationRequested();
                     var other = order[next];
                     if (input[other].BoundingBox.X > limit) break; // 后面的更靠右，不可能再相连
+                    if (++candidatePairs > maxCandidatePairs)
+                        throw new InvalidOperationException(
+                            $"defect.cluster stage=candidate-pair-budget: inputCount={input.Count}, candidatePairs={candidatePairs}, maxCandidatePairs={maxCandidatePairs}, linkDistancePx={linkDistance}. Dense overlapping inputs need a smaller link distance or a larger budget.");
                     if (RectGap(input[index], input[other]) <= linkDistance) Union(index, other);
                 }
             }
@@ -140,6 +148,25 @@ public sealed class DefectClusterNode : IVisionNodeExecutor
             Flush();
         }
 
+        // 规范顺序：成员按源索引升序，簇按包围盒 (minX,minY,maxX,maxY) 再按最小成员索引排序，
+        // 保证输入置换后簇集合与输出顺序稳定。
+        for (var i = 0; i < boundedGroups.Count; i++) boundedGroups[i] = boundedGroups[i].OrderBy(member => member).ToList();
+        boundedGroups.Sort((left, right) =>
+        {
+            static (double X, double Y, double Right, double Bottom) Bounds(List<int> group, IReadOnlyList<VisionDetection> source)
+                => (group.Min(i => source[i].BoundingBox.X), group.Min(i => source[i].BoundingBox.Y),
+                    group.Max(i => source[i].BoundingBox.X + source[i].BoundingBox.Width),
+                    group.Max(i => source[i].BoundingBox.Y + source[i].BoundingBox.Height));
+            var a = Bounds(left, input); var b = Bounds(right, input);
+            var compare = a.X.CompareTo(b.X);
+            if (compare != 0) return compare;
+            compare = a.Y.CompareTo(b.Y);
+            if (compare != 0) return compare;
+            compare = a.Right.CompareTo(b.Right);
+            if (compare != 0) return compare;
+            compare = a.Bottom.CompareTo(b.Bottom);
+            return compare != 0 ? compare : left[0].CompareTo(right[0]);
+        });
         var merged = new List<VisionDetection>(boundedGroups.Count);
         var clusterTrace = new List<object>();
         foreach (var members in boundedGroups)
@@ -180,7 +207,8 @@ public sealed class DefectClusterNode : IVisionNodeExecutor
             Type, ("inputCount", input.Count), ("clusterCount", merged.Count),
             ("linkDistancePx", linkDistance), ("largestArea", largest),
             ("maxMembers", maxMembers), ("maxSpanPx", maxSpan), ("limitPolicy", limitPolicy),
-            ("splitClusterCount", splitCount), ("clusters", clustersJson));
+            ("splitClusterCount", splitCount), ("candidatePairs", candidatePairs), ("maxCandidatePairs", maxCandidatePairs),
+            ("ordering", "members=source-index; clusters=bounding-box/min-member"), ("clusters", clustersJson));
 
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
@@ -198,7 +226,8 @@ public sealed class DefectClusterNode : IVisionNodeExecutor
                 ["inputCount"] = input.Count, ["clusterCount"] = merged.Count,
                 ["mergedCount"] = input.Count - merged.Count, ["linkDistancePx"] = linkDistance,
                 ["maxMembers"] = maxMembers, ["maxSpanPx"] = maxSpan, ["limitPolicy"] = limitPolicy,
-                ["splitClusterCount"] = splitCount, ["clustersJson"] = clustersJson,
+                ["splitClusterCount"] = splitCount, ["candidatePairs"] = candidatePairs, ["maxCandidatePairs"] = maxCandidatePairs,
+                ["clustersJson"] = clustersJson,
                 ["diagnostics"] = diagnostics
             }));
     }
@@ -245,6 +274,15 @@ public sealed class DefectClassifyNode : IVisionNodeExecutor
         var rejectUnclassified = node.GetBool("rejectUnclassified", true);
 
         var input = context.Require<IReadOnlyList<VisionDetection>>("detections");
+        var maxDetections = node.GetInt("maxDetections", 5000);
+        if (maxDetections is < 1 or > 50000)
+            throw new InvalidOperationException("defect.classify maxDetections must be within 1..50000.");
+        if (input.Count > maxDetections)
+            throw new InvalidOperationException($"defect.classify received {input.Count} detections above maxDetections={maxDetections}; cluster upstream or raise the limit.");
+        // 诊断只保留前 N 条，避免大列表把 rulesHash/统计结果淹没在逐目标明细里。
+        var diagnosticLimit = node.GetInt("maxDiagnosticEntries", 200);
+        if (diagnosticLimit is < 1 or > 5000)
+            throw new InvalidOperationException("defect.classify maxDiagnosticEntries must be within 1..5000.");
         var classified = new List<VisionDetection>(input.Count);
         var counts = new Dictionary<int, (string Name, int Count)>();
         var unclassified = 0;
@@ -280,11 +318,12 @@ public sealed class DefectClassifyNode : IVisionNodeExecutor
                 if (match is null) match = rule;
                 else shadowedRules.Add(ruleIndex);
             }
-            detectionDiagnostics.Add(new
-            {
-                detectionIndex = index, ruleIndex = match is null ? (int?)null : rules.IndexOf(match),
-                classId = match?.ClassId ?? 0, shadowedRules, failedBoundaries
-            });
+            if (detectionDiagnostics.Count < diagnosticLimit)
+                detectionDiagnostics.Add(new
+                {
+                    detectionIndex = index, ruleIndex = match is null ? (int?)null : rules.IndexOf(match),
+                    classId = match?.ClassId ?? 0, shadowedRules, failedBoundaries
+                });
 
             if (match is null)
             {
@@ -307,10 +346,13 @@ public sealed class DefectClassifyNode : IVisionNodeExecutor
             JsonText);
 
         var detectionDiagnosticsJson = JsonSerializer.Serialize(detectionDiagnostics, JsonText);
+        var detectionDiagnosticsTruncated = input.Count > detectionDiagnostics.Count;
         var diagnostics = CoordinateValidation.Diagnostics(
             Type, ("count", input.Count), ("classCount", counts.Count), ("unclassified", unclassified),
             ("ngCount", ngCount), ("rejectUnclassified", rejectUnclassified),
-            ("unclassifiedClassId", 0), ("rulesHash", rulesHash), ("detections", detectionDiagnosticsJson));
+            ("unclassifiedClassId", 0), ("rulesHash", rulesHash),
+            ("diagnosticLimit", diagnosticLimit), ("diagnosticEntryCount", detectionDiagnostics.Count),
+            ("diagnosticsTruncated", detectionDiagnosticsTruncated), ("detections", detectionDiagnosticsJson));
 
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
@@ -328,6 +370,7 @@ public sealed class DefectClassifyNode : IVisionNodeExecutor
                 ["count"] = input.Count, ["classCount"] = counts.Count, ["unclassified"] = unclassified,
                 ["ngCount"] = ngCount, ["rejectUnclassified"] = rejectUnclassified,
                 ["rulesHash"] = rulesHash, ["detectionDiagnosticsJson"] = detectionDiagnosticsJson,
+                ["diagnosticEntryCount"] = detectionDiagnostics.Count, ["diagnosticsTruncated"] = detectionDiagnosticsTruncated,
                 ["diagnostics"] = diagnostics
             }));
     }
@@ -391,8 +434,20 @@ public sealed class DefectClassifyNode : IVisionNodeExecutor
             var maxArea = Read("maxArea");
             if (maxArea > 0 && minArea > maxArea)
                 throw new InvalidOperationException($"defect.classify rule '{name}' has minArea > maxArea.");
+            var minAspect = Read("minAspect");
+            var maxAspect = Read("maxAspect");
+            if (maxAspect is > 0 and < 1)
+                throw new InvalidOperationException($"defect.classify rule '{name}' maxAspect must be >= 1 when enabled (aspect = long side / short side).");
+            if (maxAspect > 0 && minAspect > maxAspect)
+                throw new InvalidOperationException($"defect.classify rule '{name}' has minAspect > maxAspect.");
+            var minCircularity = Read("minCircularity");
+            var maxCircularity = Read("maxCircularity");
+            if (minCircularity > 1 || maxCircularity > 1)
+                throw new InvalidOperationException($"defect.classify rule '{name}' circularity bounds must be within 0..1.");
+            if (maxCircularity > 0 && minCircularity > maxCircularity)
+                throw new InvalidOperationException($"defect.classify rule '{name}' has minCircularity > maxCircularity.");
             rules.Add(new Rule(name, classId, minArea, maxArea,
-                Read("minAspect"), Read("maxAspect"), Read("minCircularity"), Read("maxCircularity")));
+                minAspect, maxAspect, minCircularity, maxCircularity));
         }
         return rules;
     }

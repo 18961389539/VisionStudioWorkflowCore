@@ -62,6 +62,37 @@ public sealed class DeviceRobotP0SafetyTests
     }
 
     [Fact]
+    public async Task ReadTag_DistinguishesCacheLiveReadAndNullFromEmptyText()
+    {
+        var driver = new P0DeviceDriver([new("text", "Text", "", DeviceTagDataType.String, true)]);
+        await using var devices = new DeviceManager();
+        devices.Register(driver);
+        driver.ReadValue = "SN-001";
+        var node = Def("device.readTag", new() { ["deviceId"] = driver.Id, ["tagId"] = "text" });
+
+        var live = await Run(new DeviceReadTagNode(devices), node);
+        Assert.False(live.Outputs["fromCache"].Require<bool>("fromCache"));
+        Assert.Equal(1L, live.Outputs["readAttempts"].Require<long>("readAttempts"));
+        Assert.True(live.Outputs["hasValue"].Require<bool>("hasValue"));
+
+        var cached = await Run(new DeviceReadTagNode(devices), node);
+        Assert.True(cached.Outputs["fromCache"].Require<bool>("fromCache"));
+        Assert.Equal(0L, cached.Outputs["readAttempts"].Require<long>("readAttempts"));
+
+        driver.ReadValue = null;
+        var freshNode = Def("device.readTag", new() { ["deviceId"] = driver.Id, ["tagId"] = "text", ["fresh"] = true });
+        var missing = await Run(new DeviceReadTagNode(devices), freshNode);
+        Assert.False(missing.Outputs["hasValue"].Require<bool>("hasValue"));
+        Assert.False(missing.Outputs["textValueValid"].Require<bool>("textValueValid"));
+
+        driver.ReadValue = "";
+        var empty = await Run(new DeviceReadTagNode(devices), freshNode);
+        Assert.True(empty.Outputs["hasValue"].Require<bool>("hasValue"));
+        Assert.True(empty.Outputs["textValueValid"].Require<bool>("textValueValid"));
+        Assert.Equal("", empty.Outputs["textValue"].Require<string>("textValue"));
+    }
+
+    [Fact]
     public async Task WriteTag_MismatchedReadbackIsNotConfirmed()
     {
         var driver = new P0DeviceDriver([new("status", "Status", "s", DeviceTagDataType.Integer, true)]);
@@ -75,8 +106,18 @@ public sealed class DeviceRobotP0SafetyTests
         }));
 
         Assert.False(result.Outputs["confirmed"].Require<bool>("confirmed"));
+        Assert.Equal("unconfirmed", result.Outputs["writeOutcome"].Require<string>("writeOutcome"));
         Assert.Equal("1", result.Outputs["expectedValue"].Require<string>("expectedValue"));
         Assert.Equal("2", result.Outputs["actualValue"].Require<string>("actualValue"));
+
+        var required = Def("device.writeTag", new()
+        {
+            ["deviceId"] = driver.Id, ["tagId"] = "status", ["fallbackValue"] = "1", ["valueType"] = "Integer",
+            ["requireConfirmation"] = true
+        });
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new DeviceWriteTagNode(devices), required));
+        Assert.Contains("device.writeTag.unconfirmed", failure.Message);
+        Assert.Equal("unconfirmed", Assert.IsType<string>(failure.Data["writeOutcome"]));
     }
 
     [Fact]
@@ -106,9 +147,108 @@ public sealed class DeviceRobotP0SafetyTests
 
         Assert.Contains("Compensation:", error.Message);
         Assert.Contains("NOT retried", error.Message);
+        Assert.Contains("readbackConfirmed=True", error.Message);
+        Assert.Equal(true, error.Data["compensationConfirmed"]);
+        Assert.Equal("payloadWriteUnknown", error.Data["writeOutcome"]);
         Assert.Single(driver.Writes, write => write.TagId == "resultOk");
         Assert.Equal(false, driver.Writes.Last(write => write.TagId == "resultReady").Value);
         Assert.Equal(("validY", (object?)false), driver.Writes[^1]);
+    }
+
+    [Fact]
+    public async Task WriteVisionResult_UnknownReadyPublishIsReportedAndCompensationIsReadBack()
+    {
+        var driver = P0DeviceDriver.Vision();
+        await using var devices = new DeviceManager();
+        devices.Register(driver);
+        var failedReadyPublish = false;
+        // Fail only the Ready=1 write (Ready=0 is already recorded); the compensation write must still succeed.
+        driver.FailWrites = tag => tag == "resultReady" && !failedReadyPublish
+            && driver.Writes.Any(write => write.TagId == "resultReady") && (failedReadyPublish = true);
+        var node = VisionNode(driver.Id, ("waitForPreviousResult", "false"));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new DeviceWriteVisionResultNode(devices), node));
+
+        Assert.Equal("readyPublishUnknown", error.Data["writeOutcome"]);
+        Assert.Equal(true, error.Data["compensationConfirmed"]);
+        Assert.Contains("readbackConfirmed=True", error.Message);
+        Assert.Equal(false, driver.Writes.Last(write => write.TagId == "resultReady").Value);
+    }
+
+    [Fact]
+    public async Task WriteVisionResult_PersistentSequenceIsIdempotentByResultId()
+    {
+        var driver = P0DeviceDriver.Vision();
+        await using var devices = new DeviceManager();
+        devices.Register(driver);
+        var store = new MemorySequenceStore();
+        var node = VisionNode(driver.Id, ("resultSequenceTag", "resultSeq"), ("waitForPreviousResult", "false"));
+        var executor = new DeviceWriteVisionResultNode(devices, store);
+
+        var first = await Run(executor, node, resultId: "part-1");
+        Assert.Equal(1L, first.Outputs["resultSequence"].Require<long>("resultSequence"));
+        Assert.Equal("persistent", first.Outputs["resultSequenceSource"].Require<string>("resultSequenceSource"));
+        Assert.True(first.Outputs["sequencePersisted"].Require<bool>("sequencePersisted"));
+
+        var retried = await Run(executor, node, resultId: "part-1");
+        Assert.Equal(1L, retried.Outputs["resultSequence"].Require<long>("resultSequence"));
+        Assert.Equal("idempotent-reuse", retried.Outputs["resultSequenceSource"].Require<string>("resultSequenceSource"));
+
+        var next = await Run(executor, node, resultId: "part-2");
+        Assert.Equal(2L, next.Outputs["resultSequence"].Require<long>("resultSequence"));
+
+        Assert.Contains(driver.Writes, write => write.TagId == "resultSeq" && Equals(write.Value, 2L));
+    }
+
+    [Fact]
+    public async Task WriteVisionResult_SequenceTagWithoutStoreOrInputFailsClosed()
+    {
+        var driver = P0DeviceDriver.Vision();
+        await using var devices = new DeviceManager();
+        devices.Register(driver);
+        var node = VisionNode(driver.Id, ("resultSequenceTag", "resultSeq"));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new DeviceWriteVisionResultNode(devices), node));
+
+        Assert.Contains("resultSequenceUnavailable", error.Message);
+        Assert.Empty(driver.Writes);
+    }
+
+    [Fact]
+    public async Task ExecuteTarget_ChecksCapabilityAndWorkspaceBeforeDispatch()
+    {
+        await using var robots = new RobotManager();
+        var adapter = new BusyRobotAdapter { Capabilities = new RobotCapabilities(IndustrialHandshake: false) };
+        robots.Register(adapter);
+        var target = new VisionRobotTarget2D(10, 20, 0, "RobotBase", "mm", "Test", "Manual");
+
+        var capability = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new RobotExecuteTargetNode(robots), Def("robot.executeTarget", new() { ["robotId"] = adapter.Id }), target: target));
+        Assert.Contains("capabilityDenied", capability.Message);
+        Assert.Equal(0, adapter.SendCalls);
+        Assert.Equal(0, adapter.MoveCalls);
+
+        adapter.Capabilities = new RobotCapabilities();
+        var bounds = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new RobotExecuteTargetNode(robots),
+            Def("robot.executeTarget", new()
+            {
+                ["robotId"] = adapter.Id, ["enforceWorkspace"] = true,
+                ["workspaceMinX"] = 500, ["workspaceMaxX"] = 600, ["workspaceMinY"] = 200, ["workspaceMaxY"] = 300
+            }), target: target));
+        Assert.Contains("workspaceOutOfBounds", bounds.Message);
+        Assert.Equal(0, adapter.SendCalls);
+        Assert.Equal(0, adapter.MoveCalls);
+
+        var frame = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new RobotExecuteTargetNode(robots),
+            Def("robot.executeTarget", new()
+            {
+                ["robotId"] = adapter.Id, ["enforceWorkspace"] = true,
+                ["workspaceMinX"] = 0, ["workspaceMaxX"] = 100, ["workspaceMinY"] = 0, ["workspaceMaxY"] = 100
+            }), target: target with { Frame = "Camera" }));
+        Assert.Contains("workspaceFrameMismatch", frame.Message);
+        Assert.Equal(0, adapter.SendCalls);
     }
 
     [Fact]
@@ -198,12 +338,13 @@ public sealed class DeviceRobotP0SafetyTests
             pair => JsonSerializer.SerializeToElement(pair.Value, pair.Value.GetType())));
 
     private static async Task<NodeExecutorResult> Run(IVisionNodeExecutor executor, NodeDefinition node,
-        VisionCoordinatePose2D? pose = null, VisionRobotTarget2D? target = null, bool coordinates = true)
+        VisionCoordinatePose2D? pose = null, VisionRobotTarget2D? target = null, bool coordinates = true, string? resultId = null)
     {
         var inputs = new Dictionary<string, VisionValue>
         {
             ["pass"] = VisionValue.Boolean(true)
         };
+        if (resultId is { Length: > 0 }) inputs["resultId"] = VisionValue.String(resultId);
         if (coordinates)
         {
             inputs["x"] = VisionValue.Double(1);
@@ -212,6 +353,34 @@ public sealed class DeviceRobotP0SafetyTests
         if (pose is { } p) inputs["pose"] = VisionValue.CoordinatePose(p);
         if (target is { } t) inputs["target"] = VisionValue.RobotTarget(t);
         return await executor.ExecuteAsync(new NodeExecutionContext(inputs), node, CancellationToken.None);
+    }
+
+    private sealed class MemorySequenceStore : IDeviceResultSequenceStore
+    {
+        private readonly Dictionary<string, long> _byKey = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, long> _next = new(StringComparer.Ordinal);
+
+        public Task<DeviceResultSequenceAllocation> AllocateAsync(
+            string scope, string? idempotencyKey, long? requestedSequence, CancellationToken cancellationToken = default)
+        {
+            if (idempotencyKey is not null)
+            {
+                var key = $"{scope}|{idempotencyKey}";
+                if (_byKey.TryGetValue(key, out var existing))
+                    return Task.FromResult(new DeviceResultSequenceAllocation(existing, Reused: true));
+                var allocated = requestedSequence ?? Next(scope);
+                _byKey[key] = allocated;
+                return Task.FromResult(new DeviceResultSequenceAllocation(allocated, Reused: false));
+            }
+            return Task.FromResult(new DeviceResultSequenceAllocation(requestedSequence ?? Next(scope), Reused: false));
+        }
+
+        private long Next(string scope)
+        {
+            var next = _next.GetValueOrDefault(scope) + 1;
+            _next[scope] = next;
+            return next;
+        }
     }
 
     private sealed class P0DeviceDriver : IDeviceDriver
@@ -226,7 +395,8 @@ public sealed class DeviceRobotP0SafetyTests
             new("resultX", "X", "0", DeviceTagDataType.Double, true),
             new("resultY", "Y", "0", DeviceTagDataType.Double, true),
             new("validX", "Valid X", "0", DeviceTagDataType.Boolean, true),
-            new("validY", "Valid Y", "0", DeviceTagDataType.Boolean, true)
+            new("validY", "Valid Y", "0", DeviceTagDataType.Boolean, true),
+            new("resultSeq", "Result Sequence", "0", DeviceTagDataType.Integer, true)
         ]);
         public string Id => "p0-device";
         public string Name => "P0 Device";
@@ -273,7 +443,7 @@ public sealed class DeviceRobotP0SafetyTests
         public string Driver => "Test";
         public string BaseFrame => "RobotBase";
         public string Unit => "mm";
-        public RobotCapabilities Capabilities => new();
+        public RobotCapabilities Capabilities { get; set; } = new();
         public int SendCalls { get; private set; }
         public int MoveCalls { get; private set; }
         public int AckCalls { get; private set; }

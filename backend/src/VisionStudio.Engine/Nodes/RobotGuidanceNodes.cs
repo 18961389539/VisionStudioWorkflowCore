@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using VisionStudio.Engine.Robot;
 namespace VisionStudio.Engine.Nodes;
 public sealed class ConstantTransformNode : IVisionNodeExecutor
 {
@@ -15,6 +17,9 @@ var source=CoordinateValidation.RequireFrame(node.GetString("sourceFrame","Workp
         var x=CoordinateValidation.RequireFinite(node.GetDouble("x",0),"x");
         var y=CoordinateValidation.RequireFinite(node.GetDouble("y",0),"y");
         var angle=CoordinateValidation.RequireFinite(node.GetDouble("angleDeg",0),"angleDeg");
+        CoordinateValidation.RequireMagnitude(x,"x",1e12);
+        CoordinateValidation.RequireMagnitude(y,"y",1e12);
+        CoordinateValidation.RequireMagnitude(angle,"angleDeg",1e9);
         var normalizedAngle=VisionTransform2D.NormalizeAngleDeg(angle);
         var transform=VisionTransform2DMath.Rigid(source,target,unit,x,y,normalizedAngle);
         var det=CoordinateValidation.ValidateTransform(transform,"transformConstant");
@@ -45,15 +50,21 @@ var input = context.Require<VisionTransform2D>("transform");
             throw new InvalidOperationException($"coordinate.transformInverse condition number {condition} exceeds 1e12; determinant={det:0.####}, threshold={threshold:0.####}.");
         var output = VisionTransform2DMath.Inverse(input);
         var outDet = CoordinateValidation.ValidateTransform(output, "inverse transform");
-        if (Math.Abs(outDet) < 1e-12)
-            throw new InvalidOperationException("coordinate.transformInverse produced a singular inverse.");
         CoordinateValidation.RequireFrame(output.SourceFrame, "inverse.sourceFrame");
         CoordinateValidation.RequireFrame(output.TargetFrame, "inverse.targetFrame");
+        var roundTrip = VisionTransform2DMath.Compose(input, output);
+        var roundTripResidual = Math.Max(
+            Math.Max(Math.Abs(roundTrip.H00 - 1), Math.Abs(roundTrip.H01)),
+            Math.Max(Math.Max(Math.Abs(roundTrip.H10), Math.Abs(roundTrip.H11 - 1)),
+                Math.Max(Math.Abs(roundTrip.H02), Math.Abs(roundTrip.H12))));
+        if (!double.IsFinite(roundTripResidual))
+            throw new InvalidOperationException("coordinate.transformInverse round-trip closure produced a non-finite residual.");
         var diag = CoordinateValidation.Diagnostics(Type,
             ("inputDeterminant", det), ("outputDeterminant", outDet),
             ("sourceFrame", output.SourceFrame), ("targetFrame", output.TargetFrame),
             ("unit", output.TargetUnit), ("inputSourceFrame", input.SourceFrame), ("inputTargetFrame", input.TargetFrame),
             ("singularityThreshold", threshold), ("conditionNumber", condition), ("matrixType", CoordinateValidation.MatrixType(input)),
+            ("roundTripResidual", roundTripResidual), ("inputMatrix", input.Matrix), ("outputMatrix", output.Matrix),
             ("convention", "column vectors; active rotation"), ("matrix", input.Matrix));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -63,6 +74,7 @@ var input = context.Require<VisionTransform2D>("transform");
                 ["targetFrame"] = VisionValue.String(output.TargetFrame),
                 ["determinant"] = VisionValue.Double(outDet),
                 ["inputDeterminant"] = VisionValue.Double(det),
+                ["roundTripResidual"] = VisionValue.Double(roundTripResidual),
                 ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>
@@ -70,6 +82,7 @@ var input = context.Require<VisionTransform2D>("transform");
                 ["transform"] = $"{output.SourceFrame} -> {output.TargetFrame}",
                 ["determinant"] = outDet,
                 ["inputDeterminant"] = det,
+                ["roundTripResidual"] = roundTripResidual,
                 ["diagnostics"] = diag
             }));
     }
@@ -100,8 +113,10 @@ var a=context.Require<VisionTransform2D>("transformA"); var b=context.Require<Vi
             _ => VisionTransform2DMath.Compose(b,a)
         };
         var det=CoordinateValidation.ValidateTransform(output,"composed transform");
-        var diag=CoordinateValidation.Diagnostics(Type,("determinant",det),("inputDeterminantA",detA),("inputDeterminantB",detB),("order",order),("sourceFrame",output.SourceFrame),("viaFrame",actualIntermediate),("targetFrame",output.TargetFrame),("unit",output.TargetUnit));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(output)},{"sourceFrame",VisionValue.String(output.SourceFrame)},{"targetFrame",VisionValue.String(output.TargetFrame)},{"determinant",VisionValue.Double(det)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"transform",$"{output.SourceFrame} -> {output.TargetFrame}"},{"via",a.TargetFrame},{"diagnostics",diag}}));
+        var conditionA=CoordinateValidation.ConditionNumber(a); var conditionB=CoordinateValidation.ConditionNumber(b);
+        var condition=CoordinateValidation.ConditionNumber(output);
+        var diag=CoordinateValidation.Diagnostics(Type,("determinant",det),("inputDeterminantA",detA),("inputDeterminantB",detB),("order",order),("sourceFrame",output.SourceFrame),("viaFrame",actualIntermediate),("targetFrame",output.TargetFrame),("unit",output.TargetUnit),("conditionNumber",condition),("conditionNumberA",conditionA),("conditionNumberB",conditionB),("matrixA",a.Matrix),("matrixB",b.Matrix),("matrix",output.Matrix));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(output)},{"sourceFrame",VisionValue.String(output.SourceFrame)},{"targetFrame",VisionValue.String(output.TargetFrame)},{"viaFrame",VisionValue.String(actualIntermediate)},{"determinant",VisionValue.Double(det)},{"conditionNumber",VisionValue.Double(condition)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"transform",$"{output.SourceFrame} -> {output.TargetFrame}"},{"via",actualIntermediate},{"conditionNumber",condition},{"diagnostics",diag}}));
     }
 }
 public sealed class FrameTreeNode : IVisionNodeExecutor
@@ -147,19 +162,39 @@ List<FrameTransformDefinition> defs;
         if (defs.Count==0) throw new InvalidOperationException("coordinate.frameTree requires at least one transform in transformsJson.");
         if (defs.Count>256) throw new InvalidOperationException("coordinate.frameTree accepts at most 256 transforms.");
         foreach (var d in defs) { CoordinateValidation.RequireFrame(d.SourceFrame,"transformsJson.sourceFrame"); CoordinateValidation.RequireFrame(d.TargetFrame,"transformsJson.targetFrame"); CoordinateValidation.RequireUnit(d.Unit,"transformsJson.unit","px","mm","cm","m"); CoordinateValidation.RequireFinite(d.X,"transformsJson.x"); CoordinateValidation.RequireFinite(d.Y,"transformsJson.y"); CoordinateValidation.RequireFinite(d.AngleDeg,"transformsJson.angleDeg"); }
-        var edges=new Dictionary<string,FrameTransformDefinition>(StringComparer.OrdinalIgnoreCase);
+        var edges=new Dictionary<string,(FrameTransformDefinition Definition,int Index)>(StringComparer.OrdinalIgnoreCase);
         for(var i=0;i<defs.Count;i++)
         {
             var d=defs[i]; var key=$"{d.SourceFrame}->{d.TargetFrame}";
             if(edges.TryGetValue(key,out var existing))
             {
-                var same=existing.Unit.Equals(d.Unit,StringComparison.OrdinalIgnoreCase)&&existing.X.Equals(d.X)&&existing.Y.Equals(d.Y)&&VisionTransform2D.NormalizeAngleDeg(existing.AngleDeg).Equals(VisionTransform2D.NormalizeAngleDeg(d.AngleDeg));
-                if(!same) throw new InvalidOperationException($"coordinate.frameTree conflicting duplicate edge {d.SourceFrame}->{d.TargetFrame} at edge {i}; existing transform=({existing.X},{existing.Y},{existing.AngleDeg} {existing.Unit}), incoming=({d.X},{d.Y},{d.AngleDeg} {d.Unit}).");
+                var same=existing.Definition.Unit.Equals(d.Unit,StringComparison.OrdinalIgnoreCase)&&existing.Definition.X.Equals(d.X)&&existing.Definition.Y.Equals(d.Y)&&VisionTransform2D.NormalizeAngleDeg(existing.Definition.AngleDeg).Equals(VisionTransform2D.NormalizeAngleDeg(d.AngleDeg));
+                if(!same) throw new InvalidOperationException($"coordinate.frameTree conflicting duplicate edge {d.SourceFrame}->{d.TargetFrame} at edge {i}; existing transform=({existing.Definition.X},{existing.Definition.Y},{existing.Definition.AngleDeg} {existing.Definition.Unit}), incoming=({d.X},{d.Y},{d.AngleDeg} {d.Unit}).");
                 continue;
             }
-            edges.Add(key,d);
+            edges.Add(key,(d,i));
         }
-        var transforms=edges.Values.Select(x=>VisionTransform2DMath.Rigid(x.SourceFrame,x.TargetFrame,x.Unit,x.X,x.Y,x.AngleDeg)).ToArray();
+        // 反向边必须与正向边互逆；否则解析结果会依赖 BFS 选到哪条路径。
+        foreach (var (key, entry) in edges)
+        {
+            var d=entry.Definition;
+            var reverseKey=$"{d.TargetFrame}->{d.SourceFrame}";
+            if (string.Compare(key, reverseKey, StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            if (!edges.TryGetValue(reverseKey, out var reverseEntry)) continue;
+            var reverse=reverseEntry.Definition;
+            if (!d.Unit.Equals(reverse.Unit, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"coordinate.frameTree conflicting reverse edges {key} (edge {entry.Index}, unit {d.Unit}) and {reverseKey} (edge {reverseEntry.Index}, unit {reverse.Unit}); reverse edges must be inverses and share a unit.");
+            var forward=VisionTransform2DMath.Rigid(d.SourceFrame,d.TargetFrame,d.Unit,d.X,d.Y,d.AngleDeg);
+            var backward=VisionTransform2DMath.Rigid(reverse.SourceFrame,reverse.TargetFrame,reverse.Unit,reverse.X,reverse.Y,reverse.AngleDeg);
+            var composed=VisionTransform2DMath.Compose(forward,backward);
+            var scale=Math.Max(1,Math.Max(Math.Abs(d.X),Math.Abs(d.Y)));
+            var tolerance=1e-9*scale;
+            var identity=Math.Abs(composed.H00-1)<=1e-9 && Math.Abs(composed.H01)<=1e-9 && Math.Abs(composed.H11-1)<=1e-9
+                && Math.Abs(composed.H10)<=1e-9 && Math.Abs(composed.H02)<=tolerance && Math.Abs(composed.H12)<=tolerance;
+            if (!identity)
+                throw new InvalidOperationException($"coordinate.frameTree conflicting reverse edges {key} (edge {entry.Index}) and {reverseKey} (edge {reverseEntry.Index}); they are not inverses (residual translation {composed.H02:0.####},{composed.H12:0.####} {d.Unit}).");
+        }
+        var transforms=edges.Values.Select(x=>VisionTransform2DMath.Rigid(x.Definition.SourceFrame,x.Definition.TargetFrame,x.Definition.Unit,x.Definition.X,x.Definition.Y,x.Definition.AngleDeg)).ToArray();
         foreach (var t in transforms) CoordinateValidation.ValidateTransform(t,"frameTree transform");
         var tree=new VisionFrameTree2D(transforms);
         var frames=transforms.SelectMany(x=>new[]{x.SourceFrame,x.TargetFrame}).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
@@ -242,10 +277,14 @@ public sealed class CoordinatePoseNode : IVisionNodeExecutor
         CoordinateValidation.RequireFinitePose(pose, "pose");
         if (Math.Abs(pose.X) > 1e9 || Math.Abs(pose.Y) > 1e9)
             throw new InvalidOperationException("coordinate.pose translation must be within +/-1e9.");
-        var diag = CoordinateValidation.Diagnostics(Type, ("x", pose.X), ("y", pose.Y), ("thetaDeg", rawTheta), ("normalizedThetaDeg", pose.ThetaDeg), ("frame", pose.Frame), ("unit", pose.Unit), ("frameValidation",CoordinateLiteral.FrameValidationState(context,pose.Frame)),("sources",CoordinateLiteral.Sources(context,"x","y","thetaDeg")),("angleInterval","(-180,180]"));
+        var frameValidation = CoordinateLiteral.FrameValidationState(context, pose.Frame);
+        if (frameValidation == "unverified" && node.GetBool("requireVerifiedFrame", false))
+            throw new InvalidOperationException(
+                $"coordinate.pose frame '{pose.Frame}' is unverified because no frame tree is connected; connect a tree or disable requireVerifiedFrame.");
+        var diag = CoordinateValidation.Diagnostics(Type, ("x", pose.X), ("y", pose.Y), ("thetaDeg", rawTheta), ("normalizedThetaDeg", pose.ThetaDeg), ("frame", pose.Frame), ("unit", pose.Unit), ("frameValidation",frameValidation),("sources",CoordinateLiteral.Sources(context,"x","y","thetaDeg")),("angleInterval","(-180,180]"));
         return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue> { ["pose"] = VisionValue.CoordinatePose(pose), ["x"] = VisionValue.Double(pose.X), ["y"] = VisionValue.Double(pose.Y), ["thetaDeg"] = VisionValue.Double(pose.ThetaDeg), ["frame"] = VisionValue.String(pose.Frame), ["unit"] = VisionValue.String(pose.Unit), ["diagnostics"] = VisionValue.String(diag) },
-            new Dictionary<string, object?> { ["pose"] = $"X={pose.X:0.###}, Y={pose.Y:0.###}, R={pose.ThetaDeg:0.###}", ["frame"] = pose.Frame, ["unit"] = pose.Unit, ["diagnostics"] = diag }));
+            new Dictionary<string, VisionValue> { ["pose"] = VisionValue.CoordinatePose(pose), ["x"] = VisionValue.Double(pose.X), ["y"] = VisionValue.Double(pose.Y), ["thetaDeg"] = VisionValue.Double(pose.ThetaDeg), ["frame"] = VisionValue.String(pose.Frame), ["unit"] = VisionValue.String(pose.Unit), ["frameValidation"] = VisionValue.String(frameValidation), ["diagnostics"] = VisionValue.String(diag) },
+            new Dictionary<string, object?> { ["pose"] = $"X={pose.X:0.###}, Y={pose.Y:0.###}, R={pose.ThetaDeg:0.###}", ["frame"] = pose.Frame, ["unit"] = pose.Unit, ["frameValidation"] = frameValidation, ["diagnostics"] = diag }));
     }
 }
 
@@ -259,11 +298,30 @@ public sealed class PoseToTransformNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 var pose=CoordinateValidation.RequireFinitePose(context.Require<VisionCoordinatePose2D>("pose"),"pose");
+        CoordinateValidation.RequireMagnitude(pose.X,"pose.x",1e12);
+        CoordinateValidation.RequireMagnitude(pose.Y,"pose.y",1e12);
         var sourceFrame=CoordinateValidation.RequireFrame(node.GetString("sourceFrame","Tool"),"sourceFrame");
         if (sourceFrame.Equals(pose.Frame,StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("coordinate.poseToTransform sourceFrame must differ from the pose frame.");
+        var frameValidation = "unverified";
+        if (context.TryGetValue("tree", out var treeValue))
+        {
+            var tree = treeValue.Require<VisionFrameTree2D>("tree");
+            var known = tree.Transforms
+                .SelectMany(transform => new[] { transform.SourceFrame, transform.TargetFrame })
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            var unknown = new[] { sourceFrame, pose.Frame }
+                .Where(name => !known.Contains(name, StringComparer.OrdinalIgnoreCase))
+                .ToArray();
+            if (unknown.Length > 0)
+                throw new InvalidOperationException(
+                    $"coordinate.poseToTransform unknown frame(s): {string.Join(",", unknown)}. Known frames: {string.Join(",", known)}.");
+            frameValidation = "verified";
+        }
         var transform=VisionTransform2DMath.Rigid(sourceFrame,pose.Frame,pose.Unit,pose.X,pose.Y,pose.ThetaDeg); var det=CoordinateValidation.ValidateTransform(transform,"pose transform");
-        var diag=CoordinateValidation.Diagnostics(Type,("x",pose.X),("y",pose.Y),("thetaDeg",pose.ThetaDeg),("determinant",det),("sourceFrame",sourceFrame),("targetFrame",pose.Frame),("unit",pose.Unit),("direction",$"{sourceFrame} -> {pose.Frame}"),("semantics","pose is expressed in its parent target frame"),("unitContract","pose unit reused without conversion"));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(transform)},{"x",VisionValue.Double(pose.X)},{"y",VisionValue.Double(pose.Y)},{"thetaDeg",VisionValue.Double(pose.ThetaDeg)},{"sourceFrame",VisionValue.String(sourceFrame)},{"targetFrame",VisionValue.String(pose.Frame)},{"unit",VisionValue.String(pose.Unit)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"transform",$"{sourceFrame} -> {pose.Frame}"},{"x",pose.X},{"y",pose.Y},{"angleDeg",pose.ThetaDeg},{"unit",pose.Unit},{"diagnostics",diag}}));
+        var diag=CoordinateValidation.Diagnostics(Type,("x",pose.X),("y",pose.Y),("thetaDeg",pose.ThetaDeg),("determinant",det),("sourceFrame",sourceFrame),("targetFrame",pose.Frame),("unit",pose.Unit),("frameValidation",frameValidation),("direction",$"{sourceFrame} -> {pose.Frame}"),("semantics","pose is expressed in its parent target frame"),("unitContract","pose unit reused without conversion"));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(transform)},{"x",VisionValue.Double(pose.X)},{"y",VisionValue.Double(pose.Y)},{"thetaDeg",VisionValue.Double(pose.ThetaDeg)},{"sourceFrame",VisionValue.String(sourceFrame)},{"targetFrame",VisionValue.String(pose.Frame)},{"unit",VisionValue.String(pose.Unit)},{"frameValidation",VisionValue.String(frameValidation)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"transform",$"{sourceFrame} -> {pose.Frame}"},{"x",pose.X},{"y",pose.Y},{"angleDeg",pose.ThetaDeg},{"unit",pose.Unit},{"frameValidation",frameValidation},{"diagnostics",diag}}));
     }
 }
 public sealed class TransformCoordinatePointNode : IVisionNodeExecutor
@@ -280,8 +338,14 @@ var point = CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordi
         CoordinateValidation.RequireUnit(point.Unit, "point.unit");
         var transform = context.Require<VisionTransform2D>("transform");
         var det = CoordinateValidation.ValidateTransform(transform, "transform");
-        if (Math.Abs(det) < 1e-12)
-            throw new InvalidOperationException("coordinate.transformCoordinatePoint transform is singular (determinant near zero).");
+        var singularityThreshold = CoordinateValidation.SingularityThreshold(transform);
+        if (Math.Abs(det) < singularityThreshold)
+            throw new InvalidOperationException(
+                $"coordinate.transformCoordinatePoint rejects a near-degenerate transform: |det|={Math.Abs(det):0.####e0} < threshold {singularityThreshold:0.####e0}.");
+        var conditionNumber = CoordinateValidation.ConditionNumber(transform);
+        if (!double.IsFinite(conditionNumber) || conditionNumber > 1e12)
+            throw new InvalidOperationException(
+                $"coordinate.transformCoordinatePoint condition number {conditionNumber:0.####e0} exceeds 1e12; frame/unit scaling is not numerically stable.");
         CoordinateValidation.RequireFrameUnitMatch(point.Frame,point.Unit,transform.SourceFrame,transform.SourceUnit,"coordinate.transformCoordinatePoint");
         var q = CoordinateValidation.RequireFinitePoint(transform.Apply(new VisionPoint2D(point.X,point.Y)), "transformed point");
         CoordinateValidation.RequireMagnitude(q.X,"transformed point.x",1e12); CoordinateValidation.RequireMagnitude(q.Y,"transformed point.y",1e12);
@@ -291,6 +355,7 @@ var point = CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordi
         var diag = CoordinateValidation.Diagnostics(Type,
             ("inputX", point.X), ("inputY", point.Y), ("sourceFrame", point.Frame),
             ("outputX", transformedPoint.X), ("outputY", transformedPoint.Y), ("determinant", det),
+            ("singularityThreshold", singularityThreshold), ("conditionNumber", conditionNumber),
             ("targetFrame", transformedPoint.Frame), ("unit", transformedPoint.Unit));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -302,6 +367,7 @@ var point = CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordi
                 ["unit"] = VisionValue.String(transformedPoint.Unit),
                 ["sourceFrame"] = VisionValue.String(point.Frame),
                 ["determinant"] = VisionValue.Double(det),
+                ["conditionNumber"] = VisionValue.Double(conditionNumber),
                 ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>
@@ -310,6 +376,7 @@ var point = CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordi
                 ["frame"] = transformedPoint.Frame,
                 ["sourceFrame"] = point.Frame,
                 ["determinant"] = det,
+                ["conditionNumber"] = conditionNumber,
                 ["diagnostics"] = diag
             }));
     }
@@ -325,15 +392,27 @@ public sealed class TransformCoordinatePoseNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 var pose=CoordinateValidation.RequireFinitePose(context.Require<VisionCoordinatePose2D>("pose"),"pose");
         var transform=context.Require<VisionTransform2D>("transform"); var det=CoordinateValidation.ValidateTransform(transform,"transform");
+        var conditionNumber=CoordinateValidation.ConditionNumber(transform);
+        if (!double.IsFinite(conditionNumber) || conditionNumber > 1e12)
+            throw new InvalidOperationException(
+                $"coordinate.transformCoordinatePose condition number {conditionNumber:0.####e0} exceeds 1e12; the local Jacobian is too distorted to orient the pose.");
         CoordinateValidation.RequireFrameUnitMatch(pose.Frame,pose.Unit,transform.SourceFrame,transform.SourceUnit,"coordinate.transformCoordinatePose");
         var mapped=transform.Apply(new VisionPoint2D(pose.X,pose.Y));
+        CoordinateValidation.RequireMagnitude(mapped.X,"transformed pose.x",1e12);
+        CoordinateValidation.RequireMagnitude(mapped.Y,"transformed pose.y",1e12);
+        var jacobianX=new[]{transform.H00,transform.H10};
+        var jacobianY=new[]{transform.H01,transform.H11};
+        var jacobianXLength=double.Hypot(jacobianX[0],jacobianX[1]);
+        var jacobianYLength=double.Hypot(jacobianY[0],jacobianY[1]);
+        if (!double.IsFinite(jacobianXLength) || jacobianXLength < 1e-12)
+            throw new InvalidOperationException("coordinate.transformCoordinatePose local X-axis Jacobian is degenerate; orientation is undefined.");
         var q=CoordinateValidation.RequireFinitePose(new VisionCoordinatePose2D(mapped.X,mapped.Y,transform.ApplyAngleDeg(new VisionPoint2D(pose.X,pose.Y),pose.ThetaDeg),transform.TargetFrame,transform.TargetUnit),"transformed pose");
         var matrixType=CoordinateValidation.MatrixType(transform);
-        var diag=CoordinateValidation.Diagnostics(Type,("poseFrame",pose.Frame),("transformSourceFrame",transform.SourceFrame),("poseUnit",pose.Unit),("transformSourceUnit",transform.SourceUnit),("inputThetaDeg",pose.ThetaDeg),("outputX",q.X),("outputY",q.Y),("outputThetaDeg",q.ThetaDeg),("determinant",det),("targetFrame",q.Frame),("unit",q.Unit),("orientationRule","Jacobian local-X-axis mapping"),("angleInterval","(-180,180]"),("transformType",matrixType),("orientationDistorted",matrixType!="rigid"));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"pose",VisionValue.CoordinatePose(q)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"thetaDeg",VisionValue.Double(q.ThetaDeg)},{"frame",VisionValue.String(q.Frame)},{"unit",VisionValue.String(q.Unit)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"pose",$"X={q.X:0.###}, Y={q.Y:0.###}, R={q.ThetaDeg:0.###}"},{"frame",q.Frame},{"unit",q.Unit},{"diagnostics",diag}}));
+        var diag=CoordinateValidation.Diagnostics(Type,("poseFrame",pose.Frame),("transformSourceFrame",transform.SourceFrame),("poseUnit",pose.Unit),("transformSourceUnit",transform.SourceUnit),("inputThetaDeg",pose.ThetaDeg),("outputX",q.X),("outputY",q.Y),("outputThetaDeg",q.ThetaDeg),("determinant",det),("conditionNumber",conditionNumber),("jacobianX",jacobianX),("jacobianY",jacobianY),("jacobianXLength",jacobianXLength),("jacobianYLength",jacobianYLength),("targetFrame",q.Frame),("unit",q.Unit),("orientationRule","Jacobian local-X-axis mapping"),("angleInterval","(-180,180]"),("transformType",matrixType),("orientationDistorted",matrixType!="rigid"));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"pose",VisionValue.CoordinatePose(q)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"thetaDeg",VisionValue.Double(q.ThetaDeg)},{"frame",VisionValue.String(q.Frame)},{"unit",VisionValue.String(q.Unit)},{"conditionNumber",VisionValue.Double(conditionNumber)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"pose",$"X={q.X:0.###}, Y={q.Y:0.###}, R={q.ThetaDeg:0.###}"},{"frame",q.Frame},{"unit",q.Unit},{"conditionNumber",conditionNumber},{"diagnostics",diag}}));
     }
 }
-public sealed class RobotGuidance2DNode : IVisionNodeExecutor
+public sealed class RobotGuidance2DNode(RobotManager? robots = null) : IVisionNodeExecutor
 {
     public string Type => "robot.guidance2d";
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
@@ -360,10 +439,36 @@ var pose=CoordinateValidation.RequireFinitePose(context.Require<VisionCoordinate
         if (offsetUnit.Length>0 && !offsetUnit.Equals(pose.Unit,StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"robot.guidance2d offsetUnit '{offsetUnit}' does not match pose unit '{pose.Unit}'.");
         var effectiveOffsetUnit=offsetUnit.Length==0?pose.Unit:offsetUnit;
-        var robot=CoordinateValidation.RequireNonEmpty(node.GetString("robot","ABB"),"robot"); var mode=CoordinateValidation.RequireNonEmpty(node.GetString("guidanceMode","EyeToHand"),"guidanceMode");
+        var robotText=CoordinateValidation.RequireNonEmpty(node.GetString("robot","ABB"),"robot");
+        var robotIdParam=node.GetString("robotId","").Trim();
+        var robot=robotText;
+        RobotDescriptor? robotSnapshot=null;
+        if (robots is not null)
+        {
+            // Resolve against the same registry robot.executeTarget dispatches to; a free-text label
+            // that names no robot must not silently produce an unroutable target.
+            if (robotIdParam.Length>0)
+            {
+                if (!robots.TryGet(robotIdParam, out var registered))
+                    throw new InvalidOperationException($"robot.guidance2d.robotUnknown: robotId '{robotIdParam}' is not registered.");
+                robotSnapshot=registered;
+            }
+            else
+            {
+                robotSnapshot=robots.List().FirstOrDefault(candidate =>
+                    new[]{candidate.Id,candidate.Name,candidate.Vendor,candidate.Model}
+                        .Any(value=>string.Equals(value,robotText,StringComparison.OrdinalIgnoreCase)));
+                if (robotSnapshot is null)
+                    throw new InvalidOperationException($"robot.guidance2d.robotUnknown: robot '{robotText}' is not registered; set robotId or use a registered id/name/vendor/model.");
+            }
+            robot=robotSnapshot.Id;
+        }
+        var mode=CoordinateValidation.RequireNonEmpty(node.GetString("guidanceMode","EyeToHand"),"guidanceMode");
         if (mode is not ("EyeToHand" or "EyeInHand" or "Manual")) throw new InvalidOperationException($"robot.guidance2d guidanceMode '{mode}' is unsupported; use EyeToHand, EyeInHand or Manual.");
         var poseSource=node.GetString("poseSource","").Trim();
-        if (poseSource.Length==0) poseSource=mode; // legacy default: selected mode is the caller's source attestation
+        // 不能再用 guidanceMode 自动生成来源证明：两者来自同一处手填参数时，等于自证。
+        if (poseSource.Length==0)
+            throw new InvalidOperationException("robot.guidance2d.poseSourceRequired: poseSource must explicitly state where the input pose came from (EyeToHand, EyeInHand, Manual or RobotFrame); guidanceMode cannot attest itself.");
         if (poseSource is not ("EyeToHand" or "EyeInHand" or "Manual" or "RobotFrame"))
             throw new InvalidOperationException($"robot.guidance2d poseSource '{poseSource}' is unsupported.");
         if (!string.Equals(poseSource,mode,StringComparison.OrdinalIgnoreCase)
@@ -372,9 +477,42 @@ var pose=CoordinateValidation.RequireFinitePose(context.Require<VisionCoordinate
         var rad=pose.ThetaDeg*Math.PI/180.0; var x=pose.X+Math.Cos(rad)*offsetX-Math.Sin(rad)*offsetY; var y=pose.Y+Math.Sin(rad)*offsetX+Math.Cos(rad)*offsetY;
         CoordinateValidation.RequireFinite(x,"guidance.x"); CoordinateValidation.RequireFinite(y,"guidance.y");
         var r=VisionTransform2D.NormalizeAngleDeg(pose.ThetaDeg+angleOffset); var offsetDistance=Math.Sqrt(offsetX*offsetX+offsetY*offsetY);
+        var maxOffsetDistance=CoordinateValidation.RequireFinite(node.GetDouble("maxOffsetDistance",0),"maxOffsetDistance");
+        if (maxOffsetDistance<0) throw new InvalidOperationException("robot.guidance2d maxOffsetDistance must be >= 0 (0 disables).");
+        if (maxOffsetDistance>0 && offsetDistance>maxOffsetDistance)
+            throw new InvalidOperationException($"robot.guidance2d.offsetOutOfRange: pick offset magnitude {offsetDistance:0.###} {effectiveOffsetUnit} exceeds maxOffsetDistance {maxOffsetDistance:0.###}.");
+        var enforceWorkspace=node.GetBool("enforceWorkspace",false);
+        var workspaceChecked=false;
+        if (enforceWorkspace)
+        {
+            var minX=GuidanceBound(node,"workspaceMinX"); var maxX=GuidanceBound(node,"workspaceMaxX");
+            var minY=GuidanceBound(node,"workspaceMinY"); var maxY=GuidanceBound(node,"workspaceMaxY");
+            if (minX>=maxX || minY>=maxY)
+                throw new InvalidOperationException(
+                    $"robot.guidance2d.invalidWorkspace: workspaceMinX={minX}, workspaceMaxX={maxX}, workspaceMinY={minY}, workspaceMaxY={maxY}; each minimum must be strictly below its maximum.");
+            if (robotSnapshot is not null)
+            {
+                if (robotSnapshot.BaseFrame.Length>0 && !outputFrame.Equals(robotSnapshot.BaseFrame,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"robot.guidance2d.workspaceFrameMismatch: guidance frame '{outputFrame}' does not match registered robot base frame '{robotSnapshot.BaseFrame}'.");
+                if (robotSnapshot.Unit.Length>0 && !pose.Unit.Equals(robotSnapshot.Unit,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"robot.guidance2d.workspaceUnitMismatch: pose unit '{pose.Unit}' does not match registered robot unit '{robotSnapshot.Unit}'.");
+            }
+            if (x<minX || x>maxX || y<minY || y>maxY)
+                throw new InvalidOperationException(
+                    $"robot.guidance2d.workspaceOutOfBounds: final target ({x}, {y}) {pose.Unit} is outside X=[{minX},{maxX}], Y=[{minY},{maxY}].");
+            workspaceChecked=true;
+        }
         var target=new VisionRobotTarget2D(x,y,r,outputFrame,pose.Unit,robot,mode);
-        var diag=CoordinateValidation.Diagnostics(Type,("inputX",pose.X),("inputY",pose.Y),("inputRDeg",pose.ThetaDeg),("x",x),("y",y),("rDeg",r),("offsetDistance",offsetDistance),("offsetUnit",effectiveOffsetUnit),("rotationOrder","rotate-local-offset-by-input-angle-then-add; angleOffsetDeg-is-CCW-add"),("frame",outputFrame),("frameDefault",configuredFrame.Length==0?"expectedFrame":"configured"),("expectedFrame",expectedFrame),("poseSource",poseSource),("unit",pose.Unit),("robot",robot),("mode",mode));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"target",VisionValue.RobotTarget(target)},{"inputPose",VisionValue.CoordinatePose(pose)},{"inputX",VisionValue.Double(pose.X)},{"inputY",VisionValue.Double(pose.Y)},{"inputR",VisionValue.Double(pose.ThetaDeg)},{"x",VisionValue.Double(x)},{"y",VisionValue.Double(y)},{"r",VisionValue.Double(r)},{"frame",VisionValue.String(outputFrame)},{"unit",VisionValue.String(pose.Unit)},{"offsetUnit",VisionValue.String(effectiveOffsetUnit)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"robot",robot},{"mode",mode},{"poseSource",poseSource},{"inputPose",$"X={pose.X:0.###}, Y={pose.Y:0.###}, R={pose.ThetaDeg:0.###}"},{"target",$"X={x:0.###}, Y={y:0.###}, R={r:0.###}"},{"frame",outputFrame},{"unit",pose.Unit},{"offsetUnit",effectiveOffsetUnit},{"diagnostics",diag}}));
+        var diag=CoordinateValidation.Diagnostics(Type,("inputX",pose.X),("inputY",pose.Y),("inputRDeg",pose.ThetaDeg),("x",x),("y",y),("rDeg",r),("offsetDistance",offsetDistance),("maxOffsetDistance",maxOffsetDistance),("offsetUnit",effectiveOffsetUnit),("rotationOrder","rotate-local-offset-by-input-angle-then-add; angleOffsetDeg-is-CCW-add"),("frame",outputFrame),("frameDefault",configuredFrame.Length==0?"expectedFrame":"configured"),("expectedFrame",expectedFrame),("poseSource",poseSource),("unit",pose.Unit),("robot",robot),("requestedRobot",robotText),("robotId",robotSnapshot?.Id),("simulated",robotSnapshot?.Simulated),("driver",robotSnapshot?.Driver),("mode",mode),("enforceWorkspace",enforceWorkspace),("workspaceChecked",workspaceChecked),("maxOffsetDistance",maxOffsetDistance));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"target",VisionValue.RobotTarget(target)},{"inputPose",VisionValue.CoordinatePose(pose)},{"inputX",VisionValue.Double(pose.X)},{"inputY",VisionValue.Double(pose.Y)},{"inputR",VisionValue.Double(pose.ThetaDeg)},{"x",VisionValue.Double(x)},{"y",VisionValue.Double(y)},{"r",VisionValue.Double(r)},{"frame",VisionValue.String(outputFrame)},{"unit",VisionValue.String(pose.Unit)},{"offsetUnit",VisionValue.String(effectiveOffsetUnit)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"robot",robot},{"requestedRobot",robotText},{"robotId",robotSnapshot?.Id},{"mode",mode},{"poseSource",poseSource},{"inputPose",$"X={pose.X:0.###}, Y={pose.Y:0.###}, R={pose.ThetaDeg:0.###}"},{"target",$"X={x:0.###}, Y={y:0.###}, R={r:0.###}"},{"frame",outputFrame},{"unit",pose.Unit},{"offsetUnit",effectiveOffsetUnit},{"offsetDistance",offsetDistance},{"maxOffsetDistance",maxOffsetDistance},{"enforceWorkspace",enforceWorkspace},{"workspaceChecked",workspaceChecked},{"simulated",robotSnapshot?.Simulated},{"driver",robotSnapshot?.Driver},{"diagnostics",diag}}));
+    }
+
+    private static double GuidanceBound(NodeDefinition node, string name)
+    {
+        var value = node.GetDouble(name, 0);
+        if (!double.IsFinite(value) || Math.Abs(value) > 1e9)
+            throw new InvalidOperationException($"robot.guidance2d {name} must be finite and within +/-1e9; got {value}.");
+        return value;
     }
 }
 public sealed class J4TcpCompensationNode : IVisionNodeExecutor
@@ -417,32 +555,74 @@ public sealed class J4TcpCompensationNode : IVisionNodeExecutor
         }
         var maxEccentricity=CoordinateValidation.RequireFinite(node.GetDouble("maxEccentricity",0),"maxEccentricity");
         if (maxEccentricity < 0) throw new InvalidOperationException("robot.j4TcpCompensation maxEccentricity must be >= 0 (0 disables).");
+        var maxTranslation=CoordinateValidation.RequireFinite(node.GetDouble("maxTranslation",0),"maxTranslation");
+        if (maxTranslation < 0) throw new InvalidOperationException("robot.j4TcpCompensation maxTranslation must be >= 0 (0 disables).");
         var mode = node.GetString("compensationMode", "tcpToPivot").Trim().ToLowerInvariant();
         if (mode is not ("tcptopivot" or "pivottotcp"))
             throw new InvalidOperationException("robot.j4TcpCompensation compensationMode must be tcpToPivot or pivotToTcp.");
+        // Traceability: any non-zero offset must reference a calibration asset/version, optionally with an expiry.
+        var calibrationAsset = node.GetString("calibrationAsset", "").Trim();
+        var calibrationVersion = node.GetString("calibrationVersion", "").Trim();
+        var calibrationValidUntilText = node.GetString("calibrationValidUntil", "").Trim();
+        var hasOffset = tcpX != 0 || tcpY != 0 || pivotX != 0 || pivotY != 0 || zero != 0;
+        if (hasOffset && (calibrationAsset.Length == 0 || calibrationVersion.Length == 0))
+            throw new InvalidOperationException(
+                "robot.j4TcpCompensation.calibrationRequired: non-zero TCP/J4 offsets or angle zero must reference calibrationAsset and calibrationVersion so the compensation can be traced to a calibration.");
+        DateTimeOffset? calibrationValidUntil = null;
+        if (calibrationValidUntilText.Length > 0)
+        {
+            if (!DateTimeOffset.TryParse(calibrationValidUntilText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+                throw new InvalidOperationException("robot.j4TcpCompensation calibrationValidUntil must be an ISO-8601 timestamp.");
+            if (parsed <= DateTimeOffset.UtcNow)
+                throw new InvalidOperationException(
+                    $"robot.j4TcpCompensation.calibrationExpired: calibration asset '{calibrationAsset}' version '{calibrationVersion}' expired at {parsed:O}.");
+            calibrationValidUntil = parsed;
+        }
+        var calibrationFingerprint = J4CalibrationFingerprint(tcpX, tcpY, pivotX, pivotY, zero);
+        var calibrationStatus = !hasOffset ? "notRequired" : calibrationValidUntil is null ? "bound" : "boundUntil";
         var maxAngleDeg=CoordinateValidation.RequireFinite(node.GetDouble("maxAngleDeg",0),"maxAngleDeg");
         if (maxAngleDeg is < 0 or > 360) throw new InvalidOperationException("robot.j4TcpCompensation maxAngleDeg must be 0 (off) or 0..360.");
-        var rawCommandR=CoordinateValidation.RequireFinite(target.RDeg+zero,"commandAngle");
+        // tcpToPivot: the input is the desired TCP pose, so the command angle is desiredR + zero.
+        // pivotToTcp: the input is already the J4 command, so the zero offset is subtracted from the output.
+        var rawCommandR=CoordinateValidation.RequireFinite(mode=="tcptopivot"?target.RDeg+zero:target.RDeg,"commandAngle");
         if (maxAngleDeg > 0 && Math.Abs(rawCommandR) > maxAngleDeg)
             throw new InvalidOperationException($"robot.j4TcpCompensation command angle {rawCommandR:0.###} deg exceeds maxAngleDeg {maxAngleDeg:0.###}.");
-        var commandR=VisionTransform2D.NormalizeAngleDeg(rawCommandR); var ex=tcpX-pivotX; var ey=tcpY-pivotY; var ecc=Math.Sqrt(ex*ex+ey*ey);
+        var commandR=VisionTransform2D.NormalizeAngleDeg(rawCommandR);
+        var tcpR=mode=="pivottotcp"?VisionTransform2D.NormalizeAngleDeg(commandR-zero):target.RDeg;
+        var ex=tcpX-pivotX; var ey=tcpY-pivotY; var ecc=Math.Sqrt(ex*ex+ey*ey);
         if (!double.IsFinite(ecc)) throw new InvalidOperationException("robot.j4TcpCompensation eccentricity must be finite.");
         if (maxEccentricity > 0 && ecc > maxEccentricity)
             throw new InvalidOperationException($"robot.j4TcpCompensation eccentricity {ecc:0.###} exceeds maxEccentricity {maxEccentricity:0.###}.");
+        if (maxTranslation > 0 && ecc > maxTranslation)
+            throw new InvalidOperationException($"robot.j4TcpCompensation translation {ecc:0.###} exceeds maxTranslation {maxTranslation:0.###}.");
         var rad=commandR*Math.PI/180.0; var rotatedX=Math.Cos(rad)*ex-Math.Sin(rad)*ey; var rotatedY=Math.Sin(rad)*ex+Math.Cos(rad)*ey;
-        double commandX, commandY;
+        double commandX, commandY, outputR;
         if (mode == "tcptopivot")
         {
             commandX = CoordinateValidation.RequireFinite(target.X - rotatedX, "command.x");
             commandY = CoordinateValidation.RequireFinite(target.Y - rotatedY, "command.y");
+            outputR = commandR;
         }
         else
         {
             commandX = CoordinateValidation.RequireFinite(target.X + rotatedX, "command.x");
             commandY = CoordinateValidation.RequireFinite(target.Y + rotatedY, "command.y");
+            outputR = CoordinateValidation.RequireFinite(tcpR, "command.r");
         }
-        var compensated=target with { X=commandX, Y=commandY, RDeg=commandR };
-        var diag=CoordinateValidation.Diagnostics(Type,("desiredX",target.X),("desiredY",target.Y),("desiredRDeg",target.RDeg),("commandX",commandX),("commandY",commandY),("commandRDeg",commandR),("eccentricity",ecc),("eccentricityX",ex),("eccentricityY",ey),("rotatedEccentricityX",rotatedX),("rotatedEccentricityY",rotatedY),("rotationDirection","CCW-positive-degrees"),("angleZeroSign","added-before-CCW-rotation"),("formula",mode=="tcptopivot"?"command=desired-R(angle)*(tcp-pivot)":"command=desired+R(angle)*(tcp-pivot)"),("maxEccentricity",maxEccentricity),("maxAngleDeg",maxAngleDeg),("compensationMode",mode),("angleUnit",angleUnit),("offsetFrame",offsetFrame.Length==0?target.Frame:offsetFrame),("offsetUnit",offsetUnit.Length==0?target.Unit:offsetUnit),("frame",target.Frame),("unit",target.Unit));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"target",VisionValue.RobotTarget(compensated)},{"inputTarget",VisionValue.RobotTarget(target)},{"desiredX",VisionValue.Double(target.X)},{"desiredY",VisionValue.Double(target.Y)},{"desiredR",VisionValue.Double(target.RDeg)},{"x",VisionValue.Double(commandX)},{"y",VisionValue.Double(commandY)},{"r",VisionValue.Double(commandR)},{"eccentricity",VisionValue.Double(ecc)},{"eccentricityX",VisionValue.Double(ex)},{"eccentricityY",VisionValue.Double(ey)},{"rotationDirection",VisionValue.String("CCW-positive-degrees")},{"frame",VisionValue.String(target.Frame)},{"unit",VisionValue.String(target.Unit)},{"compensationMode",VisionValue.String(mode)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"desiredTcp",$"X={target.X:0.###}, Y={target.Y:0.###}, R={target.RDeg:0.###}"},{"commandPivot",$"X={commandX:0.###}, Y={commandY:0.###}, R={commandR:0.###}"},{"eccentricity",$"({ex:0.###},{ey:0.###}) {target.Unit}"},{"rotationDirection","CCW-positive-degrees"},{"diagnostics",diag}}));
+        var compensated=target with { X=commandX, Y=commandY, RDeg=outputR };
+        var diag=CoordinateValidation.Diagnostics(Type,("desiredX",target.X),("desiredY",target.Y),("desiredRDeg",target.RDeg),("commandX",commandX),("commandY",commandY),("commandRDeg",commandR),("outputRDeg",outputR),("eccentricity",ecc),("eccentricityX",ex),("eccentricityY",ey),("rotatedEccentricityX",rotatedX),("rotatedEccentricityY",rotatedY),("rotationDirection","CCW-positive-degrees"),("angleZeroSign",mode=="tcptopivot"?"added-before-CCW-rotation":"subtracted-from-command-to-recover-tcp"),("inputRole",mode=="tcptopivot"?"desiredTcp":"pivotCommand"),("outputRole",mode=="tcptopivot"?"pivotCommand":"desiredTcp"),("formula",mode=="tcptopivot"?"command=desired-R(angle)*(tcp-pivot)":"tcp=command+R(angle)*(tcp-pivot)"),("maxEccentricity",maxEccentricity),("maxTranslation",maxTranslation),("translation",ecc),("maxAngleDeg",maxAngleDeg),("compensationMode",mode),("angleUnit",angleUnit),("calibrationAsset",calibrationAsset),("calibrationVersion",calibrationVersion),("calibrationValidUntil",calibrationValidUntil?.ToString("O")),("calibrationFingerprint",calibrationFingerprint),("calibrationStatus",calibrationStatus),("calibrationRequired",hasOffset),("offsetFrame",offsetFrame.Length==0?target.Frame:offsetFrame),("offsetUnit",offsetUnit.Length==0?target.Unit:offsetUnit),("frame",target.Frame),("unit",target.Unit));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"target",VisionValue.RobotTarget(compensated)},{"inputTarget",VisionValue.RobotTarget(target)},{"desiredX",VisionValue.Double(target.X)},{"desiredY",VisionValue.Double(target.Y)},{"desiredR",VisionValue.Double(target.RDeg)},{"x",VisionValue.Double(commandX)},{"y",VisionValue.Double(commandY)},{"r",VisionValue.Double(outputR)},{"eccentricity",VisionValue.Double(ecc)},{"eccentricityX",VisionValue.Double(ex)},{"eccentricityY",VisionValue.Double(ey)},{"rotationDirection",VisionValue.String("CCW-positive-degrees")},{"frame",VisionValue.String(target.Frame)},{"unit",VisionValue.String(target.Unit)},{"compensationMode",VisionValue.String(mode)},{"calibrationAsset",VisionValue.String(calibrationAsset)},{"calibrationVersion",VisionValue.String(calibrationVersion)},{"calibrationStatus",VisionValue.String(calibrationStatus)},{"calibrationFingerprint",VisionValue.String(calibrationFingerprint)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"desiredTcp",$"X={target.X:0.###}, Y={target.Y:0.###}, R={target.RDeg:0.###}"},{"commandPivot",$"X={commandX:0.###}, Y={commandY:0.###}, R={outputR:0.###}"},{"eccentricity",$"({ex:0.###},{ey:0.###}) {target.Unit}"},{"rotationDirection","CCW-positive-degrees"},{"calibrationAsset",calibrationAsset},{"calibrationVersion",calibrationVersion},{"calibrationStatus",calibrationStatus},{"calibrationFingerprint",calibrationFingerprint},{"diagnostics",diag}}));
+    }
+
+    private static string J4CalibrationFingerprint(double tcpX, double tcpY, double pivotX, double pivotY, double zeroDeg)
+    {
+        var key = string.Format(CultureInfo.InvariantCulture, "{0:R}:{1:R}:{2:R}:{3:R}:{4:R}", tcpX, tcpY, pivotX, pivotY, zeroDeg);
+        var hash = 14695981039346656037UL;
+        foreach (var ch in key)
+        {
+            hash ^= ch;
+            hash *= 1099511628211UL;
+        }
+        return $"j4cal-{hash:x16}";
     }
 }

@@ -79,6 +79,30 @@ public sealed class CompileWarningTests
         Assert.Contains("inside a loop body", warning.Message);
     }
 
+    [Fact]
+    public void NumberListExpectedCountMismatch_WarnsAtCompileTime()
+    {
+        var workflow = new WorkflowDefinition("number-list", "Number list",
+        [
+            Node("n1", "value.number"), Node("n2", "value.number"),
+            Node("list", "value.numberList", """{"expectedCount":3}""")
+        ],
+        [
+            D("d1", "n1", "value", "list", "a"),
+            D("d2", "n2", "value", "list", "b"),
+            C("c1", "n1", "next", "n2"),
+            C("c2", "n2", "next", "list")
+        ]);
+
+        var compiled = CreateCompiler().Compile(workflow);
+
+        var warning = Assert.Single(compiled.Warnings);
+        Assert.Equal("value.numberList.expectedCount", warning.Code);
+        Assert.Equal("list", warning.NodeId);
+        Assert.Contains("expectedCount=3", warning.Message);
+        Assert.Contains("2 of the a..h ports", warning.Message);
+    }
+
     private static VisionWorkflowCompiler CreateCompiler()
     {
         var registry = new VisionNodeRegistry();

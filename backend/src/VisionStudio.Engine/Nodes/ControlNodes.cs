@@ -12,6 +12,14 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
         var maximum = node.GetDouble("rangeMax", 100);
         if (minimum > maximum)
             throw new InvalidOperationException($"Node '{node.Id}' rangeMin {minimum} is greater than rangeMax {maximum}.");
+        var hysteresis = node.GetDouble("hysteresis", 0);
+        if (!double.IsFinite(hysteresis) || hysteresis < 0)
+            throw new InvalidOperationException($"Node '{node.Id}' hysteresis must be finite and >= 0.");
+        // Enter and hold bands must not cross: hysteresis wider than half the window makes the
+        // enter band empty while the hold band covers everything.
+        if (hysteresis > (maximum - minimum) / 2)
+            throw new InvalidOperationException(
+                $"Node '{node.Id}' hysteresis {hysteresis} exceeds half the range width {(maximum - minimum) / 2:0.###}; entering and holding conditions would contradict.");
     }
 
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
@@ -70,6 +78,9 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
                 throw new InvalidOperationException("flow.if range bounds must be finite.");
             if (rangeMin.Value > rangeMax.Value)
                 throw new InvalidOperationException($"flow.if rangeMin {rangeMin.Value} is greater than rangeMax {rangeMax.Value}.");
+            if (hysteresis > (rangeMax.Value - rangeMin.Value) / 2)
+                throw new InvalidOperationException(
+                    $"flow.if hysteresis {hysteresis} exceeds half the range width {(rangeMax.Value - rangeMin.Value) / 2:0.###}; entering and holding conditions would contradict.");
             var aboveMin = includeMin ? value >= rangeMin.Value : value > rangeMin.Value;
             var belowMax = includeMax ? value <= rangeMax.Value : value < rangeMax.Value;
             raw = aboveMin && belowMax;
@@ -176,6 +187,9 @@ public sealed class ParallelMarkerNode : IVisionNodeExecutor
                 if (label.Contains('|') || label.Contains(';'))
                     throw new InvalidOperationException($"flow.parallel branch label '{label}' must not contain '|' or ';'.");
             }
+            // 标签是报告里区分两条分支的唯一稳定名字；两条分支同名会让超时/取消归因失效。
+            if (labels.Length == BranchCount && string.Equals(labels[0], labels[1], StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"flow.parallel branch labels must be distinct; both branches are labelled '{labels[0]}'.");
         }
 
         var timeoutMs = node.GetInt("branchTimeoutMs", 0);
@@ -197,8 +211,11 @@ public sealed class ParallelMarkerNode : IVisionNodeExecutor
         var id = node.Id.Trim();
         var label1 = labels.Count > 0 ? labels[0] : "branch1";
         var label2 = labels.Count > 1 ? labels[1] : "branch2";
+        var branchId1 = "branch1";
+        var branchId2 = "branch2";
         var diag = CoordinateValidation.Diagnostics(Type,
             ("branches", BranchCount), ("marker", "parallel"), ("boundary", "parallel"), ("nodeId", id),
+            ("branchId1", branchId1), ("branchId2", branchId2),
             ("branchLabel1", label1), ("branchLabel2", label2), ("branchTimeoutMs", timeoutMs));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -206,6 +223,8 @@ public sealed class ParallelMarkerNode : IVisionNodeExecutor
                 ["branches"] = VisionValue.Integer(BranchCount),
                 ["nodeId"] = VisionValue.String(id),
                 ["marker"] = VisionValue.String("parallel"),
+                ["branchId1"] = VisionValue.String(branchId1),
+                ["branchId2"] = VisionValue.String(branchId2),
                 ["branchLabel1"] = VisionValue.String(label1),
                 ["branchLabel2"] = VisionValue.String(label2),
                 ["branchTimeoutMs"] = VisionValue.Integer(timeoutMs),
@@ -215,6 +234,7 @@ public sealed class ParallelMarkerNode : IVisionNodeExecutor
             new Dictionary<string, object?>
             {
                 ["branches"] = BranchCount, ["nodeId"] = id, ["boundary"] = "parallel",
+                ["branchId1"] = branchId1, ["branchId2"] = branchId2,
                 ["branchLabel1"] = label1, ["branchLabel2"] = label2, ["branchTimeoutMs"] = timeoutMs,
                 ["diagnostics"] = diag
             }));

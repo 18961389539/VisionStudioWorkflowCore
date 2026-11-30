@@ -87,6 +87,15 @@ var sourceImage = context.RequireImage("image");
                 var points = new List<VisionPoint2D>(caliperCount);
                 var pointStations = new List<int>(caliperCount);
                 var strengths = new List<double>(caliperCount);
+                // 逐卡尺有界诊断：状态/强度/拟合误差/裁剪长度/候选数，局部遮挡可定位。
+                const int maxStationDiagnostics = 256;
+                var stationDiagnostics = new List<object>(Math.Min(caliperCount, maxStationDiagnostics));
+                void RecordStation(int index, string status, double profileLength, bool clipped,
+                    double? strength = null, double? fitError = null, int candidateCount = 0)
+                {
+                    if (stationDiagnostics.Count >= maxStationDiagnostics) return;
+                    stationDiagnostics.Add(new { index, status, profileLength, clipped, strength, fitError, candidateCount });
+                }
                 var failures = 0;
                 var outsideImage = 0;
                 var shortAfterClip = 0;
@@ -106,28 +115,33 @@ var sourceImage = context.RequireImage("image");
                     var requestedStart = new VisionPoint2D(search.Start.X + offsetX, search.Start.Y + offsetY);
                     var requestedEnd = new VisionPoint2D(search.End.X + offsetX, search.End.Y + offsetY);
                     if (SubpixelEdgeCore.SegmentBoundsOutsideImage(requestedStart, requestedEnd, gray.Cols, gray.Rows))
-                    { failures++; outsideImage++; continue; }
+                    { failures++; outsideImage++; RecordStation(i, "search-region-outside-image", 0, false); continue; }
                     var (profileStart, profileEnd, profileClamped, profileIntersects) =
                         SubpixelEdgeCore.ClampLine(requestedStart, requestedEnd, gray.Cols, gray.Rows, 10_005_000);
                     if (profileClamped) { profilesClipped++; anyProfileClipped = true; }
-                    if (!profileIntersects) { failures++; outsideImage++; continue; }
-                    if (MeasurementMath.Hypot(profileEnd.X - profileStart.X, profileEnd.Y - profileStart.Y) < 2)
-                    { failures++; shortAfterClip++; continue; }
+                    if (!profileIntersects) { failures++; outsideImage++; RecordStation(i, "search-region-outside-image", 0, profileClamped); continue; }
+                    var profileLength = MeasurementMath.Hypot(profileEnd.X - profileStart.X, profileEnd.Y - profileStart.Y);
+                    if (profileLength < 2)
+                    { failures++; shortAfterClip++; RecordStation(i, "clipped-too-short", profileLength, profileClamped); continue; }
                     overlays.Add(new($"caliper-line-profile-{i}", VisionOverlayType.Line,
                         X: profileStart.X, Y: profileStart.Y, X2: profileEnd.X, Y2: profileEnd.Y,
                         Stroke: "#91d5ff", StrokeWidth: 0.8));
                     var profile = SubpixelEdgeCore.SampleProfile(gray, mask, profileStart, profileEnd, sampleWidth, out _, out var lineSpacing, cancellationToken);
-                    var edge = SubpixelEdgeCore.FindEdge(profile, lineSpacing, polarity, minContrast, direction, refine, sigma, cancellationToken);
+                    var stationCandidates = new List<CaliperEdgeCandidate>();
+                    var edge = SubpixelEdgeCore.FindEdge(profile, lineSpacing, polarity, minContrast, direction, refine, sigma, cancellationToken, stationCandidates);
                     if (!edge.Found)
                     {
                         failures++;
                         if (edge.Reason == "profile-has-no-finite-samples") profilesWithoutFiniteSamples++;
                         if (edge.Reason == "profile-has-insufficient-contiguous-samples") profilesWithInsufficientContiguousSamples++;
+                        RecordStation(i, edge.Reason, profileLength, profileClamped, candidateCount: stationCandidates.Count);
                         continue;
                     }
                     points.Add(SubpixelEdgeCore.Locate(profileStart, profileEnd, edge.Position));
                     pointStations.Add(i);
                     strengths.Add(edge.Strength);
+                    RecordStation(i, "ok", profileLength, profileClamped, edge.Strength,
+                        double.IsFinite(edge.FitError) && edge.FitError >= 0 ? edge.FitError : null, stationCandidates.Count);
                 }
                 var fit = FitCaliperLine(points, maxFitOutliers, fitOutlierThreshold);
                 var fitSpan = fit?.Line.Length ?? 0;
@@ -169,7 +183,11 @@ var sourceImage = context.RequireImage("image");
                     ["requestedSpan"] = VisionValue.Double(span),
                     ["fitSpan"] = VisionValue.Double(fitSpan),
                     ["lineSpan"] = VisionValue.Double(lineSpan),
-                    ["extrapolatePx"] = VisionValue.Double(extrapolatePx)
+                    ["extrapolatePx"] = VisionValue.Double(extrapolatePx),
+                    ["caliperDiagnosticsJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(stationDiagnostics)),
+                    ["caliperDiagnosticsTruncated"] = VisionValue.Boolean(caliperCount > stationDiagnostics.Count),
+                    ["angleUncertaintyAvailable"] = VisionValue.Boolean(angleUncertaintyDeg is not null),
+                    ["angleUncertaintyKind"] = VisionValue.String("conditional-standard-error; degenerate support returns null")
                 };
                 if (angleUncertaintyDeg is { } uncertainty) outputs["angleUncertaintyDeg"] = VisionValue.Double(uncertainty);
 
@@ -259,6 +277,10 @@ var sourceImage = context.RequireImage("image");
                         ["lineSpan"] = lineSpan,
                         ["extrapolatePx"] = extrapolatePx,
                         ["angleUncertaintyDeg"] = angleUncertaintyDeg,
+                        ["angleUncertaintyAvailable"] = angleUncertaintyDeg is not null,
+                        ["angleUncertaintyKind"] = "conditional-standard-error; degenerate support returns null",
+                        ["caliperDiagnosticsJson"] = System.Text.Json.JsonSerializer.Serialize(stationDiagnostics),
+                        ["caliperDiagnosticsTruncated"] = caliperCount > stationDiagnostics.Count,
                         ["rejectedCalipers"] = failures,
                         ["maxFitOutliers"] = maxFitOutliers,
                         ["fitOutlierThreshold"] = fitOutlierThreshold,
@@ -476,6 +498,8 @@ var sourceImage = context.RequireImage("image");
         var sampleWidth = common.SampleWidth;
         var sigma = common.Sigma;
         var maxDeviation = Math.Max(0, SubpixelEdgeCore.RequireFiniteParameter(node, "maxRadiusDeviation", 0));
+        // 偏心圆的圆心误差会让一侧边缘超出名义半径带；postfit 模式先拟合再判偏差，避免预筛把一侧全部削掉。
+        var deviationFilterStage = SubpixelEdgeCore.ChoiceParameter(node, "deviationFilterStage", "prefit", "prefit", "postfit");
         var maxFitOutliers = common.MaxFitOutliers;
         var fitOutlierThreshold = common.FitOutlierThreshold;
         var fitRadiusTolerance = Math.Max(0, SubpixelEdgeCore.RequireFiniteParameter(node, "fitRadiusTolerance", 0));
@@ -579,7 +603,7 @@ var sourceImage = context.RequireImage("image");
                         diagnostic.EdgePoint = new VisionPoint2D(center.X + dirX * edgeRadius, center.Y + dirY * edgeRadius);
                         diagnostic.Status = "radius-deviation";
                     }
-                    if (maxDeviation > 0 && Math.Abs(edgeRadius - nominalRadius) > maxDeviation)
+                    if (deviationFilterStage == "prefit" && maxDeviation > 0 && Math.Abs(edgeRadius - nominalRadius) > maxDeviation)
                     {
                         var candidate = new VisionPoint2D(center.X + dirX * edgeRadius, center.Y + dirY * edgeRadius);
                         spokeOverlays.Add(new($"caliper-circle-search-{spokeIndex}", VisionOverlayType.Line,
@@ -617,7 +641,18 @@ var sourceImage = context.RequireImage("image");
                 var angularCoverageOk =
                     (minCoverageDeg <= 0 || coverageDeg >= minCoverageDeg - 1e-9) &&
                     (maxAngularGapDeg <= 0 || maxGapDeg <= maxAngularGapDeg + 1e-9);
-                var found = fit is not null && hasMinimumCalipers && !radiusOutsideTolerance && !fitErrorExceedsLimit && angularCoverageOk;
+                // 物理覆盖 = 采样点覆盖 + 一个平均角步长（两端各半步），与“点覆盖”分开报告。
+                var meanAngleStep = angles.Length > 1 ? coverageDeg / (angles.Length - 1) : 0;
+                var physicalCoverageDeg = Math.Min(360, coverageDeg + meanAngleStep);
+                var postfitDeviationExceeded = false;
+                if (fit is not null && deviationFilterStage == "postfit" && maxDeviation > 0)
+                    postfitDeviationExceeded = fit.UsedIndices.Any(index =>
+                    {
+                        var point = edgePoints[index];
+                        return Math.Abs(MeasurementMath.Hypot(point.X - fit.Circle.X, point.Y - fit.Circle.Y) - nominalRadius) > maxDeviation;
+                    });
+                var found = fit is not null && hasMinimumCalipers && !radiusOutsideTolerance && !fitErrorExceedsLimit
+                    && angularCoverageOk && !postfitDeviationExceeded;
                 var outputs = new Dictionary<string, VisionValue>
                 {
                     ["image"] = VisionValue.Image(sourceImage.CloneOwned()),
@@ -630,10 +665,15 @@ var sourceImage = context.RequireImage("image");
                     ["ignoredCount"] = VisionValue.Integer(fit?.IgnoredIndices.Length ?? 0),
                     ["acceptanceMetric"] = VisionValue.String(acceptanceMetric),
                     ["coverageDeg"] = VisionValue.Double(coverageDeg),
+                    ["physicalCoverageDeg"] = VisionValue.Double(physicalCoverageDeg),
+                    ["coverageDefinition"] = VisionValue.String("sampleCoverage=360-maxGap; physicalCoverage=sampleCoverage+meanAngleStep"),
+                    ["angleDirection"] = VisionValue.String("image-y-down; positive angle is clockwise on screen"),
                     ["maxGapDeg"] = VisionValue.Double(maxGapDeg),
                     ["minCoverageDeg"] = VisionValue.Double(minCoverageDeg),
                     ["maxAngularGapDeg"] = VisionValue.Double(maxAngularGapDeg),
-                    ["angularCoverageOk"] = VisionValue.Boolean(angularCoverageOk)
+                    ["angularCoverageOk"] = VisionValue.Boolean(angularCoverageOk),
+                    ["deviationFilterStage"] = VisionValue.String(deviationFilterStage),
+                    ["postfitDeviationExceeded"] = VisionValue.Boolean(postfitDeviationExceeded)
                 };
                 var overlays = new List<VisionOverlay>
                 {
@@ -642,6 +682,7 @@ var sourceImage = context.RequireImage("image");
                 overlays.AddRange(spokeOverlays);
                 var reason = found ? "ok"
                     : fit is not null && hasMinimumCalipers && !angularCoverageOk ? "insufficient-angular-coverage"
+                    : postfitDeviationExceeded ? "max-radius-deviation-exceeded"
                     : edgePoints.Count >= 3 && !hasMinimumCalipers ? "insufficient-valid-calipers"
                     : radiusOutsideTolerance ? "fitted-radius-outside-tolerance"
                     : fitErrorExceedsLimit ? "fit-error-exceeds-tolerance"
@@ -685,6 +726,9 @@ var sourceImage = context.RequireImage("image");
                     ["caliperCount"] = angles.Length,
                     ["angleStepDeg"] = effectiveStep,
                     ["coverageDeg"] = Math.Round(coverageDeg, 3),
+                    ["physicalCoverageDeg"] = Math.Round(physicalCoverageDeg, 3),
+                    ["coverageDefinition"] = "sampleCoverage=360-maxGap; physicalCoverage=sampleCoverage+meanAngleStep",
+                    ["angleDirection"] = "image-y-down; positive angle is clockwise on screen",
                     ["maxGapDeg"] = Math.Round(maxGapDeg, 3),
                     ["minCoverageDeg"] = minCoverageDeg,
                     ["maxAngularGapDeg"] = maxAngularGapDeg,

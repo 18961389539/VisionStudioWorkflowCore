@@ -55,7 +55,8 @@ internal static class OpenCvExtraCatalog
                 new("image", VisionDataType.Image), new("width", VisionDataType.Integer),
                 new("height", VisionDataType.Integer), new("channels", VisionDataType.Integer),
                 new("diagnostics", VisionDataType.String), Next
-            ],
+            
+                ,new("roiMask", VisionDataType.Image, Required: false),],
             [
                 new("mode", "Denoise Mode", "select", "auto", Group: "Denoising", Options:
                 [
@@ -71,6 +72,8 @@ internal static class OpenCvExtraCatalog
                     Description: "Odd patch size used for similarity. 7 is the OpenCV default; larger patches are slower and smooth more."),
                 new("searchWindowSize", "Search Window Size", "number", 21, 3, 255, 2, Group: "Neighborhood",
                     Description: "Odd search window for similar patches. 21 is the OpenCV default; larger windows cost more time."),
+                new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
+                    Description: "Input pixel budget checked before denoising. With a ROI only the selection plus a search-window halo is denoised, so a small defect region stays fast on a large frame."),
             ],
             "Fast non-local means denoising for low-light or high-gain images before measurement. Requires an 8-bit 1 or 3 channel image; 16-bit/float inputs must be converted first. ROI only replaces pixels inside the selection, leaving the rest of the image untouched. Failures: non-8-bit input, channel/mode mismatch, even window sizes, or out-of-range strengths. algorithmBackend=opencv.",
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
@@ -104,7 +107,15 @@ internal static class OpenCvExtraCatalog
                 ], Description: "Panorama handles arbitrary overlapping views; Document scans assumes ordered, mostly translation-only scans and is usually more stable for conveyor/line-scan images."),
                 new("maxInputPixels", "Maximum Input Pixels", "number", 64000000, 1, 500000000, 1000000, Group: "Stitching",
                     Description: "Total pixel budget across all connected inputs. Exceeding it fails before cloning or stitching, so a mistaken full-resolution batch cannot exhaust memory."),
-            ],
+                new("maxOutputPixels", "Maximum Panorama Pixels", "number", 64000000, 1000, 500000000, 1000000, Group: "Stitching",
+                    Description: "Panorama budget checked after stitching and before publishing. Pathological geometry can produce an enormous canvas from modest inputs."),
+                new("maxPairRetries", "Maximum Pair Diagnostics", "number", 8, 0, 64, 1, Group: "Diagnostics",
+                    Description: "When the full stitch fails, at most this many adjacent pairs are re-stitched for diagnostics. Capping prevents the failure path from costing minutes."),
+                new("pairDiagnosticBudgetMs", "Pair Diagnostic Budget (ms, 0=off)", "number", 2000, 0, 60000, 100, Group: "Diagnostics",
+                    Description: "Wall-clock budget for the pair diagnostic retries. Remaining pairs are reported as skipped instead of silently dropping the failure detail."),
+            
+                new("cameraOrderMode", "Camera Order Mode", "text", "all", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("portPolicy", "Port Policy", "text", "reject", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Stitch 2..8 overlapping 8-bit images into one panorama with OpenCV Stitcher (features, homography, bundle adjustment, seam and blend). Wire: image1..image8, or sourceMode=frameSet + frameSet (+ optional cameraOrder) for a synchronized capture. Inputs must share the same channel count. A stitch failure returns the OpenCV status in the error instead of a half-composed image. algorithmBackend=opencv.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false, SupportsParallel: false, ExecutionMode: VisionExecutionMode.WorkflowCore),
             Actions: [], Frames: [new(NodeImageFramePolicy.NewSpatialFrame, InputPort: "image1", FrameLabel: "stitched frame")]),
@@ -118,7 +129,9 @@ internal static class OpenCvExtraCatalog
                 new("duplicateMarkerIds", VisionDataType.String),
                 new("rejectedCount", VisionDataType.Integer), new("rejectedReasonsJson", VisionDataType.String), new("overlay", VisionDataType.Image, Required: false),
                 new("diagnostics", VisionDataType.String), Next
-            ],
+            
+                ,new("poseFailureReasons", VisionDataType.String, Required: false),
+                new("poseFailures", VisionDataType.Integer, Required: false),],
             [
                 new("dictionary", "ArUco Dictionary", "select", "Dict4X4_50", Group: "Dictionary", Options:
                 [
@@ -229,7 +242,7 @@ internal static class OpenCvExtraCatalog
                     Description: "Upper accepted scale bound relative to the template. Must be at least Minimum Scale."),
             ],
             "Descriptor-based alignment for the cases gray-edge shape match cannot hold: large rotation, noticeable scale change, weak edges with rich texture, or partial occlusion. SIFT/ORB keypoints are matched with KNN plus a Lowe ratio test, then RANSAC estimates the template-pixel to scene-pixel transform. Outputs the mapped template centre as x/y/pose plus angle (deg), scale, inlier statistics and a 3x3 transformJson that can feed jlvision.homMat. Insufficient matches return found=false with a reason in diagnostics instead of failing the run; configuration errors (no template descriptors, out-of-range parameters) fail hard. Single-target only, no rotation-trained multi-target search - use match.shape for that. algorithmBackend=opencv.",
-            "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
+            "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true, Deterministic: false, ExecutionMode: VisionExecutionMode.WorkflowCore),
             Actions: [], Frames: [new(NodeImageFramePolicy.PreserveInput)], RoiImageBindings: [new("roi", "image")])
     ];
 }

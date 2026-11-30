@@ -57,6 +57,65 @@ public sealed class ParallelBranchContractTests
     }
 
     [Fact]
+    public void BeginRegionRun_ClearsPreviousRoundDispositions()
+    {
+        var tracker = ParallelDispositionTracker.FromRegions(
+        [
+            new StructuredControlRegion("p", "Parallel", "j", 0,
+                new Dictionary<string, IReadOnlyList<string>>
+                {
+                    ["branch1"] = ["n1"], ["branch2"] = ["n2"]
+                })
+        ]);
+        tracker.BeginRegionRun("p");
+        tracker.ContributeBranchDisposition("p", "branch1", "NG");
+        Assert.Equal("NG", tracker.BranchDispositions("p")["branch1"]);
+
+        tracker.BeginRegionRun("p");
+        Assert.Empty(tracker.BranchDispositions("p"));
+        Assert.Empty(tracker.BranchDispositionKinds("p"));
+    }
+
+    [Fact]
+    public void CustomFailureLabel_StillCountsAsNgInTheMergePolicy()
+    {
+        var tracker = ParallelDispositionTracker.FromRegions(
+        [
+            new StructuredControlRegion("p", "Parallel", "j", 0,
+                new Dictionary<string, IReadOnlyList<string>>
+                {
+                    ["branch1"] = ["n1"], ["branch2"] = ["n2"]
+                })
+        ]);
+        tracker.BeginRegionRun("p");
+        tracker.ContributeBranchDisposition("p", "branch1", "FAIL", ParallelDispositionKind.Fail);
+        tracker.ContributeBranchDisposition("p", "branch2", "PASS", ParallelDispositionKind.Pass);
+        var view = Assert.IsType<ParallelRegionView>(tracker.RegionById("p"));
+        var (aggregate, satisfied) = ParallelDispositionTracker.Evaluate(view,
+            tracker.BranchDispositions("p"), 0, ParallelMergePolicies.AnyNg, tracker.BranchDispositionKinds("p"));
+
+        Assert.Equal("NG", aggregate);
+        Assert.False(satisfied);
+    }
+
+    [Fact]
+    public async Task ParallelMarker_RejectsDuplicateLabelsAndPublishesStableBranchIds()
+    {
+        var duplicate = Assert.Throws<InvalidOperationException>(() => ParallelMarkerNode.ReadConfiguration(
+            Node("p", "flow.parallel", Params(("branchLabels", "same,same")))));
+        Assert.Contains("distinct", duplicate.Message, StringComparison.OrdinalIgnoreCase);
+
+        var result = await new ParallelMarkerNode().ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue>()),
+            Node("p", "flow.parallel", Params(("branchLabels", "left,right"))), CancellationToken.None);
+
+        Assert.Equal("branch1", result.Outputs["branchId1"].Require<string>("branchId1"));
+        Assert.Equal("branch2", result.Outputs["branchId2"].Require<string>("branchId2"));
+        Assert.Equal("left", result.Outputs["branchLabel1"].Require<string>("branchLabel1"));
+        Assert.Equal("right", result.Outputs["branchLabel2"].Require<string>("branchLabel2"));
+    }
+
+    [Fact]
     public async Task BranchTimeout_CancelsSlowBranch_AndNamesItsLabel()
     {
         var workflow = new WorkflowDefinition(

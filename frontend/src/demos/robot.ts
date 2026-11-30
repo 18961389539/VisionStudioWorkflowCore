@@ -14,9 +14,9 @@ export const robotEyeToHandDemo = (): DemoGraph => ({
     }),
     node('frame-resolve-1', 'coordinate.frameResolve', 1310, 340, { sourceFrame: 'Workpiece', targetFrame: 'RobotBase' }),
     node('to-robot-1', 'coordinate.transformCoordinatePose', 1580, 190),
-    node('guidance-1', 'robot.guidance2d', 1850, 190, { robot: 'ABB', guidanceMode: 'EyeToHand', expectedFrame: 'RobotBase', offsetX: 0, offsetY: 0, angleOffsetDeg: 0 }),
+    node('guidance-1', 'robot.guidance2d', 1850, 190, { robot: 'ABB', guidanceMode: 'EyeToHand', poseSource: 'EyeToHand', expectedFrame: 'RobotBase', offsetX: 0, offsetY: 0, angleOffsetDeg: 0 }),
     node('compensation-1', 'robot.j4TcpCompensation', 2140, 190, { tcpOffsetX: 12, tcpOffsetY: 4, j4PivotOffsetX: 0, j4PivotOffsetY: 0, angleZeroOffsetDeg: 0 }),
-    node('robot-execute-1', 'robot.executeTarget', 2430, 190, { robotId: 'virtual-abb-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 100, autoAck: true })
+    node('robot-execute-1', 'robot.executeTarget', 2430, 190, { robotId: 'virtual-abb-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 100, allowSimulatedRobot: true, autoAck: true })
   ],
   edges: [
     control('c1', 'source-1', 'next', 'threshold-1', 'exec'),
@@ -50,9 +50,9 @@ export const robotEyeInHandDemo = (): DemoGraph => ({
     node('tool-base-1', 'coordinate.poseToTransform', 590, 330, { sourceFrame: 'Tool' }),
     node('compose-1', 'coordinate.transformCompose', 870, 210),
     node('to-robot-1', 'coordinate.transformCoordinatePose', 1160, 210),
-    node('guidance-1', 'robot.guidance2d', 1450, 210, { robot: 'ABB', guidanceMode: 'EyeInHand', expectedFrame: 'RobotBase', offsetX: 0, offsetY: 0, angleOffsetDeg: 0 }),
+    node('guidance-1', 'robot.guidance2d', 1450, 210, { robot: 'ABB', guidanceMode: 'EyeInHand', poseSource: 'EyeInHand', expectedFrame: 'RobotBase', offsetX: 0, offsetY: 0, angleOffsetDeg: 0 }),
     node('compensation-1', 'robot.j4TcpCompensation', 1740, 210, { tcpOffsetX: 12, tcpOffsetY: 4, j4PivotOffsetX: 0, j4PivotOffsetY: 0, angleZeroOffsetDeg: 0 }),
-    node('robot-execute-1', 'robot.executeTarget', 2030, 210, { robotId: 'virtual-abb-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 100, autoAck: true })
+    node('robot-execute-1', 'robot.executeTarget', 2030, 210, { robotId: 'virtual-abb-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 100, allowSimulatedRobot: true, autoAck: true })
   ],
   edges: [
     control('c1', 'observed-pose-1', 'next', 'camera-tool-1', 'exec'),
@@ -77,8 +77,8 @@ export const robotEyeInHandDemo = (): DemoGraph => ({
 export const robotRuntimeDemo = (): DemoGraph => ({
   nodes: [
     node('pose-1', 'coordinate.pose', 40, 180, { x: 580, y: 280, thetaDeg: 35, frame: 'RobotBase', unit: 'mm' }),
-    node('guidance-1', 'robot.guidance2d', 330, 180, { robot: 'ABB', guidanceMode: 'Manual', expectedFrame: 'RobotBase' }),
-    node('execute-1', 'robot.executeTarget', 640, 180, { robotId: 'virtual-abb-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 100, autoAck: true }),
+    node('guidance-1', 'robot.guidance2d', 330, 180, { robot: 'ABB', guidanceMode: 'Manual', poseSource: 'Manual', expectedFrame: 'RobotBase' }),
+    node('execute-1', 'robot.executeTarget', 640, 180, { robotId: 'virtual-abb-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 100, allowSimulatedRobot: true, autoAck: true }),
     node('readback-1', 'robot.currentPose', 950, 180, { robotId: 'virtual-abb-1', autoConnect: true })
   ],
   edges: [
@@ -93,8 +93,8 @@ export const robotRuntimeDemo = (): DemoGraph => ({
 export const robotPlcHandshakeDemo = (): DemoGraph => ({
   nodes: [
     node('pose-1', 'coordinate.pose', 40, 180, { x: 560, y: 260, thetaDeg: 30, frame: 'RobotBase', unit: 'mm' }),
-    node('guidance-1', 'robot.guidance2d', 330, 180, { robot: 'ABB', guidanceMode: 'Manual', expectedFrame: 'RobotBase' }),
-    node('execute-1', 'robot.executeTarget', 640, 180, { robotId: 'virtual-plc-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 150, autoAck: true }),
+    node('guidance-1', 'robot.guidance2d', 330, 180, { robot: 'ABB', guidanceMode: 'Manual', poseSource: 'Manual', expectedFrame: 'RobotBase' }),
+    node('execute-1', 'robot.executeTarget', 640, 180, { robotId: 'virtual-plc-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 150, allowSimulatedRobot: true, autoAck: true }),
     node('readback-1', 'robot.currentPose', 950, 180, { robotId: 'virtual-plc-1', autoConnect: true })
   ],
   edges: [
@@ -109,8 +109,8 @@ export const robotPlcHandshakeDemo = (): DemoGraph => ({
 export const robotTcpHandshakeDemo = (): DemoGraph => ({
   nodes: [
     node('pose-1', 'coordinate.pose', 40, 180, { x: 590, y: 250, thetaDeg: 42, frame: 'RobotBase', unit: 'mm' }),
-    node('guidance-1', 'robot.guidance2d', 330, 180, { robot: 'ABB', guidanceMode: 'Manual', expectedFrame: 'RobotBase' }),
-    node('execute-1', 'robot.executeTarget', 640, 180, { robotId: 'tcp-sim-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 100, autoAck: true }),
+    node('guidance-1', 'robot.guidance2d', 330, 180, { robot: 'ABB', guidanceMode: 'Manual', poseSource: 'Manual', expectedFrame: 'RobotBase' }),
+    node('execute-1', 'robot.executeTarget', 640, 180, { robotId: 'tcp-sim-1', action: 'Handshake', autoConnect: true, waitForInPosition: true, timeoutMs: 10000, maxRetries: 1, retryDelayMs: 100, allowSimulatedRobot: true, autoAck: true }),
     node('readback-1', 'robot.currentPose', 950, 180, { robotId: 'tcp-sim-1', autoConnect: true })
   ],
   edges: [

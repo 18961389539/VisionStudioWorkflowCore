@@ -28,8 +28,29 @@ public sealed class ValueP0ImprovementTests
             new() { ["op"] = "pow", ["onNonFinite"] = "zero" });
         Assert.Equal(0d, result.Outputs["result"].Require<double>("result"));
         Assert.False(result.Outputs["isFinite"].Require<bool>("isFinite"));
+        Assert.True(result.Outputs["substituted"].Require<bool>("substituted"));
+        Assert.Equal(1L, result.Outputs["warningCount"].Require<long>("warningCount"));
         Assert.Equal("resultOverflow", result.Outputs["errorCode"].Require<string>("errorCode"));
         Assert.Contains("pow", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+
+        var finite = await Run(new ValueArithmeticNode(),
+            new() { ["a"] = VisionValue.Double(2), ["b"] = VisionValue.Double(3) }, new() { ["op"] = "add" });
+        Assert.Equal(0L, finite.Outputs["warningCount"].Require<long>("warningCount"));
+        Assert.False(finite.Outputs["substituted"].Require<bool>("substituted"));
+    }
+
+    [Fact]
+    public async Task Statistics_OmitsOutOfSpecCountUntilSpecsAreConfigured()
+    {
+        var list = new Dictionary<string, VisionValue> { ["numberList"] = VisionValue.NumberList([1, 2, 3]) };
+        var withoutSpecs = await Run(new StatisticsNode(), list, new());
+        Assert.False(withoutSpecs.Outputs["specsConfigured"].Require<bool>("specsConfigured"));
+        Assert.False(withoutSpecs.Outputs.ContainsKey("outOfSpecCount"));
+
+        var withSpecs = await Run(new StatisticsNode(), list,
+            new() { ["enableLimits"] = true, ["lsl"] = 0, ["usl"] = 2.5 });
+        Assert.True(withSpecs.Outputs["specsConfigured"].Require<bool>("specsConfigured"));
+        Assert.Equal(1L, withSpecs.Outputs["outOfSpecCount"].Require<long>("outOfSpecCount"));
     }
 
     [Theory]

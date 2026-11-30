@@ -100,7 +100,16 @@ var pairsJson = context.TryGetValue("pairsJson", out var connected)
         var poseOutlierRatio = relatives.Count == 0 ? 0 : (double)poseOutlierIndices.Length / relatives.Count;
         if (poseOutlierRatio > maxPoseOutlierRatio)
             throw new InvalidOperationException($"Pose-average outlier ratio {poseOutlierRatio:0.0%} exceeds maxPoseOutlierRatio={maxPoseOutlierRatio:0.0%}; outlierPairIndex=[{string.Join(",", poseOutlierIndices)}]. Remove or re-capture those pairs.");
-        var mean = method == "stereocalibrate" ? relatives[0] : MeanRigid(relatives);
+        // 低于离群门限时不移除会让少量异常对继续拖动均值；这里先剔除再加权平均，
+        // 并把实际参与求解的对号输出，便于追溯“为什么基线与上次不同”。
+        var inlierPairIndices = Enumerable.Range(0, relatives.Count)
+            .Where(index => !poseOutlierIndices.Contains(index)).ToArray();
+        var removedPairCount = poseOutlierIndices.Length;
+        var mean = method == "stereocalibrate"
+            ? relatives[0]
+            : removedPairCount > 0
+                ? MeanRigid(inlierPairIndices.Select(index => relatives[index]).ToArray())
+                : MeanRigid(relatives);
         ValidateRigid(mean, "dual-camera solution");
 
         // Residuals: for stereoCalibrate with a single solution, recompute per-pair relatives via PnP for diagnostics.
@@ -182,6 +191,8 @@ var pairsJson = context.TryGetValue("pairsJson", out var connected)
             ["cameraModelA"] = cameraModelA,
             ["cameraModelB"] = cameraModelB,
             ["poseOutlierIndices"] = poseOutlierIndices,
+            ["inlierPairIndices"] = inlierPairIndices,
+            ["removedPairCount"] = removedPairCount,
             ["poseOutlierRatio"] = poseOutlierRatio,
             ["poseDistribution"] = poseDistribution,
             ["transform"] = transform,
@@ -204,6 +215,8 @@ var pairsJson = context.TryGetValue("pairsJson", out var connected)
             ["worstRotationSampleIndex"] = VisionValue.Integer(worstRotationIndex),
             ["pairCount"] = VisionValue.Integer(pairs.Count),
             ["outlierPairIndicesJson"] = VisionValue.String(JsonSerializer.Serialize(poseOutlierIndices)),
+            ["inlierPairIndicesJson"] = VisionValue.String(JsonSerializer.Serialize(inlierPairIndices)),
+            ["removedPairCount"] = VisionValue.Integer(removedPairCount),
             ["poseDistributionJson"] = VisionValue.String(JsonSerializer.Serialize(poseDistribution)),
             ["sampleResidualsJson"] = VisionValue.String(JsonSerializer.Serialize(sampleResiduals))
         };

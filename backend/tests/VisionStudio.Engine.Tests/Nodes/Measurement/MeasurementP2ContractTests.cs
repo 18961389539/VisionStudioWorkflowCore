@@ -385,6 +385,23 @@ public sealed class MeasurementP2ContractTests
     }
 
     [Fact]
+    public async Task Stackup_RssShiftsTheMeanForAsymmetricBands()
+    {
+        var result = await Run(new ToleranceStackupNode(), new(),
+            new
+            {
+                method = "rss",
+                assumeIndependent = true,
+                assumeSixSigma = true,
+                contributionsJson = """[{"name":"a","nominal":0,"plus":0.02,"minus":0.01,"sign":1}]"""
+            });
+        // 中心偏移 (0.02-0.01)/2 = 0.005，sigma=(0.02+0.01)/6=0.005。
+        Assert.Equal(0.005, result.Outputs["rssMean"].Require<double>("rssMean"), 9);
+        Assert.Equal(0.02, result.Outputs["upperLimit"].Require<double>("upperLimit"), 9);
+        Assert.Equal(-0.01, result.Outputs["lowerLimit"].Require<double>("lowerLimit"), 9);
+    }
+
+    [Fact]
     public async Task CircleSpacing_GapGatesNeverTreatUndefinedGapAsPass()
     {
         var input = new Dictionary<string, VisionValue>

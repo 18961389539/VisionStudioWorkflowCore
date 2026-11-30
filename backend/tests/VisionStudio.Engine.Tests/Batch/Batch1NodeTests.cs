@@ -427,6 +427,45 @@ public sealed class Batch1NodeTests
 
     // ---------- 数值 / 布尔判定 ----------
 
+    [Theory]
+    [InlineData(9007199254740992d, 9007199254740992L)]      // 2^53, exact
+    [InlineData(-9007199254740992d, -9007199254740992L)]
+    [InlineData(9223372036854774784d, 9223372036854774784L)] // largest double below 2^63
+    [InlineData(-9223372036854775808d, long.MinValue)]       // exactly -2^63
+    public async Task ValueNumber_ConvertsIntegralDoublesAtBoundaries(double value, long expected)
+    {
+        var result = await Run(new ValueNumberNode(), new Dictionary<string, VisionValue>(), NumberJson(value));
+        Assert.Equal(expected, result.Outputs["integer"].Require<long>("integer"));
+    }
+
+    [Theory]
+    [InlineData(2.5, "away", 3L)]
+    [InlineData(2.5, "even", 2L)]
+    [InlineData(3.5, "even", 4L)]
+    [InlineData(-2.5, "away", -3L)]
+    [InlineData(-3.5, "even", -4L)]
+    public async Task ValueNumber_MidpointRoundingIsExplicit(double value, string rounding, long expected)
+    {
+        var result = await Run(new ValueNumberNode(), new Dictionary<string, VisionValue>(),
+            $$"""{"value":{{value.ToString(System.Globalization.CultureInfo.InvariantCulture)}},"rounding":"{{rounding}}"}""");
+        Assert.Equal(expected, result.Outputs["integer"].Require<long>("integer"));
+    }
+
+    [Theory]
+    [InlineData(9223372036854775808d)]
+    [InlineData(-9223372036854777856d)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public async Task ValueNumber_RejectsOutOfRangeAndNonFinite(double value)
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await Run(new ValueNumberNode(), new Dictionary<string, VisionValue>(), NumberJson(value)));
+    }
+
+    private static string NumberJson(double value)
+        => JsonSerializer.Serialize(new { value },
+            new JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals });
+
     [Fact]
     public async Task ValueNumber_And_Arithmetic_CoverFourOperations_AndDivisionGuard()
     {

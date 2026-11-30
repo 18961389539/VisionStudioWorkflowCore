@@ -344,9 +344,17 @@ public sealed class FeatureRidgeNode : IVisionNodeExecutor
             finally { curves?.Dispose(); }
         }
         cancellationToken.ThrowIfCancellationRequested();
+        var nativeContourCount = raw.Count;
         var bridgeCount = 0;
         if (completeJunctions) bridgeCount = CompleteRidgeJunctions(raw, sigma);
-        contours = raw.Where(contour => contour.Points.Count >= 2 && ContourLength(contour) >= minLength).ToArray();
+        var bridgedContourCount = raw.Count;
+        // Stable ordering: equal-length ridges must keep the same indices across input permutations.
+        contours = raw.Where(contour => contour.Points.Count >= 2 && ContourLength(contour) >= minLength)
+            .OrderByDescending(ContourLength)
+            .ThenBy(contour => contour.Points[0].X).ThenBy(contour => contour.Points[0].Y)
+            .ThenBy(contour => contour.Points[^1].X).ThenBy(contour => contour.Points[^1].Y)
+            .ToArray();
+        var filteredByLengthCount = bridgedContourCount - contours.Count;
         var points = new List<VisionPoint2D>();
         var widths = new List<double>();
         foreach (var contour in contours)
@@ -379,7 +387,10 @@ public sealed class FeatureRidgeNode : IVisionNodeExecutor
         timer.Stop();
 
         var diagnostics = CoordinateValidation.Diagnostics(
-            Type, ("count", contours.Count), ("totalLength", totalLength), ("meanWidth", meanWidth),
+            Type, ("count", contours.Count), ("nativeContourCount", nativeContourCount),
+            ("bridgedContourCount", bridgedContourCount), ("filteredByLengthCount", filteredByLengthCount),
+            ("widthSampleCount", widths.Count), ("widthMissingCount", Math.Max(0, points.Count - widths.Count)),
+            ("totalLength", totalLength), ("meanWidth", meanWidth),
             ("sigma", sigma), ("low", low), ("high", high), ("polarity", polarity), ("lineModel", lineModel),
             ("completeJunctions", completeJunctions), ("junctionBridgeCount", bridgeCount),
             ("sigmaWarning", sigma > Math.Min(masked.Width, masked.Height) / 20d ? "sigmaMayMergeAdjacentRidges" : "none"),
@@ -395,6 +406,10 @@ public sealed class FeatureRidgeNode : IVisionNodeExecutor
                 ["contours"] = VisionValue.Contours(contours),
                 ["points"] = VisionValue.PointList(points.ToArray()),
                 ["count"] = VisionValue.Integer(contours.Count),
+                ["nativeContourCount"] = VisionValue.Integer(nativeContourCount),
+                ["bridgedContourCount"] = VisionValue.Integer(bridgedContourCount),
+                ["filteredByLengthCount"] = VisionValue.Integer(filteredByLengthCount),
+                ["widthMissingCount"] = VisionValue.Integer(Math.Max(0, points.Count - widths.Count)),
                 ["totalLength"] = VisionValue.Double(totalLength),
                 ["meanWidth"] = VisionValue.Double(meanWidth),
                 ["found"] = VisionValue.Boolean(contours.Count > 0),

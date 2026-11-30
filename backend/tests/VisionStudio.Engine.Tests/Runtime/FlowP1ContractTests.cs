@@ -80,7 +80,9 @@ public sealed class FlowP1ContractTests
 
         var throwing = new FlowLogNode(new ThrowingLogger());
         var degraded = await throwing.ExecuteAsync(context, definition, CancellationToken.None);
-        Assert.False(degraded.Outputs["logged"].Require<bool>("logged"));
+        Assert.False(degraded.Outputs["hostLogWritten"].Require<bool>("hostLogWritten"));
+        Assert.True(degraded.Outputs["reportRecorded"].Require<bool>("reportRecorded"));
+        Assert.True(degraded.Outputs["logged"].Require<bool>("logged"));
         Assert.Contains("logger exploded", degraded.Outputs["diagnostics"].Require<string>("diagnostics"));
     }
 
@@ -118,8 +120,41 @@ public sealed class FlowP1ContractTests
     }
 
     [Fact]
-    public async Task ForEach_ContinueOnErrorRecordsFailedItemAndContinues()
+    public void ForEach_LedgerTracksAttemptsAndResetsOnLoopReentry()
     {
+        using var data = new VisionWorkflowData();
+        data.BeginLoop("loop", "forEach", 3);
+        data.OutputsByNode["loop"] = new Dictionary<string, VisionValue>
+        {
+            ["count"] = VisionValue.Integer(3),
+            ["failedCount"] = VisionValue.Integer(0)
+        };
+        data.BeginForEachIteration("loop", 0);
+        data.BeginForEachIteration("loop", 1);
+        data.BeginForEachIteration("loop", 2);
+        data.RecordForEachFailure("loop", 1, 101, "body", new InvalidOperationException("item exploded"));
+        data.CompleteForEach("loop");
+
+        var outputs = data.OutputsByNode["loop"];
+        Assert.Equal(3L, outputs["attempted"].Require<long>("attempted"));
+        Assert.Equal(2L, outputs["succeeded"].Require<long>("succeeded"));
+        Assert.Equal(1L, outputs["failed"].Require<long>("failed"));
+        Assert.Equal(1L, outputs["failedCount"].Require<long>("failedCount"));
+        var ledger = JsonDocument.Parse(outputs["failedItemsJson"].Require<string>("failedItemsJson"));
+        Assert.Equal(1, ledger.RootElement.GetProperty("failedCount").GetInt32());
+        Assert.Single(ledger.RootElement.GetProperty("items").EnumerateArray());
+
+        // 外层循环重新进入同一 forEach：失败台账与计数从零开始，不能继承上一轮。
+        data.BeginLoop("loop", "forEach", 3);
+        var reset = data.OutputsByNode["loop"];
+        Assert.Equal(0L, reset["failedCount"].Require<long>("failedCount"));
+        Assert.Equal(0L, reset["attempted"].Require<long>("attempted"));
+        Assert.Equal(0L, reset["succeeded"].Require<long>("succeeded"));
+        Assert.Empty(data.ForEachFailures("loop"));
+    }
+
+    [Fact]
+    public async Task ForEach_ContinueOnErrorRecordsFailedItemAndContinues()    {
         await using var provider = Provider();
         var result = await provider.GetRequiredService<WorkflowCoreVisionRunner>().RunAsync(ForEachWorkflow(continueOnError: true));
 
@@ -193,6 +228,32 @@ public sealed class FlowP1ContractTests
     }
 
     [Fact]
+    public async Task Merge_CompilesReplayGuardAndPublishesDuplicateFlag()
+    {
+        await using var provider = Provider();
+        var compiled = new VisionWorkflowCompiler(provider.GetRequiredService<VisionNodeRegistry>()).Compile(MergeWorkflow("any"));
+        Assert.Contains("__merge_guard", compiled.DslJson, StringComparison.Ordinal);
+        Assert.Contains("MergeDuplicateFlags", compiled.DslJson, StringComparison.Ordinal);
+
+        using var data = new VisionWorkflowData();
+        data.ConfigureParallelDispositions(
+        [
+            new StructuredControlRegion("if", "IfBoolean", "merge", 1,
+                new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["true"] = ["trueTail"],
+                    ["false"] = ["falseTail"]
+                })
+        ]);
+        data.Definition = MergeWorkflow("any");
+        data.SetBranchCondition("if", true);
+        Assert.False(data.DescribeMergeArrival("merge", "merge:scope")!.Duplicate);
+        Assert.False(data.MergeDuplicateFlags["merge"]);
+        Assert.True(data.DescribeMergeArrival("merge", "merge:scope")!.Duplicate);
+        Assert.True(data.MergeDuplicateFlags["merge"]);
+    }
+
+    [Fact]
     public void Merge_DuplicateTokenIsScopedToTheCurrentIteration()
     {
         using var data = new VisionWorkflowData
@@ -254,6 +315,8 @@ public sealed class FlowP1ContractTests
         var outputs = data.OutputsByNode["loop"];
         Assert.Equal(2L, outputs["conditionSampleCount"].Value);
         Assert.Equal("gate.pass", outputs["conditionSource"].Value);
+        Assert.Equal(2L, outputs["lastConditionSampleIteration"].Value);
+        Assert.Equal(false, outputs["lastConditionSampleExecuted"].Value);
         Assert.Contains("\"Executed\":false", outputs["conditionSamplesJson"].Require<string>("conditionSamplesJson"));
     }
 
@@ -262,13 +325,28 @@ public sealed class FlowP1ContractTests
     {
         using var data = new VisionWorkflowData { RunId = "run-token" };
         data.BeginLoop("loop", "repeat", 2);
+        data.EnterLoopBodyIteration("loop", 0);
         var first = data.RegisterLoopEndToken("loop", 0);
+        data.EnterLoopBodyIteration("loop", 1);
         _ = data.RegisterLoopEndToken("loop", 1);
         Assert.Throws<InvalidOperationException>(() => data.RegisterLoopEndToken("loop", 0));
 
         data.BeginLoop("loop", "repeat", 2);
+        data.EnterLoopBodyIteration("loop", 0);
         var nextGeneration = data.RegisterLoopEndToken("loop", 0);
         Assert.NotEqual(first, nextGeneration);
+    }
+
+    [Fact]
+    public void LoopEnd_WithoutBodyStartTokenIsRejectedBeforeSideEffects()
+    {
+        using var data = new VisionWorkflowData { RunId = "run-token" };
+        data.BeginLoop("loop", "repeat", 2);
+        var error = Assert.Throws<InvalidOperationException>(() => data.RegisterLoopEndToken("loop", 0));
+        Assert.Contains("body-start token", error.Message);
+
+        data.EnterLoopBodyIteration("loop", 0);
+        Assert.Throws<InvalidOperationException>(() => data.EnterLoopBodyIteration("loop", 0));
     }
 
     [Fact]

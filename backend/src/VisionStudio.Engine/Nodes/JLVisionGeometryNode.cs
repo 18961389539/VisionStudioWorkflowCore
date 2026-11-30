@@ -72,6 +72,15 @@ public sealed class JLVisionGeometryNode : IVisionNodeExecutor
         _ => new(StringComparer.Ordinal) { ["value"] = key.StartsWith("distance", StringComparison.Ordinal) ? "input-unit" : "unitless" }
     };
 
+    private static bool UsesLineInputs(string key)
+        => key.Contains("Ll", StringComparison.Ordinal) || key.Contains("Lx", StringComparison.Ordinal) ||
+           key.Contains("line", StringComparison.OrdinalIgnoreCase) || key is "projectionPl";
+
+    private static bool UsesRadiusInputs(string key)
+        => key.Contains("Ellipse", StringComparison.OrdinalIgnoreCase) ||
+           key.Contains("Circle", StringComparison.OrdinalIgnoreCase) ||
+           key.StartsWith("getPoints", StringComparison.OrdinalIgnoreCase);
+
     public ValueTask<NodeExecutorResult> ExecuteAsync(
         NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
@@ -114,9 +123,20 @@ public sealed class JLVisionGeometryNode : IVisionNodeExecutor
             AllowedRoot = node.GetString("allowedRoot", ".").Trim()
         };
 
+        if (UsesLineInputs(key) && MeasurementMath.Hypot(args.Row2 - args.Row1, args.Column2 - args.Column1) < 1e-9)
+            throw new InvalidOperationException(
+                $"jlvision.geometry.degenerateLine: operator '{key}' requires two distinct line points; (row1,column1) equals (row2,column2).");
+        if (UsesRadiusInputs(key) && (args.Radius1 <= 0 || args.Radius2 <= 0))
+            throw new InvalidOperationException(
+                $"jlvision.geometry.negativeRadius: operator '{key}' requires positive radius1/radius2; got {args.Radius1} and {args.Radius2}.");
+
         var result = op.Run(args);
         var payload = new Dictionary<string, double>(StringComparer.Ordinal) { ["value"] = result.Value };
         foreach (var (name, value) in result.Extra) payload[name] = value;
+        var nonFinite = payload.Where(pair => !double.IsFinite(pair.Value)).Select(pair => pair.Key).ToArray();
+        if (nonFinite.Length > 0)
+            throw new InvalidOperationException(
+                $"jlvision.geometry.nonFiniteResult: operator '{key}' produced non-finite output(s) {string.Join(",", nonFinite)} from the given geometry.");
         var componentUnits = ComponentUnits(key);
         foreach (var name in payload.Keys.Where(name => !componentUnits.ContainsKey(name)).ToArray())
             componentUnits[name] = name is "phiDeg" ? "deg" : name.Contains("Angle", StringComparison.OrdinalIgnoreCase) || name is "phi" ? "rad" : "input-unit";

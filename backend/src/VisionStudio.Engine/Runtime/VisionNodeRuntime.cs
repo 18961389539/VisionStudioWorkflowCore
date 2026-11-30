@@ -30,6 +30,12 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
     {
         var node = data.RequireNode(nodeId);
 
+        // 循环体首节点在产生任何副作用前消费本轮 token：重放的迭代在这里就被拒绝，
+        // 而不是先执行设备/写文件等副作用再在 loopEnd 报重复。
+        if (enclosingLoopId is not null && loopIteration is { } bodyIteration &&
+            data.IsLoopBodyEntry(node.Id, enclosingLoopId))
+            data.EnterLoopBodyIteration(enclosingLoopId, bodyIteration);
+
         // continueOnError 的当前项已经失败：跳过本轮剩余节点，等待 Foreach 原语进入下一项。
         if (enclosingLoopId is not null &&
             data.ForEachLoopForNode(node.Id) is { } failedLoop &&
@@ -172,7 +178,12 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                     // Inside a Parallel branch the disposition is scoped to that branch and merged at the
                     // paired Join (any-NG), so branch completion order can never mask an NG with a later OK.
                     var sticky = result.Outputs.TryGetValue("sticky", out var stickyValue) && stickyValue.Value is true;
-                    var contribution = data.RecordDisposition(node.Id, qualityDisposition, sticky);
+                    var pass = result.Outputs.TryGetValue("pass", out var passValue) && passValue.Value is true;
+                    var review = result.Outputs.TryGetValue("review", out var reviewValue) && reviewValue.Value is true;
+                    var kind = review ? ParallelDispositionKind.Review
+                        : pass ? ParallelDispositionKind.Pass
+                        : ParallelDispositionKind.Fail;
+                    var contribution = data.RecordDisposition(node.Id, qualityDisposition, sticky, kind);
                     var audit = new Dictionary<string, object?>(reportSummary)
                     {
                         [NodeSummaryKeys.DispositionScope] = contribution.ScopeId ?? "run",
@@ -252,8 +263,14 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             var mergeScope = enclosingLoopId is null
                 ? node.Id
                 : $"{node.Id}:{enclosingLoopId}:{data.LoopGeneration(enclosingLoopId)}:{loopIteration}";
-            if (FlowSemantics.IsMerge(node.Type) && data.DescribeMergeArrival(node.Id, mergeScope) is { } mergeArrival)
+            if (FlowSemantics.IsMerge(node.Type))
             {
+                var mergeArrival = data.DescribeMergeArrival(node.Id, mergeScope);
+                // 编译期守卫读取这个标志；本次不是结构化到达（旧版线性图）时也必须覆盖，
+                // 否则上一轮的 duplicate=true 会误跳过本轮正常路径。
+                data.SetMergeDuplicate(node.Id, mergeArrival?.Duplicate ?? false);
+                if (mergeArrival is not null)
+                {
                 var mergeOutputs = new Dictionary<string, VisionValue>(result.Outputs, StringComparer.OrdinalIgnoreCase)
                 {
                     ["arrivedCases"] = VisionValue.StringList(mergeArrival.ArrivedCases),
@@ -280,6 +297,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                     ["arrivalOrder"] = mergeArrival.ArrivedCases,
                     ["mergeElapsedMs"] = sw.Elapsed.TotalMilliseconds
                 };
+                }
             }
 
             data.AddReport(new NodeRunReport(
@@ -425,16 +443,25 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             var attemptedNodeId = node.Id;
             try
             {
+                var skippedNodeId = (string?)null;
                 foreach (var bodyNodeId in body)
                 {
                     attemptedNodeId = bodyNodeId;
                     cancellationToken.ThrowIfCancellationRequested();
                     var outcome = await ExecuteAsync(data, bodyNodeId, cancellationToken).ConfigureAwait(false);
-                    if (outcome != VisionNodeRuntimeOutcome.Executed || data.Halted) break;
+                    if (outcome != VisionNodeRuntimeOutcome.Executed)
+                    {
+                        skippedNodeId = bodyNodeId;
+                        break;
+                    }
+                    if (data.Halted) break;
                     if (node.GetBool("failOnWarning", false) && data.OutputsByNode.TryGetValue(bodyNodeId, out var bodyOutputs)
                         && bodyOutputs.TryGetValue("warningCount", out var warning) && Convert.ToDouble(warning.Value) > 0)
                         throw new InvalidOperationException($"Try body node '{bodyNodeId}' produced warnings.");
                 }
+                if (skippedNodeId is not null)
+                    throw new InvalidOperationException(
+                        $"flow.try.body-skipped: body node '{skippedNodeId}' did not execute (skipped or halted); a Try body only succeeds when every node executed. Partial outputs are discarded.");
                 succeeded = !data.Halted;
                 lastError = null;
                 attemptTimings.Add(new

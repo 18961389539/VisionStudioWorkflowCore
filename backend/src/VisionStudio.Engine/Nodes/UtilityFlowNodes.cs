@@ -16,7 +16,12 @@ public sealed class DelayNode : IVisionNodeExecutor
         var jitterMs = node.GetDouble("jitterMs", 0);
         if (!double.IsFinite(jitterMs) || jitterMs is < 0 or > 600000 || milliseconds + jitterMs > maximum)
             throw new InvalidOperationException("Delay jitterMs must be finite, >= 0, and delayMs + jitterMs must not exceed maxDelayMs.");
-        var jitterAppliedMs = jitterMs > 0 ? Random.Shared.NextDouble() * jitterMs : 0;
+        var jitterSeed = node.GetInt("jitterSeed", -1);
+        if (jitterSeed < -1)
+            throw new InvalidOperationException("Delay jitterSeed must be -1 (random) or a non-negative seed for reproducible jitter.");
+        var jitterAppliedMs = jitterMs > 0
+            ? (jitterSeed >= 0 ? new Random(jitterSeed).NextDouble() : Random.Shared.NextDouble()) * jitterMs
+            : 0;
         var effectiveDelayMs = milliseconds + jitterAppliedMs;
         var startedUtc = DateTimeOffset.UtcNow;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -61,15 +66,17 @@ public sealed class DelayNode : IVisionNodeExecutor
         var finishedUtc = DateTimeOffset.UtcNow;
         var overshootMs = Math.Max(0, elapsed - effectiveDelayMs);
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("requestedMs", milliseconds), ("effectiveDelayMs", effectiveDelayMs),
-            ("jitterAppliedMs", jitterAppliedMs), ("elapsedMs", elapsed), ("overshootMs", overshootMs),
+            ("jitterAppliedMs", jitterAppliedMs), ("jitterSeed", jitterSeed), ("elapsedMs", elapsed), ("overshootMs", overshootMs),
             ("precision", precision), ("cancelled", false));
         return new(new Dictionary<string, VisionValue> { ["requestedMs"] = VisionValue.Integer(milliseconds),
             ["effectiveDelayMs"] = VisionValue.Double(effectiveDelayMs), ["jitterAppliedMs"] = VisionValue.Double(jitterAppliedMs),
+            ["jitterSeed"] = VisionValue.Integer(jitterSeed),
             ["elapsedMs"] = VisionValue.Double(elapsed), ["overshootMs"] = VisionValue.Double(overshootMs),
             ["startedUtc"] = VisionValue.String(startedUtc.ToString("O")),
             ["finishedUtc"] = VisionValue.String(finishedUtc.ToString("O")), ["cancelled"] = VisionValue.Boolean(false),
             ["diagnostics"] = VisionValue.String(diagnostics) }, new Dictionary<string, object?> { ["requestedMs"] = milliseconds,
             ["effectiveDelayMs"] = Math.Round(effectiveDelayMs, 3), ["jitterAppliedMs"] = Math.Round(jitterAppliedMs, 3),
+            ["jitterSeed"] = jitterSeed,
             ["elapsedMs"] = Math.Round(elapsed, 3), ["overshootMs"] = Math.Round(overshootMs, 3),
             ["precision"] = precision, ["cancelled"] = false, ["diagnostics"] = diagnostics });    }
 }
@@ -110,6 +117,8 @@ public sealed class BooleanIfConditionNode : IVisionNodeExecutor
 public sealed class SwitchNode : IVisionNodeExecutor
 {
     internal const string DefaultCasesJson = "[\"OK\",\"NG\"]";
+    internal const int MaxCasesJsonBytes = 8192;
+    internal const int MaxCaseLabelLength = 128;
     private static readonly string[] CasePorts = Enumerable.Range(1, 16).Select(index => $"case{index}").ToArray();
 
     internal sealed record SwitchCase(string Port, string Label);
@@ -123,13 +132,16 @@ public sealed class SwitchNode : IVisionNodeExecutor
     {
         var casesJson = node.GetString("casesJson", DefaultCasesJson);
         var message = $"Switch '{node.Id}' casesJson must contain 1-16 case labels or objects with a port and label.";
+        if (System.Text.Encoding.UTF8.GetByteCount(casesJson) > MaxCasesJsonBytes)
+            throw InvalidCases(node, "cases-json-too-large",
+                $"casesJson is {System.Text.Encoding.UTF8.GetByteCount(casesJson)} UTF-8 bytes; the limit is {MaxCasesJsonBytes}.");
         JsonDocument document;
         try { document = JsonDocument.Parse(casesJson); }
-        catch (JsonException ex) { throw new InvalidOperationException(message, ex); }
+        catch (JsonException ex) { throw InvalidCases(node, "cases-json-invalid", ex.Message, ex); }
         using var caseDocument = document;
         var entries = caseDocument.RootElement;
         if (entries.ValueKind != JsonValueKind.Array || entries.GetArrayLength() is < 1 or > 16)
-            throw new InvalidOperationException(message);
+            throw InvalidCases(node, "cases-json-invalid", message);
 
         var legacy = entries[0].ValueKind == JsonValueKind.String;
         var trim = node.GetBool("trimValues", false);
@@ -148,30 +160,51 @@ public sealed class SwitchNode : IVisionNodeExecutor
                 port = CasePorts[index];
                 label = entry.GetString()!;
             }
-            else if (!legacy && entry.ValueKind == JsonValueKind.Object &&
-                entry.TryGetProperty("port", out var portElement) && portElement.ValueKind == JsonValueKind.String &&
-                entry.TryGetProperty("label", out var labelElement) && labelElement.ValueKind == JsonValueKind.String)
+            else if (!legacy && entry.ValueKind == JsonValueKind.Object)
             {
+                var properties = entry.EnumerateObject().Select(property => property.Name).ToArray();
+                var unknown = properties
+                    .Where(name => !name.Equals("port", StringComparison.OrdinalIgnoreCase) &&
+                                   !name.Equals("label", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                if (unknown.Length > 0 || properties.Length != 2)
+                    throw InvalidCases(node, "unknown-case-schema",
+                        $"case {index + 1} must contain exactly 'port' and 'label' objects; found [{string.Join(", ", properties)}].");
+                if (!entry.TryGetProperty("port", out var portElement) || portElement.ValueKind != JsonValueKind.String ||
+                    !entry.TryGetProperty("label", out var labelElement) || labelElement.ValueKind != JsonValueKind.String)
+                    throw InvalidCases(node, "unknown-case-schema", $"case {index + 1} requires string 'port' and 'label' values.");
                 port = portElement.GetString()!;
                 label = labelElement.GetString()!;
             }
             else
             {
-                throw new InvalidOperationException(message);
+                throw InvalidCases(node, "cases-json-invalid", "mix of string and object cases is not supported.");
             }
 
             if (!CasePorts.Contains(port, StringComparer.Ordinal) || !ports.Add(port))
-                throw new InvalidOperationException($"Switch '{node.Id}' casesJson requires one unique port (case1 through case16) per case label.");
+                throw InvalidCases(node, "port-invalid-or-duplicate",
+                    $"casesJson requires one unique port (case1 through case16) per case label; got '{port}'.");
             if (trim) label = label.Trim();
+            if (label.Length > MaxCaseLabelLength)
+                throw InvalidCases(node, "label-too-long",
+                    $"case label at index {index} is {label.Length} characters; the limit is {MaxCaseLabelLength}.");
             if (string.IsNullOrWhiteSpace(label) || !labels.Add(label))
-                throw new InvalidOperationException(
-                    $"Switch '{node.Id}' requires 1-16 non-empty unique case labels" +
+                throw InvalidCases(node, "label-empty-or-duplicate",
+                    "Switch requires 1-16 non-empty unique case labels" +
                     (comparison == StringComparison.OrdinalIgnoreCase
                         ? "; ignoreCase=true makes labels that differ only by case ambiguous and rejected."
                         : "."));
             cases[index] = new SwitchCase(port, label);
         }
         return cases;
+    }
+
+    private static InvalidOperationException InvalidCases(NodeDefinition node, string reason, string detail, Exception? inner = null)
+    {
+        var error = new InvalidOperationException(
+            $"Switch '{node.Id}' casesJson invalidCases=[{reason}]: {detail}", inner);
+        error.Data["invalidCases"] = new[] { reason };
+        return error;
     }
 
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
@@ -190,18 +223,20 @@ public sealed class SwitchNode : IVisionNodeExecutor
         var valueSummary = key.Length <= 64 ? key : key[..64] + "…";
         var diag = CoordinateValidation.Diagnostics(Type, ("value", key), ("valueKind", valueKind), ("selected", selected),
             ("matched", matched), ("caseCount", cases.Length), ("caseIndex", matched ? index : -1),
-            ("defaultReason", defaultReason), ("valueSummary", valueSummary),
+            ("defaultReason", defaultReason), ("valueSummary", valueSummary), ("invalidCases", Array.Empty<string>()),
             ("comparison", comparison == StringComparison.OrdinalIgnoreCase ? "ignoreCase" : "ordinal"));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
         {
             ["selected"] = VisionValue.String(selected), ["selectedCase"] = VisionValue.String(selected),
             ["matched"] = VisionValue.Boolean(matched), ["caseCount"] = VisionValue.Integer(cases.Length),
+            ["invalidCases"] = VisionValue.StringList([]),
             ["defaultReason"] = VisionValue.String(defaultReason), ["valueSummary"] = VisionValue.String(valueSummary),
             ["diagnostics"] = VisionValue.String(diag)
         }, new Dictionary<string, object?>
         {
             ["selected"] = selected, ["caseCount"] = cases.Length, ["valueKind"] = valueKind,
-            ["defaultReason"] = defaultReason, ["valueSummary"] = valueSummary, ["diagnostics"] = diag
+            ["defaultReason"] = defaultReason, ["valueSummary"] = valueSummary, ["invalidCases"] = Array.Empty<string>(),
+            ["diagnostics"] = diag
         }));
     }
 

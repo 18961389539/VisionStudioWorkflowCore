@@ -31,6 +31,8 @@ public static class FeatureGapCatalog
                     Description: "SLIC refinement passes. 5 is the OpenCV default; more changes little and costs linearly."),
                 new("enforceConnectivity", "Enforce Connectivity", "boolean", true, Group: "SLIC",
                     Description: "Merges tiny disconnected label fragments after refinement, so every emitted region is a real connected component. Turn it off only when you want the raw label map."),
+                new("maxPixels", "Max Pixels", "number", 20000000, 1, 200000000, 1000, Unit: "px", Group: "Limits",
+                    Description: "Reject images above this pixel count before SLIC buffers are allocated. Only 8-bit images with 1, 3 or 4 channels are accepted."),
             ],
             "SLIC/SLICO superpixel segmentation: each superpixel comes out as one Region component, plus the raw label map and the boundary mask. Wire: image -> region/count, then region.filter / region.properties / region.toDetections. This is the texture pre-segmentation that MSER (unstable-region detection) cannot give; image.partitionDynamic is a regular grid and ignores gray values entirely. Region components follow 8-connectivity and the label order, so two runs produce the same component order. algorithmBackend=opencv.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),

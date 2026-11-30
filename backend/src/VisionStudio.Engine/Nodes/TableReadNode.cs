@@ -48,6 +48,7 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
     private sealed record CachedTable(string Key, string ContentHash, string[] Header, List<string[]> Rows, string RawHeader);
     private sealed record TableCursor(string ContentHash, int NextIndex, int Generation, bool Exhausted);
     private static readonly ConcurrentDictionary<string, TableCursor> Cursors = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, object> CursorGates = new(StringComparer.Ordinal);
 
     public async ValueTask<NodeExecutorResult> ExecuteAsync(
         NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
@@ -74,12 +75,22 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
 
         var hasHeader = node.GetBool("hasHeader", true);
         var wrap = node.GetBool("wrap", false);
+        var wrapModeParam = node.GetString("wrapMode", "auto").Trim().ToLowerInvariant();
+        if (wrapModeParam is not ("auto" or "off" or "singlepass" or "cycle"))
+            throw new InvalidOperationException("device.readTable wrapMode must be auto, off, singlePass or cycle.");
+        var hasSequenceInput = context.TryGetValue("sequence", out var sequenceInput);
+        var explicitSequence = hasSequenceInput ? (int)sequenceInput.Require<long>("sequence") : 0;
+        // auto keeps the legacy boolean: wrap=false is off, wrap=true is a single-pass auto cursor
+        // for automatic selection and a true cycle when the caller supplies an explicit sequence.
+        var wrapMode = wrapModeParam == "auto"
+            ? (!wrap ? "off" : hasSequenceInput ? "cycle" : "singlepass")
+            : wrapModeParam;
         var maxRows = ProtocolFraming.RequireRange(node.GetInt("maxRows", 100_000), 1, 1_000_000, "device.readTable maxRows");
         var maxMegabytes = ProtocolFraming.RequireRange(node.GetInt("maxMegabytes", 16), 1, 512, "device.readTable maxMegabytes");
         var encodingName = node.GetString("encoding", "utf8").Trim().ToLowerInvariant();
         var encoding = encodingName switch
         {
-            "utf8" or "utf8bom" => new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false),
+            "utf8" or "utf8bom" => new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
             "gb18030" => Encoding.GetEncoding("GB18030"),
             "latin1" => Encoding.Latin1,
             _ => throw new InvalidOperationException("device.readTable encoding must be utf8, gb18030 or latin1.")
@@ -108,38 +119,64 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
         var total = table.Rows.Count;
         var reset = context.TryGetValue("reset", out var resetInput) && resetInput.Require<bool>("reset");
         var cursorKey = $"{node.Id}|{resolved}";
-        if (reset) Cursors.TryRemove(cursorKey, out _);
-        var cursor = Cursors.TryGetValue(cursorKey, out var cursorHit) && cursorHit.ContentHash == table.ContentHash
-            ? cursorHit : new TableCursor(table.ContentHash, 0, 1, false);
-        var generation = wrap ? cursor.Generation : 1;
-        var exhausted = false;
         if (total == 0)
-            return Missing("table-has-no-data-rows", node, hasHeader, 0, generation, exhausted);
+            return Missing("table-has-no-data-rows", node, hasHeader, 0, 1, false);
 
         int index;
-        if (wrap && !context.TryGetValue("sequence", out _))
+        int generation;
+        bool exhausted;
+        // 自动游标是"读—算—写回"，必须在同一临界区内完成；否则并发执行会重复或跳行。
+        var cursorGate = CursorGates.GetOrAdd(cursorKey, _ => new object());
+        lock (cursorGate)
         {
-            if (cursor.Exhausted)
-                return Missing("table-exhausted-reset-required", node, hasHeader, total, cursor.Generation, true);
-            index = cursor.NextIndex;
-            var nextIndex = index + 1;
-            Cursors[cursorKey] = nextIndex >= total
-                ? cursor with { NextIndex = 0, Exhausted = true }
-                : cursor with { NextIndex = nextIndex };
+            if (reset) Cursors.TryRemove(cursorKey, out _);
+            var cursor = Cursors.TryGetValue(cursorKey, out var cursorHit) && cursorHit.ContentHash == table.ContentHash
+                ? cursorHit : new TableCursor(table.ContentHash, 0, 1, false);
+            generation = wrapMode == "cycle" ? cursor.Generation : 1;
+            exhausted = false;
+            if (wrapMode == "off" || (wrapMode == "singlepass" && hasSequenceInput))
+            {
+                var indexParam = hasSequenceInput ? explicitSequence : node.GetInt("index", 0);
+                index = indexParam;
+                if (index < 0 || index >= total)
+                    return Missing(
+                        $"index {indexParam} is outside 0..{total - 1} (wrapMode={wrapMode})", node, hasHeader, total, generation, exhausted);
+            }
+            else if (hasSequenceInput)
+            {
+                var indexParam = explicitSequence;
+                index = ((indexParam % total) + total) % total;
+                generation = (int)Math.Floor((double)indexParam / total) + 1;
+            }
+            else
+            {
+                if (cursor.Exhausted)
+                    return Missing("table-exhausted-reset-required", node, hasHeader, total, cursor.Generation, true);
+                index = cursor.NextIndex;
+                var nextIndex = index + 1;
+                if (nextIndex >= total)
+                {
+                    if (wrapMode == "cycle")
+                    {
+                        // The emitted last row still belongs to the current cycle; the next read
+                        // starts the next generation.
+                        generation = cursor.Generation;
+                        Cursors[cursorKey] = new TableCursor(table.ContentHash, 0, cursor.Generation + 1, false);
+                    }
+                    else
+                    {
+                        generation = 1;
+                        exhausted = true;
+                        Cursors[cursorKey] = cursor with { NextIndex = 0, Exhausted = true };
+                    }
+                }
+                else
+                {
+                    generation = wrapMode == "cycle" ? cursor.Generation : 1;
+                    Cursors[cursorKey] = cursor with { NextIndex = nextIndex };
+                }
+            }
         }
-        else
-        {
-            var indexParam = context.TryGetValue("sequence", out var sequenceInput)
-                ? (int)sequenceInput.Require<long>("sequence")
-                : node.GetInt("index", 0);
-            index = wrap ? ((indexParam % total) + total) % total : indexParam;
-            if (wrap) generation = (int)Math.Floor((double)indexParam / total) + 1;
-            if (index < 0 || index >= total)
-                return Missing(
-                    $"index {indexParam} is outside 0..{total - 1} (wrap is off)", node, hasHeader, total, generation, exhausted);
-        }
-        if (wrap && !context.TryGetValue("sequence", out _) && Cursors.TryGetValue(cursorKey, out var advanced))
-            exhausted = advanced.Exhausted;
 
         var cells = table.Rows[index];
         var rowJson = JsonSerializer.Serialize(cells, JsonText);
@@ -148,7 +185,9 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
             Type,
             ("file", Path.GetFileName(resolved)), ("hasHeader", hasHeader), ("index", index), ("total", total),
             ("cellCount", cells.Length), ("encoding", encodingName), ("delimiter", delimiterName),
-            ("contentSha256", table.ContentHash), ("generation", generation), ("exhausted", exhausted));
+            ("contentSha256", table.ContentHash), ("generation", generation), ("exhausted", exhausted),
+            ("wrapMode", wrapMode), ("generationMode", wrapMode == "cycle" ? "perCycle" : "single"),
+            ("autoCursor", !hasSequenceInput && wrapMode != "off"));
 
         var outputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
         {
@@ -181,7 +220,7 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
                 ["file"] = Path.GetFileName(resolved), ["index"] = index, ["total"] = total,
                 ["generation"] = generation, ["exhausted"] = exhausted, ["contentSha256"] = table.ContentHash,
                 ["cellCount"] = cells.Length, ["hasHeader"] = hasHeader, ["encoding"] = encodingName,
-                ["delimiter"] = delimiterName, ["diagnostics"] = diagnostics
+                ["delimiter"] = delimiterName, ["wrapMode"] = wrapMode, ["diagnostics"] = diagnostics
             });
     }
 
@@ -206,9 +245,17 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
         Encoding encoding, string delimiterName, bool hasHeader, int maxRows, CancellationToken cancellationToken)
     {
         string text;
-        using (var stream = new MemoryStream(fileBytes, writable: false))
-        using (var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: true))
+        try
+        {
+            using var stream = new MemoryStream(fileBytes, writable: false);
+            using var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: true);
             text = reader.ReadToEnd();
+        }
+        catch (DecoderFallbackException ex)
+        {
+            throw new InvalidOperationException(
+                $"device.readTable.decoding-error: '{Path.GetFileName(path)}' is not valid {encoding.WebName} at byte {ex.Index}; refusing to replace invalid bytes because that would silently rewrite serial numbers.", ex);
+        }
         cancellationToken.ThrowIfCancellationRequested();
         var lines = SplitRecords(text, cancellationToken);
         if (lines.Count > maxRows + (hasHeader ? 1 : 0))
@@ -219,6 +266,19 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
 
         var delimiter = ResolveDelimiter(delimiterName, lines[0].Text);
         var header = hasHeader ? SplitLine(lines[0].Text, delimiter) : [];
+        if (hasHeader)
+        {
+            var seenHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var column = 0; column < header.Length; column++)
+            {
+                if (string.IsNullOrWhiteSpace(header[column]))
+                    throw new InvalidOperationException(
+                        $"device.readTable.emptyHeader: header column {column + 1} on physical line {lines[0].StartLine} is empty; an empty header cannot be referenced safely.");
+                if (!seenHeaders.Add(header[column]))
+                    throw new InvalidOperationException(
+                        $"device.readTable.duplicateHeader: header '{header[column]}' appears more than once on physical line {lines[0].StartLine}; rowObjectJson would overwrite a column.");
+            }
+        }
         var expectedColumns = hasHeader ? header.Length : SplitLine(lines[0].Text, delimiter).Length;
         var firstData = hasHeader ? 1 : 0;
         var rows = new List<string[]>(Math.Max(0, lines.Count - firstData));
@@ -270,6 +330,7 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
         var inQuotes = false;
         var physicalLine = 1;
         var recordStartLine = 1;
+        var openQuoteLine = 1;
         for (var index = 0; index < text.Length; index++)
         {
             if ((index & 8191) == 0) cancellationToken.ThrowIfCancellationRequested();
@@ -277,6 +338,7 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
             if (ch == '"')
             {
                 // 两个连续引号是转义，翻转两次后仍处于引号内；SplitLine 再还原为单个引号。
+                if (!inQuotes) openQuoteLine = physicalLine;
                 inQuotes = !inQuotes;
                 builder.Append(ch);
                 continue;
@@ -300,6 +362,9 @@ public sealed class TableReadNode(IReplayInputResolver? replayInput = null) : IV
             }
             builder.Append(ch);
         }
+        if (inQuotes)
+            throw new InvalidOperationException(
+                $"device.readTable.unclosedQuote: a quoted field starting on physical line {openQuoteLine} is never closed; fix the CSV before reading it.");
         if (builder.Length > 0) records.Add(new TableRecord(builder.ToString(), recordStartLine));
         return records;
     }

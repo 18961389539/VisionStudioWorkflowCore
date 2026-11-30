@@ -21,6 +21,9 @@ internal static class FlatFieldCorrection
         var maxStd = Number(node, "maxCorrectedStd", 0, 0, 65535);
         var maxSaturatedRatio = Number(node, "maxSaturatedRatio", 0, 0, 1);
         var positive = node.GetBool("requirePositiveGain", true);
+        var maxClipPixels = node.GetInt("maxClipPixels", 16_000_000);
+        if (maxClipPixels is < 10000 or > 500_000_000)
+            throw new InvalidOperationException("maxClipPixels must be within 10000..500000000.");
         VisionImage? dark = null, bright = null;
         if (mode != "gain")
         {
@@ -34,9 +37,9 @@ internal static class FlatFieldCorrection
         }
         foreach (var reference in new[] { dark, bright })
             if (reference is not null) { DefectNodeHelpers.SameSize(source, reference); DefectNodeHelpers.SameGrayDepth(source, reference); }
-        using var image = Prepare(source, low, high, token);
-        using var darkImage = dark is null ? image.ScaleImage(0d, 0d) : Prepare(dark, low, high, token);
-        using var brightImage = bright is null ? image.ScaleImage(0d, 1d) : Prepare(bright, low, high, token);
+        using var image = Prepare(source, low, high, token, maxClipPixels);
+        using var darkImage = dark is null ? image.ScaleImage(0d, 0d) : Prepare(dark, low, high, token, maxClipPixels);
+        using var brightImage = bright is null ? image.ScaleImage(0d, 1d) : Prepare(bright, low, high, token, maxClipPixels);
         using var gain = mode == "offset" ? image.ScaleImage(0d, 1d) : brightImage.SubImage(darkImage, 1d, 0d);
         using var domain = gain.GetDomain();
         var gainStats = DefectNodeHelpers.Statistics(gain, domain);
@@ -105,6 +108,7 @@ internal static class FlatFieldCorrection
         token.ThrowIfCancellationRequested();
         var diagnostics = NodeCompletionGuards.BuildDiagnostics(node.Type, NodeCompletionGuards.DiagnosticsLevel(node), 0, 1,
             ("referenceMode", mode), ("darkSkipped", dark is null), ("clipLow", low), ("clipHigh", high),
+            ("clipMethod", low == 0 && high == 0 ? "none" : "histogram-percentile"), ("maxClipPixels", maxClipPixels),
             ("gainMean", gainStats.Mean), ("targetMean", target), ("autoTarget", autoTarget), ("outputType", outputType),
             ("invalidGainCount", invalidGainCount), ("invalidGainX", invalidGainX), ("invalidGainY", invalidGainY),
             ("correctedMean", stats.Mean), ("correctedStd", stats.Deviation),
@@ -128,18 +132,63 @@ internal static class FlatFieldCorrection
             ["maxSaturatedRatio"] = maxSaturatedRatio, ["diagnostics"] = diagnostics }));
     }
 
-    private static JlImage Prepare(VisionImage source, double low, double high, CancellationToken token)
+    private static JlImage Prepare(VisionImage source, double low, double high, CancellationToken token, int maxClipPixels = 0)
     {
         using var gray = DefectNodeHelpers.Gray(source, true);
         using var mat = JLVisionImages.ToMat(gray); mat.GetArray(out float[] pixels);
         if (pixels.Any(value => !float.IsFinite(value))) throw new InvalidOperationException("Correction references require finite pixels.");
         if (low == 0 && high == 0) return gray.CopyImage();
-        var sorted = pixels.Order().ToArray();
-        var lower = sorted[(int)Math.Floor((sorted.Length - 1) * low / 100)];
-        var upper = sorted[(int)Math.Ceiling((sorted.Length - 1) * (1 - high / 100))];
-        for (var i = 0; i < pixels.Length; i++) { if ((i & 4095) == 0) token.ThrowIfCancellationRequested(); pixels[i] = Math.Clamp(pixels[i], lower, upper); }
+        if (maxClipPixels > 0 && pixels.Length > maxClipPixels)
+            throw new InvalidOperationException(
+                $"image.flatFieldCorrect stage=clip-pixel-budget: pixelCount={pixels.Length}, maxClipPixels={maxClipPixels}; percentile clipping would allocate a full histogram pass. Disable clipping or raise the budget.");
+        // 直方图分位数（O(n) + 固定 256 KiB），不再对整幅图像排序；结果与原排序分位在 1/65536 量程内一致。
+        var (lower, upper) = HistogramPercentiles(pixels, low, high, token);
+        for (var i = 0; i < pixels.Length; i++) { if ((i & 4095) == 0) token.ThrowIfCancellationRequested(); pixels[i] = (float)Math.Clamp(pixels[i], lower, upper); }
+        token.ThrowIfCancellationRequested();
         mat.SetArray(pixels);
         return JLVisionImages.FromMat(mat);
+    }
+
+    private static (double Lower, double Upper) HistogramPercentiles(float[] pixels, double low, double high, CancellationToken token)
+    {
+        var minimum = float.MaxValue; var maximum = float.MinValue;
+        for (var i = 0; i < pixels.Length; i++)
+        {
+            if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+            var value = pixels[i];
+            if (value < minimum) minimum = value;
+            if (value > maximum) maximum = value;
+        }
+        var span = (double)maximum - minimum;
+        if (span <= 0) return (minimum, maximum);
+        const int binCount = 65536;
+        var histogram = new int[binCount];
+        var scale = (binCount - 1) / span;
+        for (var i = 0; i < pixels.Length; i++)
+        {
+            if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+            var bin = (int)((pixels[i] - minimum) * scale);
+            histogram[Math.Clamp(bin, 0, binCount - 1)]++;
+        }
+        token.ThrowIfCancellationRequested();
+        double Quantile(double rank)
+        {
+            long cumulative = 0;
+            for (var bin = 0; bin < binCount; bin++)
+            {
+                var next = cumulative + histogram[bin];
+                if (next > rank)
+                {
+                    var fraction = histogram[bin] == 0 ? 0 : (rank - cumulative) / histogram[bin];
+                    return minimum + (bin + fraction) / scale;
+                }
+                cumulative = next;
+            }
+            return maximum;
+        }
+        var lowerRank = (pixels.Length - 1) * low / 100;
+        var upperRank = (pixels.Length - 1) * (1 - high / 100);
+        return (Quantile(Math.Floor(lowerRank)), Quantile(Math.Ceiling(upperRank)));
     }
 
     private static double Number(NodeDefinition node, string name, double fallback, double min, double max)

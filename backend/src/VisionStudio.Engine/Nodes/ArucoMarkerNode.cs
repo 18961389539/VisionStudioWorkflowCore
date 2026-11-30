@@ -72,6 +72,7 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
 
         var poses = new List<MarkerPose>();
         var poseFailures = 0;
+        var poseFailureReasons = new List<object>();
         var poseUnit = "mm";
         if (calibration is not null)
         {
@@ -86,10 +87,13 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
                 for (var index = 0; index < ids.Length; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (TrySolvePose(calibration, corners[index], markerSize, ids[index], out var pose))
+                    if (TrySolvePose(calibration, corners[index], markerSize, ids[index], out var pose, out var failureReason))
                         poses.Add(pose);
                     else
+                    {
                         poseFailures++;
+                        poseFailureReasons.Add(new { index, id = ids[index], reason = failureReason });
+                    }
                 }
             }
         }
@@ -112,6 +116,7 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
                     ("poseAvailable", poseAvailable),
                     ("poseCount", poses.Count),
                     ("poseFailures", poseFailures),
+                    ("poseFailureReasons", poseFailureReasons),
                     ("duplicateMarkerIds", duplicateMarkerIds),
                     ("calibrationImageWidth", calibration?.ImageWidth ?? 0),
                     ("calibrationImageHeight", calibration?.ImageHeight ?? 0),
@@ -124,6 +129,8 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
                     ["detections"] = VisionValue.Detections(detections),
                     ["corners"] = VisionValue.String(cornersJson),
                     ["poseAvailable"] = VisionValue.Boolean(poseAvailable),
+                    ["poseFailures"] = VisionValue.Integer(poseFailures),
+                    ["poseFailureReasons"] = VisionValue.String(JsonSerializer.Serialize(poseFailureReasons)),
                     ["duplicateMarkerIds"] = VisionValue.String(JsonSerializer.Serialize(duplicateMarkerIds)),
                     ["rejectedCount"] = VisionValue.Integer(rejected?.Length ?? 0),
                     ["rejectedReasonsJson"] = VisionValue.String(JsonSerializer.Serialize(rejectedReasons)),
@@ -153,6 +160,7 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
                     ["poseAvailable"] = poseAvailable,
                     ["poseCount"] = poses.Count,
                     ["poseFailures"] = poseFailures,
+                    ["poseFailureReasons"] = poseFailureReasons,
                     ["duplicateMarkerIds"] = duplicateMarkerIds,
                     ["calibrationImageWidth"] = calibration?.ImageWidth ?? 0,
                     ["calibrationImageHeight"] = calibration?.ImageHeight ?? 0,
@@ -270,9 +278,10 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
     }
 
     private static bool TrySolvePose(
-        CameraCalibrationModel calibration, Point2f[] quad, double markerSize, int id, out MarkerPose pose)
+        CameraCalibrationModel calibration, Point2f[] quad, double markerSize, int id, out MarkerPose pose, out string failureReason)
     {
         pose = default;
+        failureReason = "";
         var half = markerSize / 2;
         var objectPoints = new[]
         {
@@ -299,18 +308,51 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
         using var rvecMat = new Mat();
         using var tvecMat = new Mat();
         Cv2.SolvePnP(objectMat, imageMat, cameraMat, distMat, rvecMat, tvecMat, false, SolvePnPMethod.Iterative);
-        if (rvecMat.Empty() || tvecMat.Empty()) return false;
+        if (rvecMat.Empty() || tvecMat.Empty()) { failureReason = "solver-no-solution"; return false; }
         rvecMat.GetArray(out double[] rvec);
         tvecMat.GetArray(out double[] tvec);
         if (rvec.Length != 3 || tvec.Length != 3 || rvec.Any(value => !double.IsFinite(value)) || tvec.Any(value => !double.IsFinite(value)))
-            return false;
+        { failureReason = "solver-non-finite"; return false; }
         Cv2.Rodrigues(rvec, out var rotation, out _);
         var matrix = new double[16];
         matrix[0] = rotation[0, 0]; matrix[1] = rotation[0, 1]; matrix[2] = rotation[0, 2]; matrix[3] = tvec[0];
         matrix[4] = rotation[1, 0]; matrix[5] = rotation[1, 1]; matrix[6] = rotation[1, 2]; matrix[7] = tvec[1];
         matrix[8] = rotation[2, 0]; matrix[9] = rotation[2, 1]; matrix[10] = rotation[2, 2]; matrix[11] = tvec[2];
         matrix[15] = 1;
-        if (matrix.Any(value => !double.IsFinite(value))) return false;
+        if (matrix.Any(value => !double.IsFinite(value))) { failureReason = "matrix-non-finite"; return false; }
+
+        // 刚体 + 正深度：拒绝镜像解和把标记放到相机背后的“小残差”位姿。
+        var determinant = matrix[0] * (matrix[5] * matrix[10] - matrix[6] * matrix[9])
+            - matrix[1] * (matrix[4] * matrix[10] - matrix[6] * matrix[8])
+            + matrix[2] * (matrix[4] * matrix[9] - matrix[5] * matrix[8]);
+        if (determinant <= 0 || Math.Abs(determinant - 1) > 1e-6) { failureReason = "non-rigid-rotation"; return false; }
+        var minDepth = objectPoints.Min(point => matrix[8] * point.Item0 + matrix[9] * point.Item1 + matrix[11]);
+        if (!double.IsFinite(minDepth) || minDepth <= 0) { failureReason = "camera-behind"; return false; }
+
+        // 重投影误差：位姿必须能解释检测到的四角，而不是仅靠 PnP 收敛。
+        var cameraArray = new double[3, 3];
+        for (var row = 0; row < 3; row++)
+            for (var column = 0; column < 3; column++)
+                cameraArray[row, column] = calibration.CameraMatrix[row][column];
+        var projectable = new[]
+        {
+            new Point3f((float)-half, (float)half, 0), new Point3f((float)half, (float)half, 0),
+            new Point3f((float)half, (float)-half, 0), new Point3f((float)-half, (float)-half, 0)
+        };
+        Cv2.ProjectPoints(projectable, rvec, tvec, cameraArray, calibration.DistCoeffs, out Point2f[] reprojected, out _, 0);
+        double reprojectionSum = 0;
+        for (var index = 0; index < 4; index++)
+        {
+            var dx = reprojected[index].X - quad[index].X;
+            var dy = reprojected[index].Y - quad[index].Y;
+            reprojectionSum += dx * dx + dy * dy;
+        }
+        var reprojectionRms = Math.Sqrt(reprojectionSum / 4);
+        var perimeter = PolygonPerimeter(quad);
+        var maxReprojectionRms = Math.Max(2.0, perimeter * 0.05);
+        if (!double.IsFinite(reprojectionRms) || reprojectionRms > maxReprojectionRms)
+        { failureReason = $"reprojection-rms-{reprojectionRms:0.###}px"; return false; }
+
         var distance = Math.Sqrt(tvec[0] * tvec[0] + tvec[1] * tvec[1] + tvec[2] * tvec[2]);
         pose = new MarkerPose(id, rvec, tvec, matrix, distance);
         return true;

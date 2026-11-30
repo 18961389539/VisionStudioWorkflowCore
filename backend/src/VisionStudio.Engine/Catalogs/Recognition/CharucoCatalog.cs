@@ -15,6 +15,7 @@ internal static class CharucoCatalog
             [Exec, Image, new("calibrationDataJson", VisionDataType.String, Required: false)],
             [
                 new("found", VisionDataType.Boolean), new("count", VisionDataType.Integer),
+                new("intrinsicsReady", VisionDataType.Boolean),
                 new("charucoCorners", VisionDataType.String), new("charucoIds", VisionDataType.String),
                 new("markerCount", VisionDataType.Integer), new("calibrationDataJson", VisionDataType.String),
                 new("viewJson", VisionDataType.String, Required: false), new("blurVariance", VisionDataType.Double),

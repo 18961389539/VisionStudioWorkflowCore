@@ -26,6 +26,12 @@ public sealed class SyntheticImageNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 var width = node.GetInt("width", 1280);
         var height = node.GetInt("height", 960);
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 10_000 or > 500_000_000)
+            throw new InvalidOperationException("image.synthetic maxPixels must be within 10000..500000000.");
+        if ((long)width * height > maxPixels)
+            throw new InvalidOperationException(
+                $"image.synthetic.pixelBudgetExceeded: {width}x{height} needs {(long)width * height} pixels, above maxPixels={maxPixels}.");
         var centerX = node.GetInt("centerX", width / 2);
         var centerY = node.GetInt("centerY", height / 2);
         var radius = node.GetInt("radius", PatternCircleRadius);

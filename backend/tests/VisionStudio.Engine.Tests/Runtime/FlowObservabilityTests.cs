@@ -38,6 +38,21 @@ public sealed class FlowObservabilityTests
     }
 
     [Fact]
+    public async Task Log_RedactsBearerBasicUserInfoAndQueryTokens()
+    {
+        var message = "Authorization: Bearer abc.def-123 Basic Zm9vOmJhcg== url=https://user:pass@plant.local/x?token=secret123&ok=1 raw=Bearer standalone-token";
+        var result = await new FlowLogNode().ExecuteAsync(Ctx(), Def("info", ("message", message)), CancellationToken.None);
+        var redacted = result.Outputs["message"].Require<string>("message");
+
+        Assert.DoesNotContain("abc.def-123", redacted);
+        Assert.DoesNotContain("Zm9vOmJhcg==", redacted);
+        Assert.DoesNotContain("user:pass", redacted);
+        Assert.DoesNotContain("secret123", redacted);
+        Assert.DoesNotContain("standalone-token", redacted);
+        Assert.Contains("Authorization", redacted);
+    }
+
+    [Fact]
     public async Task Log_RejectsUnknownLevelAndOversizedText()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() =>

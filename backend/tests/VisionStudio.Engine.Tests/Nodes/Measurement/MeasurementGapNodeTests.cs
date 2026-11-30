@@ -345,6 +345,7 @@ public sealed class MeasurementGapNodeTests
         Assert.Equal(7d, minor, .4);
         Assert.Equal((major + minor) / 2, result.Outputs["pitchDiameter"].Require<double>("pitchDiameter"), 8);
         Assert.Equal("arithmeticMeanOfMajorAndMinor", result.Outputs["pitchDiameterMethod"].Require<string>("pitchDiameterMethod"));
+        Assert.False(result.Outputs["certifiedUseAllowed"].Require<bool>("certifiedUseAllowed"));
         Assert.InRange(result.Outputs["threadAngleDeg"].Require<double>("threadAngleDeg"), 20, 45);
     }
 
@@ -389,7 +390,8 @@ public sealed class MeasurementGapNodeTests
         var rss = await new ToleranceStackupNode().ExecuteAsync(Ctx(new()), Def("tolerance.stackup", StackupJson("rss")), CancellationToken.None);
         var sigma = Math.Sqrt(Math.Pow(0.04 / 6, 2) + Math.Pow(0.03 / 6, 2));
         Assert.Equal(6 * sigma, rss.Outputs["rssTolerance"].Require<double>("rssTolerance"), 4);
-        Assert.Equal(-0.05 + 3 * sigma, rss.Outputs["upperLimit"].Require<double>("upperLimit"), 4);
+        // 孔 +0.03/-0 的分布中心相对标称下移 0.015，RSS 限必须围绕偏移后的中心。
+        Assert.Equal(-0.065 + 3 * sigma, rss.Outputs["upperLimit"].Require<double>("upperLimit"), 4);
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await new ToleranceStackupNode().ExecuteAsync(Ctx(new()), Def("tolerance.stackup", """{"contributionsJson":"[]"}"""), CancellationToken.None));
@@ -410,7 +412,7 @@ public sealed class MeasurementGapNodeTests
     [Theory]
     [InlineData("nominal", "worstCase", true, 0, "worstCase")]
     [InlineData("interval", "worstCase", false, 0.05, "worstCase")]
-    [InlineData("interval", "rss", true, 0.025, "independentSymmetricThreeSigma")]
+    [InlineData("interval", "rss", false, 0.04, "independentThreeSigmaWithMeanShift")]
     public async Task Stackup_UsesSelectedAcceptanceBasis(string gateMode, string method, bool expected, double deviation, string model)
     {
         var json = JsonSerializer.Serialize(new { contributionsJson = Chain, gateMode, method, targetNominal = -0.05, tolerance = 0.03, unit = "mm", assumeIndependent = true, assumeSixSigma = true });
@@ -442,7 +444,7 @@ public sealed class MeasurementGapNodeTests
         Assert.False(result.Outputs["assumptionsDeclared"].Require<bool>("assumptionsDeclared"));
         Assert.Equal("not-evaluated", result.Outputs["evaluationState"].Require<string>("evaluationState"));
         Assert.Equal("assumptions-undeclared", result.Outputs["reason"].Require<string>("reason"));
-        Assert.Equal(0.025, result.Outputs["evaluatedDeviation"].Require<double>("evaluatedDeviation"), 8);
+        Assert.Equal(0.04, result.Outputs["evaluatedDeviation"].Require<double>("evaluatedDeviation"), 8);
     }
 
     [Fact]

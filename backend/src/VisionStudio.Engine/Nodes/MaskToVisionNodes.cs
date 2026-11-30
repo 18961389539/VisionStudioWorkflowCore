@@ -38,6 +38,12 @@ public sealed class RegionFromMaskNode : IVisionNodeExecutor
         var source = context.RequireImage("image");
         var mask = MaskThreshold.Read(node);
         using var binary = mask.Apply(source.Mat, strictByte: true);
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("region.fromMask maxPixels must be within 1000..500000000.");
+        if ((long)binary.Width * binary.Height > maxPixels)
+            throw new InvalidOperationException(
+                $"region.fromMask.pixelBudgetExceeded: mask is {binary.Width}x{binary.Height} ({(long)binary.Width * binary.Height} px), above maxPixels={maxPixels}; the label image would be allocated before the component budget is checked.");
 
         List<VisionRegionComponent> components;
         long pixelCount;
@@ -252,6 +258,9 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
         var maxPoints = node.GetInt("maxPoints", 5000);
         if (maxPoints is < 3 or > 200000)
             throw new InvalidOperationException("contour.fromMask maxPoints must be within 3..200000.");
+        var maxTotalPoints = node.GetInt("maxTotalPoints", 2000000);
+        if (maxTotalPoints is < 1000 or > 50000000)
+            throw new InvalidOperationException("contour.fromMask maxTotalPoints must be within 1000..50000000.");
 
         Cv2.FindContours(binary, out Point[][] contours, out HierarchyIndex[] hierarchy, retrieval, approximation);
         var kept = new List<(int Original, double Area)>();
@@ -261,9 +270,12 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
             if (area < minArea) continue;
             kept.Add((index, area));
         }
-        var totalPoints = contours.Sum(points => points.Length);
+        // totalPoints 只统计通过 minArea 的保留候选；超预算在托管轮廓构造前原子失败。
+        var totalPoints = kept.Sum(item => (long)contours[item.Original].Length);
         if (kept.Count > maxContours)
             throw new InvalidOperationException($"contour.fromMask stage=contour-count: contourCount={kept.Count}, maxContours={maxContours}; no partial contours were emitted. Raise maxContours or tighten minArea={minArea}.");
+        if (totalPoints > maxTotalPoints)
+            throw new InvalidOperationException($"contour.fromMask stage=total-point-budget: contourCount={kept.Count}, totalPoints={totalPoints}, maxTotalPoints={maxTotalPoints}; no partial contours were emitted. Tighten minArea, simplify the mask, or raise maxTotalPoints.");
         if (kept.Any(item => contours[item.Original].Length > maxPoints))
             throw new InvalidOperationException($"contour.fromMask stage=point-count: contourCount={kept.Count}, totalPoints={totalPoints}, maxPoints={maxPoints}; no partial contours were emitted. Increase maxPoints or simplify the mask.");
 
@@ -305,8 +317,8 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
             ("retrieval", retrieval == RetrievalModes.External ? "external" : "all"),
             ("approximation", approximation == ContourApproximationModes.ApproxSimple ? "simple" : "none"),
             ("contourCount", results.Count),
-            ("totalPoints", totalPoints),("maxContours",maxContours),("maxPoints",maxPoints),("failurePolicy","atomic; no partial contours"),
-            ("minArea", minArea));
+            ("totalPoints", totalPoints),("maxContours",maxContours),("maxPoints",maxPoints),("maxTotalPoints",maxTotalPoints),("failurePolicy","atomic; no partial contours"),
+            ("totalPointsRule","counts kept candidates passing minArea"),("minArea", minArea));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {

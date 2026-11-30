@@ -19,6 +19,11 @@ public static partial class BuiltInNodeCatalog
                 new("integerValueValid", VisionDataType.Boolean),
                 new("numberValueLossless", VisionDataType.Boolean),
                 new("textValue", VisionDataType.String),
+                new("hasValue", VisionDataType.Boolean),
+                new("textValueValid", VisionDataType.Boolean),
+                new("fromCache", VisionDataType.Boolean),
+                new("readAttempts", VisionDataType.Integer),
+                new("driverRoundTripMs", VisionDataType.Double),
                 new("quality", VisionDataType.String),
                 new("timestamp", VisionDataType.String),
                 new("timestampValid", VisionDataType.Boolean),
@@ -46,7 +51,7 @@ public static partial class BuiltInNodeCatalog
 
 
                 ],
-            "Read a typed device tag, quality and timestamp. timestampValid rejects missing/default/future timestamps from the maxAgeMs gate; integerValue preserves Int64 and numberValueLossless reports whether the Double conversion is exact. boolValueValid/numberValueValid distinguish a converted false/zero from conversion failure.",
+            "Read a typed device tag, quality and timestamp. fromCache/readAttempts/driverRoundTripMs distinguish a cached sample from a live driver read. hasValue/textValueValid separate null from an empty string; timestampValid rejects missing/default/future timestamps from the maxAgeMs gate; integerValue preserves Int64 and numberValueLossless reports whether the Double conversion is exact. boolValueValid/numberValueValid distinguish a converted false/zero from conversion failure.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false),
             Resources: [new("device", "deviceId")]),
@@ -65,17 +70,23 @@ public static partial class BuiltInNodeCatalog
                 new("integerValueValid", VisionDataType.Boolean),
                 new("numberValueLossless", VisionDataType.Boolean),
                 new("textValue", VisionDataType.String),
+                new("hasValue", VisionDataType.Boolean),
+                new("textValueValid", VisionDataType.Boolean),
+                new("fromCache", VisionDataType.Boolean),
+                new("readAttempts", VisionDataType.Integer),
+                new("driverRoundTripMs", VisionDataType.Double),
                 new("quality", VisionDataType.String),
                 new("timestamp", VisionDataType.String),
                 new("timestampValid", VisionDataType.Boolean),
                 new("ageMs", VisionDataType.Double),
                 new("isGoodQuality", VisionDataType.Boolean),
                 new("confirmed", VisionDataType.Boolean),
+                new("writeOutcome", VisionDataType.String),
                 new("commandId", VisionDataType.String),
                 new("expectedValue", VisionDataType.String),
                 new("actualValue", VisionDataType.String),
                 new("valueTolerance", VisionDataType.Double),
-                new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer),
+                new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer),
                 Next
             ],
             [
@@ -84,7 +95,9 @@ public static partial class BuiltInNodeCatalog
                 new("valueType", "Fallback Type", "select", "String", Options: [new("Boolean", "Boolean"), new("Integer", "Integer"), new("Double", "Double"), new("String", "String")], Group: "Fallback", Description: "How the fallback value text is parsed when no value input is connected: boolean, integer, double or string.") { OverriddenByPorts = ["value"] },
                 new("fallbackValue", "Fallback Value", "text", "Vision OK", Group: "Fallback", Description: "Used only when the optional Any input is not connected.") { OverriddenByPorts = ["value"] },
                 new("autoConnect", "Auto Connect", "boolean", true, Group: "Device", Description: "Connect the device first when it is disconnected."),
-                new("valueTolerance", "Read-back Tolerance", "number", 1e-9, 0, 1000000, 1e-9, Group: "Verification", Description: "Absolute tolerance for Double read-back comparison. Boolean, Integer (Int64) and String require exact equality; Good quality is always required for confirmed=true.")
+                new("valueTolerance", "Read-back Tolerance", "number", 1e-9, 0, 1000000, 1e-9, Group: "Verification", Description: "Absolute tolerance for Double read-back comparison. Boolean, Integer (Int64) and String require exact equality; Good quality is always required for confirmed=true."),
+                new("requireConfirmation", "Require Confirmation", "boolean", false, Group: "Verification",
+                    Description: "When true, a write whose read-back differs (wrong value or bad quality) fails the node with device.writeTag.unconfirmed instead of succeeding with confirmed=false. Retry remains forbidden.")
             ,
 
 
@@ -93,7 +106,7 @@ public static partial class BuiltInNodeCatalog
 
 
                 ],
-            "Write a typed device tag and read it back. Connected input overrides both fallback parameters. Int64 inputs retain their integer precision and numeric conversions reject non-finite values. Conversion validity ports describe the read-back sample.",
+            "Write a typed device tag and read it back inside one command critical section, so a competing write cannot land between the write and verification. Connected input overrides both fallback parameters. Int64 inputs retain their integer precision and numeric conversions reject non-finite values. writeOutcome is confirmed or unconfirmed; requireConfirmation turns an unconfirmed write into a failure. Conversion validity ports describe the read-back sample.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -121,6 +134,8 @@ public static partial class BuiltInNodeCatalog
                 new("sequence", VisionDataType.Integer),
                 new("sequenceFormat", VisionDataType.String),
                 new("automaticRetry", VisionDataType.Boolean),
+                new("trailingBytes", VisionDataType.Integer, Required: false),
+                new("trailingHex", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String),
                 Next
             ],
@@ -135,14 +150,14 @@ public static partial class BuiltInNodeCatalog
                 new("sendTerminator", "Send Terminator", "select", "none", Options: [new("None", "none"), new("CR", "cr"), new("LF", "lf"), new("CRLF", "crlf")], Group: "Request", Description: "Bytes appended after the payload."),
                 new("sequenceFormat", "Correlation Sequence", "select", "none", Options: [new("None (legacy)", "none"), new("ASCII decimal", "ascii"), new("ASCII hex32", "hex"), new("Binary uint16 LE", "binary2"), new("Binary uint32 LE", "binary4")], Group: "Request", Description: "Appends a process-unique request sequence, or substitutes {sequence}. A reply must echo it in the same representation; mismatched/old replies are never accepted. Automatic retry after send is forbidden."),
                 new("readMode", "Read Mode", "select", "untilTerminator", Options: [new("Until terminator", "untilTerminator"), new("Fixed length", "fixedLength"), new("No reply", "none")], Group: "Response", Description: "How the reply is delimited. No reply sends the request and returns immediately with matched=false/matchEvaluated=false; expectPattern and requireMatch must be disabled."),
-                new("readTerminator", "Read Terminator", "select", "crlf", Options: [new("CR", "cr"), new("LF", "lf"), new("CRLF", "crlf")], Group: "Response", VisibleWhen: new("readMode", ["untilTerminator"]), Description: "Reply terminator; it is stripped from the response before expectPattern is evaluated."),
+                new("readTerminator", "Read Terminator", "select", "crlf", Options: [new("CR", "cr"), new("LF", "lf"), new("CRLF", "crlf")], Group: "Response", VisibleWhen: new("readMode", ["untilTerminator"]), Description: "Reply terminator. The first complete frame is returned; bytes after its terminator in the same read are reported as trailingBytes/trailingHex instead of being concatenated into the response."),
                 new("readLength", "Read Length", "number", 0, 0, 65535, 1, Group: "Response", VisibleWhen: new("readMode", ["fixedLength"]), Description: "Exact reply length in bytes; must be greater than 0 in fixed-length mode. A short reply fails instead of returning half a frame."),
                 new("maxResponseBytes", "Max Response Bytes", "number", 4096, 16, 1048576, 1, Group: "Response", Description: "Hard reply cap. Exceeding it fails the node instead of silently truncating."),
                 new("expectPattern", "Expect Pattern", "text", "", Group: "Validation", Description: "Optional .NET regular expression evaluated against the reply text (100 ms budget). Empty disables the check."),
                 new("requireMatch", "Require Match", "boolean", false, Group: "Validation", Description: "When true a reply that does not match expectPattern fails the node; when false it only sets matched=false."),
                 new("ignoreCase", "Ignore Case", "boolean", false, Group: "Validation", Description: "Case-insensitive expectPattern matching.")
                 ],
-            "Talk to devices that only speak a private TCP protocol (scanners, light controllers, torque tools). One connection per request: connect, send, read per readMode, close. The request may be binary (payloadEncoding=hex) and the reply is exposed both as UTF-8 text and as hex. Responses are capped by maxResponseBytes; timeouts close the connection and fail with a message that states the request may already have reached the peer. The dispatch is guarded by the device ownership permit for deviceId, so a released lease blocks the send.",
+            "Talk to devices that only speak a private TCP protocol (scanners, light controllers, torque tools). One connection per request: connect, send, read per readMode, close. The request may be binary (payloadEncoding=hex) and the reply is exposed both as UTF-8 text and as hex. untilTerminator returns the first complete frame and reports any trailing bytes from the same read instead of gluing multiple frames together. Responses are capped by maxResponseBytes; timeouts close the connection and fail with a message that states the request may already have reached the peer. The dispatch is guarded by the device ownership permit for deviceId, so a released lease blocks the send.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -169,6 +184,8 @@ public static partial class BuiltInNodeCatalog
                 new("sequence", VisionDataType.Integer),
                 new("sequenceFormat", VisionDataType.String),
                 new("automaticRetry", VisionDataType.Boolean),
+                new("trailingBytes", VisionDataType.Integer, Required: false),
+                new("trailingHex", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String),
                 Next
             ],
@@ -182,6 +199,7 @@ public static partial class BuiltInNodeCatalog
                 new("sendTerminator", "Send Terminator", "select", "none", Options: [new("None", "none"), new("CR", "cr"), new("LF", "lf"), new("CRLF", "crlf")], Group: "Request", Description: "Bytes appended after the payload."),
                 new("sequenceFormat", "Correlation Sequence", "select", "none", Options: [new("None (legacy)", "none"), new("ASCII decimal", "ascii"), new("ASCII hex32", "hex"), new("Binary uint16 LE", "binary2"), new("Binary uint32 LE", "binary4")], Group: "Request", Description: "Appends a process-unique request sequence, or substitutes {sequence}. A reply must echo it in the same representation; mismatched/old replies are never accepted. Automatic retry after send is forbidden."),
                 new("expectReply", "Expect Reply", "boolean", true, Group: "Response", Description: "When true the node waits for one correlated reply datagram within timeoutMs; when false it only sends and reports matched=false/matchEvaluated=false. Response matching parameters must be disabled."),
+                new("allowUncorrelatedReply", "Allow Uncorrelated Reply", "boolean", false, Group: "Response", Description: "Legacy escape hatch: accepts the first reply datagram even when sequenceFormat=none cannot correlate it to this request. Only enable for a peer that is the sole sender on the socket."),
                 new("maxResponseBytes", "Max Response Bytes", "number", 4096, 16, 1048576, 1, Group: "Response", Description: "Hard reply datagram cap. Oversized datagrams fail with their actual length and are never truncated."),
                 new("expectPattern", "Expect Pattern", "text", "", Group: "Validation", Description: "Optional regular expression over the reply text; empty disables it."),
                 new("requireMatch", "Require Match", "boolean", false, Group: "Validation", Description: "Fail when the reply does not match expectPattern instead of only reporting matched=false."),
@@ -214,6 +232,10 @@ public static partial class BuiltInNodeCatalog
                 new("sequence", VisionDataType.Integer),
                 new("sequenceFormat", VisionDataType.String),
                 new("automaticRetry", VisionDataType.Boolean),
+                new("trailingBytes", VisionDataType.Integer, Required: false),
+                new("trailingHex", VisionDataType.String, Required: false),
+                new("profileValid", VisionDataType.Boolean, Required: false),
+                new("profileErrors", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String),
                 Next
             ],
@@ -239,9 +261,14 @@ public static partial class BuiltInNodeCatalog
                 new("expectPattern", "Expect Pattern", "text", "", Group: "Validation", Description: "Optional .NET regular expression evaluated using matchOn (100 ms budget). Empty disables the check."),
                 new("matchOn", "Match Representation", "select", "text", Options: [new("UTF-8 text", "text"), new("Raw bytes (Latin-1)", "binary"), new("Hex bytes", "hex")], Group: "Validation", Description: "text matches decoded UTF-8, binary preserves each raw byte as one Latin-1 character, and hex matches the uppercase spaced byte representation."),
                 new("requireMatch", "Require Match", "boolean", false, Group: "Validation", Description: "When true a reply that does not match expectPattern fails the node; when false it only sets matched=false."),
-                new("ignoreCase", "Ignore Case", "boolean", false, Group: "Validation", Description: "Case-insensitive expectPattern matching.")
+                new("ignoreCase", "Ignore Case", "boolean", false, Group: "Validation", Description: "Case-insensitive expectPattern matching."),
+                new("responsePrefixHex", "Response Prefix (hex)", "text", "", Group: "Profile", Description: "Optional fixed prefix the reply must start with, written as hex bytes (e.g. '02 41'). Empty disables the prefix check."),
+                new("responseSuffixHex", "Response Suffix (hex)", "text", "", Group: "Profile", Description: "Optional fixed suffix the reply must end with, written as hex bytes. Empty disables the suffix check."),
+                new("responseFrameLength", "Response Frame Length (0=any)", "number", 0, 0, 65535, 1, Unit: "bytes", Group: "Profile", Description: "Exact reply length after the terminator is stripped. 0 disables the length check."),
+                new("responseChecksum", "Response Checksum", "select", "none", Options: [new("None", "none"), new("XOR8", "xor8"), new("Sum8", "sum8"), new("CRC-16/MODBUS (LE)", "crc16modbus")], Group: "Profile", Description: "Checksum over the bytes between prefix and checksum; the checksum is the last 1 (xor8/sum8) or 2 (crc16) bytes before the suffix."),
+                new("responseSequenceOffset", "Sequence Field Offset (-1=search)", "number", -1, -1, 65535, 1, Unit: "bytes", Group: "Profile", Description: "Exact zero-based byte offset of the correlation sequence in the reply. -1 keeps the legacy search-anywhere behaviour; a fixed offset requires sequenceFormat other than none.")
                 ],
-            "Talk to RS-232/485 devices that only speak a private ASCII or binary protocol (light controllers, handheld scanners, torque tools): open the port, send, read per readMode, close — the port is not held between requests so a stuck recipe cannot block the station. Same payload encoding, terminator and expectPattern semantics as TCP Request. UnauthorizedAccessException is reported as 'port held by another program'. Because the .NET serial stream ignores cancellation, replies are read byte by byte with ReadTimeout and a cancellation check between bytes.",
+            "Talk to RS-232/485 devices that only speak a private ASCII or binary protocol (light controllers, handheld scanners, torque tools): open the port, send, read per readMode, close — the port is not held between requests so a stuck recipe cannot block the station. Same payload encoding, terminator and expectPattern semantics as TCP Request. Optional fixed response profile: prefix/suffix, exact frame length, XOR8/Sum8/CRC-16-MODBUS checksum and a fixed sequence-field offset instead of a search-anywhere echo. UnauthorizedAccessException is reported as 'port held by another program'. Because the .NET serial stream ignores cancellation, replies are read byte by byte with ReadTimeout and a cancellation check between bytes; on timeout the port is closed and the reader is given a bounded grace period before disposal.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -267,6 +294,11 @@ public static partial class BuiltInNodeCatalog
                 new("armed", VisionDataType.Boolean),
                 new("qualityRejectedCount", VisionDataType.Integer),
                 new("qualityLossPolicy", VisionDataType.String),
+                new("edgeBaselineResets", VisionDataType.Integer),
+                new("attempts", VisionDataType.Integer),
+                new("lastReadMs", VisionDataType.Double),
+                new("queueWaitMs", VisionDataType.Double),
+                new("timeoutStage", VisionDataType.String),
                 new("waitMs", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next
             ],
             [
@@ -276,6 +308,7 @@ public static partial class BuiltInNodeCatalog
                 new("compareValue", "Compare Value", "text", "1", Group: "Condition", Description: "Ignored for True/False. Integer tags compare in decimal arithmetic to preserve Int64 precision; double comparisons require finite numbers; text equality ignores case.", VisibleWhen: new("operator", ["==", "!=", ">", ">=", "<", "<="])),
                 new("timeoutMs", "Timeout", "number", 5000, 50, 120000, 50, Unit: "ms", Group: "Wait", Description: "Timeout in milliseconds for the operation."),
                 new("pollMs", "Poll Interval", "number", 25, 10, 5000, 5, Unit: "ms", Group: "Wait", Description: "Integer polling interval in milliseconds; cannot exceed Timeout."),
+                new("readTimeoutMs", "Read Timeout (0=off)", "number", 0, 0, 120000, 10, Unit: "ms", Group: "Wait", Description: "Bound each driver read independently. 0 disables the per-read bound; a slow or cancellation-ignoring driver then fails at the overall timeout instead of hanging the node."),
                 new("autoConnect", "Auto Connect", "boolean", true, Group: "Device", Description: "Connect the device/robot automatically when needed."),
                 new("triggerMode", "Trigger", "select", "Level", Options:
                 [
@@ -290,7 +323,7 @@ public static partial class BuiltInNodeCatalog
                     new("Good", "Good"),
                     new("Good or Uncertain", "GoodOrUncertain")
                 ], Group: "Condition", Description: "Samples outside the accepted quality do not match, do not move the edge memory, and do not count toward the stable hold. GoodOrUncertain explicitly allows Uncertain to count toward stableMs."),
-                new("qualityLossPolicy", "Quality Loss Policy", "select", "resetHold", Options: [new("Reset stable hold", "resetHold"), new("Fail immediately", "fail")], Group: "Condition", Description: "resetHold clears stableMs and continues polling; fail aborts on the first rejected quality. Both increment qualityRejectedCount."),
+                new("qualityLossPolicy", "Quality Loss Policy", "select", "resetHold", Options: [new("Reset stable hold and edge baseline", "resetHold"), new("Fail immediately", "fail")], Group: "Condition", Description: "resetHold clears stableMs and resets the edge baseline, so false→Bad→true never forms a rising edge across a quality gap; fail aborts on the first rejected quality. Both increment qualityRejectedCount."),
                 new("onTimeout", "On Timeout", "select", "Fail", Options:
                 [
                     new("Fail the node", "Fail"),
@@ -301,7 +334,7 @@ public static partial class BuiltInNodeCatalog
 
 
                 ],
-            "Poll a device tag until a condition/edge has held for the requested duration or timeout. Edge modes use the first sample only as a baseline and expose armed state. Quality rejection count and quality-loss policy are observable. Timeout Continue returns matched=false, timedOut=true and resultValid=false while retaining the last sample for diagnostics.",
+            "Poll a device tag until a condition/edge has held for the requested duration or timeout. Edge modes use the first sample only as a baseline; a rejected-quality sample resets both the stable hold and the edge baseline so false→Bad→true cannot fabricate a rising edge. readTimeoutMs bounds each driver read so a cancellation-ignoring driver cannot hang the node. Diagnostics report attempts, queue wait, last driver read time and the timeout stage (read/read-timeout/wait/quality/armed-wait/stable-hold). Timeout Continue returns matched=false, timedOut=true and resultValid=false while retaining the last sample.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false),
             Resources: [new("device", "deviceId")]),
@@ -309,10 +342,13 @@ public static partial class BuiltInNodeCatalog
             "device.writeVisionResult",
             "Write Vision Result",
             "Device",
-            [ExecIn, new("pass", VisionDataType.Boolean), new("x", VisionDataType.Double, Required: false), new("y", VisionDataType.Double, Required: false), new("r", VisionDataType.Double, Required: false), new("sequence", VisionDataType.Integer, Required: false)],
-            [new("written", VisionDataType.Boolean), new("pass", VisionDataType.Boolean), new("x", VisionDataType.Double, Required: false), new("y", VisionDataType.Double, Required: false), new("r", VisionDataType.Double, Required: false),
+            [ExecIn, new("pass", VisionDataType.Boolean), new("x", VisionDataType.Double, Required: false), new("y", VisionDataType.Double, Required: false), new("r", VisionDataType.Double, Required: false), new("sequence", VisionDataType.Integer, Required: false), new("resultId", VisionDataType.String, Required: false)],
+            [new("written", VisionDataType.Boolean), new("writeOutcome", VisionDataType.String), new("writeConfirmed", VisionDataType.Boolean), new("pass", VisionDataType.Boolean), new("x", VisionDataType.Double, Required: false), new("y", VisionDataType.Double, Required: false), new("r", VisionDataType.Double, Required: false),
                 new("xWritten", VisionDataType.Boolean), new("yWritten", VisionDataType.Boolean), new("rWritten", VisionDataType.Boolean), new("tagsWritten", VisionDataType.Integer),
-                new("resultSequence", VisionDataType.Integer), new("resultSequenceTag", VisionDataType.String, Required: false), new("diagnostics", VisionDataType.String), Next],
+                new("resultSequence", VisionDataType.Integer), new("resultSequenceTag", VisionDataType.String, Required: false),
+                new("resultSequenceSource", VisionDataType.String), new("sequencePersisted", VisionDataType.Boolean),
+                new("previousReadyObserved", VisionDataType.Boolean), new("previousAckObserved", VisionDataType.Boolean, Required: false),
+                new("previousWaitMs", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next],
             [
                 new("deviceId", "Device ID", "text", "virtual-modbus-1", Group: "Device", Description: "Non-empty device id registered in DeviceManager (max 128 chars)."),
                 new("resultReadyTag", "Result Ready Tag", "text", "resultReady", Group: "Mapping", Description: "Ready/handshake tag written 0 before the payload and 1 after it."),
@@ -323,7 +359,11 @@ public static partial class BuiltInNodeCatalog
                 new("xValidTag", "X Validity Tag", "text", "", Group: "Mapping", Description: "Optional PLC tag for the X validity flag. True when an upstream X value was written; false for skipped, disabled or substituted X."),
                 new("yValidTag", "Y Validity Tag", "text", "", Group: "Mapping", Description: "Optional PLC tag for the Y validity flag. True when an upstream Y value was written; false for skipped, disabled or substituted Y."),
                 new("rValidTag", "R Validity Tag", "text", "", Group: "Mapping", Description: "Optional PLC tag for the R validity flag. True when an upstream R value was written; false for skipped, disabled or substituted R."),
-                new("resultSequenceTag", "Result Sequence Tag", "text", "", Group: "Mapping", Description: "Optional PLC tag carrying the result sequence. When configured, a non-negative sequence input is required; the tag is cleared to 0 before payload and set to the new sequence before Ready=1."),
+                new("resultSequenceTag", "Result Sequence Tag", "text", "", Group: "Mapping", Description: "Optional PLC tag carrying the result sequence. When configured, the host allocates a persistent incrementing sequence; an explicit sequence input overrides it. Reusing the same resultId reuses the same sequence. The tag is cleared to 0 before payload and set to the new sequence before Ready=1."),
+                new("sequenceKey", "Sequence ID Key", "text", "", Group: "Mapping", Description: "Optional stable result id used for idempotent sequence allocation when no resultId input is connected. The same key always returns the same sequence; leave empty to allocate a fresh persisted sequence per execution."),
+                new("resultAckTag", "Result Ack Tag", "text", "", Group: "Mapping", Description: "Optional PLC acknowledgement tag. When set, both Ready and Ack must be false before the previous result is considered consumed."),
+                new("waitForPreviousResult", "Wait For Previous Result", "boolean", true, Group: "Handshake", Description: "Read Ready (and optional Ack) before writing and refuse to overwrite a result the PLC has not consumed."),
+                new("previousResultTimeoutMs", "Previous Result Timeout ms", "number", 1000, 0, 60000, 50, Group: "Handshake", Description: "How long to wait for the previous Ready/Ack handshake to clear before failing without writing payload."),
                 new("autoConnect", "Auto Connect", "boolean", true, Group: "Device", Description: "Connect the device first when it is disconnected.")
             ,
 
@@ -340,7 +380,7 @@ public static partial class BuiltInNodeCatalog
 
 
                 ],
-            "Writes in order Ready=0, optional resultSequenceTag=0, OK/NG and enabled coordinates, configured coordinate validity flags, optional new result sequence, Ready=1. A missing input is skipped, rejected, or written as zero according to the policy; skip/zero require a validity tag. Duplicate or invalid tags are rejected before writing. Any payload failure triggers bounded best-effort compensation (Ready=0 and all validity flags=false), never a sequence retry. tagsWritten includes both Ready writes and both sequence writes when configured.",
+            "Writes in order Ready=0, optional resultSequenceTag=0, OK/NG and enabled coordinates, configured coordinate validity flags, optional new result sequence, Ready=1. Success reports writeOutcome=published/writeConfirmed=true. A missing input is skipped, rejected, or written as zero according to the policy; skip/zero require a validity tag. Duplicate or invalid tags are rejected before writing. Result sequences are allocated by the host and persisted across restarts; a stable resultId makes retries reuse the same sequence instead of repeating or advancing it. Any payload failure triggers bounded best-effort compensation (Ready=0 and all validity flags=false) followed by a readback that verifies the tags actually cleared; never a sequence retry. Failure data carries writeOutcome (readyPublishUnknown when the Ready=1 write outcome is unknown), compensationConfirmed and compensationReadback, so an unconfirmed frame is explicit. tagsWritten includes both Ready writes and both sequence writes when configured.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -371,16 +411,21 @@ public static partial class BuiltInNodeCatalog
                 new("dataFresh", VisionDataType.Boolean),
                 new("autoConnected", VisionDataType.Boolean),
                 new("connectionReason", VisionDataType.String),
+                new("simulated", VisionDataType.Boolean),
+                new("driver", VisionDataType.String),
+                new("commandId", VisionDataType.Integer),
                 new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer),
                 Next
             ],
             [
                 new("robotId", "Robot ID", "text", "virtual-abb-1", Group: "Robot", Description: "Non-empty robot id (max 128 chars)."),
-                new("autoConnect", "Auto Connect", "boolean", true, Group: "Robot", Description: "Connect the robot automatically when the connection is down."),
+                new("autoConnect", "Auto Connect", "boolean", false, Group: "Robot", Description: "Off by default: reading a pose must not open a motion connection in production. Enable only for read-only diagnostics that may connect."),
                 new("requireInPosition", "Require In Position", "boolean", false, Group: "Gates", Description: "Fail when the robot does not report InPosition."),
                 new("requireNoError", "Require No Error", "boolean", false, Group: "Gates", Description: "Fail when the robot reports a handshake or device error."),
                 new("expectedFrame", "Expected Frame (empty=any)", "text", "", Group: "Gates", Description: "When non-empty, fail if the reported pose frame does not match exactly."),
-                new("maxDataAgeMs", "Max Data Age (ms, 0=off)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Freshness", Description: "Reject missing/future timestamps or pose snapshots older than this age. 0 disables the age gate but dataFresh still reports timestamp validity.")
+                new("maxDataAgeMs", "Max Data Age (ms, 0=off)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Freshness", Description: "Reject missing/future timestamps or snapshots older than this age. 0 disables the age gate but timestamp validity is still enforced."),
+                new("maxPoseAgeMs", "Max Pose Age (ms, 0=inherit)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Freshness", Description: "Separate age gate for the pose snapshot. 0 inherits Max Data Age. Handshake age is checked independently."),
+                new("maxHandshakeAgeMs", "Max Handshake Age (ms, 0=inherit)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Freshness", Description: "Separate age gate for the handshake signals. 0 inherits Max Data Age. Command ids and handshake timestamps must not move backwards between reads.")
             ,
 
 
@@ -389,7 +434,7 @@ public static partial class BuiltInNodeCatalog
 
 
                 ],
-            "Read the current planar robot pose and neutral handshake state from RobotManager with id validation and diagnostics. Vendor protocol objects remain outside Workflow Core.",
+            "Read the current planar robot pose and neutral handshake state from RobotManager with id validation and diagnostics. Pose and handshake freshness are validated independently, handshake command ids/timestamps must not move backwards, and autoConnect defaults off so a read does not open a motion connection. Vendor protocol objects remain outside Workflow Core.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false),
             Resources: [new("robot", "robotId")]),
@@ -402,11 +447,18 @@ public static partial class BuiltInNodeCatalog
                 new("target", VisionDataType.RobotTarget2D),
                 new("currentPose", VisionDataType.CoordinatePose2D),
                 new("commandId", VisionDataType.Integer),
+                new("accepted", VisionDataType.Boolean),
+                new("completed", VisionDataType.Boolean),
+                new("acknowledged", VisionDataType.Boolean),
+                new("commandOutcome", VisionDataType.String),
                 new("inPosition", VisionDataType.Boolean),
                 new("state", VisionDataType.String),
                 new("traceId", VisionDataType.String),
                 new("attempts", VisionDataType.Integer),
                 new("failureKind", VisionDataType.String),
+                new("simulated", VisionDataType.Boolean),
+                new("driver", VisionDataType.String),
+                new("workspaceChecked", VisionDataType.Boolean),
                 new("positionTolerance", VisionDataType.Double),
                 new("angleTolerance", VisionDataType.Double),
                 new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer),
@@ -420,7 +472,19 @@ public static partial class BuiltInNodeCatalog
                 new("timeoutMs", "Timeout", "number", 5000, 50, 120000, 50, Unit: "ms", Group: "Completion", VisibleWhen: new("action", ["Handshake", "Move"]), Description: "Timeout in milliseconds for the operation."),
                 new("maxRetries", "Max Retries", "number", 1, 0, 10, 1, Group: "Handshake", VisibleWhen: new("action", ["Handshake"]), Description: "Retries are allowed only before Move/Execute is entered. Once execution may have started, timeout/error never resends the target."),
                 new("retryDelayMs", "Retry Delay", "number", 100, 0, 10000, 10, Unit: "ms", Group: "Handshake", VisibleWhen: new("action", ["Handshake"]), Description: "Delay between retries in milliseconds."),
-                new("autoAck", "Auto Ack", "boolean", true, Group: "Handshake", VisibleWhen: new("action", ["Handshake"]), Description: "Ack only a connected, non-busy, command-matched Complete transition. Error/Faulted states are never acknowledged and cannot continue downstream.")
+                new("autoAck", "Auto Ack", "boolean", true, Group: "Handshake", VisibleWhen: new("action", ["Handshake"]), Description: "Ack only a connected, non-busy, command-matched Complete transition. Error/Faulted states are never acknowledged and cannot continue downstream."),
+                new("allowSimulatedRobot", "Allow Simulated Robot", "boolean", false, Group: "Safety",
+                    Description: "Off by default: dispatching motion to a simulated adapter fails before the driver is touched. Enable only on an explicit debug station; production recipes must drive real hardware."),
+                new("enforceWorkspace", "Enforce Workspace", "boolean", false, Group: "Safety",
+                    Description: "When enabled, the target must use the robot base frame and robot unit, and X/Y must lie inside the configured rectangle before any command is dispatched."),
+                new("workspaceMinX", "Workspace Min X", "number", 0, -1000000000, 1000000000, 1, Unit: "robot unit", Group: "Safety", VisibleWhen: new("enforceWorkspace", ["true"]),
+                    Description: "Inclusive lower X bound in the robot base frame/unit. Must be below Workspace Max X."),
+                new("workspaceMaxX", "Workspace Max X", "number", 0, -1000000000, 1000000000, 1, Unit: "robot unit", Group: "Safety", VisibleWhen: new("enforceWorkspace", ["true"]),
+                    Description: "Inclusive upper X bound in the robot base frame/unit. Must be above Workspace Min X."),
+                new("workspaceMinY", "Workspace Min Y", "number", 0, -1000000000, 1000000000, 1, Unit: "robot unit", Group: "Safety", VisibleWhen: new("enforceWorkspace", ["true"]),
+                    Description: "Inclusive lower Y bound in the robot base frame/unit. Must be below Workspace Max Y."),
+                new("workspaceMaxY", "Workspace Max Y", "number", 0, -1000000000, 1000000000, 1, Unit: "robot unit", Group: "Safety", VisibleWhen: new("enforceWorkspace", ["true"]),
+                    Description: "Inclusive upper Y bound in the robot base frame/unit. Must be above Workspace Min Y.")
             ,
 
 
@@ -429,7 +493,7 @@ public static partial class BuiltInNodeCatalog
 
 
                 ],
-            "Execute a vendor-neutral RobotTarget2D using SendTarget/Move or the standard TargetReady→Execute→Busy→Complete/Error→Ack industrial handshake with timeout/retry policy.",
+            "Execute a vendor-neutral RobotTarget2D using SendTarget/Move or the standard TargetReady→Execute→Busy→Complete/Error→Ack industrial handshake with timeout/retry policy. accepted means the controller took the command, while completed is only true when the requested motion/cycle finished (SendTarget stops at accepted; Move requires waiting for InPosition; Handshake requires Complete). All actions emit the same traceId/commandOutcome/acknowledged contract. Simulated adapters are rejected before dispatch unless allowSimulatedRobot=true; the action must be declared in the robot capabilities, and enforceWorkspace checks the target against an explicit base-frame rectangle before dispatch. Outputs simulated/driver/workspaceChecked make the actual target explicit.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.RobotCommand, NodeActionCompletion.ProtocolConfirmed)],
@@ -441,51 +505,63 @@ public static partial class BuiltInNodeCatalog
             [ExecIn, new("pose", VisionDataType.CoordinatePose2D)],
             [new("target", VisionDataType.RobotTarget2D), new("inputPose", VisionDataType.CoordinatePose2D), new("inputX", VisionDataType.Double), new("inputY", VisionDataType.Double), new("inputR", VisionDataType.Double), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("r", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("offsetUnit", VisionDataType.String), new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer), Next],
             [
-                new("robot", "Robot", "text", "ABB", Group: "Target", Description: "Robot identifier the generated target is intended for."),
+                new("robot", "Robot", "text", "ABB", Group: "Target", Description: "Robot identifier the generated target is intended for. When the execution registry is available this free text must resolve to a registered id/name/vendor/model."),
+                new("robotId", "Robot ID (registry)", "text", "", Group: "Target", Description: "Optional registered robot id. Takes precedence over the free-text Robot field and writes the canonical id into the target."),
                 new("guidanceMode", "Guidance Mode", "select", "EyeToHand", Options: [new("Eye-to-Hand", "EyeToHand"), new("Eye-in-Hand", "EyeInHand"), new("Manual", "Manual")], Group: "Target", Description: "How the input pose is interpreted before offsets are applied."),
                 new("expectedFrame", "Expected Frame", "text", "RobotBase", Group: "Target", Description: "Frame the input pose must already be resolved into; mismatch is rejected."),
                 new("offsetX", "Pick Offset X", "number", 0, -10000, 10000, 0.001, Unit: "pose unit", Group: "Pick Offset", Description: "X offset added to the pose in the target frame/units."),
                 new("offsetY", "Pick Offset Y", "number", 0, -10000, 10000, 0.001, Unit: "pose unit", Group: "Pick Offset", Description: "Y offset added to the pose in the target frame/units."),
-                new("angleOffsetDeg", "Angle Offset", "number", 0, -3600, 3600, 0.001, Unit: "deg", Group: "Pick Offset", Description: "Rotation offset added to the pose angle in degrees.")
+                new("angleOffsetDeg", "Angle Offset", "number", 0, -3600, 3600, 0.001, Unit: "deg", Group: "Pick Offset", Description: "Rotation offset added to the pose angle in degrees."),
+                new("maxOffsetDistance", "Max Offset Distance (0=off)", "number", 0, 0, 10000, 0.001, Unit: "pose unit", Group: "Limits", Description: "Fail when the pick offset magnitude exceeds this value. 0 disables the gate."),
+                new("enforceWorkspace", "Enforce Workspace", "boolean", false, Group: "Limits", Description: "When enabled, the final X/Y must lie inside the configured rectangle. A registered robot also requires the guidance frame/unit to match its base frame/unit."),
+                new("workspaceMinX", "Workspace Min X", "number", 0, -1000000000, 1000000000, 1, Unit: "pose unit", Group: "Limits", VisibleWhen: new("enforceWorkspace", ["true"]), Description: "Inclusive lower X bound. Must be below Workspace Max X."),
+                new("workspaceMaxX", "Workspace Max X", "number", 0, -1000000000, 1000000000, 1, Unit: "pose unit", Group: "Limits", VisibleWhen: new("enforceWorkspace", ["true"]), Description: "Inclusive upper X bound. Must be above Workspace Min X."),
+                new("workspaceMinY", "Workspace Min Y", "number", 0, -1000000000, 1000000000, 1, Unit: "pose unit", Group: "Limits", VisibleWhen: new("enforceWorkspace", ["true"]), Description: "Inclusive lower Y bound. Must be below Workspace Max Y."),
+                new("workspaceMaxY", "Workspace Max Y", "number", 0, -1000000000, 1000000000, 1, Unit: "pose unit", Group: "Limits", VisibleWhen: new("enforceWorkspace", ["true"]), Description: "Inclusive upper Y bound. Must be above Workspace Min Y.")
             ,
 
 
 
                 new("frame", "Guidance Frame", "text", "", Group: "Target", Description: "Optional output frame label; when set it must exactly match expectedFrame. Empty inherits the validated input pose frame."),
-                new("poseSource", "Pose Source", "select", "", Options: [new("Same as guidance mode (default)", ""), new("Eye-to-Hand", "EyeToHand"), new("Eye-in-Hand", "EyeInHand"), new("Manual", "Manual"), new("Resolved Robot Frame", "RobotFrame")], Group: "Target", Description: "Source attestation for the input pose. A declared source must match guidanceMode (RobotFrame is accepted only for Manual), otherwise no target is produced."),
+                new("poseSource", "Pose Source", "select", "EyeToHand", Options: [new("Eye-to-Hand", "EyeToHand"), new("Eye-in-Hand", "EyeInHand"), new("Manual", "Manual"), new("Resolved Robot Frame", "RobotFrame")], Group: "Target", Description: "Source attestation for the input pose. A declared source must match guidanceMode (RobotFrame is accepted only for Manual), otherwise no target is produced."),
+                new("offsetUnit", "Pick Offset Unit", "text", "", Group: "Pick Offset", Description: "Unit of offsetX/offsetY. Empty inherits the input pose unit; a non-empty mismatch is rejected instead of mixing units."),
 
 
 
 
 
                 ],
-            "Create a vendor-neutral RobotTarget2D from a pose already resolved into RobotBase (or another configured robot frame). Validates frame, finite pose/offsets and guidance mode; pick offset is applied in pose-local coordinates. Emits frame, unit and JSON diagnostics. Does not send motion to hardware.",
+            "Create a vendor-neutral RobotTarget2D from a pose already resolved into RobotBase (or another configured robot frame). Validates frame, finite pose/offsets, guidance mode, pick-offset magnitude and the final workspace rectangle. When the execution registry is available the robot is resolved through registered ids/names/vendors/models and the canonical id is written into the target. Pick offset is applied in pose-local coordinates. Emits frame, unit and JSON diagnostics. Does not send motion to hardware.",
             "builtin"),
         new(
             "robot.j4TcpCompensation",
             "J4 / TCP Compensation",
             "Robot",
             [ExecIn, new("target", VisionDataType.RobotTarget2D)],
-            [new("target", VisionDataType.RobotTarget2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("r", VisionDataType.Double), new("eccentricity", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("compensationMode", VisionDataType.String), new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer), Next],
+            [new("target", VisionDataType.RobotTarget2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("r", VisionDataType.Double), new("eccentricity", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("compensationMode", VisionDataType.String), new("calibrationAsset", VisionDataType.String), new("calibrationVersion", VisionDataType.String), new("calibrationStatus", VisionDataType.String), new("calibrationFingerprint", VisionDataType.String), new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer), Next],
             [
                 new("tcpOffsetX", "TCP Offset X", "number", 0, -1000, 1000, 0.001, Unit: "target unit", Group: "Eccentricity", Description: "TCP offset X from the J4 rotation centre, in target units."),
                 new("tcpOffsetY", "TCP Offset Y", "number", 0, -1000, 1000, 0.001, Unit: "target unit", Group: "Eccentricity", Description: "TCP offset Y from the J4 rotation centre, in target units."),
                 new("j4PivotOffsetX", "J4 Pivot Offset X", "number", 0, -1000, 1000, 0.001, Unit: "target unit", Group: "Eccentricity", Description: "J4 pivot offset X in the same frame/units as the target."),
                 new("j4PivotOffsetY", "J4 Pivot Offset Y", "number", 0, -1000, 1000, 0.001, Unit: "target unit", Group: "Eccentricity", Description: "J4 pivot offset Y in the same frame/units as the target."),
-                new("angleZeroOffsetDeg", "J4 Angle Zero Offset", "number", 0, -360, 360, 0.001, Unit: "deg", Group: "Rotation", Description: "Angle added to the target rotation before compensation (degrees, normalised to -180..180)."),
+                new("angleZeroOffsetDeg", "J4 Angle Zero Offset", "number", 0, -360, 360, 0.001, Unit: "deg", Group: "Rotation", Description: "Angle added to the desired TCP rotation before compensation (degrees, normalised to -180..180); subtracted when inverting."),
                 new("maxEccentricity", "Max Eccentricity (0=off)", "number", 0, 0, 10000, 0.001, Unit: "target unit", Group: "Eccentricity", Description: "Fail when TCP-to-pivot eccentricity exceeds this value; 0 disables the gate."),
-                new("compensationMode", "Compensation Mode", "select", "tcpToPivot", Options: [new("TCP desired → J4 pivot command", "tcpToPivot"), new("J4 pivot desired → TCP command", "pivotToTcp")], Group: "Eccentricity", Description: "tcpToPivot converts a desired TCP pose into the J4 pivot command; pivotToTcp inverts that mapping."),
+                new("maxTranslation", "Max Compensation Translation (0=off)", "number", 0, 0, 10000, 0.001, Unit: "target unit", Group: "Limits", Description: "Fail when the applied TCP/pivot translation exceeds this magnitude; 0 disables the gate."),
+                new("compensationMode", "Compensation Mode", "select", "tcpToPivot", Options: [new("TCP desired → J4 pivot command", "tcpToPivot"), new("J4 pivot desired → TCP command", "pivotToTcp")], Group: "Eccentricity", Description: "tcpToPivot converts a desired TCP pose into the J4 pivot command; pivotToTcp inverts that mapping and recovers the TCP angle by subtracting the zero offset."),
                 new("angleUnit", "Angle Unit", "select", "deg", Options: [new("Degrees", "deg"), new("Radians", "rad")], Group: "Rotation", Description: "Unit of target.RDeg / angleZeroOffsetDeg; rad is converted to degrees before compensation."),
                 new("offsetFrame", "Offset Frame (empty=target)", "text", "", Group: "Eccentricity", Description: "Frame of all TCP/J4 offsets. Empty explicitly inherits target.Frame; a mismatch rejects compensation."),
                 new("offsetUnit", "Offset Unit (empty=target)", "text", "", Group: "Eccentricity", Description: "Length unit of all TCP/J4 offsets. Empty explicitly inherits target.Unit; a mismatch rejects compensation."),
-                new("maxAngleDeg", "Max |Angle| deg (0=off)", "number", 0, 0, 360, 0.1, Unit: "deg", Group: "Limits", Description: "Optional magnitude gate on compensation angle; 0 disables."),
+                new("maxAngleDeg", "Max |Angle| deg (0=off)", "number", 0, 0, 360, 0.1, Unit: "deg", Group: "Limits", Description: "Optional magnitude gate on the raw command angle; 0 disables."),
+                new("calibrationAsset", "Calibration Asset", "text", "", Group: "Calibration", Description: "Calibration asset id that produced the TCP/pivot/zero offsets. Required when any offset is non-zero."),
+                new("calibrationVersion", "Calibration Version", "text", "", Group: "Calibration", Description: "Version of the calibration asset. Required when any offset is non-zero."),
+                new("calibrationValidUntil", "Calibration Valid Until (ISO-8601)", "text", "", Group: "Calibration", Description: "Optional expiry timestamp. A past or unparsable value is rejected before compensation."),
 
 
 
 
 
                 ],
-            "Planar compensation for J4 rotation-center/TCP eccentricity: converts a desired TCP pose into the J4 pivot command pose using (TCP offset - pivot offset) rotated by the commanded angle. Validates all finite inputs; emits eccentricity magnitude and JSON diagnostics. Outputs a target only; it does not send motion to hardware.",
+            "Planar compensation for J4 rotation-center/TCP eccentricity: tcpToPivot converts a desired TCP pose into the J4 pivot command pose using (TCP offset - pivot offset) rotated by the commanded angle; pivotToTcp applies the exact inverse and recovers the TCP angle by subtracting the zero offset. Non-zero offsets must reference calibrationAsset/calibrationVersion (optionally calibrationValidUntil) and the applied translation can be bounded with maxTranslation. Validates all finite inputs; emits eccentricity, calibration status/fingerprint and JSON diagnostics. Outputs a target only; it does not send motion to hardware.",
             "builtin"),
     ];
 }

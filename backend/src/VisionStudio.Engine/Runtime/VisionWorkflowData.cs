@@ -49,6 +49,7 @@ public sealed class VisionWorkflowData : IDisposable
     // 条件槽由循环末尾的采样步写入，Workflow Core 的 While 原语每轮重新求值 Condition 表达式。
     private readonly ConcurrentDictionary<string, bool> _loopConditions = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, bool> _loopBreaks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (int Generation, string? Code, string? Reason)> _loopBreakReasons = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _loopCounters = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _loopTotals = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _loopKinds = new(StringComparer.OrdinalIgnoreCase);
@@ -56,10 +57,14 @@ public sealed class VisionWorkflowData : IDisposable
     private readonly ConcurrentDictionary<string, long> _loopConditionStartCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _loopGenerations = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _loopEndTokens = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _loopBodyStarted = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _forEachIterationIndices = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, bool> _forEachIterationFailed = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ConcurrentQueue<ForEachIterationFailure>> _forEachFailures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, int> _forEachAttempted = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, int> _forEachFailureDropped = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, bool> _mergeExecutions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _mergeDuplicateFlags = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ConcurrentQueue<LoopConditionSample>> _loopConditionSamples = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _loopStartTicks = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _loopLastEndTicks = new(StringComparer.OrdinalIgnoreCase);
@@ -96,6 +101,8 @@ public sealed class VisionWorkflowData : IDisposable
         new Dictionary<string, NodeDefinition>(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyDictionary<string, IReadOnlyList<EdgeDefinition>> _incomingDataEdges =
         new Dictionary<string, IReadOnlyList<EdgeDefinition>>(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string>? _loopBodyEntries;
+    private readonly object _loopEntryGate = new();
 
     public WorkflowDefinition Definition
     {
@@ -110,6 +117,7 @@ public sealed class VisionWorkflowData : IDisposable
                 .Where(e => !WorkflowGraph.IsControlEdge(e))
                 .GroupBy(e => e.TargetNodeId, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(x => x.Key, x => (IReadOnlyList<EdgeDefinition>)x.ToArray(), StringComparer.OrdinalIgnoreCase);
+            _loopBodyEntries = null;
         }
     }
 
@@ -219,9 +227,22 @@ public sealed class VisionWorkflowData : IDisposable
         _loopKinds[nodeId] = kind;
         _loopConditions[nodeId] = true;
         _loopBreaks[nodeId] = false;
+        _loopBreakReasons.TryRemove(nodeId, out _);
         _loopCounters[nodeId] = 0;
         _loopTotals[nodeId] = total;
         _loopConditionStartCounts.TryRemove(nodeId, out _);
+        if (kind.Equals("forEach", StringComparison.OrdinalIgnoreCase))
+        {
+            // 外层循环重新进入同一个 forEach 时，上一次调用的失败台账与逐项计数不能继承：
+            // 否则第二次进入会从上一轮的 failedCount 继续累加，提前进入"失败项"状态。
+            _forEachFailures.TryRemove(nodeId, out _);
+            _forEachFailureDropped.TryRemove(nodeId, out _);
+            _forEachAttempted.TryRemove(nodeId, out _);
+            _forEachIterationIndices.TryRemove(nodeId, out _);
+            _forEachIterationFailed.TryRemove(nodeId, out _);
+            if (OutputsByNode.TryGetValue(nodeId, out var existing))
+                OutputsByNode[nodeId] = ResetForEachLedger(existing);
+        }
         // 每次进入循环生成新的代数：嵌套循环每轮重新进入内层循环时，loopEnd 的迭代 token 必须重新唯一，
         // 否则“第 2 轮外层的第 1 次内层迭代”会被误判为重放。
         _loopGenerations.AddOrUpdate(nodeId, 1, (_, value) => value + 1);
@@ -252,18 +273,61 @@ public sealed class VisionWorkflowData : IDisposable
     /// <summary>当前循环调用的代数（BeginLoop 递增）；用于构造不会被嵌套循环误撞的迭代 token。</summary>
     public int LoopGeneration(string nodeId) => _loopGenerations.TryGetValue(nodeId, out var value) ? value : 0;
 
+    /// <summary>一次迭代的稳定 token：运行 + 循环 + 代数 + 迭代号。</summary>
+    public string LoopIterationToken(string loopNodeId, int iteration)
+        => $"{RunId ?? "run"}:{loopNodeId}:{LoopGeneration(loopNodeId)}:{iteration}";
+
     /// <summary>
-    /// 登记一次 loopEnd 到达。token 由运行 + 循环 + 代数 + 迭代号组成；同一 token 第二次出现
+    /// 循环体首节点在产生任何副作用前登记本轮 token。LoopEnd 之后只核验这条登记：
+    /// 重放的同一次迭代会在体首就被拒绝，不会先执行副作用再在 loopEnd 报重复。
+    /// </summary>
+    public void EnterLoopBodyIteration(string loopNodeId, int iteration)
+    {
+        var token = LoopIterationToken(loopNodeId, iteration);
+        if (!_loopBodyStarted.TryAdd(token, true))
+            throw new InvalidOperationException(
+                $"Loop '{loopNodeId}' iteration {iteration} was replayed: the body-start token '{token}' was already consumed; no body node was executed.");
+    }
+
+    /// <summary>节点是否直接由指定循环的 body 端口进入（循环体首节点）。</summary>
+    public bool IsLoopBodyEntry(string nodeId, string loopNodeId)
+    {
+        var entries = Volatile.Read(ref _loopBodyEntries);
+        if (entries is null)
+        {
+            lock (_loopEntryGate)
+            {
+                entries = _loopBodyEntries ??= Definition.Edges
+                    .Where(edge => WorkflowGraph.IsControlEdge(edge) &&
+                                   edge.SourcePort.Equals("body", StringComparison.OrdinalIgnoreCase))
+                    .GroupBy(edge => edge.TargetNodeId, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key, group => group.First().SourceNodeId, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+        return entries.TryGetValue(nodeId, out var entryLoop) &&
+               entryLoop.Equals(loopNodeId, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 登记一次 loopEnd 到达。必须先存在体首签发的 token；同一 token 第二次出现
     /// 说明旧迭代被重放，必须拒绝而不是再次进入循环体。
     /// </summary>
     public string RegisterLoopEndToken(string loopNodeId, int iteration)
     {
-        var token = $"{RunId ?? "run"}:{loopNodeId}:{LoopGeneration(loopNodeId)}:{iteration}";
+        var token = LoopIterationToken(loopNodeId, iteration);
+        if (!_loopBodyStarted.ContainsKey(token))
+            throw new InvalidOperationException(
+                $"flow.loopEnd '{loopNodeId}' iteration {iteration} has no body-start token; the loop body entry did not execute this iteration.");
         if (!_loopEndTokens.TryAdd(token, loopNodeId))
             throw new InvalidOperationException(
                 $"flow.loopEnd '{loopNodeId}' received a replayed iteration token '{token}'; the loop body must not re-enter a completed iteration.");
         return token;
     }
+
+    /// <summary>forEach 失败台账上限：报告不能随 maxItems 线性增长。</summary>
+    public const int MaxForEachFailureEntries = 100;
+    public const int MaxForEachFailureMessageLength = 256;
+    public const int MaxForEachLedgerBytes = 8192;
 
     /// <summary>进入 forEach 的某一项：索引变化时清除上一项的失败标记（同一项内后续节点会被跳过）。</summary>
     public void BeginForEachIteration(string loopNodeId, int index)
@@ -273,6 +337,7 @@ public sealed class VisionWorkflowData : IDisposable
             // 同一项的后续节点：保留失败标记。
             return;
         }
+        _forEachAttempted.AddOrUpdate(loopNodeId, 1, (_, value) => value + 1);
         _forEachIterationIndices[loopNodeId] = index;
         _forEachIterationFailed[loopNodeId] = false;
     }
@@ -282,19 +347,34 @@ public sealed class VisionWorkflowData : IDisposable
 
     public void MarkForEachIterationFailed(string loopNodeId) => _forEachIterationFailed[loopNodeId] = true;
 
-    /// <summary>记录一条 forEach 失败项，并把 failedCount / failedItemsJson 写回循环节点输出。</summary>
+    /// <summary>
+    /// 记录一条 forEach 失败项，并把有界的 failedCount / failedItemsJson 写回循环节点输出。
+    /// 台账本身也只保留前 <see cref="MaxForEachFailureEntries"/> 条并截断长消息，
+    /// 避免 500 项全部失败时把整份运行报告撑爆。
+    /// </summary>
     public void RecordForEachFailure(string loopNodeId, int index, int? sourceIndex, string nodeId, Exception exception)
     {
         var queue = _forEachFailures.GetOrAdd(loopNodeId, _ => new ConcurrentQueue<ForEachIterationFailure>());
-        queue.Enqueue(new ForEachIterationFailure(index, sourceIndex, nodeId, exception.Message));
+        if (queue.Count >= MaxForEachFailureEntries)
+            _forEachFailureDropped.AddOrUpdate(loopNodeId, 1, (_, value) => value + 1);
+        else
+            queue.Enqueue(new ForEachIterationFailure(index, sourceIndex, nodeId, ClipFailureMessage(exception.Message)));
         MarkForEachIterationFailed(loopNodeId);
         var failures = queue.ToArray();
+        var failedCount = failures.Length + (_forEachFailureDropped.TryGetValue(loopNodeId, out var dropped) ? dropped : 0);
+        var (ledgerJson, ledgerBytes, ledgerTruncated) = SerializeForEachLedger(failures, failedCount);
         if (OutputsByNode.TryGetValue(loopNodeId, out var outputs))
         {
+            var attempted = _forEachAttempted.TryGetValue(loopNodeId, out var count) ? count : 0;
             var updated = new Dictionary<string, VisionValue>(outputs, StringComparer.OrdinalIgnoreCase)
             {
-                ["failedCount"] = VisionValue.Integer(failures.Length),
-                ["failedItemsJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(failures)),
+                ["failedCount"] = VisionValue.Integer(failedCount),
+                ["failed"] = VisionValue.Integer(failedCount),
+                ["attempted"] = VisionValue.Integer(attempted),
+                ["succeeded"] = VisionValue.Integer(Math.Max(0, attempted - failedCount)),
+                ["failedItemsJson"] = VisionValue.String(ledgerJson),
+                ["failedItemsTruncated"] = VisionValue.Boolean(ledgerTruncated),
+                ["failedItemsBytes"] = VisionValue.Integer(ledgerBytes),
                 ["itemValid"] = VisionValue.Boolean(false)
             };
             OutputsByNode[loopNodeId] = updated;
@@ -312,6 +392,8 @@ public sealed class VisionWorkflowData : IDisposable
     {
         if (!OutputsByNode.TryGetValue(loopNodeId, out var existing)) return;
         var processedCount = existing.TryGetValue("count", out var count) && count.Value is long value ? value : 0;
+        var attempted = _forEachAttempted.TryGetValue(loopNodeId, out var visited) ? visited : (int)processedCount;
+        var failedCount = (long)(existing.TryGetValue("failedCount", out var failed) && failed.Value is long failedValue ? failedValue : 0);
         var outputs = new Dictionary<string, VisionValue>(existing, StringComparer.OrdinalIgnoreCase)
         {
             ["index"] = VisionValue.Integer(-1),
@@ -323,12 +405,63 @@ public sealed class VisionWorkflowData : IDisposable
             ["y"] = VisionValue.Double(0),
             ["itemValid"] = VisionValue.Boolean(false),
             ["processedCount"] = VisionValue.Integer(processedCount),
+            ["attempted"] = VisionValue.Integer(attempted),
+            ["succeeded"] = VisionValue.Integer(Math.Max(0, attempted - failedCount)),
+            ["failed"] = VisionValue.Integer(failedCount),
             ["exitSource"] = VisionValue.String("completed"),
             ["totalElapsedMs"] = VisionValue.Double(Math.Round(LoopElapsedMs(loopNodeId), 3))
         };
         outputs.Remove("confidence");
         outputs.Remove("classId");
         OutputsByNode[loopNodeId] = outputs;
+    }
+
+    private static Dictionary<string, VisionValue> ResetForEachLedger(IReadOnlyDictionary<string, VisionValue> existing)
+    {
+        var outputs = new Dictionary<string, VisionValue>(existing, StringComparer.OrdinalIgnoreCase)
+        {
+            ["failedCount"] = VisionValue.Integer(0),
+            ["failed"] = VisionValue.Integer(0),
+            ["attempted"] = VisionValue.Integer(0),
+            ["succeeded"] = VisionValue.Integer(0),
+            ["failedItemsJson"] = VisionValue.String("[]"),
+            ["failedItemsTruncated"] = VisionValue.Boolean(false),
+            ["failedItemsBytes"] = VisionValue.Integer(2),
+            ["itemValid"] = VisionValue.Boolean(false)
+        };
+        return outputs;
+    }
+
+    private static string ClipFailureMessage(string message)
+        => message.Length <= MaxForEachFailureMessageLength ? message : message[..MaxForEachFailureMessageLength] + "…";
+
+    /// <summary>序列化失败台账直到字节预算；超出时丢弃尾部条目并标记 truncated。</summary>
+    private static (string Json, int Bytes, bool Truncated) SerializeForEachLedger(
+        IReadOnlyList<ForEachIterationFailure> failures, int failedCount)
+    {
+        var visible = failures.ToList();
+        var truncated = visible.Count < failedCount;
+        while (true)
+        {
+            var document = new
+            {
+                failedCount,
+                truncated,
+                items = visible.Select(item => new
+                {
+                    index = item.Index,
+                    sourceIndex = item.SourceIndex,
+                    nodeId = item.NodeId,
+                    error = item.Error
+                }).ToArray()
+            };
+            var json = System.Text.Json.JsonSerializer.Serialize(document);
+            var bytes = System.Text.Encoding.UTF8.GetByteCount(json);
+            if (bytes <= MaxForEachLedgerBytes || visible.Count == 0)
+                return (json, bytes, truncated || visible.Count < failures.Count);
+            visible.RemoveAt(visible.Count - 1);
+            truncated = true;
+        }
     }
 
     /// <summary>节点位于哪个 flow.forEach 循环体内；不在任何 forEach 体内返回 null。</summary>
@@ -388,12 +521,33 @@ public sealed class VisionWorkflowData : IDisposable
         var satisfied = policy == "all" ? missing.Length == 0 : arrived.Length > 0;
         // 同一个 merge 在循环里每轮都会合法执行一次；重复 token 只在同一轮/同一迭代内判定。
         var duplicate = !_mergeExecutions.TryAdd(executionScope ?? mergeNodeId, true);
+        // 编译期把 merge 之后的路径包进 `data.MergeDuplicateFlags[id] == false` 守卫：
+        // 重放到达时幂等完成，不再执行下游副作用。
+        _mergeDuplicateFlags[mergeNodeId] = duplicate;
         return new MergeArrivalView(arrived, missing, policy, satisfied, duplicate);
     }
 
+    /// <summary>merge 的本次到达是否为重放；供编译期守卫读取，每次执行覆盖。</summary>
+    public void SetMergeDuplicate(string mergeNodeId, bool duplicate) => _mergeDuplicateFlags[mergeNodeId] = duplicate;
+
+    /// <summary>merge 重放标志的快照（布尔字典，可直接用于 Workflow Core 条件表达式）。</summary>
+    public IReadOnlyDictionary<string, bool> MergeDuplicateFlags => _mergeDuplicateFlags;
+
     public void SetLoopCondition(string nodeId, bool condition) => _loopConditions[nodeId] = condition;
 
-    public void RequestLoopBreak(string nodeId) => _loopBreaks[nodeId] = true;
+    /// <summary>
+    /// Record a break request for the current loop generation. When the break node id is known,
+    /// its reasonCode/reason outputs are captured so the done path can explain why the loop exited.
+    /// </summary>
+    public void RequestLoopBreak(string nodeId, string? breakNodeId = null)
+    {
+        _loopBreaks[nodeId] = true;
+        if (string.IsNullOrWhiteSpace(breakNodeId) ||
+            !OutputsByNode.TryGetValue(breakNodeId, out var outputs)) return;
+        var code = outputs.TryGetValue("reasonCode", out var codeValue) ? codeValue.Value as string : null;
+        var reason = outputs.TryGetValue("reason", out var reasonValue) ? reasonValue.Value as string : null;
+        _loopBreakReasons[nodeId] = (LoopGeneration(nodeId), code, reason);
+    }
 
     public void RecordNodeExecution(string nodeId)
     {
@@ -459,6 +613,17 @@ public sealed class VisionWorkflowData : IDisposable
             outputs["conditionSampleCount"] = VisionValue.Integer(samples.Count);
             outputs["conditionSamplesJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(retained));
             outputs["conditionSource"] = VisionValue.String($"{retained[^1].NodeId}.{retained[^1].Port}");
+            // 最近一次采样的迭代号让“旧值复用”可以直接定位到具体轮次。
+            outputs["lastConditionSampleIteration"] = VisionValue.Integer(retained[^1].Iteration);
+            outputs["lastConditionSampleExecuted"] = VisionValue.Boolean(retained[^1].Executed);
+        }
+        if (reason == "break" && _loopBreakReasons.TryGetValue(nodeId, out var breakReason) &&
+            breakReason.Generation == LoopGeneration(nodeId))
+        {
+            if (!string.IsNullOrEmpty(breakReason.Code))
+                outputs["breakReasonCode"] = VisionValue.String(breakReason.Code);
+            if (!string.IsNullOrEmpty(breakReason.Reason))
+                outputs["breakReason"] = VisionValue.String(breakReason.Reason);
         }
         OutputsByNode[nodeId] = outputs;
     }
@@ -613,6 +778,7 @@ public sealed class VisionWorkflowData : IDisposable
     private Dictionary<string, string> _forEachBodyLoops = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _parallelBranchTimeouts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _stickyScopes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _scopedDispositions = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Configures Parallel branch scoping and ForEach any-NG aggregation from structured regions.</summary>
     public void ConfigureParallelDispositions(IReadOnlyList<StructuredControlRegion> regions)
@@ -634,35 +800,48 @@ public sealed class VisionWorkflowData : IDisposable
     /// Outside those scopes the default stays explicit overwrite — a retry that finally passes must
     /// be able to clear an earlier NG; sticky=true keeps any-NG until flow.result runs with resetScope.
     /// </summary>
-    public DispositionContribution RecordDisposition(string nodeId, string disposition, bool sticky = false)
+    public DispositionContribution RecordDisposition(string nodeId, string disposition, bool sticky = false,
+        ParallelDispositionKind? kind = null)
     {
         if (ParallelDispositions.TryGetBranchScope(nodeId, out var regionId, out var branchName))
         {
             var previous = ParallelDispositions.GetBranchDisposition(regionId, branchName);
-            var branchDisposition = ParallelDispositions.ContributeBranchDisposition(regionId, branchName, disposition);
+            var branchDisposition = ParallelDispositions.ContributeBranchDisposition(regionId, branchName, disposition, kind);
             return new DispositionContribution(disposition, ScopedToBranch: true, regionId, branchName, branchDisposition,
                 ScopeId: $"{regionId}.{branchName}", PreviousDisposition: previous);
         }
 
-        var scopeId = _forEachBodyLoops.TryGetValue(nodeId, out var loopId) ? $"forEach:{loopId}" : "run";
+        var scopeId = DispositionScopeId(nodeId);
         // sticky 是作用域级策略：第一次写入声明后，本作用域后续写入一律按 any-NG 合并，
         // 直到显式 reset 清空。forEach 体天然跨迭代 any-NG，无需声明。
         if (sticky) _stickyScopes.Add(scopeId);
-        var previousDisposition = QualityDisposition;
+        _scopedDispositions.TryGetValue(scopeId, out var previousDisposition);
         var aggregate = _forEachBodyNodeIds.Contains(nodeId) || _stickyScopes.Contains(scopeId);
-        QualityDisposition = aggregate && previousDisposition is not null
+        var next = aggregate && previousDisposition is not null
             ? ParallelDispositionTracker.Combine(previousDisposition, disposition)
             : disposition;
+        _scopedDispositions[scopeId] = next;
+        // 对外可见的 QualityDisposition 是各作用域结果的任意 NG 汇总；reset 只清当前作用域。
+        QualityDisposition = _scopedDispositions.Count == 0
+            ? null
+            : _scopedDispositions.Values.Aggregate(ParallelDispositionTracker.Combine);
         return new DispositionContribution(disposition, ScopedToBranch: false, ScopeId: scopeId, PreviousDisposition: previousDisposition);
     }
+
+    private string DispositionScopeId(string nodeId)
+        => _forEachBodyLoops.TryGetValue(nodeId, out var loopId) ? $"forEach:{loopId}" : "run";
 
     /// <summary>Clears the disposition of the scope that owns <paramref name="nodeId"/>; used by an explicit reset.</summary>
     public bool ResetDisposition(string nodeId)
     {
         if (ParallelDispositions.TryGetBranchScope(nodeId, out var regionId, out var branchName))
             return ParallelDispositions.ResetBranch(regionId, branchName);
-        _stickyScopes.Remove(_forEachBodyLoops.TryGetValue(nodeId, out var loopId) ? $"forEach:{loopId}" : "run");
-        QualityDisposition = null;
+        var scopeId = DispositionScopeId(nodeId);
+        _stickyScopes.Remove(scopeId);
+        _scopedDispositions.Remove(scopeId);
+        QualityDisposition = _scopedDispositions.Count == 0
+            ? null
+            : _scopedDispositions.Values.Aggregate(ParallelDispositionTracker.Combine);
         return true;
     }
 
@@ -691,7 +870,8 @@ public sealed class VisionWorkflowData : IDisposable
             executions[branchName] = ResolveBranchExecution(view, branchName);
 
         var dispositions = ParallelDispositions.BranchDispositions(view.RegionId);
-        var (aggregate, satisfied) = ParallelDispositionTracker.Evaluate(view, dispositions, quorum, normalized);
+        var kinds = ParallelDispositions.BranchDispositionKinds(view.RegionId);
+        var (aggregate, satisfied) = ParallelDispositionTracker.Evaluate(view, dispositions, quorum, normalized, kinds);
         if (aggregate is not null && view.ParentRegionId is not null && view.ParentBranchName is not null)
             ParallelDispositions.ContributeBranchDisposition(view.ParentRegionId, view.ParentBranchName, aggregate);
         if (aggregate is not null && view.ParentRegionId is null)

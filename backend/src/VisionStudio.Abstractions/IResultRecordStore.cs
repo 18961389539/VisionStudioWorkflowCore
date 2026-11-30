@@ -40,7 +40,7 @@ public interface IResultRecordStore
     Task AppendAsync(ResultRecord record, CancellationToken cancellationToken = default);
 
     /// <summary>Atomically claim the key within the dataset or return the first committed record for that key.</summary>
-    Task<(string RecordId, int PayloadBytes, bool Reused)> AppendIdempotentAsync(
+    Task<(string RecordId, int PayloadBytes, bool Reused, string CommittedPayloadSha256)> AppendIdempotentAsync(
         ResultRecord record, string idempotencyKey, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This result store does not support idempotent writes.");
 
@@ -49,7 +49,7 @@ public interface IResultRecordStore
     /// On reuse, report a conflict when the business record key or exact serialized payload differs.
     /// A conflict never replaces the committed record. Run metadata is excluded from the comparison.
     /// </summary>
-    Task<(string RecordId, int PayloadBytes, bool Reused, bool Conflict)> AppendCheckedIdempotentAsync(
+    Task<(string RecordId, int PayloadBytes, bool Reused, bool Conflict, string CommittedPayloadSha256)> AppendCheckedIdempotentAsync(
         ResultRecord record, string idempotencyKey, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This result store does not support idempotent conflict checks.");
 }

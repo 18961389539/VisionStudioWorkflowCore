@@ -102,7 +102,7 @@ public sealed class HomographyRegistrationNode : IVisionNodeExecutor
             timer.Stop();
             return ValueTask.FromResult(Missing(failureReason, sourcePoints.Count, timer, planarityConfirmed));
         }
-        var (h, inlierCount, rms, maxError, scaleX, scaleY, rotationDeg, skewDeg, corners) = solution;
+        var (h, inlierCount, rms, maxError, allRms, allMaxError, scaleX, scaleY, rotationDeg, skewDeg, corners) = solution;
         var conditionNumber = MatrixConditionNumber(h);
         if (!double.IsFinite(conditionNumber) || maxConditionNumber > 0 && conditionNumber > maxConditionNumber)
         {
@@ -132,6 +132,10 @@ public sealed class HomographyRegistrationNode : IVisionNodeExecutor
             ["pointCount"] = VisionValue.Integer(sourcePoints.Count),
             ["reprojRms"] = VisionValue.Double(rms),
             ["maxError"] = VisionValue.Double(maxError),
+            ["inlierReprojRms"] = VisionValue.Double(rms),
+            ["inlierMaxError"] = VisionValue.Double(maxError),
+            ["allReprojRms"] = VisionValue.Double(allRms),
+            ["allMaxError"] = VisionValue.Double(allMaxError),
             ["conditionNumber"] = VisionValue.Double(conditionNumber),
             ["maxErrorPx"] = VisionValue.Double(maxErrorPx),
             ["scaleX"] = VisionValue.Double(scaleX),
@@ -376,6 +380,21 @@ public sealed class PnpPoseNode : IVisionNodeExecutor
                 objects.Length, timer, rms, maxError, qualityGate, outlierIndices));
         }
 
+        // 重投影小不代表位姿可用：平面双解可能把目标放到相机背面或给出镜像旋转。
+        var rotationDeterminant = matrix[0] * (matrix[5] * matrix[10] - matrix[6] * matrix[9])
+            - matrix[1] * (matrix[4] * matrix[10] - matrix[6] * matrix[8])
+            + matrix[2] * (matrix[4] * matrix[9] - matrix[5] * matrix[8]);
+        var minCameraDepth = objects.Min(point => matrix[8] * point.X + matrix[9] * point.Y + matrix[10] * point.Z + matrix[11]);
+        var cheiralityOk = double.IsFinite(rotationDeterminant) && rotationDeterminant > 1e-9
+            && double.IsFinite(minCameraDepth) && minCameraDepth > 0;
+        if (!cheiralityOk)
+        {
+            timer.Stop();
+            return ValueTask.FromResult(Missing(
+                $"PnP pose rejected by cheirality/direction check: minCameraDepth={minCameraDepth:0.####} {unit}, rotationDeterminant={rotationDeterminant:0.######}; object points must lie in front of the camera and the rotation must be right-handed",
+                objects.Length, timer, rms, maxError, qualityGate, outlierIndices));
+        }
+
         var x = matrix[3];
         var y = matrix[7];
         var z = matrix[11];
@@ -385,6 +404,7 @@ public sealed class PnpPoseNode : IVisionNodeExecutor
             Type, ("solver", solverName), ("pointCount", objects.Length), ("unit", unit),
             ("x", x), ("y", y), ("z", z), ("rxDeg", rx), ("ryDeg", ry), ("rzDeg", rz),
             ("reprojectionRms", rms), ("maxError", maxError), ("withinGate", withinGate),
+            ("minCameraDepth", minCameraDepth), ("rotationDeterminant", rotationDeterminant), ("cheiralityPassed", true),
             ("qualityGate", qualityGate), ("maxReprojectionRms", maxRms), ("outlierIndices", outlierIndices),
             ("coordinateSystemConfirmed", coordinateSystemConfirmed), ("allowUnverifiedPose", allowUnverifiedPose),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));

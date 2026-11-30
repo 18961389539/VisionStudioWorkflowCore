@@ -33,6 +33,9 @@ var source = context.RequireImage("image").Mat;
         if (layout is not ("logits" or "yolo26-semantic" or "classmap"))
             throw new InvalidOperationException($"Unsupported segmentation layout '{layout}'. Supported values are 'logits' and 'yolo26-semantic'.");
         if (layout == "classmap") layout = "yolo26-semantic";
+        var backgroundClass = node.GetInt("backgroundClass", -1);
+        if (backgroundClass is < -1 or > 255)
+            throw new InvalidOperationException("backgroundClass must be -1 (automatic) or a class id from 0 to 255.");
 
         byte[] labels;
         float[] bestScores;
@@ -60,30 +63,45 @@ var source = context.RequireImage("image").Mat;
             labels = new byte[height * width];
             bestScores = new float[height * width];
             for (var y = 0; y < height; y++)
-            for (var x = 0; x < width; x++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                byte label;
-                float winningScore;
-                if (channels == 1)
+                for (var x = 0; x < width; x++)
                 {
-                    winningScore = values[y * width + x];
-                    label = winningScore >= threshold ? (byte)1 : (byte)0;
-                }
-                else
-                {
-                    var bestClass = 0;
-                    var bestScore = float.NegativeInfinity;
-                    for (var c = 0; c < channels; c++)
+                    byte label;
+                    float winningScore;
+                    if (channels == 1)
                     {
-                        var score = values[(c * height + y) * width + x];
-                        if (score > bestScore) { bestScore = score; bestClass = c; }
+                        // A single logit is a raw score; binaryThreshold is applied in model units,
+                        // so the score is explicitly reported as raw-score rather than probability.
+                        winningScore = values[y * width + x];
+                        if (!float.IsFinite(winningScore))
+                            throw new InvalidOperationException($"Segmentation logit at pixel ({x},{y}) is not finite.");
+                        label = winningScore >= threshold ? (byte)1 : (byte)0;
                     }
-                    label = (byte)bestClass;
-                    winningScore = bestScore;
+                    else
+                    {
+                        var bestClass = 0;
+                        var bestScore = float.NegativeInfinity;
+                        for (var c = 0; c < channels; c++)
+                        {
+                            var score = values[(c * height + y) * width + x];
+                            if (score > bestScore) { bestScore = score; bestClass = c; }
+                        }
+                        if (!float.IsFinite(bestScore))
+                            throw new InvalidOperationException($"Segmentation logits at pixel ({x},{y}) are not finite.");
+                        // Per-pixel softmax: argmax alone is an unnormalized score, so the old
+                        // 'confidence' was a logit. Normalize across classes for a real probability.
+                        var sum = 0d;
+                        for (var c = 0; c < channels; c++)
+                            sum += Math.Exp(values[(c * height + y) * width + x] - bestScore);
+                        if (!double.IsFinite(sum) || sum <= 0)
+                            throw new InvalidOperationException($"Segmentation softmax normalization failed at pixel ({x},{y}).");
+                        label = (byte)bestClass;
+                        winningScore = (float)(1d / sum);
+                    }
+                    labels[y * width + x] = label;
+                    bestScores[y * width + x] = winningScore;
                 }
-                labels[y * width + x] = label;
-                bestScores[y * width + x] = winningScore;
             }
         }
 
@@ -102,6 +120,12 @@ var source = context.RequireImage("image").Mat;
         var dominant = classStats.OrderByDescending(s => s.PixelCount).FirstOrDefault();
         var scaleX = (double)source.Width / width; var scaleY = (double)source.Height / height;
         var confidenceAvailable = layout != "yolo26-semantic";
+        // Multi-class logits are per-pixel softmax probabilities after decoding; a single logit
+        // stays a raw score (binaryThreshold is applied in model units).
+        var confidenceUnit = !confidenceAvailable ? "none" : channels == 1 ? "raw-score" : "probability";
+        // Binary masks reserve 0 for background. Multi-class class 0 can be a real class, so it is
+        // only skipped when backgroundClass is set explicitly. Class maps may skip 0 explicitly.
+        var effectiveBackgroundClass = backgroundClass >= 0 ? backgroundClass : (channels == 1 ? 0 : -1);
         var meanConfidence = confidenceAvailable ? (bestScores.Length == 0 ? 0 : bestScores.Average(v => (double)v)) : (double?)null;
         var lowConfidenceFraction = confidenceAvailable ? (bestScores.Length == 0 ? 0 : (double)bestScores.Count(v => v < lowConfidenceThreshold) / bestScores.Length) : (double?)null;
         var mask = new Mat();
@@ -111,14 +135,18 @@ var source = context.RequireImage("image").Mat;
             {
                 var inputWidth = node.GetInt("inputWidth", 224);
                 var inputHeight = node.GetInt("inputHeight", 224);
-                using var cropped = UnletterboxMask(modelMask, source.Width, source.Height, inputWidth, inputHeight);
+                // Derive the mapping from the actual mask resolution: cropping with the configured
+                // input size misaligns any exported mask that is downsampled (e.g. stride 4) and
+                // non-uniform strides cannot represent letterbox padding at all.
+                var maskMapping = OnnxInferenceHelpers.ResolveLetterboxMapMapping(source.Width, source.Height, width, height, inputWidth, inputHeight);
+                using var cropped = UnletterboxMask(modelMask, maskMapping);
                 JLVisionOperators.Resize(cropped, mask, new Size(source.Width, source.Height), 0, 0, InterpolationFlags.Nearest);
             }
             else
                 JLVisionOperators.Resize(modelMask, mask, new Size(source.Width, source.Height), 0, 0, InterpolationFlags.Nearest);
         }
         catch { mask.Dispose(); throw; }
-        var overlay = BuildOverlay(source, mask, maskClassOffset: 0);
+        var overlay = BuildOverlay(source, mask, maskClassOffset: 0, backgroundClass: effectiveBackgroundClass);
         var segOutputs = new Dictionary<string, VisionValue>
         {
             ["mask"] = VisionValue.Image(VisionImage.Own(mask)),
@@ -132,7 +160,8 @@ var source = context.RequireImage("image").Mat;
                 centroidX = Math.Round(s.CentroidX * scaleX, 2), centroidY = Math.Round(s.CentroidY * scaleY, 2)
             }))),
             ["classCount"] = VisionValue.Integer(classStats.Length),
-            ["confidenceAvailable"] = VisionValue.Boolean(confidenceAvailable)
+            ["confidenceAvailable"] = VisionValue.Boolean(confidenceAvailable),
+            ["confidenceUnit"] = VisionValue.String(confidenceUnit)
         };
         if (meanConfidence is { } mean) segOutputs["meanConfidence"] = VisionValue.Double(mean);
         if (lowConfidenceFraction is { } low) segOutputs["lowConfidenceFraction"] = VisionValue.Double(low);
@@ -142,22 +171,25 @@ var source = context.RequireImage("image").Mat;
             segOutputs["dominantFraction"] = VisionValue.Double(dominant.Fraction);
         }
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("layout", layout), ("outputShape", shape),
-            ("classChannels", channels), ("maskClassOffset", 0), ("confidenceAvailable", confidenceAvailable),
+            ("classChannels", channels), ("maskClassOffset", 0), ("backgroundClass", effectiveBackgroundClass),
+            ("confidenceAvailable", confidenceAvailable), ("confidenceUnit", confidenceUnit),
             ("binaryThresholdApplied", confidenceAvailable && channels == 1),
             ("meanConfidence", meanConfidence), ("lowConfidenceFraction", lowConfidenceFraction));
         segOutputs["diagnostics"] = VisionValue.String(diagnostics);
         return ValueTask.FromResult(new NodeExecutorResult(segOutputs,
-            new Dictionary<string, object?> { ["outputShape"] = shape, ["layout"] = layout, ["classChannels"] = channels, ["maskWidth"] = source.Width, ["maskHeight"] = source.Height, ["maskClassOffset"] = 0, ["classCount"] = classStats.Length, ["dominantClass"] = dominant?.ClassId, ["dominantFraction"] = dominant?.Fraction, ["confidenceAvailable"] = confidenceAvailable, ["meanConfidence"] = meanConfidence, ["lowConfidenceFraction"] = lowConfidenceFraction, ["lowConfidenceThreshold"] = lowConfidenceThreshold, ["diagnostics"] = diagnostics }));
+            new Dictionary<string, object?> { ["outputShape"] = shape, ["layout"] = layout, ["classChannels"] = channels, ["maskWidth"] = source.Width, ["maskHeight"] = source.Height, ["maskClassOffset"] = 0, ["backgroundClass"] = effectiveBackgroundClass, ["classCount"] = classStats.Length, ["dominantClass"] = dominant?.ClassId, ["dominantFraction"] = dominant?.Fraction, ["confidenceAvailable"] = confidenceAvailable, ["confidenceUnit"] = confidenceUnit, ["meanConfidence"] = meanConfidence, ["lowConfidenceFraction"] = lowConfidenceFraction, ["lowConfidenceThreshold"] = lowConfidenceThreshold, ["diagnostics"] = diagnostics }));
     }
 
     /// <summary>Crop letterbox padding from a model-resolution mask, then the caller resizes to source.</summary>
-    internal static Mat UnletterboxMask(Mat modelMask, int sourceWidth, int sourceHeight, int inputWidth, int inputHeight)
+    internal static Mat UnletterboxMask(Mat modelMask, LetterboxMapping mapping)
     {
-        var scale = Math.Min((double)inputWidth / sourceWidth, (double)inputHeight / sourceHeight);
-        var newW = Math.Max(1, (int)Math.Round(sourceWidth * scale));
-        var newH = Math.Max(1, (int)Math.Round(sourceHeight * scale));
-        var padX = (inputWidth - newW) / 2;
-        var padY = (inputHeight - newH) / 2;
+        if (!mapping.Letterbox)
+            throw new InvalidOperationException("UnletterboxMask requires a letterbox mapping.");
+        var scale = Math.Min((double)mapping.InputWidth / mapping.SourceWidth, (double)mapping.InputHeight / mapping.SourceHeight);
+        var newW = Math.Max(1, (int)Math.Round(mapping.SourceWidth * scale));
+        var newH = Math.Max(1, (int)Math.Round(mapping.SourceHeight * scale));
+        var padX = (mapping.InputWidth - newW) / 2;
+        var padY = (mapping.InputHeight - newH) / 2;
         if (padX < 0 || padY < 0 || padX + newW > modelMask.Width || padY + newH > modelMask.Height)
             throw new InvalidOperationException("Letterbox mask crop is outside the model mask bounds; check inputWidth/inputHeight.");
         using var roi = new Mat(modelMask, new Rect(padX, padY, newW, newH));
@@ -169,10 +201,12 @@ var source = context.RequireImage("image").Mat;
     /// <summary>
     /// Blends every non-background mask pixel with its class colour. <paramref name="maskClassOffset"/>
     /// is the encoding the producer used (maskValue = classId + offset): semantic masks store the class
-    /// id directly (0), instance masks reserve 0 for background (1). Colours are keyed by class id, so
+    /// id directly (0), instance masks reserve 0 for background (1). <paramref name="backgroundClass"/>
+    /// names an explicit class id to leave unshaded (-1 = none); <paramref name="zeroIsUnlabelled"/>
+    /// treats mask value 0 as "no label" for instance masks. Colours are keyed by class id, so
     /// the same class gets the same colour in every inference overlay.
     /// </summary>
-    internal static Mat BuildOverlay(Mat source, Mat mask, int maskClassOffset)
+    internal static Mat BuildOverlay(Mat source, Mat mask, int maskClassOffset, int backgroundClass = -1, bool zeroIsUnlabelled = false)
     {
         var overlay = new Mat();
         try
@@ -192,9 +226,12 @@ var source = context.RequireImage("image").Mat;
                 for (var x = 0; x < maskRow.Length; x++)
                 {
                     var label = maskRow[x];
-                    if (label == 0) continue;
+                    if (label == 0 && zeroIsUnlabelled) continue;
+                    var classId = label - maskClassOffset;
+                    if (classId < 0) continue;
+                    if (backgroundClass >= 0 && classId == backgroundClass) continue;
                     // Palette slot = classId + 1; slot 0 is reserved for background so class 0 stays drawable.
-                    var color = InferenceStats.SegmentationColorBgr(label - maskClassOffset + 1);
+                    var color = InferenceStats.SegmentationColorBgr(classId + 1);
                     var px = pixelRow[x];
                     pixelRow[x] = new Vec3b(
                         (byte)Math.Clamp((px.Item0 + color.B) / 2, 0, 255),
@@ -309,6 +346,8 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
                 var c = candidates[i];
                 if (c.Score < threshold || c.Score <= 0 || !double.IsFinite(c.Score)) continue;
                 if (c.ClassId < 0 || c.ClassId > 254) throw new InvalidOperationException($"Instance-seg class id {c.ClassId} is outside the supported 0..254 range for the byte class-mask output.");
+                if (!double.IsFinite(c.CenterX) || !double.IsFinite(c.CenterY) || !double.IsFinite(c.Width) || !double.IsFinite(c.Height) || c.Width <= 0 || c.Height <= 0)
+                    throw new InvalidOperationException($"Instance-seg row {i} must have finite center coordinates and positive width/height; received cx={c.CenterX}, cy={c.CenterY}, w={c.Width}, h={c.Height}.");
                 var x1 = c.CenterX - c.Width / 2; var y1 = c.CenterY - c.Height / 2;
                 var x2 = c.CenterX + c.Width / 2; var y2 = c.CenterY + c.Height / 2;
                 if (coordinates == "normalized") { x1 *= inputWidth; x2 *= inputWidth; y1 *= inputHeight; y2 *= inputHeight; }
@@ -347,7 +386,8 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
                 var instanceMask = InferenceStats.ComposeYoloSegMask(
                     protoValues, maskDim, protoH, protoW, c.MaskCoeffs,
                     mapping.ToInputX(left), mapping.ToInputY(top), mapping.ToInputX(right), mapping.ToInputY(bottom),
-                    mapping, maskThreshold);
+                    mapping, maskThreshold, cancellationToken);
+                var instanceId = StableInstanceId(c.ClassId, left, top, right, bottom);
                 var area = 0;
                 var instanceOverlapPixels = 0;
                 var compositeOwnerPixels = 0;
@@ -356,6 +396,7 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
                 var runLength = 0;
                 for (var p = 0; p < instanceMask.Length; p++)
                 {
+                    if ((p & 0xFFF) == 0) cancellationToken.ThrowIfCancellationRequested();
                     var value = instanceMask[p] == 0 ? 0 : 1;
                     if (value != runValue)
                     {
@@ -386,10 +427,10 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
                     new VisionCircle((left + right) / 2, (top + bottom) / 2, Math.Sqrt(w * w + h * h) / 2),
                     new VisionRectangle2D(left, top, w, h), c.Score, c.ClassId));
                 var label = labels.Length > c.ClassId ? labels[c.ClassId] : $"class_{c.ClassId}";
-                instancePayload.Add(new { index = i, classId = c.ClassId, label, score = c.Score, x1 = left, y1 = top, x2 = right, y2 = bottom, area,
+                instancePayload.Add(new { instanceId, index = i, classId = c.ClassId, label, score = c.Score, x1 = left, y1 = top, x2 = right, y2 = bottom, area,
                     overlapPixelCount = instanceOverlapPixels, compositeOwnerPixelCount = compositeOwnerPixels,
                     maskRuns = maskRuns?.ToArray() });
-                ownershipPayload.Add(new { instanceIndex = i, classId = c.ClassId, compositeOwnerPixelCount = compositeOwnerPixels, overlapPixelCount = instanceOverlapPixels });
+                ownershipPayload.Add(new { instanceId, instanceIndex = i, classId = c.ClassId, compositeOwnerPixelCount = compositeOwnerPixels, overlapPixelCount = instanceOverlapPixels });
             }
 
             var overlapPixelCount = overlapOwnerCounts.Count(count => count > 0);
@@ -426,7 +467,7 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
             try
             {
                 maskMat.SetArray(combined);
-                overlay = OnnxSegmentationNode.BuildOverlay(source, maskMat, maskClassOffset: 1);
+                overlay = OnnxSegmentationNode.BuildOverlay(source, maskMat, maskClassOffset: 1, zeroIsUnlabelled: true);
             }
             catch { maskMat.Dispose(); throw; }
             return ValueTask.FromResult(new NodeExecutorResult(
@@ -452,6 +493,24 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
     private static readonly JsonSerializerOptions InstanceJsonOptions = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     private const int ContourPointBudget = 2000;
+
+    /// <summary>
+    /// Deterministic content id for one emitted instance. Keyed by class and quantized source
+    /// geometry so the same instance keeps its id regardless of NMS ordering, while two
+    /// same-class instances still differ. IDs are not tracker identities across frames.
+    /// </summary>
+    private static string StableInstanceId(int classId, double left, double top, double right, double bottom)
+    {
+        var key = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{classId}:{Math.Round(left, 1):0.0}:{Math.Round(top, 1):0.0}:{Math.Round(right, 1):0.0}:{Math.Round(bottom, 1):0.0}");
+        var hash = 14695981039346656037UL;
+        foreach (var ch in key)
+        {
+            hash ^= ch;
+            hash *= 1099511628211UL;
+        }
+        return $"inst-{hash:x16}";
+    }
 
     /// <summary>
     /// Largest external ring of one instance mask, indexed like the matching detection so the two

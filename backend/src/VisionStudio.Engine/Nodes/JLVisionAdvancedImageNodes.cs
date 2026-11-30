@@ -92,10 +92,11 @@ public sealed class JLVisionWorldPlaneNode : IVisionNodeExecutor
             using var mapColumns = JLVisionImages.FromMat(columnsImage.Mat);
             using var map = mapRows.RealToVectorField(mapColumns, "vector_field_absolute");
             using var mapped = source.MapImage(map); outputs["image"] = AdvancedJl.Image(mapped);
-            var mask = BuildValidMask(rowsImage.Mat, columnsImage.Mat, sourceImage.Width, sourceImage.Height);
+            var mask = BuildValidMask(rowsImage.Mat, columnsImage.Mat, sourceImage.Width, sourceImage.Height, cancellationToken);
             outputs["validMask"] = VisionValue.Image(mask);
-            outputs["validPixelCount"] = VisionValue.Integer(CountValid(mask.Mat, 255));
-            outputs["invalidPixelCount"] = VisionValue.Integer(mask.Width * mask.Height - CountValid(mask.Mat, 255));
+            var validPixels = (long)OpenCvSharp.Cv2.CountNonZero(mask.Mat);
+            outputs["validPixelCount"] = VisionValue.Integer(validPixels);
+            outputs["invalidPixelCount"] = VisionValue.Integer((long)mask.Width * mask.Height - validPixels);
             outputs["unit"] = VisionValue.String(info.Unit);
             outputs["mapInfo"] = VisionValue.String(mapInfoJson);
         }
@@ -140,10 +141,11 @@ public sealed class JLVisionWorldPlaneNode : IVisionNodeExecutor
                         using (var mappedTyped = new JlImage(mapped)) outputs["image"] = AdvancedJl.Image(mappedTyped);
                         using var rowsMat = JLVisionImages.ToMat(mapRows);
                         using var columnsMat = JLVisionImages.ToMat(mapColumns);
-                        var mask = BuildValidMask(rowsMat, columnsMat, source.Width, source.Height);
+                        var mask = BuildValidMask(rowsMat, columnsMat, source.Width, source.Height, cancellationToken);
                         outputs["validMask"] = VisionValue.Image(mask);
-                        outputs["validPixelCount"] = VisionValue.Integer(CountValid(mask.Mat, 255));
-                        outputs["invalidPixelCount"] = VisionValue.Integer(mask.Width * mask.Height - CountValid(mask.Mat, 255));
+                        var validPixels = (long)OpenCvSharp.Cv2.CountNonZero(mask.Mat);
+                        outputs["validPixelCount"] = VisionValue.Integer(validPixels);
+                        outputs["invalidPixelCount"] = VisionValue.Integer((long)mask.Width * mask.Height - validPixels);
                     }
                 }
                 else
@@ -164,31 +166,21 @@ public sealed class JLVisionWorldPlaneNode : IVisionNodeExecutor
         }
         return ValueTask.FromResult(AdvancedJl.Result(node, operation, outputs));
     }
-    private static VisionImage BuildValidMask(Mat rows, Mat columns, int sourceWidth, int sourceHeight)
+    private static VisionImage BuildValidMask(Mat rows, Mat columns, int sourceWidth, int sourceHeight, CancellationToken cancellationToken)
     {
-        var height = rows.Height;
-        var width = rows.Width;
-        var mask = new Mat(height, width, MatType.CV_8UC1, Scalar.All(0));
-        for (var y = 0; y < height; y++)
-        for (var x = 0; x < width; x++)
-        {
-            var row = rows.At<float>(y, x);
-            var column = columns.At<float>(y, x);
-            if (float.IsFinite(row) && float.IsFinite(column) && row >= 0 && column >= 0 && row <= sourceHeight - 1 && column <= sourceWidth - 1)
-                mask.Set(y, x, (byte)255);
-        }
+        cancellationToken.ThrowIfCancellationRequested();
+        // InRange is a vectorized pass and rejects NaN (all comparisons false) and +/-Inf
+        // (outside the bounds), so a 100 MP map does not need per-pixel managed loops.
+        using var validRows = new Mat();
+        using var validColumns = new Mat();
+        OpenCvSharp.Cv2.InRange(rows, Scalar.All(0), Scalar.All(sourceHeight - 1), validRows);
+        cancellationToken.ThrowIfCancellationRequested();
+        OpenCvSharp.Cv2.InRange(columns, Scalar.All(0), Scalar.All(sourceWidth - 1), validColumns);
+        cancellationToken.ThrowIfCancellationRequested();
+        var mask = new Mat(rows.Rows, rows.Cols, MatType.CV_8UC1);
+        OpenCvSharp.Cv2.BitwiseAnd(validRows, validColumns, mask);
+        cancellationToken.ThrowIfCancellationRequested();
         return VisionImage.Own(mask);
-    }
-
-    private static long CountValid(Mat mask, byte value)
-    {
-        long count = 0;
-        var rows = mask.Rows;
-        var cols = mask.Cols;
-        for (var y = 0; y < rows; y++)
-        for (var x = 0; x < cols; x++)
-            if (mask.At<byte>(y, x) == value) count++;
-        return count;
     }
 
     private static JlTuple CameraParameters(string json)
@@ -211,7 +203,20 @@ public sealed class JLVisionRestorationNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         var operation = AdvancedJl.Choice(node, "operator", "harmonic", "harmonic", "inpaintingCt", "inpaintingMcf", "inpaintingCed", "inpaintingAniso", "wiener", "wienerNi", "psfMotion", "psfDefocus");
+        // 迭代修复是单次原生调用，循环在里面，外部取消只能在调用前后生效；
+        // 预算负责把“能跑但跑太久”的参数在启动前拒绝，并在返回后给出实际耗时。
+        var maxIterationsBudget = node.GetInt("maxIterations", 0);
+        if (maxIterationsBudget is < 0 or > 100000)
+            throw new InvalidOperationException("jlvision.restoration maxIterations must be 0 (operator value) or within 1..100000.");
+        var requestedIterations = node.GetInt("iterations", 10);
+        if (maxIterationsBudget > 0 && requestedIterations > maxIterationsBudget)
+            throw new InvalidOperationException(
+                $"jlvision.restoration.iterationBudgetExceeded: iterations={requestedIterations} exceeds maxIterations={maxIterationsBudget}.");
+        var timeBudgetMs = node.GetDouble("timeBudgetMs", 0);
+        if (!double.IsFinite(timeBudgetMs) || timeBudgetMs is < 0 or > 3_600_000)
+            throw new InvalidOperationException("jlvision.restoration timeBudgetMs must be 0 (off) or within 1..3600000.");
         JlImage? image = null; JlImage? second = null; JlImage? third = null; JlRegion? region = null; JlImage? result = null;
         try
         {
@@ -261,10 +266,20 @@ public sealed class JLVisionRestorationNode : IVisionNodeExecutor
                         third = JLVisionImages.FromMat(filtered.Mat); result = image.WienerFilter(second!, third); break;
                 }
             }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (timeBudgetMs > 0 && timer.Elapsed.TotalMilliseconds > timeBudgetMs)
+                throw new InvalidOperationException(
+                    $"jlvision.restoration.timeBudgetExceeded: operator '{operation}' took {timer.Elapsed.TotalMilliseconds:0} ms, above timeBudgetMs={timeBudgetMs:0}. Reduce iterations or the ROI.");
+            using (var resultMat = JLVisionImages.ToMat(result!))
+                if (!AdvancedImageValidation.FiniteFloatImage(resultMat))
+                    throw new InvalidOperationException(
+                        $"jlvision.restoration.invalidRestorationResult: operator '{operation}' produced NaN or infinite pixels; the input may not satisfy this model's assumptions.");
             using var outputs = new AdvancedJl.OwnedOutputs { ["image"] = AdvancedJl.Image(result!) };
             var outputImage = outputs["image"].Require<IVisionImage>("image");
             outputs["width"] = VisionValue.Integer(outputImage.Width);
             outputs["height"] = VisionValue.Integer(outputImage.Height);
+            outputs["elapsedMs"] = VisionValue.Double(timer.Elapsed.TotalMilliseconds);
+            outputs["iterationBudget"] = VisionValue.Integer(maxIterationsBudget);
             return ValueTask.FromResult(AdvancedJl.Result(node, operation, outputs));
         }
         finally { result?.Dispose(); region?.Dispose(); third?.Dispose(); second?.Dispose(); image?.Dispose(); }
@@ -315,11 +330,34 @@ public sealed class JLVisionSurfaceNode : IVisionNodeExecutor
                     break;
             }
             var isShading = operation == "shadeHeightField";
+            using var resultMat = JLVisionImages.ToMat(result!);
+            if (!AdvancedImageValidation.FiniteFloatImage(resultMat))
+                throw new InvalidOperationException(
+                    $"jlvision.surface.invalidSurfaceResult: operator '{operation}' produced NaN or infinite values; the gradient field or lighting model may be inconsistent.");
+            var zeroHeightRatio = 0d;
+            var heightMin = 0d;
+            var heightMax = 0d;
+            if (!isShading)
+            {
+                OpenCvSharp.Cv2.MinMaxLoc(resultMat, out heightMin, out heightMax);
+                if (resultMat.Depth() == MatType.CV_32F)
+                {
+                    resultMat.GetArray(out float[] heights);
+                    zeroHeightRatio = heights.Length == 0 ? 0 : heights.LongCount(value => Math.Abs(value) <= 1e-9) / (double)heights.Length;
+                }
+            }
             using var outputs = new AdvancedJl.OwnedOutputs { ["image"] = AdvancedJl.Image(result!),
                 ["resultKind"] = VisionValue.String(isShading ? "shading" : "relativeHeight"),
                 ["unit"] = VisionValue.String(isShading ? "intensity" : "relative") };
             // The workflow ownership table deduplicates aliases by reference.
             outputs[isShading ? "shadingImage" : "heightField"] = outputs["image"];
+            if (!isShading)
+            {
+                outputs["heightMin"] = VisionValue.Double(heightMin);
+                outputs["heightMax"] = VisionValue.Double(heightMax);
+                outputs["heightRange"] = VisionValue.Double(heightMax - heightMin);
+                outputs["zeroHeightRatio"] = VisionValue.Double(zeroHeightRatio);
+            }
             return ValueTask.FromResult(AdvancedJl.Result(node, operation, outputs));
         }
         finally { result?.Dispose(); }

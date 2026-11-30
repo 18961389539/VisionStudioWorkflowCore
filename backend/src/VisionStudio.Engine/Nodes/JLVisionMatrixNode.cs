@@ -70,7 +70,22 @@ public sealed class JLVisionMatrixNode : IVisionNodeExecutor
         if (result.Extra is not null)
             foreach (var (name, value) in result.Extra) values[name] = value;
         var conditioningOperator = key is "invert" or "invertMod" or "solve" or "eigenvaluesSymmetric" or "generalizedEigenvaluesSymmetric" or "decompose" or "orthogonalDecompose";
-        var conditionNumber = conditioningOperator ? JlMatrixOperations.TryConditionNumber(a) : null;
+        var maxConditionDimension = node.GetInt("maxConditionDimension", 256);
+        if (maxConditionDimension is < 1 or > 1024)
+            throw new InvalidOperationException("jlvision.matrixOp maxConditionDimension must be within 1..1024.");
+        var matrixSize = 0;
+        if (a is not null)
+        {
+            a.GetSizeMatrix(out var inputRows, out var inputColumns);
+            matrixSize = Math.Max(inputRows, inputColumns);
+        }
+        var conditioningAvailable = conditioningOperator && matrixSize > 0 && matrixSize <= maxConditionDimension;
+        var conditionNumber = conditioningAvailable ? JlMatrixOperations.TryConditionNumber(a!) : null;
+        var conditioningReason = !conditioningOperator ? "not-applicable"
+            : matrixSize == 0 ? "no-input"
+            : matrixSize > maxConditionDimension ? $"dimension-exceeds-{maxConditionDimension}"
+            : conditionNumber is null ? "singular"
+            : "available";
         if (conditionNumber is not null)
         {
             if (double.IsFinite(conditionNumber.Value)) values["conditionNumber"] = conditionNumber.Value;
@@ -88,11 +103,13 @@ public sealed class JLVisionMatrixNode : IVisionNodeExecutor
             ["plot"] = VisionValue.Contours(new[] { BuildPlot(result.Matrix, result.Value) }),
             ["rows"] = VisionValue.Integer(result.Matrix?.GetLength(0) ?? 0),
             ["columns"] = VisionValue.Integer(result.Matrix?.GetLength(1) ?? 0),
+            ["conditioningAvailable"] = VisionValue.Boolean(conditioningAvailable),
+            ["conditioningReason"] = VisionValue.String(conditioningReason),
             ["diagnostics"] = VisionValue.String(JLVisionNodeSupport.Diagnostics(
                 node.Type, "standard", 0, ("operator", key), ("value", result.Value),
                 ("resultRows", result.Matrix?.GetLength(0) ?? 0), ("resultColumns", result.Matrix?.GetLength(1) ?? 0),
                 ("conditionNumber", conditionNumber), ("illConditioned", conditionNumber is >= 1e12),
-                ("conditioningAvailable", conditionNumber is not null), ("scalarRole", scalarRole),
+                ("conditioningAvailable", conditioningAvailable), ("conditioningReason", conditioningReason), ("maxConditionDimension", maxConditionDimension), ("scalarRole", scalarRole),
                 ("previewRows", Math.Min(128, result.Matrix?.GetLength(0) ?? 1)), ("previewColumns", Math.Min(128, result.Matrix?.GetLength(1) ?? 1)),
                 ("previewTruncated", result.Matrix is { } preview && (preview.GetLength(0) > 128 || preview.GetLength(1) > 128)),
                 ("plotSampleLimit", 64), ("plotCoordinates", "调试曲线按幅值归一化，非原始几何坐标")))
@@ -109,6 +126,9 @@ public sealed class JLVisionMatrixNode : IVisionNodeExecutor
             ["values"] = values,
             ["conditionNumber"] = conditionNumber,
             ["illConditioned"] = conditionNumber is >= 1e12,
+            ["conditioningAvailable"] = conditioningAvailable,
+            ["conditioningReason"] = conditioningReason,
+            ["maxConditionDimension"] = maxConditionDimension,
             ["scalarRole"] = scalarRole
         };
         return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));

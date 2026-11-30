@@ -340,6 +340,20 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
 
         var closed = node.GetBool("closedReference", true);
         var autoRotation = node.GetBool("autoInitialRotation", true);
+        // 残差门与双向评估：单向距离对"实测缺特征"天然不敏感，必须反向再查一遍。
+        var maxRmsError = node.GetDouble("maxRmsError", 0);
+        var maxMeanError = node.GetDouble("maxMeanError", 0);
+        var maxPointError = node.GetDouble("maxPointError", 0);
+        if (!double.IsFinite(maxRmsError) || maxRmsError < 0 || !double.IsFinite(maxMeanError) || maxMeanError < 0
+            || !double.IsFinite(maxPointError) || maxPointError < 0)
+            throw new InvalidOperationException("measure.bestFitAlign maxRmsError/maxMeanError/maxPointError must be finite and >= 0 (0 disables).");
+        var residualGateEnabled = maxRmsError > 0 || maxMeanError > 0 || maxPointError > 0;
+        var maxNearestEvaluations = node.GetDouble("maxNearestEvaluations", 50_000_000);
+        if (!double.IsFinite(maxNearestEvaluations) || maxNearestEvaluations is < 1000 or > 2_000_000_000)
+            throw new InvalidOperationException("measure.bestFitAlign maxNearestEvaluations must be within 1000..2000000000.");
+        var timeBudgetMs = node.GetDouble("timeBudgetMs", 0);
+        if (!double.IsFinite(timeBudgetMs) || timeBudgetMs is < 0 or > 600_000)
+            throw new InvalidOperationException("measure.bestFitAlign timeBudgetMs must be within 0..600000 (0 disables).");
 
         if (measuredRaw.Count < 3 || referenceRaw.Count < 3)
         {
@@ -392,6 +406,32 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
             }));
         var rms = measured.Length > 0 ? Math.Sqrt(residualSquares / measured.Length) : 0;
         var mean = measured.Length > 0 ? residualSum / measured.Length : 0;
+        // 反向残差：理论轮廓点到"实测对齐后折线"的距离，识别实测侧缺失/遮挡的特征。
+        var alignedThinned = new VisionPoint2D[measured.Length];
+        for (var index = 0; index < measured.Length; index++) alignedThinned[index] = current.Apply(measured[index]);
+        var reverseSquares = 0d; var reverseSum = 0d; var reverseMax = 0d;
+        for (var index = 0; index < reference.Length; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (distance, _) = BestFitMath.NearestOnPolyline(alignedThinned, closed, reference[index]);
+            reverseSquares += distance * distance;
+            reverseSum += distance;
+            if (distance > reverseMax) reverseMax = distance;
+        }
+        var reverseRms = reference.Length > 0 ? Math.Sqrt(reverseSquares / reference.Length) : 0;
+        var reverseMean = reference.Length > 0 ? reverseSum / reference.Length : 0;
+        var symmetricRms = measured.Length + reference.Length > 0
+            ? Math.Sqrt((residualSquares + reverseSquares) / (measured.Length + reference.Length)) : 0;
+        var symmetricMax = Math.Max(residualMax, reverseMax);
+        // 最近段比较次数按 ICP 主循环估算；超过预算时明确标记为不可用于 GD&T 放行。
+        var nearestEvaluations = (double)((long)measured.Length * reference.Length * Math.Max(1, iterations)
+            + (long)(measured.Length + reference.Length) * reference.Length);
+        var evaluationBudgetExceeded = nearestEvaluations > maxNearestEvaluations;
+        var timeBudgetExceeded = timeBudgetMs > 0 && timer.Elapsed.TotalMilliseconds > timeBudgetMs;
+        var symmetricMean = (mean + reverseMean) / 2;
+        var residualWithinTolerance = (maxRmsError <= 0 || symmetricRms <= maxRmsError)
+            && (maxMeanError <= 0 || symmetricMean <= maxMeanError)
+            && (maxPointError <= 0 || symmetricMax <= maxPointError);
         var scaleDeviation = current.Scale - 1;
         var scaleGateEnabled = !allowScale || scaleTolerance > 0 || minScale > 0 || maxScale > 0;
         var scaleWithinTolerance = !allowScale
@@ -399,9 +439,17 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
             : (scaleTolerance <= 0 || Math.Abs(scaleDeviation) <= scaleTolerance + 1e-12)
               && (minScale <= 0 || current.Scale >= minScale - 1e-12)
               && (maxScale <= 0 || current.Scale <= maxScale + 1e-12);
-        var found = converged && scaleWithinTolerance && double.IsFinite(rms) && double.IsFinite(residualMax)
+        var finiteTransform = double.IsFinite(rms) && double.IsFinite(reverseRms) && double.IsFinite(residualMax)
             && double.IsFinite(current.A) && double.IsFinite(current.B) && double.IsFinite(current.C)
             && double.IsFinite(current.D) && double.IsFinite(current.Tx) && double.IsFinite(current.Ty);
+        var found = converged && scaleWithinTolerance && residualWithinTolerance
+            && !evaluationBudgetExceeded && !timeBudgetExceeded && finiteTransform;
+        var reason = found ? "ok"
+            : evaluationBudgetExceeded ? "nearest-evaluation-budget-exceeded"
+            : timeBudgetExceeded ? "time-budget-exceeded"
+            : !scaleWithinTolerance ? allowScale ? "scale-outside-tolerance" : "rigid-scale-violated"
+            : !residualWithinTolerance ? "residual-gate-exceeded"
+            : "not-converged-or-non-finite";
 
         var alignedPoints = new VisionPoint2D[measuredRaw.Count];
         for (var index = 0; index < measuredRaw.Count; index++)
@@ -425,13 +473,17 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
             ["rigidScaleEnforced"] = !allowScale, ["scaleTolerance"] = scaleTolerance,
             ["minScale"] = minScale, ["maxScale"] = maxScale,
             ["rmsError"] = rms, ["maxError"] = residualMax, ["meanError"] = mean,
+            ["reverseRmsError"] = reverseRms, ["reverseMaxError"] = reverseMax, ["reverseMeanError"] = reverseMean,
+            ["symmetricRmsError"] = symmetricRms, ["symmetricMaxError"] = symmetricMax, ["symmetricMeanError"] = symmetricMean,
+            ["residualGateEnabled"] = residualGateEnabled, ["residualWithinTolerance"] = residualWithinTolerance,
+            ["maxRmsError"] = maxRmsError, ["maxMeanError"] = maxMeanError, ["maxPointError"] = maxPointError,
+            ["nearestEvaluations"] = nearestEvaluations, ["maxNearestEvaluations"] = maxNearestEvaluations,
+            ["evaluationBudgetExceeded"] = evaluationBudgetExceeded, ["timeBudgetMs"] = timeBudgetMs,
+            ["timeBudgetExceeded"] = timeBudgetExceeded,
             ["inlierCount"] = inliers, ["pointCount"] = measuredRaw.Count, ["iterations"] = iterations,
             ["converged"] = converged,
             ["thinningMethod"] = "arcLength", ["residualHotspotsJson"] = residualHotspotsJson,
-            ["found"] = found,
-            ["reason"] = found ? "ok" : !scaleWithinTolerance
-                ? allowScale ? "scale-outside-tolerance" : "rigid-scale-violated"
-                : "not-converged-or-non-finite",
+            ["found"] = found, ["reason"] = reason,
             ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
             ["algorithmBackend"] = "managed"
         };
@@ -444,6 +496,13 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
             ("scaleGateEnabled", scaleGateEnabled), ("scaleWithinTolerance", scaleWithinTolerance),
             ("scaleTolerance", scaleTolerance), ("minScale", minScale), ("maxScale", maxScale),
             ("rmsError", rms), ("maxError", residualMax), ("meanError", mean),
+            ("reverseRmsError", reverseRms), ("reverseMaxError", reverseMax),
+            ("symmetricRmsError", symmetricRms), ("symmetricMaxError", symmetricMax),
+            ("residualGateEnabled", residualGateEnabled), ("residualWithinTolerance", residualWithinTolerance),
+            ("maxRmsError", maxRmsError), ("maxMeanError", maxMeanError), ("maxPointError", maxPointError),
+            ("nearestEvaluations", nearestEvaluations), ("maxNearestEvaluations", maxNearestEvaluations),
+            ("evaluationBudgetExceeded", evaluationBudgetExceeded), ("timeBudgetMs", timeBudgetMs),
+            ("timeBudgetExceeded", timeBudgetExceeded), ("reason", reason),
             ("inlierCount", inliers), ("thinningMethod", "arcLength"),
             ("residualHotspotCount", Math.Min(10, hotspots.Count)),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
@@ -462,12 +521,22 @@ public sealed class BestFitAlignNode : IVisionNodeExecutor
                 ["scaleGateEnabled"] = VisionValue.Boolean(scaleGateEnabled),
                 ["scaleWithinTolerance"] = VisionValue.Boolean(scaleWithinTolerance),
                 ["rigidScaleEnforced"] = VisionValue.Boolean(!allowScale),
-                ["reason"] = VisionValue.String(found ? "ok" : !scaleWithinTolerance
-                    ? allowScale ? "scale-outside-tolerance" : "rigid-scale-violated"
-                    : "not-converged-or-non-finite"),
+                ["reason"] = VisionValue.String(reason),
                 ["rmsError"] = VisionValue.Double(rms),
                 ["maxError"] = VisionValue.Double(residualMax),
                 ["meanError"] = VisionValue.Double(mean),
+                ["reverseRmsError"] = VisionValue.Double(reverseRms),
+                ["reverseMaxError"] = VisionValue.Double(reverseMax),
+                ["reverseMeanError"] = VisionValue.Double(reverseMean),
+                ["symmetricRmsError"] = VisionValue.Double(symmetricRms),
+                ["symmetricMaxError"] = VisionValue.Double(symmetricMax),
+                ["symmetricMeanError"] = VisionValue.Double(symmetricMean),
+                ["residualGateEnabled"] = VisionValue.Boolean(residualGateEnabled),
+                ["residualWithinTolerance"] = VisionValue.Boolean(residualWithinTolerance),
+                ["nearestEvaluations"] = VisionValue.Double(nearestEvaluations),
+                ["maxNearestEvaluations"] = VisionValue.Double(maxNearestEvaluations),
+                ["evaluationBudgetExceeded"] = VisionValue.Boolean(evaluationBudgetExceeded),
+                ["timeBudgetExceeded"] = VisionValue.Boolean(timeBudgetExceeded),
                 ["thinningMethod"] = VisionValue.String("arcLength"),
                 ["residualHotspotsJson"] = VisionValue.String(residualHotspotsJson),
                 ["inlierCount"] = VisionValue.Integer(inliers),
@@ -536,9 +605,16 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
         if (maxIterations is < 1 or > 1000)
             throw new InvalidOperationException("measure.fitCircleFixedRadius maxIterations must be within 1..1000.");
 
-        var maxRadial = node.GetDouble("maxRadialError", 0);
+        // 新名字与实测输出 maxRadialError 解耦；旧参数名保留为别名。
+        var maxRadial = node.GetDouble("maxAllowedRadialError", node.GetDouble("maxRadialError", 0));
         if (!double.IsFinite(maxRadial) || maxRadial is < 0 or > 1_000_000)
-            throw new InvalidOperationException("measure.fitCircleFixedRadius maxRadialError must be within 0..1000000 (0 disables).");
+            throw new InvalidOperationException("measure.fitCircleFixedRadius maxAllowedRadialError must be within 0..1000000 (0 disables).");
+        var minArcCoverage = node.GetDouble("minArcCoverageDeg", 0);
+        if (!double.IsFinite(minArcCoverage) || minArcCoverage is < 0 or > 359)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius minArcCoverageDeg must be within 0..359 (0 disables).");
+        var maxCenterUncertainty = node.GetDouble("maxCenterUncertainty", 0);
+        if (!double.IsFinite(maxCenterUncertainty) || maxCenterUncertainty is < 0 or > 1_000_000)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius maxCenterUncertainty must be within 0..1000000 (0 disables).");
 
         var tolerance = node.GetDouble("tolerancePx", 1e-6);
         if (!double.IsFinite(tolerance) || tolerance is <= 0 or > 1)
@@ -620,13 +696,23 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
             angles[index] = Math.Atan2(dy, dx) * 180 / Math.PI;
         }
         var arcCoverageDeg = ArcCoverageDeg(angles);
+        // 短弧的可观测性：圆心沿角平分线的约束随覆盖角减小而变弱，用与 arcFit 相同的杠杆倍率表述。
+        var halfSweepRad = Math.Max(1e-9, arcCoverageDeg / 2 * Math.PI / 180);
+        var lever = Math.Max(1e-9, 1 - Math.Cos(halfSweepRad));
+        var centerUncertaintyPx = bestRms / lever;
+        var arcCoverageOk = minArcCoverage <= 0 || arcCoverageDeg + 1e-9 >= minArcCoverage;
+        var observabilityOk = maxCenterUncertainty <= 0 || centerUncertaintyPx <= maxCenterUncertainty;
         var rmsPassed = maxRms <= 0 || bestRms <= maxRms;
         var radialPassed = maxRadial <= 0 || tooCloseCount == 0 && tooFarCount == 0;
-        var gatesEnabled = maxRms > 0 || maxRadial > 0;
-        var withinTolerance = rmsPassed && radialPassed;
+        var gatesEnabled = maxRms > 0 || maxRadial > 0 || minArcCoverage > 0 || maxCenterUncertainty > 0;
+        var withinTolerance = rmsPassed && radialPassed && arcCoverageOk && observabilityOk;
         // 未收敛的圆心只是迭代历史最优，不能参与判定；收敛后才看公差。
         var found = converged && withinTolerance;
-        var reason = !converged ? "not-converged" : !rmsPassed ? "rms-exceeded" : !radialPassed ? "radial-error-exceeded" : "ok";
+        var reason = !converged ? "not-converged"
+            : !arcCoverageOk ? "arc-coverage-insufficient"
+            : !observabilityOk ? "center-observability-weak"
+            : !rmsPassed ? "rms-exceeded"
+            : !radialPassed ? "radial-error-exceeded" : "ok";
         var evaluationState = !converged ? "fail" : !gatesEnabled ? "not-evaluated" : withinTolerance ? "pass" : "fail";
         timer.Stop();
 
@@ -635,9 +721,12 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
             ("radius", radius), ("centerX", cx), ("centerY", cy),
             ("rmsError", bestRms), ("maxError", maxError), ("pointCount", points.Count),
             ("iterations", iterations), ("converged", converged), ("withinTolerance", withinTolerance),
-            ("maxRmsError", maxRms), ("maxRadialError", maxRadial),
+            ("maxRmsError", maxRms), ("maxAllowedRadialError", maxRadial),
             ("tooCloseCount", tooCloseCount), ("tooFarCount", tooFarCount),
             ("minSignedError", minSigned), ("maxSignedError", maxSigned), ("arcCoverageDeg", arcCoverageDeg),
+            ("minArcCoverageDeg", minArcCoverage), ("arcCoverageOk", arcCoverageOk),
+            ("centerUncertaintyPx", centerUncertaintyPx), ("maxCenterUncertainty", maxCenterUncertainty),
+            ("observabilityOk", observabilityOk), ("observabilityModel", "rms/(1-cos(coverage/2))"),
             ("found", found), ("reason", reason), ("evaluationState", evaluationState),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
 
@@ -660,6 +749,11 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
                 ["minSignedError"] = VisionValue.Double(minSigned),
                 ["maxSignedError"] = VisionValue.Double(maxSigned),
                 ["arcCoverageDeg"] = VisionValue.Double(arcCoverageDeg),
+                ["minArcCoverageDeg"] = VisionValue.Double(minArcCoverage),
+                ["arcCoverageOk"] = VisionValue.Boolean(arcCoverageOk),
+                ["centerUncertaintyPx"] = VisionValue.Double(centerUncertaintyPx),
+                ["maxCenterUncertainty"] = VisionValue.Double(maxCenterUncertainty),
+                ["observabilityOk"] = VisionValue.Boolean(observabilityOk),
                 ["residualsJson"] = VisionValue.String(JsonSerializer.Serialize(residuals.Select(value => Math.Round(value, 6)).ToArray())),
                 ["found"] = VisionValue.Boolean(found),
                 ["reason"] = VisionValue.String(reason),
@@ -671,9 +765,11 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
                 ["radius"] = radius, ["centerX"] = cx, ["centerY"] = cy,
                 ["rmsError"] = bestRms, ["maxError"] = maxError, ["pointCount"] = points.Count,
                 ["iterations"] = iterations, ["converged"] = converged,
-                ["withinTolerance"] = withinTolerance, ["maxRmsError"] = maxRms, ["maxRadialError"] = maxRadial,
+                ["withinTolerance"] = withinTolerance, ["maxRmsError"] = maxRms, ["maxAllowedRadialError"] = maxRadial,
                 ["tooCloseCount"] = tooCloseCount, ["tooFarCount"] = tooFarCount,
                 ["minSignedError"] = minSigned, ["maxSignedError"] = maxSigned, ["arcCoverageDeg"] = arcCoverageDeg,
+                ["minArcCoverageDeg"] = minArcCoverage, ["arcCoverageOk"] = arcCoverageOk,
+                ["centerUncertaintyPx"] = centerUncertaintyPx, ["observabilityOk"] = observabilityOk,
                 ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState,
                 ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics

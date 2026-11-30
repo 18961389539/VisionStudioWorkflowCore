@@ -88,9 +88,11 @@ public sealed class DetectionNumbersNode : IVisionNodeExecutor
 
         var detections = DetectionListInput.Read(context, cancellationToken);
         var values = new List<double>(detections.Count);
+        var sourceIndices = new List<int>(detections.Count);
         var skipped = 0;
-        foreach (var detection in detections)
+        for (var i = 0; i < detections.Count; i++)
         {
+            var detection = detections[i];
             double? value = field switch
             {
                 "x" => detection.X,
@@ -109,14 +111,20 @@ public sealed class DetectionNumbersNode : IVisionNodeExecutor
             if (!double.IsFinite(number))
                 throw new InvalidOperationException($"collection.detectionNumbers found a non-finite '{field}' on detection #{detection.Index}.");
             values.Add(number);
+            sourceIndices.Add(detection.SourceIndex ?? i);
         }
 
+        // 跳过可选字段后值列表变短，sourceIndicesJson 保留每个值对应的输入检测下标。
+        var sourceIndicesJson = JsonSerializer.Serialize(sourceIndices);
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
             ("field", field),
             ("count", values.Count),
             ("skipped", skipped),
-            ("detections", detections.Count));
+            ("detections", detections.Count),
+            ("xAnchor", field == "x" ? "detection-x" : "not-requested"),
+            ("yAnchor", field == "y" ? "detection-y" : "not-requested"),
+            ("sourceIndexRule", "input-order-preserved"));
 
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -124,9 +132,10 @@ public sealed class DetectionNumbersNode : IVisionNodeExecutor
                 ["numberList"] = VisionValue.NumberList(values),
                 ["count"] = VisionValue.Integer(values.Count),
                 ["skipped"] = VisionValue.Integer(skipped),
+                ["sourceIndicesJson"] = VisionValue.String(sourceIndicesJson),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
-            new Dictionary<string, object?> { ["field"] = field, ["count"] = values.Count, ["skipped"] = skipped, ["diagnostics"] = diagnostics }));
+            new Dictionary<string, object?> { ["field"] = field, ["count"] = values.Count, ["skipped"] = skipped, ["sourceIndicesJson"] = sourceIndicesJson, ["diagnostics"] = diagnostics }));
     }
 }
 
@@ -226,8 +235,9 @@ public sealed class StatisticsNode : IVisionNodeExecutor
             ["median"] = VisionValue.Double(median),
             ["range"] = VisionValue.Double(range),
             ["sum"] = VisionValue.Double(sum),
-            ["outOfSpecCount"] = VisionValue.Integer(outOfSpecCount)
+            ["specsConfigured"] = VisionValue.Boolean(enableLimits)
         };
+        if (enableLimits) outputs["outOfSpecCount"] = VisionValue.Integer(outOfSpecCount);
         var summary = new Dictionary<string, object?>
         {
             ["count"] = count,
@@ -238,8 +248,9 @@ public sealed class StatisticsNode : IVisionNodeExecutor
             ["median"] = median,
             ["deviation"] = sample ? "sample" : "population",
             ["capabilityMethod"] = capabilityMethod,
-            ["outOfSpecCount"] = outOfSpecCount
+            ["specsConfigured"] = enableLimits
         };
+        if (enableLimits) summary["outOfSpecCount"] = outOfSpecCount;
 
         var detail = new List<(string Key, object? Value)>
         {
@@ -310,8 +321,21 @@ public sealed class DetectionPointsNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 
         var detections = DetectionListInput.Read(context, cancellationToken);
-        var points = detections.Select(detection => new VisionPoint2D(detection.X, detection.Y)).ToArray();
-        var diagnostics = CoordinateValidation.Diagnostics(Type, ("count", points.Length), ("source", "detection center"));
+        // Circle 是明确的几何中心；X/Y 在不同生产者中可能是质心或左上角，不能一概当中心。
+        var circleCentres = 0;
+        var points = detections.Select(detection =>
+        {
+            var circle = detection.Circle;
+            if (double.IsFinite(circle.X) && double.IsFinite(circle.Y) && circle.Radius > 0)
+            {
+                circleCentres++;
+                return new VisionPoint2D(circle.X, circle.Y);
+            }
+            return new VisionPoint2D(detection.X, detection.Y);
+        }).ToArray();
+        var diagnostics = CoordinateValidation.Diagnostics(Type, ("count", points.Length),
+            ("source", "detection circle centre, X/Y fallback"),
+            ("circleCentreCount", circleCentres), ("xyFallbackCount", points.Length - circleCentres));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -461,21 +485,43 @@ public sealed class FitFromPointsNode : IVisionNodeExecutor
     private static (double CenterX, double CenterY, double Radius)? FitCircle(IReadOnlyList<VisionPoint2D> points, IReadOnlyList<int> indices)
     {
         if (indices.Count < 3) return null;
+        // 先平移到质心并按最大半径归一化，再做 Kåsa 代数拟合。
+        // 直接累加 x²+y² 在 1e9 级偏移或 1e-6 级尺度下会因平方和抵消丢失圆心/半径精度。
+        double meanX = 0, meanY = 0;
+        foreach (var index in indices) { meanX += points[index].X; meanY += points[index].Y; }
+        meanX /= indices.Count; meanY /= indices.Count;
+        double scale = 0;
+        foreach (var index in indices)
+        {
+            var distance = double.Hypot(points[index].X - meanX, points[index].Y - meanY);
+            if (distance > scale) scale = distance;
+        }
+        if (!double.IsFinite(scale) || scale <= 1e-12) return null;
+
         double sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, sxz = 0, syz = 0, sz = 0;
         foreach (var index in indices)
         {
-            var point = points[index];
-            var z = point.X * point.X + point.Y * point.Y;
-            sxx += point.X * point.X; sxy += point.X * point.Y; syy += point.Y * point.Y;
-            sx += point.X; sy += point.Y; sz += z;
-            sxz += point.X * z; syz += point.Y * z;
+            var u = (points[index].X - meanX) / scale;
+            var v = (points[index].Y - meanY) / scale;
+            var z = u * u + v * v;
+            sxx += u * u; sxy += u * v; syy += v * v;
+            sx += u; sy += v; sz += z;
+            sxz += u * z; syz += v * z;
         }
         var a = new double[3, 3] { { 2 * sxx, 2 * sxy, sx }, { 2 * sxy, 2 * syy, sy }, { 2 * sx, 2 * sy, indices.Count } };
         var b = new[] { sxz, syz, sz };
         var solution = Solve3By3(a, b);
         if (solution is null || solution.Any(value => !double.IsFinite(value))) return null;
-        var radius = indices.Select(index => double.Hypot(points[index].X - solution[0], points[index].Y - solution[1])).Average();
-        return double.IsFinite(radius) && radius > 0 ? (solution[0], solution[1], radius) : null;
+        double normalizedRadius = 0;
+        foreach (var index in indices)
+            normalizedRadius += double.Hypot((points[index].X - meanX) / scale - solution[0], (points[index].Y - meanY) / scale - solution[1]);
+        normalizedRadius /= indices.Count;
+        var centerX = meanX + solution[0] * scale;
+        var centerY = meanY + solution[1] * scale;
+        var radius = normalizedRadius * scale;
+        return double.IsFinite(centerX) && double.IsFinite(centerY) && double.IsFinite(radius) && radius > 0
+            ? (centerX, centerY, radius)
+            : null;
     }
 
     private static double Median(IReadOnlyList<double> values)

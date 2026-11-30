@@ -36,6 +36,10 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
         var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "bright", "bright", "dark", "any");
         var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend", "closestwidth");
         var minEdgeSegmentSamples = SubpixelEdgeCore.ClampedIntParameter(node, "minEdgeSegmentSamples", 0, 0, 100000);
+        var inputBitDepth = node.GetInt("inputBitDepth", 0);
+        if (inputBitDepth != 0 && inputBitDepth is < 8 or > 16)
+            throw new InvalidOperationException("measure.caliperWidth inputBitDepth must be 0 (auto) or within 8..16.");
+        var effectiveBitDepth = inputBitDepth > 0 ? inputBitDepth : source.Mat.Depth() == MatType.CV_16U ? 16 : 8;
         if (threshold is < 0 or > 255) throw new InvalidOperationException("Edge threshold must be within 0..255.");
         if (minimum < 0 || maximum < 0 || maximum > 0 && maximum < minimum)
             throw new InvalidOperationException("Width limits must satisfy 0 <= minWidth <= maxWidth; maxWidth=0 disables the upper limit.");
@@ -46,7 +50,7 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
 
         var roi = ContourNodesHelper.ResolveRoi(context, node);
         using var mask = roi?.BuildMaskForMeasurement(source.Mat.Size(), cancellationToken);
-        var gray = PreprocessImageHelpers.ToGray8(source.Mat, out var autoGray, out var owned);
+        var gray = PreprocessImageHelpers.ToGray8(source.Mat, out var autoGray, out var owned, inputBitDepth > 0 ? inputBitDepth : null);
         try
         {
             var (start, end, clamped, intersects) = SubpixelEdgeCore.ClampLine(search.Start, search.End, gray.Cols, gray.Rows);
@@ -76,7 +80,16 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
             }
             var longestContinuousSamples = segments.Count == 0 ? 0 : segments.Max(segment => segment.End - segment.Start + 1);
             var continuityRejected = 0;
-            var qualified = measurement.Pairs.Where(pair => pair.Width >= minimum - 1e-9
+            // 原生边对可能把同一对端点以不同顺序/重复返回；按端点集合去重，保留最强的一条。
+            static string EndpointKey(JLVisionPairMeasurement.Pair pair)
+                => string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"{Math.Min(pair.First, pair.Second):0.###}|{Math.Max(pair.First, pair.Second):0.###}");
+            var deduplicatedPairs = measurement.Pairs
+                .GroupBy(EndpointKey, StringComparer.Ordinal)
+                .Select(group => group.OrderByDescending(pair => pair.Strength).ThenBy(pair => pair.First).First())
+                .ToArray();
+            var duplicatePairCount = measurement.Pairs.Count - deduplicatedPairs.Length;
+            var qualified = deduplicatedPairs.Where(pair => pair.Width >= minimum - 1e-9
                 && (maximum == 0 || pair.Width <= maximum + 1e-9)).ToArray();
             var qualifiedPairs = qualified.Where(pair =>
             {
@@ -107,6 +120,7 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
             var runnerUp = orderedPairs.Length > 1 ? orderedPairs[1] : (JLVisionPairMeasurement.Pair?)null;
             var selectedPairIndex = found ? Array.IndexOf(qualifiedPairs, selected) : -1;
             var runnerUpPairIndex = runnerUp is { } runnerUpPair ? Array.IndexOf(qualifiedPairs, runnerUpPair) : -1;
+            var runnerUpDistinctEndpoints = !found || runnerUp is not { } distinctRunnerUp || EndpointKey(distinctRunnerUp) != EndpointKey(selected);
             var reason = found ? "ok"
                 : qualified.Length > 0 ? "edge-pair-spans-mask-break"
                 : measurement.Pairs.Count > 0 ? "no-pair-within-width-range"
@@ -135,7 +149,11 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["continuityRejectedCount"] = VisionValue.Integer(continuityRejected),
                 ["minEdgeSegmentSamples"] = VisionValue.Integer(minEdgeSegmentSamples),
                 ["candidatePairCount"] = VisionValue.Integer(measurement.Pairs.Count),
+                ["duplicatePairCount"] = VisionValue.Integer(duplicatePairCount),
+                ["runnerUpDistinctEndpoints"] = VisionValue.Boolean(runnerUpDistinctEndpoints),
                 ["selectedPairIndex"] = VisionValue.Integer(selectedPairIndex),
+                ["inputBitDepth"] = VisionValue.Integer(effectiveBitDepth),
+                ["thresholdUnit"] = VisionValue.String("normalized-8bit"),
                 ["toleranceEnabled"] = VisionValue.Boolean(toleranceEnabled)
             };
             var widthDeviation = 0d;
@@ -189,6 +207,8 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ("maskBreakCount", maskBreaks.Count), ("continuityRejectedCount", continuityRejected),
                 ("minEdgeSegmentSamples", minEdgeSegmentSamples),
                 ("candidatePairCount", measurement.Pairs.Count), ("selectedPairIndex", selectedPairIndex),
+                ("duplicatePairCount", duplicatePairCount), ("runnerUpDistinctEndpoints", runnerUpDistinctEndpoints),
+                ("inputBitDepth", effectiveBitDepth), ("thresholdUnit", "normalized-8bit"),
                 ("runnerUpPairIndex", runnerUpPairIndex),
                 ("firstAmplitude", found ? selected.FirstAmplitude : null),
                 ("secondAmplitude", found ? selected.SecondAmplitude : null),
@@ -206,6 +226,8 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["firstAmplitude"] = found ? selected.FirstAmplitude : null,
                 ["secondAmplitude"] = found ? selected.SecondAmplitude : null,
                 ["candidatePairCount"] = measurement.Pairs.Count, ["pairCount"] = qualified.Length,
+                ["duplicatePairCount"] = duplicatePairCount, ["runnerUpDistinctEndpoints"] = runnerUpDistinctEndpoints,
+                ["inputBitDepth"] = effectiveBitDepth, ["thresholdUnit"] = "normalized-8bit",
                 ["selectedPairIndex"] = selectedPairIndex, ["runnerUpPairIndex"] = runnerUpPairIndex,
                 ["runnerUpWidth"] = runnerUp?.Width, ["runnerUpStrength"] = runnerUp?.Strength,
                 ["widthDeltaToRunnerUp"] = runnerUp is { } summaryRunnerUp ? Math.Abs(selected.Width - summaryRunnerUp.Width) : null,

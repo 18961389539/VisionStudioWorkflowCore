@@ -51,7 +51,7 @@ public sealed class VisionLoopStep : StepBodyAsync
                 return Task.FromResult(ExecutionResult.Next());
 
             case "break":
-                data.RequestLoopBreak(LoopNodeId);
+                data.RequestLoopBreak(LoopNodeId, SourceNodeId);
                 return Task.FromResult(ExecutionResult.Next());
 
             case "end":
@@ -96,8 +96,13 @@ public sealed class VisionLoopStep : StepBodyAsync
                         }
                         var sampledCondition = SampleCondition(data);
                         data.RecordLoopConditionSample(LoopNodeId, iterations, SourceNodeId, SourcePort, executed: true, condition: sampledCondition);
-                        condition = sampledCondition && (budget <= 0 || iterations < budget);
+                        // while shares repeat's hard wall-clock budget: the check runs before the
+                        // next iteration starts, so a slow body cannot extend past the deadline.
+                        var maxWallClockMs = data.RequireNode(LoopNodeId).GetInt("maxWallClockMs", 0);
+                        var timeBudgetExceeded = maxWallClockMs > 0 && data.LoopElapsedMs(LoopNodeId) >= maxWallClockMs;
+                        condition = sampledCondition && !timeBudgetExceeded && (budget <= 0 || iterations < budget);
                         if (broken) exitReason = "break";
+                        else if (timeBudgetExceeded) exitReason = "timeBudgetExceeded";
                         else if (!sampledCondition) exitReason = "conditionFalse";
                         else if (!condition) exitReason = "iterationLimit";
                     }

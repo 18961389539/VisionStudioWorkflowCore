@@ -140,10 +140,11 @@ public sealed class MetrologyNode : IVisionNodeExecutor
             };
 
             JlTuple? result = null;
+            double[]? rawValues = null;
             try
             {
                 result = model.GetMetrologyObjectResult(index, "all", resultNames, emptyValues);
-                ReadGeometry(spec.Type, result, entry);
+                ReadGeometry(spec.Type, result, entry, out rawValues);
             }
             catch (Exception ex) when (ex is JlOperatorException or JlTupleAccessException)
             {
@@ -163,7 +164,8 @@ public sealed class MetrologyNode : IVisionNodeExecutor
 
             if (found)
             {
-                var residual = TryResidual(model, index, spec.Type, entry);
+                // 残差必须用未舍入的原生几何计算；entry 里的值是 4 位小数展示副本。
+                var residual = TryResidual(model, index, spec.Type, rawValues);
                 entry["qualityUnknown"] = spec.Type is "ellipse" or "rectangle2";
                 entry["qualityStatus"] = spec.Type is "ellipse" or "rectangle2"
                     ? confirmUnknownQuality || spec.QualityConfirmed ? "manually-confirmed" : "unknown"
@@ -262,6 +264,8 @@ public sealed class MetrologyNode : IVisionNodeExecutor
             return new(index, spec.Name, spec.Type, false);
         double Get(string key) => Convert.ToDouble(entry[key], CultureInfo.InvariantCulture);
         var residual = entry.TryGetValue("residualPx", out var r) ? Convert.ToDouble(r, CultureInfo.InvariantCulture) : (double?)null;
+        var qualityStatus = entry.TryGetValue("qualityStatus", out var qs) ? qs as string : null;
+        var qualityKnown = qualityStatus is null ? (bool?)null : qualityStatus is not "unknown";
         if (spec.Type == "line")
         {
             var nx = Get("nx"); var ny = Get("ny"); var d = Get("distancePx");
@@ -277,16 +281,19 @@ public sealed class MetrologyNode : IVisionNodeExecutor
             var half = Math.Sqrt(Math.Pow(end.Column-start.Column, 2)+Math.Pow(end.Row-start.Row, 2))/2;
             var line = new VisionLine2D(new(cx-tx*half,cy-ty*half),new(cx+tx*half,cy+ty*half));
             return new(index, spec.Name, spec.Type, true, new(cx,cy), Line: line,
-                Pose: new(cx,cy,line.AngleDeg), ResidualPx: residual);
+                Pose: new(cx,cy,line.AngleDeg), ResidualPx: residual,
+                QualityStatus: qualityStatus, QualityKnown: qualityKnown);
         }
         var center = new VisionPoint2D(Get("column"),Get("row"));
         if (spec.Type == "circle") return new(index,spec.Name,spec.Type,true,center,new(center.X,center.Y,Get("radius")),
-            Pose: new(center.X,center.Y,0), ResidualPx: residual);
+            Pose: new(center.X,center.Y,0), ResidualPx: residual,
+            QualityStatus: qualityStatus, QualityKnown: qualityKnown);
         var width = 2*Get(spec.Type == "ellipse" ? "radius1" : "length1");
         var height = 2*Get(spec.Type == "ellipse" ? "radius2" : "length2");
         var angle = Get("phiDeg");
         return new(index,spec.Name,spec.Type,true,center,Rectangle:new(center.X,center.Y,width,height,angle),
-            Pose:new(center.X,center.Y,angle),ResidualPx:residual);
+            Pose:new(center.X,center.Y,angle),ResidualPx:residual,
+            QualityStatus: qualityStatus, QualityKnown: qualityKnown);
     }
 
     private static int AddObject(
@@ -342,7 +349,7 @@ public sealed class MetrologyNode : IVisionNodeExecutor
     /// rectangle2 → (row, column, phi, length1, length2)；
     /// line → (Ny, Nx, distance)，即 Hesse 法式的单位法向与有符号距离。
     /// </summary>
-    private static void ReadGeometry(string type, JlTuple result, Dictionary<string, object?> entry)
+    private static void ReadGeometry(string type, JlTuple result, Dictionary<string, object?> entry, out double[] rawValues)
     {
         var values = new double[Math.Min(result.Length, 6)];
         for (var i = 0; i < values.Length; i++)
@@ -350,6 +357,7 @@ public sealed class MetrologyNode : IVisionNodeExecutor
             try { values[i] = result[i].D; }
             catch (JlTupleAccessException) { values[i] = double.NaN; }
         }
+        rawValues = values;
 
         if (values.Any(value => !double.IsFinite(value))) { entry["found"] = false; return; }
         switch (type)
@@ -366,7 +374,9 @@ public sealed class MetrologyNode : IVisionNodeExecutor
                 entry["found"] = true;
                 entry["row"] = Round(values[0]);
                 entry["column"] = Round(values[1]);
-                entry["phiDeg"] = Round(values[2] * 180d / Math.PI);
+                // 原生 phi 在图像坐标（y 向下）中正角度为顺时针；统一成 roi.transform 的逆时针约定。
+                entry["phiDeg"] = Round(-values[2] * 180d / Math.PI);
+                entry["phiConvention"] = "image-ccw-deg";
                 entry["radius1"] = Round(values[3]);
                 entry["radius2"] = Round(values[4]);
                 entry["x"] = Round(values[1]);
@@ -376,7 +386,8 @@ public sealed class MetrologyNode : IVisionNodeExecutor
                 entry["found"] = true;
                 entry["row"] = Round(values[0]);
                 entry["column"] = Round(values[1]);
-                entry["phiDeg"] = Round(values[2] * 180d / Math.PI);
+                entry["phiDeg"] = Round(-values[2] * 180d / Math.PI);
+                entry["phiConvention"] = "image-ccw-deg";
                 entry["length1"] = Round(values[3]);
                 entry["length2"] = Round(values[4]);
                 entry["x"] = Round(values[1]);
@@ -395,10 +406,10 @@ public sealed class MetrologyNode : IVisionNodeExecutor
         }
     }
 
-    /// <summary>用原生测量点算拟合残差（circle / line 才有；其余返回 null）。</summary>
-    private static double? TryResidual(JlMetrologyModel model, int index, string type, Dictionary<string, object?> entry)
+    /// <summary>用原生测量点算拟合残差（circle / line 才有；其余返回 null）。几何用未舍入原值。</summary>
+    private static double? TryResidual(JlMetrologyModel model, int index, string type, double[]? raw)
     {
-        if (type is not ("circle" or "line")) return null;
+        if (type is not ("circle" or "line") || raw is null) return null;
         JlTuple? rows = null;
         JlTuple? columns = null;
         try
@@ -410,9 +421,10 @@ public sealed class MetrologyNode : IVisionNodeExecutor
             double sum = 0;
             if (type == "circle")
             {
-                var cx = Convert.ToDouble(entry["column"], CultureInfo.InvariantCulture);
-                var cy = Convert.ToDouble(entry["row"], CultureInfo.InvariantCulture);
-                var radius = Convert.ToDouble(entry["radius"], CultureInfo.InvariantCulture);
+                if (raw.Length < 3) return null;
+                var cx = raw[1];
+                var cy = raw[0];
+                var radius = raw[2];
                 for (var i = 0; i < count; i++)
                 {
                     var dx = columns[i].D - cx;
@@ -423,9 +435,10 @@ public sealed class MetrologyNode : IVisionNodeExecutor
             }
             else
             {
-                var ny = Convert.ToDouble(entry["ny"], CultureInfo.InvariantCulture);
-                var nx = Convert.ToDouble(entry["nx"], CultureInfo.InvariantCulture);
-                var distance = Convert.ToDouble(entry["distancePx"], CultureInfo.InvariantCulture);
+                if (raw.Length < 3) return null;
+                var ny = raw[0];
+                var nx = raw[1];
+                var distance = raw[2];
                 for (var i = 0; i < count; i++)
                 {
                     var d = nx * columns[i].D + ny * rows[i].D - distance;

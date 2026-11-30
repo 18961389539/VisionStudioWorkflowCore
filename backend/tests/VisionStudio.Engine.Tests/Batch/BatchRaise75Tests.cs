@@ -163,7 +163,7 @@ public sealed class BatchRaise75Tests
         var target = new VisionRobotTarget2D(100, 200, 0, "RobotBase", "mm", "ABB", "EyeToHand");
         var ok = await new J4TcpCompensationNode().ExecuteAsync(
             Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
-            Def("robot.j4TcpCompensation", """{"tcpOffsetX":1,"tcpOffsetY":0,"j4PivotOffsetX":0,"j4PivotOffsetY":0,"maxEccentricity":5}"""),
+            Def("robot.j4TcpCompensation", """{"tcpOffsetX":1,"tcpOffsetY":0,"j4PivotOffsetX":0,"j4PivotOffsetY":0,"maxEccentricity":5,"calibrationAsset":"test","calibrationVersion":"1"}"""),
             CancellationToken.None);
         Assert.True(ok.Outputs["eccentricity"].Require<double>("eccentricity") > 0);
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>

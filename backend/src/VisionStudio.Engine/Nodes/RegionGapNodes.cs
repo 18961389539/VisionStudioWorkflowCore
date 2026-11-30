@@ -110,6 +110,50 @@ internal static class RegionGapMath
         return Math.Abs(area) / 2;
     }
 
+    /// <summary>扫描线查找首个非相邻边自交点；返回 null 表示无自交。可取消。</summary>
+    public static (int First, int Second)? FindSelfIntersection(IReadOnlyList<VisionPoint2D> points, CancellationToken cancellationToken)
+    {
+        if (points.Count < 4) return null;
+        var edges = new (int Index, double MinX, double MaxX, double MinY, double MaxY)[points.Count];
+        for (var i = 0; i < points.Count; i++)
+        {
+            var a = points[i]; var b = points[(i + 1) % points.Count];
+            edges[i] = (i, Math.Min(a.X, b.X), Math.Max(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.Y, b.Y));
+        }
+        var ordered = Enumerable.Range(0, edges.Length)
+            .OrderBy(index => edges[index].MinX)
+            .ThenBy(index => edges[index].MinY)
+            .ToArray();
+        for (var position = 0; position < ordered.Length; position++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var i = ordered[position];
+            var first = edges[i];
+            for (var next = position + 1; next < ordered.Length; next++)
+            {
+                var j = ordered[next];
+                var second = edges[j];
+                if (second.MinX > first.MaxX) break;
+                if (second.MinY > first.MaxY || second.MaxY < first.MinY) continue;
+                if (j == i || j == (i + 1) % points.Count || i == (j + 1) % points.Count) continue;
+                var a = points[i]; var b = points[(i + 1) % points.Count];
+                var c = points[j]; var d = points[(j + 1) % points.Count];
+                if (SegmentsIntersect(a, b, c, d)) return (i, j);
+            }
+        }
+        return null;
+    }
+
+    private static bool SegmentsIntersect(VisionPoint2D a, VisionPoint2D b, VisionPoint2D c, VisionPoint2D d)
+    {
+        static double Cross(VisionPoint2D p, VisionPoint2D q, VisionPoint2D r) => (q.X - p.X) * (r.Y - p.Y) - (q.Y - p.Y) * (r.X - p.X);
+        static bool OnSegment(VisionPoint2D p, VisionPoint2D q, VisionPoint2D r)
+            => Math.Abs(Cross(p, q, r)) < 1e-9 && r.X >= Math.Min(p.X, q.X) - 1e-9 && r.X <= Math.Max(p.X, q.X) + 1e-9
+                && r.Y >= Math.Min(p.Y, q.Y) - 1e-9 && r.Y <= Math.Max(p.Y, q.Y) + 1e-9;
+        var abC = Cross(a, b, c); var abD = Cross(a, b, d); var cdA = Cross(c, d, a); var cdB = Cross(c, d, b);
+        return (abC * abD < 0 && cdA * cdB < 0) || OnSegment(a, b, c) || OnSegment(a, b, d) || OnSegment(c, d, a) || OnSegment(c, d, b);
+    }
+
     /// <summary>点到多边形边界的最近距离（点在边界上时为 0）。</summary>
     public static double DistanceToBoundary(VisionPoint2D point, IReadOnlyList<VisionPoint2D> polygon)
     {
@@ -221,6 +265,8 @@ public sealed class RoiFromGeometryNode : IVisionNodeExecutor
                 else points = RegionGapMath.PolygonPoints(node.GetString("pointsJson", "[[20,20],[120,20],[120,120]]"));
                 RegionGapMath.ValidatePolygon(points);
                 points = RegionGapMath.ScalePolygon(points, expand);
+                // expand 可能把点推到坐标上限外，或让负 expand 压出零面积；缩放后必须重新校验。
+                RegionGapMath.ValidatePolygon(points);
                 roi = new VisionRoi(VisionRoiType.Polygon, Points: points);
                 thePolygonBounds(points, out x, out y, out width, out height);
                 radius = 0; pointCount = points.Length;
@@ -298,27 +344,47 @@ public sealed class RoiFromDetectionNode : IVisionNodeExecutor
         }
 
         var detection = detections[index];
-        ToleranceGeometry.Finite(detection.X, detection.Y, detection.Width, detection.Height);
         double x, y, width, height, radius;
         VisionRoi roi;
+        var anchor = "bounding-box";
         if (shape == "rectangle")
         {
-            width = detection.Width + 2 * expand; height = detection.Height + 2 * expand;
+            var box = detection.BoundingBox;
+            var boxValid = double.IsFinite(box.X) && double.IsFinite(box.Y) && double.IsFinite(box.Width) && double.IsFinite(box.Height)
+                && box.Width > 0 && box.Height > 0;
+            if (boxValid)
+            {
+                // BoundingBox 的 X/Y 是左上角；Detection.X/Y 在不同生产者中可能是质心，不能直接减半宽高。
+                x = box.X - expand; y = box.Y - expand;
+                width = box.Width + 2 * expand; height = box.Height + 2 * expand;
+            }
+            else
+            {
+                anchor = "detection-centre-fallback";
+                ToleranceGeometry.Finite(detection.X, detection.Y, detection.Width, detection.Height);
+                width = detection.Width + 2 * expand; height = detection.Height + 2 * expand;
+                x = detection.X - width / 2; y = detection.Y - height / 2;
+            }
             if (width <= 0 || height <= 0) throw new InvalidOperationException("roi.fromDetection expand shrank the box to nothing.");
-            x = detection.X - width / 2; y = detection.Y - height / 2;
             roi = new VisionRoi(VisionRoiType.Rectangle, x, y, width, height);
             radius = 0;
         }
         else
         {
-            radius = (detection.Circle.Radius > 0 ? detection.Circle.Radius : Math.Max(detection.Width, detection.Height) / 2) + expand;
+            var circle = detection.Circle;
+            var circleValid = double.IsFinite(circle.X) && double.IsFinite(circle.Y) && double.IsFinite(circle.Radius) && circle.Radius > 0;
+            anchor = circleValid ? "circle-centre" : "detection-centre-fallback";
+            if (!circleValid) ToleranceGeometry.Finite(detection.X, detection.Y, detection.Width, detection.Height);
+            var centreX = circleValid ? circle.X : detection.X;
+            var centreY = circleValid ? circle.Y : detection.Y;
+            radius = (circleValid ? circle.Radius : Math.Max(detection.Width, detection.Height) / 2) + expand;
             if (radius <= 0) throw new InvalidOperationException("roi.fromDetection circle radius must stay positive after expand.");
-            x = detection.X; y = detection.Y; width = radius * 2; height = radius * 2;
+            x = centreX; y = centreY; width = radius * 2; height = radius * 2;
             roi = new VisionRoi(VisionRoiType.Circle, x, y, Radius: radius);
         }
 
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("requestedIndex", index),
-            ("selectedIndex", index), ("detectionCount", detections.Count), ("shape", shape),
+            ("selectedIndex", index), ("detectionCount", detections.Count), ("shape", shape), ("anchor", anchor),
             ("x", x), ("y", y), ("width", width), ("height", height), ("radius", radius), ("expand", expand));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -360,19 +426,25 @@ public sealed class RegionFromContourNode : IVisionNodeExecutor
             throw new InvalidOperationException("region.fromContour received an empty contour list; there is no contour to rasterize.");
         if (!all && index >= contours.Count)
             throw new InvalidOperationException($"region.fromContour index {index} is out of range for {contours.Count} contours.");
+        const long maxTotalPoints = 200_000;
+        long totalPoints = 0;
         for (var i = 0; i < contours.Count; i++)
         {
             var contour = contours[i];
             if (!all && i != index) continue;
             if (contour is null || contour.Points is null || contour.Points.Count < 3)
                 throw new InvalidOperationException($"region.fromContour contour {i} must contain at least three points.");
+            totalPoints += contour.Points.Count;
+            if (totalPoints > maxTotalPoints)
+                throw new InvalidOperationException(
+                    $"region.fromContour.pointBudgetExceeded: selected contours contain more than {maxTotalPoints} points; simplify the contour set before rasterizing.");
             for (var p = 0; p < contour.Points.Count; p++)
             {
                 var point = contour.Points[p];
                 if (!double.IsFinite(point.X) || !double.IsFinite(point.Y))
                     throw new InvalidOperationException($"region.fromContour contour {i} point {p} is not finite.");
             }
-            ValidateNoSelfIntersection(contour.Points, i);
+            ValidateNoSelfIntersection(contour.Points, i, cancellationToken);
         }
 
         var selected = new List<(int SourceIndex, VisionContour Contour)>();
@@ -453,30 +525,12 @@ public sealed class RegionFromContourNode : IVisionNodeExecutor
         }
     }
 
-    private static void ValidateNoSelfIntersection(IReadOnlyList<VisionPoint2D> points, int contourIndex)
+    private static void ValidateNoSelfIntersection(IReadOnlyList<VisionPoint2D> points, int contourIndex, CancellationToken cancellationToken)
     {
-        // Adjacent edges share an endpoint by design. Reject all other crossings, including touches.
-        for (var i = 0; i < points.Count; i++)
-        {
-            var a = points[i]; var b = points[(i + 1) % points.Count];
-            for (var j = i + 1; j < points.Count; j++)
-            {
-                if (j == i || j == (i + 1) % points.Count || i == (j + 1) % points.Count) continue;
-                var c = points[j]; var d = points[(j + 1) % points.Count];
-                if (SegmentsIntersect(a, b, c, d))
-                    throw new InvalidOperationException($"region.fromContour contour {contourIndex} self-intersects at edges {i} and {j}.");
-            }
-        }
-    }
-
-    private static bool SegmentsIntersect(VisionPoint2D a, VisionPoint2D b, VisionPoint2D c, VisionPoint2D d)
-    {
-        static double Cross(VisionPoint2D p, VisionPoint2D q, VisionPoint2D r) => (q.X - p.X) * (r.Y - p.Y) - (q.Y - p.Y) * (r.X - p.X);
-        static bool OnSegment(VisionPoint2D p, VisionPoint2D q, VisionPoint2D r)
-            => Math.Abs(Cross(p, q, r)) < 1e-9 && r.X >= Math.Min(p.X, q.X) - 1e-9 && r.X <= Math.Max(p.X, q.X) + 1e-9
-                && r.Y >= Math.Min(p.Y, q.Y) - 1e-9 && r.Y <= Math.Max(p.Y, q.Y) + 1e-9;
-        var abC = Cross(a, b, c); var abD = Cross(a, b, d); var cdA = Cross(c, d, a); var cdB = Cross(c, d, b);
-        return (abC * abD < 0 && cdA * cdB < 0) || OnSegment(a, b, c) || OnSegment(a, b, d) || OnSegment(c, d, a) || OnSegment(c, d, b);
+        // 相邻边共享端点属于正常拓扑。按边包围盒的 minX 排序做扫描线，
+        // 只比较 X 区间重叠的边，避免对大轮廓做无条件 O(n²) 两两比较。
+        if (RegionGapMath.FindSelfIntersection(points, cancellationToken) is { } pair)
+            throw new InvalidOperationException($"region.fromContour contour {contourIndex} self-intersects at edges {pair.First} and {pair.Second}.");
     }
 }
 
@@ -491,6 +545,14 @@ public sealed class RegionToMaskNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 
         var region = context.Require<VisionRegion>("region");
+        if (region.Width < 1 || region.Height < 1)
+            throw new InvalidOperationException("region.toMask requires positive canvas dimensions.");
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("region.toMask maxPixels must be within 1000..500000000.");
+        if ((long)region.Width * region.Height > maxPixels)
+            throw new InvalidOperationException(
+                $"region.toMask.pixelBudgetExceeded: canvas is {region.Width}x{region.Height} ({(long)region.Width * region.Height} px), above maxPixels={maxPixels}.");
         var foreground = node.GetInt("foreground", 255);
         var background = node.GetInt("background", 0);
         if (foreground is < 0 or > 255 || background is < 0 or > 255)
@@ -511,17 +573,32 @@ public sealed class RegionToMaskNode : IVisionNodeExecutor
             var labelStep = labels is null ? 0 : (int)labels.Step();
             var labelBuffer = labels is null ? Array.Empty<int>() : new int[labelStep / sizeof(int) * region.Height];
             long area = 0;
+            long overlapPixels = 0;
             for (var componentIndex = 0; componentIndex < region.Components.Count; componentIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 foreach (var run in region.Components[componentIndex].Runs)
                 {
                     var length = run.EndColumn - run.StartColumn + 1;
-                    Array.Fill(buffer, (byte)foreground, run.Row * step + run.StartColumn, length);
+                    var rowOffset = run.Row * step + run.StartColumn;
+                    // 面积按像素并集统计：跨组件重叠像素只计一次，重叠数单独报告。
+                    for (var offset = 0; offset < length; offset++)
+                    {
+                        if (buffer[rowOffset + offset] == (byte)background) area++;
+                        else overlapPixels++;
+                        buffer[rowOffset + offset] = (byte)foreground;
+                    }
                     if (labels is not null) Array.Fill(labelBuffer, componentIndex + 1, run.Row * (labelStep / sizeof(int)) + run.StartColumn, length);
-                    area += length;
                 }
             }
+            if (overlapPixels > 0)
+                warnings.Add(new
+                {
+                    code = "overlapping-components",
+                    overlapPixels,
+                    areaRule = "pixel-union",
+                    labelRule = emitLabels ? "last-component-wins" : "not-applicable"
+                });
             Marshal.Copy(buffer, 0, mask.Data, buffer.Length);
             if (labels is not null) Marshal.Copy(labelBuffer, 0, labels.Data, labelBuffer.Length);
             cancellationToken.ThrowIfCancellationRequested();
@@ -536,17 +613,23 @@ public sealed class RegionToMaskNode : IVisionNodeExecutor
                 {
                     schemaVersion = 1,
                     labelZero = "background",
-                    labels = region.Components.Select((component, index) => new { label = index + 1, objectIndex = index, area = component.Runs.Sum(r => (long)r.EndColumn - r.StartColumn + 1) }).ToArray()
+                    areaRule = "pixel-union",
+                    overlapPixels,
+                    labelOverlapPolicy = emitLabels ? "last-component-wins" : "not-applicable",
+                    labels = region.Components.Select((component, index) => new { label = index + 1, objectIndex = index, runPixels = component.Runs.Sum(r => (long)r.EndColumn - r.StartColumn + 1) }).ToArray()
                 });
+                var warningsJson = JsonSerializer.Serialize(warnings);
                 var diagnostics = CoordinateValidation.Diagnostics(Type, ("width", region.Width), ("height", region.Height),
-                    ("count", region.Components.Count), ("area", area), ("foreground", foreground), ("background", background),
+                    ("count", region.Components.Count), ("area", area), ("overlapPixels", overlapPixels),
+                    ("foreground", foreground), ("background", background),
                     ("roundTripSafe", roundTripSafe), ("warningCount", warnings.Count), ("labelsEmitted", labelImage is not null));
                 var outputs = new Dictionary<string, VisionValue>
                 {
                     ["image"] = VisionValue.Image(image), ["width"] = VisionValue.Integer(region.Width),
                     ["height"] = VisionValue.Integer(region.Height), ["area"] = VisionValue.Integer(area),
                     ["count"] = VisionValue.Integer(region.Components.Count), ["sourceMappings"] = VisionValue.String(mappings),
-                    ["warningCount"] = VisionValue.Integer(warnings.Count), ["diagnostics"] = VisionValue.String(diagnostics)
+                    ["warningCount"] = VisionValue.Integer(warnings.Count), ["warningsJson"] = VisionValue.String(warningsJson),
+                    ["diagnostics"] = VisionValue.String(diagnostics)
                 };
                 if (labelImage is not null) outputs["labelImage"] = VisionValue.Image(labelImage);
                 return new NodeExecutorResult(outputs,
@@ -554,7 +637,7 @@ public sealed class RegionToMaskNode : IVisionNodeExecutor
                     {
                         ["width"] = region.Width, ["height"] = region.Height, ["count"] = region.Components.Count,
                         ["area"] = area, ["foreground"] = foreground, ["background"] = background,
-                        ["roundTripSafe"] = roundTripSafe, ["warningCount"] = warnings.Count,
+                        ["roundTripSafe"] = roundTripSafe, ["warningCount"] = warnings.Count, ["warningsJson"] = warningsJson,
                         ["labelsEmitted"] = labelImage is not null, ["sourceMappings"] = mappings,
                         ["unit"] = "px", ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
                     });
@@ -597,6 +680,15 @@ public sealed class ContourConvexityNode : IVisionNodeExecutor
         if (hullArea < 1e-9) return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, "degenerate-hull", nodeType: Type));
         var convexity = Math.Clamp(area / hullArea, 0, 1);
 
+        // 逐点×每条凸包边的距离是 O(n·h)；大轮廓先按预算拒绝，避免无界 CPU 占用。
+        var distanceEvaluations = (long)points.Length * hull.Length;
+        var maxDistanceEvaluations = node.GetInt("maxDistanceEvaluations", 4_000_000);
+        if (maxDistanceEvaluations is < 10000 or > 100_000_000)
+            throw new InvalidOperationException("contour.convexity maxDistanceEvaluations must be within 10000..100000000.");
+        if (distanceEvaluations > maxDistanceEvaluations)
+            throw new InvalidOperationException(
+                $"contour.convexity stage=distance-budget: pointCount={points.Length}, hullPointCount={hull.Length}, evaluations={distanceEvaluations}, limit={maxDistanceEvaluations}. Simplify the contour or raise maxDistanceEvaluations.");
+
         // 逐点求到凸包边界的距离：凹进去的那一段才 > 0，连续超阈值的点归为同一个缺陷
         var depths = new double[points.Length];
         var deepest = 0.0; var deepestIndex = 0;
@@ -624,6 +716,17 @@ public sealed class ContourConvexityNode : IVisionNodeExecutor
         }
         if (currentStart >= 0 && currentApexIndex >= 0) defects.Add((currentStart, points.Length - 1, currentDepth, points[currentApexIndex]));
 
+        // 闭环轮廓的同一缺口可能跨索引 0：首段与尾段必须合并，否则同一个缺口会被拆成两个缺陷。
+        if (defects.Count > 1 && defects[0].Start == 0 && defects[^1].End == points.Length - 1)
+        {
+            var first = defects[0];
+            var last = defects[^1];
+            var mergedDepth = Math.Max(first.Depth, last.Depth);
+            var mergedApex = first.Depth >= last.Depth ? first.Apex : last.Apex;
+            defects.RemoveAt(defects.Count - 1);
+            defects[0] = (last.Start, first.End, mergedDepth, mergedApex);
+        }
+
         var within = maxDepth <= 0 || deepest <= maxDepth;
         var defectJson = JsonSerializer.Serialize(defects.Select(d => new
         {
@@ -633,7 +736,8 @@ public sealed class ContourConvexityNode : IVisionNodeExecutor
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("pointCount", points.Length),
             ("hullPointCount", hull.Length), ("area", area), ("hullArea", hullArea), ("convexity", convexity),
             ("maxDefectDepth", deepest), ("defectCount", defects.Count), ("withinTolerance", within),
-            ("closed",true),("minDefectDepth",minDepth),("maxDefectDepthConfigured",maxDepth),("maxDefectDepthEnabled",maxDepth>0),("maxDefectDepthEffective",maxDepth>0?maxDepth:double.PositiveInfinity));
+            ("closed",true),("minDefectDepth",minDepth),("maxDefectDepthConfigured",maxDepth),("maxDefectDepthEnabled",maxDepth>0),("maxDefectDepthEffective",maxDepth>0?maxDepth:double.PositiveInfinity),
+            ("distanceEvaluations",distanceEvaluations),("maxDistanceEvaluations",maxDistanceEvaluations));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {

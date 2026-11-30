@@ -37,6 +37,9 @@ public static partial class BuiltInNodeCatalog
                 new("__replaySequence", "Replay Sequence", "number", null, Group: "Offline Replay", Internal: true, Description: "Internal replay sequence counter (tools only)."),
                 new("__replayTimestamp", "Replay Timestamp", "text", null, Group: "Offline Replay", Internal: true, Description: "Internal replay timestamp (tools only)."),
                 new("__replayCameraId", "Replay Camera ID", "text", null, Group: "Offline Replay", Internal: true, Description: "Internal replay camera id (tools only)."),
+                new("__replayMaxBytes", "Replay Max Bytes", "number", 268435456, Group: "Offline Replay", Internal: true, Description: "Host-injected per-image byte budget for offline replay; 0 uses the host default.") { Integer = true },
+                new("__replayMaxPixels", "Replay Max Pixels", "number", 64000000, Group: "Offline Replay", Internal: true, Description: "Host-injected per-image pixel budget for offline replay.") { Integer = true },
+                new("__replayMaxAxis", "Replay Max Axis", "number", 32768, Group: "Offline Replay", Internal: true, Description: "Host-injected maximum image width/height for offline replay.") { Integer = true },
                 new("requireNonEmpty", "Require Non-Empty Frame", "boolean", true, Group: "Capture", Description: "Fail when the grabbed frame is empty."),
 
 
@@ -100,6 +103,7 @@ public static partial class BuiltInNodeCatalog
                 new("deviceTimestampNs", VisionDataType.Integer, Required: false),
                 new("triggerId", VisionDataType.Integer, Required: false),
                 new("cameraId", VisionDataType.String),
+                new("memberValidation", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer),
                 Next
             ],
@@ -150,7 +154,9 @@ public static partial class BuiltInNodeCatalog
                 new("maxOffsetY", "Maximum Y Shift", "number", 100, 0, 400, 1, Group: "Random",
                     Description: "Random vertical shift is selected from this symmetric range.", VisibleWhen: new("placementMode", ["seededRandom", "randomEachRun"])),
                 new("maxAngleDeg", "Maximum Angle", "number", 15, 0, 180, 1, Unit: "deg", Group: "Random",
-                    Description: "Random angle is selected from the symmetric range -value..+value.", VisibleWhen: new("placementMode", ["seededRandom", "randomEachRun"]))
+                    Description: "Random angle is selected from the symmetric range -value..+value.", VisibleWhen: new("placementMode", ["seededRandom", "randomEachRun"])),
+                new("maxPixels", "Maximum Pixels", "number", 64000000, 10000, 500000000, 1000, Group: "Limits",
+                    Description: "Total canvas pixel budget. Rejected before allocation so a 16384x16384 request cannot reserve hundreds of megabytes.")
             ,
 
 
@@ -158,7 +164,8 @@ public static partial class BuiltInNodeCatalog
             "Generate a large test image with a fixed-size pattern. Fixed placements that clip the canvas fail with correction guidance; sequence and random placements are fitted inside the image. Image metadata and diagnostics preserve placementMode, sampleIndex, effective random seed, offsets, angle and visible-area ratio so seeded samples can be reconstructed exactly.",
             "builtin",
             // placementMode=randomEachRun 每次运行都重新采样位置与角度，不能进自动重试（重试会得到另一张图）。
-            new VisionToolCapabilities(Deterministic: false)),
+            // 生成过程一次分配整幅画布，不参与并行执行：并发合成只会叠加内存峰值。
+            new VisionToolCapabilities(Deterministic: false, SupportsParallel: false)),
         new(
             "image.threshold",
             "Threshold (single level)",

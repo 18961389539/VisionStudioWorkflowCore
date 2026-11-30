@@ -33,6 +33,9 @@ public sealed class WhileLoopNode : IVisionNodeExecutor
         var maxIterations = node.GetInt("maxIterations", 100);
         if (maxIterations is < 1 or > MaxIterationsCeiling)
             throw new InvalidOperationException($"flow.while maxIterations must be within 1..{MaxIterationsCeiling}.");
+        var maxWallClockMs = node.GetInt("maxWallClockMs", 0);
+        if (maxWallClockMs is < 0 or > 86_400_000)
+            throw new InvalidOperationException("flow.while maxWallClockMs must be within 0..86400000 (0 disables the wall-clock budget).");
 
         // 条件端口接在循环体之外时（常量条件），这里能读到值；接在循环体内时首轮还没有输出，
         // 属于正常情况——本轮条件由循环末尾的采样步读取。
@@ -43,6 +46,8 @@ public sealed class WhileLoopNode : IVisionNodeExecutor
             Type,
             ("kind", "do-while"),
             ("maxIterations", maxIterations),
+            ("maxWallClockMs", maxWallClockMs),
+            ("timeBudgetMode", maxWallClockMs > 0 ? "hard" : "disabled"),
             ("conditionConnected", hasCondition),
             ("initialCondition", initialCondition));
 
@@ -57,6 +62,7 @@ public sealed class WhileLoopNode : IVisionNodeExecutor
             {
                 ["kind"] = "do-while",
                 ["maxIterations"] = maxIterations,
+                ["maxWallClockMs"] = maxWallClockMs,
                 ["conditionConnected"] = hasCondition,
                 ["diagnostics"] = diagnostics
             }));
@@ -83,7 +89,17 @@ public sealed class RepeatLoopNode : IVisionNodeExecutor
 
         var parameterCount = node.GetInt("count", 3);
         var connected = context.TryGetValue("count", out _);
-        var total = connected ? (int)Math.Round(context.RequireNumber("count")) : parameterCount;
+        int total;
+        if (connected)
+        {
+            var rawCount = context.RequireNumber("count");
+            if (!double.IsFinite(rawCount) || rawCount != Math.Truncate(rawCount))
+                throw new InvalidOperationException($"flow.repeat count input must be a finite whole number; got {rawCount:R}.");
+            if (rawCount is < 1 or > MaxCountCeiling)
+                throw new InvalidOperationException($"flow.repeat count must be within 1..{MaxCountCeiling}; got {rawCount:R}.");
+            total = (int)rawCount;
+        }
+        else total = parameterCount;
         if (total is < 1 || total > MaxCountCeiling)
             throw new InvalidOperationException($"flow.repeat count must be within 1..{MaxCountCeiling}; got {total}.");
         var maxWallClockMs = node.GetInt("maxWallClockMs", 0);
@@ -94,7 +110,8 @@ public sealed class RepeatLoopNode : IVisionNodeExecutor
             Type,
             ("count", total),
             ("countSource", connected ? "input" : "parameter"),
-            ("maxWallClockMs", maxWallClockMs));
+            ("maxWallClockMs", maxWallClockMs),
+            ("timeBudgetMode", maxWallClockMs > 0 ? "hard" : "disabled"));
 
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>

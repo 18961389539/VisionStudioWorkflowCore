@@ -56,6 +56,17 @@ var source = context.RequireImage("image").Mat;
         var inputWidth = node.GetInt("inputWidth", 224); var inputHeight = node.GetInt("inputHeight", 224);
         if (inputWidth is < 1 or > 4096 || inputHeight is < 1 or > 4096)
             throw new InvalidOperationException("Classification inputWidth and inputHeight must be between 1 and 4096.");
+        // Validate the model contract before creating TTA views or allocating a tensor. A silently
+        // accepted NHWC/uint8/wrong-size input would fail deep inside ORT with a much weaker message.
+        var (inputName, inputMetadata) = OnnxInferenceHelpers.RequireSingleInput(net);
+        if (!inputMetadata.IsTensor || inputMetadata.ElementType != typeof(float))
+            throw new InvalidOperationException($"Classification requires a float32 NCHW input tensor. ONNX input '{inputName}' has a different type.");
+        var modelInputShape = inputMetadata.Dimensions;
+        if (modelInputShape.Length != 4 || (modelInputShape[1] > 0 && modelInputShape[1] != 3))
+            throw new InvalidOperationException($"Classification requires [N,3,H,W] input. ONNX input '{inputName}' declares [{string.Join(',', modelInputShape)}].");
+        if ((modelInputShape[2] > 0 && modelInputShape[2] != inputHeight) || (modelInputShape[3] > 0 && modelInputShape[3] != inputWidth))
+            throw new InvalidOperationException(
+                $"ONNX input '{inputName}' declares [{string.Join(',', modelInputShape)}] but the node is configured for [N,3,{inputHeight},{inputWidth}]. Set inputWidth and inputHeight to match the model.");
         var views = multiCrop == "none"
             ? new List<Mat> { source }
             : CreateClassificationViews(source, inputWidth, inputHeight, viewCropFraction, multiCrop == "ten", cancellationToken);
@@ -79,23 +90,24 @@ var source = context.RequireImage("image").Mat;
                 var batchValues = OnnxInferenceHelpers.ReadFloatTensor(batchOutput, "classification batch");
                 var batchShapeValid = batchShape.Length == 2 && batchShape[0] == views.Count && batchShape[1] > 0
                     || batchShape.Length == 4 && batchShape[0] == views.Count && batchShape[1] > 0 && batchShape[2] == 1 && batchShape[3] == 1;
-                if (batchShapeValid && batchValues.Length % views.Count == 0)
+                if (!batchShapeValid || batchValues.Length % views.Count != 0)
+                    throw new InvalidOperationException(
+                        $"Classification batch output contract violation: expected [{views.Count},C] or [{views.Count},C,1,1] for {views.Count} views, received [{string.Join(',', batchShape)}] with {batchValues.Length} values. " +
+                        "The node does not silently fall back to per-view inference because that would hide a model/export defect.");
+                batchSize = views.Count;
+                var perView = batchValues.Length / views.Count;
+                classCount = perView;
+                outputShape = batchShape;
+                for (var viewIndex = 0; viewIndex < views.Count; viewIndex++)
                 {
-                    batchSize = views.Count;
-                    var perView = batchValues.Length / views.Count;
-                    classCount = perView;
-                    outputShape = batchShape;
-                    for (var viewIndex = 0; viewIndex < views.Count; viewIndex++)
-                    {
-                        var scores = batchValues.AsSpan(viewIndex * perView, perView).ToArray();
-                        var viewRank = InferenceStats.RankClassification(scores, layout, applySoftmax, 1, labels);
-                        viewPredictions.Add(new { view = viewIndex + 1, index = viewRank.Top[0].Index, label = viewRank.Top[0].Label, score = viewRank.Top[0].Score });
-                        var distribution = ClassificationDistribution(scores, layout, applySoftmax, aggregation);
-                        viewDistributions.Add(distribution);
-                        aggregate ??= new double[distribution.Length];
-                        if (distribution.Length != aggregate.Length) throw new InvalidOperationException($"Classification view {viewIndex + 1} produced {distribution.Length} classes; expected {aggregate.Length}.");
-                        for (var classIndex = 0; classIndex < aggregate.Length; classIndex++) aggregate[classIndex] += distribution[classIndex];
-                    }
+                    var scores = batchValues.AsSpan(viewIndex * perView, perView).ToArray();
+                    var viewRank = InferenceStats.RankClassification(scores, layout, applySoftmax, 1, labels);
+                    viewPredictions.Add(new { view = viewIndex + 1, index = viewRank.Top[0].Index, label = viewRank.Top[0].Label, score = viewRank.Top[0].Score });
+                    var distribution = ClassificationDistribution(scores, layout, applySoftmax, aggregation);
+                    viewDistributions.Add(distribution);
+                    aggregate ??= new double[distribution.Length];
+                    if (distribution.Length != aggregate.Length) throw new InvalidOperationException($"Classification view {viewIndex + 1} produced {distribution.Length} classes; expected {aggregate.Length}.");
+                    for (var classIndex = 0; classIndex < aggregate.Length; classIndex++) aggregate[classIndex] += distribution[classIndex];
                 }
             }
 
@@ -311,6 +323,11 @@ var source = context.RequireImage("image").Mat;
         var nmsThreshold = node.GetDouble("nmsThreshold", 0.45);
         var maxCount = node.GetInt("maxCount", 100);
         if (maxCount is < 1 or > 1000) throw new InvalidOperationException("maxCount must be between 1 and 1000.");
+        var nmsMode = node.GetString("nmsMode", "auto").Trim().ToLowerInvariant();
+        if (nmsMode is not ("auto" or "on" or "off"))
+            throw new InvalidOperationException("Detection nmsMode must be auto, on, or off.");
+        var applyNms = nmsMode switch { "on" => true, "off" => false, _ => isYoloLayout };
+        var maxCandidates = ProtocolFraming.RequireRange(node.GetInt("maxCandidates", 20_000), 100, 1_000_000, "inference.detection maxCandidates");
         if (!double.IsFinite(threshold) || threshold is < 0 or > 1 || !double.IsFinite(nmsThreshold) || nmsThreshold is < 0 or > 1)
             throw new InvalidOperationException("Detection confidenceThreshold and nmsThreshold must be finite values from 0 to 1.");
 
@@ -339,12 +356,17 @@ var source = context.RequireImage("image").Mat;
             candidates.Add(new DetectionCandidate(left, top, right, bottom, score, classId, inputLeft, inputTop, inputRight, inputBottom));
         }
 
+        var decodedCandidates = 0;
+        var candidateBudgetExceeded = false;
         if (isYoloLayout)
         {
             // YOLOv8 / YOLO26 raw heads: cx, cy, w, h + per-class scores (no objectness).
             // YOLOv5: objectness at channel 4, class scores after.
             var yolo = InferenceStats.DecodeYolo(values, shape, useObjectness: layout == "yolov5", tensorOrder: tensorOrder);
-            for (var i = 0; i < yolo.Length; i++)
+            decodedCandidates = yolo.Length;
+            var processCount = Math.Min(decodedCandidates, maxCandidates);
+            candidateBudgetExceeded = decodedCandidates > maxCandidates;
+            for (var i = 0; i < processCount; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var c = yolo[i];
@@ -356,7 +378,10 @@ var source = context.RequireImage("image").Mat;
         else
         {
             // xyxy / YOLO26 end-to-end (nms=False): [N,6] or [1,N,6]
-            for (var i = 0; i < rows; i++)
+            decodedCandidates = rows;
+            var processCount = Math.Min(decodedCandidates, maxCandidates);
+            candidateBudgetExceeded = decodedCandidates > maxCandidates;
+            for (var i = 0; i < processCount; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var offset = i * 6;
@@ -367,14 +392,18 @@ var source = context.RequireImage("image").Mat;
             }
         }
         var preNmsCount = candidates.Count;
-        var survivors = new List<DetectionCandidate>();
-        InferenceNmsCap.Fill(candidates
+        var ordered = candidates
             .OrderByDescending(x => x.Score)
             .ThenBy(x => x.ClassId)
-            .ThenBy(x => x.Left).ThenBy(x => x.Top).ThenBy(x => x.Right).ThenBy(x => x.Bottom),
-            int.MaxValue, survivors,
-            (existing, candidate) => existing.Any(x => x.ClassId == candidate.ClassId && IoU(x, candidate) > nmsThreshold),
-            cancellationToken);
+            .ThenBy(x => x.Left).ThenBy(x => x.Top).ThenBy(x => x.Right).ThenBy(x => x.Bottom)
+            .ToList();
+        var survivors = new List<DetectionCandidate>(ordered.Count);
+        if (applyNms)
+            InferenceNmsCap.Fill(ordered, int.MaxValue, survivors,
+                (existing, candidate) => existing.Any(x => x.ClassId == candidate.ClassId && IoU(x, candidate) > nmsThreshold),
+                cancellationToken);
+        else
+            survivors.AddRange(ordered);
         var postNmsCount = survivors.Count;
         var truncated = postNmsCount > maxCount;
         var kept = survivors.Take(maxCount).ToList();
@@ -388,16 +417,21 @@ var source = context.RequireImage("image").Mat;
                 ["truncated"] = VisionValue.Boolean(truncated),
                 ["preNmsCount"] = VisionValue.Integer(preNmsCount),
                 ["postNmsCount"] = VisionValue.Integer(postNmsCount),
-                ["result"] = VisionValue.String(JsonSerializer.Serialize(new { detections = payload, outputShape = shape, tensorOrder, preNmsCount, postNmsCount })),
+                ["nmsApplied"] = VisionValue.Boolean(applyNms),
+                ["candidateBudgetExceeded"] = VisionValue.Boolean(candidateBudgetExceeded),
+                ["result"] = VisionValue.String(JsonSerializer.Serialize(new { detections = payload, outputShape = shape, tensorOrder, preNmsCount, postNmsCount, nmsApplied = applyNms, decodedCandidates, candidateBudgetExceeded })),
                 ["maxScore"] = VisionValue.Double(detections.Length == 0 ? 0 : detections.Max(d => d.Confidence ?? 0)),
                 ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type,
                     ("count", detections.Length), ("truncated", truncated), ("preNmsCount", preNmsCount), ("postNmsCount", postNmsCount), ("maxScore", detections.Length == 0 ? 0 : detections.Max(d => d.Confidence ?? 0)),
                     ("layout", layout), ("tensorOrder", tensorOrder), ("coordinates", coordinates), ("letterbox", letterbox),
                     ("preprocessingContract", preprocessingContract),
+                    ("nmsMode", nmsMode), ("nmsApplied", applyNms), ("decodedCandidates", decodedCandidates), ("maxCandidates", maxCandidates),
+                    ("candidateBudgetExceeded", candidateBudgetExceeded),
                     ("confidenceThreshold", threshold), ("nmsThreshold", nmsThreshold), ("maxCount", maxCount),
                     ("outputShape", string.Join(',', shape))))
             },
             new Dictionary<string, object?> { ["count"] = detections.Length, ["preNmsCount"] = preNmsCount, ["postNmsCount"] = postNmsCount, ["coordinates"] = coordinates, ["layout"] = layout, ["letterbox"] = letterbox, ["outputShape"] = shape,
+                ["nmsApplied"] = applyNms, ["candidateBudgetExceeded"] = candidateBudgetExceeded, ["decodedCandidates"] = decodedCandidates,
                 ["maxScore"] = detections.Length == 0 ? 0 : detections.Max(d => d.Confidence ?? 0),
                 ["diagnostics"] = CoordinateValidation.Diagnostics(Type, ("count", detections.Length), ("layout", layout)) }));
     }
@@ -525,6 +559,7 @@ var source = context.RequireImage("image").Mat;
         var labels = OnnxInferenceHelpers.ResolveLabels(node);
         var detections = new List<VisionDetection>(kept.Count);
         var payload = new List<object>(kept.Count);
+        var outsideImageCount = 0;
         for (var i = 0; i < kept.Count; i++)
         {
             var item = kept[i];
@@ -533,6 +568,10 @@ var source = context.RequireImage("image").Mat;
             var minX = item.Corners.Min(p => p.X); var maxX = item.Corners.Max(p => p.X);
             var minY = item.Corners.Min(p => p.Y); var maxY = item.Corners.Max(p => p.Y);
             var perimeter = 2 * (item.Width + item.Height);
+            var outsideImage = item.Corners.Any(p => p.X < 0 || p.X > source.Width - 1 || p.Y < 0 || p.Y > source.Height - 1);
+            var clippedPolygon = ClipPolygon(item.Corners, source.Width, source.Height);
+            var visibleArea = PolygonArea(clippedPolygon);
+            if (outsideImage) outsideImageCount++;
             detections.Add(new VisionDetection(i, minX, minY, maxX - minX, maxY - minY,
                 item.Width * item.Height, perimeter, perimeter > 0 ? 4 * Math.PI * item.Width * item.Height / (perimeter * perimeter) : 0,
                 new VisionCircle(item.CenterX, item.CenterY, Math.Sqrt(item.Width * item.Width + item.Height * item.Height) / 2),
@@ -550,12 +589,16 @@ var source = context.RequireImage("image").Mat;
                 angleRad = item.AngleRad,
                 angleDeg = item.AngleRad * 180 / Math.PI,
                 bounds = new { x = minX, y = minY, width = maxX - minX, height = maxY - minY },
-                polygon = item.Corners.Select(p => new { x = p.X, y = p.Y }).ToArray()
+                polygon = item.Corners.Select(p => new { x = p.X, y = p.Y }).ToArray(),
+                clippedPolygon = clippedPolygon.Select(p => new { x = p.X, y = p.Y }).ToArray(),
+                visibleArea,
+                outsideImage
             });
         }
 
         var overlay = BuildObbOverlay(source, kept, labels);
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("layout", layout), ("count", detections.Count), ("truncated", truncated), ("nmsMode", nmsMode),
+            ("outsideImageCount", outsideImageCount),
             ("letterbox", letterbox), ("coordinates", coordinates), ("outputShape", shape),
             ("angleUnit", "radian"), ("angleReferenceAxis", "+x-image-axis"), ("angleRange", "[-pi,pi)"),
             ("scaleX", mapping.ScaleX), ("scaleY", mapping.ScaleY), ("padX", mapping.PadX), ("padY", mapping.PadY));
@@ -565,12 +608,72 @@ var source = context.RequireImage("image").Mat;
                 ["detections"] = VisionValue.Detections(detections),
                 ["count"] = VisionValue.Integer(detections.Count),
                 ["truncated"] = VisionValue.Boolean(truncated),
+                ["warningCount"] = VisionValue.Integer(outsideImageCount),
                 ["overlay"] = VisionValue.Image(VisionImage.Own(overlay)),
-                ["result"] = VisionValue.String(JsonSerializer.Serialize(new { count = detections.Count, layout, outputShape = shape, nmsApplied = applyNms, angleUnit = "radian", angleReferenceAxis = "+x-image-axis", angleRange = "[-pi,pi)", mapping = new { scaleX = mapping.ScaleX, scaleY = mapping.ScaleY, padX = mapping.PadX, padY = mapping.PadY }, detections = payload })),
+                ["result"] = VisionValue.String(JsonSerializer.Serialize(new { count = detections.Count, layout, outputShape = shape, nmsApplied = applyNms, outsideImageCount, angleUnit = "radian", angleReferenceAxis = "+x-image-axis", angleRange = "[-pi,pi)", mapping = new { scaleX = mapping.ScaleX, scaleY = mapping.ScaleY, padX = mapping.PadX, padY = mapping.PadY }, detections = payload })),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?> { ["count"] = detections.Count, ["layout"] = layout, ["nmsApplied"] = applyNms,
+                ["warningCount"] = outsideImageCount, ["outsideImageCount"] = outsideImageCount,
                 ["nmsMode"] = nmsMode, ["letterbox"] = letterbox, ["coordinates"] = coordinates, ["outputShape"] = shape, ["diagnostics"] = diagnostics }));
+    }
+
+    /// <summary>Sutherland–Hodgman clip against the image rectangle; fully outside boxes become empty.</summary>
+    internal static (double X, double Y)[] ClipPolygon(IReadOnlyList<(double X, double Y)> polygon, int width, int height)
+    {
+        var points = polygon.ToList();
+        points = ClipEdge(points, p => p.X >= 0, (a, b) => IntersectX(a, b, 0));
+        points = ClipEdge(points, p => p.X <= width - 1, (a, b) => IntersectX(a, b, width - 1));
+        points = ClipEdge(points, p => p.Y >= 0, (a, b) => IntersectY(a, b, 0));
+        points = ClipEdge(points, p => p.Y <= height - 1, (a, b) => IntersectY(a, b, height - 1));
+        return points.ToArray();
+    }
+
+    private static List<(double X, double Y)> ClipEdge(List<(double X, double Y)> input,
+        Func<(double X, double Y), bool> inside, Func<(double X, double Y), (double X, double Y), (double X, double Y)> intersect)
+    {
+        var output = new List<(double X, double Y)>(input.Count + 2);
+        if (input.Count == 0) return output;
+        var previous = input[^1];
+        var previousInside = inside(previous);
+        foreach (var current in input)
+        {
+            var currentInside = inside(current);
+            if (currentInside)
+            {
+                if (!previousInside) output.Add(intersect(previous, current));
+                output.Add(current);
+            }
+            else if (previousInside) output.Add(intersect(previous, current));
+            previous = current;
+            previousInside = currentInside;
+        }
+        return output;
+    }
+
+    private static (double X, double Y) IntersectX((double X, double Y) a, (double X, double Y) b, double x)
+    {
+        var t = (x - a.X) / (b.X - a.X);
+        return (x, a.Y + t * (b.Y - a.Y));
+    }
+
+    private static (double X, double Y) IntersectY((double X, double Y) a, (double X, double Y) b, double y)
+    {
+        var t = (y - a.Y) / (b.Y - a.Y);
+        return (a.X + t * (b.X - a.X), y);
+    }
+
+    private static double PolygonArea(IReadOnlyList<(double X, double Y)> polygon)
+    {
+        if (polygon.Count < 3) return 0;
+        var sum = 0d;
+        for (var i = 0; i < polygon.Count; i++)
+        {
+            var a = polygon[i];
+            var b = polygon[(i + 1) % polygon.Count];
+            sum += a.X * b.Y - b.X * a.Y;
+        }
+        return Math.Abs(sum) / 2;
     }
 
     private static bool BoundsOverlap(ObbCandidate a, ObbCandidate b) =>
@@ -589,18 +692,18 @@ var source = context.RequireImage("image").Mat;
             for (var i = 0; i < boxes.Count; i++)
             {
                 var box = boxes[i];
+                var polygon = ClipPolygon(box.Corners, source.Width, source.Height);
+                if (polygon.Length < 3) continue;
                 var color = InferenceStats.SegmentationColorBgr(box.ClassId + 1);
                 var scalar = new Scalar(color.B, color.G, color.R);
-                var points = box.Corners.Select(p => new Point(
-                    (int)Math.Round(Math.Clamp(p.X, -2d * source.Width, 3d * source.Width)),
-                    (int)Math.Round(Math.Clamp(p.Y, -2d * source.Height, 3d * source.Height)))).ToArray();
+                var points = polygon.Select(p => new Point((int)Math.Round(p.X), (int)Math.Round(p.Y))).ToArray();
                 for (var edge = 0; edge < points.Length; edge++)
                     Cv2.Line(overlay, points[edge], points[(edge + 1) % points.Length], scalar, 2, LineTypes.AntiAlias);
                 var label = labels.Length > box.ClassId ? labels[box.ClassId] : $"class_{box.ClassId}";
                 if (label.Any(character => character > 127)) label = $"class_{box.ClassId}"; // OpenCV Hershey fonts are ASCII-only.
                 var text = $"{label} {box.Score:0.00} {box.AngleRad * 180 / Math.PI:0.0}deg";
-                var textX = (int)Math.Round(Math.Clamp(box.Left, 0, source.Width - 1));
-                var textY = (int)Math.Round(Math.Clamp(box.Top - 5, 16, Math.Max(16, source.Height - 1)));
+                var textX = (int)Math.Round(Math.Clamp(polygon.Min(p => p.X), 0, source.Width - 1));
+                var textY = (int)Math.Round(Math.Clamp(polygon.Min(p => p.Y) - 5, 16, Math.Max(16, source.Height - 1)));
                 Cv2.PutText(overlay, text, new Point(textX, textY),
                     HersheyFonts.HersheySimplex, 0.45, scalar, 1, LineTypes.AntiAlias);
             }

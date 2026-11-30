@@ -125,6 +125,7 @@ var source = context.RequireImage("image").Mat;
         var labels = OnnxInferenceHelpers.ResolveLabels(node);
         var detections = new List<VisionDetection>();
         var posePayload = new List<object>();
+        var outOfBoundsKeypointCount = 0;
         for (var i = 0; i < kept.Count; i++)
         {
             var item = kept[i];
@@ -139,15 +140,24 @@ var source = context.RequireImage("image").Mat;
                 var baseIdx = k * keypointDims;
                 var confidence = keypointDims == 3 ? kpts[baseIdx + 2] : 1.0;
                 var finite = double.IsFinite(kpts[baseIdx]) && double.IsFinite(kpts[baseIdx + 1]) && double.IsFinite(confidence);
-                var visible = finite && confidence >= keypointThreshold;
+                // Separate "the model is confident" from "the pixel is inside the frame":
+                // consumers that only filter by confidence would otherwise accept points the
+                // overlay deliberately refuses to draw or connect.
+                var confidenceVisible = finite && confidence >= keypointThreshold;
+                var inBounds = finite && kpts[baseIdx] >= 0 && kpts[baseIdx] < source.Width
+                    && kpts[baseIdx + 1] >= 0 && kpts[baseIdx + 1] < source.Height;
+                if (finite && !inBounds) outOfBoundsKeypointCount++;
                 points.Add(new
                 {
                     index = k,
-                    x = kpts[baseIdx],
-                    y = kpts[baseIdx + 1],
-                    conf = confidence,
-                    visible,
-                    valid = visible,
+                    x = finite ? kpts[baseIdx] : (double?)null,
+                    y = finite ? kpts[baseIdx + 1] : (double?)null,
+                    conf = double.IsFinite(confidence) ? confidence : (double?)null,
+                    confidenceVisible,
+                    inBounds,
+                    visible = confidenceVisible && inBounds,
+                    // Legacy alias: previously valid == confidence-visible.
+                    valid = confidenceVisible,
                     threshold = keypointThreshold
                 });
             }
@@ -155,6 +165,14 @@ var source = context.RequireImage("image").Mat;
         }
 
         var overlay = BuildPoseOverlay(source, kept, numKeypoints, keypointDims, keypointThreshold, drawSkeleton);
+        var diagnostics = CoordinateValidation.Diagnostics(Type,
+            ("layout", layout), ("tensorOrder", tensorOrder), ("letterbox", letterbox),
+            ("letterboxScaleX", mapping.ScaleX), ("letterboxScaleY", mapping.ScaleY),
+            ("letterboxPadX", mapping.PadX), ("letterboxPadY", mapping.PadY),
+            ("nmsApplied", applyNms), ("numKeypoints", numKeypoints), ("keypointDims", keypointDims),
+            ("keypointTopology", keypointTopology), ("keypointThreshold", keypointThreshold),
+            ("coordinates", coordinates), ("outputShape", shape), ("count", detections.Count),
+            ("truncated", truncated), ("outOfBoundsKeypointCount", outOfBoundsKeypointCount));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -163,9 +181,10 @@ var source = context.RequireImage("image").Mat;
                 ["truncated"] = VisionValue.Boolean(truncated),
                 ["keypoints"] = VisionValue.String(JsonSerializer.Serialize(posePayload)),
                 ["overlay"] = VisionValue.Image(VisionImage.Own(overlay)),
-                ["result"] = VisionValue.String(JsonSerializer.Serialize(new { count = detections.Count, layout, tensorOrder, numKeypoints, keypointDims, keypointTopology, keypointThreshold, outputShape = shape, nmsApplied = applyNms, poses = posePayload }))
+                ["diagnostics"] = VisionValue.String(diagnostics),
+                ["result"] = VisionValue.String(JsonSerializer.Serialize(new { count = detections.Count, layout, tensorOrder, numKeypoints, keypointDims, keypointTopology, keypointThreshold, coordinates, outputShape = shape, nmsApplied = applyNms, outOfBoundsKeypointCount, poses = posePayload }))
             },
-            new Dictionary<string, object?> { ["count"] = detections.Count, ["layout"] = layout, ["tensorOrder"] = tensorOrder, ["letterbox"] = letterbox, ["nmsApplied"] = applyNms, ["numKeypoints"] = numKeypoints, ["keypointDims"] = keypointDims, ["keypointTopology"] = keypointTopology, ["keypointThreshold"] = keypointThreshold, ["outputShape"] = shape }));
+            new Dictionary<string, object?> { ["count"] = detections.Count, ["layout"] = layout, ["tensorOrder"] = tensorOrder, ["letterbox"] = letterbox, ["nmsApplied"] = applyNms, ["numKeypoints"] = numKeypoints, ["keypointDims"] = keypointDims, ["keypointTopology"] = keypointTopology, ["keypointThreshold"] = keypointThreshold, ["coordinates"] = coordinates, ["outOfBoundsKeypointCount"] = outOfBoundsKeypointCount, ["outputShape"] = shape, ["diagnostics"] = diagnostics }));
     }
 
     private static double BoxIoU(PoseCandidate a, PoseCandidate b)
@@ -178,10 +197,10 @@ var source = context.RequireImage("image").Mat;
         return intersection / (areaA + areaB - intersection + 1e-9);
     }
 
-    private sealed record PoseCandidate(double Left, double Top, double Right, double Bottom, double Score, int ClassId, double[] Kpts,
+    internal sealed record PoseCandidate(double Left, double Top, double Right, double Bottom, double Score, int ClassId, double[] Kpts,
         double InputLeft, double InputTop, double InputRight, double InputBottom);
 
-    private static Mat BuildPoseOverlay(
+    internal static Mat BuildPoseOverlay(
         Mat source,
         IReadOnlyList<PoseCandidate> poses,
         int numKeypoints, int keypointDims, double keypointThreshold, bool drawSkeleton)
@@ -210,6 +229,9 @@ var source = context.RequireImage("image").Mat;
                     var conf = keypointDims == 3 ? pose.Kpts[baseIdx + 2] : 1.0;
                     if (conf < keypointThreshold || !double.IsFinite(pose.Kpts[baseIdx]) || !double.IsFinite(pose.Kpts[baseIdx + 1])) continue;
                     var pt = new Point((int)Math.Round(pose.Kpts[baseIdx]), (int)Math.Round(pose.Kpts[baseIdx + 1]));
+                    // Out-of-frame keypoints are never drawn or connected: OpenCV would clip
+                    // them silently and a bone to a clipped point draws a bogus edge.
+                    if (pt.X < 0 || pt.Y < 0 || pt.X >= source.Width || pt.Y >= source.Height) continue;
                     pts[k] = pt;
                     Cv2.Circle(overlay, pt, 3, scalar, -1, LineTypes.AntiAlias);
                 }
@@ -260,6 +282,15 @@ var source = context.RequireImage("image").Mat;
         var mapLayout = node.GetString("mapLayout", "auto").Trim().ToLowerInvariant();
         if (mapLayout is not ("auto" or "channelsfirst" or "channelslast"))
             throw new InvalidOperationException("Anomaly mapLayout must be auto, channelsFirst, or channelsLast.");
+        var minMapRange = node.GetDouble("minMapRange", 1e-6);
+        if (!double.IsFinite(minMapRange) || minMapRange < 0)
+            throw new InvalidOperationException("Anomaly minMapRange must be a finite value >= 0.");
+        var minAnomalyAreaFraction = node.GetDouble("minAnomalyAreaFraction", 0);
+        if (!double.IsFinite(minAnomalyAreaFraction) || minAnomalyAreaFraction is < 0 or > 1)
+            throw new InvalidOperationException("Anomaly minAnomalyAreaFraction must be a finite value from 0 to 1.");
+        var scoreMargin = node.GetDouble("scoreMargin", 0);
+        if (!double.IsFinite(scoreMargin) || scoreMargin < 0)
+            throw new InvalidOperationException("Anomaly scoreMargin must be a finite value >= 0.");
 
         var scoreOutputName = node.GetString("scoreOutputName", string.Empty).Trim();
         var mapOutputName = node.GetString("mapOutputName", string.Empty).Trim();
@@ -269,7 +300,9 @@ var source = context.RequireImage("image").Mat;
         var legacyOutputName = node.GetString("outputName", string.Empty).Trim();
         var requested = explicitNames.Length > 0 ? explicitNames : string.IsNullOrEmpty(legacyOutputName) ? null : [legacyOutputName];
         var outputContract = ValidateAnomalyMetadata(net, requested, scoreOutputName, mapOutputName, mapLayout);
-        using var input = OnnxInferenceHelpers.PrepareInput(net, source, node).Blob;
+        var letterbox = node.GetBool("letterbox", false);
+        var (preparedInput, _, preparedWidth, preparedHeight) = OnnxInferenceHelpers.PrepareInput(net, source, node);
+        using var input = preparedInput;
         cancellationToken.ThrowIfCancellationRequested();
         var outputs = OnnxInferenceHelpers.ForwardOutputs(net, requested, modelPath, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -303,6 +336,8 @@ var source = context.RequireImage("image").Mat;
         double? peakX = null, peakY = null, areaFraction = null, suggestedThreshold = null;
         int[]? mapShape = null;
         double? effectiveMapThreshold = null;
+        int? mapContentWidth = null, mapContentHeight = null, mapPaddingX = null, mapPaddingY = null;
+        var mapFlat = false;
         if (mapTensor is not null)
         {
             mapShape = mapTensor.Dimensions;
@@ -310,17 +345,27 @@ var source = context.RequireImage("image").Mat;
             var mapWidth = mapDims.Width; var mapHeight = mapDims.Height;
             var mapValues = OnnxInferenceHelpers.ReadFloatTensor(mapTensor, "anomaly map");
             if (mapValues.Length != mapWidth * mapHeight) throw new InvalidOperationException("Anomaly map element count does not match its shape.");
-            suggestedThreshold = InferenceStats.OtsuThreshold(mapValues);
+            var (analysisValues, contentWidth, contentHeight, padX, padY, mapMapping) =
+                CropLetterboxMap(mapValues, mapWidth, mapHeight, source.Width, source.Height, preparedWidth, preparedHeight, letterbox, cancellationToken);
+            mapContentWidth = contentWidth; mapContentHeight = contentHeight;
+            mapPaddingX = padX; mapPaddingY = padY;
+            suggestedThreshold = InferenceStats.OtsuThreshold(analysisValues);
             effectiveMapThreshold = thresholdMode == "otsu"
                 ? suggestedThreshold
                 : useSeparateMapThreshold ? mapThreshold : threshold;
-            var stat = InferenceStats.AnomalyMap(mapValues, mapWidth, mapHeight, effectiveMapThreshold.Value);
+            var stat = InferenceStats.AnomalyMap(analysisValues, contentWidth, contentHeight, effectiveMapThreshold.Value, minMapRange);
+            mapFlat = stat.IsFlat;
             mapPeak = stat.Peak; mapMean = stat.Mean; mapMin = stat.Min; mapMax = stat.Max;
-            peakX = stat.PeakX * (double)source.Width / mapWidth;
-            peakY = stat.PeakY * (double)source.Height / mapHeight;
+            // Peak cells are reported at their centre so the inverse mapping is not biased by half a cell.
+            peakX = mapMapping is { } mapping
+                ? mapping.ToSourceX(padX + stat.PeakX + 0.5)
+                : (stat.PeakX + 0.5) * source.Width / contentWidth;
+            peakY = mapMapping is { } mappingY
+                ? mappingY.ToSourceY(padY + stat.PeakY + 0.5)
+                : (stat.PeakY + 0.5) * source.Height / contentHeight;
             areaFraction = stat.AreaFraction;
-            var normalized = InferenceStats.NormalizeMap(mapValues);
-            using var mapMat = new Mat(mapHeight, mapWidth, MatType.CV_8UC1);
+            var normalized = InferenceStats.NormalizeMap(analysisValues);
+            using var mapMat = new Mat(contentHeight, contentWidth, MatType.CV_8UC1);
             mapMat.SetArray(normalized);
             heatmap = new Mat();
             try { JLVisionOperators.Resize(mapMat, heatmap, new Size(source.Width, source.Height), 0, 0, InterpolationFlags.Linear); }
@@ -330,12 +375,24 @@ var source = context.RequireImage("image").Mat;
         if (scalarScore is null && mapPeak is null)
             throw new InvalidOperationException("Anomaly model outputs must include a scalar score, an anomaly map, or both.");
         var score = scalarScore ?? mapPeak!.Value;
-        var isAnomaly = scalarScore is { } imageScore
-            ? imageScore >= threshold
-            : mapPeak!.Value >= effectiveMapThreshold!.Value;
+        var scoreThresholdApplied = threshold + scoreMargin;
+        var areaGateFailed = false;
+        bool isAnomaly;
+        if (scalarScore is { } imageScore)
+            isAnomaly = imageScore >= scoreThresholdApplied;
+        else
+        {
+            // Otsu on a flat map is not a valid operating point; per-frame Otsu is a calibration aid.
+            areaGateFailed = minAnomalyAreaFraction > 0 && (areaFraction ?? 0) < minAnomalyAreaFraction;
+            isAnomaly = mapPeak!.Value >= effectiveMapThreshold!.Value
+                && !areaGateFailed
+                && !(mapFlat && thresholdMode == "otsu");
+        }
         var outputShape = explicitNames.Length == 0 ? scoreShape ?? mapShape : null;
         var legacyThreshold = scalarScore is null ? effectiveMapThreshold ?? threshold : threshold;
         var decisionSource = scalarScore is null ? "mapPeak" : "score";
+        var thresholdSource = thresholdMode == "otsu" ? "otsu-per-frame" : "manual";
+        var thresholdCalibrationOnly = thresholdMode == "otsu";
         var json = JsonSerializer.Serialize(new
         {
             score,
@@ -343,10 +400,16 @@ var source = context.RequireImage("image").Mat;
             decisionSource,
             outputContract,
             isAnomaly,
+            areaGateFailed,
+            mapFlat,
             threshold = legacyThreshold,
             scoreThreshold = threshold,
+            scoreMargin,
+            scoreThresholdApplied,
             mapThreshold = effectiveMapThreshold,
             thresholdMode,
+            thresholdSource,
+            thresholdCalibrationOnly,
             thresholdUnit = "model-score",
             scoreCalibration = "raw-model-score",
             mapThresholdUnit = "map-value",
@@ -366,7 +429,15 @@ var source = context.RequireImage("image").Mat;
             suggestedThreshold,
             peakX,
             peakY,
+            peakPositionUnit = "cell-center",
+            peakGrid = "map-cell",
+            mapContentWidth,
+            mapContentHeight,
+            mapPaddingX,
+            mapPaddingY,
             areaFraction,
+            minMapRange,
+            minAnomalyAreaFraction,
             outputShape
         });
         var values = new Dictionary<string, VisionValue>
@@ -388,7 +459,13 @@ var source = context.RequireImage("image").Mat;
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("outputContract", outputContract), ("decisionSource", decisionSource),
             ("scoreOutputShape", scoreShape), ("mapOutputShape", mapShape), ("mapLayout", mapLayout),
             ("thresholdUnit", "model-score"), ("scoreCalibration", "raw-model-score"), ("thresholdMode", thresholdMode),
-            ("scoreThreshold", threshold), ("mapThreshold", effectiveMapThreshold), ("isAnomaly", isAnomaly));
+            ("thresholdSource", thresholdSource), ("thresholdCalibrationOnly", thresholdCalibrationOnly),
+            ("scoreThreshold", threshold), ("scoreMargin", scoreMargin), ("scoreThresholdApplied", scoreThresholdApplied),
+            ("mapThreshold", effectiveMapThreshold), ("isAnomaly", isAnomaly), ("areaGateFailed", areaGateFailed),
+            ("mapFlat", mapFlat), ("mapContentWidth", mapContentWidth), ("mapContentHeight", mapContentHeight),
+            ("mapPaddingX", mapPaddingX), ("mapPaddingY", mapPaddingY),
+            ("peakPositionUnit", "cell-center"), ("peakX", peakX), ("peakY", peakY),
+            ("letterbox", letterbox), ("areaFraction", areaFraction));
         values["diagnostics"] = VisionValue.String(diagnostics);
 
         return ValueTask.FromResult(new NodeExecutorResult(values,
@@ -396,14 +473,48 @@ var source = context.RequireImage("image").Mat;
             {
                 ["score"] = score, ["scoreSource"] = scalarScore is null ? "mapPeak" : "scalarOutput", ["decisionSource"] = decisionSource,
                 ["outputContract"] = outputContract, ["thresholdUnit"] = "model-score", ["scoreCalibration"] = "raw-model-score", ["threshold"] = legacyThreshold,
-                ["scoreThreshold"] = threshold, ["mean"] = mapMean, ["min"] = mapMin, ["max"] = mapMax,
+                ["scoreThreshold"] = threshold, ["scoreMargin"] = scoreMargin, ["scoreThresholdApplied"] = scoreThresholdApplied,
+                ["mean"] = mapMean, ["min"] = mapMin, ["max"] = mapMax,
                 ["mapThreshold"] = effectiveMapThreshold, ["useSeparateMapThreshold"] = useSeparateMapThreshold, ["thresholdMode"] = thresholdMode,
-                ["mapLayout"] = mapLayout, ["isAnomaly"] = isAnomaly,
+                ["thresholdSource"] = thresholdSource, ["thresholdCalibrationOnly"] = thresholdCalibrationOnly,
+                ["mapLayout"] = mapLayout, ["isAnomaly"] = isAnomaly, ["areaGateFailed"] = areaGateFailed, ["mapFlat"] = mapFlat,
+                ["letterbox"] = letterbox, ["mapContentWidth"] = mapContentWidth, ["mapContentHeight"] = mapContentHeight,
+                ["mapPaddingX"] = mapPaddingX, ["mapPaddingY"] = mapPaddingY,
                 ["scoreOutputName"] = scoreOutputName, ["mapOutputName"] = mapOutputName, ["scoreOutputShape"] = scoreShape,
                 ["mapOutputShape"] = mapShape, ["mapPeak"] = mapPeak, ["mapMean"] = mapMean, ["mapMin"] = mapMin,
                 ["mapMax"] = mapMax, ["suggestedThreshold"] = suggestedThreshold, ["peakX"] = peakX,
-                ["peakY"] = peakY, ["areaFraction"] = areaFraction, ["outputShape"] = outputShape, ["diagnostics"] = diagnostics
+                ["peakY"] = peakY, ["peakPositionUnit"] = "cell-center", ["areaFraction"] = areaFraction,
+                ["minMapRange"] = minMapRange, ["minAnomalyAreaFraction"] = minAnomalyAreaFraction,
+                ["outputShape"] = outputShape, ["diagnostics"] = diagnostics
             }));
+    }
+
+    /// <summary>
+    /// Remove letterbox padding from an anomaly map before statistics. Returns the cropped values,
+    /// their size, the padding offset and the source→map mapping used to restore peak coordinates.
+    /// Non-letterboxed maps are returned unchanged.
+    /// </summary>
+    internal static (float[] Values, int Width, int Height, int PadX, int PadY, LetterboxMapping? Mapping) CropLetterboxMap(
+        float[] values, int width, int height, int sourceWidth, int sourceHeight, int inputWidth, int inputHeight,
+        bool letterbox, CancellationToken cancellationToken)
+    {
+        if (values.Length != width * height) throw new InvalidOperationException("Anomaly map element count does not match its shape.");
+        if (!letterbox) return (values, width, height, 0, 0, null);
+        var mapping = OnnxInferenceHelpers.ResolveLetterboxMapMapping(sourceWidth, sourceHeight, width, height, inputWidth, inputHeight);
+        var scale = Math.Min((double)width / sourceWidth, (double)height / sourceHeight);
+        var contentWidth = Math.Max(1, (int)Math.Round(sourceWidth * scale));
+        var contentHeight = Math.Max(1, (int)Math.Round(sourceHeight * scale));
+        var padX = (width - contentWidth) / 2;
+        var padY = (height - contentHeight) / 2;
+        if (padX < 0 || padY < 0 || padX + contentWidth > width || padY + contentHeight > height)
+            throw new InvalidOperationException("Anomaly map letterbox crop is outside the map bounds.");
+        var cropped = new float[contentWidth * contentHeight];
+        for (var y = 0; y < contentHeight; y++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Array.Copy(values, (padY + y) * width + padX, cropped, y * contentWidth, contentWidth);
+        }
+        return (cropped, contentWidth, contentHeight, padX, padY, mapping);
     }
 
     private static string ValidateAnomalyMetadata(OnnxModelSession net, string[]? requested, string scoreOutputName, string mapOutputName, string mapLayout)

@@ -40,6 +40,7 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
         requested = requested.Trim();
 
         var maxMegabytes = ProtocolFraming.RequireRange(node.GetInt("maxMegabytes", 64), 1, 4096, "image.load maxMegabytes");
+        var maxPixels = ProtocolFraming.RequireRange(node.GetInt("maxPixels", 64_000_000), 1000, 200_000_000, "image.load maxPixels");
         var recursive = node.GetBool("recursive", false);
         var mode = node.GetString("pathMode", "auto").Trim().ToLowerInvariant();
         if (mode is not ("auto" or "file" or "directory" or "manifest"))
@@ -67,6 +68,7 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
             $"image.load path '{requested}' is outside the authorized read roots. Add the folder to 'VisionStudio:ReplayInputRoots' to allow it.");
         if (!File.Exists(resolvedRoot) && !Directory.Exists(resolvedRoot))
             throw new FileNotFoundException($"image.load path was not found: '{requested}'.", resolvedRoot);
+        RejectReparsePoint(resolvedRoot);
 
         var treatAsDirectory = mode switch
         {
@@ -106,7 +108,7 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
             }
             else
             {
-                files = EnumerateFrames(resolvedRoot, recursive, skipLinks: captureManifest);
+                files = EnumerateFrames(resolvedRoot, recursive, skipLinks: true);
                 if (files.Count == 0)
                     throw new InvalidOperationException($"image.load found no images ({string.Join(", ", Extensions)}) in '{resolvedRoot}'.");
                 if (captureManifest)
@@ -140,6 +142,11 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
             fullPath = resolvedRoot;
         }
 
+        // 枚举/清单解析结果必须重新走授权边界；链接/junction 不能成为绕过读取根目录的通道。
+        RejectReparsePoint(fullPath);
+        fullPath = authorization.Resolve(fullPath) ?? throw new InvalidOperationException(
+            $"image.load resolved '{fullPath}' outside the authorized read roots; symlinks and reparse points are not allowed to escape the read boundary.");
+
         var extension = Path.GetExtension(fullPath).ToLowerInvariant();
         if (pageIndex > 0 && extension is not (".tiff" or ".tif"))
             throw new InvalidOperationException($"image.load pageIndex > 0 requires a TIFF file. Got '{Path.GetFileName(fullPath)}'.");
@@ -158,11 +165,24 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
             if (manifestEntry is not null && !Convert.ToHexString(SHA256.HashData(bytes)).Equals(manifestEntry.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"image.load manifest image content changed: '{manifestEntry.Path}'.");
             if (pageIndex > 0) TiffPageSelection.Select(bytes, pageIndex, Path.GetFileName(fullPath), cancellationToken);
+            // Probe stored dimensions before OpenCV allocates the decoded image. A malformed/unknown
+            // header falls through to the decoder, whose own error is more actionable; the decoded
+            // size is still re-checked below.
+            using (var probe = new MemoryStream(bytes, writable: false))
+            {
+                if (ImageHeaderProbe.TryRead(probe, extension, out var headerWidth, out var headerHeight))
+                    EnsurePixelBudget(headerWidth, headerHeight, maxPixels, fullPath);
+            }
             mat = Cv2.ImDecode(bytes, colorMode);
         }
         else
         {
             CheckSize(fullPath, new FileInfo(fullPath).Length, maxMegabytes);
+            using (var probe = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (ImageHeaderProbe.TryRead(probe, extension, out var headerWidth, out var headerHeight))
+                    EnsurePixelBudget(headerWidth, headerHeight, maxPixels, fullPath);
+            }
             mat = Cv2.ImRead(fullPath, colorMode);
         }
         if (mat.Empty())
@@ -170,6 +190,7 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
             mat.Dispose();
             throw new InvalidDataException($"image.load could not decode '{Path.GetFileName(fullPath)}'; the file may be truncated or not an image.");
         }
+        EnsurePixelBudget(mat.Cols, mat.Rows, maxPixels, fullPath);
 
         var image = VisionImage.Own(mat);
         return NodeOutputContracts.CreateOwnedResult(image, () =>
@@ -187,6 +208,7 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
                 ("manifestEntryCount", manifest?.Files.Length),
                 ("colorMode", colorModeText),
                 ("pageIndex", pageIndex),
+                ("maxPixels", maxPixels),
                 ("width", image.Width),
                 ("height", image.Height),
                 ("channels", image.Mat.Channels()),
@@ -227,10 +249,39 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
 
     internal static bool IsImageFile(string path) => Extensions.Contains(Path.GetExtension(path).ToLowerInvariant());
 
+    /// <summary>拒绝文件本身或其任意父目录是符号链接/junction，防止授权根内的链接指向外部。</summary>
+    private static void RejectReparsePoint(string path)
+    {
+        FileSystemInfo? current = File.Exists(path) ? new FileInfo(path) : new DirectoryInfo(path);
+        while (current is not null)
+        {
+            FileAttributes attributes;
+            try { attributes = current.Attributes; }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return; }
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException($"image.load.reparsePointDenied: '{path}' resolves through a symlink or junction ('{current.FullName}'). Use a real directory inside the authorized read roots.");
+            current = current switch
+            {
+                FileInfo file => file.Directory,
+                DirectoryInfo directory => directory.Parent,
+                _ => null
+            };
+        }
+    }
+
     private static void CheckSize(string path, long length, int maxMegabytes)
     {
         if (length > maxMegabytes * 1024L * 1024L)
             throw new InvalidOperationException($"image.load file '{Path.GetFileName(path)}' is {length / (1024d * 1024d):0.#} MB which exceeds maxMegabytes={maxMegabytes}.");
+    }
+
+    private static void EnsurePixelBudget(int width, int height, int maxPixels, string path)
+    {
+        var pixels = (long)width * height;
+        if (pixels > maxPixels)
+            throw new InvalidOperationException(
+                $"image.load.pixelBudgetExceeded: '{Path.GetFileName(path)}' is {width}x{height} ({pixels} px) above maxPixels={maxPixels}. " +
+                "Downsample the file or raise maxPixels for a deliberate high-resolution batch.");
     }
 
     internal static FileStream OpenBounded(string path, int maxMegabytes)

@@ -25,6 +25,15 @@ public sealed class GeometryNumericStabilityTests
         Assert.InRange(distance / (5 * scale), 1 - 1e-14, 1 + 1e-14);
     }
 
+    [Fact]
+    public async Task PixelDistance_RejectsHandFilledPhysicalUnits()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new DistanceNode().ExecuteAsync(Inputs(
+            ("pointA", VisionValue.Point(new(0, 0))), ("pointB", VisionValue.Point(new(3, 4)))),
+            Node("geometry.distance", new { sourceFrame = "Image", sourceUnit = "mm" }), default).AsTask());
+        Assert.Contains("physicalUnitRequiresProvenance", error.Message);
+    }
+
     [Theory]
     [InlineData(1e200)]
     [InlineData(1e-200)]

@@ -30,7 +30,9 @@ internal static class JlVisionOperatorCatalog
                 new("offset", "Offset / Exponent", "number", 0, -100000, 100000, 0.1, Group: "Parameters", Description: "Additive constant for scale/arithmetic operators, or the exponent for pow."),
                 new("threshold", "Threshold", "number", 128, 0, 1000000, 1, Group: "Parameters", Description: "Threshold used by the selected operator: sigma-filter cutoff, gamma-encode step, edge amplitude, or mean/sp filter threshold."),
                 new("count", "Count / Shift", "number", 1, 0, 32, 1, Group: "Parameters", Description: "Integer argument: bit shift, bit mask, bit slice index."),
-                new("mode", "Mode", "text", "byte", Group: "Parameters", Description: "Operator-specific string: pixel type for convertType, encode flag for gamma, result type for laplace, filter type for sobelAmp/smooth, base for exp/log.")
+                new("mode", "Mode", "text", "byte", Group: "Parameters", Description: "Operator-specific string: pixel type for convertType, encode flag for gamma, result type for laplace, filter type for sobelAmp/smooth, base for exp/log."),
+                new("maxOutputPixels", "Max Output Pixels", "number", 100000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
+                    Description: "Output allocation budget for spatial operators (crop/rotate/zoom/border/changeFormat) and genImage* operators. Rejected before the native call so a 32768-square request cannot exhaust memory.")
             ],
             "Runs one native JLVision JlImage operator selected by the Operator parameter and returns the resulting image. " +
             "This exposes the point-arithmetic, trigonometry, bitwise, filter and gray-morphology operators that previously had no node: the table covers abs/invert/sqrt/exp/log/pow/scale/gamma/convertType, sin/cos/tan/asin/acos/atan/atan2, " +
@@ -49,7 +51,8 @@ internal static class JlVisionOperatorCatalog
                 new("overlay", VisionDataType.Image), new("feature", VisionDataType.String),
                 new("requestedComponents", VisionDataType.String), new("computedComponents", VisionDataType.String),
                 new("componentCount", VisionDataType.Integer),
-                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
+                ,new("componentDetails", VisionDataType.String, Required: false),],
             [
                 new("feature", "Feature", "select", "area", Group: "Operation", Options:
                     [.. JlRegionFeatures.All.Values.OrderBy(f => f.Key, StringComparer.Ordinal)
@@ -148,6 +151,7 @@ internal static class JlVisionOperatorCatalog
             [new("value", VisionDataType.Double), new("matrix", VisionDataType.String), new("values", VisionDataType.String),
                 new("overlay", VisionDataType.Image), new("plot", VisionDataType.Contour),
                 new("rows", VisionDataType.Integer), new("columns", VisionDataType.Integer),
+                new("conditioningAvailable", VisionDataType.Boolean, Required: false), new("conditioningReason", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "transpose", Group: "Operation", Options:
@@ -161,7 +165,8 @@ internal static class JlVisionOperatorCatalog
                 new("column", "Column", "number", 0, 0, 100000, 1, Group: "Matrices", Description: "Column index for getValue/getSubMatrix."),
                 new("rows", "Rows", "number", 2, 1, 100000, 1, Group: "Matrices", Description: "Row count for create/repeat/getSubMatrix; diagonal index for getDiagonal."),
                 new("columns", "Columns", "number", 2, 1, 100000, 1, Group: "Matrices", Description: "Column count for create/repeat/getSubMatrix."),
-                new("mode", "Mode", "text", "", Group: "Matrices", Description: "Operator-specific string: matrixType (general/symmetric/positive_definite), normType, sumType or decomposition type.")
+                new("mode", "Mode", "text", "", Group: "Matrices", Description: "Operator-specific string: matrixType (general/symmetric/positive_definite), normType, sumType or decomposition type."),
+                new("maxConditionDimension", "Max Condition Dimension", "number", 256, 1, 1024, 1, Group: "Limits", Description: "The condition-number estimate uses an O(n^3) augmented inverse. Matrices larger than this dimension skip the estimate and report conditioningAvailable=false with conditioningReason=dimension-exceeds-N instead of blocking the line.")
             ],
             "JLVision JlMatrix linear algebra with JSON matrix inputs and outputs: transpose, invert, determinant, add/sub/mult, element-wise multiply/divide, " +
             "abs/sqrt, scale, matrix and element-wise power, norm, sum/max/min/mean, size, single element, sub matrix, diagonal, repeat, " +
@@ -267,7 +272,9 @@ internal static class JlVisionOperatorCatalog
                 new("contour", VisionDataType.Contour), new("overlay", VisionDataType.Image),
                 new("pointCount", VisionDataType.Integer), new("inputCount", VisionDataType.Integer), new("selectedIndex", VisionDataType.Integer), new("feature", VisionDataType.String),
                 new("overlayRoles", VisionDataType.String), new("distancePairAuditJson", VisionDataType.String, Required: false),
-                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
+                ,new("componentDetails", VisionDataType.String, Required: false),
+                new("distanceDefinition", VisionDataType.String, Required: false),],
             [
                 new("feature", "Feature", "select", "areaCenter", Group: "Operation", Options:
                     [.. JlContourFeatures.All.Values.OrderBy(f => f.Key, StringComparer.Ordinal)
@@ -299,7 +306,12 @@ internal static class JlVisionOperatorCatalog
                 new("reason", VisionDataType.String, Required: false), new("effectiveProfileLength", VisionDataType.Double, Required: false),
                 new("shape", VisionDataType.String, Required: false), new("nativeMethod", VisionDataType.String, Required: false),
                 new("grayConversion", VisionDataType.String, Required: false), new("nativeCompatibility", VisionDataType.String, Required: false),
-                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
+                ,new("partialValid", VisionDataType.Boolean, Required: false),
+                new("profileCoordinateOrder", VisionDataType.String, Required: false),
+                new("profileUnit", VisionDataType.String, Required: false),
+                new("validCount", VisionDataType.Integer, Required: false),
+                new("valueKind", VisionDataType.String, Required: false),],
             [
                 new("shape", "Measure Shape", "select", "rectangle", Options:
                 [

@@ -35,6 +35,22 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
         CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "min", 0), "min");
         CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "max", 1e9), "max");
         CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "percent", 50), "percent");
+        var requestedSize = OperatorParameterForms.Number(node, "size", 5);
+        var minValue = OperatorParameterForms.Number(node, "min", 0);
+        var maxValue = OperatorParameterForms.Number(node, "max", 1e9);
+        var percentValue = OperatorParameterForms.Number(node, "percent", 50);
+        var countValue = node.GetInt("count", 1);
+        // 结构元尺寸以前被 Math.Clamp 静默夹到 1..511，0 和 512 会得到“看起来成功”的结果。
+        if (op.NeedsStructuringElement && (requestedSize < 1 || requestedSize > 511))
+            throw new InvalidOperationException(
+                $"jlvision.regionOp size must be within 1..511 for structuring-element operators; got {requestedSize}. Clamping is disabled because it hides a configuration error.");
+        if (minValue > maxValue)
+            throw new InvalidOperationException($"jlvision.regionOp requires min <= max; got min={minValue}, max={maxValue}.");
+        if (percentValue is < 0 or > 100)
+            throw new InvalidOperationException($"jlvision.regionOp percent must be within 0..100; got {percentValue}.");
+        if (countValue is < 0 or > 1_000_000)
+            throw new InvalidOperationException($"jlvision.regionOp count must be within 0..1000000; got {countValue}.");
+        var effectiveSize = (int)Math.Round(requestedSize, MidpointRounding.AwayFromZero);
 
         if (op.NeedsSecondRegion && !context.TryGetValue("region2", out _))
             throw new InvalidOperationException($"JLVision region operator '{key}' requires a region2 input.");
@@ -57,7 +73,7 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
 
             if (op.NeedsStructuringElement)
             {
-                var size = Math.Clamp((int)Math.Round(OperatorParameterForms.Number(node, "size", 5)), 1, 511);
+                var size = effectiveSize;
                 structuringElement = new JlRegion();
                 structuringElement.GenRectangle2(size / 2d, size / 2d, 0, size / 2d, size / 2d);
             }
@@ -76,7 +92,7 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
                 Second = second,
                 StructuringElement = structuringElement,
                 Image = image,
-                Size = OperatorParameterForms.Number(node, "size", 5),
+                Size = (int)Math.Round(OperatorParameterForms.Number(node, "size", 5)),
                 Count = node.GetInt("count", 1),
                 Row = OperatorParameterForms.Number(node, "row", 10),
                 Column = OperatorParameterForms.Number(node, "column", 10),
@@ -103,11 +119,12 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
             JLVisionNodeSupport.DrawRegionRuns(overlaySurface, output, new OpenCvSharp.Scalar(0, 200, 0));
             var actualParameters = new
             {
-                size = OperatorParameterForms.Number(node, "size", 5), count = node.GetInt("count", 1),
+                size = effectiveSize, effectiveSize, requestedSize, sizeClamped = effectiveSize != requestedSize,
+                count = countValue,
                 row = OperatorParameterForms.Number(node, "row", 10), column = OperatorParameterForms.Number(node, "column", 10),
                 phi = OperatorParameterForms.Number(node, "phi", 0), length1 = OperatorParameterForms.Number(node, "length1", 10),
-                length2 = OperatorParameterForms.Number(node, "length2", 10), min = OperatorParameterForms.Number(node, "min", 0),
-                max = OperatorParameterForms.Number(node, "max", 1e9), percent = OperatorParameterForms.Number(node, "percent", 50),
+                length2 = OperatorParameterForms.Number(node, "length2", 10), min = minValue,
+                max = maxValue, percent = percentValue,
                 mode = node.GetString("mode", string.Empty).Trim()
             };
             var parametersJson = System.Text.Json.JsonSerializer.Serialize(actualParameters);

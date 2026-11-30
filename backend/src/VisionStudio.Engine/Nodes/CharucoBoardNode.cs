@@ -35,6 +35,20 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
             throw new InvalidOperationException("calibration.charuco requires a non-empty image.");
         if (source.Mat.Channels() is not (1 or 3 or 4))
             throw new InvalidOperationException($"calibration.charuco supports 1, 3, or 4 channel images; received {source.Mat.Channels()}.");
+        // ArUco 检测器只接受 8 位图。16 位相机是现场常规输入，先显式转换并说明；
+        // 其他位深直接拒绝，而不是让原生检测器给出难以定位的异常。
+        Mat? convertedGray = null;
+        if (source.Mat.Depth() != MatType.CV_8U)
+        {
+            if (source.Mat.Depth() != MatType.CV_16U)
+                throw new InvalidOperationException(
+                    $"calibration.charuco.unsupportedDepth: detector requires 8-bit or 16-bit images; received {source.Mat.Depth()}. Convert with image.depthScale first.");
+            using var gray16 = new Mat();
+            if (source.Mat.Channels() == 1) source.Mat.CopyTo(gray16);
+            else Cv2.CvtColor(source.Mat, gray16, source.Mat.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
+            convertedGray = new Mat();
+            gray16.ConvertTo(convertedGray, MatType.CV_8U, 1d / 257d);
+        }
 
         var squaresX = node.GetInt("squaresX", 5);
         var squaresY = node.GetInt("squaresY", 7);
@@ -83,10 +97,19 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
             request = request with { Views = request.Views.ToList() };
         }
 
-        using var native = JLVisionImages.FromMat(source.Mat);
-        using var channels = native.CountChannels();
-        using var grayNative = channels.I == 1 ? native.CopyImage() : native.Rgb1ToGray();
-        using var gray = JLVisionImages.ToMat(grayNative);
+        Mat grayMat;
+        if (convertedGray is not null)
+        {
+            grayMat = convertedGray;
+        }
+        else
+        {
+            using var native = JLVisionImages.FromMat(source.Mat);
+            using var channels = native.CountChannels();
+            using var grayNative = channels.I == 1 ? native.CopyImage() : native.Rgb1ToGray();
+            grayMat = JLVisionImages.ToMat(grayNative);
+        }
+        using var gray = grayMat;
         using var blurGray = gray.Clone();
         var blurVariance = CalibrationViewQuality.LaplacianVariance(blurGray);
 
@@ -186,10 +209,15 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
         // Keep the candidate/viewJson available for diagnostics, but found means a usable
         // view was accepted. A weak-view rejection must not report success to flow consumers.
         var found = accepted is not null;
+        // 内参标定至少需要 6 个角点；3..5 点视图可以积累，但不能被当作完整可用的标定视图。
+        const int intrinsicsMinimumCorners = 6;
+        var acceptedCornerCount = candidate?.ImagePoints.Count ?? charucoCorners.Length;
+        var insufficientForIntrinsics = acceptedCornerCount is >= 3 and < intrinsicsMinimumCorners;
         var outputs = new Dictionary<string, VisionValue>
         {
             ["found"] = VisionValue.Boolean(found),
-            ["count"] = VisionValue.Integer(candidate?.ImagePoints.Count ?? charucoCorners.Length),
+            ["count"] = VisionValue.Integer(acceptedCornerCount),
+            ["intrinsicsReady"] = VisionValue.Boolean(!insufficientForIntrinsics),
             ["charucoCorners"] = VisionValue.String(JsonSerializer.Serialize(charucoCorners.Select(point => new { x = point.X, y = point.Y }))),
             ["charucoIds"] = VisionValue.String(JsonSerializer.Serialize(charucoIds)),
             ["markerCount"] = VisionValue.Integer(markerIds.Length),
@@ -203,6 +231,9 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
                 ("found", found),
                 ("accepted", accepted is not null),
                 ("count", candidate?.ImagePoints.Count ?? charucoCorners.Length),
+                ("intrinsicsMinimumCorners", intrinsicsMinimumCorners),
+                ("insufficientForIntrinsics", insufficientForIntrinsics),
+                ("intrinsicsWarning", insufficientForIntrinsics ? $"only {acceptedCornerCount} corners; intrinsic calibration needs at least {intrinsicsMinimumCorners}" : null),
                 ("markerCount", markerIds.Length),
                 ("views", request.Views.Count),
                 ("dictionary", dictionaryType.ToString()),
@@ -231,6 +262,8 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
                     ["found"] = found,
                     ["accepted"] = accepted is not null,
                     ["count"] = candidate?.ImagePoints.Count ?? charucoCorners.Length,
+                    ["intrinsicsReady"] = !insufficientForIntrinsics,
+                    ["insufficientForIntrinsics"] = insufficientForIntrinsics,
                     ["markerCount"] = markerIds.Length,
                     ["views"] = request.Views.Count,
                     ["dictionary"] = dictionaryType.ToString(),

@@ -263,13 +263,13 @@ public sealed class BatchRaise7274Tests
 
         var writeResult = await new DeviceWriteVisionResultNode(manager).ExecuteAsync(
             Ctx(new() { ["pass"] = VisionValue.Boolean(true), ["x"] = VisionValue.Double(12.5), ["y"] = VisionValue.Double(-3), ["r"] = VisionValue.Double(45) }),
-            Def("device.writeVisionResult", """{"deviceId":"r7274-good"}"""), CancellationToken.None);
+            Def("device.writeVisionResult", """{"deviceId":"r7274-good","waitForPreviousResult":false}"""), CancellationToken.None);
         Assert.Equal(6L, writeResult.Outputs["tagsWritten"].Require<long>("tagsWritten"));
 
         await using var robots = new RobotManager();
         robots.Register(new VirtualAbbRobotAdapter());
         var pose = await new RobotCurrentPoseNode(robots).ExecuteAsync(Ctx(new()),
-            Def("robot.currentPose", """{"robotId":"virtual-abb-1"}"""), CancellationToken.None);
+            Def("robot.currentPose", """{"robotId":"virtual-abb-1","autoConnect":true}"""), CancellationToken.None);
         Assert.True(pose.Outputs.ContainsKey("x"));
         Assert.True(pose.Outputs.ContainsKey("thetaDeg"));
         Assert.Contains("robot.currentPose", pose.Outputs["diagnostics"].Require<string>("diagnostics"));

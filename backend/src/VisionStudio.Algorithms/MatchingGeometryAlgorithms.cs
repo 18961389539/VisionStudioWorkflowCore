@@ -6,6 +6,7 @@ internal static class MatchingGeometryAlgorithms
 {
     internal sealed record HomographyResult(
         double[] Matrix, int InlierCount, double Rms, double MaxError,
+        double AllRms, double AllMaxError,
         double ScaleX, double ScaleY, double RotationDeg, double SkewDeg, VisionPoint2D[] Corners);
 
     internal sealed record PoseResult(
@@ -54,6 +55,8 @@ internal static class MatchingGeometryAlgorithms
 
         double sumSquares = 0;
         var maxError = 0d;
+        double inlierSumSquares = 0;
+        var inlierMaxError = 0d;
         for (var index = 0; index < sourcePoints.Count; index++)
         {
             var projected = Project(h, sourcePoints[index]);
@@ -62,12 +65,28 @@ internal static class MatchingGeometryAlgorithms
             var error = Math.Sqrt(dx * dx + dy * dy);
             sumSquares += error * error;
             if (error > maxError) maxError = error;
+            // 大外点不能污染内点统计：RANSAC 掩膜为 0 的对应点只进入“全部点”口径。
+            if (!maskAvailable || maskData[index] != 0)
+            {
+                inlierSumSquares += error * error;
+                if (error > inlierMaxError) inlierMaxError = error;
+            }
         }
         var rms = Math.Sqrt(sumSquares / sourcePoints.Count);
+        var inlierRms = inlierCount > 0 ? Math.Sqrt(inlierSumSquares / inlierCount) : 0;
         var (scaleX, scaleY, rotationDeg, skewDeg) = Decompose(h, sourcePoints);
-        var corners = new[] { Project(h, sourcePoints[0]), Project(h, sourcePoints[sourcePoints.Count - 1]) };
+        var minX = sourcePoints.Min(point => point.X); var maxX = sourcePoints.Max(point => point.X);
+        var minY = sourcePoints.Min(point => point.Y); var maxY = sourcePoints.Max(point => point.Y);
+        var corners = new[]
+        {
+            Project(h, new VisionPoint2D(minX, minY)),
+            Project(h, new VisionPoint2D(maxX, minY)),
+            Project(h, new VisionPoint2D(maxX, maxY)),
+            Project(h, new VisionPoint2D(minX, maxY))
+        };
         failureReason = string.Empty;
-        return new HomographyResult(h, inlierCount, rms, maxError, scaleX, scaleY, rotationDeg, skewDeg, corners);
+        return new HomographyResult(h, inlierCount, inlierRms, inlierMaxError, rms, maxError,
+            scaleX, scaleY, rotationDeg, skewDeg, corners);
     }
 
     internal static Mat Warp(Mat source, double[] homography, int width, int height)

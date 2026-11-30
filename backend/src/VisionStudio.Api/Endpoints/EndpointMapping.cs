@@ -42,6 +42,7 @@ public static class EndpointMapping
         app.MapWorkflowModuleEndpoints();
         app.MapWorkflowStoreEndpoints();
         app.MapScriptEndpoints();
+        app.MapNotificationEndpoints();
         return app;
     }
 }

@@ -175,6 +175,43 @@ public sealed class BarcodeQualityNodeTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => Run(image, Node(("minGrade", "E"))));
     }
 
+    [Fact]
+    public async Task NonRectangularRoiUsesRealMaskInsteadOfBoundingBox()
+    {
+        // 200x200 亮背景 + 中心 80x80 棋盘格；L 形多边形只覆盖符号与少量背景，
+        // 包围盒右上象限的 1600 个亮背景像素必须被真实掩膜排除，而不是抬高 95% 分位。
+        using var mat = new Mat(200, 200, MatType.CV_8UC1, Scalar.All(255));
+        using (var pattern = Checkerboard(cells: 10, cellPx: 8, dark: 20, light: 220))
+        using (var target = new Mat(mat, new Rect(60, 60, 80, 80)))
+            pattern.Mat.CopyTo(target);
+
+        var polygon = new VisionRoi(VisionRoiType.Polygon, Points:
+        [
+            new VisionRoiPoint(60, 60), new VisionRoiPoint(140, 60),
+            new VisionRoiPoint(140, 100), new VisionRoiPoint(100, 100),
+            new VisionRoiPoint(100, 140), new VisionRoiPoint(60, 140)
+        ]);
+        var result = await Run(mat, Node(("rows", "10"), ("cols", "10")), ("roi", VisionValue.Roi(polygon)));
+
+        Assert.True(result.Outputs["roiMaskApplied"].Require<bool>("roiMaskApplied"));
+        Assert.False(result.Outputs["bboxOnly"].Require<bool>("bboxOnly"));
+        Assert.Equal(200d, result.Outputs["symbolContrast"].Require<double>("symbolContrast"), 1);
+        Assert.Equal("A", result.Outputs["grade"].Require<string>("grade"));
+        Assert.Contains("\"roiMaskApplied\":true", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
+    [Fact]
+    public async Task SingleRowOrColumnMarksAxialMetricsNotApplicable()
+    {
+        using var image = Checkerboard(cells: 10, cellPx: 8, dark: 20, light: 220);
+
+        var result = await Run(image, Node(("rows", "1"), ("cols", "10")));
+
+        // 1xN 没有上下半区，AN 不能给出“无依据的数字”。
+        Assert.False(result.Outputs["axialApplicable"].Require<bool>("axialApplicable"));
+        Assert.False(result.Outputs.ContainsKey("axialNonUniformity"));
+    }
+
     // ===== 夹具 =====
 
     private static VisionImage Checkerboard(int cells, int cellPx, byte dark, byte light)

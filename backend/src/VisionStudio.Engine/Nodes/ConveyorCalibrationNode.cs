@@ -121,6 +121,10 @@ public sealed class ConveyorCalibrationNode : IVisionNodeExecutor
             : !motionAllowed ? "robot target blocked while conveyor is decelerating, reversing or motion state is unknown"
             : "compensationSign conflicts with configured line direction";
         var compensated = sign == "add" ? position + triggerOffset : position - triggerOffset;
+        // 极小 countsPerUnit 会让 position/offset 溢出；发布前必须拒绝非有限目标，而不是只看方向门限。
+        if (!double.IsFinite(position) || !double.IsFinite(triggerOffset) || !double.IsFinite(compensated))
+            throw new InvalidOperationException(
+                $"calibration.conveyor.nonFiniteTarget: counts={counts} / countsPerUnit={countsPerUnit} produced non-finite position={position}, triggerOffset={triggerOffset}, compensated={compensated}; re-latch the encoder or fix countsPerUnit.");
 
         var diagnostics = CoordinateValidation.Diagnostics(
             Type, ("unit", unit), ("counts", counts), ("countsPerUnit", countsPerUnit),

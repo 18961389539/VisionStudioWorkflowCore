@@ -272,6 +272,9 @@ public sealed class WorkflowModuleExpander(WorkflowModuleStore store)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const int MaxExpansionDepth=12;
+    /// <summary>Global expansion budget: 12 levels alone cannot bound recursive fan-out.</summary>
+    private const int MaxExpandedNodes=4096;
+    private const int MaxExpandedEdges=16384;
 
     public async Task<ExpandedWorkflowModules> ExpandAsync(WorkflowDefinition workflow,CancellationToken ct=default)
     {
@@ -279,23 +282,47 @@ public sealed class WorkflowModuleExpander(WorkflowModuleStore store)
         // 避免“编译用新类型、运行时按旧类型解析”的分裂（旧流程直接报 type is not registered）。
         var current=NodeTypeMigration.Normalize(workflow);
         var dependencies=new List<WorkflowModuleDependency>();
+        // 单次展开内同一 (moduleId, version) 只读一次版本快照：重复调用与嵌套引用共享不可变快照。
+        var snapshots=new Dictionary<(string ModuleId,int Version),WorkflowModuleVersion>();
         for(var depth=0;depth<MaxExpansionDepth;depth++)
         {
             var calls=current.Nodes.Where(IsModuleCall).ToArray();
-            if(calls.Length==0) return new ExpandedWorkflowModules(current,dependencies);
-            current=await ExpandOneLevelAsync(current,calls,dependencies,ct);
+            if(calls.Length==0)
+            {
+                EnsureWithinBudget(current);
+                return new ExpandedWorkflowModules(current,dependencies);
+            }
+            current=await ExpandOneLevelAsync(current,calls,dependencies,snapshots,ct);
+            EnsureWithinBudget(current);
         }
         throw new ApiConflictException($"Workflow module expansion exceeded {MaxExpansionDepth} levels. Check for a recursive module dependency.");
     }
 
-    private async Task<WorkflowDefinition> ExpandOneLevelAsync(WorkflowDefinition workflow,IReadOnlyList<NodeDefinition> calls,List<WorkflowModuleDependency> dependencies,CancellationToken ct)
+    private static void EnsureWithinBudget(WorkflowDefinition workflow)
+    {
+        if(workflow.Nodes.Count>MaxExpandedNodes)
+            throw new ApiConflictException(
+                $"Expanded workflow has {workflow.Nodes.Count} nodes, exceeding the global node budget of {MaxExpandedNodes}. " +
+                "Reduce module nesting or split the workflow into smaller modules.");
+        if(workflow.Edges.Count>MaxExpandedEdges)
+            throw new ApiConflictException(
+                $"Expanded workflow has {workflow.Edges.Count} edges, exceeding the global edge budget of {MaxExpandedEdges}. " +
+                "Reduce module nesting or split the workflow into smaller modules.");
+    }
+
+    private async Task<WorkflowDefinition> ExpandOneLevelAsync(WorkflowDefinition workflow,IReadOnlyList<NodeDefinition> calls,List<WorkflowModuleDependency> dependencies,Dictionary<(string ModuleId,int Version),WorkflowModuleVersion> snapshots,CancellationToken ct)
     {
         var resolved=new Dictionary<string,WorkflowModuleVersion>(StringComparer.OrdinalIgnoreCase);
         foreach(var call in calls)
         {
             var moduleId=RequiredString(call,"moduleId");
             var version=RequiredInt(call,"moduleVersion");
-            var snapshot=await store.GetVersionAsync(moduleId,version,ct) ?? throw new ApiConflictException($"Module call '{call.Id}' references missing module '{moduleId}' V{version}.");
+            var key=(moduleId,version);
+            if(!snapshots.TryGetValue(key,out var snapshot))
+            {
+                snapshot=await store.GetVersionAsync(moduleId,version,ct) ?? throw new ApiConflictException($"Module call '{call.Id}' references missing module '{moduleId}' V{version}.");
+                snapshots[key]=snapshot;
+            }
             var expectedHash=OptionalString(call,"moduleHash");
             if(!string.IsNullOrWhiteSpace(expectedHash)&&!string.Equals(expectedHash,snapshot.ModuleHash,StringComparison.OrdinalIgnoreCase))
                 throw new ApiConflictException($"Module call '{call.Id}' hash mismatch for '{moduleId}' V{version}. Expected {expectedHash}, stored {snapshot.ModuleHash}.");
@@ -319,6 +346,10 @@ public sealed class WorkflowModuleExpander(WorkflowModuleStore store)
                 var position=inner.Position is null?call.Position:new NodePosition((call.Position?.X??0)+inner.Position.X*0.62,(call.Position?.Y??0)+inner.Position.Y*0.62);
                 nodes.Add(inner with { Id=Prefix(call.Id,inner.Id), Name=$"{call.Name??snapshot.ModuleId} / {inner.Name??inner.Id}", Position=position, Parameters=parameters });
             }
+            if(nodes.Count>MaxExpandedNodes)
+                throw new ApiConflictException(
+                    $"Module call '{call.Id}' expands beyond the global node budget of {MaxExpandedNodes}; " +
+                    "the module is too large to inline.");
         }
 
         var edges=new List<EdgeDefinition>();
@@ -342,11 +373,21 @@ public sealed class WorkflowModuleExpander(WorkflowModuleStore store)
             var snapshot=resolved[call.Id];
             edges.AddRange(snapshot.Workflow.Edges.Select(edge=>edge with
             {
-                Id=$"{call.Id}::edge::{edge.Id}",
+                Id=Prefix(call.Id,$"edge::{edge.Id}"),
                 SourceNodeId=Prefix(call.Id,edge.SourceNodeId),
                 TargetNodeId=Prefix(call.Id,edge.TargetNodeId)
             }));
+            if(edges.Count>MaxExpandedEdges)
+                throw new ApiConflictException(
+                    $"Module call '{call.Id}' expands beyond the global edge budget of {MaxExpandedEdges}; " +
+                    "the module is too large to inline.");
         }
+        var duplicateNodeIds=nodes.GroupBy(x=>x.Id,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()>1).Select(g=>g.Key).ToArray();
+        if(duplicateNodeIds.Length>0)
+            throw new ApiConflictException($"Module expansion produced duplicate node ids: {string.Join(", ",duplicateNodeIds.Take(8))}. Rename module call or inner node ids so expanded ids stay unique.");
+        var duplicateEdgeIds=edges.GroupBy(x=>x.Id,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()>1).Select(g=>g.Key).ToArray();
+        if(duplicateEdgeIds.Length>0)
+            throw new ApiConflictException($"Module expansion produced duplicate edge ids: {string.Join(", ",duplicateEdgeIds.Take(8))}. Rename module call or inner edge ids so expanded ids stay unique.");
         return workflow with { Nodes=nodes,Edges=edges };
     }
 
@@ -363,7 +404,8 @@ public sealed class WorkflowModuleExpander(WorkflowModuleStore store)
     }
 
     public static bool IsModuleCall(NodeDefinition node)=>node.Type.Equals("module.call",StringComparison.OrdinalIgnoreCase);
-    private static string Prefix(string instanceId,string innerId)=>$"{instanceId}::{innerId}";
+    // Length-prefixed instance id makes the expanded id injective even when call/inner ids contain separators.
+    private static string Prefix(string instanceId,string innerId)=>$"{instanceId.Length}:{instanceId}::{innerId}";
     private static string RequiredString(NodeDefinition node,string key)=>OptionalString(node,key)??throw new ApiValidationException($"Module call '{node.Id}' requires '{key}'.");
     private static string? OptionalString(NodeDefinition node,string key)=>node.Parameters is not null&&node.Parameters.TryGetValue(key,out var value)&&value.ValueKind==JsonValueKind.String?value.GetString():null;
     private static int RequiredInt(NodeDefinition node,string key)
@@ -400,8 +442,9 @@ public sealed class WorkflowModuleAuthoringService(WorkflowModuleStore store,Vis
         // Validate the source host before mutating persistent module storage.
         var expandedSource=await expander.ExpandAsync(request.Workflow,ct);
         compiler.Compile(expandedSource.Workflow);
-        // Resolve nested module references now. Required boundary inputs are intentionally not compiled standalone.
-        await expander.ExpandAsync(moduleWorkflow,ct);
+        // Resolve nested module references now. Boundary inputs are intentionally not compiled standalone.
+        var expandedModule = await expander.ExpandAsync(moduleWorkflow,ct);
+        compiler.Compile(expandedModule.Workflow, allowUnconnectedRequiredInputs: true);
         var created=await store.CreateAsync(request.Id,request.Name,request.Description??string.Empty,moduleWorkflow,inputs,outputs,parameters,request.Note??"Initial module version",ct);
         var version=created.Versions.Single(x=>x.Version==1);
         var replacement=BuildReplacementWorkflow(request.Workflow,selected,selectedNodes,incoming,outgoing,version);
@@ -423,8 +466,10 @@ public sealed class WorkflowModuleAuthoringService(WorkflowModuleStore store,Vis
         var descriptor = await store.GetAsync(id, ct) ?? throw new ApiNotFoundException($"Workflow module '{id}' does not exist.");
         var previous = descriptor.Versions.OrderByDescending(x => x.Version).First();
         ValidateInterfaceAgainstCatalog(request.Workflow, previous.Inputs, previous.Outputs, previous.Parameters);
-        // Resolve nested pinned module calls before committing so broken dependencies fail authoring, not Production.
-        await expander.ExpandAsync(request.Workflow,ct);
+        // Resolve nested pinned module calls and compile the complete expanded graph before committing:
+        // a broken version must fail authoring, not the first Production run.
+        var expanded = await expander.ExpandAsync(request.Workflow,ct);
+        compiler.Compile(expanded.Workflow, allowUnconnectedRequiredInputs: true);
         return await store.AddVersionAsync(id,request.Workflow,request.Note??"Module update",ct);
     }
 

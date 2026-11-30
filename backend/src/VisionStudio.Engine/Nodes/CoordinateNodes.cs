@@ -175,8 +175,14 @@ List<CalibrationPair> pairs;
         for (var i = 0; i < pairs.Count; i++)
         {
             var pair = pairs[i];
+            // JSON 里的 null 元素会反序列化成 null；直接解引用只会得到难以定位的 NullReference。
+            if (pair is null)
+                throw new InvalidOperationException($"calibration.planar pair {i} is null; every element must contain imageX/imageY/worldX/worldY.");
             if (!double.IsFinite(pair.ImageX) || !double.IsFinite(pair.ImageY) || !double.IsFinite(pair.WorldX) || !double.IsFinite(pair.WorldY))
                 throw new InvalidOperationException($"calibration.planar pair {i} contains NaN/Infinity; point indices are zero-based and invalid data cannot pass quality gates.");
+            if (Math.Abs(pair.ImageX) > 1e9 || Math.Abs(pair.ImageY) > 1e9 || Math.Abs(pair.WorldX) > 1e9 || Math.Abs(pair.WorldY) > 1e9)
+                throw new InvalidOperationException(
+                    $"calibration.planar pair {i} coordinates exceed +/-1e9; check that image pixels and world units were not swapped or scaled incorrectly.");
         }
         var minHullAreaRatio = node.GetDouble("minHullAreaRatio", 0.0001);
         if (!double.IsFinite(minHullAreaRatio) || minHullAreaRatio is < 0 or > 1)
@@ -274,8 +280,9 @@ var p=CoordinateValidation.RequireFinitePoint(context.Require<VisionPoint2D>("po
         var world=new VisionCoordinatePoint2D(q.X,q.Y,t.TargetFrame,t.TargetUnit);
         var sourceImageId=CoordinateValidation.RequireNonEmpty(context.TryGetValue("sourceImageId",out var sourceValue)?sourceValue.Require<string>("sourceImageId"):node.GetString("sourceImageId","unattributed"),"sourceImageId");
         var transformId=CoordinateValidation.RequireNonEmpty(node.Id,"transformId");
-        var diag=CoordinateValidation.Diagnostics(Type,("inputX",p.X),("inputY",p.Y),("outputX",q.X),("outputY",q.Y),("determinant",det),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("sourceImageId",sourceImageId),("transformId",transformId),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("transformType",CoordinateValidation.MatrixType(t)));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"point",VisionValue.CoordinatePoint(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"sourceImageId",VisionValue.String(sourceImageId)},{"sourcePixelX",VisionValue.Double(p.X)},{"sourcePixelY",VisionValue.Double(p.Y)},{"transformId",VisionValue.String(transformId)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"point",$"({q.X:0.###},{q.Y:0.###}) {t.TargetUnit}"},{"frame",t.TargetFrame},{"sourceImageId",sourceImageId},{"transformId",transformId},{"diagnostics",diag}}));
+        var provenanceComplete = !sourceImageId.Equals("unattributed", StringComparison.OrdinalIgnoreCase);
+        var diag=CoordinateValidation.Diagnostics(Type,("inputX",p.X),("inputY",p.Y),("outputX",q.X),("outputY",q.Y),("determinant",det),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("sourceImageId",sourceImageId),("transformId",transformId),("provenanceComplete",provenanceComplete),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("transformType",CoordinateValidation.MatrixType(t)));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"point",VisionValue.CoordinatePoint(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"sourceImageId",VisionValue.String(sourceImageId)},{"sourcePixelX",VisionValue.Double(p.X)},{"sourcePixelY",VisionValue.Double(p.Y)},{"transformId",VisionValue.String(transformId)},{"provenanceComplete",VisionValue.Boolean(provenanceComplete)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"point",$"({q.X:0.###},{q.Y:0.###}) {t.TargetUnit}"},{"frame",t.TargetFrame},{"sourceImageId",sourceImageId},{"transformId",transformId},{"provenanceComplete",provenanceComplete},{"diagnostics",diag}}));
     }
 }
 public sealed class TransformLineNode : IVisionNodeExecutor
@@ -291,6 +298,13 @@ var line=context.Require<VisionLine2D>("line");
         var inputLength=CoordinateValidation.RequireLine(line,"line");
         var t=context.Require<VisionTransform2D>("transform");
         var det=CoordinateValidation.ValidateTransform(t,"transform");
+        // 投影变换的直线像可能穿过无穷远线：端点各自有限并不代表整段都有效。
+        var wStart = t.H20 * line.Start.X + t.H21 * line.Start.Y + t.H22;
+        var wEnd = t.H20 * line.End.X + t.H21 * line.End.Y + t.H22;
+        if (!double.IsFinite(wStart) || !double.IsFinite(wEnd) || wStart == 0 || wEnd == 0 ||
+            Math.Sign(wStart) != Math.Sign(wEnd))
+            throw new InvalidOperationException(
+                $"coordinate.transformLine.projectivePoleCrossing: the segment crosses the line at infinity (w={wStart:0.####e0}..{wEnd:0.####e0}); endpoint interpolation cannot represent the complete image. Split the line or use an affine transform.");
         var a=CoordinateValidation.RequireFinitePoint(t.Apply(line.Start),"transformed line.start");
         var b=CoordinateValidation.RequireFinitePoint(t.Apply(line.End),"transformed line.end");
         var wl=new VisionCoordinateLine2D(new(a.X,a.Y,t.TargetFrame,t.TargetUnit),new(b.X,b.Y,t.TargetFrame,t.TargetUnit));
@@ -301,7 +315,7 @@ var line=context.Require<VisionLine2D>("line");
             throw new InvalidOperationException($"coordinate.transformLine produced length {wl.Length:0.###} {t.TargetUnit}, below minLength {minLength:0.###}.");
         var angle=VisionTransform2D.NormalizeAngleDeg(Math.Atan2(b.Y-a.Y,b.X-a.X)*180/Math.PI);
         CoordinateValidation.RequireFinite(angle,"transformed line.angleDeg");
-        var diag=CoordinateValidation.Diagnostics(Type,("inputLength",inputLength),("outputLength",wl.Length),("minLength",minLength),("minLengthStage","target"),("angleDeg",angle),("angleInterval","(-180,180]"),("endpointOrder","Start->End"),("determinant",det),("targetFrame",t.TargetFrame),("unit",t.TargetUnit));
+        var diag=CoordinateValidation.Diagnostics(Type,("inputLength",inputLength),("outputLength",wl.Length),("minLength",minLength),("minLengthStage","target"),("angleDeg",angle),("angleInterval","(-180,180]"),("endpointOrder","Start->End"),("determinant",det),("projectiveWStart",wStart),("projectiveWEnd",wEnd),("targetFrame",t.TargetFrame),("unit",t.TargetUnit));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"line",VisionValue.CoordinateLine(wl)},{"length",VisionValue.Measurement(new(wl.Length,t.TargetUnit,"Distance"))},{"lengthValue",VisionValue.Double(wl.Length)},{"angleDeg",VisionValue.Double(angle)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"length",Math.Round(wl.Length,4)},{"unit",t.TargetUnit},{"frame",t.TargetFrame},{"diagnostics",diag}}));
     }
 }
@@ -318,11 +332,15 @@ var pose=context.Require<VisionPose2D>("pose");
         CoordinateValidation.RequireFinite(pose.X,"pose.x"); CoordinateValidation.RequireFinite(pose.Y,"pose.y"); CoordinateValidation.RequireFinite(pose.ThetaDeg,"pose.thetaDeg");
         var t=context.Require<VisionTransform2D>("transform");
         var det=CoordinateValidation.ValidateTransform(t,"transform");
+        var handednessChanged = det < 0;
+        if (handednessChanged && !node.GetBool("allowReflection", false))
+            throw new InvalidOperationException(
+                $"coordinate.transformPose.handednessChanged: determinant {det:0.####} is negative, so the transform mirrors orientation. Set allowReflection=true only when the mirror is intentional.");
         var q=CoordinateValidation.RequireFinitePoint(t.Apply(new VisionPoint2D(pose.X,pose.Y)),"transformed pose");
         var angle=CoordinateValidation.RequireFinite(t.ApplyAngleDeg(new VisionPoint2D(pose.X,pose.Y),pose.ThetaDeg),"transformed pose.thetaDeg");
         var world=new VisionCoordinatePose2D(q.X,q.Y,angle,t.TargetFrame,t.TargetUnit);
-        var diag=CoordinateValidation.Diagnostics(Type,("sourcePixelX",pose.X),("sourcePixelY",pose.Y),("inputThetaDeg",pose.ThetaDeg),("outputX",q.X),("outputY",q.Y),("outputThetaDeg",angle),("determinant",det),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("transformId",node.Id),("transformType",CoordinateValidation.MatrixType(t)),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("orientationRule","Jacobian local-X-axis mapping"),("angleInterval","(-180,180]"));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"pose",VisionValue.CoordinatePose(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"thetaDeg",VisionValue.Double(angle)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"x",Math.Round(q.X,4)},{"y",Math.Round(q.Y,4)},{"thetaDeg",Math.Round(angle,4)},{"frame",t.TargetFrame},{"unit",t.TargetUnit},{"diagnostics",diag}}));
+        var diag=CoordinateValidation.Diagnostics(Type,("sourcePixelX",pose.X),("sourcePixelY",pose.Y),("inputThetaDeg",pose.ThetaDeg),("outputX",q.X),("outputY",q.Y),("outputThetaDeg",angle),("determinant",det),("handedness",handednessChanged?"mirrored":"preserved"),("handednessChanged",handednessChanged),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("transformId",node.Id),("transformType",CoordinateValidation.MatrixType(t)),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("orientationRule","Jacobian local-X-axis mapping"),("angleInterval","(-180,180]"));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"pose",VisionValue.CoordinatePose(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"thetaDeg",VisionValue.Double(angle)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"handednessChanged",VisionValue.Boolean(handednessChanged)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"x",Math.Round(q.X,4)},{"y",Math.Round(q.Y,4)},{"thetaDeg",Math.Round(angle,4)},{"frame",t.TargetFrame},{"unit",t.TargetUnit},{"handednessChanged",handednessChanged},{"diagnostics",diag}}));
     }
 }
 public sealed class CoordinatePointNode : IVisionNodeExecutor
@@ -340,18 +358,25 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         CoordinateValidation.RequireUnit(p.Unit, "point.unit");
         if (Math.Abs(p.X) > 1e9 || Math.Abs(p.Y) > 1e9)
             throw new InvalidOperationException("coordinate.point coordinates must be within +/-1e9.");
+        var frameValidation = CoordinateLiteral.FrameValidationState(context, p.Frame);
+        if (frameValidation == "unverified" && node.GetBool("requireVerifiedFrame", false))
+            throw new InvalidOperationException(
+                $"coordinate.point frame '{p.Frame}' is unverified because no frame tree is connected; connect a tree or disable requireVerifiedFrame.");
         var diag = CoordinateValidation.Diagnostics(Type, ("x", p.X), ("y", p.Y), ("frame", p.Frame), ("unit", p.Unit),
-            ("magnitude", double.Hypot(p.X, p.Y)), ("frameValidation", CoordinateLiteral.FrameValidationState(context, p.Frame)),
+            ("magnitude", double.Hypot(p.X, p.Y)), ("frameValidation", frameValidation),
+            ("unverifiedPolicy", "publish with frameValidation=unverified unless requireVerifiedFrame=true"),
             ("sources", CoordinateLiteral.Sources(context, "x", "y")));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["point"] = VisionValue.CoordinatePoint(p), ["x"] = VisionValue.Double(p.X), ["y"] = VisionValue.Double(p.Y),
-                ["frame"] = VisionValue.String(p.Frame), ["unit"] = VisionValue.String(p.Unit), ["diagnostics"] = VisionValue.String(diag)
+                ["frame"] = VisionValue.String(p.Frame), ["unit"] = VisionValue.String(p.Unit), ["frameValidation"] = VisionValue.String(frameValidation),
+                ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>
             {
-                ["point"] = $"({p.X:0.###},{p.Y:0.###}) {p.Unit}", ["frame"] = p.Frame, ["unit"] = p.Unit, ["diagnostics"] = diag
+                ["point"] = $"({p.X:0.###},{p.Y:0.###}) {p.Unit}", ["frame"] = p.Frame, ["unit"] = p.Unit,
+                ["frameValidation"] = frameValidation, ["diagnostics"] = diag
             }));
     }
 }
@@ -381,9 +406,13 @@ var a=CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordinatePo
         var metric=node.GetString("metric","euclidean").Trim().ToLowerInvariant();
         var d=metric switch { "euclidean" => double.Hypot(dx, dy), "manhattan" => Math.Abs(dx)+Math.Abs(dy), _ => throw new InvalidOperationException("coordinate.distance metric must be euclidean or manhattan.") };
         if (!double.IsFinite(d)) throw new InvalidOperationException("coordinate.distance produced a non-finite distance.");
-        var diag=CoordinateValidation.Diagnostics(Type,("dx",dx),("dy",dy),("distance",d),("metric",metric),("frame",a.Frame),("unit",a.Unit),("coincident",d<1e-12),
+        var coincidenceTolerance = node.GetDouble("coincidenceTolerance", 0);
+        if (!double.IsFinite(coincidenceTolerance) || coincidenceTolerance < 0)
+            throw new InvalidOperationException("coordinate.distance coincidenceTolerance must be finite and >= 0 (0 = coincident only when distance is exactly zero).");
+        var coincident = coincidenceTolerance > 0 ? d <= coincidenceTolerance : d == 0;
+        var diag=CoordinateValidation.Diagnostics(Type,("dx",dx),("dy",dy),("distance",d),("metric",metric),("frame",a.Frame),("unit",a.Unit),("coincident",coincident),("coincidenceTolerance",coincidenceTolerance),
             ("dxContract","B.x-A.x"),("dyContract","B.y-A.y"),("start",$"{a.X},{a.Y}"),("end",$"{b.X},{b.Y}"));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"measurement",VisionValue.Measurement(new(d,a.Unit,"Distance") { Start=$"{a.Frame}:{a.X},{a.Y}", End=$"{b.Frame}:{b.X},{b.Y}", Metric=metric })},{"distance",VisionValue.Double(d)},{"dx",VisionValue.Double(dx)},{"dy",VisionValue.Double(dy)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"distance",Math.Round(d,4)},{"unit",a.Unit},{"frame",a.Frame},{"diagnostics",diag}}));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"measurement",VisionValue.Measurement(new(d,a.Unit,"Distance") { Start=$"{a.Frame}:{a.X},{a.Y}", End=$"{b.Frame}:{b.X},{b.Y}", Metric=metric })},{"distance",VisionValue.Double(d)},{"dx",VisionValue.Double(dx)},{"dy",VisionValue.Double(dy)},{"coincident",VisionValue.Boolean(coincident)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"distance",Math.Round(d,4)},{"unit",a.Unit},{"frame",a.Frame},{"coincident",coincident},{"diagnostics",diag}}));
     }
 }
 

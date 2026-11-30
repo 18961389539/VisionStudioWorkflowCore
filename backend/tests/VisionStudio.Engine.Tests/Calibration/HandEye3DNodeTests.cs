@@ -51,6 +51,21 @@ public sealed class HandEye3DNodeTests
     }
 
     [Fact]
+    public async Task HandEye3DSolverBudgetStopsIterativeScreening()
+    {
+        var truth = Rigid(0.2, -0.15, 0.1, 18, -7, 12);
+        var samples = BuildConsistentSampleList(truth, 10);
+        samples[4].TargetToCamera[3] += 15;
+        var json = JsonSerializer.Serialize(new { samples });
+
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+            Solve(json, new { method = "DANIILIDIS", crossCheckMethod = "NONE", outlierRejection = "iterative", maxSolverCalls = 1 }));
+
+        Assert.Contains("solverBudgetExceeded", error.Message);
+        Assert.Contains("maxSolverCalls=1", error.Message);
+    }
+
+    [Fact]
     public async Task HandEye3DMinTranslationSpanGateAndCrossCheckSkip()
     {
         var truth = Rigid(0.2, -0.15, 0.1, 18, -7, 12);

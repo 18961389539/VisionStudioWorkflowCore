@@ -6,7 +6,7 @@ namespace VisionStudio.Engine.Runtime;
 
 public sealed partial class VisionWorkflowCompiler
 {
-    private void ValidateCatalogAndEdges(WorkflowDefinition workflow)
+    private void ValidateCatalogAndEdges(WorkflowDefinition workflow, bool allowUnconnectedRequiredInputs = false)
     {
         var byId = workflow.Nodes.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
         foreach (var node in workflow.Nodes)
@@ -91,9 +91,16 @@ public sealed partial class VisionWorkflowCompiler
                     && edge.TargetNodeId.Equals(node.Id, StringComparison.OrdinalIgnoreCase))
                 .Select(edge => edge.TargetPort)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // A reusable module's boundary inputs are unconnected until a caller wires them.
+            // Treat every declared data input as connected for this validation-only pass so
+            // connection-dependent validators cannot reject a valid module interface.
+            var effectiveInputPorts = allowUnconnectedRequiredInputs
+                ? catalog.Inputs.Where(port => port.DataType != VisionDataType.Control)
+                    .Select(port => port.Name).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : connectedInputPorts;
             foreach (var required in catalog.Inputs.Where(p => p.DataType != VisionDataType.Control && p.IsRequired(node, catalog)))
             {
-                if (!connectedInputPorts.Contains(required.Name))
+                if (!effectiveInputPorts.Contains(required.Name))
                     throw new InvalidOperationException($"Required input '{node.Id}.{required.Name}' ({required.DataType}) is not connected.");
             }
 
@@ -101,7 +108,7 @@ public sealed partial class VisionWorkflowCompiler
             var roiInputConnected = catalog.Inputs.Any(input =>
                 input.Name.Equals("roi", StringComparison.OrdinalIgnoreCase)
                 && input.DataType == VisionDataType.Roi)
-                && connectedInputPorts.Contains("roi");
+                && effectiveInputPorts.Contains("roi");
             foreach (var roiParameter in roiParameterNames)
             {
                 if (node.Parameters?.ContainsKey(roiParameter) != true) continue;
@@ -120,8 +127,8 @@ public sealed partial class VisionWorkflowCompiler
                 }
             }
 
-            ValidateNodeParameters(node, catalog, connectedInputPorts);
-            registration.DefinitionValidator?.ValidateDefinition(node, catalog, connectedInputPorts);
+            ValidateNodeParameters(node, catalog, effectiveInputPorts);
+            registration.DefinitionValidator?.ValidateDefinition(node, catalog, effectiveInputPorts);
         }
     }
 

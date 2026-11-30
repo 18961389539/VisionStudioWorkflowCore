@@ -202,6 +202,32 @@ public sealed class P1CompletionNodeTests
     }
 
     [Fact]
+    public async Task Fuse_RejectsFrameSetMemberCountAndTotalPixelBudgetBeforeCloning()
+    {
+        using var frameSet = new VisionFrameSet("sync-3", "host", 12, true,
+            new Dictionary<string, IVisionImage>
+            {
+                ["cam-a"] = VisionImage.Own(Constant(64, 120)),
+                ["cam-b"] = VisionImage.Own(Constant(64, 130)),
+                ["cam-c"] = VisionImage.Own(Constant(64, 140))
+            },
+            new Dictionary<string, VisionFrameSetFrameInfo>());
+
+        var members = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ImageFuseNode(), "image.fuse",
+                new Dictionary<string, VisionValue> { ["frameSet"] = VisionValue.FrameSet(frameSet) },
+                """{"sourceMode":"frameSet","maxFrameSetMembers":2}"""));
+        Assert.Contains("frameSetMembersExceeded", members.Message);
+
+        using var two = SynchronizedFrameSet();
+        var pixels = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ImageFuseNode(), "image.fuse",
+                new Dictionary<string, VisionValue> { ["frameSet"] = VisionValue.FrameSet(two) },
+                """{"sourceMode":"frameSet","maxTotalPixels":1000}"""));
+        Assert.Contains("pixelBudgetExceeded", pixels.Message);
+    }
+
+    [Fact]
     public async Task Fuse_RejectsAnImagePortAlongsideAFrameSet()
     {
         using var frameSet = SynchronizedFrameSet();
@@ -327,6 +353,16 @@ public sealed class P1CompletionNodeTests
         Assert.Contains("countsPerUnit", error.Message);
     }
 
+    [Fact]
+    public async Task Conveyor_RejectsNonFiniteCompensatedPosition()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ConveyorCalibrationNode(), "calibration.conveyor",
+                new Dictionary<string, VisionValue> { ["encoder"] = VisionValue.Double(10) },
+                """{"countsPerUnit":1e-310,"lineSpeedUnitPerSec":1e6,"triggerDelayMs":60000,"lineDirection":"forward","speedDirection":"forward","motionState":"steady"}"""));
+        Assert.Contains("nonFiniteTarget", error.Message);
+    }
+
     // ------------------------------------------------------------ tolerance.profile
 
     [Fact]
@@ -350,6 +386,23 @@ public sealed class P1CompletionNodeTests
         Assert.Equal(2d, result.Outputs["rmsDeviation"].Require<double>("rmsDeviation"), 6);
         Assert.True(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
         Assert.Equal(0L, result.Outputs["crossedSampleCount"].Require<long>("crossedSampleCount"));
+    }
+
+    [Fact]
+    public async Task Profile_PhysicalUnitLabelWithoutCalibrationCannotGate()
+    {
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["samples"] = VisionValue.PointList([new VisionPoint2D(0, 0), new VisionPoint2D(10, 0), new VisionPoint2D(20, 0)]),
+            ["nominalLine"] = VisionValue.Line(new VisionLine2D(new VisionPoint2D(0, 0), new VisionPoint2D(20, 0)))
+        };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ProfileToleranceNode(), "tolerance.profile", inputs, """{"tolerance":0.1,"unit":"mm"}"""));
+        Assert.Contains("unit-not-calibrated", error.Message);
+
+        var measurementOnly = await Run(new ProfileToleranceNode(), "tolerance.profile", inputs,
+            """{"tolerance":0,"unit":"mm","measurementOnly":true}""");
+        Assert.True(measurementOnly.Outputs["found"].Require<bool>("found"));
     }
 
     [Fact]

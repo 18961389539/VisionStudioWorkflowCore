@@ -2,6 +2,8 @@ using VisionStudio.Abstractions;
 using VisionStudio.Api;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Engine.Nodes;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace VisionStudio.Api.Tests;
@@ -184,11 +186,12 @@ public sealed class ResultRecordStoreTests
         var retry = original with { Id = "retry", RunId = "run-2", WorkflowScope = null,
             NodeId = "node-2", CreatedAt = original.CreatedAt.AddSeconds(1) };
 
-        Assert.Equal((original.Id, original.PayloadBytes, true, false),
+        var committedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(original.PayloadJson))).ToLowerInvariant();
+        Assert.Equal((original.Id, original.PayloadBytes, true, false, committedHash),
             await store.AppendCheckedIdempotentAsync(retry, "operation"));
-        Assert.Equal((original.Id, original.PayloadBytes, true, true),
+        Assert.Equal((original.Id, original.PayloadBytes, true, true, committedHash),
             await store.AppendCheckedIdempotentAsync(retry with { RecordKey = "SN-1" }, "operation"));
-        Assert.Equal((original.Id, original.PayloadBytes, true, true),
+        Assert.Equal((original.Id, original.PayloadBytes, true, true, committedHash),
             await store.AppendCheckedIdempotentAsync(retry with { PayloadJson = """{"type":"String","value":"ok"}""" }, "operation"));
         Assert.Equal(original, Assert.Single(await store.ReadAsync(original.Dataset)));
     }

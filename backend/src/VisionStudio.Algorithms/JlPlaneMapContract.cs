@@ -14,7 +14,8 @@ internal sealed record JlPlaneMapContract(int Version, string Producer, int Sour
     internal static string Create(string producer, int sourceWidth, int sourceHeight, string unit, double pixelSize,
         string calibration, string pose, Mat rows, Mat columns, string? calibrationVersion = null, string? sourceFrame = null) => JsonSerializer.Serialize(new JlPlaneMapContract(
             1, producer, sourceWidth, sourceHeight, rows.Width, rows.Height, unit, pixelSize,
-            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(calibration + "\n" + pose))), Fingerprint(rows), Fingerprint(columns),
+            // applyMap only has the calibration string; the pose is already bound by RowsFingerprint/ColumnsFingerprint.
+            ComputeCalibrationFingerprint(calibration), Fingerprint(rows), Fingerprint(columns),
             calibrationVersion, sourceFrame));
 
     internal static string ComputeCalibrationFingerprint(string calibration) =>

@@ -55,7 +55,9 @@ internal static class PreprocessEnhancementAlgorithms
         finally { bgr?.Dispose(); }
     }
 
-    internal static Mat UnwrapPolar(
+    internal sealed record PolarUnwrapResult(Mat Image, Mat ValidMask, double ValidRatio, long OutOfBoundsSamples);
+
+    internal static PolarUnwrapResult UnwrapPolar(
         Mat source, double centerX, double centerY, double inner, double outer,
         double startAngle, double sweep, string direction, int radial, int angular,
         InterpolationFlags interpolation, CancellationToken cancellationToken)
@@ -81,29 +83,118 @@ internal static class PreprocessEnhancementAlgorithms
         using var mapMatY = new Mat(radial, angular, MatType.CV_32FC1);
         Marshal.Copy(mapX, 0, mapMatX.Data, mapX.Length);
         Marshal.Copy(mapY, 0, mapMatY.Data, mapY.Length);
+        var validity = new Mat(radial, angular, MatType.CV_8UC1);
         var output = new Mat();
         try
         {
-            Cv2.Remap(source, output, mapMatX, mapMatY, interpolation, BorderTypes.Replicate);
+            // replicate 会把图外反射值伪装成有效像素；改用常量 0 并输出真实掩膜。
+            Cv2.Remap(source, output, mapMatX, mapMatY, interpolation, BorderTypes.Constant, Scalar.All(0));
             cancellationToken.ThrowIfCancellationRequested();
-            return output;
+            var valid = new byte[mapX.Length];
+            long outOfBounds = 0;
+            for (var index = 0; index < mapX.Length; index++)
+            {
+                var x = mapX[index];
+                var y = mapY[index];
+                if (!(x >= 0 && y >= 0 && x <= source.Width - 1 && y <= source.Height - 1))
+                {
+                    outOfBounds++;
+                    continue;
+                }
+                valid[index] = 255;
+            }
+            validity.SetArray(valid);
+            var ratio = mapX.Length == 0 ? 0 : (mapX.Length - outOfBounds) / (double)mapX.Length;
+            return new PolarUnwrapResult(output, validity, ratio, outOfBounds);
         }
-        catch { output.Dispose(); throw; }
+        catch
+        {
+            validity.Dispose();
+            output.Dispose();
+            throw;
+        }
+    }
+
+    internal static Mat NonLocalMeans(
+        Mat source, bool color, double h, double hColor, int templateWindowSize, int searchWindowSize,
+        Rect? filterRegion, CancellationToken cancellationToken)
+    {
+        if (filterRegion is { } bounds && bounds.Width > 0 && bounds.Height > 0
+            && (bounds.Width < source.Width || bounds.Height < source.Height))
+        {
+            using var input = new Mat(source, bounds);
+            using var filtered = new Mat();
+            if (color)
+                Cv2.FastNlMeansDenoisingColored(input, filtered, (float)h, (float)hColor, templateWindowSize, searchWindowSize);
+            else
+                Cv2.FastNlMeansDenoising(input, filtered, (float)h, templateWindowSize, searchWindowSize);
+            cancellationToken.ThrowIfCancellationRequested();
+            var output = source.Clone();
+            try
+            {
+                using var outputView = new Mat(output, bounds);
+                filtered.CopyTo(outputView);
+                cancellationToken.ThrowIfCancellationRequested();
+                return output;
+            }
+            catch { output.Dispose(); throw; }
+        }
+
+        var full = new Mat();
+        try
+        {
+            if (color)
+                Cv2.FastNlMeansDenoisingColored(source, full, (float)h, (float)hColor, templateWindowSize, searchWindowSize);
+            else
+                Cv2.FastNlMeansDenoising(source, full, (float)h, templateWindowSize, searchWindowSize);
+            cancellationToken.ThrowIfCancellationRequested();
+            return full;
+        }
+        catch { full.Dispose(); throw; }
     }
 
     internal static Mat Bilateral(
-        Mat source, Mat? mask, int diameter, double sigmaColor, double sigmaSpace, CancellationToken cancellationToken)
+        Mat source, Mat? mask, int diameter, double sigmaColor, double sigmaSpace, CancellationToken cancellationToken,
+        Rect? filterRegion = null)
     {
-        Mat? filtered = new Mat();
+        if (filterRegion is { } bounds && bounds.Width > 0 && bounds.Height > 0
+            && (bounds.Width < source.Width || bounds.Height < source.Height))
+        {
+            // ROI + halo：只对裁剪块做双边滤波，再把块内 ROI 像素写回源图副本。
+            // halo 由调用方保证覆盖滤波半径，块边界处的 reflect101 不会污染 ROI 内部结果。
+            using var input = new Mat(source, bounds);
+            using var filtered = new Mat();
+            Cv2.BilateralFilter(input, filtered, diameter, sigmaColor, sigmaSpace);
+            cancellationToken.ThrowIfCancellationRequested();
+            var output = source.Clone();
+            try
+            {
+                using var outputView = new Mat(output, bounds);
+                if (mask is null)
+                {
+                    filtered.CopyTo(outputView);
+                }
+                else
+                {
+                    using var maskPart = new Mat(mask, bounds);
+                    filtered.CopyTo(outputView, maskPart);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                return output;
+            }
+            catch { output.Dispose(); throw; }
+        }
+
+        Mat? full = new Mat();
         try
         {
-            Cv2.BilateralFilter(source, filtered, diameter, sigmaColor, sigmaSpace);
+            Cv2.BilateralFilter(source, full, diameter, sigmaColor, sigmaSpace);
             cancellationToken.ThrowIfCancellationRequested();
-            var output = PreprocessGapMath.Composite(filtered, source, mask);
-            filtered = null;
+            var output = PreprocessGapMath.Composite(full, source, mask);
+            full = null;
             return output;
         }
-        finally { filtered?.Dispose(); }
+        finally { full?.Dispose(); }
     }
 
     internal static WhiteBalanceResult WhiteBalance(

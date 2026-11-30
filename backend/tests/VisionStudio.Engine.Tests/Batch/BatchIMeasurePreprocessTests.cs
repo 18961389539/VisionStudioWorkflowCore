@@ -84,4 +84,36 @@ public sealed class BatchIMeasurePreprocessTests
         await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new RotatedRectangleNode().ExecuteAsync(Ctx(new(){{"image",Img(rectImg)}}),Def("measure.rotatedRect","{\"minArea\":0}"),CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new RotatedRectangleNode().ExecuteAsync(Ctx(new(){{"image",Img(rectImg)}}),Def("measure.rotatedRect","{\"minArea\":100000}"),CancellationToken.None));
     }
+    [Fact] public async Task ResizeRotate_RejectInvalidSizesEmptyInputAndPixelBudget()
+    {
+        using var image = new Mat(20, 10, MatType.CV_8UC1, Scalar.All(0));
+        foreach (var json in new[] { "{\"width\":-1}", "{\"width\":0}", "{\"width\":\"bad\"}" })
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await new ImageResizeNode().ExecuteAsync(Ctx(new() { ["image"] = Img(image) }), Def("image.resize", json), CancellationToken.None));
+
+        var inherited = await new ImageResizeNode().ExecuteAsync(Ctx(new() { ["image"] = Img(image) }),
+            Def("image.resize", "{\"interpolation\":\"nearest\"}"), CancellationToken.None);
+        Assert.Equal(10L, (long)inherited.Outputs["outputWidth"].Value!);
+        Assert.Equal(20L, (long)inherited.Outputs["outputHeight"].Value!);
+
+        var resizeBudget = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ImageResizeNode().ExecuteAsync(Ctx(new() { ["image"] = Img(image) }),
+                Def("image.resize", "{\"width\":100,\"height\":20,\"interpolation\":\"nearest\",\"maxOutputPixels\":1000}"), CancellationToken.None));
+        Assert.Contains("pixelBudgetExceeded", resizeBudget.Message);
+
+        using var big = new Mat(100, 100, MatType.CV_8UC1, Scalar.All(0));
+        var rotateBudget = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ImageRotateNode().ExecuteAsync(Ctx(new() { ["image"] = Img(big) }),
+                Def("image.rotate", "{\"angleDeg\":45,\"expand\":true,\"maxOutputPixels\":1000}"), CancellationToken.None));
+        Assert.Contains("pixelBudgetExceeded", rotateBudget.Message);
+
+        using var empty = new Mat();
+        var emptyError = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ImageRotateNode().ExecuteAsync(Ctx(new() { ["image"] = Img(empty) }), Def("image.rotate"), CancellationToken.None));
+        Assert.Contains("imageEmpty", emptyError.Message);
+
+        var normalized = await new ImageRotateNode().ExecuteAsync(Ctx(new() { ["image"] = Img(big) }),
+            Def("image.rotate", "{\"angleDeg\":450,\"expand\":false}"), CancellationToken.None);
+        Assert.Contains("\"normalizedAngleDeg\":90", (string)normalized.Outputs["diagnostics"].Value!);
+    }
 }

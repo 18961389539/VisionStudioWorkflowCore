@@ -29,6 +29,7 @@
       "parameters": {
         "robot": "ABB",
         "guidanceMode": "Manual",
+        "poseSource": "Manual",
         "expectedFrame": "RobotBase"
       }
     },
@@ -48,6 +49,7 @@
         "timeoutMs": 10000,
         "maxRetries": 1,
         "retryDelayMs": 100,
+        "allowSimulatedRobot": true,
         "autoAck": true
       }
     },

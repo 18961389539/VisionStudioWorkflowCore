@@ -122,6 +122,25 @@ var json = context.TryGetValue("calibrationDataJson", out var connectedViews)
             });
         }
         var rms = model.Rms;
+        // 原生返回值可能带 NaN/Inf 或荒谬焦距；这类模型一旦写进 calibrationJson，
+        // 下游畸变校正会把整幅图映射到图外，且错误归因很难回溯到标定节点。
+        if (!double.IsFinite(rms)
+            || model.CameraMatrix is not { Length: 3 }
+            || model.CameraMatrix.Any(row => row is not { Length: 3 } || row.Any(value => !double.IsFinite(value)))
+            || model.DistCoeffs is null || model.DistCoeffs.Any(value => !double.IsFinite(value))
+            || model.NativeCameraParameters is { } nativeParameters && nativeParameters.Any(value => !double.IsFinite(value)))
+            throw new InvalidOperationException("calibration.cameraIntrinsics.invalidModel: the calibration result contains NaN/Inf in RMS, camera matrix, distortion coefficients or native parameters.");
+        var calibratedFx = model.CameraMatrix[0][0];
+        var calibratedFy = model.CameraMatrix[1][1];
+        var calibratedCx = model.CameraMatrix[0][2];
+        var calibratedCy = model.CameraMatrix[1][2];
+        var principalToleranceX = Math.Max(2.0 * request.ImageWidth, 16);
+        var principalToleranceY = Math.Max(2.0 * request.ImageHeight, 16);
+        if (calibratedFx is <= 0 or > 1e7 || calibratedFy is <= 0 or > 1e7
+            || !double.IsFinite(calibratedCx) || !double.IsFinite(calibratedCy)
+            || Math.Abs(calibratedCx) > principalToleranceX || Math.Abs(calibratedCy) > principalToleranceY)
+            throw new InvalidOperationException(
+                $"calibration.cameraIntrinsics.invalidModel: implausible intrinsics fx={calibratedFx:0.###}, fy={calibratedFy:0.###}, cx={calibratedCx:0.###}, cy={calibratedCy:0.###} for a {request.ImageWidth}x{request.ImageHeight} image. Verify the board geometry and view coverage.");
         var maxRms = node.GetDouble("maxRms", 0);
         if (!double.IsFinite(maxRms) || maxRms is < 0 or > 1000) throw new InvalidOperationException("maxRms must be finite and between 0 and 1000 (0 disables the model gate).");
         if (maxRms > 0 && rms > maxRms) throw new InvalidOperationException($"Intrinsic calibration RMS {rms:0.###} exceeds maxRms {maxRms:0.###}; collect better-distributed views or remove the worst view (see viewStats).");
@@ -237,16 +256,10 @@ var intrinsicAssetId = node.GetString("intrinsicsAssetId", "").Trim();
         if (fisheyeBalance != 0 && model.LensModel != "opencv_fisheye")
             throw new InvalidOperationException("fisheyeBalance is only available for OpenCV fisheye calibration models.");
         Mat output;
-        try { output = JLVisionCalibration.Undistort(source, model, cancellationToken, fisheyeBalance); }
+        Mat validMask;
+        try { (output, validMask) = JLVisionCalibration.UndistortWithMask(source, model, cancellationToken, fisheyeBalance); }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { throw new InvalidOperationException($"{(model.LensModel == "opencv_fisheye" ? "OpenCV fisheye" : "JLVision")} undistortion failed: {ex.Message}", ex); }
-        using var white = new Mat(source.Size(), source.Type(), Scalar.All(source.Depth() == MatType.CV_16U ? 65535 : 255));
-        Mat validMask;
-        try { validMask = JLVisionCalibration.Undistort(white, model, cancellationToken, fisheyeBalance); }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { throw new InvalidOperationException($"Unable to derive image.undistort valid mask: {ex.Message}", ex); }
-        if (validMask.Channels() != 1) Cv2.CvtColor(validMask, validMask, ColorConversionCodes.BGR2GRAY);
-        Cv2.Threshold(validMask, validMask, 0, 255, ThresholdTypes.Binary);
         var scaleX = (double)source.Width / model.ImageWidth;
         var scaleY = (double)source.Height / model.ImageHeight;
         var scaledFx = model.CameraMatrix[0][0] * scaleX;
@@ -262,6 +275,7 @@ var intrinsicAssetId = node.GetString("intrinsicsAssetId", "").Trim();
             ("scaledIntrinsics", new { fx = scaledFx, fy = scaledFy, cx = scaledCx, cy = scaledCy }),
             ("intrinsicsAssetId", intrinsicAssetId.Length == 0 ? null : intrinsicAssetId), ("intrinsicsAssetVersion", intrinsicAssetVersion == 0 ? null : intrinsicAssetVersion),
             ("validPixelCount", validPixelCount), ("validRatio", validPixelCount / (double)(source.Width * source.Height)),
+            ("mapReuse", "image and validMask share one undistortion map"),
             ("width", output.Width), ("height", output.Height), ("channels", output.Channels()), ("meanIntensity", undistMean), ("minIntensity", undistMin), ("maxIntensity", undistMax));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(output)), ["validMask"] = VisionValue.Image(VisionImage.Own(validMask)), ["meanIntensity"] = VisionValue.Double(undistMean), ["minIntensity"] = VisionValue.Double(undistMin), ["maxIntensity"] = VisionValue.Double(undistMax), ["diagnostics"] = VisionValue.String(undistDiag) }, new Dictionary<string, object?> { ["lensModel"] = model.LensModel ?? model.NativeCameraType ?? "brown_conrady", ["fisheyeBalance"] = fisheyeBalance, ["sourceSize"] = $"{source.Width}x{source.Height}", ["calibrationSize"] = $"{model.ImageWidth}x{model.ImageHeight}", ["scaledIntrinsics"] = new { fx = scaledFx, fy = scaledFy, cx = scaledCx, cy = scaledCy }, ["validPixelCount"] = validPixelCount, ["intrinsicsAssetId"] = intrinsicAssetId.Length == 0 ? null : intrinsicAssetId, ["intrinsicsAssetVersion"] = intrinsicAssetVersion == 0 ? null : intrinsicAssetVersion, ["calibrationBackend"] = model.LensModel == "opencv_fisheye" ? "opencv" : "jlvision", ["algorithmBackend"] = model.LensModel == "opencv_fisheye" ? "opencv" : "jlvision" }));
     }
@@ -392,7 +406,14 @@ public sealed class PlanarHandEyeCalibrationNode : IVisionNodeExecutor
             var candidate = new[] { x[0]+step[0], x[1]+step[1], x[2]+step[2] };
             var candidateRaw = Residuals(work, candidate, mode, angularWeight, robustLoss == "tukey" ? sqrtWeights : null);
             var candidateResidual = robustLoss == "tukey" ? Weighted(candidateRaw, sqrtWeights) : candidateRaw;
-            if (Norm(candidateResidual) < Norm(residual)) { x = candidate; damping = Math.Max(1e-9,damping*0.3); if (Math.Sqrt(step.Sum(v=>v*v)) < 1e-7) { converged = true; break; } }
+            if (Norm(candidateResidual) < Norm(residual))
+            {
+                x = candidate; damping = Math.Max(1e-9, damping * 0.3);
+                var stepNorm = Math.Sqrt(step.Sum(v => v * v));
+                // 步长容差随解的量级缩放：固定 1e-7 会让毫米级平移在数值已收敛后仍被判未收敛。
+                var stepTolerance = 1e-7 * Math.Max(1, Math.Abs(x[0]) + Math.Abs(x[1]));
+                if (stepNorm < stepTolerance) { converged = true; break; }
+            }
             else damping = Math.Min(1e9,damping*10);
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -400,6 +421,10 @@ public sealed class PlanarHandEyeCalibrationNode : IVisionNodeExecutor
         var errors = Residuals(work,x,mode,angularWeight); var translationRms = Math.Sqrt(Enumerable.Range(0,work.Count).Average(i=>errors[3*i]*errors[3*i]+errors[3*i+1]*errors[3*i+1])); var angleRms = Math.Sqrt(Enumerable.Range(0,work.Count).Average(i=>errors[3*i+2]*errors[3*i+2]))/angularWeight;
         if (x.Any(value => !double.IsFinite(value)) || !double.IsFinite(translationRms) || !double.IsFinite(angleRms) || translationRms > 1e6)
             throw new InvalidOperationException("Hand-eye solve did not converge to a finite solution.");
+        var allowUnconverged = node.GetBool("allowUnconverged", false);
+        if (!converged && !allowUnconverged)
+            throw new InvalidOperationException(
+                $"calibration.handEye2D.unconverged: solver stopped after {iterationsUsed} iterations without meeting the step tolerance (translationRms={translationRms:0.####}, angleRmsDeg={angleRms * 180 / Math.PI:0.####}). Collect better-conditioned pose pairs or set allowUnconverged=true only for diagnostics.");
         // Parameter uncertainty from sigma^2 * (J^T J)^-1 plus the conditioning of J^T J,
         // so operators can judge how trustworthy the solved transform is.
         var conditionNumber = ScaleInvariantCondition(observability);
@@ -489,6 +514,7 @@ public sealed class PlanarHandEyeCalibrationNode : IVisionNodeExecutor
             ["outlierSampleIndicesJson"] = VisionValue.String(JsonSerializer.Serialize(robustOutlierIndices)),
             ["outlierRatio"] = VisionValue.Double(robustOutlierIndices.Length == 0 ? 0 : (double)robustOutlierIndices.Length / work.Count),
             ["converged"] = VisionValue.Boolean(converged),
+            ["allowUnconverged"] = VisionValue.Boolean(allowUnconverged),
             ["iterations"] = VisionValue.Integer(iterationsUsed),
             ["stdDevX"] = VisionValue.Double(stdDevX),
             ["stdDevY"] = VisionValue.Double(stdDevY),

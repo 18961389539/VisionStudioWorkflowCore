@@ -177,6 +177,50 @@ public sealed class ListTypeNodesTests
         Assert.Equal(0d, result.Outputs["residualPx"].Require<double>("residualPx"), 1e-6);
     }
 
+    [Theory]
+    [InlineData(0d, 1d, 1e-6)]
+    [InlineData(1e9, 1d, 1e-3)]
+    [InlineData(0d, 1e-6, 1e-11)]
+    public async Task FitFromPoints_CircleStaysAccurateUnderLargeOffsetAndSmallScale(double offset, double scale, double tolerance)
+    {
+        const double radius = 5;
+        var points = Enumerable.Range(0, 24)
+            .Select(index => index * Math.PI * 2 / 24)
+            .Select(angle => new VisionPoint2D(
+                offset + (10 + radius * Math.Cos(angle)) * scale,
+                offset + (20 + radius * Math.Sin(angle)) * scale))
+            .Reverse()
+            .ToArray();
+
+        var result = await new FitFromPointsNode().ExecuteAsync(
+            Ctx(("pointList", VisionValue.PointList(points))), Def("geometry.fitFromPoints", ("operation", "circle")), CancellationToken.None);
+
+        var circle = result.Outputs["circle"].Require<VisionCircle>("circle");
+        Assert.InRange(Math.Abs(circle.X - (offset + 10 * scale)), 0, tolerance);
+        Assert.InRange(Math.Abs(circle.Y - (offset + 20 * scale)), 0, tolerance);
+        Assert.InRange(Math.Abs(circle.Radius - radius * scale), 0, tolerance);
+    }
+
+    [Fact]
+    public async Task DetectionPoints_PrefersCircleCentreOverXy()
+    {
+        var detections = new[]
+        {
+            new VisionDetection(0, 100, 200, 10, 10, 100, 40, .8,
+                new VisionCircle(3, 4, 5), new VisionRectangle2D(95, 195, 10, 10)),
+            new VisionDetection(1, 7, 8, 10, 10, 100, 40, .8,
+                new VisionCircle(0, 0, 0), new VisionRectangle2D(2, 3, 10, 10))
+        };
+
+        var result = await new DetectionPointsNode().ExecuteAsync(
+            Ctx(("detections", VisionValue.Detections(detections))), Def("collection.detectionPoints"), CancellationToken.None);
+
+        var points = result.Outputs["pointList"].Require<IReadOnlyList<VisionPoint2D>>("pointList");
+        Assert.Equal(new VisionPoint2D(3, 4), points[0]);
+        Assert.Equal(new VisionPoint2D(7, 8), points[1]);
+        Assert.Contains("\"circleCentreCount\":1", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
     [Fact]
     public async Task FitFromPoints_RejectsDegenerateInputs()
     {

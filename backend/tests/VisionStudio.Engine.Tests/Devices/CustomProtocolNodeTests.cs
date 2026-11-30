@@ -125,11 +125,22 @@ public sealed class CustomProtocolNodeTests
         });
 
         var result = await Run(new UdpMessageNode(),
-            Def(new() { ["host"] = "127.0.0.1", ["port"] = port, ["payload"] = "HELLO" }));
+            Def(new() { ["host"] = "127.0.0.1", ["port"] = port, ["payload"] = "HELLO", ["allowUncorrelatedReply"] = true }));
         await responderTask;
 
         Assert.Equal("ACK", result.Outputs["response"].Require<string>("response"));
         Assert.True(result.Outputs["matched"].Require<bool>("matched"));
+    }
+
+    [Fact]
+    public async Task Udp_RefusesUncorrelatedRepliesUnlessExplicitlyEnabled()
+    {
+        using var sink = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = ((IPEndPoint)sink.Client.LocalEndPoint!).Port;
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new UdpMessageNode(),
+            Def(new() { ["host"] = "127.0.0.1", ["port"] = port, ["payload"] = "HELLO" })));
+        Assert.Contains("uncorrelatedReplyRefused", error.Message);
     }
 
     [Fact]
@@ -147,6 +158,52 @@ public sealed class CustomProtocolNodeTests
     }
 
     [Fact]
+    public async Task Tcp_UntilTerminatorReturnsFirstFrameAndReportsTrailingBytes()
+    {
+        await using var server = new LoopbackTcpServer(reply: Encoding.UTF8.GetBytes("OK1\r\nOK2\r\n"));
+        var result = await Run(new TcpRequestNode(),
+            Def(new() { ["host"] = "127.0.0.1", ["port"] = server.Port, ["payload"] = "PING" }));
+
+        Assert.Equal("OK1", result.Outputs["response"].Require<string>("response"));
+        Assert.Equal(5L, result.Outputs["trailingBytes"].Require<long>("trailingBytes"));
+        Assert.Equal("4F 4B 32 0D 0A", result.Outputs["trailingHex"].Require<string>("trailingHex"));
+        Assert.Contains("trailingBytes", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
+    [Fact]
+    public void ProtocolProfileValidatesPrefixSuffixLengthChecksumAndSequenceOffset()
+    {
+        var payload = Encoding.ASCII.GetBytes("123456789");
+        // CRC-16/MODBUS("123456789") = 0x4B37, stored little-endian.
+        var frame = new byte[] { 0x02 }.Concat(payload).Concat(new byte[] { 0x37, 0x4B }).Concat(new byte[] { 0x03 }).ToArray();
+        var profile = new ProtocolFraming.ResponseProfile([0x02], [0x03], frame.Length, "crc16modbus", -1);
+        Assert.Null(ProtocolFraming.ValidateResponseProfile(frame, profile, "none", 0));
+
+        var badCrc = (byte[])frame.Clone();
+        badCrc[^2] ^= 0xFF;
+        Assert.Contains("checksum", ProtocolFraming.ValidateResponseProfile(badCrc, profile, "none", 0));
+        Assert.Contains("length", ProtocolFraming.ValidateResponseProfile(frame, profile with { FrameLength = 3 }, "none", 0));
+
+        var badPrefix = (byte[])frame.Clone();
+        badPrefix[0] = 0x01;
+        Assert.Contains("prefix", ProtocolFraming.ValidateResponseProfile(badPrefix, profile with { Checksum = "none" }, "none", 0));
+        var badSuffix = (byte[])frame.Clone();
+        badSuffix[^1] = 0x04;
+        Assert.Contains("suffix", ProtocolFraming.ValidateResponseProfile(badSuffix, profile with { Checksum = "none" }, "none", 0));
+
+        var sequenceFrame = Encoding.ASCII.GetBytes("X42Y");
+        var atOffset = new ProtocolFraming.ResponseProfile([], [], 0, "none", 1);
+        Assert.Null(ProtocolFraming.ValidateResponseProfile(sequenceFrame, atOffset, "ascii", 42));
+        Assert.Contains("does not echo", ProtocolFraming.ValidateResponseProfile(sequenceFrame, atOffset, "ascii", 43));
+
+        var xorFrame = new byte[] { (byte)'A', (byte)'B', (byte)('A' ^ 'B') };
+        var xorProfile = new ProtocolFraming.ResponseProfile([], [], 0, "xor8", -1);
+        Assert.Null(ProtocolFraming.ValidateResponseProfile(xorFrame, xorProfile, "none", 0));
+        xorFrame[^1] = 0;
+        Assert.Contains("checksum", ProtocolFraming.ValidateResponseProfile(xorFrame, xorProfile, "none", 0));
+    }
+
+    [Fact]
     public async Task Serial_ValidatesConfigurationWithoutHardware()
     {
         // CI 没有串口硬件：只验证配置校验与错误归类，不做真实 I/O。
@@ -156,6 +213,11 @@ public sealed class CustomProtocolNodeTests
             Def(new() { ["portName"] = "COM1", ["payload"] = "X", ["parity"] = "wat" })));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new SerialRequestNode(),
             Def(new() { ["portName"] = "COM1", ["payload"] = "X", ["readMode"] = "fixedLength", ["readLength"] = 0 })));
+        // A fixed sequence field needs a correlation format; the check must run before opening the port.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new SerialRequestNode(),
+            Def(new() { ["portName"] = "COM1", ["payload"] = "X", ["responseSequenceOffset"] = 0 })));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new SerialRequestNode(),
+            Def(new() { ["portName"] = "COM1", ["payload"] = "X", ["responseChecksum"] = "md5" })));
     }
 
     [Fact]

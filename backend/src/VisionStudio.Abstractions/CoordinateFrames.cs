@@ -121,9 +121,21 @@ public sealed class VisionFrameTree2D
     {
         if (sourceFrame.Equals(targetFrame, StringComparison.OrdinalIgnoreCase))
         {
-            var unit = Transforms.FirstOrDefault(x => x.SourceFrame.Equals(sourceFrame, StringComparison.OrdinalIgnoreCase))?.SourceUnit
-                ?? Transforms.FirstOrDefault(x => x.TargetFrame.Equals(sourceFrame, StringComparison.OrdinalIgnoreCase))?.TargetUnit
-                ?? "mm";
+            // 同帧恒等变换不能从第一条相关边“随便”取单位：混合单位图里 sourceUnit 会随输入顺序变化。
+            var related = Transforms
+                .Where(x => x.SourceFrame.Equals(sourceFrame, StringComparison.OrdinalIgnoreCase) ||
+                            x.TargetFrame.Equals(sourceFrame, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            var units = related
+                .SelectMany(x => new[] { x.SourceUnit, x.TargetUnit })
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (units.Length > 1)
+                throw new InvalidOperationException(
+                    $"Frame '{sourceFrame}' identity resolution has ambiguous units: {string.Join(", ", units)}. " +
+                    $"Edges: {string.Join("; ", related.Select(x => $"{x.SourceFrame}({x.SourceUnit})->{x.TargetFrame}({x.TargetUnit})"))}. " +
+                    "Split the graph per unit or resolve through a frame with a single unit.");
+            var unit = units.FirstOrDefault() ?? "mm";
             return new VisionFrameResolveResult(VisionTransform2DMath.Rigid(sourceFrame, targetFrame, unit, 0, 0, 0), [sourceFrame]);
         }
 

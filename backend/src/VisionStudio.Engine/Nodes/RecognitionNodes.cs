@@ -140,12 +140,25 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
         }
 
         var truncated = resultsFound.Count > maxResults;
-        var results = resultsFound.Take(maxResults).Select(candidate => candidate.Result).ToArray();
+        // Located symbols sort top-to-bottom/left-to-right; unlocated ones go last and are marked
+        // ambiguous because content-only merging cannot distinguish two physical symbols.
+        var orderedFound = resultsFound
+            .OrderBy(candidate => candidate.HasGeometry ? 0 : 1)
+            .ThenBy(candidate => candidate.HasGeometry ? candidate.CenterY : double.MaxValue)
+            .ThenBy(candidate => candidate.HasGeometry ? candidate.CenterX : double.MaxValue)
+            .ThenBy(candidate => candidate.Result.Text, StringComparer.Ordinal)
+            .ThenBy(candidate => candidate.Result.Format, StringComparer.Ordinal)
+            .ToArray();
+        var unlocatedCount = orderedFound.Count(candidate => !candidate.HasGeometry);
+        var locationAmbiguous = unlocatedCount > 0;
+        var results = orderedFound.Take(maxResults).Select(candidate => candidate.Result).ToArray();
         var json = JsonSerializer.Serialize(results);
         var outputs = new Dictionary<string, VisionValue>
         {
             ["found"] = VisionValue.Boolean(results.Length > 0),
             ["count"] = VisionValue.Integer(results.Length),
+            ["unlocatedCount"] = VisionValue.Integer(unlocatedCount),
+            ["locationAmbiguous"] = VisionValue.Boolean(locationAmbiguous),
             ["results"] = VisionValue.String(json)
         };
         // Always expose the first result: with multiple=true the optional
@@ -162,6 +175,7 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
         timer.Stop();
         var barcodeDiag = CoordinateValidation.Diagnostics(Type,
             ("mode", mode), ("count", results.Length), ("rawCount", rawCount), ("truncated", truncated),
+            ("unlocatedCount", unlocatedCount), ("locationAmbiguous", locationAmbiguous),
             ("tryHarder", tryHarder), ("multiple", multiple), ("elapsedMs", timer.Elapsed.TotalMilliseconds));
         outputs["diagnostics"] = VisionValue.String(barcodeDiag);
         return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
@@ -476,28 +490,36 @@ var source = context.RequireImage("image").Mat;
                     }
                 }
                 var words = minConfidence > 0 ? allWords.Where(w => w.Confidence >= minConfidence).ToArray() : allWords;
+                // 字符必须与单词使用同一置信度口径，否则低置信度字符会残留在 text 之外。
+                var filteredChars = minConfidence > 0 ? chars.Where(ch => ch.Confidence >= minConfidence).ToArray() : chars;
                 var text = minConfidence > 0 ? string.Join(" ", words.Select(w => w.Text)) : page.Text.Trim();
+                var found = text.Length > 0;
+                var reason = found ? "recognized" : minConfidence > 0 ? "all-below-min-confidence" : "empty-result";
                 var confidence = words.Length > 0
                     ? Math.Clamp(words.Average(w => w.Confidence), 0, 1)
                     : Math.Clamp(double.IsFinite(page.MeanConfidence) ? page.MeanConfidence : 0, 0, 1);
                 var wordsJson = JsonSerializer.Serialize(words.Select(w => new { text = w.Text, confidence = w.Confidence, x = w.X, y = w.Y, width = w.Width, height = w.Height }));
                 var ocrDiag = CoordinateValidation.Diagnostics(Type,
                     ("language", language), ("psm", psmName), ("oem", oemName), ("confidence", confidence),
-                    ("wordCount", words.Length), ("charCount", chars.Length), ("textLength", text.Length),
+                    ("found", found), ("reason", reason), ("minConfidence", minConfidence),
+                    ("rawWordCount", allWords.Length), ("filteredCharCount", chars.Length - filteredChars.Length),
+                    ("wordCount", words.Length), ("charCount", filteredChars.Length), ("textLength", text.Length),
                     ("engineReused", engineLease.Reused), ("warningCount", warnings.Count),
                     ("warnings", JsonSerializer.Serialize(warnings)));
                 return ValueTask.FromResult(new NodeExecutorResult(
                     new Dictionary<string, VisionValue>
                     {
                         ["text"] = VisionValue.String(text),
+                        ["found"] = VisionValue.Boolean(found),
+                        ["reason"] = VisionValue.String(reason),
                         ["confidence"] = VisionValue.Double(confidence),
                         ["wordCount"] = VisionValue.Integer(words.Length),
                         ["words"] = VisionValue.String(wordsJson),
-                        ["chars"] = VisionValue.String(JsonSerializer.Serialize(chars.Select(ch => new { text = ch.Text, confidence = ch.Confidence, x = ch.X, y = ch.Y, width = ch.Width, height = ch.Height }))),
-                        ["result"] = VisionValue.String(JsonSerializer.Serialize(new { text, confidence, language, psm = psmName, oem = oemName, wordCount = words.Length, words })),
+                        ["chars"] = VisionValue.String(JsonSerializer.Serialize(filteredChars.Select(ch => new { text = ch.Text, confidence = ch.Confidence, x = ch.X, y = ch.Y, width = ch.Width, height = ch.Height }))),
+                        ["result"] = VisionValue.String(JsonSerializer.Serialize(new { text, found, confidence, language, psm = psmName, oem = oemName, wordCount = words.Length, words })),
                         ["diagnostics"] = VisionValue.String(ocrDiag)
                     },
-                    new Dictionary<string, object?> { ["language"] = language, ["psm"] = psmName, ["oem"] = oemName, ["confidence"] = confidence, ["characters"] = text.Length, ["wordCount"] = words.Length, ["charCount"] = chars.Length, ["lowConfidenceWordCount"] = allWords.Length - words.Length, ["blacklist"] = blacklist.Length > 0, ["engineReused"] = engineLease.Reused, ["warnings"] = warnings, ["diagnostics"] = ocrDiag, ["recognitionBackend"] = "tesseract", ["algorithmBackend"] = "tesseract" }));
+                    new Dictionary<string, object?> { ["language"] = language, ["psm"] = psmName, ["oem"] = oemName, ["confidence"] = confidence, ["found"] = found, ["reason"] = reason, ["characters"] = text.Length, ["wordCount"] = words.Length, ["charCount"] = filteredChars.Length, ["lowConfidenceWordCount"] = allWords.Length - words.Length, ["blacklist"] = blacklist.Length > 0, ["engineReused"] = engineLease.Reused, ["warnings"] = warnings, ["diagnostics"] = ocrDiag, ["recognitionBackend"] = "tesseract", ["algorithmBackend"] = "tesseract" }));
             }
             catch (Exception ex) when (ex is not (InvalidOperationException or OperationCanceledException))
             {

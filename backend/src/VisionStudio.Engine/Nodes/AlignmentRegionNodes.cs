@@ -53,7 +53,8 @@ internal static class PixelAffine
         var beforeArea = (long)Math.Round((double)transformed.AreaCenter(out double _, out double _));
         using var bounds = new JlRegion(0d, 0d, (double)height - 1, (double)width - 1);
         using var clipped = transformed.Intersection(bounds);
-        var region = JLVisionRegions.FromNative(clipped, width, height, token);
+        var region = JLVisionRegions.FromNative(clipped, width, height, token)
+            .WithMetadata(source.CoordinateSystem, source.SchemaVersion, source.SourceRegionId);
         return (region, beforeCount, beforeArea, Math.Max(0, beforeCount - region.Components.Count));
     }
 }
@@ -125,6 +126,7 @@ var source = context.RequireImage("image"); var reference = context.RequireImage
         // Rotated matches keep the integer result (their axis-aligned bounds are not a
         // valid correlation window), so refinement never silently degrades them.
         var refineOffsetX = 0d; var refineOffsetY = 0d; var refined = false;
+        var refinementScore = double.NaN; string? refineRejectedReason = null;
         if (node.GetBool("subpixelRefine", false) && Math.Abs(match.Outputs["angle"].Require<double>("angle")) <= 5)
         {
             using var sceneGray = RecognitionImageHelpers.ToGray8(source.Mat);
@@ -133,7 +135,12 @@ var source = context.RequireImage("image"); var reference = context.RequireImage
             var originX = (int)Math.Round(match.Outputs["x"].Require<double>("x"));
             var originY = (int)Math.Round(match.Outputs["y"].Require<double>("y"));
             var refinement = RegistrationRefinement.Refine(sceneBytes, source.Width, patchBytes, width, height, originX, originY);
-            if (refinement.PeakScore > 0)
+            refinementScore = refinement.RecomputedScore;
+            if (!refinement.LocalMaximum)
+                refineRejectedReason = "peak-not-local-maximum";
+            else if (refinement.RecomputedScore < score - 1e-12)
+                refineRejectedReason = "refined-score-below-minimum";
+            else if (refinement.PeakScore > 0)
             {
                 refineOffsetX = refinement.OffsetX; refineOffsetY = refinement.OffsetY; refined = true;
                 centerX += refineOffsetX; centerY += refineOffsetY;
@@ -144,7 +151,7 @@ var source = context.RequireImage("image"); var reference = context.RequireImage
             s, c, y + halfY - s * centerX - c * centerY, 0, 0, 1);
         cancellationToken.ThrowIfCancellationRequested();
         var templateBox = $"{x},{y},{width},{height}";
-        var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("score", match.Outputs["score"].Require<double>("score")), ("angleDeg", match.Outputs["angle"].Require<double>("angle")), ("centerX", centerX), ("centerY", centerY), ("subpixelRefined", refined), ("patchX", x), ("patchY", y), ("patchWidth", width), ("patchHeight", height), ("templateBox", templateBox), ("angleRangeDeg", range), ("angleStepDeg", step), ("angleWindowCoveredDeg", range * 2));
+        var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("score", match.Outputs["score"].Require<double>("score")), ("angleDeg", match.Outputs["angle"].Require<double>("angle")), ("centerX", centerX), ("centerY", centerY), ("subpixelRefined", refined), ("refinementScore", double.IsFinite(refinementScore) ? refinementScore : null), ("refineRejectedReason", refineRejectedReason), ("patchX", x), ("patchY", y), ("patchWidth", width), ("patchHeight", height), ("templateBox", templateBox), ("angleRangeDeg", range), ("angleStepDeg", step), ("angleWindowCoveredDeg", range * 2));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
         {
             ["found"] = VisionValue.Boolean(true), ["score"] = match.Outputs["score"], ["transform"] = VisionValue.Transform(transform),
@@ -156,6 +163,7 @@ var source = context.RequireImage("image"); var reference = context.RequireImage
             ["angleDeg"] = match.Outputs["angle"].Require<double>("angle"), ["centerX"] = centerX, ["centerY"] = centerY,
             ["templateBox"] = templateBox, ["angleRangeDeg"] = range, ["angleStepDeg"] = step,
             ["subpixelRefined"] = refined, ["refineOffsetX"] = refineOffsetX, ["refineOffsetY"] = refineOffsetY,
+            ["refinementScore"] = double.IsFinite(refinementScore) ? refinementScore : null, ["refineRejectedReason"] = refineRejectedReason,
             ["algorithmBackend"] = "jlvision", ["modelCacheHit"] = match.Summary.GetValueOrDefault("modelCacheHit") }, match.Overlays));
     }
     private static NodeExecutorResult Missing(string reason, int x, int y, int width, int height, double range, double step)
@@ -232,6 +240,12 @@ public sealed class RegionMorphologyNode : IVisionNodeExecutor
         if (source.Components is null) throw new InvalidOperationException("region.morphology region.Components must be non-null.");
         if (source.Width > 16384 || source.Height > 16384)
             throw new InvalidOperationException("region.morphology canvas must be at most 16384 per axis.");
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("region.morphology maxPixels must be within 1000..500000000.");
+        if ((long)source.Width * source.Height > maxPixels)
+            throw new InvalidOperationException(
+                $"region.morphology.pixelBudgetExceeded: canvas is {source.Width}x{source.Height} ({(long)source.Width * source.Height} px), above maxPixels={maxPixels}.");
         var width = node.GetInt("kernelWidth", 3); var height = node.GetInt("kernelHeight", 3);
         if (width is < 1 or > 255 || height is < 1 or > 255 || width % 2 == 0 || height % 2 == 0)
             throw new InvalidOperationException("Region kernel width and height must be odd integers in 1..255.");
@@ -251,7 +265,8 @@ public sealed class RegionMorphologyNode : IVisionNodeExecutor
         };
         using var bounds = new JlRegion(0d, 0d, (double)source.Height - 1, (double)source.Width - 1);
         using var clipped = processed.Intersection(bounds);
-        var outputRegion = JLVisionRegions.FromNative(clipped, source.Width, source.Height, cancellationToken);
+        var outputRegion = JLVisionRegions.FromNative(clipped, source.Width, source.Height, cancellationToken)
+            .WithMetadata(source.CoordinateSystem, source.SchemaVersion, source.SourceRegionId);
         var baseResult = RegionNodeHelpers.Result(outputRegion, cancellationToken);
         return ValueTask.FromResult(RegionNodeHelpers.Complete(baseResult, cancellationToken, () =>
         {
@@ -265,7 +280,8 @@ public sealed class RegionMorphologyNode : IVisionNodeExecutor
             var warnings = bridgedPairs.Count > 0 ? new[] { new { code = "objects-bridged", pairs = bridgedPairs } } : Array.Empty<object>();
             var diag = CoordinateValidation.Diagnostics(Type, ("operation", op), ("kernelWidth", width), ("kernelHeight", height),
                 ("unionFirst", unionFirst), ("emptyPolicy", emptyPolicy), ("outputCount", outCount), ("inputObjects", source.Components.Count),
-                ("inputArea", inputArea), ("outputArea", outputArea), ("addedPixels", outputArea - inputArea),
+                ("inputArea", inputArea), ("outputArea", outputArea), ("addedPixels", outputArea - inputArea), ("maxPixels", maxPixels),
+                ("coordinateSystem", source.CoordinateSystem), ("schemaVersion", source.SchemaVersion), ("sourceRegionId", source.SourceRegionId),
                 ("bridgedObjectPairs", bridgedPairs), ("warningCount", warnings.Length));
             var outputs = new Dictionary<string, VisionValue>(baseResult.Outputs)
             {
@@ -309,14 +325,19 @@ var source = context.Require<VisionRegion>("region");
             ("sourceWidth", source.Width), ("sourceHeight", source.Height), ("width", width), ("height", height),
             ("determinant", det), ("sourceObjects", source.Components.Count), ("objectsBeforeClip", transformed.ObjectsBeforeClip),
             ("areaBeforeClip", transformed.AreaBeforeClip), ("area", area), ("count", count),
-            ("clippedPixels", clippedPixels), ("removedEmptyObjects", transformed.RemovedEmptyObjects),
+            ("clippedPixels", clippedPixels),
+            ("objectsLostAfterClip", transformed.RemovedEmptyObjects),
+            ("objectsLostDefinition", "beforeClipObjectCount - outputObjectCount; includes objects fully outside the canvas and objects merged by nearest-neighbour rasterization"),
+            ("coordinateSystem", source.CoordinateSystem), ("schemaVersion", source.SchemaVersion), ("sourceRegionId", source.SourceRegionId),
             ("coordinateContract", "source-to-target pixel-centre affine; origin top-left; homogeneous normalized; JLVision row/column corner conversion +0.5"),
             ("matrix", matrix));
         var outputs = new Dictionary<string, VisionValue>(result.Outputs) { ["diagnostics"] = VisionValue.String(diag) };
         var summary = new Dictionary<string, object?>(result.Summary)
         {
-            ["determinant"] = det, ["clippedPixels"] = clippedPixels, ["removedEmptyObjects"] = transformed.RemovedEmptyObjects,
-            ["coordinateContract"] = "image-pixel-center-affine-v1", ["matrix"] = matrix, ["diagnostics"] = diag
+            ["determinant"] = det, ["clippedPixels"] = clippedPixels, ["objectsLostAfterClip"] = transformed.RemovedEmptyObjects,
+            ["coordinateContract"] = "image-pixel-center-affine-v1", ["matrix"] = matrix,
+            ["coordinateSystem"] = source.CoordinateSystem, ["schemaVersion"] = source.SchemaVersion, ["sourceRegionId"] = source.SourceRegionId,
+            ["diagnostics"] = diag
         };
         return ValueTask.FromResult(result with { Outputs = outputs, Summary = summary });
     }
@@ -324,7 +345,7 @@ var source = context.Require<VisionRegion>("region");
 
 internal sealed record RegionObjectProperties(int Index, double Area, VisionPoint2D Center, double Orientation,
     double Perimeter, double Circularity, double Rectangularity, VisionRectangle2D Rectangle, VisionCircle Circle,
-    string? SourceRegionId);
+    string? SourceRegionId, bool GeometryValid = true, string? InvalidFields = null);
 
 internal static class RegionMeasurements
 {
@@ -345,8 +366,24 @@ internal static class RegionMeasurements
                 Math.Max(Math.Pow(run.StartColumn - col, 2), Math.Pow(run.EndColumn - col, 2)) + Math.Pow(run.Row - row, 2)));
             using var orientation = item.OrientationRegion(); using var perimeter = item.Contlength();
             using var circularity = item.Circularity(); using var rectangularity = item.Rectangularity();
-            result.Add(new(i, area, new(col, row), -orientation.D * 180 / Math.PI, perimeter.D, circularity.D, rectangularity.D,
-                new(left, top, right - left + 1, bottom - top + 1), new(col, row, radius), source.SourceRegionId));
+            var orientationDeg = -orientation.D * 180 / Math.PI;
+            // 单个退化对象不能让整个 propertiesJson 变成 NaN（System.Text.Json 会直接抛错）。
+            // 保留面积与索引，逐对象标记哪些几何量无效，并把无效值归零。
+            var invalid = new List<string>(6);
+            if (!double.IsFinite(area) || area < 0) invalid.Add("area");
+            if (!double.IsFinite(row) || !double.IsFinite(col)) invalid.Add("center");
+            if (!double.IsFinite(orientationDeg)) invalid.Add("orientation");
+            if (!double.IsFinite(perimeter.D) || perimeter.D < 0) invalid.Add("perimeter");
+            if (!double.IsFinite(circularity.D)) invalid.Add("circularity");
+            if (!double.IsFinite(rectangularity.D)) invalid.Add("rectangularity");
+            if (!double.IsFinite(radius) || radius < 0) invalid.Add("circle");
+            static double FiniteOrZero(double value) => double.IsFinite(value) ? value : 0;
+            result.Add(new(i, double.IsFinite(area) && area >= 0 ? area : 0,
+                new(FiniteOrZero(col), FiniteOrZero(row)), FiniteOrZero(orientationDeg),
+                FiniteOrZero(perimeter.D), FiniteOrZero(circularity.D), FiniteOrZero(rectangularity.D),
+                new(left, top, right - left + 1, bottom - top + 1),
+                new(FiniteOrZero(col), FiniteOrZero(row), FiniteOrZero(radius)), source.SourceRegionId,
+                invalid.Count == 0, invalid.Count == 0 ? null : string.Join(",", invalid)));
         }
         return result;
     }
@@ -390,7 +427,9 @@ var selectBy = node.GetString("selectBy", "index").Trim().ToLowerInvariant();
             ("sourceRegionId", region.SourceRegionId), ("coordinateSystem", region.CoordinateSystem),
             ("width", region.Width), ("height", region.Height),
             ("area", selected?.Area ?? 0), ("orientation", selected?.Orientation ?? 0),
-            ("aspectRatio", aspect), ("equivalentDiameter", equiv));
+            ("aspectRatio", aspect), ("equivalentDiameter", equiv),
+            ("invalidGeometryCount", properties.Count(p => !p.GeometryValid)),
+            ("geometryValid", selected?.GeometryValid), ("invalidFields", selected?.InvalidFields));
         var outputs = new Dictionary<string, VisionValue>
         {
             ["propertiesJson"] = VisionValue.String(JsonSerializer.Serialize(properties)),
@@ -451,12 +490,16 @@ var region = context.Require<VisionRegion>("region");
             throw new InvalidOperationException($"region.toDetections sourceCount={properties.Count} exceeds maxCount={maxCount}; truncationPolicy=fail.");
         var selected = (maxCount > 0 ? ordered.Take(maxCount) : ordered).ToArray();
         var detections = selected.Select(p => new VisionDetection(p.Index, p.Center.X, p.Center.Y, p.Rectangle.Width, p.Rectangle.Height,
-            p.Area, p.Perimeter, p.Circularity, p.Circle, p.Rectangle)).ToArray();
+            p.Area, p.Perimeter, p.Circularity, p.Circle, p.Rectangle,
+            CoordinateFrame: region.CoordinateSystem, SourceIndex: p.Index)).ToArray();
         if (detections.Length == 0 && emptyPolicy == "fail")
             throw new InvalidOperationException("region.toDetections produced no detections and emptyPolicy=fail.");
         var diag = CoordinateValidation.Diagnostics(Type, ("count", detections.Length), ("sourceCount", properties.Count),
             ("truncated", truncated), ("truncationPolicy", truncationPolicy),
-            ("found", detections.Length > 0), ("maxCount", maxCount), ("sortBy", sortBy), ("emptyPolicy", emptyPolicy), ("width", region.Width), ("height", region.Height));
+            ("found", detections.Length > 0), ("maxCount", maxCount), ("sortBy", sortBy), ("emptyPolicy", emptyPolicy), ("width", region.Width), ("height", region.Height),
+            ("anchor", "X/Y are the pixel centroid; BoundingBox is the axis-aligned top-left/size rectangle"),
+            ("sourceIndexRule", "Detection.SourceIndex keeps the pre-sort region object index so truncation remains traceable"),
+            ("coordinateSystem", region.CoordinateSystem));
         // 截断必须可见：maxCount 会静默丢弃多余连通域，调用方需要 truncated 才能把"只有 3 个"和"被裁到 3 个"区分开。
         var emittedArea = 0d;
         foreach (var detection in detections) emittedArea += detection.Area;
@@ -506,7 +549,8 @@ var a = context.Require<VisionLine2D>("a"); var b = context.Require<VisionLine2D
         var bx = b.End.X - b.Start.X; var by = b.End.Y - b.Start.Y;
         var determinant = dx * by - dy * bx;
         if (Math.Abs(determinant) < b.Length * 1e-10) throw new InvalidOperationException("Sampling direction is parallel to line B.");
-        var samples = new List<SpacingSample>(count); var distances = new List<double>(); var overlays = new List<VisionOverlay>
+        var samples = new List<SpacingSample>(count); var distances = new List<double>();
+        var signedDistances = new List<double>(); var uValues = new List<double>(); var overlays = new List<VisionOverlay>
         {
             new("line-a", VisionOverlayType.Line, X: a.Start.X, Y: a.Start.Y, X2: a.End.X, Y2: a.End.Y, Stroke: "#1677ff", StrokeWidth: 2),
             new("line-b", VisionOverlayType.Line, X: b.Start.X, Y: b.Start.Y, X2: b.End.X, Y2: b.End.Y, Stroke: "#52c41a", StrokeWidth: 2)
@@ -539,12 +583,42 @@ var a = context.Require<VisionLine2D>("a"); var b = context.Require<VisionLine2D
                 continue;
             }
             distances.Add(Math.Abs(distance));
+            signedDistances.Add(distance);
+            uValues.Add(u);
             samples.Add(new(i, p, end, u, distance, Math.Abs(distance), true, null));
             if (overlays.Count < 202) overlays.Add(new VisionOverlay($"spacing-{i}", VisionOverlayType.Line, X: p.X, Y: p.Y, X2: end.X, Y2: end.Y, Stroke: "#faad14", StrokeWidth: 1));
         }
         var validCount = distances.Count;
         var coverageRatio = (double)validCount / count;
-        var coveragePassed = minCoverageRatio <= 0 || coverageRatio >= minCoverageRatio - 1e-12;
+        // 端点聚集会欺骗计数覆盖率：有效样本在 B 上的 u 跨度必须覆盖足够比例。
+        var sortedU = uValues.OrderBy(value => value).ToArray();
+        var minU = sortedU.Length > 0 ? sortedU[0] : 0;
+        var maxU = sortedU.Length > 0 ? sortedU[^1] : 0;
+        var spanCoverageRatio = sortedU.Length > 1 ? Math.Clamp(maxU - minU, 0, 1) : 0;
+        var maxGapU = 0d;
+        for (var index = 1; index < sortedU.Length; index++) maxGapU = Math.Max(maxGapU, sortedU[index] - sortedU[index - 1]);
+        var overlapSpanPx = spanCoverageRatio * b.Length;
+        var maxGapPx = maxGapU * b.Length;
+        // 有符号距离对 u 的斜率：可看出交叉/翻转趋势。
+        var signedSlope = 0d;
+        if (sortedU.Length > 1)
+        {
+            var meanU = sortedU.Average();
+            var meanSigned = signedDistances.Average();
+            var sumUU = 0d; var sumUS = 0d;
+            for (var index = 0; index < sortedU.Length; index++)
+            {
+                var du = sortedU[index] - meanU;
+                sumUU += du * du;
+                sumUS += du * (signedDistances[index] - meanSigned);
+            }
+            signedSlope = sumUU > 1e-12 ? sumUS / sumUU : 0;
+        }
+        var signFlipCount = 0;
+        for (var index = 1; index < signedDistances.Count; index++)
+            if (Math.Sign(signedDistances[index]) != Math.Sign(signedDistances[index - 1])) signFlipCount++;
+        var coveragePassed = minCoverageRatio <= 0
+            || coverageRatio >= minCoverageRatio - 1e-12 && spanCoverageRatio >= minCoverageRatio - 1e-12;
         var enoughSamples = validCount >= Math.Max(1, minValidSamples);
         var found = validCount > 0 && coveragePassed && enoughSamples;
         double mean = 0, min = 0, max = 0, stdDev = 0, deviation = 0, maxAbsDeviation = 0;
@@ -566,6 +640,8 @@ var a = context.Require<VisionLine2D>("a"); var b = context.Require<VisionLine2D
         var diag = CoordinateValidation.Diagnostics(Type,
             ("found", found), ("reason", reason), ("sampleCount", validCount), ("requestedSamples", count),
             ("validSampleCount", validCount), ("skippedCount", count - validCount), ("coverageRatio", coverageRatio),
+            ("spanCoverageRatio", spanCoverageRatio), ("overlapSpanPx", overlapSpanPx), ("maxGapPx", maxGapPx),
+            ("signedSlope", signedSlope), ("signFlipCount", signFlipCount),
             ("minCoverageRatio", minCoverageRatio), ("minValidSamples", minValidSamples), ("coveragePassed", coveragePassed),
             ("direction", direction), ("angleDeg", angle), ("distance", mean), ("min", min), ("max", max), ("stdDev", stdDev),
             ("nominalDistance", nominal), ("tolerance", tolerance), ("toleranceMode", toleranceMode),
@@ -580,6 +656,12 @@ var a = context.Require<VisionLine2D>("a"); var b = context.Require<VisionLine2D
             ["validSampleCount"] = VisionValue.Integer(validCount),
             ["skippedCount"] = VisionValue.Integer(count - validCount),
             ["coverageRatio"] = VisionValue.Double(coverageRatio),
+            ["spanCoverageRatio"] = VisionValue.Double(spanCoverageRatio),
+            ["overlapSpanPx"] = VisionValue.Double(overlapSpanPx),
+            ["maxGapPx"] = VisionValue.Double(maxGapPx),
+            ["signedSlope"] = VisionValue.Double(signedSlope),
+            ["signFlipCount"] = VisionValue.Integer(signFlipCount),
+            ["signedDistancesJson"] = VisionValue.String(JsonSerializer.Serialize(signedDistances)),
             ["coveragePassed"] = VisionValue.Boolean(coveragePassed),
             ["toleranceMode"] = VisionValue.String(toleranceMode),
             ["samplesJson"] = VisionValue.String(JsonSerializer.Serialize(samples)),
@@ -598,6 +680,8 @@ var a = context.Require<VisionLine2D>("a"); var b = context.Require<VisionLine2D
         {
             ["found"] = found, ["reason"] = reason, ["sampleCount"] = validCount, ["requestedSampleCount"] = count,
             ["validSampleCount"] = validCount, ["coverageRatio"] = coverageRatio, ["coveragePassed"] = coveragePassed,
+            ["spanCoverageRatio"] = spanCoverageRatio, ["overlapSpanPx"] = overlapSpanPx, ["maxGapPx"] = maxGapPx,
+            ["signedSlope"] = signedSlope, ["signFlipCount"] = signFlipCount,
             ["minCoverageRatio"] = minCoverageRatio, ["minValidSamples"] = minValidSamples,
             ["unit"] = "px", ["direction"] = direction, ["toleranceMode"] = toleranceMode,
             ["withinTolerance"] = withinTolerance, ["evaluationState"] = evaluationState, ["diagnostics"] = diag

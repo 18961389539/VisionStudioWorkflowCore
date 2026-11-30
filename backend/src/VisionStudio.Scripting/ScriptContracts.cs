@@ -114,14 +114,18 @@ public sealed class ScriptGlobals : IDisposable
 {
     private const int MaxLogEntries = 100;
     private const int MaxLogLength = 2000;
+    private const int MaxTrackedMats = 64;
     private readonly List<string> _logs = [];
+    private readonly List<Mat> _trackedMats = [];
+    private readonly int _maxImagePixels;
     private Mat? _image;
 
-    internal ScriptGlobals(IReadOnlyDictionary<string, object?> inputs, Mat? image)
+    internal ScriptGlobals(IReadOnlyDictionary<string, object?> inputs, Mat? image, int maxImagePixels = int.MaxValue)
     {
         Input = new ScriptInputs(inputs);
         Output = new ScriptOutput();
         _image = image;
+        _maxImagePixels = maxImagePixels;
     }
 
     public ScriptInputs Input { get; }
@@ -129,6 +133,34 @@ public sealed class ScriptGlobals : IDisposable
 
     /// <summary>Clone of the connected image input, owned by the script execution.</summary>
     public Mat? Image => _image;
+
+    /// <summary>
+    /// Create a working Mat owned by this execution. Tracked Mats are disposed when the script
+    /// finishes, fails or times out; prefer this over <c>new Mat(...)</c> so leaked buffers are reclaimed.
+    /// </summary>
+    public Mat CreateMat(int rows, int cols, MatType type)
+    {
+        if (rows < 1 || cols < 1) throw new ScriptUserException("E_MAT", "CreateMat requires positive rows and columns.");
+        if ((long)rows * cols > _maxImagePixels)
+            throw new ScriptUserException("E_MAT", $"CreateMat ({rows}x{cols}) exceeds the image pixel limit {_maxImagePixels:N0}.");
+        if (_trackedMats.Count >= MaxTrackedMats)
+            throw new ScriptUserException("E_MAT", $"Script created more than {MaxTrackedMats} tracked Mats; dispose or reuse working buffers.");
+        var mat = new Mat(rows, cols, type);
+        _trackedMats.Add(mat);
+        return mat;
+    }
+
+    /// <summary>Register an externally created Mat so the execution disposes it on every exit path.</summary>
+    public Mat Track(Mat mat)
+    {
+        ArgumentNullException.ThrowIfNull(mat);
+        if (_trackedMats.Count >= MaxTrackedMats)
+            throw new ScriptUserException("E_MAT", $"Script created more than {MaxTrackedMats} tracked Mats; dispose or reuse working buffers.");
+        _trackedMats.Add(mat);
+        return mat;
+    }
+
+    internal int TrackedMatCount => _trackedMats.Count;
 
     public void Log(string message) => Log("info", message);
 
@@ -149,6 +181,11 @@ public sealed class ScriptGlobals : IDisposable
 
     public void Dispose()
     {
+        foreach (var mat in _trackedMats)
+        {
+            try { mat.Dispose(); } catch (Exception) { /* best effort during teardown */ }
+        }
+        _trackedMats.Clear();
         _image?.Dispose();
         _image = null;
         Output.Dispose();
@@ -265,7 +302,9 @@ public sealed record ScriptExecutionOptions(
     int TimeoutMs,
     long MaxTicks,
     int MaxOutputBytes,
-    int MaxImagePixels);
+    int MaxImagePixels,
+    int MaxSourceBytes = 262_144,
+    int MaxInputItems = 100_000);
 
 public sealed class ScriptExecutionResult : IDisposable
 {

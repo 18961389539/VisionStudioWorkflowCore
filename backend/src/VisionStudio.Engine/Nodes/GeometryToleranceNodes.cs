@@ -46,8 +46,10 @@ public sealed class ContourFromPointsNode : IVisionNodeExecutor
             for(var i=0;i<raw.Length&&sourceIndices.Count<points.Length;i++) if(raw[i]==points[sourceIndices.Count]) sourceIndices.Add(i);
         }
         var indexMap=JsonSerializer.Serialize(sourceIndices);
-        if (points.Distinct().Count() < 2)
-            return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, "insufficient-points", new() { ["contours"] = VisionValue.Contours([]), ["count"] = VisionValue.Integer(0),["warningCount"]=VisionValue.Integer(removedCount),["sourceIndicesJson"]=VisionValue.String(indexMap),["inputSource"]=VisionValue.String(source) }, nodeType: Type));
+        var distinctCount = points.Distinct().Count();
+        // 闭合轮廓至少需要 3 个不同点才有多边形面积；两点只能作为开放折线输出。
+        if (distinctCount < 2 || (closed && distinctCount < 3))
+            return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, closed && distinctCount == 2 ? "closed-contour-needs-three-distinct-points" : "insufficient-points", new() { ["contours"] = VisionValue.Contours([]), ["count"] = VisionValue.Integer(0),["warningCount"]=VisionValue.Integer(removedCount),["sourceIndicesJson"]=VisionValue.String(indexMap),["inputSource"]=VisionValue.String(source),["distinctPointCount"]=VisionValue.Integer(distinctCount),["closed"]=VisionValue.Boolean(closed) }, nodeType: Type));
         using var curve = ToleranceGeometry.Curve(points, closed);
         using var length = curve.LengthXld();
         var area = closed && points.Length >= 3 ? Math.Abs(curve.AreaCenterXld(out double _, out double _, out string _)) : 0;
@@ -123,7 +125,7 @@ var inner = ToleranceGeometry.Circle(context, "inner"); var outer = ToleranceGeo
                 Index = i,
                 AngleDeg = angle,
                 AngleUnit = "deg",
-                AngleDirection = "increasing-angle-in-image-coordinates",
+                AngleDirection = "image-y-down; increasing atan2 angle is clockwise on screen",
                 CoordinateBasis = "image-pixel",
                 ReferenceCenter = "inner-circle-center",
                 Inner = a,
@@ -163,11 +165,13 @@ var inner = ToleranceGeometry.Circle(context, "inner"); var outer = ToleranceGeo
         var meanWithin = nominal <= 0 || Math.Abs(mean - nominal) <= tolerance;
         var within = meanWithin && (minimumLimit <= 0 || min >= minimumLimit)
             && (maximumLimit <= 0 || max <= maximumLimit) && samplingDensitySufficient;
+        var gatesEnabled = nominal > 0 || minimumLimit > 0 || maximumLimit > 0 || maxMeanApproximationError > 0;
         var reason = !meanWithin ? "mean-thickness-exceeded"
             : minimumLimit > 0 && min < minimumLimit ? "min-thickness-below-limit"
             : maximumLimit > 0 && max > maximumLimit ? "max-thickness-above-limit"
             : !samplingDensitySufficient ? "sampling-density-insufficient"
             : "ok";
+        var evaluationState = !gatesEnabled ? "not-evaluated" : within ? "pass" : "fail";
         var variation = max - min;
         var cv = Math.Abs(mean) > 1e-12 ? deviation / Math.Abs(mean) : 0;
         var uniformity = mean > 1e-12 ? Math.Max(0, 1 - variation / mean) : 0;
@@ -181,14 +185,17 @@ var inner = ToleranceGeometry.Circle(context, "inner"); var outer = ToleranceGeo
             ("minMaxSource", "analytic-closed-form"), ("integrationMethod", "midpoint-uniform-angle"),
             ("meanIsApproximate", true), ("angularStepDeg", angularStepDeg), ("samplingPhaseDeg", samplingPhaseDeg),
             ("meanAnalytic", meanAnalytic), ("meanApproximationError", meanApproximationError),
-            ("samplingDensitySufficient", samplingDensitySufficient));
+            ("samplingDensitySufficient", samplingDensitySufficient),
+            ("gatesEnabled", gatesEnabled), ("evaluationState", evaluationState),
+            ("angleDirection", "image-y-down; increasing atan2 angle is clockwise on screen"));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
         {
             ["found"] = VisionValue.Boolean(true), ["contained"] = VisionValue.Boolean(true), ["sampleCount"] = VisionValue.Integer(count), ["centerDistance"] = VisionValue.Double(distance),
             ["minThickness"] = VisionValue.Double(min), ["maxThickness"] = VisionValue.Double(max), ["meanThickness"] = VisionValue.Double(mean), ["variation"] = VisionValue.Double(variation),
             ["stdDev"] = VisionValue.Double(deviation), ["cv"] = VisionValue.Double(cv), ["uniformity"] = VisionValue.Double(uniformity),
             ["withinTolerance"] = VisionValue.Boolean(within), ["reason"] = VisionValue.String(reason),
-            ["toleranceEnabled"] = VisionValue.Boolean(nominal > 0 || minimumLimit > 0 || maximumLimit > 0),
+            ["toleranceEnabled"] = VisionValue.Boolean(gatesEnabled), ["evaluationState"] = VisionValue.String(evaluationState),
+            ["angleDirection"] = VisionValue.String("image-y-down; increasing atan2 angle is clockwise on screen"),
             ["minMaxSource"] = VisionValue.String("analytic-closed-form"),
             ["integrationMethod"] = VisionValue.String("midpoint-uniform-angle"),
             ["meanIsApproximate"] = VisionValue.Boolean(true),
@@ -196,7 +203,7 @@ var inner = ToleranceGeometry.Circle(context, "inner"); var outer = ToleranceGeo
             ["meanAnalytic"] = VisionValue.Double(meanAnalytic), ["meanApproximationError"] = VisionValue.Double(meanApproximationError),
             ["samplingDensitySufficient"] = VisionValue.Boolean(samplingDensitySufficient),
             ["samplesJson"] = VisionValue.String(JsonSerializer.Serialize(samples)), ["diagnostics"] = VisionValue.String(diag)
-        }, new Dictionary<string, object?> { ["found"] = true, ["contained"] = true, ["minThickness"] = min, ["maxThickness"] = max, ["meanThickness"] = mean, ["meanAnalytic"] = meanAnalytic, ["meanApproximationError"] = meanApproximationError, ["angularStepDeg"] = angularStepDeg, ["samplingPhaseDeg"] = samplingPhaseDeg, ["sampleCount"] = count, ["unit"] = "px", ["withinTolerance"] = within, ["reason"] = reason, ["diagnostics"] = diag }, overlays));
+        }, new Dictionary<string, object?> { ["found"] = true, ["contained"] = true, ["minThickness"] = min, ["maxThickness"] = max, ["meanThickness"] = mean, ["meanAnalytic"] = meanAnalytic, ["meanApproximationError"] = meanApproximationError, ["angularStepDeg"] = angularStepDeg, ["samplingPhaseDeg"] = samplingPhaseDeg, ["sampleCount"] = count, ["unit"] = "px", ["withinTolerance"] = within, ["reason"] = reason, ["toleranceEnabled"] = gatesEnabled, ["evaluationState"] = evaluationState, ["diagnostics"] = diag }, overlays));
     }
 }
 
@@ -226,6 +233,9 @@ var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.
             throw new InvalidOperationException("measure.concentricity minSampleCount must be >= 0 (0 disables the gate).");
         if (!double.IsFinite(minCoverageDeg) || minCoverageDeg is < 0 or > 360)
             throw new InvalidOperationException("measure.concentricity minCoverageDeg must be within 0..360 (0 disables the gate).");
+        var maxCenterUncertainty = node.GetDouble("maxCenterUncertainty", 0);
+        if (!double.IsFinite(maxCenterUncertainty) || maxCenterUncertainty < 0)
+            throw new InvalidOperationException("measure.concentricity maxCenterUncertainty must be finite and >= 0 (0 disables the gate).");
 
         var qualityA = ReadQuality(context, "circleA", "qualityA");
         var qualityB = ReadQuality(context, "circleB", "qualityB");
@@ -247,14 +257,37 @@ var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.
             if (minCoverageDeg > 0 && (quality.CoverageDeg ?? 0) < minCoverageDeg) qualityFailure ??= "quality-insufficient:" + name;
         }
         var qualityOk = qualityFailure is null;
+        // 圆心不确定度包络：短弧拟合的圆心误差沿角平分线放大，偏移判定用 distance+包络，避免"看起来通过"。
+        double? CenterUncertainty(FitQuality? quality)
+        {
+            if (quality?.FitError is not { } fitError) return null;
+            var coverage = quality.CoverageDeg ?? 360;
+            var lever = Math.Max(1e-9, 1 - Math.Cos(Math.Max(1e-9, coverage / 2 * Math.PI / 180)));
+            return fitError / lever;
+        }
+        var uncertaintyA = CenterUncertainty(qualityA);
+        var uncertaintyB = CenterUncertainty(qualityB);
+        double? centerUncertainty = uncertaintyA is { } ua && uncertaintyB is { } ub ? Math.Sqrt(ua * ua + ub * ub) : null;
+        var uncertaintyOk = maxCenterUncertainty <= 0 || centerUncertainty is { } u && u <= maxCenterUncertainty;
+        var offsetUpperBound = distance + (centerUncertainty ?? 0);
         var toleranceEnabled = limit > 0;
-        var within = toleranceEnabled && distance <= limit + 1e-9 && qualityOk;
-        var evaluationState = !toleranceEnabled ? "not-evaluated" : !qualityOk ? "quality-insufficient" : within ? "pass" : "fail";
-        var reason = !toleranceEnabled ? "not-evaluated" : !qualityOk ? qualityFailure! : within ? "ok" : "center-distance-exceeded";
-        // circleA 是基准：centerOffset = circleB - circleA，角度按图像坐标系逆时针为正。
+        var within = toleranceEnabled && offsetUpperBound <= limit + 1e-9 && qualityOk && uncertaintyOk;
+        var evaluationState = !toleranceEnabled ? "not-evaluated"
+            : !qualityOk ? "quality-insufficient"
+            : !uncertaintyOk ? "uncertainty-exceeded"
+            : within ? "pass" : "fail";
+        var reason = !toleranceEnabled ? "not-evaluated"
+            : !qualityOk ? qualityFailure!
+            : !uncertaintyOk ? "center-uncertainty-exceeded"
+            : within ? "ok" : "center-distance-exceeded";
+        // circleA 是基准：centerOffset = circleB - circleA。图像 y 向下，Atan2(dy,dx) 的正角在屏幕上顺时针。
         var angle = Math.Atan2(offset.Y, offset.X) * 180 / Math.PI;
         var diag = CoordinateValidation.Diagnostics(Type,
             ("centerDistance", distance), ("diametralOffset", 2 * distance), ("offsetAngleDeg", angle),
+            ("angleDirection", "image-y-down; positive atan2 angle is clockwise on screen"),
+            ("angleMathDeg", -angle),
+            ("centerUncertaintyPx", centerUncertainty), ("offsetUpperBound", offsetUpperBound),
+            ("maxCenterUncertainty", maxCenterUncertainty), ("uncertaintyOk", uncertaintyOk),
             ("deltaX", offset.X), ("deltaY", offset.Y), ("referenceCircle", "circleA"),
             ("maxCenterDistance", limit), ("toleranceEnabled", toleranceEnabled),
             ("requireQualityKnown", requireQualityKnown), ("maxFitError", maxFitError),
@@ -268,6 +301,11 @@ var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.
             ["centerDistance"] = VisionValue.Double(distance), ["diametralOffset"] = VisionValue.Double(2 * distance),
             ["centerOffset"] = VisionValue.Point(offset), ["deltaX"] = VisionValue.Double(offset.X), ["deltaY"] = VisionValue.Double(offset.Y),
             ["offsetAngleDeg"] = VisionValue.Double(angle), ["referenceCircle"] = VisionValue.String("circleA"),
+            ["angleDirection"] = VisionValue.String("image-y-down; positive atan2 angle is clockwise on screen"),
+            ["angleMathDeg"] = VisionValue.Double(-angle),
+            ["centerUncertaintyPx"] = VisionValue.Double(centerUncertainty ?? 0),
+            ["offsetUpperBound"] = VisionValue.Double(offsetUpperBound),
+            ["uncertaintyOk"] = VisionValue.Boolean(uncertaintyOk),
             ["withinTolerance"] = VisionValue.Boolean(within), ["toleranceEnabled"] = VisionValue.Boolean(toleranceEnabled),
             ["qualityStatusA"] = VisionValue.String(qualityA is null ? "unknown" : "known"),
             ["qualityStatusB"] = VisionValue.String(qualityB is null ? "unknown" : "known"),
@@ -285,6 +323,9 @@ var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.
             {
                 ["centerDistance"] = distance, ["diametralOffset"] = 2 * distance, ["unit"] = "px",
                 ["offsetAngleDeg"] = angle, ["referenceCircle"] = "circleA",
+                ["angleDirection"] = "image-y-down; positive atan2 angle is clockwise on screen",
+                ["angleMathDeg"] = -angle, ["centerUncertaintyPx"] = centerUncertainty,
+                ["offsetUpperBound"] = offsetUpperBound, ["uncertaintyOk"] = uncertaintyOk,
                 ["withinTolerance"] = within, ["toleranceEnabled"] = toleranceEnabled,
                 ["qualityStatusA"] = qualityA is null ? "unknown" : "known",
                 ["qualityStatusB"] = qualityB is null ? "unknown" : "known",
@@ -388,7 +429,7 @@ var coverageLimit = node.GetDouble("minCoverageDeg", 270);
         var minimum = radii.Min(); var maximum = radii.Max(); var rms = Math.Sqrt(radii.Average(v => (v - circle.Radius) * (v - circle.Radius)));
         cancellationToken.ThrowIfCancellationRequested();
         var deviation = maximum - minimum;
-        var within = maxDeviation <= 0 || deviation <= maxDeviation;
+        var toleranceEnabled = maxDeviation > 0;
         var outOfRoundPct = circle.Radius > 1e-12 ? 100 * deviation / circle.Radius : 0;
         var relativeRms = circle.Radius > 1e-12 ? rms / circle.Radius : 0;
         if (circle.Radius < 1e-9)
@@ -399,8 +440,10 @@ var coverageLimit = node.GetDouble("minCoverageDeg", 270);
         var robustCenterShift = MeasurementMath.Hypot(robustCircle.X - circle.X, robustCircle.Y - circle.Y);
         var robustRadiusShift = Math.Abs(robustCircle.Radius - circle.Radius);
         var robustAgreement = maxRobustShift <= 0 || Math.Max(robustCenterShift, robustRadiusShift) <= maxRobustShift + 1e-9;
-        if (!robustAgreement) within = false;
+        var within = toleranceEnabled && deviation <= maxDeviation && robustAgreement;
         var resultReleasable = within && samplingUniformityOk && robustAgreement;
+        var physicalCoverage = Math.Min(360, coverage + meanAngularStepDeg);
+        var evaluationState = !toleranceEnabled ? "not-evaluated" : within ? "pass" : "fail";
 
         var peakOut = maximum - circle.Radius;
         var peakIn = circle.Radius - minimum;
@@ -436,6 +479,10 @@ var coverageLimit = node.GetDouble("minCoverageDeg", 270);
             ("robustCenterShift", robustCenterShift), ("robustRadiusShift", robustRadiusShift),
             ("robustSampleCount", robustSampleCount), ("robustAgreement", robustAgreement),
             ("resultReleasable", resultReleasable), ("maxDeviation", maxDeviation), ("withinTolerance", within),
+            ("toleranceEnabled", toleranceEnabled), ("evaluationState", evaluationState),
+            ("sampleCoverageDeg", coverage), ("physicalCoverageDeg", physicalCoverage),
+            ("coverageDefinition", "sample points: 360-maxGap; physical: sample coverage + one mean angular step"),
+            ("measurementDefinition", "image-sampled radial range; not a certified roundness instrument"),
             ("fitMethod", "leastSquares"), ("unit", "px"), ("radialResidualCount", radialResiduals.Length));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
             {
@@ -451,6 +498,8 @@ var coverageLimit = node.GetDouble("minCoverageDeg", 270);
                 ["robustAgreement"] = VisionValue.Boolean(robustAgreement), ["resultReleasable"] = VisionValue.Boolean(resultReleasable),
                 ["fitMethod"] = VisionValue.String("leastSquares"), ["unit"] = VisionValue.String("px"),
                 ["radialResidualsJson"] = VisionValue.String(radialResidualsJson),
+                ["sampleCoverageDeg"] = VisionValue.Double(coverage), ["physicalCoverageDeg"] = VisionValue.Double(physicalCoverage),
+                ["toleranceEnabled"] = VisionValue.Boolean(toleranceEnabled), ["evaluationState"] = VisionValue.String(evaluationState),
                 ["withinTolerance"] = VisionValue.Boolean(within), ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>
@@ -516,7 +565,10 @@ public sealed class StraightnessNode : IVisionNodeExecutor
         var angleDeg = Math.Atan2(line.End.Y - line.Start.Y, line.End.X - line.Start.X) * 180 / Math.PI;
 
         // 最小二乘峰峰值不是最小包容带：误差方向/弯曲形态不同会让 LS 结果偏大。
-        var minimumZoneDeviation = MinimumZoneWidth(points);
+        var maxZoneEvaluations = node.GetInt("maxZoneEvaluations", 4_000_000);
+        if (maxZoneEvaluations is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("measure.straightness maxZoneEvaluations must be within 1000..500000000.");
+        var minimumZoneDeviation = MinimumZoneWidth(points, cancellationToken, maxZoneEvaluations, out var zoneEvaluations);
 
         // 闭合粗带或两条边同时进点集时，LS 会给出数值稳定但物理错误的“直线度”。
         var spacing = 0d;
@@ -574,7 +626,8 @@ public sealed class StraightnessNode : IVisionNodeExecutor
             ("length", length), ("angleDeg", angleDeg), ("closureGap", closureGap), ("closedInput", closedInput),
             ("suspectedDoubleEdge", suspectedDoubleEdge), ("singleEdgeDeclared", singleEdgeDeclared),
             ("residualAlternationRatio", alternationRatio),
-            ("maxDeviation", maxDeviation), ("withinTolerance", within));
+            ("maxDeviation", maxDeviation), ("withinTolerance", within),
+            ("zoneEvaluations", zoneEvaluations), ("maxZoneEvaluations", maxZoneEvaluations));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
         {
             ["found"] = VisionValue.Boolean(true), ["sampleCount"] = VisionValue.Integer(points.Length), ["line"] = VisionValue.Line(line),
@@ -588,6 +641,7 @@ public sealed class StraightnessNode : IVisionNodeExecutor
             ["length"] = VisionValue.Double(length), ["angleDeg"] = VisionValue.Double(angleDeg),
             ["closureGap"] = VisionValue.Double(closureGap), ["closedInput"] = VisionValue.Boolean(closedInput),
             ["suspectedDoubleEdge"] = VisionValue.Boolean(suspectedDoubleEdge),
+            ["zoneEvaluations"] = VisionValue.Integer(zoneEvaluations),
             ["withinTolerance"] = VisionValue.Boolean(within), ["diagnostics"] = VisionValue.String(diag)
         },
             new Dictionary<string, object?>
@@ -623,14 +677,23 @@ public sealed class StraightnessNode : IVisionNodeExecutor
         return overlays;
     }
 
-    /// <summary>最小包容带宽度：最优方向必与凸包某条边平行，逐边投影取最小宽度。</summary>
-    private static double MinimumZoneWidth(VisionPoint2D[] points)
+    /// <summary>最小包容带宽度：最优方向必与凸包某条边平行，逐边投影取最小宽度。带工作量预算与取消。</summary>
+    private static double MinimumZoneWidth(VisionPoint2D[] points, CancellationToken cancellationToken,
+        int maxEvaluations, out long evaluations)
     {
         var hull = ConvexHull(points);
-        if (hull.Count < 3) return 0;
+        if (hull.Count < 3) { evaluations = 0; return 0; }
+        var estimated = (long)hull.Count * points.Length;
+        if (estimated > maxEvaluations)
+            throw new InvalidOperationException(
+                $"measure.straightness stage=zone-evaluation-budget: hullPointCount={hull.Count}, pointCount={points.Length}, evaluations={estimated}, maxZoneEvaluations={maxEvaluations}. Thin the contour or raise the budget.");
+        // 大坐标先去原点：投影只依赖相对位置，避免 point.X*dy 的大乘积丢精度。
+        var origin = points[0];
+        evaluations = 0;
         var best = double.MaxValue;
         for (var index = 0; index < hull.Count; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var a = hull[index];
             var b = hull[(index + 1) % hull.Count];
             var dx = b.X - a.X;
@@ -640,15 +703,20 @@ public sealed class StraightnessNode : IVisionNodeExecutor
             // 边方向的法向 (dy, -dx) 上投影，宽度即 max-min。
             var minimum = double.MaxValue;
             var maximum = double.MinValue;
-            foreach (var point in points)
+            for (var pointIndex = 0; pointIndex < points.Length; pointIndex++)
             {
-                var projection = (point.X * dy - point.Y * dx) / norm;
+                if ((pointIndex & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+                var point = points[pointIndex];
+                var projection = ((point.X - origin.X) * dy - (point.Y - origin.Y) * dx) / norm;
                 if (projection < minimum) minimum = projection;
                 if (projection > maximum) maximum = projection;
+                evaluations++;
             }
             best = Math.Min(best, maximum - minimum);
         }
-        return double.IsFinite(best) ? best : 0;
+        if (!double.IsFinite(best))
+            throw new InvalidOperationException("measure.straightness minimum-zone width is non-finite; check coordinate magnitude.");
+        return best;
     }
 
     private static List<VisionPoint2D> ConvexHull(VisionPoint2D[] points)
@@ -689,7 +757,12 @@ internal static class LineOrientationQuality
         // measuredAngleDeg 保持两线无向夹角 [0,90]；angleError 才是相对 0°/90° 的偏差。
         var angle = Math.Atan2(Math.Abs(crossSigned), Math.Abs(dotSigned)) * 180 / Math.PI;
         var error = Math.Abs(signedError);
-        var deviation = b.Length * (perpendicular ? Math.Abs(dotSigned) : Math.Abs(crossSigned));
+        // 评价长度与 B 的表示范围解耦：改变 B 端点不应改变角度误差，只改变显式评价长度下的漂移量。
+        var configuredEvaluationLength = node.GetDouble("evaluationLength", 0);
+        if (!double.IsFinite(configuredEvaluationLength) || configuredEvaluationLength < 0)
+            throw new InvalidOperationException($"{type} evaluationLength must be finite and >= 0 (0 uses the measured B length).");
+        var evaluationLength = configuredEvaluationLength > 0 ? configuredEvaluationLength : b.Length;
+        var deviation = evaluationLength * (perpendicular ? Math.Abs(dotSigned) : Math.Abs(crossSigned));
         if (!double.IsFinite(rawAngle) || !double.IsFinite(signedError) || !double.IsFinite(error) || !double.IsFinite(deviation)) throw new InvalidOperationException($"{type} produced non-finite output.");
         var limit = node.GetDouble("maxAngleErrorDeg", 0);
         if (!double.IsFinite(limit) || limit < 0 || limit > 90)
@@ -700,12 +773,15 @@ internal static class LineOrientationQuality
         // orientationDeviation 是 B 端点相对 A 方向的漂移量，随 B 长度线性变化；
         // zoneWidth 只是同一漂移在“评价长度 = B 全长”口径下的写法，绝不是含形状误差的 GD&T 公差带。
         var orientationDeviation = deviation;
-        var evaluationLength = b.Length;
         var zoneWidth = orientationDeviation;
+        // 未显式给出评价长度时沿用旧口径名称，显式长度才宣称按评价长度计算。
+        var zoneWidthBasis = configuredEvaluationLength > 0 ? "evaluationLength*sin(angleError)" : "endpointSpread";
         var diag = CoordinateValidation.Diagnostics(type, ("measuredAngleDeg", angle), ("angleErrorDeg", error),
             ("rawAngleDeg", rawAngle), ("signedAngleError", signedError),
             ("orientationDeviation", orientationDeviation), ("deviation", deviation), ("evaluationLength", evaluationLength),
-            ("zoneWidth", zoneWidth), ("zoneWidthBasis", "endpointSpread"), ("measuredLength", b.Length),
+            ("evaluationLengthSource", configuredEvaluationLength > 0 ? "parameter" : "measured-b"),
+            ("datumPlane", "line-a"), ("evaluationPlane", "line-b"), ("coordinateFrame", "image"),
+            ("zoneWidth", zoneWidth), ("zoneWidthBasis", zoneWidthBasis), ("measuredLength", b.Length),
             ("maxAngleErrorDeg", limit), ("toleranceEnabled", toleranceEnabled), ("withinTolerance", within),
             ("perpendicular", perpendicular));
         return new(new Dictionary<string, VisionValue>
@@ -714,8 +790,11 @@ internal static class LineOrientationQuality
                 ["signedAngleError"] = VisionValue.Double(signedError), ["deviation"] = VisionValue.Double(deviation),
                 ["orientationDeviation"] = VisionValue.Double(orientationDeviation),
                 ["evaluationLength"] = VisionValue.Double(evaluationLength),
+                ["evaluationLengthSource"] = VisionValue.String(configuredEvaluationLength > 0 ? "parameter" : "measured-b"),
+                ["datumPlane"] = VisionValue.String("line-a"), ["evaluationPlane"] = VisionValue.String("line-b"),
+                ["coordinateFrame"] = VisionValue.String("image"),
                 ["zoneWidth"] = VisionValue.Double(zoneWidth),
-                ["zoneWidthBasis"] = VisionValue.String("endpointSpread"),
+                ["zoneWidthBasis"] = VisionValue.String(zoneWidthBasis),
                 ["measuredLength"] = VisionValue.Double(b.Length), ["measuredAngleDeg"] = VisionValue.Double(angle),
                 ["toleranceEnabled"] = VisionValue.Boolean(toleranceEnabled),
                 ["withinTolerance"] = VisionValue.Boolean(within), ["diagnostics"] = VisionValue.String(diag)
@@ -724,7 +803,10 @@ internal static class LineOrientationQuality
             {
                 ["angleError"] = error, ["rawAngleDeg"] = rawAngle, ["signedAngleError"] = signedError,
                 ["deviation"] = deviation, ["orientationDeviation"] = orientationDeviation,
-                ["evaluationLength"] = evaluationLength, ["zoneWidth"] = zoneWidth, ["zoneWidthBasis"] = "endpointSpread",
+                ["evaluationLength"] = evaluationLength,
+                ["evaluationLengthSource"] = configuredEvaluationLength > 0 ? "parameter" : "measured-b",
+                ["datumPlane"] = "line-a", ["evaluationPlane"] = "line-b", ["coordinateFrame"] = "image",
+                ["zoneWidth"] = zoneWidth, ["zoneWidthBasis"] = zoneWidthBasis,
                 ["measuredLength"] = b.Length, ["unit"] = "px", ["angleUnit"] = "deg", ["toleranceEnabled"] = toleranceEnabled,
                 ["withinTolerance"] = within, ["diagnostics"] = diag
             }, [ToleranceGeometry.Segment("datum-a", a.Line, "A"), ToleranceGeometry.Segment("measured-b", b.Line, "B")]);
@@ -778,8 +860,16 @@ public sealed class ContourDeviationNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 var closed = node.GetBool("closed", true); var symmetric = node.GetBool("symmetric", true); var step = node.GetDouble("sampleStep", 2); var budget = node.GetInt("maxSamples", 2000);
         var maxDeviation = node.GetDouble("maxDeviation", 0);
+        var maxPairEvaluations = node.GetInt("maxPairEvaluations", 50_000_000);
         if (!double.IsFinite(step) || step is < .01 or > 10000 || budget is < 2 or > 10000) throw new InvalidOperationException("Deviation step must be 0.01..10000 px and sample budget 2..10000 per direction.");
         if (!double.IsFinite(maxDeviation) || maxDeviation < 0) throw new InvalidOperationException("measure.contourDeviation maxDeviation must be finite and >= 0 (0 disables the tolerance).");
+        if (maxPairEvaluations is < 1 or > 2_000_000_000) throw new InvalidOperationException("measure.contourDeviation maxPairEvaluations must be within 1..2000000000.");
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var remainingComparisons = (long)maxPairEvaluations;
+        var signedComparisonCount = 0L;
+        var phaseComparisonCount = 0L;
+        var signedDistanceDegraded = false;
+        var phaseCheckSkipped = false;
         var points = ToleranceGeometry.Select(context, node, closed: closed); var reference = ToleranceGeometry.Select(context, node, "referenceContours", "referenceIndex", closed);
         if (points.Distinct().Count() < 2 || reference.Distinct().Count() < 2)
             return ValueTask.FromResult(ToleranceGeometry.Missing(0, "insufficient-points",
@@ -818,17 +908,38 @@ var closed = node.GetBool("closed", true); var symmetric = node.GetBool("symmetr
             : "ok";
 
         // 闭合轮廓的起点会改变重采样相位：多起点极差就是相位敏感性，过大时只能用于筛查。
+        // 每次相位复测都是一次 query×reference 全比较，必须在预算内执行；超预算时明确降级。
         var phaseStartCount = closed ? 3 : 1;
         var phaseMaxima = new double[phaseStartCount];
         phaseMaxima[0] = maximum;
         for (var start = 1; start < phaseStartCount; start++)
         {
+            var phasePairs = (long)primaryQuery.Length * reference.Length;
+            if (phasePairs > remainingComparisons)
+            {
+                phaseCheckSkipped = true;
+                break;
+            }
+            remainingComparisons -= phasePairs;
+            phaseComparisonCount += phasePairs;
             var rotated = Rotate(points, points.Length * start / phaseStartCount);
             var rotatedQuery = Resample(rotated, closed, step, budget, cancellationToken, out _);
             phaseMaxima[start] = Distances(rotatedQuery, reference, "phase-start", primaryStep, record: false).Max();
         }
         var phaseDeviationSpreadPx = phaseMaxima.Max() - phaseMaxima.Min();
         var screeningOnly = closed && phaseDeviationSpreadPx > Math.Max(0.1 * maximum, 1e-9);
+        if (screeningOnly)
+        {
+            // 相位敏感结果只能用于筛查，不能作为公差放行依据。
+            within = false;
+            reason = "screening-only-phase-sensitive";
+        }
+        else if (phaseCheckSkipped && gateEnabled)
+        {
+            // 相位复测未完成时不能宣称结果与起点无关；放行判定直接降级。
+            within = false;
+            reason = "phase-check-skipped-budget";
+        }
 
         var sampleRecords = samples.Select(sample => new
         {
@@ -858,18 +969,40 @@ var closed = node.GetBool("closed", true); var symmetric = node.GetBool("symmetr
         outputs["phaseDeviationSpreadPx"] = VisionValue.Double(phaseDeviationSpreadPx);
         outputs["screeningOnly"] = VisionValue.Boolean(screeningOnly);
         outputs["reason"] = VisionValue.String(reason);
+        timer.Stop();
+        outputs["comparisonBudget"] = VisionValue.Integer(maxPairEvaluations);
+        outputs["comparisonsUsed"] = VisionValue.Integer((int)Math.Min(int.MaxValue, signedComparisonCount + phaseComparisonCount));
+        outputs["signedComparisonCount"] = VisionValue.Integer((int)Math.Min(int.MaxValue, signedComparisonCount));
+        outputs["phaseComparisonCount"] = VisionValue.Integer((int)Math.Min(int.MaxValue, phaseComparisonCount));
+        outputs["signedDistanceDegraded"] = VisionValue.Boolean(signedDistanceDegraded);
+        outputs["phaseCheckSkipped"] = VisionValue.Boolean(phaseCheckSkipped);
+        outputs["elapsedMs"] = VisionValue.Double(timer.Elapsed.TotalMilliseconds);
+        var degradationReason = signedDistanceDegraded && phaseCheckSkipped ? "signed-and-phase-budget-exceeded"
+            : signedDistanceDegraded ? "signed-distance-budget-exceeded"
+            : phaseCheckSkipped ? "phase-check-budget-exceeded"
+            : "none";
+        outputs["degradationReason"] = VisionValue.String(degradationReason);
         var diag = CoordinateValidation.Diagnostics(Type, ("found", true), ("deviation", maximum), ("mean", mean), ("maxDeviation", maxDeviation), ("withinTolerance", within), ("rms", rms),
             ("sampleCount", all.Length), ("symmetric", symmetric), ("sampleStep", step),
             ("samplesJsonSchemaVersion", 2), ("signedDistanceAvailable", signedDistanceAvailable),
             ("samplingErrorBoundPx", samplingErrorBoundPx), ("deviationUpperBoundPx", deviationUpperBoundPx),
             ("maxAdjacentSampleDistancePx", maxAdjacentSampleDistance), ("denseResampleRequired", denseResampleRequired),
             ("phaseStartCount", phaseStartCount), ("phaseDeviationSpreadPx", phaseDeviationSpreadPx),
-            ("screeningOnly", screeningOnly), ("reason", reason));
+            ("screeningOnly", screeningOnly), ("reason", reason),
+            ("comparisonBudget", maxPairEvaluations),
+            ("comparisonsUsed", signedComparisonCount + phaseComparisonCount),
+            ("signedComparisonCount", signedComparisonCount), ("phaseComparisonCount", phaseComparisonCount),
+            ("signedDistanceDegraded", signedDistanceDegraded), ("phaseCheckSkipped", phaseCheckSkipped),
+            ("degradationReason", degradationReason), ("elapsedMs", timer.Elapsed.TotalMilliseconds));
         outputs["diagnostics"] = VisionValue.String(diag);
         return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?> { ["found"] = true, ["deviation"] = maximum, ["mean"] = mean, ["rms"] = rms, ["sampleCount"] = all.Length, ["symmetric"] = symmetric, ["sampleStep"] = step, ["maxDeviation"] = maxDeviation, ["withinTolerance"] = within,
             ["samplingErrorBoundPx"] = samplingErrorBoundPx, ["deviationUpperBoundPx"] = deviationUpperBoundPx,
             ["denseResampleRequired"] = denseResampleRequired, ["phaseDeviationSpreadPx"] = phaseDeviationSpreadPx,
             ["screeningOnly"] = screeningOnly, ["reason"] = reason,
+            ["comparisonBudget"] = maxPairEvaluations,
+            ["comparisonsUsed"] = signedComparisonCount + phaseComparisonCount,
+            ["signedDistanceDegraded"] = signedDistanceDegraded, ["phaseCheckSkipped"] = phaseCheckSkipped,
+            ["degradationReason"] = degradationReason, ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
             ["samplesJsonSchemaVersion"] = 2, ["signedDistanceAvailable"] = signedDistanceAvailable,
             ["unit"] = "px", ["algorithmBackend"] = "jlvision", ["diagnostics"] = diag },
             samples.OrderByDescending(s => s.Distance).Take(200).Select((s, i) => new VisionOverlay($"deviation-{i}", VisionOverlayType.Point, X: s.Point.X, Y: s.Point.Y, Label: $"{s.Distance:0.###}")).ToArray()));
@@ -879,8 +1012,15 @@ var closed = node.GetBool("closed", true); var symmetric = node.GetBool("symmetr
             using var queryCurve = ToleranceGeometry.Curve(query, false); using var targetCurve = ToleranceGeometry.Curve(target, closed);
             using var distances = queryCurve.DistanceContoursXld(targetCurve, "point_to_segment"); using var attribute = distances.GetContourAttribXld("distance");
             if (attribute.Length != query.Length) throw new InvalidOperationException("JLVision contour distance sample count mismatch.");
-            // 有符号距离/线段号需要额外的最近段搜索；超大数据量时降级为仅无符号并显式标记。
-            var signedAvailable = (long)query.Length * target.Length <= 50_000_000;
+            // 有符号距离/线段号需要额外的最近段搜索；超过剩余比较预算时降级为仅无符号并显式标记。
+            var pairs = (long)query.Length * target.Length;
+            var signedAvailable = record && pairs <= remainingComparisons;
+            if (signedAvailable)
+            {
+                remainingComparisons -= pairs;
+                signedComparisonCount += pairs;
+            }
+            else if (record) signedDistanceDegraded = true;
             var values = new double[query.Length];
             for (var i = 0; i < values.Length; i++)
             {

@@ -116,27 +116,39 @@ internal static class P0CompletionCatalog
                     Description: "When on, row 0 becomes the column names and is excluded from the data rows; rowObjectJson is only produced when the header width matches the row width."),
                 new("index", "Row Index", "number", 0, 0, 1000000, 1, Group: "Selection",
                     Description: "0-based data row to read when no sequence input is connected. Connect sequence to drive one row per part."),
-                new("wrap", "Wrap Around", "boolean", false, Group: "Selection",
-                    Description: "Cycle back to row 0 after the last row. Lines that run the whole table repeatedly usually want this on; a fixed run wants it off so an exhausted table fails loudly."),
+                new("wrap", "Wrap Around (legacy)", "boolean", false, Group: "Selection",
+                    Description: "Legacy switch used when wrapMode=auto: off means no wrapping; on means a single-pass automatic cursor, or a true cycle when sequence is connected."),
+                new("wrapMode", "Cursor Mode", "select", "auto", Group: "Selection", Options:
+                [
+                    new("Auto (legacy wrap flag)", "auto"),
+                    new("Off (explicit index only)", "off"),
+                    new("Single pass (stop when exhausted)", "singlePass"),
+                    new("Cycle (wrap and count generations)", "cycle")
+                ], Description: "Unifies cursor semantics. singlePass advances an automatic cursor once, then returns table-exhausted-reset-required until reset; cycle wraps continuously and increments generation per pass. Explicit sequence input wraps only in cycle mode and fails in off/singlePass mode."),
                 new("maxRows", "Maximum Rows", "number", 100000, 1, 1000000, 1000, Group: "Limits",
                     Description: "Refuse tables above this many rows instead of silently truncating the list the line is indexing into."),
                 new("maxMegabytes", "Maximum File Size", "number", 16, 1, 512, 1, Unit: "MB", Group: "Limits",
                     Description: "Refuse files above this size before reading. A production table is kilobytes; a runaway log should not be swallowed as a table."),
             ],
-            "Read one data row out of a CSV/TSV table so the flow can be driven by a work order list (one SN per part). Wire: path + optional sequence -> row/rowJson/rowValues/rowObjectJson plus index/total for loop control; the full parsed table is also published as a typed Table on the table port. Parsing follows RFC4180 quoting including newlines inside quoted fields, empty lines are skipped, and the parsed table is cached by (path, mtime, size, encoding, delimiter) so a batch run parses the file once. Reading requires host authorization (IReplayInputResolver). Out-of-range index with wrap off returns found=false. Deterministic=false: the file may change between runs.",
+            "Read one data row out of a CSV/TSV table so the flow can be driven by a work order list (one SN per part). Wire: path + optional sequence -> row/rowJson/rowValues/rowObjectJson plus index/total/generation for loop control; the full parsed table is also published as a typed Table on the table port. Parsing follows RFC4180 quoting including newlines inside quoted fields, empty lines are skipped, and the parsed table is cached by (path, mtime, size, encoding, delimiter) so a batch run parses the file once. Reading requires host authorization (IReplayInputResolver). wrapMode=off/singlePass fail an out-of-range index with found=false; cycle wraps and increments generation per pass, while singlePass stops with table-exhausted-reset-required until reset. Deterministic=false: the file may change between runs.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false),
             Actions: []),
 
         new("output.notify", "Send Notification", "Output",
             [Exec, new("message", VisionDataType.String, Required: false),
              new("value", VisionDataType.Any, Required: false),
-             new("url", VisionDataType.String, Required: false)],
+             new("url", VisionDataType.String, Required: false),
+             new("notificationId", VisionDataType.String, Required: false)],
             [
                 new("delivered", VisionDataType.Boolean), new("attempts", VisionDataType.Integer),
                 new("truncated", VisionDataType.Boolean), new("statusCode", VisionDataType.Integer, Required: false),
                 new("responseBody", VisionDataType.String, Required: false),
+                new("notificationId", VisionDataType.String, Required: false),
+                new("deduplicated", VisionDataType.Boolean, Required: false),
+                new("responseTruncated", VisionDataType.Boolean, Required: false),
                 new("diagnostics", VisionDataType.String), Next
-            ],
+            
+                ,new("failureKind", VisionDataType.String, Required: false),],
             [
                 new("channel", "Channel", "select", "webhook", Group: "Channel", Options:
                 [
@@ -146,7 +158,12 @@ internal static class P0CompletionCatalog
                 ], Description: "Webhook for MES or your own alarm platform, WeCom for the on-call group chat, SMTP when quality or maintenance needs a written record."),
                 new("url", "Webhook URL", "text", string.Empty, Group: "Channel",
                     VisibleWhen: new("channel", ["webhook", "wecom"]),
-                    Description: "Absolute http/https endpoint; other protocols are rejected. A connected url port overrides it. URL tokens and user-info are redacted from diagnostics, response bodies and failures."),
+                    Description: "Absolute http/https endpoint; other protocols are rejected. A connected url port overrides it. Prefer a server-side credentialRef for URLs that contain a token: the recipe then stores only the credential name. URL tokens and user-info are redacted from diagnostics, response bodies and failures."),
+                new("credentialRef", "Server Credential", "text", string.Empty, Group: "Channel",
+                    Description: "Name of a host-owned notification credential. Webhook/WeCom credentials supply the URL; SMTP credentials supply user and password. The recipe, exports and API reads never contain the secret. Missing credentials fail closed."),
+                new("allowInlineUrlCredential", "Allow Inline URL Token", "boolean", false, Group: "Channel",
+                    VisibleWhen: new("channel", ["webhook", "wecom"]),
+                    Description: "Off by default: a URL with user-info or a token-like query value (key, token, api_key, signature, ...) is rejected unless it comes from credentialRef. Enable only for an audited legacy endpoint."),
                 new("subject", "Subject", "text", "VisionStudio alarm", Group: "Message",
                     Description: "First line of the notification and the mail subject. Keep it short: the on-call engineer reads the subject on a lock screen."),
                 // 2026-10-29：执行器一直在读这个键（BuildBody 里写进 webhook JSON 的 source 字段），
@@ -166,6 +183,14 @@ internal static class P0CompletionCatalog
                     Description: "Wait between attempts so a briefly unavailable endpoint has time to come back."),
                 new("maxPayloadBytes", "Maximum Payload", "number", 32768, 256, 1048576, 1024, Group: "Delivery",
                     Description: "Reject oversized notifications before sending. WeCom text is additionally capped at 2048 bytes and truncated with truncated=true."),
+                new("maxResponseBytes", "Maximum Response", "number", 65536, 256, 1048576, 1024, Group: "Delivery",
+                    Description: "Read at most this many response bytes; a larger remote response is truncated with responseTruncated=true instead of being buffered without bound."),
+                new("notificationId", "Notification ID", "text", string.Empty, Group: "Delivery",
+                    Description: "Stable per-alert id sent as X-Notification-Id and in the webhook JSON, so the receiver can deduplicate an alert delivered despite a timed-out response. A wired notificationId takes precedence. When deduplicate is on, an explicit id already delivered by this host process is skipped with deduplicated=true.") { OverriddenByPorts = ["notificationId"] },
+                new("deduplicate", "Deduplicate Delivered", "boolean", true, Group: "Delivery",
+                    Description: "Skip an explicit notificationId that this host process already delivered successfully (within one hour). Generated ids are always sent but never suppress a send."),
+                new("allowPrivateNetwork", "Allow Private Network", "boolean", false, Group: "Delivery",
+                    Description: "Off by default: webhook/WeCom/SMTP destinations that resolve to loopback, link-local, private, CGNAT or metadata addresses are rejected. Enable only for an audited isolated plant network."),
                 new("smtpHost", "SMTP Host", "text", string.Empty, Group: "SMTP",
                     VisibleWhen: new("channel", ["smtp"]), Description: "Mail server host name or IP."),
                 new("smtpPort", "SMTP Port", "number", 587, 1, 65535, 1, Group: "SMTP",
@@ -175,14 +200,14 @@ internal static class P0CompletionCatalog
                 new("smtpTo", "To", "text", string.Empty, Group: "SMTP",
                     VisibleWhen: new("channel", ["smtp"]), Description: "Recipients separated by comma or semicolon."),
                 new("smtpUser", "SMTP User", "text", string.Empty, Group: "SMTP",
-                    VisibleWhen: new("channel", ["smtp"]), Description: "Login name. Leave empty only for an anonymous relay inside the plant network."),
-                new("smtpPassword", "SMTP Password", "text", string.Empty, Group: "SMTP",
-                    VisibleWhen: new("channel", ["smtp"]),
-                    Description: "Password for the SMTP account. It is stored in plain text inside the workflow, so keep such recipes out of shared exports and restrict who can edit them; an anonymous relay inside the plant network avoids the problem entirely."),
+                    VisibleWhen: new("channel", ["smtp"]), Description: "Login name. Leave empty only for an anonymous relay inside the plant network. A non-empty user requires credentialRef; plaintext passwords in the recipe are rejected."),
                 new("smtpSsl", "SMTP TLS", "boolean", true, Group: "SMTP",
-                    VisibleWhen: new("channel", ["smtp"]), Description: "Enable TLS. Turn off only for a local relay that does not offer it."),
+                    VisibleWhen: new("channel", ["smtp"]), Description: "Enable TLS. Turning it off requires allowInsecureSmtp=true and is rejected otherwise."),
+                new("allowInsecureSmtp", "Allow Plaintext SMTP", "boolean", false, Group: "SMTP",
+                    VisibleWhen: new("channel", ["smtp"]),
+                    Description: "Explicit opt-in for smtpSsl=false. Plaintext SMTP exposes credentials and message content to the network; enable only for an audited local relay."),
             ],
-            "Send an alarm out of the flow: Webhook (structured JSON POST), WeCom group robot (text message) or SMTP mail. Wire: optional message/value/url -> delivered/attempts/statusCode. A connected value is serialized into the webhook payload (images degrade to width/height). Only recoverable failures are retried; 4xx fails immediately. Undelivered notifications fail the run unless failOnError is off. SMTP passwords, URL credentials/tokens and credential-shaped values are redacted from diagnostics, response bodies and exceptions. This node declares an external side effect, so debug runs require approval. Failures: bad URL, missing SMTP fields, payload above maxPayloadBytes, or an undelivered message.",
+            "Send an alarm out of the flow: Webhook (structured JSON POST), WeCom group robot (text message) or SMTP mail. Wire: optional message/value/url -> delivered/attempts/statusCode. A connected value is serialized into the webhook payload (images degrade to width/height). Only recoverable failures are retried; 4xx fails immediately. Undelivered notifications fail the run unless failOnError is off. Each alert carries a stable notificationId (header and webhook JSON) so retries can be deduplicated by the receiver; an explicit id already delivered by this process is skipped. Response bodies are read within maxResponseBytes and marked responseTruncated. Secrets come from a host-owned credentialRef, never from the recipe; missing credentials fail closed. Webhook/WeCom/SMTP destinations are egress-checked hop by hop (loopback/private/metadata denied unless allowPrivateNetwork), cross-host redirects are rejected, and SMTP TLS cannot be disabled without allowInsecureSmtp. URL credentials/tokens and credential-shaped values are redacted from diagnostics, response bodies and exceptions. This node declares an external side effect, so debug runs require approval. Failures: bad URL, missing credentials or SMTP fields, payload above maxPayloadBytes, or an undelivered message.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.ExternalCall, NodeActionCompletion.Synchronous)]),
 
@@ -193,7 +218,7 @@ internal static class P0CompletionCatalog
             [
                 new("count", VisionDataType.Integer), new("total", VisionDataType.Integer),
                 new("passCount", VisionDataType.Integer), new("failCount", VisionDataType.Integer),
-                new("rate", VisionDataType.Double), new("reused", VisionDataType.Boolean), new("lastSnapshotCount", VisionDataType.Integer), new("diagnostics", VisionDataType.String), Next
+                new("rate", VisionDataType.Double), new("reused", VisionDataType.Boolean), new("lastSnapshotCount", VisionDataType.Integer), new("snapshotPersisted", VisionDataType.Boolean), new("diagnostics", VisionDataType.String), Next
             ],
             [
                 new("counterId", "Counter Id", "text", "counter", Group: "Counter",
@@ -213,7 +238,7 @@ internal static class P0CompletionCatalog
                 new("resetOnFail", "Reset On Fail", "boolean", false, Group: "Reset",
                     Description: "Clear the counter when the pass input is false, then count this execution. Use it for a consecutive-OK or no-fault streak."),
                 new("resetScope", "Reset Scope", "select", "streak", Group: "Reset", Options: [new("Streak only", "streak"), new("All statistics", "all")], Description: "streak clears only count and preserves total/passCount/failCount; all clears every statistic before counting the current event."),
-                new("flushOnRunEnd", "Flush Snapshot", "boolean", false, Group: "Persistence", Description: "Snapshot mode flushes before reporting success and emits lastSnapshotCount. A flush failure fails the node and does not advance lastSnapshotCount; durable debug previews never flush or commit."),
+                new("flushOnRunEnd", "Flush Snapshot", "boolean", false, Group: "Persistence", Description: "Snapshot mode flushes before reporting success and emits lastSnapshotCount plus snapshotPersisted. A flush failure reports snapshotPersisted=false, keeps lastSnapshotCount at the previous durable value and never claims the new count was persisted; durable debug previews never flush or commit."),
             ],
             "Cross-run counter with yield statistics. Reset runs before incrementing. Snapshot mode uses the host's periodic snapshots. Durable mode commits each new event ID within a workflow and counter ID before reporting success. A retry returns the original result with reused=true. Event identity, counter values and yield statistics are committed atomically; reusing an event ID with a different operation fingerprint fails with eventConflict without changing any counts.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false),

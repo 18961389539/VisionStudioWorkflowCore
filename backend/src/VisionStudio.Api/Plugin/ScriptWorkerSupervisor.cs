@@ -108,7 +108,9 @@ public sealed class ScriptWorkerSupervisor : IScriptExecutionBackend, IDisposabl
             ["timeoutMs"] = JsonSerializer.SerializeToElement(options.TimeoutMs),
             ["maxTicks"] = JsonSerializer.SerializeToElement(options.MaxTicks),
             ["maxOutputBytes"] = JsonSerializer.SerializeToElement(options.MaxOutputBytes),
-            ["maxImagePixels"] = JsonSerializer.SerializeToElement(options.MaxImagePixels)
+            ["maxImagePixels"] = JsonSerializer.SerializeToElement(options.MaxImagePixels),
+            ["maxSourceBytes"] = JsonSerializer.SerializeToElement(options.MaxSourceBytes),
+            ["maxInputItems"] = JsonSerializer.SerializeToElement(options.MaxInputItems)
         });
 
         try

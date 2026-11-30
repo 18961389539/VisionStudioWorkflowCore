@@ -30,6 +30,15 @@ public sealed class SuperpixelNode : IVisionNodeExecutor
         if (sourceMat.Empty()) throw new InvalidOperationException("feature.superpixel requires a non-empty image.");
         if (sourceMat.Depth() != MatType.CV_8U)
             throw new InvalidOperationException("feature.superpixel requires an 8-bit image; convert 16-bit sources with image.depthScale first.");
+        if (sourceMat.Channels() is not (1 or 3 or 4))
+            throw new InvalidOperationException(
+                $"feature.superpixel.unsupportedChannels: SLIC requires 1, 3 or 4 channels, got {sourceMat.Channels()}. Split or merge channels first.");
+        var maxPixels = node.GetInt("maxPixels", 20_000_000);
+        if (maxPixels is < 1 or > 200_000_000)
+            throw new InvalidOperationException("feature.superpixel maxPixels must be within 1..200000000.");
+        if ((long)sourceMat.Width * sourceMat.Height > maxPixels)
+            throw new InvalidOperationException(
+                $"feature.superpixel.pixelBudgetExceeded: image is {sourceMat.Width}x{sourceMat.Height} ({(long)sourceMat.Width * sourceMat.Height} pixels), above maxPixels={maxPixels}.");
 
         var regionSize = node.GetInt("regionSize", 10);
         if (regionSize is < 2 or > 200) throw new InvalidOperationException("feature.superpixel regionSize must be within 2..200.");
@@ -135,7 +144,10 @@ public sealed class SuperpixelNode : IVisionNodeExecutor
         if (enforceConnectivity)
         {
             foreach (var pair in runsByLabel)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 componentRuns[componentRuns.Count] = pair.Value;
+            }
         }
         else
         {
@@ -143,6 +155,7 @@ public sealed class SuperpixelNode : IVisionNodeExecutor
             var cursor = 0;
             foreach (var pair in runsByLabel)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 foreach (var run in pair.Value)
                 {
                     var root = Find(cursor++);
@@ -151,6 +164,7 @@ public sealed class SuperpixelNode : IVisionNodeExecutor
                 }
             }
         }
+        cancellationToken.ThrowIfCancellationRequested();
         var components = componentRuns.OrderBy(pair => pair.Key).Select(pair => new VisionRegionComponent(pair.Value)).ToList();
         var connectedCount = components.Count;
         return (components, pixelCount, runsByLabel.Count, Math.Max(0, runsByLabel.Count - connectedCount));
@@ -184,6 +198,12 @@ public sealed class ContourMatchXldNode : IVisionNodeExecutor
         // 顶点数少的多边形（三角形、矩形）同样合法：签名会在等弧长重采样时被加密
         if (scene.Length < 3 || template.Length < 3)
             return ValueTask.FromResult(ToleranceGeometry.Missing(Math.Min(scene.Length, template.Length), "insufficient-points", nodeType: Type));
+        if (!allowRotation)
+        {
+            // 禁止旋转时，起点必须由形状本身决定；否则同一条轮廓只要移动首点就会掉分。
+            scene = CanonicalizeStart(scene);
+            template = CanonicalizeStart(template);
+        }
 
         if (!ContourSignature.TryCreate(scene, samples, out var sceneSignature, out var sceneError))
             return ValueTask.FromResult(ToleranceGeometry.Missing(scene.Length, sceneError, nodeType: Type));
@@ -238,7 +258,7 @@ public sealed class ContourMatchXldNode : IVisionNodeExecutor
             ("allowRotation", allowRotation), ("angleStartDeg", angleStart), ("angleEndDeg", angleEnd),
             ("angleStepDeg", angleStep), ("searchAngleStartDeg", actualAngleStart),
             ("searchAngleEndDeg", actualAngleEnd), ("searchAngleStepDeg", actualAngleStep),
-            ("searchShiftCount", searchedShifts));
+            ("startNormalized", !allowRotation), ("searchShiftCount", searchedShifts));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -264,6 +284,36 @@ public sealed class ContourMatchXldNode : IVisionNodeExecutor
     private static bool TryCreateSignature(VisionPoint2D[] points, int samples,
         out ContourSignature signature, out string error)
         => ContourSignature.TryCreate(points, samples, out signature, out error);
+
+    /// <summary>
+    /// Rotation-disabled matching needs a shape-defined first point. The farthest contour point from
+    /// the centroid is stable under start-point changes; ties are broken by the normalized angle so
+    /// regular polygons (all corners equal radius) still pick one deterministic corner.
+    /// </summary>
+    private static VisionPoint2D[] CanonicalizeStart(VisionPoint2D[] points)
+    {
+        if (points.Length < 3) return points;
+        var cx = points.Average(point => point.X);
+        var cy = points.Average(point => point.Y);
+        var bestIndex = 0;
+        var bestRadius = double.NegativeInfinity;
+        var bestAngle = double.MaxValue;
+        for (var i = 0; i < points.Length; i++)
+        {
+            var dx = points[i].X - cx; var dy = points[i].Y - cy;
+            var radius = MeasurementMath.Hypot(dx, dy);
+            var angle = Math.Atan2(dy, dx) * 180 / Math.PI;
+            if (angle < 0) angle += 360;
+            if (radius > bestRadius + 1e-9 || Math.Abs(radius - bestRadius) <= 1e-9 && angle < bestAngle)
+            {
+                bestRadius = Math.Max(bestRadius, radius);
+                bestAngle = angle;
+                bestIndex = i;
+            }
+        }
+        if (bestIndex == 0) return points;
+        return [.. points[bestIndex..], .. points[..bestIndex]];
+    }
 }
 
 internal readonly record struct ContourSignature(

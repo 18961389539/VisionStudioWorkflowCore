@@ -36,7 +36,8 @@ internal static class TextureFilterCatalog
                     new("Replicate edge", "replicate"),
                     new("Constant zero", "constant")
                 ], Description: "How pixels outside the image are extrapolated. Reflect 101 is the least biased for measurement edges; constant zero darkens the border and should only be used for explicitly padded work."),
-            ],
+            
+                new("normalizeEpsilon", "Normalize Epsilon", "number", 1e-12, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Convolve the image with a user-supplied kernel. Wire: image -> filtered image. Computation runs in float32 and is converted back to the source depth with saturation, so negative side lobes clip to 0 instead of wrapping to 255. Covers kernels that the fixed blur/sharpen/morphology nodes cannot express (asymmetric, directional, ridge, custom sharpening). Failures: non-rectangular or oversized kernel, non-finite values, normalize with a zero-sum kernel, anchor out of range, unsupported depth. algorithmBackend=opencv.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
             Actions: []),
@@ -47,7 +48,10 @@ internal static class TextureFilterCatalog
                 new("height", VisionDataType.Integer), new("channels", VisionDataType.Integer),
                 new("maskPassRatio", VisionDataType.Double), new("paddedWidth", VisionDataType.Integer),
                 new("paddedHeight", VisionDataType.Integer), new("diagnostics", VisionDataType.String), Next
-            ],
+            
+                ,new("channelMeansJson", VisionDataType.String, Required: false),
+                new("saturatedPixelCount", VisionDataType.Integer, Required: false),
+                new("saturatedRatio", VisionDataType.Double, Required: false),],
             [
                 new("filter", "Filter Type", "select", "bandstop", Group: "Band", Options:
                 [

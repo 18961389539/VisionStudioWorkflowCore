@@ -102,9 +102,14 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
         }
         else
         {
+            // A missing scope identity must fail: falling back to a process-local "local" bucket
+            // would silently share counters between unrelated workflows.
             var scopeKey = scopeMode == "run"
-                ? context.RunId ?? context.WorkflowScope ?? "local"
-                : context.WorkflowScope ?? "local";
+                ? context.RunId ?? context.WorkflowScope
+                : context.WorkflowScope;
+            if (string.IsNullOrWhiteSpace(scopeKey))
+                throw new InvalidOperationException(
+                    $"value.counter.scopeIdentityRequired: scope={scopeMode} needs a stable {(scopeMode == "run" ? "run or workflow" : "workflow")} identity from the host; refusing to share a process-local counter across workflows.");
             var state = Store.GetOrAdd(scopeKey, counterId);
             lock (state)
             {
@@ -115,14 +120,24 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
             }
         }
 
+        var snapshotPersisted = true;
+        string? snapshotFlushError = null;
         if (durability == "snapshot" && flushOnRunEnd && !context.IsDebugRun)
         {
             if (snapshotFlusher is null)
                 throw new InvalidOperationException("value.counter flushOnRunEnd requires an IRunCounterSnapshotFlusher.");
-            var scopeKey = scopeMode == "run" ? context.RunId ?? context.WorkflowScope ?? "local" : context.WorkflowScope ?? "local";
-            lastSnapshotCount = await snapshotFlusher.FlushAsync(scopeKey, counterId, cancellationToken).ConfigureAwait(false);
-            var state = Store.GetOrAdd(scopeKey, counterId);
-            lock (state) state.LastSnapshotCount = lastSnapshotCount;
+            var scopeKey = scopeMode == "run" ? context.RunId ?? context.WorkflowScope : context.WorkflowScope;
+            if (string.IsNullOrWhiteSpace(scopeKey))
+                throw new InvalidOperationException("value.counter.scopeIdentityRequired: flushOnRunEnd requires a stable host scope identity.");
+            var flush = await snapshotFlusher.FlushAsync(scopeKey, counterId, cancellationToken).ConfigureAwait(false);
+            snapshotPersisted = flush.Persisted;
+            snapshotFlushError = flush.Error;
+            if (flush.Persisted)
+            {
+                lastSnapshotCount = flush.LastWrittenCount;
+                var state = Store.GetOrAdd(scopeKey, counterId);
+                lock (state) state.LastSnapshotCount = lastSnapshotCount;
+            }
         }
 
         var (count, total, passCount, failCount) = reading;
@@ -133,6 +148,7 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
             ("reset", manualReset), ("resetReason", resetReason), ("resetScope", resetScope),
             ("beforeReset", before), ("step", step), ("durability", durability), ("reused", reused),
             ("flushOnRunEnd", flushOnRunEnd), ("lastSnapshotCount", lastSnapshotCount),
+            ("snapshotPersisted", snapshotPersisted), ("snapshotFlushError", snapshotFlushError),
             ("preview", durability == "durable" && context.IsDebugRun));
 
         return new NodeExecutorResult(
@@ -145,6 +161,7 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
                 ["rate"] = VisionValue.Double(rate),
                 ["reused"] = VisionValue.Boolean(reused),
                 ["lastSnapshotCount"] = VisionValue.Integer(lastSnapshotCount),
+                ["snapshotPersisted"] = VisionValue.Boolean(snapshotPersisted),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>
@@ -154,6 +171,7 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
                 ["reset"] = manualReset, ["resetReason"] = resetReason, ["resetScope"] = resetScope, ["beforeReset"] = before,
                 ["step"] = step, ["durability"] = durability, ["reused"] = reused,
                 ["flushOnRunEnd"] = flushOnRunEnd, ["lastSnapshotCount"] = lastSnapshotCount,
+                ["snapshotPersisted"] = snapshotPersisted, ["snapshotFlushError"] = snapshotFlushError,
                 ["preview"] = durability == "durable" && context.IsDebugRun, ["diagnostics"] = diagnostics
             });
     }

@@ -3,6 +3,9 @@ using System.Diagnostics;
 
 namespace VisionStudio.Engine.Device;
 
+/// <summary>Read outcome with cache/transport evidence so a cached value is not mistaken for a live reading.</summary>
+public sealed record DeviceTagReadResult(DeviceTagSample Sample, bool FromCache, int Attempts, double DriverRoundTripMs);
+
 /// <summary>
 /// Owns device lifecycle, polling, cached tag values, heartbeat and reconnect policy.
 /// Workflow nodes consume this service rather than vendor/protocol SDK objects.
@@ -248,17 +251,23 @@ public sealed class DeviceManager : IAsyncDisposable
     }
 
     public async Task<DeviceTagSample> ReadTagAsync(string deviceId, string tagId, bool fresh = false, bool autoConnect = true, CancellationToken cancellationToken = default)
+        => (await ReadTagDetailedAsync(deviceId, tagId, fresh, autoConnect, cancellationToken)).Sample;
+
+    public async Task<DeviceTagReadResult> ReadTagDetailedAsync(
+        string deviceId, string tagId, bool fresh = false, bool autoConnect = true, CancellationToken cancellationToken = default)
     {
         var entry = RequireEntry(deviceId);
         await EnsureConnectedAsync(entry, autoConnect, cancellationToken);
         if (!fresh && entry.Values.TryGetValue(tagId, out var cached) && cached.Quality == DeviceTagQuality.Good)
-            return cached;
+            return new DeviceTagReadResult(cached, FromCache: true, Attempts: 0, DriverRoundTripMs: 0);
 
+        var started = Stopwatch.GetTimestamp();
         try
         {
             var sample = await entry.Driver.ReadAsync(tagId, cancellationToken);
+            var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             UpdateSample(entry, sample);
-            return sample;
+            return new DeviceTagReadResult(sample, FromCache: false, Attempts: 1, DriverRoundTripMs: elapsedMs);
         }
         catch (Exception ex)
         {
@@ -278,6 +287,37 @@ public sealed class DeviceManager : IAsyncDisposable
             // A02：真实派发前校验所有权代次——失去所有权的旧调用不能再写设备。
             using var permit = _ownership.AcquireCommandPermit(DeviceCommandResourceKinds.Device, deviceId);
             await WriteTagCoreAsync(entry, tagId, value, cancellationToken);
+        }
+        finally { entry.CommandGate.Release(); }
+    }
+
+    /// <summary>
+    /// Write and read back inside one device command critical section. Splitting these calls lets
+    /// another writer land between the write and the verification, which makes a mismatch look like
+    /// a device fault. The ownership permit covers both operations.
+    /// </summary>
+    public async Task<DeviceTagSample> WriteTagAndReadBackAsync(
+        string deviceId, string tagId, object? value, bool autoConnect = true, CancellationToken cancellationToken = default)
+    {
+        var entry = RequireEntry(deviceId);
+        await EnsureConnectedAsync(entry, autoConnect, cancellationToken);
+        await entry.CommandGate.WaitAsync(cancellationToken);
+        try
+        {
+            using var permit = _ownership.AcquireCommandPermit(DeviceCommandResourceKinds.Device, deviceId);
+            await WriteTagCoreAsync(entry, tagId, value, cancellationToken);
+            try
+            {
+                var sample = await entry.Driver.ReadAsync(tagId, cancellationToken);
+                UpdateSample(entry, sample);
+                return sample;
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Increment(ref entry.ReadErrors);
+                entry.RuntimeError = ex.Message;
+                throw;
+            }
         }
         finally { entry.CommandGate.Release(); }
     }

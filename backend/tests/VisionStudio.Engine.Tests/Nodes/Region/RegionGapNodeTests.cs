@@ -83,6 +83,31 @@ public sealed class RegionGapNodeTests
         Assert.Equal(false, missing.Summary["found"]);
     }
 
+    [Fact]
+    public async Task RoiFromDetection_UsesBoundingBoxAndCircleAnchorsInsteadOfXy()
+    {
+        var detection = new VisionDetection(0, 100, 100, 20, 10, 200, 60, .8,
+            new VisionCircle(30, 40, 5), new VisionRectangle2D(50, 60, 20, 10));
+        var detections = VisionValue.Detections([detection]);
+
+        var box = await new RoiFromDetectionNode().ExecuteAsync(
+            Ctx(new() { ["detections"] = detections }),
+            Def("roi.fromDetection", """{"shape":"rectangle","expand":0}"""), CancellationToken.None);
+        var boxRoi = box.Outputs["roi"].Require<VisionRoi>("roi");
+        Assert.Equal(50d, boxRoi.X!.Value, 6);
+        Assert.Equal(60d, boxRoi.Y!.Value, 6);
+        Assert.Contains("\"anchor\":\"bounding-box\"", box.Outputs["diagnostics"].Require<string>("diagnostics"));
+
+        var circle = await new RoiFromDetectionNode().ExecuteAsync(
+            Ctx(new() { ["detections"] = detections }),
+            Def("roi.fromDetection", """{"shape":"circle"}"""), CancellationToken.None);
+        var circleRoi = circle.Outputs["roi"].Require<VisionRoi>("roi");
+        Assert.Equal(30d, circleRoi.X!.Value, 6);
+        Assert.Equal(40d, circleRoi.Y!.Value, 6);
+        Assert.Equal(5d, circle.Outputs["radius"].Require<double>("radius"), 6);
+        Assert.Contains("\"anchor\":\"circle-centre\"", circle.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
     // ── 轮廓 → 区域 → 掩膜 往返 ─────────────────────────────────────
     private static VisionContour Square(double left, double top, double right, double bottom)
         => Contour(new(left, top), new(right, top), new(right, bottom), new(left, bottom));
@@ -130,6 +155,24 @@ public sealed class RegionGapNodeTests
         Assert.Equal(region.Outputs["area"].Require<long>("area"), back.Outputs["area"].Require<long>("area"));
     }
 
+    [Fact]
+    public async Task RegionToMask_CountsOverlappingComponentsByPixelUnion()
+    {
+        var region = new VisionRegion(8, 4,
+        [
+            new([new VisionRegionRun(0, 0, 4)]),
+            new([new VisionRegionRun(0, 2, 6)])
+        ]);
+        var result = await new RegionToMaskNode().ExecuteAsync(
+            Ctx(new() { ["region"] = VisionValue.Region(region) }),
+            Def("region.toMask", """{"foreground":255,"background":0}"""), CancellationToken.None);
+
+        Assert.Equal(7L, result.Outputs["area"].Require<long>("area"));
+        Assert.Equal(1L, result.Outputs["warningCount"].Require<long>("warningCount"));
+        Assert.Contains("overlapping-components", result.Outputs["warningsJson"].Require<string>("warningsJson"));
+        Assert.Contains("\"overlapPixels\":3", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
     // ── 凸性缺陷 ────────────────────────────────────────────────────
     [Fact]
     public async Task Convexity_ConvexSquareHasNoDefect()
@@ -170,5 +213,24 @@ public sealed class RegionGapNodeTests
         Assert.False(open.Outputs["found"].Require<bool>("found"));
         Assert.False(open.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
         Assert.Equal("not-evaluated-open-contour", open.Outputs["evaluationState"].Require<string>("evaluationState"));
+    }
+
+    [Fact]
+    public async Task Convexity_MergesNotchSpanningTheClosedSeam()
+    {
+        // 平底缺口 (15,0)-(17,10)-(23,10)-(25,0) 的点列从缺口右底开始，
+        // 缺口在索引 0 与末尾同时出现，必须合并为一个缺陷。
+        var notched = Contour(new(23, 10), new(25, 0), new(40, 0), new(40, 40),
+            new(0, 40), new(0, 0), new(15, 0), new(17, 10));
+        var result = await new ContourConvexityNode().ExecuteAsync(
+            Ctx(new() { ["contours"] = VisionValue.Contours([notched]) }),
+            Def("contour.convexity", """{"minDefectDepth":0.5,"maxDefectDepth":0}"""), CancellationToken.None);
+
+        Assert.Equal(1L, result.Outputs["defectCount"].Require<long>("defectCount"));
+        using var document = JsonDocument.Parse(result.Outputs["defectsJson"].Require<string>("defectsJson"));
+        var defect = Assert.Single(document.RootElement.EnumerateArray());
+        Assert.Equal(7, defect.GetProperty("startIndex").GetInt32());
+        Assert.Equal(0, defect.GetProperty("endIndex").GetInt32());
+        Assert.InRange(defect.GetProperty("depth").GetDouble(), 9.5, 10.5);
     }
 }

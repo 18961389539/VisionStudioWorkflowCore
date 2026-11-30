@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using VisionStudio.Engine.Algorithms;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
@@ -408,10 +410,13 @@ public sealed class ImageResizeNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
         var source = context.RequireImage("image").Mat;
-        var widthSet = HasDimension(node, "width");
-        var heightSet = HasDimension(node, "height");
-        var width = widthSet ? node.GetInt("width", source.Width) : source.Width;
-        var height = heightSet ? node.GetInt("height", source.Height) : source.Height;
+        if (source.Empty()) throw new InvalidOperationException("image.resize.imageEmpty: the input image is empty.");
+        var widthValue = ReadDimension(node, "width");
+        var heightValue = ReadDimension(node, "height");
+        var widthSet = widthValue.HasValue;
+        var heightSet = heightValue.HasValue;
+        var width = widthValue ?? source.Width;
+        var height = heightValue ?? source.Height;
         var aspectMode = node.GetString("aspectMode", "stretch").Trim().ToLowerInvariant();
         if (aspectMode is not ("stretch" or "lock"))
             throw new InvalidOperationException("image.resize aspectMode must be stretch or lock.");
@@ -423,6 +428,12 @@ public sealed class ImageResizeNode : IVisionNodeExecutor
                 throw new InvalidOperationException("image.resize aspectMode=lock requires width and height to preserve the source aspect ratio; leave one dimension empty or use stretch.");
         }
         if (width < 1 || height < 1 || width > 16384 || height > 16384) throw new InvalidOperationException("Resize width and height must be between 1 and 16384.");
+        var maxOutputPixels = ProtocolFraming.RequireRange(node.GetInt("maxOutputPixels", 64_000_000), 1000, 500_000_000, "image.resize maxOutputPixels");
+        var outputPixels = (long)width * height;
+        if (outputPixels > maxOutputPixels)
+            throw new InvalidOperationException(
+                $"image.resize.pixelBudgetExceeded: {width}x{height} needs {outputPixels} pixels, above maxOutputPixels={maxOutputPixels}. " +
+                "Reduce the output size or raise the budget explicitly.");
         var method = node.GetString("interpolation", "linear").Trim().ToLowerInvariant();
         var interpolation = method switch { "nearest" => InterpolationFlags.Nearest, "cubic" => InterpolationFlags.Cubic, "area" => InterpolationFlags.Area, "linear" => InterpolationFlags.Linear, _ => throw new InvalidOperationException("Interpolation must be nearest, linear, cubic, or area.") };
         var inputKind = node.GetString("inputKind", "auto").Trim().ToLowerInvariant();
@@ -433,19 +444,32 @@ public sealed class ImageResizeNode : IVisionNodeExecutor
             throw new InvalidOperationException($"image.resize mask/label input requires nearest interpolation; received {method}, which can create invalid intermediate values.");
         var output = ImageTransformOutput.Create(mat => JLVisionOperators.Resize(source, mat, new Size(width, height), interpolation: interpolation));
         var scaleX = source.Width > 0 ? (double)width / source.Width : 0; var scaleY = source.Height > 0 ? (double)height / source.Height : 0;
-        var diag = CoordinateValidation.Diagnostics(Type, ("inputWidth", source.Width), ("inputHeight", source.Height), ("outputWidth", width), ("outputHeight", height), ("scaleX", scaleX), ("scaleY", scaleY), ("interpolation", method), ("aspectMode", aspectMode), ("widthSpecified", widthSet), ("heightSpecified", heightSet), ("inputKind", detectedMask ? "mask/label" : "gray"), ("anisotropic", Math.Abs(scaleX - scaleY) > 1e-12));
+        var diag = CoordinateValidation.Diagnostics(Type, ("inputWidth", source.Width), ("inputHeight", source.Height), ("outputWidth", width), ("outputHeight", height), ("outputPixels", outputPixels), ("maxOutputPixels", maxOutputPixels), ("scaleX", scaleX), ("scaleY", scaleY), ("interpolation", method), ("aspectMode", aspectMode), ("widthSpecified", widthSet), ("heightSpecified", heightSet), ("inputKind", detectedMask ? "mask/label" : "gray"), ("anisotropic", Math.Abs(scaleX - scaleY) > 1e-12));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(output)), ["outputWidth"] = VisionValue.Integer(width), ["outputHeight"] = VisionValue.Integer(height), ["diagnostics"] = VisionValue.String(diag) }, new Dictionary<string, object?> { ["width"] = width, ["height"] = height, ["interpolation"] = method, ["aspectMode"] = aspectMode, ["scaleX"] = scaleX, ["scaleY"] = scaleY, ["diagnostics"] = diag }));
     }
 
-    private static bool HasDimension(NodeDefinition node, string name)
+    private static int? ReadDimension(NodeDefinition node, string name)
     {
-        if (node.Parameters is null || !node.Parameters.TryGetValue(name, out var value)) return false;
-        return value.ValueKind switch
+        if (node.Parameters is null || !node.Parameters.TryGetValue(name, out var value)) return null;
+        if (value.ValueKind == JsonValueKind.Null) return null;
+        if (value.ValueKind == JsonValueKind.Number)
         {
-            System.Text.Json.JsonValueKind.Number => value.TryGetDouble(out var number) && number > 0,
-            System.Text.Json.JsonValueKind.String => double.TryParse(value.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) && number > 0,
-            _ => false
-        };
+            if (!value.TryGetInt32(out var number) || number is < 1 or > 16384)
+                throw new InvalidOperationException(
+                    $"image.resize {name} must be an integer between 1 and 16384; got {value.GetRawText()}. Leave it empty to inherit the source dimension.");
+            return number;
+        }
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            var text = value.GetString()?.Trim();
+            if (string.IsNullOrEmpty(text)) return null;
+            if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= 16384)
+                return number;
+            throw new InvalidOperationException(
+                $"image.resize {name} must be an integer between 1 and 16384; got '{text}'. Leave it empty to inherit the source dimension.");
+        }
+        throw new InvalidOperationException(
+            $"image.resize {name} must be a number or an empty value; got {value.ValueKind}.");
     }
 }
 
@@ -459,8 +483,11 @@ public sealed class ImageRotateNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 var source = context.RequireImage("image").Mat;
+        if (source.Empty()) throw new InvalidOperationException("image.rotate.imageEmpty: the input image is empty.");
         var angle = node.GetDouble("angleDeg", 0);
         if (!double.IsFinite(angle)) throw new InvalidOperationException("Rotation angle must be finite.");
+        var normalizedAngle = VisionTransform2D.NormalizeAngleDeg(angle);
+        var maxOutputPixels = ProtocolFraming.RequireRange(node.GetInt("maxOutputPixels", 64_000_000), 1000, 500_000_000, "image.rotate maxOutputPixels");
         var expand = node.GetBool("expand", true);
         var requestedInterpolation = node.GetString("interpolation", "linear").Trim().ToLowerInvariant();
         var interpolation = requestedInterpolation switch
@@ -477,7 +504,7 @@ var source = context.RequireImage("image").Mat;
         var interpolationUsed = detectedMask ? "nearest" : requestedInterpolation;
         if (detectedMask) interpolation = InterpolationFlags.Nearest;
         var center = new Point2f((source.Width - 1) / 2f, (source.Height - 1) / 2f);
-        using var matrix = JLVisionOperators.GetRotationMatrix2D(center, angle, 1);
+        using var matrix = JLVisionOperators.GetRotationMatrix2D(center, normalizedAngle, 1);
         var width = source.Width; var height = source.Height;
         if (expand)
         {
@@ -487,11 +514,18 @@ var source = context.RequireImage("image").Mat;
             matrix.Set(0, 2, matrix.At<double>(0, 2) + (width - 1) / 2d - center.X);
             matrix.Set(1, 2, matrix.At<double>(1, 2) + (height - 1) / 2d - center.Y);
         }
+        if (width > 32768 || height > 32768)
+            throw new InvalidOperationException($"image.rotate.outputAxisExceeded: {width}x{height} exceeds the 32768-pixel axis limit.");
+        var outputPixels = (long)width * height;
+        if (outputPixels > maxOutputPixels)
+            throw new InvalidOperationException(
+                $"image.rotate.pixelBudgetExceeded: {width}x{height} needs {outputPixels} pixels, above maxOutputPixels={maxOutputPixels}. " +
+                "Reduce the source size, disable expand, or raise the budget explicitly.");
         var output = ImageTransformOutput.Create(mat => JLVisionOperators.WarpAffine(source, mat, matrix, new Size(width, height), interpolation, BorderTypes.Constant, Scalar.All(0)));
         var transform = new VisionTransform2D("CurrentImage", "RotatedImage", "px",
             matrix.At<double>(0, 0), matrix.At<double>(0, 1), matrix.At<double>(0, 2),
             matrix.At<double>(1, 0), matrix.At<double>(1, 1), matrix.At<double>(1, 2), 0, 0, 1);
-        var diag = CoordinateValidation.Diagnostics(Type, ("inputWidth", source.Width), ("inputHeight", source.Height), ("outputWidth", width), ("outputHeight", height), ("angleDeg", angle), ("normalizedAngleDeg", VisionTransform2D.NormalizeAngleDeg(angle)), ("expand", expand),
+        var diag = CoordinateValidation.Diagnostics(Type, ("inputWidth", source.Width), ("inputHeight", source.Height), ("outputWidth", width), ("outputHeight", height), ("outputPixels", outputPixels), ("maxOutputPixels", maxOutputPixels), ("angleDeg", angle), ("normalizedAngleDeg", normalizedAngle), ("expand", expand),
             ("centerX", center.X), ("centerY", center.Y), ("cropWhenNotExpanded", "fixed source-sized canvas anchored at (0,0)"),
             ("interpolationRequested", requestedInterpolation), ("interpolationUsed", interpolationUsed),
             ("inputKind", detectedMask ? "mask/label" : "gray"), ("transformSource", "CurrentImage"), ("transformTarget", "RotatedImage"));
@@ -556,9 +590,8 @@ public sealed class PerspectiveCorrectionNode : IVisionNodeExecutor
             matrix.At<double>(2, 0), matrix.At<double>(2, 1), matrix.At<double>(2, 2)
         };
         var homographyJson = System.Text.Json.JsonSerializer.Serialize(homography);
-        using var validNative = new JlRegion();
-        validNative.GenRectangle1(0, 0, height - 1d, width - 1d);
-        var validRegion = JLVisionRegions.FromNative(validNative, width, height, cancellationToken);
+        // 源图有效区域的像 ∩ 输出画布：源角点在图外时，输出里由画布外像素填充的部分不能标为有效。
+        var validRegion = BuildPerspectiveValidRegion(homography, image.Width, image.Height, width, height, outsideCorners, cancellationToken);
         var output = ImageTransformOutput.Create(mat => JLVisionOperators.WarpPerspective(source, mat, matrix, new Size(width, height), interpolation, BorderTypes.Constant, Scalar.All(0)));
         try
         {
@@ -570,6 +603,9 @@ public sealed class PerspectiveCorrectionNode : IVisionNodeExecutor
                 ("sourceArea", area), ("convex", true), ("outsideCorners", outsideCorners), ("maxOutsidePixels", maxOutside),
                 ("roundingRule", "auto size = round(mean opposite edge length)+1; explicit size used as-is"),
                 ("mappingDirection", "source image -> rectified output"), ("homographyRowMajor", homography),
+                ("validRegionRule", outsideCorners == 0
+                    ? "source image corners all inside; the valid region is the full output"
+                    : "projected source-image rectangle intersected with the output canvas"),
                 ("meanIntensity", meanIntensity), ("minIntensity", minIntensity), ("maxIntensity", maxIntensity), ("interpolation", method));
             return ValueTask.FromResult(new NodeExecutorResult(
                 new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(output)), ["meanIntensity"] = VisionValue.Double(meanIntensity), ["minIntensity"] = VisionValue.Double(minIntensity), ["maxIntensity"] = VisionValue.Double(maxIntensity), ["homographyJson"] = VisionValue.String(homographyJson), ["validRegion"] = VisionValue.Region(validRegion), ["warningCount"] = VisionValue.Integer(outsideCorners > 0 ? 1 : 0), ["diagnostics"] = VisionValue.String(diag) },
@@ -584,5 +620,37 @@ public sealed class PerspectiveCorrectionNode : IVisionNodeExecutor
         var abC = Cross(a, b, c); var abD = Cross(a, b, d);
         var cdA = Cross(c, d, a); var cdB = Cross(c, d, b);
         return ((abC > 0 && abD < 0) || (abC < 0 && abD > 0)) && ((cdA > 0 && cdB < 0) || (cdA < 0 && cdB > 0));
+    }
+
+    private static VisionRegion BuildPerspectiveValidRegion(
+        double[] homography, int sourceWidth, int sourceHeight, int width, int height,
+        int outsideCorners, CancellationToken cancellationToken)
+    {
+        using var canvas = new JlRegion();
+        canvas.GenRectangle1(0, 0, height - 1d, width - 1d);
+        if (outsideCorners == 0)
+            return JLVisionRegions.FromNative(canvas, width, height, cancellationToken);
+        var sourceCorners = new (double X, double Y)[]
+        {
+            (0, 0), (sourceWidth - 1, 0), (sourceWidth - 1, sourceHeight - 1), (0, sourceHeight - 1)
+        };
+        var projected = new List<(double X, double Y)>(4);
+        foreach (var (x, y) in sourceCorners)
+        {
+            var w = homography[6] * x + homography[7] * y + homography[8];
+            if (!double.IsFinite(w) || Math.Abs(w) < 1e-12) continue;
+            var px = (homography[0] * x + homography[1] * y + homography[2]) / w;
+            var py = (homography[3] * x + homography[4] * y + homography[5]) / w;
+            if (!double.IsFinite(px) || !double.IsFinite(py)) continue;
+            projected.Add((Math.Clamp(px, 0, width - 1), Math.Clamp(py, 0, height - 1)));
+        }
+        if (projected.Count < 3)
+            return JLVisionRegions.FromNative(canvas, width, height, cancellationToken);
+        using var polygon = new JlRegion();
+        using var rows = new JlTuple(projected.Select(point => point.Y).ToArray());
+        using var columns = new JlTuple(projected.Select(point => point.X).ToArray());
+        polygon.GenRegionPolygonFilled(rows, columns);
+        using var clipped = polygon.Intersection(canvas);
+        return JLVisionRegions.FromNative(clipped, width, height, cancellationToken);
     }
 }

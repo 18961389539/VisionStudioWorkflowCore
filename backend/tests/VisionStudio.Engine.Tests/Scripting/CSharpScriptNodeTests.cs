@@ -9,6 +9,7 @@ using OpenCvSharp;
 using VisionStudio.Abstractions;
 using VisionStudio.Engine.Camera;
 using VisionStudio.Engine.Nodes;
+using VisionStudio.Engine.Scripting;
 using VisionStudio.Scripting;
 
 namespace VisionStudio.Engine.Tests;
@@ -60,15 +61,25 @@ public sealed class CSharpScriptNodeTests
     }
 
     [Fact]
-    public async Task Script_RequiresApprovalBoundToExactSource()
+    public async Task Script_RequiresServerSideApprovalAndIgnoresWorkflowSelfApproval()
     {
-        var unapproved = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Run("Output.Number = 1;", extra: """{"scriptApproved":false}"""));
-        Assert.Contains("requires explicit approval", unapproved.Message);
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run("Output.Number = 1;", approvals: new TestApprovalStore()));
+        Assert.Contains("serverApprovalRequired", missing.Message);
 
-        var tampered = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Run("Output.Number = 2;", extra: """{"approvedSourceSha256":"0000000000000000000000000000000000000000000000000000000000000000"}"""));
-        Assert.Contains("does not match", tampered.Message);
+        var revokedHash = Hash("Output.Number = 2;");
+        var revoked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run("Output.Number = 2;", approvals: new TestApprovalStore(revokedHash, revoked: true)));
+        Assert.Contains("serverApprovalRevoked", revoked.Message);
+
+        // The workflow can claim scriptApproved=true and any hash; server approval is still what decides.
+        var selfSigned = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run("Output.Number = 3;", approvals: new TestApprovalStore(),
+                extra: """{"scriptApproved":true,"approvedSourceSha256":"0000000000000000000000000000000000000000000000000000000000000000"}"""));
+        Assert.Contains("serverApprovalRequired", selfSigned.Message);
+
+        var approved = await Run("Output.Number = 4;", extra: """{"scriptApproved":false}""");
+        Assert.Equal(4d, approved.Outputs["number"].Require<double>("number"));
     }
 
     [Fact]
@@ -123,6 +134,43 @@ public sealed class CSharpScriptNodeTests
         var missing = await Assert.ThrowsAsync<ScriptUserException>(() =>
             Run("var a = Input.Number(\"a\");", new() { ["a"] = VisionValue.Double(1) }));
         Assert.Contains("did not set any output", missing.Message);
+    }
+
+    [Fact]
+    public async Task Script_EnforcesInputImageAndListBudgetsBeforeCopying()
+    {
+        using var source = new Mat(20, 20, MatType.CV_8UC3, Scalar.All(1));
+        var imageError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run("Output.Number = 1;", new() { ["image"] = Image(source) }, extra: """{"maxImagePixels":100}"""));
+        Assert.Contains("imageTooLarge", imageError.Message);
+
+        var listError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run("Output.Number = 1;", new() { ["a"] = VisionValue.NumberList([1, 2, 3]) }, extra: """{"maxInputItems":2}"""));
+        Assert.Contains("maxInputItems", listError.Message);
+    }
+
+    [Fact]
+    public async Task Script_LimitsResultStringsNumbersAndTracksCreatedMats()
+    {
+        var stringError = await Assert.ThrowsAsync<ScriptUserException>(() =>
+            Run("""Output.Result = "abcdefghijk";""", extra: """{"maxOutputBytes":4}"""));
+        Assert.Contains("Output.Result exceeds", stringError.Message);
+
+        var nanError = await Assert.ThrowsAsync<ScriptUserException>(() =>
+            Run("Output.Result = double.NaN;"));
+        Assert.Contains("must be finite", nanError.Message);
+
+        // CreateMat registers the buffer with the execution; it is disposed on every exit path.
+        var created = await Run("""
+            var buffer = CreateMat(2, 2, MatType.CV_8UC1);
+            buffer.SetTo(7);
+            Output.Number = buffer.At<byte>(0, 0);
+            """);
+        Assert.Equal(7d, created.Outputs["number"].Require<double>("number"));
+
+        var tooLarge = await Assert.ThrowsAsync<ScriptUserException>(() =>
+            Run("var buffer = CreateMat(64, 64, MatType.CV_8UC1); Output.Number = 1;", extra: """{"maxImagePixels":100}"""));
+        Assert.Contains("exceeds the image pixel limit", tooLarge.Message);
     }
 
     [Fact]
@@ -247,15 +295,15 @@ public sealed class CSharpScriptNodeTests
     private static async Task<NodeExecutorResult> Run(
         string source,
         Dictionary<string, VisionValue>? inputs = null,
-        string? extra = null)
+        string? extra = null,
+        IScriptApprovalStore? approvals = null)
     {
         inputs ??= [];
         var parameters = new Dictionary<string, JsonElement>
         {
             ["source"] = JsonSerializer.SerializeToElement(source),
             ["scriptApproved"] = JsonSerializer.SerializeToElement(true),
-            ["approvedSourceSha256"] = JsonSerializer.SerializeToElement(
-                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))))
+            ["approvedSourceSha256"] = JsonSerializer.SerializeToElement(Hash(source))
         };
         if (extra is not null)
         {
@@ -265,7 +313,9 @@ public sealed class CSharpScriptNodeTests
         var node = new NodeDefinition("n1", "script.csharp", null, null, parameters);
         try
         {
-            return await new CSharpScriptNode().ExecuteAsync(new NodeExecutionContext(inputs), node, CancellationToken.None);
+            var approvalStore = approvals ?? new TestApprovalStore(Hash(source));
+            return await new CSharpScriptNode(new InProcessScriptExecutionBackend(), approvalStore)
+                .ExecuteAsync(new NodeExecutionContext(inputs), node, CancellationToken.None);
         }
         finally
         {
@@ -274,4 +324,16 @@ public sealed class CSharpScriptNodeTests
     }
 
     private static VisionValue Image(Mat mat) => VisionValue.Image(VisionImage.Own(mat.Clone()));
+
+    private static string Hash(string source) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
+
+    private sealed class TestApprovalStore(string? approvedHash = null, bool revoked = false) : IScriptApprovalStore
+    {
+        public Task<ScriptApprovalRecord?> FindAsync(string sourceSha256, CancellationToken cancellationToken = default)
+            => Task.FromResult<ScriptApprovalRecord?>(
+                approvedHash is not null && string.Equals(approvedHash, sourceSha256, StringComparison.OrdinalIgnoreCase)
+                    ? new ScriptApprovalRecord(sourceSha256, "approver@test", "Administrator", DateTimeOffset.UtcNow,
+                        revoked, revoked ? "revoker@test" : null, revoked ? DateTimeOffset.UtcNow : null)
+                    : null);
+    }
 }

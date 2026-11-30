@@ -32,6 +32,19 @@ public sealed class OutputP0SafetyTests
     }
 
     [Fact]
+    public async Task HttpRequest_DefaultsToBlockingLoopbackAndMetadataAddresses()
+    {
+        var node = new HttpRequestNode();
+        var loopback = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(node, "output.httpRequest",
+            new Dictionary<string, VisionValue>(), """{"url":"http://127.0.0.1:8080/"}"""));
+        Assert.Contains("egressDenied", loopback.Message);
+
+        var metadata = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(node, "output.httpRequest",
+            new Dictionary<string, VisionValue>(), """{"url":"http://169.254.169.254/latest/meta-data/"}"""));
+        Assert.Contains("egressDenied", metadata.Message);
+    }
+
+    [Fact]
     public async Task HttpPatchIsSupportedButDoesNotRetryWithoutIdempotencyKey()
     {
         var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
@@ -48,19 +61,21 @@ public sealed class OutputP0SafetyTests
     }
 
     [Fact]
-    public async Task NotifyRedactsUrlTokenSmtpPasswordAndCredentialShapedResponseValues()
+    public async Task NotifyRedactsUrlTokenAndCredentialShapedResponseValues()
     {
         const string response = """{"token":"value-secret","password":"smtp-secret","authorization":"Bearer bearer-secret","echo":"http://user:pass@plant.local/x"}""";
         var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(response)
         }));
-        var result = await Run(new NotifyNode(new HttpClient(handler)), "output.notify",
+        var credentials = new FixedCredentialStore(new NotificationCredential(
+            "alarm", "webhook", "http://plant.local/alarm?key=url-secret", null, null, DateTimeOffset.UtcNow));
+        var result = await Run(new NotifyNode(new HttpClient(handler), credentials), "output.notify",
             new Dictionary<string, VisionValue>
             {
                 ["message"] = VisionValue.String("alarm"),
                 ["value"] = VisionValue.String("""{"password":"value-secret"}""")
-            }, """{"channel":"webhook","url":"http://plant.local/alarm?key=url-secret","smtpPassword":"smtp-secret"}""");
+            }, """{"channel":"webhook","credentialRef":"alarm"}""");
 
         var observable = result.Outputs["responseBody"].Require<string>("responseBody")
             + result.Outputs["diagnostics"].Require<string>("diagnostics");
@@ -70,6 +85,7 @@ public sealed class OutputP0SafetyTests
         Assert.DoesNotContain("bearer-secret", observable, StringComparison.Ordinal);
         Assert.DoesNotContain("user:pass", observable, StringComparison.Ordinal);
         Assert.Contains("[REDACTED]", observable, StringComparison.Ordinal);
+        Assert.Contains("\"credentialSource\":\"server\"", observable, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -79,15 +95,141 @@ public sealed class OutputP0SafetyTests
         {
             Content = new StringContent("""{"token":"url-secret","password":"smtp-secret"}""")
         }));
+        var credentials = new FixedCredentialStore(new NotificationCredential(
+            "alarm", "webhook", "http://plant.local/alarm?key=url-secret", null, "smtp-secret", DateTimeOffset.UtcNow));
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new NotifyNode(new HttpClient(handler)), "output.notify",
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new NotifyNode(new HttpClient(handler), credentials), "output.notify",
             new Dictionary<string, VisionValue> { ["message"] = VisionValue.String("alarm") },
-            """{"channel":"webhook","url":"http://plant.local/alarm?key=url-secret","smtpPassword":"smtp-secret","retries":3,"retryDelayMs":0}"""));
+            """{"channel":"webhook","credentialRef":"alarm","retries":3,"retryDelayMs":0}"""));
 
         Assert.Equal(1, handler.Requests);
         Assert.DoesNotContain("url-secret", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("smtp-secret", error.Message, StringComparison.Ordinal);
         Assert.Contains("400", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NotifyFailsClosedWhenServerCredentialIsMissingOrWrongKind()
+    {
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new NotifyNode(new HttpClient(handler)), "output.notify",
+            new Dictionary<string, VisionValue> { ["message"] = VisionValue.String("alarm") },
+            """{"channel":"webhook","credentialRef":"unknown"}"""));
+        Assert.Contains("credentialMissing", missing.Message, StringComparison.Ordinal);
+
+        var credentials = new FixedCredentialStore(new NotificationCredential(
+            "mail", "smtp", null, "vision", "secret", DateTimeOffset.UtcNow));
+        var mismatch = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new NotifyNode(new HttpClient(handler), credentials), "output.notify",
+            new Dictionary<string, VisionValue> { ["message"] = VisionValue.String("alarm") },
+            """{"channel":"webhook","credentialRef":"mail"}"""));
+        Assert.Contains("credentialKindMismatch", mismatch.Message, StringComparison.Ordinal);
+        Assert.Equal(0, handler.Requests);
+    }
+
+    [Fact]
+    public async Task NotifyRejectsCrossHostRedirectWithoutReplayingPayload()
+    {
+        var handler = new RedirectHandler("http://plant.local/alarm", "http://evil.example/collect");
+        var credentials = new FixedCredentialStore(new NotificationCredential(
+            "alarm", "webhook", "http://plant.local/alarm", null, null, DateTimeOffset.UtcNow));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new NotifyNode(new HttpClient(handler), credentials), "output.notify",
+            new Dictionary<string, VisionValue> { ["message"] = VisionValue.String("alarm") },
+            """{"channel":"webhook","credentialRef":"alarm"}"""));
+
+        Assert.Contains("redirectCrossHost", error.Message, StringComparison.Ordinal);
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public async Task NotifyBoundsResponseAndDeduplicatesExplicitNotificationId()
+    {
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(new string('x', 300_000))
+        }));
+        var notificationId = "alert-" + Guid.NewGuid().ToString("N");
+        var parameters = JsonSerializer.Serialize(new
+        {
+            channel = "webhook",
+            url = "http://plant.local/alarm",
+            notificationId,
+            maxResponseBytes = 256
+        });
+        var node = new NotifyNode(new HttpClient(handler));
+        var inputs = new Dictionary<string, VisionValue> { ["message"] = VisionValue.String("alarm") };
+
+        var first = await Run(node, "output.notify", inputs, parameters);
+        Assert.True(first.Outputs["delivered"].Require<bool>("delivered"));
+        Assert.True(first.Outputs["responseTruncated"].Require<bool>("responseTruncated"));
+        Assert.Equal(notificationId, first.Outputs["notificationId"].Require<string>("notificationId"));
+        Assert.True(first.Outputs["responseBody"].Require<string>("responseBody").Length <= 512);
+
+        var second = await Run(node, "output.notify", inputs, parameters);
+        Assert.True(second.Outputs["deduplicated"].Require<bool>("deduplicated"));
+        Assert.True(second.Outputs["delivered"].Require<bool>("delivered"));
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public async Task NotifyRejectsInlineUrlTokenUnlessExplicitlyAllowed()
+    {
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new NotifyNode(new HttpClient(handler)), "output.notify",
+            new Dictionary<string, VisionValue> { ["message"] = VisionValue.String("alarm") },
+            """{"channel":"webhook","url":"http://plant.local/alarm?key=url-secret"}"""));
+        Assert.Contains("inlineUrlCredentialDenied", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, handler.Requests);
+
+        var allowed = await Run(new NotifyNode(new HttpClient(handler)), "output.notify",
+            new Dictionary<string, VisionValue> { ["message"] = VisionValue.String("alarm") },
+            """{"channel":"webhook","url":"http://plant.local/alarm?key=url-secret","allowInlineUrlCredential":true}""");
+        Assert.True(allowed.Outputs["delivered"].Require<bool>("delivered"));
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public async Task NotifyDefaultHttpClientBlocksLoopbackAndMetadataDestinations()
+    {
+        var loopback = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new NotifyNode(), "output.notify",
+            new Dictionary<string, VisionValue> { ["message"] = VisionValue.String("alarm") },
+            """{"channel":"webhook","url":"http://127.0.0.1:8080/alarm"}"""));
+        Assert.Contains("egressDenied", loopback.Message, StringComparison.Ordinal);
+
+        var metadata = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new NotifyNode(), "output.notify",
+            new Dictionary<string, VisionValue> { ["message"] = VisionValue.String("alarm") },
+            """{"channel":"webhook","url":"http://169.254.169.254/latest/meta-data/"}"""));
+        Assert.Contains("egressDenied", metadata.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NotifySmtpRequiresServerCredentialAndRejectsSilentPlaintext()
+    {
+        var smtp = new NodeDefinition("node-1", "output.notify", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"channel":"smtp","smtpHost":"127.0.0.1","smtpFrom":"vision@plant.local","smtpTo":"oncall@plant.local","smtpUser":"vision","smtpPassword":"plaintext","allowPrivateNetwork":true}"""));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new NotifyNode().ExecuteAsync(new NodeExecutionContext(new Dictionary<string, VisionValue>
+            {
+                ["message"] = VisionValue.String("alarm")
+            }), smtp, CancellationToken.None).AsTask());
+        Assert.Contains("credentialRequired", error.Message, StringComparison.Ordinal);
+
+        var insecure = new NodeDefinition("node-1", "output.notify", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"channel":"smtp","smtpHost":"127.0.0.1","smtpFrom":"vision@plant.local","smtpTo":"oncall@plant.local","smtpSsl":false,"allowPrivateNetwork":true}"""));
+        var insecureError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new NotifyNode().ExecuteAsync(new NodeExecutionContext(new Dictionary<string, VisionValue>
+            {
+                ["message"] = VisionValue.String("alarm")
+            }), insecure, CancellationToken.None).AsTask());
+        Assert.Contains("insecureSmtpDenied", insecureError.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -222,6 +364,28 @@ public sealed class OutputP0SafetyTests
 
     private static NodeDefinition Definition(string type, string json)
         => new("node-1", type, null, null, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json));
+
+    private sealed class FixedCredentialStore(params NotificationCredential[] credentials) : INotificationCredentialStore
+    {
+        public Task<NotificationCredential?> FindAsync(string name, CancellationToken cancellationToken = default)
+            => Task.FromResult(credentials.FirstOrDefault(credential =>
+                string.Equals(credential.Name, name, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private sealed class RedirectHandler(string expectedHostUri, string redirectTo) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests++;
+            if (!string.Equals(request.RequestUri!.ToString(), expectedHostUri, StringComparison.OrdinalIgnoreCase))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            var redirect = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
+            redirect.Headers.Location = new Uri(redirectTo);
+            return Task.FromResult(redirect);
+        }
+    }
 
     private sealed class StubHandler(Func<CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {

@@ -63,6 +63,24 @@ public sealed partial class VisionWorkflowCompiler
             var nextStepId = i + 1 < items.Count ? FirstStepId(items[i + 1]) : continuationStepId;
             switch (item)
             {
+                case StructuredNodeIr merge when FlowSemantics.IsMerge(merge.Node.Type):
+                {
+                    // 防重放：merge 之后的本序列路径包进 `MergeDuplicateFlags == false` 守卫。
+                    // 第二次到达同一 merge 时 duplicateToken=true 并幂等完成，不再执行业务副作用。
+                    var guardId = $"{merge.Node.Id}.__merge_guard";
+                    steps.Add(CreateVisionStep(merge.Node.Id, guardId, loopNodeId));
+                    steps.Add(WorkflowStepDsl.If(
+                        guardId,
+                        $"data.Halted == false && data.MergeDuplicateFlags[{JsonSerializer.Serialize(merge.Node.Id)}] == false",
+                        CompileSequence(
+                            new StructuredSequenceIr(items.Skip(i + 1).ToArray()),
+                            continuationStepId,
+                            context,
+                            loopNodeId),
+                        nextStepId: continuationStepId));
+                    return steps;
+                }
+
                 case StructuredNodeIr node:
                     steps.Add(CreateVisionStep(node.Node.Id, nextStepId, loopNodeId));
                     break;
@@ -226,6 +244,15 @@ public sealed partial class VisionWorkflowCompiler
                 $"flow.while '{loopId}' samples condition '{conditionSource.NodeId}.{conditionSource.Port}' outside the loop body; it is constant across iterations and only the iteration budget can end the loop. "
                 + "Wire a Boolean produced inside the body (for example flow.result.pass) or enable requireFreshCondition to fail when the source is not refreshed.",
                 loopId));
+        else if (loop.Kind.Equals("while", StringComparison.OrdinalIgnoreCase) &&
+                 loop.ConditionSource is { } branchSource &&
+                 IsInsideConditionalBranch(loop.Body, branchSource.NodeId))
+            context.AddWarning(new CompileWarning(
+                "flow.while.condition-in-branch",
+                $"flow.while '{loopId}' samples condition '{branchSource.NodeId}.{branchSource.Port}' inside a conditional branch; "
+                + "iterations that skip that branch reuse the previous value. Enable requireFreshCondition to fail instead, "
+                + "and inspect lastConditionSampleIteration/conditionSamplesJson to find the last executed sample.",
+                loopId));
 
         var whileId = $"{loopId}.__while";
         var beginId = $"{loopId}.__loop_begin";
@@ -264,7 +291,8 @@ public sealed partial class VisionWorkflowCompiler
         var setBreakId = $"{breakItem.Node.Id}.__break";
         var marker = CreateVisionStep(breakItem.Node.Id, setBreakId, loopNodeId);
         var guardId = $"{breakItem.Node.Id}.__break_guard";
-        var setBreak = CreateLoopStep(setBreakId, loopNodeId, "break", "while", source: null, nextStepId: guardId);
+        var setBreak = CreateLoopStep(setBreakId, loopNodeId, "break", "while",
+            source: new LoopConditionSource(breakItem.Node.Id, "reasonCode"), nextStepId: guardId);
         var guard = WorkflowStepDsl.If(
             guardId,
             $"data.LoopBreaks[{JsonSerializer.Serialize(loopNodeId)}] == false",
@@ -301,6 +329,51 @@ public sealed partial class VisionWorkflowCompiler
         return TryRetryEligibility.Pipeline;
     }
 
+    /// <summary>
+    /// True when the node lives in a branch that may be skipped (If/Switch/Try route, after-break remainder)
+    /// at any nesting depth. Direct body nodes and always-executed nested sequences are not conditional.
+    /// </summary>
+    private static bool IsInsideConditionalBranch(StructuredSequenceIr sequence, string nodeId)
+    {
+        foreach (var item in sequence.Items)
+        {
+            switch (item)
+            {
+                case StructuredIfIr conditional:
+                    if (conditional.TrueBranch.NodeIds.Contains(nodeId, StringComparer.OrdinalIgnoreCase) ||
+                        conditional.FalseBranch.NodeIds.Contains(nodeId, StringComparer.OrdinalIgnoreCase))
+                        return true;
+                    break;
+                case StructuredSwitchIr branch:
+                    if (branch.Branches.Any(candidate => candidate.Sequence.NodeIds.Contains(nodeId, StringComparer.OrdinalIgnoreCase)))
+                        return true;
+                    break;
+                case StructuredTryIr attempt:
+                    if (attempt.Success.NodeIds.Contains(nodeId, StringComparer.OrdinalIgnoreCase) ||
+                        attempt.Error.NodeIds.Contains(nodeId, StringComparer.OrdinalIgnoreCase))
+                        return true;
+                    if (IsInsideConditionalBranch(attempt.Body, nodeId)) return true;
+                    break;
+                case StructuredBreakIr breakItem:
+                    if (breakItem.Remaining.NodeIds.Contains(nodeId, StringComparer.OrdinalIgnoreCase))
+                        return true;
+                    break;
+                case StructuredForEachIr forEach:
+                    if (IsInsideConditionalBranch(forEach.Body, nodeId)) return true;
+                    break;
+                case StructuredLoopIr nested:
+                    if (IsInsideConditionalBranch(nested.Body, nodeId)) return true;
+                    break;
+                case StructuredParallelIr parallel:
+                    if (IsInsideConditionalBranch(parallel.Branch1, nodeId) ||
+                        IsInsideConditionalBranch(parallel.Branch2, nodeId))
+                        return true;
+                    break;
+            }
+        }
+        return false;
+    }
+
     private IReadOnlyList<WorkflowDslStep> CompileParallel(
         StructuredParallelIr parallel,
         string? continuationStepId,
@@ -330,6 +403,10 @@ public sealed partial class VisionWorkflowCompiler
                 : compiled;
         }
 
+        // 顺序退化没有分支级取消句柄，branchTimeoutMs 无法生效；与其静默忽略预算，不如在编译期失败。
+        if (parallel.Node.GetInt("branchTimeoutMs", 0) > 0)
+            throw new InvalidOperationException(
+                $"flow.parallel.timeout-requires-concurrency: '{parallel.Node.Id}' sets branchTimeoutMs but its branches must run sequentially (loop body or non-fusible nodes). Remove the timeout or make both branches fusible so the parallel scheduler can enforce it.");
         // 退化不能静默：画布上写的并行与产物（Sequence）不一致，必须让调用方看到原因。
         string sequentialReason;
         if (loopNodeId is not null)

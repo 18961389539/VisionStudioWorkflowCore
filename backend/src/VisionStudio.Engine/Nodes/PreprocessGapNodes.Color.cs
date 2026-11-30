@@ -124,6 +124,16 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
             throw new InvalidOperationException("image.qualityMetrics saturationThreshold must be within 1..255.");
         if (!double.IsFinite(dark) || dark is < 0 or > 254)
             throw new InvalidOperationException("image.qualityMetrics darkThreshold must be within 0..254.");
+        // 16 位容器不一定装 16 位有效数据：12/14 位相机的满量程远低于 65535，
+        // 固定除以 257 会把正常曝光误判成低对比度。
+        var validBits = node.GetInt("validBits", 0);
+        if (validBits is < 0 or > 16)
+            throw new InvalidOperationException("image.qualityMetrics validBits must be 0 (container bits) or within 1..16.");
+        var uint16Alignment = node.GetString("uint16Alignment", "low").Trim().ToLowerInvariant();
+        if (uint16Alignment is not ("low" or "high"))
+            throw new InvalidOperationException("image.qualityMetrics uint16Alignment must be low or high.");
+        if (sourceMat.Depth() != MatType.CV_16U && (validBits != 0 || uint16Alignment != "low"))
+            throw new InvalidOperationException("image.qualityMetrics validBits/uint16Alignment only apply to 16-bit input.");
 
         var roi = context.TryGetValue("roi", out var roiValue) ? roiValue.Require<VisionRoi>("roi") : node.GetRoi();
         using var roiMask = roi?.BuildMask(sourceMat.Size(), cancellationToken);
@@ -145,6 +155,9 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
         Mat? prepared = null;
         Mat? finiteMask = null;
         var invalidPixels = 0;
+        var invalidPixelsWholeImage = 0;
+        var uint16Bits = validBits == 0 ? 16 : validBits;
+        double uint16Scale = 1d;
         try
         {
             if (sourceMat.Depth() == MatType.CV_8U)
@@ -153,17 +166,32 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
             }
             else if (sourceMat.Depth() == MatType.CV_16U)
             {
+                uint16Scale = uint16Alignment == "high" ? 255d / 65535d : 255d / ((1 << uint16Bits) - 1);
                 prepared = new Mat();
-                sourceMat.ConvertTo(prepared, MatType.CV_8U, 1d / 257d, 0);
+                sourceMat.ConvertTo(prepared, MatType.CV_8U, uint16Scale, 0);
             }
             else
             {
                 sourceMat.GetArray(out float[] values);
                 var bytes = new byte[values.Length];
                 var valid = new byte[values.Length];
+                var channels = sourceMat.Channels();
+                byte[]? roiPixels = null;
+                if (roiMask is not null)
+                {
+                    roiMask.GetArray(out byte[] rawMaskPixels);
+                    roiPixels = rawMaskPixels;
+                }
                 for (var i = 0; i < values.Length; i++)
                 {
-                    if (!float.IsFinite(values[i])) { invalidPixels++; continue; }
+                    var pixelIndex = i / channels;
+                    var insideRoi = roiPixels is null || roiPixels[pixelIndex] != 0;
+                    if (!float.IsFinite(values[i]))
+                    {
+                        invalidPixelsWholeImage++;
+                        if (insideRoi) invalidPixels++;
+                        continue;
+                    }
                     valid[i] = 255;
                     bytes[i] = (byte)Math.Clamp((int)Math.Round(values[i]), 0, 255);
                 }
@@ -184,8 +212,15 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
                 ("darkRatio", darkRatio), ("entropy", entropy), ("pixelCount", pixelCount),
                 ("inputDepth", sourceMat.Depth().ToString()), ("inputChannels", sourceMat.Channels()),
                 ("grayRule", sourceMat.Channels() == 3 ? "BGR->BT.601 gray" : "single channel"),
-                ("inputScaling", sourceMat.Depth() == MatType.CV_16U ? "UInt16*1/257 saturated to 8-bit" : sourceMat.Depth() == MatType.CV_32F ? "finite float32 rounded/clamped to 0..255" : "none"),
-                ("invalidPixelCount", invalidPixels), ("roiClipped", roi is not null && (roiStats.Bounds.X > 0 || roiStats.Bounds.Y > 0 || roiStats.Bounds.Right < sourceMat.Width || roiStats.Bounds.Bottom < sourceMat.Height)),
+                ("inputScaling", sourceMat.Depth() == MatType.CV_16U
+                    ? $"UInt16 validBits={uint16Bits} alignment={uint16Alignment} scale={uint16Scale:0.######} to 8-bit"
+                    : sourceMat.Depth() == MatType.CV_32F ? "finite float32 rounded/clamped to 0..255" : "none"),
+                ("uint16ValidBits", sourceMat.Depth() == MatType.CV_16U ? uint16Bits : null),
+                ("uint16Alignment", sourceMat.Depth() == MatType.CV_16U ? uint16Alignment : null),
+                ("uint16Scale", sourceMat.Depth() == MatType.CV_16U ? uint16Scale : null),
+                ("invalidPixelCount", invalidPixels), ("invalidPixelCountWholeImage", invalidPixelsWholeImage),
+                ("invalidPixelScope", "invalidPixelCount counts ROI pixels with NaN/Inf; metrics use the same valid ROI denominator"),
+                ("roiClipped", roi is not null && (roiStats.Bounds.X > 0 || roiStats.Bounds.Y > 0 || roiStats.Bounds.Right < sourceMat.Width || roiStats.Bounds.Bottom < sourceMat.Height)),
                 ("roiBounds", $"{roiStats.Bounds.X},{roiStats.Bounds.Y},{roiStats.Bounds.Width},{roiStats.Bounds.Height}"),
                 ("contrastDefinition", "P95-P5"), ("sharpnessDefinition", "mean((SobelX3^2+SobelY3^2))"),
                 ("noiseSigmaDefinition", "mean(abs(Laplacian3))/(sqrt(20)*sqrt(2/pi))"),
@@ -199,13 +234,15 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
                 ["saturationRatio"] = VisionValue.Double(saturationRatio), ["darkRatio"] = VisionValue.Double(darkRatio),
                 ["entropy"] = VisionValue.Double(entropy), ["pixelCount"] = VisionValue.Integer(pixelCount),
                 ["invalidPixelCount"] = VisionValue.Integer(invalidPixels),
+                ["invalidPixelCountWholeImage"] = VisionValue.Integer(invalidPixelsWholeImage),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>
             {
                 ["found"] = true, ["brightness"] = brightness, ["contrast"] = contrast, ["sharpness"] = sharpness,
                 ["noiseSigma"] = noiseSigma, ["saturationRatio"] = saturationRatio, ["darkRatio"] = darkRatio,
-                ["entropy"] = entropy, ["pixelCount"] = pixelCount, ["invalidPixelCount"] = invalidPixels, ["roiApplied"] = roi is not null,
+                ["entropy"] = entropy, ["pixelCount"] = pixelCount, ["invalidPixelCount"] = invalidPixels,
+                ["invalidPixelCountWholeImage"] = invalidPixelsWholeImage, ["roiApplied"] = roi is not null,
                 ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
             }));
         }
@@ -290,9 +327,11 @@ public sealed class DepthScaleNode : IVisionNodeExecutor
             CountOverflow(values, channels, scale, offset, targetMax, rightShift, ref overflowPixels, ref maxClipAmount);
         }
         var overflowRatio = sampleCount == 0 ? 0 : (double)overflowPixels / sampleCount;
-        if (targetBits < inputBits && overflowPolicy == "fail" && overflowPixels > 0)
+        // 上采样同样可能越界：16 位容器里的 8 位数据乘大 scale，或任意映射配大 offset。
+        // 溢出保护必须与位深方向无关，否则只会漏掉“看起来安全”的 8→16。
+        if (overflowPolicy == "fail" && overflowPixels > 0)
             throw new InvalidOperationException(
-                $"image.depthScale would clip {overflowPixels} pixels (ratio {overflowRatio:P2}, max clip {maxClipAmount:0.####}); set overflowPolicy=saturate to acknowledge the loss.");
+                $"image.depthScale would clip {overflowPixels} pixels (ratio {overflowRatio:P2}, max clip {maxClipAmount:0.####}, {inputBits}->{targetBits} bits); set overflowPolicy=saturate to acknowledge the loss.");
 
         Mat? output = null;
         try
@@ -310,7 +349,9 @@ public sealed class DepthScaleNode : IVisionNodeExecutor
                     ("logicalScale", scale), ("scaleUsed", containerScale), ("offsetUsed", offset),
                     ("autoScale", autoScale), ("channels", image.Mat.Channels()),
                     ("overflowPolicy", overflowPolicy), ("overflowPixelCount", overflowPixels),
-                    ("overflowRatio", overflowRatio), ("maxClipAmount", maxClipAmount));
+                    ("overflowRatio", overflowRatio), ("maxClipAmount", maxClipAmount),
+                    ("overflowCheck", "all mappings; pixel counted once when any channel clips"),
+                    ("downscale", targetBits < inputBits));
                 return new NodeExecutorResult(
                     new Dictionary<string, VisionValue>
                     {
@@ -387,7 +428,13 @@ public sealed class ChannelMixNode : IVisionNodeExecutor
             node.GetDouble("weight3", .299), node.GetDouble("weight4", 0)
         };
         for (var i = 0; i < channelCount; i++)
+        {
             if (!double.IsFinite(weights[i])) throw new InvalidOperationException($"image.channelMix weight{i + 1} must be finite.");
+            // OpenCV 走 CV_32F 卷积核：有限 double 超出 float 范围会静默变成 Inf 并饱和输出。
+            if (!float.IsFinite((float)weights[i]))
+                throw new InvalidOperationException(
+                    $"image.channelMix weight{i + 1} = {weights[i]:R} is not representable as a finite float32 value; keep |weight| <= {float.MaxValue:R}.");
+        }
         var used = weights.Take(channelCount).ToArray();
         if (used.All(w => Math.Abs(w) < 1e-12))
             throw new InvalidOperationException("image.channelMix all weights are zero; a mix needs at least one nonzero weight.");
@@ -406,6 +453,9 @@ public sealed class ChannelMixNode : IVisionNodeExecutor
         }
         var offset = node.GetDouble("offset", 0);
         if (!double.IsFinite(offset)) throw new InvalidOperationException("image.channelMix offset must be finite.");
+        if (!float.IsFinite((float)offset))
+            throw new InvalidOperationException(
+                $"image.channelMix offset = {offset:R} is not representable as a finite float32 value; keep |offset| <= {float.MaxValue:R}.");
 
         Mat? output = null;
         try
@@ -431,6 +481,8 @@ public sealed class ChannelMixNode : IVisionNodeExecutor
                 });
                 var saturation = PreprocessP1Diagnostics.ByteSaturation(image.Mat, 255);
                 var diagnostics = CoordinateValidation.Diagnostics(Type, ("channels", channelCount),
+                    ("inputChannels", channelCount), ("outputChannels", 1),
+                    ("channelsMeaning", "input channel count; the output is always one gray channel"),
                     ("channelOrder", channelCount == 4 ? "BGRA" : channelCount == 3 ? "BGR" : "gray"),
                     ("channelIndices", Enumerable.Range(0, channelCount).ToArray()),
                     ("weight4Meaning", channelCount == 4 ? "alpha" : "unused"),
@@ -444,12 +496,15 @@ public sealed class ChannelMixNode : IVisionNodeExecutor
                     {
                         ["image"] = VisionValue.Image(image),
                         ["channels"] = VisionValue.Integer(channelCount),
+                        ["inputChannels"] = VisionValue.Integer(channelCount),
+                        ["outputChannels"] = VisionValue.Integer(1),
                         ["weightsJson"] = VisionValue.String(payload),
                         ["diagnostics"] = VisionValue.String(diagnostics)
                     },
                     new Dictionary<string, object?>
                     {
-                        ["channels"] = channelCount, ["normalize"] = normalize, ["offset"] = offset,
+                        ["channels"] = channelCount, ["inputChannels"] = channelCount, ["outputChannels"] = 1,
+                        ["normalize"] = normalize, ["offset"] = offset,
                         ["normalizationFactor"] = normalizationFactor, ["saturatedRatio"] = saturation.Ratio,
                         ["weightsJson"] = payload, ["algorithmBackend"] = "opencv",
                         ["diagnostics"] = diagnostics

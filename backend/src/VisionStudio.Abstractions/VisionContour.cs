@@ -54,4 +54,10 @@ public sealed record VisionContourProperties(
 {
     public bool IsValid { get; init; } = true;
     public IReadOnlyList<string> InvalidFields { get; init; } = [];
+    /// <summary>Declared Area/Perimeter/BoundingBox agree with the current point list.</summary>
+    public bool MetadataConsistent { get; init; } = true;
+    /// <summary>Which geometry the metrics were taken from: contour-metadata | points.</summary>
+    public string GeometrySource { get; init; } = "contour-metadata";
+    /// <summary>Metadata fields whose declared values disagree with the point list.</summary>
+    public IReadOnlyList<string> MetadataMismatches { get; init; } = [];
 }

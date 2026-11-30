@@ -89,7 +89,9 @@ public sealed class MetrologyResultNode : IVisionNodeExecutor
             ("requestedIndex", name.Length > 0 ? null : (object)(int)index),
             ("found", found), ("status", status), ("reason", reason),
             ("count", results.Count), ("selectedIndex", selectedIndex), ("selectedName", selected?.Name ?? name),
-            ("kind", selected?.Kind), ("geometryValid", found), ("resultsJson", manifestJson));
+            ("kind", selected?.Kind), ("geometryValid", found),
+            ("qualityStatus", selected?.QualityStatus), ("qualityKnown", selected?.QualityKnown),
+            ("resultsJson", manifestJson));
         var outputs = new Dictionary<string, VisionValue>
         {
             ["found"] = VisionValue.Boolean(found), ["count"] = VisionValue.Integer(results.Count),
@@ -107,6 +109,9 @@ public sealed class MetrologyResultNode : IVisionNodeExecutor
             if (selected.Rectangle is { } rectangle) outputs["rectangle"] = VisionValue.Rectangle(rectangle);
             if (selected.Pose is { } pose) outputs["pose"] = VisionValue.Pose(pose);
             if (selected.ResidualPx is { } residual) outputs["residual"] = VisionValue.Double(residual);
+            // 质量证据随几何一起下传：ellipse/rectangle2 原生不给残差，下游必须能看到 unknown。
+            outputs["qualityStatus"] = VisionValue.String(selected.QualityStatus ?? "unknown");
+            outputs["qualityKnown"] = VisionValue.Boolean(selected.QualityKnown == true);
         }
         // 失败时任何几何端口都不赋值，geometryValid=false 明确告知下游不能沿用上一轮缓存。
         return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
@@ -142,16 +147,20 @@ public sealed class MetrologyResultNode : IVisionNodeExecutor
                 if (item.Pose is { } pose) geometry["pose"] = new { x = Finite(pose.X), y = Finite(pose.Y), thetaDeg = Finite(pose.ThetaDeg) };
                 if (item.ResidualPx is { } residual) geometry["residualPx"] = Finite(residual);
             }
-            items.Add(new
+            var manifestItem = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                index = item.Index,
-                name = item.Name,
-                kind = item.Kind,
-                found = item.Found,
-                status = item.Found ? "found" : "not-measured",
-                selected = ReferenceEquals(item, selected),
-                geometry = geometry.Count == 0 ? null : geometry
-            });
+                ["index"] = item.Index,
+                ["name"] = item.Name,
+                ["kind"] = item.Kind,
+                ["found"] = item.Found,
+                ["status"] = item.Found ? "found" : "not-measured",
+                ["selected"] = ReferenceEquals(item, selected),
+                ["geometry"] = geometry.Count == 0 ? null : geometry
+            };
+            // 只有上游实际携带质量证据时才扩展清单字段，保持旧清单形状稳定。
+            if (item.QualityStatus is not null) manifestItem["qualityStatus"] = item.QualityStatus;
+            if (item.QualityKnown is not null) manifestItem["qualityKnown"] = item.QualityKnown;
+            items.Add(manifestItem);
         }
         return System.Text.Json.JsonSerializer.Serialize(items);
     }

@@ -32,6 +32,26 @@ public sealed class Batch2ControlRuntimeTests
             if (other != (port == "case1" ? "a-tail" : expectedNode)) Assert.DoesNotContain(other, executed);
     }
 
+    [Fact]
+    public void Switch_RejectsOversizedLabelsAndUnknownSchemaWithStableInvalidCases()
+    {
+        var oversizedJson = JsonSerializer.Serialize(new[] { new string('A', SwitchNode.MaxCasesJsonBytes) });
+        var oversized = Assert.Throws<InvalidOperationException>(() =>
+            SwitchNode.ReadCases(SwitchDefinition(oversizedJson)));
+        Assert.Equal("cases-json-too-large", Assert.Single(Assert.IsType<string[]>(oversized.Data["invalidCases"])));
+
+        var longLabel = Assert.Throws<InvalidOperationException>(() =>
+            SwitchNode.ReadCases(SwitchDefinition(JsonSerializer.Serialize(new[] { new string('B', SwitchNode.MaxCaseLabelLength + 1) }))));
+        Assert.Equal("label-too-long", Assert.Single(Assert.IsType<string[]>(longLabel.Data["invalidCases"])));
+
+        var unknown = Assert.Throws<InvalidOperationException>(() =>
+            SwitchNode.ReadCases(SwitchDefinition("""[{"port":"case1","label":"A","extra":true}]""")));
+        Assert.Equal("unknown-case-schema", Assert.Single(Assert.IsType<string[]>(unknown.Data["invalidCases"])));
+
+        var valid = SwitchNode.ReadCases(SwitchDefinition("""[{"port":"case3","label":"A"}]"""));
+        Assert.Equal(("case3", "A"), (valid[0].Port, valid[0].Label));
+    }
+
     [Theory]
     [InlineData("bad")]
     [InlineData("null")]
@@ -233,6 +253,9 @@ public sealed class Batch2ControlRuntimeTests
     }
 
     private static NodeDefinition Node(string id, string type, string? parameters = null) => new(id, type, id, null, parameters is null ? null : Params(parameters));
+    private static NodeDefinition SwitchDefinition(string casesJson)
+        => new("switch", "flow.switch", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(new { casesJson })));
     private static NodeDefinition Bool(string id, bool value) => Node(id, "test.boolean", JsonSerializer.Serialize(new { value }));
     private static Dictionary<string, JsonElement> Params(string json) => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json)!;
     private static EdgeDefinition C(string id, string source, string sourcePort, string target, string targetPort) => new(id, source, sourcePort, target, targetPort, "control");

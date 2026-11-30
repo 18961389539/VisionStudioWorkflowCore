@@ -41,6 +41,21 @@ public sealed class JlVisionOperatorSurfaceThresholdTests
     }
 
     [Fact]
+    public async Task RegionGrowing_RasterBudgetIsRejectedBeforeNativeAllocation()
+    {
+        using var image = GrayImage();
+        var inputs = new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(image.Clone())) };
+        var node = new NodeDefinition("n1", "jlvision.threshold", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"operator":"regionGrowing","count":100000}"""));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new JLVisionThresholdNode().ExecuteAsync(new NodeExecutionContext(inputs), node, CancellationToken.None).AsTask());
+        Assert.Contains("regionGrowingRasterBudget", error.Message);
+        foreach (var value in inputs.Values) (value.Value as VisionImage)?.Dispose();
+    }
+
+    [Fact]
     public async Task ThresholdOperator_GlobalThreshold_SelectsBrightRectangle()
     {
         using var image = GrayImage();

@@ -292,6 +292,13 @@ public sealed class Batch3RecognitionNodeTests
         Assert.Equal(20, detections[0].Height, 1);
         Assert.InRange(detections[0].Confidence!.Value, .49, .51);
         Assert.Equal(2, detections[0].ClassId);
+        // xyxy end-to-end rows are already suppressed: auto mode must not run a second NMS.
+        Assert.False(result.Outputs["nmsApplied"].Require<bool>("nmsApplied"));
+        Assert.False(result.Outputs["candidateBudgetExceeded"].Require<bool>("candidateBudgetExceeded"));
+
+        var invalidMode = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, nmsMode = "bogus" }));
+        Assert.Contains("nmsMode", invalidMode.Message);
     }
 
     [Fact]
@@ -310,6 +317,11 @@ public sealed class Batch3RecognitionNodeTests
         Assert.Contains("centroidX", result.Outputs["classes"].Require<string>("classes"));
         Assert.True(result.Outputs.ContainsKey("meanConfidence"));
         Assert.True(result.Outputs.ContainsKey("lowConfidenceFraction"));
+        // Multi-class logits now report per-pixel softmax probabilities, not raw logits.
+        Assert.Equal("probability", result.Outputs["confidenceUnit"].Require<string>("confidenceUnit"));
+        Assert.InRange(result.Outputs["meanConfidence"].Require<double>("meanConfidence"), 0, 1);
+        using var segDiagnostics = JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        Assert.Equal(-1, segDiagnostics.RootElement.GetProperty("backgroundClass").GetInt32());
         Assert.Equal(0L, result.Outputs["maskClassOffset"].Require<long>("maskClassOffset"));
     }
 
@@ -331,6 +343,31 @@ public sealed class Batch3RecognitionNodeTests
         Assert.Contains("crop=true", det.Message);
         var seg = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxSegmentationNode(), "inference.segmentation", TinyModels.Segmentation, source, new { inputWidth = 8, inputHeight = 8, crop = true }));
         Assert.Contains("crop=true", seg.Message);
+    }
+
+    [Fact]
+    public void ObbClipPolygonKeepsVisibleAreaAndDropsFullyOutsideBoxes()
+    {
+        var partiallyOutside = new (double X, double Y)[] { (-10, 10), (50, 10), (50, 50), (-10, 50) };
+        var clipped = OnnxOrientedDetectionNode.ClipPolygon(partiallyOutside, 100, 100);
+        Assert.Equal(4, clipped.Length);
+        Assert.All(clipped, point => Assert.InRange(point.X, 0, 99));
+        Assert.Equal(2000d, Math.Abs(Area(clipped)), 3);
+
+        var fullyOutside = new (double X, double Y)[] { (200, 200), (300, 200), (300, 300), (200, 300) };
+        Assert.Empty(OnnxOrientedDetectionNode.ClipPolygon(fullyOutside, 100, 100));
+
+        static double Area((double X, double Y)[] polygon)
+        {
+            var sum = 0d;
+            for (var i = 0; i < polygon.Length; i++)
+            {
+                var a = polygon[i];
+                var b = polygon[(i + 1) % polygon.Length];
+                sum += a.X * b.Y - b.X * a.Y;
+            }
+            return sum / 2;
+        }
     }
 
     [Fact]

@@ -48,23 +48,37 @@ public sealed class DetectionFilterNode : IVisionNodeExecutor
         var emptyPolicy = (node.GetString("emptyPolicy", "empty") ?? "empty").Trim().ToLowerInvariant();
         if (emptyPolicy is not ("empty" or "fail"))
             throw new InvalidOperationException(Type + " emptyPolicy must be empty or fail.");
-        var items = DetectionListInput.Read(context, cancellationToken);
+        // 复制一次输入：既避免调用方在筛选过程中修改列表，也让取消在逐项复制时可见。
+        var input = DetectionListInput.Read(context, cancellationToken);
+        var items = new List<VisionDetection>(input.Count);
+        foreach (var detection in input)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            items.Add(detection);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         var minArea = node.GetDouble("minArea", 0); var maxArea=node.GetDouble("maxArea",0); var minCircularity=node.GetDouble("minCircularity",0); var maxCircularity=node.GetDouble("maxCircularity",1);
         var minConfidence=node.GetDouble("minConfidence",-1); var classId=DetectionListInput.ReadIntegerParameter(node,"classId",-1,-1);
         if (!double.IsFinite(minArea)||!double.IsFinite(maxArea)||!double.IsFinite(minCircularity)||!double.IsFinite(maxCircularity)||!double.IsFinite(minConfidence)||minArea<0||maxArea<0||minCircularity<0||maxCircularity>1||minCircularity>maxCircularity||maxArea>0&&minArea>maxArea||minConfidence is < -1 or > 1||classId < -1)
             throw new InvalidOperationException("Filter bounds must be finite and ordered: areas >= 0 (maxArea=0 means unlimited), circularity in [0,1].");
-        var filtered=items.Where(d=>
+        // 重编号时用 SourceIndex 保留输入下标（链式筛选保留最初来源），下游可回溯原检测。
+        var kept = new List<(VisionDetection Detection, int SourceIndex)>(items.Count);
+        for (var i = 0; i < items.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return d.Area>=minArea&&(maxArea<=0||d.Area<=maxArea)&&d.Circularity>=minCircularity&&d.Circularity<=maxCircularity&&
-            (minConfidence < 0 || d.Confidence is { } confidence && confidence >= minConfidence) &&
-            (classId < 0 || d.ClassId == classId);
-        }).Select((d,i)=>d with{Index=i}).ToArray();
+            var d = items[i];
+            if (d.Area >= minArea && (maxArea <= 0 || d.Area <= maxArea) && d.Circularity >= minCircularity && d.Circularity <= maxCircularity &&
+                (minConfidence < 0 || d.Confidence is { } confidence && confidence >= minConfidence) &&
+                (classId < 0 || d.ClassId == classId))
+                kept.Add((d, d.SourceIndex ?? i));
+        }
+        var filtered = kept.Select((item, i) => item.Detection with { Index = i, SourceIndex = item.SourceIndex }).ToArray();
         cancellationToken.ThrowIfCancellationRequested();
         if (filtered.Length == 0 && emptyPolicy == "fail")
             throw new InvalidOperationException("collection.detections.filter produced no detections and emptyPolicy=fail.");
-        var diag=CoordinateValidation.Diagnostics(Type,("inputCount",items.Count),("keptCount",filtered.Length),("rejectedCount",items.Count-filtered.Length),("minArea",minArea),("maxArea",maxArea),("classId",classId),("emptyPolicy",emptyPolicy));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"detections",VisionValue.Detections(filtered)},{"count",VisionValue.Integer(filtered.Length)},{"rejectedCount",VisionValue.Integer(items.Count-filtered.Length)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"inputCount",items.Count},{"count",filtered.Length},{"diagnostics",diag},{"minArea",minArea},{"maxArea",maxArea<=0?"unlimited":maxArea},{"minCircularity",minCircularity},{"maxCircularity",maxCircularity},{"minConfidence",minConfidence<0?"unlimited":minConfidence},{"classId",classId<0?"unlimited":classId}}));
+        var sourceIndicesJson = JsonSerializer.Serialize(filtered.Select(d => d.SourceIndex));
+        var diag=CoordinateValidation.Diagnostics(Type,("inputCount",items.Count),("keptCount",filtered.Length),("rejectedCount",items.Count-filtered.Length),("minArea",minArea),("maxArea",maxArea),("classId",classId),("emptyPolicy",emptyPolicy),("sourceIndexRule","input-order-preserved"));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"detections",VisionValue.Detections(filtered)},{"count",VisionValue.Integer(filtered.Length)},{"rejectedCount",VisionValue.Integer(items.Count-filtered.Length)},{"sourceIndicesJson",VisionValue.String(sourceIndicesJson)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"inputCount",items.Count},{"count",filtered.Length},{"rejectedCount",items.Count-filtered.Length},{"sourceIndicesJson",sourceIndicesJson},{"diagnostics",diag},{"minArea",minArea},{"maxArea",maxArea<=0?"unlimited":maxArea},{"minCircularity",minCircularity},{"maxCircularity",maxCircularity},{"minConfidence",minConfidence<0?"unlimited":minConfidence},{"classId",classId<0?"unlimited":classId}}));
     }
 }
 
@@ -100,25 +114,50 @@ var items = DetectionListInput.Read(context, cancellationToken);
                 ? Order(items, key, descending, cancellationToken)
                 : Then(ordered, key, descending, cancellationToken);
         }
-        IEnumerable<VisionDetection> selected = ordered ?? items.OrderBy(_ => 0);
+        // 排序前记录输入下标，重编号后通过 SourceIndex 追溯；并列键数量用于解释"看起来随机"的顺序。
+        var indexed = items.Select((detection, index) => (Detection: detection, SourceIndex: detection.SourceIndex ?? index)).ToArray();
+        var ranked = indexed.Select((item, position) => (item.Detection, item.SourceIndex, Rank: keys[0].Item1.Trim().ToLowerInvariant() is "none" or "" ? 0 : Rank(item.Detection, keys[0].Item1.Trim().ToLowerInvariant(), cancellationToken).Value, Position: position)).ToArray();
+        var primaryTieCount = ranked.GroupBy(item => item.Rank).Where(group => group.Count() > 1).Sum(group => group.Count());
+        IEnumerable<(VisionDetection Detection, int SourceIndex)> selected;
+        if (ordered is null) selected = indexed;
+        else
+        {
+            // 重复值按键排队映射回各自输入下标，避免并列项丢失来源。
+            var buckets = new Dictionary<VisionDetection, Queue<(VisionDetection Detection, int SourceIndex)>>();
+            foreach (var item in indexed)
+            {
+                if (!buckets.TryGetValue(item.Detection, out var queue)) buckets[item.Detection] = queue = new Queue<(VisionDetection, int)>();
+                queue.Enqueue(item);
+            }
+            var positions = new List<(VisionDetection Detection, int SourceIndex)>(items.Count);
+            foreach (var detection in ordered)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                positions.Add(buckets[detection].Dequeue());
+            }
+            selected = positions;
+        }
         if (topN > 0) selected = selected.Take(topN);
         // topN 只截断输出；inputCount/truncated 让下游知道"排完只剩这些"还是"被 topN 裁到这些"。
         var inputCount = items.Count;
         var truncated = topN > 0 && inputCount > topN;
-        var result = selected.Select((detection, index) =>
+        var result = selected.Select((item, index) =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return detection with { Index = index };
+            return item.Detection with { Index = index, SourceIndex = item.SourceIndex };
         }).ToArray();
+        var sourceIndicesJson = JsonSerializer.Serialize(result.Select(d => d.SourceIndex));
         cancellationToken.ThrowIfCancellationRequested();
-        var diag = CoordinateValidation.Diagnostics(Type, ("count", result.Length), ("inputCount", inputCount), ("truncated", truncated), ("sortBy", keys[0].Item1), ("descending", keys[0].Item2), ("empty", result.Length == 0));
+        var diag = CoordinateValidation.Diagnostics(Type, ("count", result.Length), ("inputCount", inputCount), ("truncated", truncated), ("sortBy", keys[0].Item1), ("descending", keys[0].Item2), ("empty", result.Length == 0), ("primaryTieCount", primaryTieCount), ("sourceIndexRule", "input-order-preserved"));
         return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue> { ["detections"] = VisionValue.Detections(result), ["count"] = VisionValue.Integer(result.Length), ["inputCount"] = VisionValue.Integer(inputCount), ["truncated"] = VisionValue.Boolean(truncated), ["diagnostics"] = VisionValue.String(diag) },
+            new Dictionary<string, VisionValue> { ["detections"] = VisionValue.Detections(result), ["count"] = VisionValue.Integer(result.Length), ["inputCount"] = VisionValue.Integer(inputCount), ["truncated"] = VisionValue.Boolean(truncated), ["sourceIndicesJson"] = VisionValue.String(sourceIndicesJson), ["diagnostics"] = VisionValue.String(diag) },
             new Dictionary<string, object?>
             {
                 ["count"] = result.Length,
                 ["inputCount"] = inputCount,
                 ["truncated"] = truncated,
+                ["sourceIndicesJson"] = sourceIndicesJson,
+                ["primaryTieCount"] = primaryTieCount,
                 ["sortBy"] = keys[0].Item1,
                 ["descending"] = keys[0].Item2,
                 ["sortBy2"] = keys[1].Item1,
@@ -168,9 +207,12 @@ public sealed class DetectionAtIndexNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 var items=DetectionListInput.Read(context, cancellationToken); var index=DetectionListInput.ReadIntegerParameter(node,"index",0,0);
         var outputs=new Dictionary<string,VisionValue>{{"found",VisionValue.Boolean(index<items.Count)},{"index",VisionValue.Integer(index)}};
-        if(index<items.Count){var d=items[index];outputs["x"]=VisionValue.Double(d.X);outputs["y"]=VisionValue.Double(d.Y);outputs["width"]=VisionValue.Double(d.Width);outputs["height"]=VisionValue.Double(d.Height);outputs["area"]=VisionValue.Double(d.Area);outputs["perimeter"]=VisionValue.Double(d.Perimeter);outputs["circularity"]=VisionValue.Double(d.Circularity);outputs["center"]=VisionValue.Point(new(d.Circle.X,d.Circle.Y));outputs["circle"]=VisionValue.Circle(d.Circle);outputs["rectangle"]=VisionValue.Rectangle(d.BoundingBox);if(d.Confidence is{}confidence)outputs["confidence"]=VisionValue.Double(confidence);if(d.ClassId is{}classId)outputs["classId"]=VisionValue.Integer(classId);}
-        var diag=CoordinateValidation.Diagnostics(Type,("index",index),("found",index<items.Count),("count",items.Count)); outputs["diagnostics"]=VisionValue.String(diag);
-        return ValueTask.FromResult(new NodeExecutorResult(outputs,new Dictionary<string,object?>{{"index",index},{"found",index<items.Count},{"count",items.Count},{"diagnostics",diag}}));
+        // 锚点契约：x/y 是上游 Detection.X/Y（不同生产者可能是质心或左上角），
+        // 包围盒位置固定从 BoundingBox 取（左上角），几何中心固定从 Circle.X/Y 取。
+        var xAnchor="unavailable"; var yAnchor="unavailable"; var centerAnchor="unavailable";
+        if(index<items.Count){var d=items[index];outputs["x"]=VisionValue.Double(d.X);outputs["y"]=VisionValue.Double(d.Y);outputs["width"]=VisionValue.Double(d.Width);outputs["height"]=VisionValue.Double(d.Height);outputs["area"]=VisionValue.Double(d.Area);outputs["perimeter"]=VisionValue.Double(d.Perimeter);outputs["circularity"]=VisionValue.Double(d.Circularity);outputs["center"]=VisionValue.Point(new(d.Circle.X,d.Circle.Y));outputs["centerX"]=VisionValue.Double(d.Circle.X);outputs["centerY"]=VisionValue.Double(d.Circle.Y);outputs["circle"]=VisionValue.Circle(d.Circle);outputs["rectangle"]=VisionValue.Rectangle(d.BoundingBox);outputs["boundingBoxX"]=VisionValue.Double(d.BoundingBox.X);outputs["boundingBoxY"]=VisionValue.Double(d.BoundingBox.Y);if(d.Confidence is{}confidence)outputs["confidence"]=VisionValue.Double(confidence);if(d.ClassId is{}classId)outputs["classId"]=VisionValue.Integer(classId);xAnchor="detection-x";yAnchor="detection-y";centerAnchor="circle-centre";}
+        var diag=CoordinateValidation.Diagnostics(Type,("index",index),("found",index<items.Count),("count",items.Count),("xAnchor",xAnchor),("yAnchor",yAnchor),("centerAnchor",centerAnchor)); outputs["diagnostics"]=VisionValue.String(diag);
+        return ValueTask.FromResult(new NodeExecutorResult(outputs,new Dictionary<string,object?>{{"index",index},{"found",index<items.Count},{"count",items.Count},{"xAnchor",xAnchor},{"yAnchor",yAnchor},{"centerAnchor",centerAnchor},{"diagnostics",diag}}));
     }
 }
 

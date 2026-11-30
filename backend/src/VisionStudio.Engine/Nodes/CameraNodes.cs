@@ -25,11 +25,44 @@ public sealed class AcquireImageNode(CameraManager cameraManager, IReplayInputRe
                 ?? throw new InvalidOperationException(
                     "Offline replay input is not authorized for this run. __replayInputPath is injected by the host replay pipeline; a workflow document cannot enable local file reads.");
             if (!File.Exists(full)) throw new FileNotFoundException("Offline replay input image was not found.", full);
-            var mat = OpenCvSharp.Cv2.ImRead(full, OpenCvSharp.ImreadModes.Unchanged);
+            // 回放文件由宿主授权，但授权只说明“可读”，不代表“可无限制解码”：
+            // 先按文件体积拦截压缩炸弹，再在解码后立即检查尺寸与总像素，失败路径都释放 Mat。
+            var replayMaxBytes = node.GetInt("__replayMaxBytes", 256 * 1024 * 1024);
+            if (replayMaxBytes is < 1024 or > 1_000_000_000)
+                throw new InvalidOperationException("image.acquire __replayMaxBytes must be within 1024..1000000000.");
+            var replayMaxPixels = node.GetInt("__replayMaxPixels", 64_000_000);
+            if (replayMaxPixels is < 1000 or > 500_000_000)
+                throw new InvalidOperationException("image.acquire __replayMaxPixels must be within 1000..500000000.");
+            var replayMaxAxis = node.GetInt("__replayMaxAxis", 32768);
+            if (replayMaxAxis is < 1024 or > 65536)
+                throw new InvalidOperationException("image.acquire __replayMaxAxis must be within 1024..65536.");
+            var replayLength = new FileInfo(full).Length;
+            if (replayLength > replayMaxBytes)
+                throw new InvalidDataException(
+                    $"image.acquire.replayFileBudgetExceeded: replay file '{Path.GetFileName(full)}' is {replayLength} bytes, above __replayMaxBytes={replayMaxBytes}.");
+            OpenCvSharp.Mat mat;
+            try
+            {
+                mat = OpenCvSharp.Cv2.ImRead(full, OpenCvSharp.ImreadModes.Unchanged);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new InvalidDataException(
+                    $"image.acquire.replayDecodeFailed: replay file '{Path.GetFileName(full)}' could not be decoded: {ex.Message}", ex);
+            }
             if (mat.Empty())
             {
                 mat.Dispose();
-                throw new InvalidDataException("Offline replay input image could not be decoded.");
+                throw new InvalidDataException(
+                    $"image.acquire.replayDecodeFailed: replay file '{Path.GetFileName(full)}' is truncated or not a supported image.");
+            }
+            if (mat.Width > replayMaxAxis || mat.Height > replayMaxAxis || (long)mat.Width * mat.Height > replayMaxPixels)
+            {
+                var decodedWidth = mat.Width;
+                var decodedHeight = mat.Height;
+                mat.Dispose();
+                throw new InvalidDataException(
+                    $"image.acquire.replayPixelBudgetExceeded: replay image is {decodedWidth}x{decodedHeight} ({(long)decodedWidth * decodedHeight} px), above axis limit {replayMaxAxis} or __replayMaxPixels={replayMaxPixels}.");
             }
             var replayImage = VisionImage.Own(mat);
             return NodeOutputContracts.CreateOwnedResult(replayImage, () =>
@@ -242,6 +275,9 @@ if (context is null) throw new ArgumentNullException(nameof(context));
         if (frameSet is null)
             throw new InvalidOperationException($"camera.syncCapture group '{groupId}' failed grouped-frame consistency after {captureAttempts} attempt(s): {consistencyFailure}.");
 
+        var frameSetTransferred = false;
+        try
+        {
         var cameraCount = frameSet.Images.Count;
         if (cameraCount == 0)
             throw new InvalidOperationException($"camera.syncCapture group '{frameSet.GroupId}' returned no frames.");
@@ -275,6 +311,7 @@ if (context is null) throw new ArgumentNullException(nameof(context));
             ("requireGroupedTrigger", requireGroupedTrigger),
             ("cameras", string.Join(",", frameSet.Frames.Keys.Order())));
 
+        frameSetTransferred = true;
         return new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -303,12 +340,27 @@ if (context is null) throw new ArgumentNullException(nameof(context));
                 ["cameras"] = cameraTiming,
                 ["diagnostics"] = diag
             });
+        }
+        finally
+        {
+            // 校验门限失败时把已采集的 FrameSet 连同其中每张图释放；成功后所有权随输出转移。
+            if (!frameSetTransferred) frameSet.Dispose();
+        }
     }
 
     private static string? ValidateGroupConsistency(IVisionFrameSet frameSet, bool requireGroupedTrigger)
     {
         if (frameSet.Images.Count != frameSet.Frames.Count)
             return $"image/metadata member count mismatch ({frameSet.Images.Count}/{frameSet.Frames.Count})";
+        var imageKeys = frameSet.Images.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        var frameKeys = frameSet.Frames.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (!imageKeys.SequenceEqual(frameKeys, StringComparer.OrdinalIgnoreCase))
+            return $"image/metadata camera key mismatch (images={string.Join(",", imageKeys)}; metadata={string.Join(",", frameKeys)})";
+        foreach (var (key, info) in frameSet.Frames)
+            if (!key.Equals(info.CameraId, StringComparison.OrdinalIgnoreCase))
+                return $"metadata key '{key}' does not match CameraId '{info.CameraId}'";
+        if (frameSet.Images.Values.Any(image => image.Width < 1 || image.Height < 1))
+            return "every member image must be non-empty";
         if (frameSet.Images.Values.GroupBy(image => image, ReferenceEqualityComparer.Instance).Any(group => group.Count() > 1))
             return "duplicate frame storage detected across camera members";
         var frames = frameSet.Frames.Values.ToArray();
@@ -355,6 +407,9 @@ public sealed class FrameSetImageNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 
 var frameSet = context.Require<IVisionFrameSet>("frameSet");
+        // 选中成员之外的成员同样要校验：下游按整个 FrameSet 做融合/拼接时，
+        // 一张损坏的空图或键与 CameraId 不一致会在更远的位置以更难定位的错误出现。
+        var memberValidation = ValidateMembers(frameSet);
         var cameraId = node.GetString("cameraId", "camera-1").Trim();
         if (string.IsNullOrWhiteSpace(cameraId))
             throw new InvalidOperationException("frameset.image requires a non-empty cameraId.");
@@ -375,7 +430,7 @@ var frameSet = context.Require<IVisionFrameSet>("frameSet");
             ("sequence", frame.Sequence), ("width", image.Width), ("height", image.Height),
             ("skewUs", frameSet.TriggerSkewUs), ("triggerSkewUs", frameSet.TriggerSkewUs),
             ("withinTolerance", frameSet.WithinTolerance), ("deviceTimestampStatus", deviceTimestampStatus),
-            ("warningCount", warningCount));
+            ("memberValidation", memberValidation), ("warningCount", warningCount));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -385,6 +440,7 @@ var frameSet = context.Require<IVisionFrameSet>("frameSet");
                 ["deviceTimestampNs"] = frame.DeviceTimestampNs is { } ns ? VisionValue.Integer(ns) : new VisionValue(VisionDataType.Integer, null),
                 ["triggerId"] = frame.TriggerId is { } triggerId ? VisionValue.Integer(triggerId) : new VisionValue(VisionDataType.Integer, null),
                 ["cameraId"] = VisionValue.String(cameraId),
+                ["memberValidation"] = VisionValue.String(memberValidation),
                 ["warningCount"] = VisionValue.Integer(warningCount),
                 ["diagnostics"] = VisionValue.String(diag)
             },
@@ -400,8 +456,32 @@ var frameSet = context.Require<IVisionFrameSet>("frameSet");
                 ["skewUs"] = frameSet.TriggerSkewUs,
                 ["width"] = image.Width,
                 ["height"] = image.Height,
+                ["memberValidation"] = memberValidation,
                 ["warningCount"] = warningCount,
                 ["diagnostics"] = diag
             }));
+    }
+
+    private static string ValidateMembers(IVisionFrameSet frameSet)
+    {
+        var errors = new List<string>();
+        if (!double.IsFinite(frameSet.TriggerSkewUs) || frameSet.TriggerSkewUs < 0)
+            errors.Add($"group:invalid-skew({frameSet.TriggerSkewUs})");
+        foreach (var (cameraId, memberImage) in frameSet.Images.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            if (string.IsNullOrWhiteSpace(cameraId)) { errors.Add("<blank-image-key>"); continue; }
+            if (memberImage is null) { errors.Add($"{cameraId}:null-image"); continue; }
+            if (memberImage.Width < 1 || memberImage.Height < 1) errors.Add($"{cameraId}:empty-image");
+            if (!frameSet.Frames.TryGetValue(cameraId, out var info)) { errors.Add($"{cameraId}:missing-metadata"); continue; }
+            if (!info.CameraId.Equals(cameraId, StringComparison.OrdinalIgnoreCase))
+                errors.Add($"{cameraId}:camera-id-mismatch({info.CameraId})");
+            if (info.Sequence <= 0) errors.Add($"{cameraId}:non-positive-sequence");
+        }
+        foreach (var cameraId in frameSet.Frames.Keys.Where(key => !frameSet.Images.ContainsKey(key)).Order(StringComparer.Ordinal))
+            errors.Add($"{cameraId}:missing-image");
+        if (errors.Count > 0)
+            throw new InvalidOperationException(
+                $"frameset.image FrameSet '{frameSet.GroupId}' has invalid members: {string.Join("; ", errors)}.");
+        return $"validated={frameSet.Images.Count}";
     }
 }

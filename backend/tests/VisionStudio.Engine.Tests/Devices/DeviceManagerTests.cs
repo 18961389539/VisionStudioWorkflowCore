@@ -63,6 +63,21 @@ public sealed class DeviceManagerTests
     }
 
     [Fact]
+    public async Task WriteVisionResultWaitsForPreviousReadyToBeConsumedBeforeAnyWrite()
+    {
+        var driver = new RecordingDeviceDriver("vision-plc", 0, VisionResultTags,
+            readValue: tag => tag == "resultReady" ? true : 0L);
+        await using var manager = new DeviceManager();
+        manager.Register(driver);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            WriteVisionResult(manager, ("previousResultTimeoutMs", "50")));
+
+        Assert.Contains("previousResultNotConsumed", error.Message);
+        Assert.Empty(driver.Writes);
+    }
+
+    [Fact]
     public async Task WriteVisionResultValidatesAllMappingsBeforeClearingReady()
     {
         var driver = new RecordingDeviceDriver("vision-plc", 0, VisionResultTags);
@@ -257,16 +272,18 @@ public sealed class DeviceManagerTests
     {
         private readonly int _writeDelayMs;
         private readonly Func<string, object?, bool>? _shouldFail;
+        private readonly Func<string, object?>? _readValue;
         private readonly object _sync = new();
         private readonly List<(string TagId, object? Value)> _writes = new();
         private DeviceConnectionState _state = DeviceConnectionState.Disconnected;
 
         public RecordingDeviceDriver(string id, int writeDelayMs, IReadOnlyList<DeviceTagDefinition>? tags = null,
-            Func<string, object?, bool>? shouldFail = null)
+            Func<string, object?, bool>? shouldFail = null, Func<string, object?>? readValue = null)
         {
             Id = id;
             _writeDelayMs = writeDelayMs;
             _shouldFail = shouldFail;
+            _readValue = readValue;
             Tags = tags ??
             [
                 new DeviceTagDefinition("a", "A", "sim:a", DeviceTagDataType.Integer, Writable: true),
@@ -308,7 +325,8 @@ public sealed class DeviceManagerTests
         {
             if (_state != DeviceConnectionState.Connected) throw new DeviceDisconnectedException("Disconnected");
             var definition = Tags.First(x => x.Id.Equals(tagId, StringComparison.OrdinalIgnoreCase));
-            return Task.FromResult(new DeviceTagSample(Id, tagId, definition.DataType, 0L, DeviceTagQuality.Good, DateTimeOffset.UtcNow));
+            var value = _readValue?.Invoke(tagId) ?? 0L;
+            return Task.FromResult(new DeviceTagSample(Id, tagId, definition.DataType, value, DeviceTagQuality.Good, DateTimeOffset.UtcNow));
         }
 
         public async Task WriteAsync(string tagId, object? value, CancellationToken cancellationToken = default)

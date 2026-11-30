@@ -57,37 +57,57 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
             throw new InvalidOperationException("image.denoise searchWindowSize must be an odd integer within 3..255.");
         if (searchWindowSize < templateWindowSize)
             throw new InvalidOperationException($"image.denoise requires searchWindowSize >= templateWindowSize; received search={searchWindowSize}, template={templateWindowSize}.");
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("image.denoise maxPixels must be within 1000..500000000.");
+        var totalPixels = (long)sourceMat.Width * sourceMat.Height;
+        if (totalPixels > maxPixels)
+            throw new InvalidOperationException(
+                $"image.denoise.pixelBudgetExceeded: image is {sourceMat.Width}x{sourceMat.Height} ({totalPixels} px), above maxPixels={maxPixels}.");
 
         var roi = ReadRoi(context, node);
         using var mask = roi?.BuildMask(sourceMat.Size(), cancellationToken);
         var roiStats = PreprocessP1Diagnostics.Roi(mask, sourceMat.Size());
         if (roi is not null && roiStats.Count <= 0)
             throw new InvalidOperationException("image.denoise ROI selects no pixels; move or enlarge it.");
+        var zeroStrength = h == 0 && (!useColor || hColor == 0);
+        Rect? filterRegion = null;
+        if (!zeroStrength && roi is not null && roiStats.Count < totalPixels)
+        {
+            // 搜索窗半径加模板窗半径决定真实依赖域；用 searchWindowSize 作 halo 足够覆盖。
+            var halo = searchWindowSize;
+            var bounds = roiStats.Bounds;
+            var left = Math.Max(0, bounds.X - halo);
+            var top = Math.Max(0, bounds.Y - halo);
+            var right = Math.Min(sourceMat.Width, bounds.Right + halo);
+            var bottom = Math.Min(sourceMat.Height, bounds.Bottom + halo);
+            if (right > left && bottom > top) filterRegion = new Rect(left, top, right - left, bottom - top);
+        }
+        var filterRegionPixels = filterRegion is { } region ? (long)region.Width * region.Height : totalPixels;
         cancellationToken.ThrowIfCancellationRequested();
 
-        Mat? denoised = null;
+        Mat? filteredResult = null;
         Mat? output = null;
         try
         {
-            denoised = new Mat();
-            if (useColor)
-                Cv2.FastNlMeansDenoisingColored(sourceMat, denoised, (float)h, (float)hColor,
-                    templateWindowSize, searchWindowSize);
-            else
-                Cv2.FastNlMeansDenoising(sourceMat, denoised, (float)h, templateWindowSize, searchWindowSize);
-            cancellationToken.ThrowIfCancellationRequested();
+            // 零强度是恒等变换：不调用 NLM，直接返回 owned 副本，像素与输入逐字节一致。
+            filteredResult = zeroStrength
+                ? sourceMat.Clone()
+                : PreprocessEnhancementAlgorithms.NonLocalMeans(sourceMat, useColor, h, hColor,
+                    templateWindowSize, searchWindowSize, filterRegion, cancellationToken);
 
             if (mask is null)
             {
-                output = denoised;
-                denoised = null;
+                output = filteredResult;
+                filteredResult = null;
             }
             else
             {
                 // ROI 语义：只替换选区内的像素，选区外保持原图，避免把"降噪范围"误解成"裁剪范围"。
                 using var inverse = new Mat();
                 JLVisionOperators.BitwiseNot(mask, inverse);
-                output = denoised.Clone();
+                output = filteredResult;
+                filteredResult = null;
                 sourceMat.CopyTo(output, inverse);
             }
 
@@ -104,6 +124,9 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
                     ("templateWindowSize", templateWindowSize),
                     ("searchWindowSize", searchWindowSize),
                     ("windowRelation", "searchWindowSize >= templateWindowSize"),
+                    ("identitySkipped", zeroStrength),
+                    ("filterRegion", filterRegion is { } filteredRegion ? $"{filteredRegion.X},{filteredRegion.Y},{filteredRegion.Width},{filteredRegion.Height}" : "full-image"),
+                    ("filterRegionPixels", filterRegionPixels), ("maxPixels", maxPixels),
                     ("roiApplied", roi is not null), ("roiPixelCount", roiStats.Count),
                     ("roiBounds", $"{roiStats.Bounds.X},{roiStats.Bounds.Y},{roiStats.Bounds.Width},{roiStats.Bounds.Height}"),
                     ("roiComposite", "hard mask; pixels outside ROI are unchanged; roiMask exposes the exact valid domain"),
@@ -140,7 +163,7 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
         }
         finally
         {
-            denoised?.Dispose();
+            filteredResult?.Dispose();
             output?.Dispose();
         }
     }

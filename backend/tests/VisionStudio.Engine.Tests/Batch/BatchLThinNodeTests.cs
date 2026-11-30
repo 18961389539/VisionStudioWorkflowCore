@@ -33,16 +33,78 @@ public sealed class BatchLThinNodeTests
     [Fact] public async Task J4AndGuidance_AdditionalCases()
     {
         var target=new VisionRobotTarget2D(0,0,90,"RobotBase","mm","ABB","EyeToHand");
-        var j=await new J4TcpCompensationNode().ExecuteAsync(Ctx(new(){{"target",VisionValue.RobotTarget(target)}}),Def("robot.j4TcpCompensation","{\"tcpOffsetX\":10,\"angleZeroOffsetDeg\":-90}"),CancellationToken.None);
+        var j=await new J4TcpCompensationNode().ExecuteAsync(Ctx(new(){{"target",VisionValue.RobotTarget(target)}}),Def("robot.j4TcpCompensation","{\"tcpOffsetX\":10,\"angleZeroOffsetDeg\":-90,\"calibrationAsset\":\"test\",\"calibrationVersion\":\"1\"}"),CancellationToken.None);
         Assert.Equal(0d,(double)j.Outputs["r"].Value!,6);
-        var j2=await new J4TcpCompensationNode().ExecuteAsync(Ctx(new(){{"target",VisionValue.RobotTarget(target with {RDeg=0})}}),Def("robot.j4TcpCompensation","{\"tcpOffsetX\":0,\"tcpOffsetY\":5,\"j4PivotOffsetY\":5}"),CancellationToken.None);
+        var j2=await new J4TcpCompensationNode().ExecuteAsync(Ctx(new(){{"target",VisionValue.RobotTarget(target with {RDeg=0})}}),Def("robot.j4TcpCompensation","{\"tcpOffsetX\":0,\"tcpOffsetY\":5,\"j4PivotOffsetY\":5,\"calibrationAsset\":\"test\",\"calibrationVersion\":\"1\"}"),CancellationToken.None);
         Assert.Equal(0d,(double)j2.Outputs["eccentricity"].Value!,6);
         await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new J4TcpCompensationNode().ExecuteAsync(Ctx(new(){{"target",VisionValue.RobotTarget(target)}}),Def("robot.j4TcpCompensation","{\"tcpOffsetX\":1e999}"),CancellationToken.None));
         var pose=new VisionCoordinatePose2D(0,0,0,"RobotBase","mm");
-        var g=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"guidanceMode\":\"EyeInHand\",\"angleOffsetDeg\":45}"),CancellationToken.None);
+        var g=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"guidanceMode\":\"EyeInHand\",\"poseSource\":\"EyeInHand\",\"angleOffsetDeg\":45}"),CancellationToken.None);
         Assert.Equal(45d,(double)g.Outputs["r"].Value!,6);
-        var g2=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"guidanceMode\":\"Manual\"}"),CancellationToken.None);
+        var g2=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"guidanceMode\":\"Manual\",\"poseSource\":\"Manual\"}"),CancellationToken.None);
         Assert.Equal("RobotBase",(string)g2.Outputs["frame"].Value!);
+    }
+
+    [Fact]
+    public async Task J4TcpCompensation_RoundTripsAnglesZeroOffsetsAndNegativeOffsets()
+    {
+        var node = new J4TcpCompensationNode();
+        foreach (var angle in new[] { -170d, -90d, -35.5d, 0d, 47d, 135d })
+        foreach (var zero in new[] { -90d, 0d, 30d })
+        {
+            var desired = new VisionRobotTarget2D(123.4, -56.7, angle, "RobotBase", "mm", "ABB", "EyeToHand");
+            var offsets = "\"tcpOffsetX\":-12.5,\"tcpOffsetY\":7.25,\"j4PivotOffsetX\":3,\"j4PivotOffsetY\":-4";
+            var calibration = "\"calibrationAsset\":\"j4-cal\",\"calibrationVersion\":\"7\"";
+            var zeroText = zero.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var forward = await node.ExecuteAsync(
+                Ctx(new() { ["target"] = VisionValue.RobotTarget(desired) }),
+                Def("robot.j4TcpCompensation", $"{{\"compensationMode\":\"tcpToPivot\",\"angleZeroOffsetDeg\":{zeroText},{offsets},{calibration}}}"),
+                CancellationToken.None);
+            var command = (VisionRobotTarget2D)forward.Outputs["target"].Value!;
+            Assert.Equal("bound", (string)forward.Outputs["calibrationStatus"].Value!);
+            var inverse = await node.ExecuteAsync(
+                Ctx(new() { ["target"] = VisionValue.RobotTarget(command) }),
+                Def("robot.j4TcpCompensation", $"{{\"compensationMode\":\"pivotToTcp\",\"angleZeroOffsetDeg\":{zeroText},{offsets},{calibration}}}"),
+                CancellationToken.None);
+            var recovered = (VisionRobotTarget2D)inverse.Outputs["target"].Value!;
+            Assert.Equal(desired.X, recovered.X, 6);
+            Assert.Equal(desired.Y, recovered.Y, 6);
+            var angleDelta = Math.Abs(VisionTransform2D.NormalizeAngleDeg(recovered.RDeg - desired.RDeg));
+            Assert.True(angleDelta < 1e-6, $"angle {angle}, zero {zero}: delta {angleDelta}");
+        }
+    }
+
+    [Fact]
+    public async Task J4TcpCompensation_RadiansUseTheSameDirectionAndRequireCalibration()
+    {
+        var node = new J4TcpCompensationNode();
+        var target = new VisionRobotTarget2D(10, 20, Math.PI / 6, "RobotBase", "mm", "ABB", "EyeToHand");
+        var forward = await node.ExecuteAsync(
+            Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
+            Def("robot.j4TcpCompensation", "{\"angleUnit\":\"rad\",\"angleZeroOffsetDeg\":0.5235987755982988,\"tcpOffsetX\":5,\"calibrationAsset\":\"rad-cal\",\"calibrationVersion\":\"2\"}"),
+            CancellationToken.None);
+        // desired 30 deg + zero 30 deg => 60 deg command; the output target is the pivot command.
+        Assert.Equal(60d, (double)forward.Outputs["r"].Value!, 6);
+        Assert.Equal(60d, ((VisionRobotTarget2D)forward.Outputs["target"].Value!).RDeg, 6);
+        Assert.Equal("bound", (string)forward.Outputs["calibrationStatus"].Value!);
+        Assert.False(string.IsNullOrWhiteSpace((string)forward.Outputs["calibrationFingerprint"].Value!));
+
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await node.ExecuteAsync(Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
+                Def("robot.j4TcpCompensation", "{\"tcpOffsetX\":1}"), CancellationToken.None));
+        Assert.Contains("calibrationRequired", missing.Message);
+
+        var expired = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await node.ExecuteAsync(Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
+                Def("robot.j4TcpCompensation", "{\"tcpOffsetX\":1,\"calibrationAsset\":\"a\",\"calibrationVersion\":\"1\",\"calibrationValidUntil\":\"2000-01-01T00:00:00Z\"}"),
+                CancellationToken.None));
+        Assert.Contains("calibrationExpired", expired.Message);
+
+        var tooFar = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await node.ExecuteAsync(Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
+                Def("robot.j4TcpCompensation", "{\"tcpOffsetX\":10,\"maxTranslation\":5,\"calibrationAsset\":\"a\",\"calibrationVersion\":\"1\"}"),
+                CancellationToken.None));
+        Assert.Contains("maxTranslation", tooFar.Message);
     }
 }
 

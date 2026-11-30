@@ -138,6 +138,12 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
                 ["resultComplete"] = VisionValue.Boolean(!truncated),
                 ["emittedArea"] = VisionValue.Double(emittedArea),
                 ["candidateArea"] = VisionValue.Double(candidateArea),
+                // 圆度口径：面积排除孔洞，周长/外接框来自填孔后的外轮廓；环形与同外框实心斑需结合 fillRatio 区分。
+                ["circularityDefinition"] = VisionValue.String("4*pi*pixelArea/outerPerimeter^2; holes excluded from area"),
+                ["areaDefinition"] = VisionValue.String("pixel area of filled blob region; holes excluded"),
+                ["perimeterDefinition"] = VisionValue.String("outer contour perimeter after hole filling"),
+                ["holeCountAvailable"] = VisionValue.Boolean(false),
+                ["eulerNumberAvailable"] = VisionValue.Boolean(false),
                 ["detections"] = VisionValue.Detections(detections)
             };
             // 单斑点便利口永远描述"最大斑点"，与 sortBy 的展示顺序无关。

@@ -350,6 +350,8 @@ public static class VisionStudioServiceRegistration
         services.AddSingleton<IRobotCommandObserver>(sp => sp.GetRequiredService<RobotCommandTraceStore>());
         services.AddSingleton<RobotManager>();
         services.AddSingleton<DeviceManager>();
+        services.AddSingleton<FileDeviceResultSequenceStore>();
+        services.AddSingleton<IDeviceResultSequenceStore>(sp => sp.GetRequiredService<FileDeviceResultSequenceStore>());
 
         services.AddSingleton<IAssetHealthProvider, CameraAssetHealthProvider>();
         services.AddSingleton<IAssetHealthProvider, DeviceAssetHealthProvider>();
@@ -390,6 +392,10 @@ public static class VisionStudioServiceRegistration
         services.AddSingleton<PluginWorkerSupervisor>();
         services.Configure<ScriptWorkerOptions>(configuration.GetSection("ScriptWorkers"));
         services.AddSingleton<ScriptWorkerSupervisor>();
+        services.AddSingleton<FileScriptApprovalStore>();
+        services.AddSingleton<IScriptApprovalStore>(provider => provider.GetRequiredService<FileScriptApprovalStore>());
+        services.AddSingleton<FileNotificationCredentialStore>();
+        services.AddSingleton<INotificationCredentialStore>(provider => provider.GetRequiredService<FileNotificationCredentialStore>());
         services.AddSingleton<InProcessScriptExecutionBackend>();
         services.AddSingleton<IScriptExecutionBackend>(provider =>
         {

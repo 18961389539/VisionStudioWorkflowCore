@@ -126,6 +126,17 @@ public sealed class RegionNodeTests : IDisposable
     }
 
     [Fact]
+    public async Task ReduceDomain_RejectsRegionsWithDifferentCoordinateContract()
+    {
+        using var source = VisionImage.Own(new Mat(32, 32, MatType.CV_8UC1, Scalar.All(0)));
+        var calibrated = new VisionRegion(32, 32, [new([new VisionRegionRun(0, 0, 1)])], coordinateSystem: "calibrated-mm-v1");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new ReduceDomainNode(),
+            new() { ["image"] = VisionValue.Image(source), ["region"] = VisionValue.Region(calibrated) }));
+        Assert.Contains(VisionRegion.ImagePixelCenterContract, error.Message);
+        Assert.Contains("calibrated-mm-v1", error.Message);
+    }
+
+    [Fact]
     public async Task DimensionMismatchAndInvalidRangesFailClearly()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new RegionBooleanNode(), new() { ["a"] = VisionValue.Region(Rect(0, 0, 2, 2)), ["b"] = VisionValue.Region(Rect(0, 0, 2, 2, 64, 64)) }));

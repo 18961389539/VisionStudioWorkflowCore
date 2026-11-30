@@ -138,10 +138,28 @@ public sealed class BatchQThinNodeTests
         var result = await node.ExecuteAsync(
             Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
             // The virtual ABB defaults to 250 mm/s; this target is about 555 mm from its initial pose.
-            Def("robot.executeTarget", """{"robotId":"virtual-abb-1","action":"Handshake","timeoutMs":5000}"""),
+            Def("robot.executeTarget", """{"robotId":"virtual-abb-1","action":"Handshake","timeoutMs":5000,"allowSimulatedRobot":true}"""),
             CancellationToken.None);
         Assert.Contains("robot.executeTarget", (string)result.Outputs["diagnostics"].Value!);
         Assert.True(result.Outputs.ContainsKey("commandId"));
+        Assert.True((bool)result.Outputs["simulated"].Value!);
+        Assert.False(string.IsNullOrWhiteSpace((string)result.Outputs["driver"].Value!));
+        // Handshake waited for completion: accepted and completed are both true and share a trace id.
+        Assert.True((bool)result.Outputs["accepted"].Value!);
+        Assert.True((bool)result.Outputs["completed"].Value!);
+        Assert.True((bool)result.Outputs["acknowledged"].Value!);
+        Assert.Equal("completed", (string)result.Outputs["commandOutcome"].Value!);
+        Assert.False(string.IsNullOrWhiteSpace((string)result.Outputs["traceId"].Value!));
+
+        // SendTarget only queues the target: it is accepted, not completed, but still has a trace id.
+        var sendOnly = await node.ExecuteAsync(
+            Ctx(new() { ["target"] = VisionValue.RobotTarget(target with { X = 12, Y = 22 }) }),
+            Def("robot.executeTarget", """{"robotId":"virtual-abb-1","action":"SendTarget","allowSimulatedRobot":true}"""),
+            CancellationToken.None);
+        Assert.True((bool)sendOnly.Outputs["accepted"].Value!);
+        Assert.False((bool)sendOnly.Outputs["completed"].Value!);
+        Assert.Equal("accepted", (string)sendOnly.Outputs["commandOutcome"].Value!);
+        Assert.False(string.IsNullOrWhiteSpace((string)sendOnly.Outputs["traceId"].Value!));
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await node.ExecuteAsync(
@@ -153,5 +171,24 @@ public sealed class BatchQThinNodeTests
                 Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
                 Def("robot.executeTarget", """{"robotId":"virtual-abb-1","timeoutMs":1}"""),
                 CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RobotExecuteTarget_RejectsSimulatedAdapterBeforeDispatchByDefault()
+    {
+        await using var manager = new RobotManager();
+        var robot = new VirtualAbbRobotAdapter();
+        manager.Register(robot);
+        var node = new RobotExecuteTargetNode(manager);
+        var target = new VisionRobotTarget2D(530, 248, 31, "RobotBase", "mm", "ABB", "BatchQ");
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => node.ExecuteAsync(
+            Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
+            Def("robot.executeTarget", """{"robotId":"virtual-abb-1","action":"Handshake"}"""),
+            CancellationToken.None).AsTask());
+
+        Assert.Contains("simulatedDispatchDenied", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, robot.Snapshot().LastCommandId);
+        Assert.Equal(RobotConnectionState.Disconnected, robot.Snapshot().ConnectionState);
     }
 }

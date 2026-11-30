@@ -95,7 +95,10 @@ public sealed class ConstructLineNode : IVisionNodeExecutor
                 ToleranceGeometry.Finite(c.X, c.Y, c.Radius, p.X, p.Y);
                 if (c.Radius <= 0) throw new InvalidOperationException("geometry.lineConstruct tangent requires a positive circle radius.");
                 var distance = MeasurementMath.Hypot(p.X - c.X, p.Y - c.Y);
-                if (distance <= c.Radius + 1e-9) throw new InvalidOperationException("geometry.lineConstruct tangent needs a point outside the circle.");
+                // Scale-aware outside tolerance: a large circle should not reject a point that is
+                // separated by a sub-nanometre relative epsilon.
+                var outsideEpsilon = 1e-9 * Math.Max(1, Math.Max(c.Radius, distance));
+                if (distance <= c.Radius + outsideEpsilon) throw new InvalidOperationException("geometry.lineConstruct tangent needs a point outside the circle.");
                 var baseAngle = Math.Atan2(p.Y - c.Y, p.X - c.X);
                 var spread = Math.Acos(c.Radius / distance);
                 var t1 = new VisionPoint2D(c.X + c.Radius * Math.Cos(baseAngle + spread), c.Y + c.Radius * Math.Sin(baseAngle + spread));
@@ -107,6 +110,10 @@ public sealed class ConstructLineNode : IVisionNodeExecutor
             default:
                 throw new InvalidOperationException($"geometry.lineConstruct operation '{operation}' is not supported (perpendicular | parallel | midline | bisector | tangent).");
         }
+
+        if (!double.IsFinite(result.Length) || result.Length <= 1e-12)
+            throw new InvalidOperationException(
+                $"geometry.lineConstruct.degenerateResult: operation '{operation}' produced length {result.Length:0.####e0}; check the input scale/span and offset.");
 
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("operation", operation),
             ("angleDeg", angle ?? 0), ("length", result.Length), ("offset", reportedOffset ?? 0),
@@ -175,7 +182,16 @@ public sealed class AffineTransformNode : IVisionNodeExecutor
             sin * scaleX, sin * shear * scaleY + cos * scaleY, translateY,
             0, 0, 1, sourceUnit);
         var determinant = CoordinateValidation.ValidateTransform(transform, "coordinate.transformAffine");
-        var diagnostics = CoordinateValidation.Diagnostics(Type, ("determinant", determinant), ("scaleX", scaleX),
+        var singularityThreshold = CoordinateValidation.SingularityThreshold(transform);
+        if (Math.Abs(determinant) < singularityThreshold)
+            throw new InvalidOperationException(
+                $"coordinate.transformAffine rejects a near-degenerate transform: |det|={Math.Abs(determinant):0.####e0} < scale-aware threshold {singularityThreshold:0.####e0}.");
+        var conditionNumber = CoordinateValidation.ConditionNumber(transform);
+        if (!double.IsFinite(conditionNumber) || conditionNumber > 1e12)
+            throw new InvalidOperationException(
+                $"coordinate.transformAffine condition number {conditionNumber:0.####e0} exceeds 1e12; scales/shear collapse one axis.");
+        var diagnostics = CoordinateValidation.Diagnostics(Type, ("determinant", determinant), ("conditionNumber", conditionNumber),
+            ("singularityThreshold", singularityThreshold), ("scaleX", scaleX),
             ("scaleY", scaleY), ("rotationDeg", rotation), ("shear", shear),
             ("sourceFrame", sourceFrame), ("targetFrame", targetFrame),("sourceUnit",sourceUnit),("targetUnit",targetUnit),
             ("matrix2x3",new[]{new[]{transform.H00,transform.H01,transform.H02},new[]{transform.H10,transform.H11,transform.H12}}),
@@ -185,6 +201,7 @@ public sealed class AffineTransformNode : IVisionNodeExecutor
             new Dictionary<string, VisionValue>
             {
                 ["transform"] = VisionValue.Transform(transform), ["determinant"] = VisionValue.Double(determinant),
+                ["conditionNumber"] = VisionValue.Double(conditionNumber),
                 ["scaleX"] = VisionValue.Double(scaleX), ["scaleY"] = VisionValue.Double(scaleY),
                 ["rotationDeg"] = VisionValue.Double(rotation), ["translateX"] = VisionValue.Double(translateX),
                 ["translateY"] = VisionValue.Double(translateY), ["shear"] = VisionValue.Double(shear),

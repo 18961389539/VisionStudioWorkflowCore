@@ -33,6 +33,30 @@ public sealed class ValueCounterNodeTests
     }
 
     [Fact]
+    public async Task FlushFailure_IsReportedInsteadOfClaimingTheSnapshotWasPersisted()
+    {
+        var store = new InMemoryRunCounterStore();
+        var node = new ValueCounterNode(store, snapshotFlusher: new FailingFlusher());
+        var definition = new NodeDefinition("counter-2", "value.counter", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"counterId":"ng","durability":"snapshot","flushOnRunEnd":true}"""));
+
+        var result = await node.ExecuteAsync(new NodeExecutionContext(
+            new Dictionary<string, VisionValue> { ["pass"] = VisionValue.Boolean(false) }, "wf-1", "run-1"),
+            definition, CancellationToken.None);
+
+        Assert.False(result.Outputs["snapshotPersisted"].Require<bool>("snapshotPersisted"));
+        Assert.Equal(0L, result.Outputs["lastSnapshotCount"].Require<long>("lastSnapshotCount"));
+        Assert.Contains("disk-full", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
+    private sealed class FailingFlusher : IRunCounterSnapshotFlusher
+    {
+        public Task<RunCounterFlushResult> FlushAsync(string scope, string counterId, CancellationToken cancellationToken = default)
+            => Task.FromResult(new RunCounterFlushResult(false, 0, "disk-full"));
+    }
+
+    [Fact]
     public void SnapshotAndRestore_KeepShiftTotalsAcrossRestart()
     {
         var first = new InMemoryRunCounterStore();

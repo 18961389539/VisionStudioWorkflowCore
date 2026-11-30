@@ -40,11 +40,11 @@ internal static partial class CSharpScriptRunner
     {
         // ScriptGlobals owns the image argument and disposes it on every failure path;
         // the node transfers ownership before calling the runner.
-        using var globals = new ScriptGlobals(inputs, image);
+        using var globals = new ScriptGlobals(inputs, image, options.MaxImagePixels);
         if (string.IsNullOrWhiteSpace(source))
             throw new ScriptCompilationException(["Script source is empty."]);
-        if (Encoding.UTF8.GetByteCount(source) > 256 * 1024)
-            throw new ScriptCompilationException(["Script source exceeds 256 KB."]);
+        if (Encoding.UTF8.GetByteCount(source) > options.MaxSourceBytes)
+            throw new ScriptCompilationException([$"Script source exceeds {options.MaxSourceBytes} bytes."]);
         if (ForbiddenDirective.IsMatch(source))
             throw new ScriptCompilationException(["#r, #load and #line directives are not allowed in scripts."]);
         if (image is not null) ValidateImage(image, "input image", options.MaxImagePixels);
@@ -175,6 +175,10 @@ internal static partial class CSharpScriptRunner
     {
         if (number is { } numeric && !double.IsFinite(numeric))
             throw new ScriptUserException("E_OUTPUT", "Output.Number must be finite.");
+        if (result is double numericResult && !double.IsFinite(numericResult))
+            throw new ScriptUserException("E_OUTPUT", "Output.Result must be finite.");
+        if (result is string resultText && Encoding.UTF8.GetByteCount(resultText) > options.MaxOutputBytes)
+            throw new ScriptUserException("E_OUTPUT_SIZE", $"Output.Result exceeds {options.MaxOutputBytes} bytes.");
         if (text is not null && Encoding.UTF8.GetByteCount(text) > options.MaxOutputBytes)
             throw new ScriptUserException("E_OUTPUT_SIZE", $"Output.Text exceeds {options.MaxOutputBytes} bytes.");
         if (json is not null)

@@ -67,6 +67,7 @@ public sealed class JsonBuildNode : IVisionNodeExecutor
         var lastFieldKey = "a";
         var maxFieldBytes = 0;
         var largestFieldKey = "a";
+        var runningBytes = 2; // outer braces/brackets
 
         for (var index = 0; index < Ports.Length; index++)
         {
@@ -77,14 +78,23 @@ public sealed class JsonBuildNode : IVisionNodeExecutor
                 {
                     array.Add((JsonNode?)null);
                     fieldCount++;
+                    runningBytes += 5; // null,
+                    if (runningBytes > maxBytes)
+                        throw new InvalidOperationException(
+                            $"value.jsonBuild errorCode=maxBytesExceeded: attemptedBytes>={runningBytes}, maxBytes={maxBytes}, fieldKey={port}; no json/document output was produced.");
                 }
                 continue;
             }
 
-            var converted = JsonSerializer.SerializeToNode(Convert(value, port));
+            var converted = JsonSerializer.SerializeToNode(Convert(value, port, maxBytes));
+            var fieldBytes = System.Text.Encoding.UTF8.GetByteCount(converted?.ToJsonString(JsonText) ?? "null");
+            if (fieldBytes > maxBytes)
+                throw new InvalidOperationException(
+                    $"value.jsonBuild errorCode=maxBytesExceeded: field '{port}' alone is {fieldBytes} bytes, maxBytes={maxBytes}; no json/document output was produced.");
             if (mode == "array")
             {
                 array.Add(converted);
+                runningBytes += fieldBytes + 1;
             }
             else
             {
@@ -97,10 +107,13 @@ public sealed class JsonBuildNode : IVisionNodeExecutor
                     throw new InvalidOperationException($"value.jsonBuild key '{key}' is used by more than one port.");
                 node2[key] = converted;
                 lastFieldKey = key;
+                runningBytes += fieldBytes + System.Text.Encoding.UTF8.GetByteCount(key) + 4; // "key":, comma
             }
             fieldCount++;
-            var fieldBytes = System.Text.Encoding.UTF8.GetByteCount(converted?.ToJsonString(JsonText) ?? "null");
             if (fieldBytes > maxFieldBytes) { maxFieldBytes = fieldBytes; largestFieldKey = mode == "array" ? port : lastFieldKey; }
+            if (runningBytes > maxBytes)
+                throw new InvalidOperationException(
+                    $"value.jsonBuild errorCode=maxBytesExceeded: attemptedBytes>={runningBytes}, maxBytes={maxBytes}, fieldKey={largestFieldKey}, largestFieldBytes={maxFieldBytes}; no json/document output was produced.");
         }
 
         if (fieldCount == 0)
@@ -133,7 +146,7 @@ public sealed class JsonBuildNode : IVisionNodeExecutor
     }
 
     /// <summary>标量、字符串与文本列表；复杂视觉对象必须由用户先降级成编号/坐标再组包。</summary>
-    private static object? Convert(VisionValue value, string port) => value.Value switch
+    private static object? Convert(VisionValue value, string port, int maxBytes) => value.Value switch
     {
         null => null,
         string text => text,
@@ -141,12 +154,54 @@ public sealed class JsonBuildNode : IVisionNodeExecutor
         byte or sbyte or short or ushort or int or uint or long or ulong => System.Convert.ToInt64(value.Value, CultureInfo.InvariantCulture),
         float or double or decimal => System.Convert.ToDouble(value.Value, CultureInfo.InvariantCulture),
         IReadOnlyList<string> texts => texts,
-        VisionJson document => JsonNode.Parse(document.Text) ??
-            throw new InvalidOperationException($"value.jsonBuild input '{port}' is an empty JSON document."),
+        VisionJson document => ParseEmbeddedJson(document.Text, port, maxBytes),
         _ => throw new InvalidOperationException(
             $"value.jsonBuild input '{port}' carries {value.Type} ({value.Value.GetType().Name}); " +
             "only text, number, integer, boolean, StringList and Json can be packed — reduce the value upstream (for example collection.detections.count or measure.* scalars).")
     };
+
+    /// <summary>Embedded JSON is bounded before parsing and reuses the depth/duplicate-key contract.</summary>
+    private static JsonNode ParseEmbeddedJson(string text, string port, int maxBytes)
+    {
+        if (System.Text.Encoding.UTF8.GetByteCount(text) > maxBytes)
+            throw new InvalidOperationException(
+                $"value.jsonBuild input '{port}' is larger than maxBytes={maxBytes}; reduce it upstream instead of packing it.");
+        try
+        {
+            using var document = JsonDocument.Parse(text, new JsonDocumentOptions
+            {
+                MaxDepth = 64,
+                CommentHandling = JsonCommentHandling.Disallow,
+                AllowTrailingCommas = false
+            });
+            EnsureNoDuplicateKeys(document.RootElement, "$");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"value.jsonBuild input '{port}' is not valid JSON: {ex.Message}", ex);
+        }
+        return JsonNode.Parse(text) ??
+            throw new InvalidOperationException($"value.jsonBuild input '{port}' is an empty JSON document.");
+    }
+
+    private static void EnsureNoDuplicateKeys(JsonElement element, string path)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+            {
+                if (!seen.Add(property.Name))
+                    throw new InvalidOperationException($"value.jsonBuild input JSON has duplicate key '{property.Name}' at {path}.");
+                EnsureNoDuplicateKeys(property.Value, path + "." + property.Name);
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var item in element.EnumerateArray()) EnsureNoDuplicateKeys(item, $"{path}[{index++}]");
+        }
+    }
 }
 
 /// <summary>
@@ -205,6 +260,7 @@ public sealed class JsonParseNode : IVisionNodeExecutor
             throw new InvalidOperationException("value.jsonParse duplicatePropertyPolicy must be fail, first or last.");
 
         var path = node.GetString("path", string.Empty).Trim();
+        ValidatePathSyntax(path);
         var kind = node.GetString("type", "auto").Trim().ToLowerInvariant();
         if (kind is not ("auto" or "number" or "text" or "boolean"))
             throw new InvalidOperationException("value.jsonParse type must be auto, number, text or boolean.");
@@ -290,6 +346,23 @@ public sealed class JsonParseNode : IVisionNodeExecutor
                     ["kind"] = found ? GetKind(selected!) : "missing", ["errorCode"] = "none",
                     ["maxDepth"] = maxDepth, ["duplicatePropertyPolicy"] = duplicatePropertyPolicy
                 }));
+        }
+    }
+
+    private static void ValidatePathSyntax(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path == "$") return;
+        var trimmed = path.StartsWith('$') ? path[1..] : path;
+        if (trimmed.StartsWith('.')) trimmed = trimmed[1..];
+        if (trimmed.Length == 0) return;
+        if (trimmed.StartsWith('.') || trimmed.EndsWith('.') || trimmed.Contains(".."))
+            throw ParseFailure("pathSyntax", $"path '{path}' contains an empty segment; use a.b, not a..b or a.");
+        foreach (var segment in trimmed.Split('.'))
+        {
+            var bracket = segment.IndexOf('[');
+            if (bracket < 0) continue;
+            if (bracket == 0 || !TryIndexes(segment[bracket..], out _))
+                throw ParseFailure("pathSyntax", $"path '{path}' has an invalid array segment '{segment}'; use name[index].");
         }
     }
 
@@ -441,18 +514,22 @@ public sealed class JsonParseNode : IVisionNodeExecutor
                 return (text, count, true);
 
             case JsonValue value when value.TryGetValue<long>(out var integer):
-                return (Convert.ToDouble(integer, CultureInfo.InvariantCulture), count, true);
+                return kind is "auto" or "number"
+                    ? (Convert.ToDouble(integer, CultureInfo.InvariantCulture), count, true)
+                    : (null, count, false);
 
             case JsonValue value when value.TryGetValue<decimal>(out var decimalValue):
-                return (Convert.ToDouble(decimalValue, CultureInfo.InvariantCulture), count, true);
+                return kind is "auto" or "number"
+                    ? (Convert.ToDouble(decimalValue, CultureInfo.InvariantCulture), count, true)
+                    : (null, count, false);
 
             case JsonValue value when value.TryGetValue<double>(out var number):
                 if (!double.IsFinite(number))
                     throw new InvalidOperationException($"value.jsonParse path '{Display(path)}' holds a non-finite number.");
-                return (number, count, true);
+                return kind is "auto" or "number" ? (number, count, true) : (null, count, false);
 
             case JsonValue value when value.TryGetValue<bool>(out var booleanValue):
-                return (booleanValue, count, true);
+                return kind is "auto" or "boolean" ? (booleanValue, count, true) : (null, count, false);
 
             case null:
                 return (null, count, kind == "auto");

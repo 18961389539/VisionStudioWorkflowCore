@@ -27,10 +27,13 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
 
         var key = node.GetString("operator", "abs").Trim();
         var op = JlImageOperations.Resolve(key);
+        var maxOutputPixels = node.GetInt("maxOutputPixels", 100_000_000);
+        if (maxOutputPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("jlvision.imageOp maxOutputPixels must be within 1000..500000000.");
 
         OperatorParameterForms.Validate(node);
         if (ImageOperationGeometry.IsSpatial(node))
-            return ValueTask.FromResult(ImageOperationGeometry.Execute(source, node, key, cancellationToken));
+            return ValueTask.FromResult(ImageOperationGeometry.Execute(source, node, key, cancellationToken, maxOutputPixels));
 
         // 参数守卫：把所有共用数值参数先做有限性校验，避免原生算子拿到 NaN/Inf 才报错。
         CoordinateValidation.RequireNonEmpty(key, "operator");
@@ -47,6 +50,25 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
             throw new InvalidOperationException(
                 $"JLVision operator '{key}' requires a real (CV_32F) image; the input is {source.Mat.Type()}. " +
                 "Chain a convertType=real step first (this node exposes convertType as well).");
+        if (op.Pixels == JlPixelKind.UnitReal && key is "asin" or "acos")
+        {
+            // asin/acos 的定义域是 [-1,1]。原生实现遇到越界值会返回 NaN，而 NaN 继续流经
+            // 后续滤波/匹配才炸，现场很难回溯到这张输入图，所以在原生调用前拒绝并点名算子。
+            source.Mat.GetArray(out float[] unitRealSamples);
+            var firstInvalid = Array.FindIndex(unitRealSamples, value => !float.IsFinite(value) || value < -1f || value > 1f);
+            if (firstInvalid >= 0)
+                throw new InvalidOperationException(
+                    $"jlvision.imageOp.unitRealDomain: operator '{key}' requires every pixel in [-1, 1]; sample {firstInvalid} is {unitRealSamples[firstInvalid]:0.######}. Normalize the real image first.");
+        }
+        if (key.StartsWith("genImage", StringComparison.Ordinal))
+        {
+            // 生成尺寸来自 size/size2；32768 单轴在平方后立刻变成 10 亿像素。
+            var generatedWidth = Math.Max(1, (int)Math.Round(size));
+            var generatedHeight = Math.Max(1, (int)Math.Round(size2));
+            if ((long)generatedWidth * generatedHeight > maxOutputPixels)
+                throw new InvalidOperationException(
+                    $"jlvision.imageOp.outputPixelBudgetExceeded: operator '{key}' would allocate {generatedWidth}x{generatedHeight} ({((long)generatedWidth * generatedHeight)} px), above maxOutputPixels={maxOutputPixels}.");
+        }
 
         using var third = key is "compose3" or "rgb3ToGray" ? JLVisionImages.FromMat(context.RequireImage("image3").Mat) : null;
         if (third is not null)

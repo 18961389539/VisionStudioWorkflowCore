@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 
 namespace VisionStudio.Engine.Tests;
 
@@ -128,6 +129,51 @@ public sealed class PluginLifetimeTests
         Assert.Equal("2.0.0", node.ToolIdentity?.Version);
         Assert.IsAssignableFrom<IVisionNodeExecutor>(node.Factory());
     }
+
+    [Fact]
+    public async Task MathOffset_AddsFiniteValuesAndRejectsNonFiniteOrOverflow()
+    {
+        var tool = new VisionStudio.Plugin.Sample.AddOffsetTool();
+        var definition = OffsetDefinition(10);
+        var context = new NodeExecutionContext(new Dictionary<string, VisionValue> { ["value"] = VisionValue.Double(2.5) });
+
+        var result = await tool.ExecuteAsync(context, definition, CancellationToken.None);
+        Assert.Equal(12.5, result.Outputs["value"].Require<double>("value"), 3);
+        Assert.True(result.Outputs["isFinite"].Require<bool>("isFinite"));
+
+        var nan = new NodeExecutionContext(new Dictionary<string, VisionValue> { ["value"] = VisionValue.Double(double.NaN) });
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tool.ExecuteAsync(nan, definition, CancellationToken.None).AsTask());
+
+        var overflow = new NodeExecutionContext(new Dictionary<string, VisionValue> { ["value"] = VisionValue.Double(double.MaxValue) });
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tool.ExecuteAsync(overflow, OffsetDefinition(double.MaxValue), CancellationToken.None).AsTask());
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            tool.ExecuteAsync(context, definition, cancelled.Token).AsTask());
+    }
+
+    [Fact]
+    public async Task MathOffset_IsStatelessUnderConcurrentExecution()
+    {
+        var tool = new VisionStudio.Plugin.Sample.AddOffsetTool();
+        var tasks = Enumerable.Range(0, 32).Select(index => Task.Run(async () =>
+        {
+            var result = await tool.ExecuteAsync(
+                new NodeExecutionContext(new Dictionary<string, VisionValue> { ["value"] = VisionValue.Double(index) }),
+                OffsetDefinition(100), CancellationToken.None);
+            Assert.Equal(index + 100d, result.Outputs["value"].Require<double>("value"), 3);
+            Assert.True(result.Outputs["isFinite"].Require<bool>("isFinite"));
+        }));
+
+        await Task.WhenAll(tasks);
+    }
+
+    private static NodeDefinition OffsetDefinition(double offset)
+        => new("math", "math.offset", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>($$"""{"offset":{{offset.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}"""));
 
     [Fact]
     public async Task PerNodeFactory_IsolatesExecutorsPerWorkflowScope()

@@ -55,7 +55,7 @@ internal static class ResultFileWriter
             try
             {
                 usedAttempts = attempt;
-                await File.WriteAllBytesAsync(temp, payload, cancellationToken).ConfigureAwait(false);
+                await SaveImageNode.WriteDurableAsync(temp, payload, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 for (var suffix = 0; ; suffix++)
                 {
@@ -79,14 +79,16 @@ internal static class ResultFileWriter
             finally { SaveImageNode.TryDelete(temp); }
         }
         var diagnostics = NodeCompletionGuards.BuildDiagnostics(node.Type, level, 0, usedAttempts,
-            ("path", path), ("format", format), ("bytesWritten", payload.Length), ("conflictPolicy", policy));
+            ("path", path), ("format", format), ("bytesWritten", payload.Length), ("conflictPolicy", policy),
+            ("persisted", true), ("published", true));
         return new(new Dictionary<string, VisionValue>
         {
             ["path"] = VisionValue.String(path), ["bytesWritten"] = VisionValue.Integer(payload.Length),
             ["format"] = VisionValue.String(format), ["valueType"] = VisionValue.String(value.Type.ToString()),
+            ["persisted"] = VisionValue.Boolean(true), ["published"] = VisionValue.Boolean(true),
             ["warningCount"] = VisionValue.Integer(0), ["attemptCount"] = VisionValue.Integer(usedAttempts), ["diagnostics"] = VisionValue.String(diagnostics)
         }, new Dictionary<string, object?> { ["path"] = path, ["format"] = format, ["bytesWritten"] = payload.Length,
-            ["attemptCount"] = usedAttempts, ["diagnostics"] = diagnostics });
+            ["persisted"] = true, ["published"] = true, ["attemptCount"] = usedAttempts, ["diagnostics"] = diagnostics });
     }
 
     internal static string Choice(NodeDefinition node, string name, string fallback, params string[] choices)

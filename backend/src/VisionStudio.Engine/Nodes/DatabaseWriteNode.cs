@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using VisionStudio.Abstractions;
@@ -52,9 +53,24 @@ public sealed class DatabaseWriteNode(IResultRecordStore? store = null) : IVisio
             IVisionFrameSet frames => new { frames.GroupId, frames.TimestampBasis, frames.TriggerSkewUs, frames.WithinTolerance, cameras = frames.Frames.Keys.Order().ToArray() },
             _ => value.Value
         };
-        var payload = System.Text.Json.JsonSerializer.Serialize(new { type = value.Type.ToString(), value = serializable });
-        var payloadBytes = System.Text.Encoding.UTF8.GetByteCount(payload);
-        var payloadSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        // Bound the serializer itself: the size gate must reject an oversized payload while it is
+        // being written instead of allocating the complete intermediate JSON first.
+        var bounded = new BoundedBufferWriter(maxBytes);
+        try
+        {
+            using var json = new System.Text.Json.Utf8JsonWriter(bounded, new System.Text.Json.JsonWriterOptions { MaxDepth = 64 });
+            System.Text.Json.JsonSerializer.Serialize(json, new { type = value.Type.ToString(), value = serializable },
+                new System.Text.Json.JsonSerializerOptions { MaxDepth = 64 });
+        }
+        catch (System.Text.Json.JsonException ex)
+        {
+            throw new InvalidOperationException(
+                $"output.database payload cannot be serialized within MaxDepth=64 (maxPayloadBytes={maxBytes}): {SecretRedaction.Redact(ex.Message)}", ex);
+        }
+        var payloadBytesArray = bounded.WrittenSpan.ToArray();
+        var payload = Encoding.UTF8.GetString(payloadBytesArray);
+        var payloadBytes = payloadBytesArray.Length;
+        var payloadSha256 = Convert.ToHexString(SHA256.HashData(payloadBytesArray)).ToLowerInvariant();
         var recordKeyNormalizationVersion = "v1-trim";
         var imageSummaryOnly = value.Value is IVisionImage or IVisionFrameSet;
         if (payloadBytes > maxBytes)
@@ -80,14 +96,19 @@ public sealed class DatabaseWriteNode(IResultRecordStore? store = null) : IVisio
         var recordId = record.Id;
         var reused = false;
         var conflict = false;
+        var committedPayloadSha256 = payloadSha256;
         try
         {
             if (idempotencyKey.Length == 0)
                 await target.AppendAsync(record, cancellationToken).ConfigureAwait(false);
             else if (conflictPolicy == "reuse")
-                (recordId, payloadBytes, reused) = await target.AppendIdempotentAsync(record, idempotencyKey, cancellationToken).ConfigureAwait(false);
+            {
+                (recordId, payloadBytes, reused, committedPayloadSha256) = await target.AppendIdempotentAsync(record, idempotencyKey, cancellationToken).ConfigureAwait(false);
+            }
             else
-                (recordId, payloadBytes, reused, conflict) = await target.AppendCheckedIdempotentAsync(record, idempotencyKey, cancellationToken).ConfigureAwait(false);
+            {
+                (recordId, payloadBytes, reused, conflict, committedPayloadSha256) = await target.AppendCheckedIdempotentAsync(record, idempotencyKey, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -96,7 +117,9 @@ public sealed class DatabaseWriteNode(IResultRecordStore? store = null) : IVisio
         catch (Exception ex)
         {
             // 附带数据集与记录 id：写入失败时现场需要用它去核对是否半条落库。
-            throw new InvalidOperationException($"output.database failed to append record {record.Id} to dataset '{dataset}': {ex.Message}", ex);
+            // 存储异常文本可能包含连接串/口令，对外只保留脱敏后的原因。
+            throw new InvalidOperationException(
+                $"output.database failed to append record {record.Id} to dataset '{dataset}': {SecretRedaction.Redact(ex.Message)}", ex);
         }
 
         var conflictMessage = conflict
@@ -112,7 +135,8 @@ public sealed class DatabaseWriteNode(IResultRecordStore? store = null) : IVisio
             ("reused", reused),
             (reused ? "requestedRecordKey" : "recordKey", recordKey),
             ("payloadBytes", payloadBytes),
-            ("payloadSha256", payloadSha256),
+            ("requestedPayloadSha256", payloadSha256),
+            ("committedPayloadSha256", committedPayloadSha256),
             ("recordKeyNormalizationVersion", recordKeyNormalizationVersion),
             ("imageSummaryOnly", imageSummaryOnly),
             (reused ? "requestedValueType" : "valueType", value.Type.ToString()),
@@ -124,7 +148,9 @@ public sealed class DatabaseWriteNode(IResultRecordStore? store = null) : IVisio
             ["reused"] = VisionValue.Boolean(reused),
             ["dataset"] = VisionValue.String(dataset),
             ["payloadBytes"] = VisionValue.Integer(payloadBytes),
-            ["payloadSha256"] = VisionValue.String(payloadSha256),
+            ["payloadSha256"] = VisionValue.String(committedPayloadSha256),
+            ["requestedPayloadSha256"] = VisionValue.String(payloadSha256),
+            ["committedPayloadSha256"] = VisionValue.String(committedPayloadSha256),
             ["recordKeyNormalizationVersion"] = VisionValue.String(recordKeyNormalizationVersion),
             ["imageSummaryOnly"] = VisionValue.Boolean(imageSummaryOnly),
             ["idempotencyConflict"] = VisionValue.Boolean(conflict),
@@ -137,7 +163,8 @@ public sealed class DatabaseWriteNode(IResultRecordStore? store = null) : IVisio
             ["reused"] = reused,
             [reused ? "requestedRecordKey" : "recordKey"] = recordKey,
             ["payloadBytes"] = payloadBytes,
-            ["payloadSha256"] = payloadSha256,
+            ["requestedPayloadSha256"] = payloadSha256,
+            ["committedPayloadSha256"] = committedPayloadSha256,
             ["recordKeyNormalizationVersion"] = recordKeyNormalizationVersion,
             ["imageSummaryOnly"] = imageSummaryOnly,
             ["diagnostics"] = diagnostics
@@ -150,5 +177,49 @@ public sealed class DatabaseWriteNode(IResultRecordStore? store = null) : IVisio
             summary["idempotencyWarning"] = conflictMessage;
         }
         return new NodeExecutorResult(outputs, summary);
+    }
+
+    /// <summary>
+    /// IBufferWriter that refuses to grow past a byte budget, so a huge value fails while the
+    /// serializer is writing instead of producing a complete oversized intermediate payload.
+    /// </summary>
+    private sealed class BoundedBufferWriter(int limit) : IBufferWriter<byte>
+    {
+        private byte[] _buffer = new byte[Math.Min(limit, 4096)];
+        private int _written;
+
+        public ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
+
+        public void Advance(int count)
+        {
+            if (count < 0 || _written + count > _buffer.Length || _written + count > limit)
+                throw BudgetExceeded();
+            _written += count;
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsMemory(_written);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsSpan(_written);
+        }
+
+        private void EnsureCapacity(int sizeHint)
+        {
+            var hint = sizeHint <= 0 ? 256 : sizeHint;
+            if (_written + hint > limit)
+                throw BudgetExceeded();
+            if (_buffer.Length - _written >= hint) return;
+            var target = Math.Min(limit, Math.Max(_written + hint, _buffer.Length * 2));
+            Array.Resize(ref _buffer, target);
+        }
+
+        private static InvalidOperationException BudgetExceeded()
+            => new("output.database payload exceeds maxPayloadBytes during serialization; store a summary instead of the full object.");
     }
 }

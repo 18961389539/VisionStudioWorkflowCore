@@ -45,20 +45,22 @@ internal static class CSharpScriptCatalog
             [
                 new("source", "Script Source", "textarea", DefaultSource, Group: "Script",
                     Description: "C# script body. Use Input.Number/Integer/Boolean/Text/Numbers/Points, Image (Mat), Output.Result/Number/Text/Boolean/Json/Image, Log and Fail. Top-level return also becomes result when Output.Result is not set. Use a using block or explicit Dispose for working Mats; top-level 'using var' declarations are not accepted by the Roslyn script parser in this build."),
-                new("scriptApproved", "Script Approved", "boolean", false, Group: "Approval",
-                    Description: "Hard approval gate. The node refuses to compile or run any script until the exact source has been reviewed and this is enabled."),
-                new("approvedSourceSha256", "Approved Source SHA-256", "text", "", Group: "Approval",
-                    Description: "64-character SHA-256 of the UTF-8 script source. Approval is bound to these exact bytes; editing the source invalidates it. #r/#load/#line remain forbidden even after approval."),
                 new("timeoutMs", "Timeout (ms)", "number", 250, 10, 10_000, 10, Unit: "ms", Group: "Limits",
                     Description: "Wall-clock budget checked at injected loop/function ticks. InProcess cannot interrupt native or BCL calls that do not yield. WorkerProcess also has a separate IPC timeout that can terminate the worker."),
                 new("maxTicks", "Maximum Ticks", "number", 1_000_000, 100, 100_000_000, 1_000, Group: "Limits",
                     Description: "Maximum loop/function ticks before the script is stopped. The rewriter inserts a tick at every loop body and function entry."),
                 new("maxOutputBytes", "Maximum Output Bytes", "number", 65_536, 1, 1_048_576, 1, Unit: "bytes", Group: "Limits",
-                    Description: "Maximum UTF-8 size of Output.Text/Output.Json; structured data must use valid JSON."),
+                    Description: "Maximum UTF-8 size of Output.Result/Text/Json; structured data must use valid JSON. Result numbers must be finite."),
                 new("maxImagePixels", "Maximum Image Pixels", "number", 16_777_216, 1, 100_000_000, 1, Unit: "px", Group: "Limits",
-                    Description: "Maximum input/output image pixel count. Reject oversized Mat objects before they can exhaust the host.")
-            ],
-            "Run trusted C# code with typed inputs and an optional OpenCV Mat image. Image input is cloned; image output is owned by the result. The runtime references only a minimal BCL surface plus OpenCvSharp and VisionStudio.Scripting; file/network/reflection/process/threading APIs and #r/#load directives are rejected by a syntax-tree denylist (unlisted APIs are allowed). Loops and function entries receive a cooperative tick budget. Set Output.Result/Number/Text/Boolean/Json/Image or return a primitive value; at least one output is required. The host can run scripts in-process or in a worker process; the supplied production configuration defaults to WorkerProcess, but deployments may override it. Neither mode is a hard OS sandbox; imported workflows containing scripts require approval. algorithmBackend=roslyn.",
+                    Description: "Maximum input/output image pixel count. The budget is checked before the input Mat is cloned and again for the output."),
+                new("maxInputItems", "Maximum List Items", "number", 100_000, 1, 10_000_000, 1, Group: "Limits",
+                    Description: "Maximum item count for NumberList/PointList/StringList inputs; oversized lists are rejected instead of copied into the script."),
+                new("maxSourceBytes", "Maximum Source Bytes", "number", 262_144, 1_024, 4_194_304, 1, Unit: "bytes", Group: "Limits",
+                    Description: "Maximum UTF-8 source size compiled by Roslyn. Lower it for locked-down stations; the cache is LRU-bounded to 64 compiled scripts.")
+            
+                ,new("approvedSourceSha256", "Approved Source Sha256", "text", "", Group: "Advanced", Internal: true, Description: "Read by the executor; exposed for tuning and traceability."),
+                new("scriptApproved", "Script Approved", "boolean", false, Group: "Advanced", Internal: true, Description: "Read by the executor; exposed for tuning and traceability."),],
+            "Run trusted C# code with typed inputs and an optional OpenCV Mat image. Image input is cloned after the pixel budget is checked; image output is owned by the result. Working Mats created through CreateMat/Track are disposed on success, failure and timeout. Input lists, source bytes, output strings/JSON and image pixels are bounded; Result numbers must be finite. The runtime references only a minimal BCL surface plus OpenCvSharp and VisionStudio.Scripting; file/network/reflection/process/threading APIs and #r/#load directives are rejected by a syntax-tree denylist (unlisted APIs are allowed). Loops and function entries receive a cooperative tick budget. Set Output.Result/Number/Text/Boolean/Json/Image or return a primitive value; at least one output is required. The host can run scripts in-process or in a worker process; the supplied production configuration defaults to WorkerProcess, but deployments may override it. Neither mode is a hard OS sandbox. Approval is server-side only: the host stores the exact source SHA-256 with approver, role, timestamp and revocation; the workflow cannot approve itself. algorithmBackend=roslyn.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false, ExecutionMode: VisionExecutionMode.WorkflowCore),
             Actions: [], Frames: [new(NodeImageFramePolicy.NewSpatialFrame, InputPort: "image", FrameLabel: "script output frame")])
     ];

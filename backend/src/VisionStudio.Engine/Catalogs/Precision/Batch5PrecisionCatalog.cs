@@ -66,6 +66,9 @@ public static class Batch5PrecisionCatalog
                 new("inputCount", VisionDataType.Integer),
                 new("truncated", VisionDataType.Boolean),
                 new("found", VisionDataType.Boolean),
+                new("sampledCount", VisionDataType.Integer),
+                new("topologyChangeCount", VisionDataType.Integer),
+                new("samplingJson", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
             ],
             [
@@ -104,6 +107,7 @@ public static class Batch5PrecisionCatalog
                 new("inputCount", VisionDataType.Integer),
                 new("droppedCount", VisionDataType.Integer),
                 new("truncated", VisionDataType.Boolean),
+                new("sourceIndicesJson", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
             ],
             [
@@ -122,7 +126,8 @@ public static class Batch5PrecisionCatalog
                 new("windowY", "Window Y (-1=off)", "number", -1, -1, 100000, 1, Unit: "px", Group: "Position", Description: "Position-window origin Y; bounding-box center must fall inside the window."),
                 new("windowWidth", "Window Width", "number", 0, 0, 100000, 1, Unit: "px", Group: "Position", Description: "Position-window width in pixels; 0 disables the window."),
                 new("windowHeight", "Window Height", "number", 0, 0, 100000, 1, Unit: "px", Group: "Position", Description: "Position-window height in pixels; 0 disables the window."),
-                new("maxCount", "Max Contours", "number", 200, 1, 2000, 1, Group: "Limit", Description: "Hard cap on kept contours (1..2000). truncated is true only when qualifying contours exceed this cap; ordinary filtering does not count as truncation.")
+                new("maxCount", "Max Contours", "number", 200, 1, 2000, 1, Group: "Limit", Description: "Hard cap on kept contours (1..2000). truncated is true only when qualifying contours exceed this cap; ordinary filtering does not count as truncation."),
+                new("failOnTruncate", "Fail On Truncation", "boolean", false, Group: "Limit", Description: "When enabled, exceeding maxCount fails atomically instead of emitting a partial contour list.")
             ],
             "Filter an existing Contour list by area, circularity, hierarchy and a position window (bbox center inside the window). Wire: contours → filtered contours; compose after contour.extract (no re-extraction). Over-strict gates clear the list; window must share the image coordinate frame.",
             "builtin",
@@ -149,6 +154,8 @@ public static class Batch5PrecisionCatalog
                 new("aspectRatio", VisionDataType.Double),
                 new("equivalentDiameter", VisionDataType.Double),
                 new("geometryValid", VisionDataType.Boolean), new("invalidFields", VisionDataType.String),
+                new("metadataConsistent", VisionDataType.Boolean), new("metadataMismatchedCount", VisionDataType.Integer),
+                new("geometrySource", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
             ],
             [
@@ -160,7 +167,11 @@ public static class Batch5PrecisionCatalog
                     new("Last", "last"),
                     new("By index", "index")
                 ], Group: "Selection", Description: "Which contour the scalar outputs describe: largest/smallest area, first/last in the list, or an explicit index."),
-                new("index", "Index", "number", 0, 0, 100000, 1, Group: "Selection", VisibleWhen: new("selectBy", ["index"]), Description: "Zero-based position in the input list, used only when Select = by index; out of range fails.")
+                new("index", "Index", "number", 0, 0, 100000, 1, Group: "Selection", VisibleWhen: new("selectBy", ["index"]), Description: "Zero-based position in the input list, used only when Select = by index; out of range fails."),
+                new("metadataPolicy", "Metadata Consistency", "select", "report",
+                    Options: [new("Report mismatches", "report"), new("Reject mismatches", "reject")],
+                    Group: "Validation",
+                    Description: "Compares declared Area/Perimeter/BoundingBox with the current point list. report flags metadataConsistent=false (expected after point subsampling); reject fails explicitly.")
             ],
             "Compute derived contour geometry (centroid, min-area rotated rectangle, solidity, extent, aspect ratio, equivalent diameter) with strict selectBy/index checks, scalar ports for the selected contour, overlays and diagnostics. Area is geometric contour area, not the foreground pixel count returned by region.fromMask. Empty input or contours with fewer than 3 points fail.",
             "builtin",
@@ -189,6 +200,10 @@ public static class Batch5PrecisionCatalog
                 new("effectiveSampleWidth", VisionDataType.Integer),
                 new("fallbackUsed", VisionDataType.Boolean),
                 new("fallbackReason", VisionDataType.String),
+                new("filterBackend", VisionDataType.String, Required: false), new("effectiveSigma", VisionDataType.Double, Required: false),
+                new("contrastUnit", VisionDataType.String, Required: false),
+                new("normalizationMode", VisionDataType.String, Required: false),
+                new("sourceBitDepth", VisionDataType.Integer, Required: false),
                 new("searchLine", VisionDataType.Line2D),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
             ],
@@ -254,7 +269,11 @@ public static class Batch5PrecisionCatalog
                 new("ignoredCount", VisionDataType.Integer, Required: false),
                 new("searchLine", VisionDataType.Line2D),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
-            ],
+            
+                ,new("angleUncertaintyAvailable", VisionDataType.Boolean, Required: false),
+                new("angleUncertaintyKind", VisionDataType.String, Required: false),
+                new("caliperDiagnosticsJson", VisionDataType.String, Required: false),
+                new("caliperDiagnosticsTruncated", VisionDataType.Boolean, Required: false),],
             [
                 new("startX", "Start X", "number", 120, -10000000, 10000000, 1, Unit: "px", Group: "Search Line", Description: "Search-line start X in image pixels before the optional rigid transform.") { OverriddenByPorts = ["searchLine"] },
                 new("startY", "Start Y", "number", 240, -10000000, 10000000, 1, Unit: "px", Group: "Search Line", Description: "Search-line start Y in image pixels before the optional rigid transform.") { OverriddenByPorts = ["searchLine"] },
@@ -296,7 +315,7 @@ public static class Batch5PrecisionCatalog
                     Description: "Default all prevents outlier rejection from hiding defects. robust explicitly accepts the post-rejection RMS."),
                 new("minAxialCoverageRatio", "Min Axial Coverage (0=off)", "number", 0, 0, 1, 0.05, Group: "Fit",
                     Description: "Require the used edge points to span at least this fraction of the caliper span. Count alone is not enough: three clustered points can fit a numerically stable line that says nothing about the measured edge."),
-                new("extrapolatePx", "Extrapolate Line (0=off)", "number", 0, 0, 100000, 0.5, Unit: "px", Group: "Output",
+                new("extrapolatePx", "Extrapolate Line (0=off)", "number", 0, 0, 100000, 0.5, Unit: "px", Group: "Fit",
                     Description: "Extend the fitted line this far on both ends into extrapolatedLine without changing line. fitSpan/requestedSpan/lineSpan make the measured versus extrapolated extent explicit so downstream position checks cannot mistake an extrapolated segment for measured support.")
             ,
                 ],
@@ -338,7 +357,12 @@ public static class Batch5PrecisionCatalog
                 new("ignoredCount", VisionDataType.Integer, Required: false),
                 new("diagnostics", VisionDataType.String),
                 new("next", VisionDataType.Control)
-            ],
+            
+                ,new("angleDirection", VisionDataType.String, Required: false),
+                new("coverageDefinition", VisionDataType.String, Required: false),
+                new("deviationFilterStage", VisionDataType.String, Required: false),
+                new("physicalCoverageDeg", VisionDataType.Double, Required: false),
+                new("postfitDeviationExceeded", VisionDataType.Boolean, Required: false),],
             [
                 new("centerX", "Center X", "number", 320, -10000000, 10000000, 1, Unit: "px", Group: "Nominal Circle", Description: "Nominal circle center X in image pixels before optional rigid transform.") { OverriddenByPorts = ["circle"] },
                 new("centerY", "Center Y", "number", 240, -10000000, 10000000, 1, Unit: "px", Group: "Nominal Circle", Description: "Nominal circle center Y in image pixels before optional rigid transform.") { OverriddenByPorts = ["circle"] },
@@ -398,9 +422,9 @@ public static class Batch5PrecisionCatalog
                 new("acceptanceMetric", "Acceptance Metric", "select", "all", Group: "Fit", Options:
                     [new("All points (maximum residual)", "all"), new("Robust inliers (RMS)", "robust")],
                     Description: "Default all keeps real local defects in the quality gate even when robust fitting excludes them."),
-                new("minCoverageDeg", "Minimum Angular Coverage (0=off)", "number", 0, 0, 360, 1, Unit: "deg", Group: "Coverage",
+                new("minCoverageDeg", "Minimum Angular Coverage (0=off)", "number", 0, 0, 360, 1, Unit: "deg", Group: "Arc",
                     Description: "Require the used spokes to cover this angular span (360 minus the largest gap). Count alone lets a few spokes bunched on a short arc drive the fit."),
-                new("maxAngularGapDeg", "Max Angular Gap (0=off)", "number", 0, 0, 360, 1, Unit: "deg", Group: "Coverage",
+                new("maxAngularGapDeg", "Max Angular Gap (0=off)", "number", 0, 0, 360, 1, Unit: "deg", Group: "Arc",
                     Description: "Reject the fit when the largest angular hole between used spokes exceeds this, even if total coverage passes.")
             ],
             "Caliper circle measurement with selectable radial sampling, edge direction, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale. For UInt16 sources inputBitDepth selects the normalization: auto keeps the legacy full-range 1/257 mapping, while 10/12/14/16 maps 0..(2^bits-1) to 0..255 so minContrast is physically comparable. sourceBitDepth/normalizationMode/grayScale/contrastUnit (8-bit-gray-levels) record the actual conversion; the 8-bit path is unchanged. Each radial segment is clipped to the image while preserving its direction. Optional rigid px-to-px transform maps the reference circle input/nominal center and arc angles into the current image; do not also supply an already corrected circle. ROI inputs are already in current image coordinates. Without transform the optional circle input is used directly in the current image. The minimum valid caliper gate is checked after outlier rejection.",
@@ -434,7 +458,13 @@ public static class Batch5PrecisionCatalog
                 new("evaluationState", VisionDataType.String),
                 new("count", VisionDataType.Integer),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
-            ],
+            
+                ,new("angleCoverageDeg", VisionDataType.Double, Required: false),
+                new("coveragePassed", VisionDataType.Boolean, Required: false),
+                new("eccentricity", VisionDataType.Double, Required: false),
+                new("eccentricityPassed", VisionDataType.Boolean, Required: false),
+                new("rejectedPointCount", VisionDataType.Integer, Required: false),
+                new("rejectedPointIndicesJson", VisionDataType.String, Required: false),],
             [
                 new("selectBy", "Select", "select", "largest", Options:
                 [
@@ -448,7 +478,15 @@ public static class Batch5PrecisionCatalog
                 new("maxRmsError", "Max RMS Radial Error (0=off)", "number", 0, 0, 100000, 0.05, Group: "Quality",
                     Description: "Optional gate on the RMS radial residual of all selected contour points. 0 disables."),
                 new("maxRadialError", "Max Single Radial Error (0=off)", "number", 0, 0, 100000, 0.05, Group: "Quality",
-                    Description: "Optional gate on the worst single radial residual, so one stray edge point cannot hide behind a small RMS. 0 disables.")
+                    Description: "Optional gate on the worst single radial residual, so one stray edge point cannot hide behind a small RMS. 0 disables."),
+                new("robustFit", "Robust Fit (MAD)", "boolean", false, Group: "Quality",
+                    Description: "Iteratively rejects points whose true nearest-ellipse residual is an outlier before the final fit."),
+                new("minInlierRatio", "Min Inlier Ratio", "number", 0.5, 0.001, 1, 0.05, Group: "Quality",
+                    Description: "Minimum fraction of points that must survive robust rejection when robustFit is enabled."),
+                new("minAngleCoverageDeg", "Min Angle Coverage (0=off)", "number", 0, 0, 359, 1, Unit: "deg", Group: "Quality",
+                    Description: "Reject ellipses whose supporting points span less than this parametric angle. 0 disables the gate."),
+                new("maxEccentricity", "Max Eccentricity (0=off)", "number", 0, 0, 1, 0.01, Group: "Quality",
+                    Description: "Reject overly elongated ellipses (0=circle, 1=degenerate). 0 disables the gate.")
             ],
             "Fit an ellipse to a contour (needs >= 5 non-collinear points). Output is the rotated rectangle of the ellipse: width = major axis, height = minor axis, angle = major-axis direction (degrees, CCW), plus axisMod180/semi axes/axisRatio and diagnostics. Selected contour is reported as selectedIndex with candidateCount and selectionMetric=contour-area; largest/smallest break ties by lower index so repeated runs pick the same contour. Quality gates maxRmsError/maxRadialError return found=false with reason=rms-exceeded|radial-error-exceeded while keeping residuals for review; gates off yields evaluationState=not-evaluated. Strict selectBy/index validation.",
             "builtin",
@@ -627,7 +665,15 @@ public static class Batch5PrecisionCatalog
                 new("referenceComplete", VisionDataType.Boolean, Required: false),
                 new("diagnostics", VisionDataType.String),
                 new("next", VisionDataType.Control)
-            ],
+            
+                ,new("imageCoverage", VisionDataType.Double, Required: false),
+                new("poseValidityReason", VisionDataType.String, Required: false),
+                new("roiPixelCount", VisionDataType.Integer, Required: false),
+                new("roiVersion", VisionDataType.String, Required: false),
+                new("referenceHashVerified", VisionDataType.Boolean, Required: false),
+                new("referenceHashStatus", VisionDataType.String, Required: false),
+                new("referenceRoiVersionMatch", VisionDataType.Boolean, Required: false),
+                new("referenceRoiVersionStatus", VisionDataType.String, Required: false),],
             [
                 new("baseX", "Base X", "number", 0, -10000000, 10000000, 0.01, Unit: "px", Group: "Base Pose",
                     Description: "Baseline pose X in pixels when the ROI parameter was authored (frozen with reference capture)."),
@@ -658,6 +704,8 @@ public static class Batch5PrecisionCatalog
                     Description: "Height in pixels of the captured reference image asset; written by reference capture, not edited by hand."),
                 new("referenceHash", "Reference SHA-256", "text", null, Group: "Reference Capture", Internal: true,
                     Description: "SHA-256 of the captured PNG bytes; written together with image/size/pose/ROI version/time in one atomic capture result."),
+                new("referenceRoiVersion", "Reference ROI Version", "text", null, Group: "Reference Capture", Internal: true,
+                    Description: "Stable short hash of the ROI used at capture. Correction compares it with the current ROI and reports referenceRoiVersionMatch."),
                 new("debugImagePreviewOnly", "Debug Preview Only", "boolean", false, Group: "Reference Capture", Internal: true,
                     Description: "Validation-mode flag: return the debug image without requiring a ROI yet.")
             ,
@@ -673,7 +721,8 @@ public static class Batch5PrecisionCatalog
              new("approximation", "Approximation", "select", "simple", Group: "Contour", Options: [new("Simple", "simple"), new("None", "none")], Description: "Simple compresses collinear points, None keeps every boundary pixel."),
              new("minArea", "Minimum Area", "number", 0, 0, 1000000000, 1, Group: "Filter", Description: "Drop contours whose area is below this value; filters segmentation speckle."),
              new("maxContours", "Max Contours", "number", 512, 1, 4096, 1, Group: "Limits", Description: "Hard budget; exceeding it fails instead of silently truncating the list.") { Integer = true },
-             new("maxPoints", "Max Points Per Contour", "number", 5000, 3, 200000, 1, Group: "Limits", Description: "Hard budget per contour; exceeding it fails so a noisy mask cannot blow up downstream measurement.") { Integer = true }],
+             new("maxPoints", "Max Points Per Contour", "number", 5000, 3, 200000, 1, Group: "Limits", Description: "Hard budget per contour; exceeding it fails so a noisy mask cannot blow up downstream measurement.") { Integer = true },
+             new("maxTotalPoints", "Max Total Points", "number", 2000000, 1000, 50000000, 1, Group: "Limits", Description: "Total point budget across contours that pass minArea; exceeding it fails atomically before any managed contour is built.") { Integer = true }],
             "Extract contours from an 8-bit mask or a float probability map. Threshold and inversion use the same rules as region.fromMask. Contour area is geometric and differs from the foreground pixel count reported by region.fromMask. External retrieval drops holes. With holes keeps parent links between retained contours; odd hierarchy depths are holes, and foreground islands inside holes are not. minArea removes speckle, and exceeding the configured contour or point limit fails the node.", Capabilities: new VisionToolCapabilities(SupportsParallel: false, ExecutionMode: VisionExecutionMode.WorkflowCore), Actions: [])
     ];
 }

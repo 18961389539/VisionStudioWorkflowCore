@@ -141,17 +141,34 @@ public sealed class TextValidationNode : IVisionNodeExecutor
         else
         {
             var comparison = node.GetBool("ignoreCase", false) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var index = -1;
             pass = mode switch
             {
                 "equals" => actual.Equals(expected, comparison),
-                "contains" => actual.Contains(expected, comparison),
+                "contains" => (index = actual.IndexOf(expected, comparison)) >= 0,
                 "startswith" => actual.StartsWith(expected, comparison),
                 "endswith" => actual.EndsWith(expected, comparison),
                 _ => throw new InvalidOperationException("Text validation mode must be equals, contains, startsWith, endsWith or regex.")
             };
             if (!node.GetBool("allowEmpty", false) && (actual.Length == 0 || expected.Length == 0)) pass = false;
-            matchedText = pass ? actual : "";
-            matchedLength = matchedText.Length;
+            // Literal evidence must point at the compared fragment, not echo the whole input.
+            if (pass)
+            {
+                matchIndex = mode switch
+                {
+                    "contains" => index,
+                    "endswith" => actual.Length - expected.Length,
+                    _ => 0
+                };
+                matchedLength = expected.Length;
+                matchedText = expected;
+            }
+            else
+            {
+                matchIndex = 0;
+                matchedLength = 0;
+                matchedText = "";
+            }
             matchCount = pass ? 1 : 0;
             groupsJson = "{}";
             groupCount = 0;

@@ -63,14 +63,20 @@ public sealed class DetectionForEachNode : IVisionNodeExecutor
                 ["y"] = VisionValue.Double(0),
                 ["itemValid"] = VisionValue.Boolean(false),
                 ["failedCount"] = VisionValue.Integer(0),
+                ["failed"] = VisionValue.Integer(0),
+                ["attempted"] = VisionValue.Integer(0),
+                ["succeeded"] = VisionValue.Integer(0),
                 ["failedItemsJson"] = VisionValue.String("[]"),
+                ["failedItemsTruncated"] = VisionValue.Boolean(false),
+                ["failedItemsBytes"] = VisionValue.Integer(2),
                 ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>
             {
                 ["count"] = filtered.Length, ["inputCount"] = detections.Count, ["skippedCount"] = skippedCount,
                 ["maxItems"] = maximum, ["order"] = "input", ["step"] = step,
-                ["continueOnError"] = continueOnError, ["failedCount"] = 0, ["diagnostics"] = diag
+                ["continueOnError"] = continueOnError, ["failedCount"] = 0,
+                ["attempted"] = 0, ["succeeded"] = 0, ["failed"] = 0, ["diagnostics"] = diag
             }));
     }
 }

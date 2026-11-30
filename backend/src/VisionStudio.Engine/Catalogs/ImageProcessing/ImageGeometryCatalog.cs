@@ -32,7 +32,7 @@ public static class ImageGeometryCatalog
 
     public static IReadOnlyList<NodeCatalogItem> Items { get; } =
     [
-        new("image.flip", "Mirror Flip", "Preprocess", [Exec, Image], ImageAndSize,
+        new("image.flip", "Mirror Flip", "Preprocess", [Exec, Image], [.. ImageAndSize, new("transform", VisionDataType.Transform2D, Required: false)],
             [
                 new("mode", "Flip Mode", "select", "horizontal",
                     Options:
@@ -45,7 +45,7 @@ public static class ImageGeometryCatalog
                 new("emptyPolicy", "Empty Image Policy", "select", "fail",
                     Options: [new("Fail", "fail"), new("Passthrough", "passthrough")],
                     Description: "Behavior when the input image is empty: fail stops the graph; passthrough emits an empty 1x1 8-bit image with zero diagnostics counters.")
-            ],
+                ],
             "Exact pixel mirror with no interpolation and no size change, for inverted cameras, mirrored workpieces and template alignment. Pixel depth and channel count are preserved as-is (8/16-bit, int16, float32; 1..4 channels). Geometry that already carries coordinates (poses, ROIs, detections) must be mirrored separately with the same mode — this node only flips the image buffer.",
             "builtin"),
 
@@ -93,7 +93,9 @@ public static class ImageGeometryCatalog
                 new("mode", "Measurement Side", "select", "foreground",
                     Options: [new("Inside the mask (foreground to background)", "foreground"), new("Outside the mask (background to foreground)", "background")],
                     Description: "foreground measures each non-zero pixel's distance to the nearest zero pixel (wall thickness, skeleton pruning). background inverts the mask first and measures the free space (clearance, channel width).")
-            ],
+            
+                ,new("maskPolicy", "Mask Policy", "text", "nonzero", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("padding", "Padding", "text", "background", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Per-pixel distance to the nearest zero pixel, emitted as float32 in pixels. Requires an 8-bit single-channel mask where non-zero means foreground; color or 16-bit input must be thresholded first instead of being silently guessed. Border handling assumes pixels outside the image are background, so objects touching the frame get a distance that saturates at the frame edge — pad the mask when the true distance matters.",
             "builtin")
     ];

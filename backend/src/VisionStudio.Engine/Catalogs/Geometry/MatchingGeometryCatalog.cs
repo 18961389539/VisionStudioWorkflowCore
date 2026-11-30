@@ -36,6 +36,8 @@ public static class MatchingGeometryCatalog
                 new("pointCount", VisionDataType.Integer),
                 new("reprojRms", VisionDataType.Double),
                 new("maxError", VisionDataType.Double),
+                new("inlierReprojRms", VisionDataType.Double, Required: false), new("inlierMaxError", VisionDataType.Double, Required: false),
+                new("allReprojRms", VisionDataType.Double, Required: false), new("allMaxError", VisionDataType.Double, Required: false),
                 new("conditionNumber", VisionDataType.Double, Required: false),
                 new("maxErrorPx", VisionDataType.Double),
                 new("scaleX", VisionDataType.Double),

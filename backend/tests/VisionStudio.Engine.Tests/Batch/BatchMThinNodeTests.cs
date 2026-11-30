@@ -79,24 +79,30 @@ public sealed class BatchMThinNodeTests
     [Fact]
     public async Task SyncCapture_ValidatesParamsPartialCaptureAndToleranceGate()
     {
-        using var image = VisionImage.Own(new Mat(4, 4, MatType.CV_8UC1));
-        using var set = new VisionFrameSet(
-            "sync-1", "device-ptp", 8.25, false,
-            new Dictionary<string, IVisionImage> { ["a"] = image },
-            new Dictionary<string, VisionFrameSetFrameInfo> { ["a"] = new("a", 7, DateTimeOffset.UtcNow, 100, 9, "Mono8") });
-        var executor = new SynchronizedCaptureNode(new FakeSync(set));
-        var ok = await executor.ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"sync-1"}"""), CancellationToken.None);
+        // 每次捕获都返回全新的 FrameSet：失败路径现在会释放整组图像，
+        // 复用同一个实例会让下一次断言看到已释放对象而不是预期的门限错误。
+        static VisionFrameSet CreateSet()
+        {
+            var image = VisionImage.Own(new Mat(4, 4, MatType.CV_8UC1));
+            return new VisionFrameSet(
+                "sync-1", "device-ptp", 8.25, false,
+                new Dictionary<string, IVisionImage> { ["a"] = image },
+                new Dictionary<string, VisionFrameSetFrameInfo> { ["a"] = new("a", 7, DateTimeOffset.UtcNow, 100, 9, "Mono8") });
+        }
+        static SynchronizedCaptureNode Executor(VisionFrameSet set) => new(new FakeSync(set));
+
+        var ok = await Executor(CreateSet()).ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"sync-1"}"""), CancellationToken.None);
         Assert.Contains("camera.syncCapture", (string)ok.Outputs["diagnostics"].Value!);
         Assert.False((bool)ok.Outputs["withinTolerance"].Value!);
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await executor.ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"sync-1","requireWithinTolerance":true}"""), CancellationToken.None));
+            await Executor(CreateSet()).ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"sync-1","requireWithinTolerance":true}"""), CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await executor.ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"sync-1","minCameraCount":2}"""), CancellationToken.None));
+            await Executor(CreateSet()).ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"sync-1","minCameraCount":2}"""), CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await executor.ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"  "}"""), CancellationToken.None));
+            await Executor(CreateSet()).ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"  "}"""), CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await executor.ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"sync-1","frameTimeoutMs":1}"""), CancellationToken.None));
+            await Executor(CreateSet()).ExecuteAsync(Ctx(new()), Def("camera.syncCapture", """{"groupId":"sync-1","frameTimeoutMs":1}"""), CancellationToken.None));
     }
 
     [Fact]

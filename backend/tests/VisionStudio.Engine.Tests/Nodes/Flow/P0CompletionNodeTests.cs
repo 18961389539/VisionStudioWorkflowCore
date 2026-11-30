@@ -103,7 +103,41 @@ public sealed class P0CompletionNodeTests
         Assert.Contains("at least one connected input", empty.Message);
     }
 
+    [Fact]
+    public async Task JsonBuild_FailsBeforeBuildingAnOversizedPayload()
+    {
+        var huge = new string('x', 1000);
+        var oversizedField = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new JsonBuildNode(), "value.jsonBuild", new Dictionary<string, VisionValue>
+            {
+                ["a"] = VisionValue.String(huge)
+            }, """{"maxBytes":64}"""));
+        Assert.Contains("maxBytesExceeded", oversizedField.Message);
+        Assert.Contains("'a'", oversizedField.Message);
+
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new JsonBuildNode(), "value.jsonBuild", new Dictionary<string, VisionValue>
+            {
+                ["a"] = VisionValue.Json(new VisionJson("""{"k":1,"k":2}"""))
+            }, """{"keys":"nested"}"""));
+        Assert.Contains("duplicate key", duplicate.Message);
+    }
+
     // ------------------------------------------------------------ value.jsonParse
+
+    [Theory]
+    [InlineData("a..b")]
+    [InlineData("a.")]
+    [InlineData("a[x]")]
+    public async Task JsonParse_RejectsMalformedPathsBeforeReading(string path)
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new JsonParseNode(), "value.jsonParse", new Dictionary<string, VisionValue>
+            {
+                ["json"] = VisionValue.String("""{"a":{"b":1},"a[x]":2}""")
+            }, JsonSerializer.Serialize(new Dictionary<string, object> { ["path"] = path })));
+        Assert.Contains("pathSyntax", error.Message);
+    }
 
     [Fact]
     public async Task JsonParse_WalksPathAndConvertsTypes()
@@ -154,6 +188,20 @@ public sealed class P0CompletionNodeTests
                 new Dictionary<string, VisionValue> { ["json"] = VisionValue.String("""{"a":"abc"}""") },
                 """{"path":"a","type":"number"}"""));
         Assert.Contains("not a valid number", wrongType.Message);
+
+        var nativeNumberAsText = await Run(new JsonParseNode(), "value.jsonParse", new(inputs),
+            """{"path":"a","type":"text"}""");
+        Assert.False(nativeNumberAsText.Outputs["valid"].Require<bool>("valid"));
+        Assert.Equal("typeMismatch", nativeNumberAsText.Outputs["errorCode"].Require<string>("errorCode"));
+
+        var nativeBoolAsNumber = await Run(new JsonParseNode(), "value.jsonParse",
+            new Dictionary<string, VisionValue> { ["json"] = VisionValue.String("""{"flag":true}""") },
+            """{"path":"flag","type":"number"}""");
+        Assert.False(nativeBoolAsNumber.Outputs["valid"].Require<bool>("valid"));
+
+        var badPath = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new JsonParseNode(), "value.jsonParse", new(inputs), """{"path":"a..b"}"""));
+        Assert.Contains("pathSyntax", badPath.Message);
     }
 
     // ------------------------------------------------------------ device.readTable
@@ -207,6 +255,46 @@ public sealed class P0CompletionNodeTests
             }, """{"path":"x"}""");
             Assert.False(exhausted.Outputs["found"].Require<bool>("found"));
             Assert.Contains("outside", exhausted.Outputs["diagnostics"].Require<string>("diagnostics"));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task ReadTable_WrapModeSeparatesSinglePassFromTrueCycle()
+    {
+        var file = WriteTable("sn\nA\nB\n");
+        try
+        {
+            var resolver = new StubResolver(file);
+            var inputs = new Dictionary<string, VisionValue> { ["path"] = VisionValue.String(file) };
+
+            var first = await Run(new TableReadNode(resolver), "device.readTable", inputs, """{"path":"x","wrapMode":"singlePass"}""");
+            Assert.Equal(0L, first.Outputs["index"].Require<long>("index"));
+            Assert.Equal(1L, first.Outputs["generation"].Require<long>("generation"));
+            var second = await Run(new TableReadNode(resolver), "device.readTable", inputs, """{"path":"x","wrapMode":"singlePass"}""");
+            Assert.Equal(1L, second.Outputs["index"].Require<long>("index"));
+            // exhausted marks the last row of the pass, so the next auto read is blocked.
+            Assert.True(second.Outputs["exhausted"].Require<bool>("exhausted"));
+            var third = await Run(new TableReadNode(resolver), "device.readTable", inputs, """{"path":"x","wrapMode":"singlePass"}""");
+            Assert.True(third.Outputs["exhausted"].Require<bool>("exhausted"));
+            var blocked = await Run(new TableReadNode(resolver), "device.readTable", inputs, """{"path":"x","wrapMode":"singlePass"}""");
+            Assert.False(blocked.Outputs["found"].Require<bool>("found"));
+            Assert.Contains("table-exhausted-reset-required", blocked.Outputs["diagnostics"].Require<string>("diagnostics"));
+
+            var reset = new Dictionary<string, VisionValue>(inputs) { ["reset"] = VisionValue.Boolean(true) };
+            var cycle1 = await Run(new TableReadNode(resolver), "device.readTable", reset, """{"path":"x","wrapMode":"cycle"}""");
+            Assert.Equal((0L, 1L), (cycle1.Outputs["index"].Require<long>("index"), cycle1.Outputs["generation"].Require<long>("generation")));
+            var cycle2 = await Run(new TableReadNode(resolver), "device.readTable", inputs, """{"path":"x","wrapMode":"cycle"}""");
+            Assert.Equal((1L, 1L), (cycle2.Outputs["index"].Require<long>("index"), cycle2.Outputs["generation"].Require<long>("generation")));
+            var cycle3 = await Run(new TableReadNode(resolver), "device.readTable", inputs, """{"path":"x","wrapMode":"cycle"}""");
+            Assert.Equal((0L, 2L), (cycle3.Outputs["index"].Require<long>("index"), cycle3.Outputs["generation"].Require<long>("generation")));
+            Assert.False(cycle3.Outputs["exhausted"].Require<bool>("exhausted"));
+
+            var outOfRange = await Run(new TableReadNode(resolver), "device.readTable",
+                new Dictionary<string, VisionValue> { ["path"] = VisionValue.String(file), ["sequence"] = VisionValue.Integer(5) },
+                """{"path":"x","wrapMode":"singlePass"}""");
+            Assert.False(outOfRange.Outputs["found"].Require<bool>("found"));
+            Assert.Contains("wrapMode=singlepass", outOfRange.Outputs["diagnostics"].Require<string>("diagnostics"));
         }
         finally { File.Delete(file); }
     }

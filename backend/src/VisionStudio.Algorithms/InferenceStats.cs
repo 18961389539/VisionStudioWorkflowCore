@@ -101,7 +101,7 @@ public static class InferenceStats
         return new ClassificationRank(top, margin, entropy, probabilities.Sum(), scores.Length);
     }
 
-    public sealed record AnomalyMapStat(double Min, double Max, double Mean, double Peak, int PeakX, int PeakY, double AreaFraction);
+    public sealed record AnomalyMapStat(double Min, double Max, double Mean, double Peak, int PeakX, int PeakY, double AreaFraction, bool IsFlat);
     public sealed record YoloCandidate(double CenterX, double CenterY, double Width, double Height, double Score, int ClassId);
 
     public static ClassStat[] SegmentationClasses(byte[] labels, float[] bestScores, int classCount)
@@ -135,9 +135,15 @@ public static class InferenceStats
         return (score, map);
     }
 
-    public static AnomalyMapStat AnomalyMap(float[] values, int width, int height, double threshold)
+    /// <summary>
+    /// Summarize an anomaly map. A map whose peak-to-peak range is below <paramref name="minRange"/>
+    /// is flat: Otsu then has no valid split, so its area fraction is forced to zero instead of
+    /// reporting the whole frame as anomalous.
+    /// </summary>
+    public static AnomalyMapStat AnomalyMap(float[] values, int width, int height, double threshold, double minRange = 0)
     {
         if (values.Length != width * height || values.Length == 0) throw new InvalidOperationException("Anomaly map buffer must match width*height and be non-empty.");
+        if (!double.IsFinite(minRange) || minRange < 0) throw new InvalidOperationException("Anomaly map minRange must be finite and >= 0.");
         double min = double.MaxValue, max = double.MinValue, sum = 0; var peakIndex = 0; var above = 0;
         for (var i = 0; i < values.Length; i++)
         {
@@ -148,7 +154,8 @@ public static class InferenceStats
             sum += v;
             if (v >= threshold) above++;
         }
-        return new(min, max, sum / values.Length, max, peakIndex % width, peakIndex / width, (double)above / values.Length);
+        var flat = max - min < minRange;
+        return new(min, max, sum / values.Length, max, peakIndex % width, peakIndex / width, flat ? 0 : (double)above / values.Length, flat);
     }
 
     /// <summary>
@@ -465,10 +472,19 @@ public static class InferenceStats
     /// semantics: proto cells outside the box read as 0. Returns a binary 0/255 mask at
     /// mapping.SourceWidth × mapping.SourceHeight.
     /// </summary>
-    public static byte[] ComposeYoloSegMask(float[] prototypes, int maskDim, int protoH, int protoW, float[] coeffs, double boxLeft, double boxTop, double boxRight, double boxBottom, LetterboxMapping mapping, float maskThreshold = 0.5f)
+    public static byte[] ComposeYoloSegMask(float[] prototypes, int maskDim, int protoH, int protoW, float[] coeffs, double boxLeft, double boxTop, double boxRight, double boxBottom, LetterboxMapping mapping, float maskThreshold = 0.5f, CancellationToken cancellationToken = default)
     {
+        if (maskDim < 1 || protoH < 1 || protoW < 1) throw new InvalidOperationException("Instance mask dimensions must be positive.");
         if (prototypes.Length != maskDim * protoH * protoW) throw new InvalidOperationException("Prototype buffer size does not match maskDim*protoH*protoW.");
         if (coeffs.Length != maskDim) throw new InvalidOperationException("Mask coefficient count must equal maskDim.");
+        if (!double.IsFinite(boxLeft) || !double.IsFinite(boxTop) || !double.IsFinite(boxRight) || !double.IsFinite(boxBottom))
+            throw new InvalidOperationException("Instance mask box must have finite coordinates.");
+        if (boxRight <= boxLeft || boxBottom <= boxTop)
+            throw new InvalidOperationException($"Instance mask box must have positive width and height; received [{boxLeft},{boxTop},{boxRight},{boxBottom}].");
+        if (!float.IsFinite(maskThreshold)) throw new InvalidOperationException("Mask threshold must be finite.");
+        for (var m = 0; m < maskDim; m++)
+            if (!float.IsFinite(coeffs[m])) throw new InvalidOperationException($"Instance mask coefficient {m} is not finite.");
+        cancellationToken.ThrowIfCancellationRequested();
         // Map the box from input pixels into proto pixels
         var scaleX = (double)protoW / mapping.InputWidth; var scaleY = (double)protoH / mapping.InputHeight;
         var left = (int)Math.Clamp(Math.Floor(Math.Min(boxLeft, boxRight) * scaleX), 0, protoW - 1);
@@ -481,17 +497,23 @@ public static class InferenceStats
         // Linear combo only over the box; output pixels outside it sample the implicit zero.
         var boxProbability = new float[boxWidth * boxHeight];
         for (var y = top; y < bottom; y++)
-        for (var x = left; x < right; x++)
         {
-            var sum = 0f;
-            var pix = y * protoW + x;
-            for (var m = 0; m < maskDim; m++) sum += coeffs[m] * prototypes[m * protoH * protoW + pix];
-            boxProbability[(y - top) * boxWidth + (x - left)] = 1f / (1f + MathF.Exp(-sum)); // sigmoid
+            cancellationToken.ThrowIfCancellationRequested();
+            for (var x = left; x < right; x++)
+            {
+                var sum = 0f;
+                var pix = y * protoW + x;
+                for (var m = 0; m < maskDim; m++) sum += coeffs[m] * prototypes[m * protoH * protoW + pix];
+                if (!float.IsFinite(sum))
+                    throw new InvalidOperationException($"Instance mask logit at proto pixel ({x},{y}) is not finite; check prototype/coefficient data.");
+                boxProbability[(y - top) * boxWidth + (x - left)] = 1f / (1f + MathF.Exp(-sum)); // sigmoid
+            }
         }
 
         var result = new byte[mapping.SourceHeight * mapping.SourceWidth];
         for (var y = 0; y < mapping.SourceHeight; y++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var iy = Math.Clamp((int)mapping.ToInputY(y), 0, mapping.InputHeight - 1);
             var py = Math.Clamp((int)(iy * scaleY), 0, protoH - 1);
             var rowInBox = py >= top && py < bottom;
@@ -565,7 +587,12 @@ public static class InferenceStats
             var o = n * channels;
             var x1 = values[o]; var y1 = values[o + 1]; var x2 = values[o + 2]; var y2 = values[o + 3];
             var score = values[o + 4];
-            var classId = (int)MathF.Round(values[o + 5]);
+            var rawClass = values[o + 5];
+            var roundedClass = MathF.Round(rawClass);
+            if (!float.IsFinite(rawClass) || rawClass < 0 || MathF.Abs(rawClass - roundedClass) > 1e-6f)
+                throw new InvalidOperationException(
+                    $"YOLO-Pose end-to-end class id at row {n} must be a finite non-negative integer; got {rawClass}. Refusing to silently round a fractional class id.");
+            var classId = (int)roundedClass;
             var kpts = new double[kptChannels];
             for (var k = 0; k < kptChannels; k++) kpts[k] = values[o + 6 + k];
             var cx = (x1 + x2) / 2.0; var cy = (y1 + y2) / 2.0;

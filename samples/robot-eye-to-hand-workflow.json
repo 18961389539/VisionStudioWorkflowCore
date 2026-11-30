@@ -106,6 +106,7 @@
       "parameters": {
         "robot": "ABB",
         "guidanceMode": "EyeToHand",
+        "poseSource": "EyeToHand",
         "expectedFrame": "RobotBase",
         "offsetX": 0,
         "offsetY": 0,
@@ -144,6 +145,7 @@
         "timeoutMs": 10000,
         "maxRetries": 1,
         "retryDelayMs": 100,
+        "allowSimulatedRobot": true,
         "autoAck": true
       }
     }

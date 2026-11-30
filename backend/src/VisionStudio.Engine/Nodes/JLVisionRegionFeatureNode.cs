@@ -37,6 +37,10 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
                                    || matForValidation.Empty()))
             throw new InvalidOperationException(
                 $"JLVision region feature '{key}' requires an image input: non-empty image missing (connected={imageConnected}, featureNeedsImage={feature.NeedsImage}).");
+        if (imageConnected && imageValue.Value is IVisionImage imageForGeometry
+            && (imageForGeometry.Width != source.Width || imageForGeometry.Height != source.Height))
+            throw new InvalidOperationException(
+                $"JLVision region feature '{key}' requires image size {source.Width}x{source.Height} to match the region canvas; got {imageForGeometry.Width}x{imageForGeometry.Height}. Gray-value features on an unaligned canvas are not meaningful.");
 
         var count = node.GetInt("count", 1);
         if (count is < 1 or > 100000)
@@ -125,12 +129,36 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
             };
 
             var result = feature.Run(args);
+            // 原生层可能返回 NaN/Inf（空区域、退化矩等）：在输出前显式失败，避免污染下游 JSON/判定。
+            var componentList = new List<(string Name, double Value)>();
+            var primaryName = key == "regionFeatures"
+                ? (computedComponents.Length > 0 ? computedComponents[0] : "area")
+                : key == "grayFeatures" || key is "shapeHistoAll" or "shapeHistoPoint"
+                    ? (computedComponents.Length > 0 ? computedComponents[0] : key)
+                    : key;
+            componentList.Add((primaryName, result.Value));
+            componentList.AddRange(result.Extra);
+            foreach (var (componentName, componentValue) in componentList)
+            {
+                if (!double.IsFinite(componentValue))
+                    throw new InvalidOperationException(
+                        $"JLVision region feature '{key}' returned a non-finite value for component '{componentName}' ({componentValue}). The native result is not usable for measurement.");
+            }
+            var componentDetails = componentList
+                .DistinctBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(item =>
+                {
+                    var (unit, kind) = DescribeComponent(item.Name, key);
+                    return new { name = item.Name, value = item.Value, unit, kind };
+                })
+                .ToArray();
             var payload = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["value"] = result.Value,
                 ["requestedComponents"] = requestedComponents,
                 ["computedComponents"] = computedComponents,
-                ["schemaVersion"] = 1,
+                ["components"] = componentDetails,
+                ["schemaVersion"] = 2,
                 ["regionWidth"] = source.Width,
                 ["regionHeight"] = source.Height,
                 ["imageWidth"] = imageSource?.Width ?? 0,
@@ -149,7 +177,8 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
             {
                 ["found"] = VisionValue.Boolean(true), ["reason"] = VisionValue.String("ok"),
                 ["value"] = VisionValue.Double(result.Value),
-                ["valuesSchemaVersion"] = VisionValue.Integer(1), ["unit"] = VisionValue.String(valueUnit),
+                ["valuesSchemaVersion"] = VisionValue.Integer(2), ["unit"] = VisionValue.String(valueUnit),
+                ["componentDetails"] = VisionValue.String(JsonSerializer.Serialize(componentDetails, JsonOptions)),
                 ["imageWidth"] = VisionValue.Integer(imageSource?.Width ?? 0),
                 ["imageHeight"] = VisionValue.Integer(imageSource?.Height ?? 0),
                 ["values"] = VisionValue.String(JsonSerializer.Serialize(payload, JsonOptions)),
@@ -162,7 +191,8 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
                 ["diagnostics"] = VisionValue.String(JLVisionNodeSupport.Diagnostics(
                     node.Type, "standard", 0, ("found", true), ("feature", key), ("components", source.Components.Count),
                     ("requestedComponents", requestedComponents), ("computedComponents", computedComponents),
-                    ("value", result.Value), ("valuesSchemaVersion", 1), ("unit", valueUnit),
+                    ("value", result.Value), ("valuesSchemaVersion", 2), ("unit", valueUnit),
+                    ("componentCount", componentDetails.Length), ("allComponentsFinite", true),
                     ("regionWidth", source.Width), ("regionHeight", source.Height),
                     ("imageWidth", imageSource?.Width ?? 0), ("imageHeight", imageSource?.Height ?? 0)))
             };
@@ -170,13 +200,15 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
             {
                 ["algorithmBackend"] = "jlvision",
                 ["feature"] = key,
-                ["valuesSchemaVersion"] = 1,
+                ["valuesSchemaVersion"] = 2,
                 ["unit"] = valueUnit,
                 ["featureLabel"] = feature.Label,
                 ["parametersUsed"] = feature.Note,
                 ["value"] = result.Value,
                 ["requestedComponents"] = requestedComponents,
                 ["computedComponents"] = computedComponents,
+                ["componentDetails"] = componentDetails,
+                ["allComponentsFinite"] = true,
                 ["components"] = source.Components.Count,
                 ["values"] = payload
             };
@@ -191,5 +223,29 @@ public sealed class JLVisionRegionFeatureNode : IVisionNodeExecutor
         {
             image?.Dispose();
         }
+    }
+
+    /// <summary>逐分量单位/类型：混合面积、长度、比例、矩时下游必须能机器区分。</summary>
+    private static (string Unit, string Kind) DescribeComponent(string name, string featureKey)
+    {
+        var key = name.ToLowerInvariant();
+        if (key is "area" or "areasum" or "smallestrectangle1" or "innerrectangle1") return ("px²", "area");
+        if (key is "holes" or "components" or "bins") return ("1", "count");
+        if (key is "sides" or "eulernumber") return ("1", "topology");
+        if (key is "row" or "column" or "row1" or "row2" or "column1" or "column2") return ("px", "coordinate");
+        if (key is "width" or "height" or "radius" or "ra" or "rb" or "diameter" or "length1" or "length2" or "sigma")
+            return ("px", "length");
+        if (key is "phideg" or "orientation" or "angle") return ("deg", "angle");
+        if (key is "circularity" or "compactness" or "convexity" or "rectangularity" or "roundness"
+            or "eccentricity" or "bulkiness" or "structurefactor" or "ratio" or "heightwidthratio")
+            return ("1", "ratio");
+        if (key is "i2" or "i3" or "i4") return ("px²", "moment");
+        if (key is "psi2" or "psi3" or "psi4") return ("1", "moment-invariant");
+        if (key is "mean" or "deviation" or "min" or "max" or "range" or "median")
+            return ("gray", "intensity");
+        if (key is "entropy") return ("bit", "statistic");
+        if (key is "skewness" or "kurtosis" or "anisotropy") return ("1", "statistic");
+        if (featureKey is "shapeHistoAll" or "shapeHistoPoint") return ("1", "histogram-bin-count");
+        return ("1", "dimensionless");
     }
 }

@@ -61,6 +61,10 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
         if (maxWidthStd < 0) throw new InvalidOperationException("maxWidthStd must be >= 0 (0 disables the gate).");
         var includeProfiles = node.GetBool("includeProfiles", false);
         var profileSampleCap = SubpixelEdgeCore.ClampedIntParameter(node, "profileSampleCap", 64, 8, 256);
+        var inputBitDepth = node.GetInt("inputBitDepth", 0);
+        if (inputBitDepth != 0 && inputBitDepth is < 8 or > 16)
+            throw new InvalidOperationException("measure.caliperArray inputBitDepth must be 0 (auto) or within 8..16.");
+        var effectiveBitDepth = inputBitDepth > 0 ? inputBitDepth : source.Mat.Depth() == MatType.CV_16U ? 16 : 8;
 
         if (threshold is < 0 or > 255) throw new InvalidOperationException("Edge threshold must be within 0..255.");
         if (minimum < 0 || maximum < 0 || maximum > 0 && maximum < minimum)
@@ -76,7 +80,7 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
 
         var roi = ContourNodesHelper.ResolveRoi(context, node);
         using var mask = roi?.BuildMaskForMeasurement(source.Mat.Size(), cancellationToken);
-        var gray = PreprocessImageHelpers.ToGray8(source.Mat, out var autoGray, out var owned);
+        var gray = PreprocessImageHelpers.ToGray8(source.Mat, out var autoGray, out var owned, inputBitDepth > 0 ? inputBitDepth : null);
         try
         {
             var tangentX = -(search.End.Y - search.Start.Y) / length;
@@ -179,14 +183,22 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
             var stdGateFailed = maxWidthStd > 0 && widthStd is not null && widthStd.Value > maxWidthStd;
             var validIndices = valid.Select(s => s.Index).ToArray();
             var validRatio = (double)valid.Length / caliperCount;
-            var coverageRatio = validIndices.Length == 0 ? 0 : caliperCount == 1 ? 1 : (double)(validIndices[^1] - validIndices[0]) / (caliperCount - 1);
+            // 覆盖率按"实际有效采样弧长"统计，而不是首末站点的编号跨度：
+            // 仅端点有效时编号跨度看似 100%，但实际只采到两小段，必须判覆盖不足。
+            var stationSpacing = caliperCount > 1 ? span / (caliperCount - 1) : span;
+            var validArcLength = Math.Min(span, valid.Length * stationSpacing);
+            var validSpanArcLength = validIndices.Length > 1 ? Math.Min(span, (validIndices[^1] - validIndices[0]) * stationSpacing) : validArcLength;
+            var coverageRatio = span > 1e-9 ? Math.Clamp(validArcLength / span, 0, 1) : 0;
             var longestBlock = 0; var block = 0;
             for (var i = 0; i < caliperCount; i++)
             {
                 block = validIndices.Contains(i) ? block + 1 : 0;
                 longestBlock = Math.Max(longestBlock, block);
             }
+            var longestContinuousArcLength = longestBlock * stationSpacing;
             var continuousRatio = (double)longestBlock / caliperCount;
+            var perStationValidSampleRatio = valid.Length == 0 ? 0 : valid.Average(station =>
+                station.SampleCount > 0 ? station.LongestValidSegment / (double)station.SampleCount : 0);
             var coverageFailed = validRatio < minValidRatio || coverageRatio < minCoverageRatio || continuousRatio < minContinuousRatio;
             var found = valid.Length >= minValidCalipers && !stdGateFailed && !coverageFailed;
             var widthDeviation = widthMean is null ? (double?)null : widthMean.Value - nominal;
@@ -222,6 +234,12 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["validRatio"] = VisionValue.Double(validRatio),
                 ["coverageRatio"] = VisionValue.Double(coverageRatio),
                 ["continuousRatio"] = VisionValue.Double(continuousRatio),
+                ["validArcLength"] = VisionValue.Double(validArcLength),
+                ["validSpanArcLength"] = VisionValue.Double(validSpanArcLength),
+                ["longestContinuousArcLength"] = VisionValue.Double(longestContinuousArcLength),
+                ["perStationValidSampleRatio"] = VisionValue.Double(perStationValidSampleRatio),
+                ["inputBitDepth"] = VisionValue.Integer(effectiveBitDepth),
+                ["thresholdUnit"] = VisionValue.String("normalized-8bit"),
                 ["invalidStations"] = VisionValue.String(JsonSerializer.Serialize(stations.Where(s => !s.Found).Select(s => new { s.Index, s.Reason }))),
                 ["calipersJson"] = VisionValue.String(JsonSerializer.Serialize(stations.Select(s => s.ToJsonObject())))
             };
@@ -243,7 +261,11 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
             var diag = CoordinateValidation.Diagnostics(Type,
                 ("found", found), ("reason", reason), ("caliperCount", caliperCount),
                 ("validCount", valid.Length), ("validRatio", validRatio), ("coverageRatio", coverageRatio),
+                ("validArcLength", validArcLength), ("validSpanArcLength", validSpanArcLength),
+                ("longestContinuousArcLength", longestContinuousArcLength),
+                ("perStationValidSampleRatio", perStationValidSampleRatio),
                 ("continuousRatio", continuousRatio), ("coverageFailed", coverageFailed), ("widthMean", widthMean), ("widthStd", widthStd),
+                ("inputBitDepth", effectiveBitDepth), ("thresholdUnit", "normalized-8bit"),
                 ("nominalWidth", nominal), ("lowerTolerance", lowerTolerance), ("upperTolerance", upperTolerance),
                 ("widthDeviation", widthDeviation), ("toleranceEnabled", toleranceEnabled),
                 ("withinTolerance", withinTolerance), ("evaluationState", evaluationState),
@@ -257,6 +279,10 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["caliperCount"] = caliperCount,
                 ["validCount"] = valid.Length,
                 ["validRatio"] = validRatio, ["coverageRatio"] = coverageRatio, ["continuousRatio"] = continuousRatio,
+                ["validArcLength"] = validArcLength, ["validSpanArcLength"] = validSpanArcLength,
+                ["longestContinuousArcLength"] = longestContinuousArcLength,
+                ["perStationValidSampleRatio"] = perStationValidSampleRatio,
+                ["inputBitDepth"] = effectiveBitDepth, ["thresholdUnit"] = "normalized-8bit",
                 ["coverageFailed"] = coverageFailed,
                 ["minValidRatio"] = minValidRatio, ["minCoverageRatio"] = minCoverageRatio, ["minContinuousRatio"] = minContinuousRatio,
                 ["failedCount"] = caliperCount - valid.Length,
@@ -369,7 +395,8 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["sampleCount"] = SampleCount,
                 ["pairCount"] = PairCount,
                 ["rejectedByWidth"] = RejectedByWidth,
-                ["profileClipped"] = ProfileClipped
+                ["profileClipped"] = ProfileClipped,
+                ["validSampleRatio"] = SampleCount > 0 ? Round(LongestValidSegment / (double)SampleCount) : 0
             };
             // includeProfiles 之外的坐标契约也保留：只有灰度数组无法复原亚像素位置，也无法解释 ROI 空洞。
             if (ProfileStart is not null) map["profileStart"] = Point(ProfileStart.Value);

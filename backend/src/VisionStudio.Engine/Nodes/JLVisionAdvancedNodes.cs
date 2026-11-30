@@ -198,12 +198,20 @@ public sealed class JLVisionSegmentationNode : IVisionNodeExecutor
         cancellationToken.ThrowIfCancellationRequested();
         var operation = AdvancedJl.Choice(node, "operator", "watersheds", "watersheds", "watershedsMarker", "watershedsThreshold", "mser");
         var source = context.RequireImage("image"); using var image = AdvancedJl.Source(context);
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("jlvision.segmentation maxPixels must be within 1000..500000000.");
+        var canvasPixels = (long)source.Width * source.Height;
+        if (canvasPixels > maxPixels)
+            throw new InvalidOperationException($"jlvision.segmentation stage=pixel-budget: image is {source.Width}x{source.Height} ({canvasPixels} px), above maxPixels={maxPixels}; native segmentation would exceed the canvas budget.");
         var thresholdInput = operation == "watershedsThreshold" ? AdvancedJl.Integer(node, "threshold", 10, 0, 65535) : 0;
         var thresholdDepth = source.Mat.Depth();
         if (operation == "watershedsThreshold" && thresholdDepth is not (MatType.CV_8U or MatType.CV_16U))
             throw new InvalidOperationException($"jlvision.segmentation watershedsThreshold supports byte or uint2 images; actual depth={thresholdDepth}.");
         var thresholdScale = thresholdDepth == MatType.CV_16U ? 65535d / 255d : 1d;
         var effectiveThreshold = (int)Math.Round(thresholdInput * thresholdScale);
+        var markerObjectCount = 0;
+        var markerRunCount = 0L;
         JlRegion? region = null; JlRegion? secondary = null;
         try
         {
@@ -215,6 +223,20 @@ public sealed class JLVisionSegmentationNode : IVisionNodeExecutor
                     var markers = context.Require<VisionRegion>("markers");
                     if (markers.Width != source.Width || markers.Height != source.Height || markers.Components.Count == 0)
                         throw new InvalidOperationException($"标记区域必须非空并与输入图像尺寸一致：image={source.Width}x{source.Height}, markers={markers.Width}x{markers.Height}, markerObjects={markers.Components.Count}。");
+                    if (!string.Equals(markers.CoordinateSystem, VisionRegion.ImagePixelCenterContract, StringComparison.Ordinal))
+                        throw new InvalidOperationException($"jlvision.segmentation watershedsMarker requires markers in coordinate contract '{VisionRegion.ImagePixelCenterContract}'; actual '{markers.CoordinateSystem}'.");
+                    var maxMarkerObjects = node.GetInt("maxMarkerObjects", 5000);
+                    if (maxMarkerObjects is < 1 or > VisionRegion.MaxComponents)
+                        throw new InvalidOperationException($"jlvision.segmentation maxMarkerObjects must be within 1..{VisionRegion.MaxComponents}.");
+                    if (markers.Components.Count > maxMarkerObjects)
+                        throw new InvalidOperationException($"jlvision.segmentation stage=marker-budget: markerObjects={markers.Components.Count}, maxMarkerObjects={maxMarkerObjects}; native marker segmentation would allocate a matching label image.");
+                    markerObjectCount = markers.Components.Count;
+                    markerRunCount = markers.Components.Sum(component => (long)component.Runs.Count);
+                    var maxMarkerRuns = node.GetInt("maxMarkerRuns", 200_000);
+                    if (maxMarkerRuns is < 1 or > VisionRegion.MaxRuns)
+                        throw new InvalidOperationException($"jlvision.segmentation maxMarkerRuns must be within 1..{VisionRegion.MaxRuns}.");
+                    if (markerRunCount > maxMarkerRuns)
+                        throw new InvalidOperationException($"jlvision.segmentation stage=marker-run-budget: markerRunCount={markerRunCount}, maxMarkerRuns={maxMarkerRuns}.");
                     using (var native = JLVisionRegions.ToNative(markers)) region = image.WatershedsMarker(native);
                     break;
                 case "mser":
@@ -259,15 +281,33 @@ public sealed class JLVisionSegmentationNode : IVisionNodeExecutor
                 effectiveParameters = new { inputThreshold = thresholdInput, effectiveThreshold, scale = thresholdScale, pixelType = thresholdDepth == MatType.CV_8U ? "byte" : "uint2" };
                 outputContract = "region=basins; secondaryRegion/darkRegion/lightRegion and their counts are not emitted";
             }
+            static long RegionArea(VisionRegion value)
+                => value.Components.Sum(component => component.Runs.Sum(run => (long)(run.EndColumn - run.StartColumn + 1)));
+            var primaryArea = RegionArea(output);
+            var secondaryArea = auxiliary is null ? 0L : RegionArea(auxiliary);
+            var emittedCount = output.Components.Count + (operation == "mser" ? auxiliary?.Components.Count ?? 0 : 0);
+            var emptyReason = emittedCount > 0
+                ? null
+                : operation switch
+                {
+                    "watershedsMarker" => "markers-produced-no-basins",
+                    "watershedsThreshold" => "no-basins-above-threshold",
+                    "mser" => "no-regions-within-area-and-delta",
+                    _ => "no-watershed-basins"
+                };
             var diagnostics = JsonSerializer.Serialize(new
             {
                 node = Type, operation, backend = "jlvision", effectiveParameters, outputContract,
-                width = source.Width, height = source.Height
+                width = source.Width, height = source.Height, canvasPixels, maxPixels,
+                primaryObjectCount = output.Components.Count, primaryArea,
+                secondaryObjectCount = auxiliary?.Components.Count ?? 0, secondaryArea,
+                emptyReason, markerObjectCount, markerRunCount
             });
             outputs["diagnostics"] = VisionValue.String(diagnostics);
             return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
             {
                 ["algorithmBackend"] = "jlvision", ["operator"] = operation, ["effectiveParameters"] = effectiveParameters,
+                ["primaryArea"] = primaryArea, ["secondaryArea"] = secondaryArea, ["emptyReason"] = emptyReason,
                 ["outputContract"] = outputContract, ["diagnostics"] = diagnostics
             }));
         }
@@ -289,6 +329,7 @@ public sealed class JLVisionRegionAnalysisNode : IVisionNodeExecutor
         var maxDistance = AdvancedJl.Integer(node, "maxDistance", 2, 0);
         var percent = AdvancedJl.Integer(node, "percent", 50, 0, 100);
         var imagePixelType = "not-applicable";
+        int[] indexRange = [];
         if (operation is "distanceTransform" or "closestPointTransform")
         {
             if (operation == "distanceTransform")
@@ -336,14 +377,27 @@ public sealed class JLVisionRegionAnalysisNode : IVisionNodeExecutor
                     case "spatialRelation": indices = region.SpatialRelation(second, percent, out indices2, out relation1, out relation2); break;
                 }
                 count = indices!.Length;
+                var indexA = AdvancedJl.TupleNumbers(indices).Select(v => (int)v - 1).ToArray();
+                var indexB = AdvancedJl.TupleNumbers(indices2!).Select(v => (int)v - 1).ToArray();
+                // 原生返回 1 基索引；转成 0 基后必须落在对应区域的真实对象范围内。
+                foreach (var index in indexA)
+                    if (index < 0 || index >= source.Components.Count)
+                        throw new InvalidOperationException(
+                            $"jlvision.regionAnalysis.indexOutOfRange: relation references region A object {index}, but A has {source.Components.Count} object(s) (0-based).");
+                foreach (var index in indexB)
+                    if (index < 0 || index >= other.Components.Count)
+                        throw new InvalidOperationException(
+                            $"jlvision.regionAnalysis.indexOutOfRange: relation references region B object {index}, but B has {other.Components.Count} object(s) (0-based).");
                 details = new
                 {
                     schemaVersion = 1, indexBase = 0,
-                    indexA = AdvancedJl.TupleNumbers(indices).Select(v => (int)v - 1).ToArray(),
-                    indexB = AdvancedJl.TupleNumbers(indices2!).Select(v => (int)v - 1).ToArray(),
+                    indexA,
+                    indexB,
                     relationA = relation1 is null ? [] : Enumerable.Range(0, relation1.Length).Select(i => relation1[i].ToString()).ToArray(),
                     relationB = relation2 is null ? [] : Enumerable.Range(0, relation2.Length).Select(i => relation2[i].ToString()).ToArray()
                 };
+                var referenced = indexA.Concat(indexB).ToArray();
+                indexRange = referenced.Length == 0 ? [] : [referenced.Min(), referenced.Max()];
             }
             finally { indices?.Dispose(); indices2?.Dispose(); relation1?.Dispose(); relation2?.Dispose(); }
             outputs["relations"] = VisionValue.String(AdvancedJl.Json(details));
@@ -365,7 +419,7 @@ public sealed class JLVisionRegionAnalysisNode : IVisionNodeExecutor
             percentDenominator = operation == "spatialRelation" ? "area of the region A object" : null,
             maxDistance = operation is "findNeighbors" or "splitSkeletonLines" ? maxDistance : (int?)null,
             maxDistanceUnit = operation is "findNeighbors" or "splitSkeletonLines" ? "px" : null,
-            indexRange = count > 0 ? new[] { 0, count - 1 } : Array.Empty<int>()
+            indexRange
         });
         outputs["diagnostics"] = VisionValue.String(diagnostics);
         var result = new NodeExecutorResult(outputs, new Dictionary<string, object?>
@@ -414,9 +468,11 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
                 for (var i = 0; i < rows.Length; i++) rectangles.Add(new(columns[i].D, rows[i].D, 2 * lengths1[i].D, 2 * lengths2[i].D, -angles[i].D * 180 / Math.PI));
         }
         var index = AdvancedJl.Integer(node, "index", 0);
+        // 原生返回数量与输入不一致时不能按列表位置绑定：部分退化轮廓会让后续矩形整体错位。
+        var partialOutput = input.Count > 0 && rectangles.Count != input.Count;
         // 稳定选择：contourId 按上游 VisionContour.Index 查找，避免轮廓重排后 index 指向别的工件。
         var contourId = AdvancedJl.Integer(node, "contourId", -1, -1, int.MaxValue);
-        var selectedIndex = index;
+        var selectedIndex = partialOutput ? -1 : index;
         if (contourId >= 0)
         {
             selectedIndex = -1;
@@ -426,6 +482,7 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
                 throw new InvalidOperationException(
                     $"measure.fitRectangle.contourIdNotFound: no contour with Index={contourId} in the input list.");
         }
+        if (partialOutput) selectedIndex = -1;
         var minEdgeCoverage = AdvancedJl.Number(node, "minEdgeCoverage", .5, 0, 1);
         var minInlierRatio = AdvancedJl.Number(node, "minInlierRatio", .5, 0, 1);
         var residualTolerance = AdvancedJl.Number(node, "residualTolerance", 2, 0, 1000000);
@@ -459,6 +516,7 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
         outputs["usableContourCount"] = VisionValue.Integer(usableContourCount);
 
         var edgeCoverage = new Dictionary<string, double> { ["left"] = 0, ["right"] = 0, ["top"] = 0, ["bottom"] = 0 };
+        var edgeSupport = new Dictionary<string, int> { ["left"] = 0, ["right"] = 0, ["top"] = 0, ["bottom"] = 0 };
         var minimumCoverage = 0d;
         var residualRms = 0d;
         var residualMax = 0d;
@@ -472,8 +530,10 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
             var angle = rectangle.AngleDeg * Math.PI / 180;
             var cos = Math.Cos(angle); var sin = Math.Sin(angle);
             var halfWidth = rectangle.Width / 2; var halfHeight = rectangle.Height / 2;
-            var coverageMin = new Dictionary<string, double> { ["left"] = double.MaxValue, ["right"] = double.MaxValue, ["top"] = double.MaxValue, ["bottom"] = double.MaxValue };
-            var coverageMax = new Dictionary<string, double> { ["left"] = double.MinValue, ["right"] = double.MinValue, ["top"] = double.MinValue, ["bottom"] = double.MinValue };
+            var coverageAlong = new Dictionary<string, List<double>>
+            {
+                ["left"] = [], ["right"] = [], ["top"] = [], ["bottom"] = []
+            };
             var assigned = new Dictionary<string, int> { ["left"] = 0, ["right"] = 0, ["top"] = 0, ["bottom"] = 0 };
             var sumSquares = 0d; var inliers = 0;
             foreach (var point in points)
@@ -486,8 +546,7 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
                 var residual = Math.Min(Math.Min(toLeft, toRight), Math.Min(toTop, toBottom));
                 var edge = residual == toLeft ? "left" : residual == toRight ? "right" : residual == toTop ? "top" : "bottom";
                 var along = edge is "left" or "right" ? localY : localX;
-                coverageMin[edge] = Math.Min(coverageMin[edge], along);
-                coverageMax[edge] = Math.Max(coverageMax[edge], along);
+                coverageAlong[edge].Add(along);
                 assigned[edge]++;
                 sumSquares += residual * residual;
                 residualMax = Math.Max(residualMax, residual);
@@ -497,17 +556,24 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
             foreach (var edge in edgeCoverage.Keys.ToArray())
             {
                 var extent = edge is "left" or "right" ? rectangle.Height : rectangle.Width;
-                edgeCoverage[edge] = assigned[edge] == 0 || extent <= 1e-12
-                    ? 0
-                    : Math.Clamp((coverageMax[edge] - coverageMin[edge]) / extent, 0, 1);
+                var along = coverageAlong[edge];
+                if (assigned[edge] == 0 || extent <= 1e-12) { edgeCoverage[edge] = 0; continue; }
+                // 5%..95% 分位跨度：单个离群点贴边不能把覆盖率从 0.6 虚增到 1.0。
+                along.Sort();
+                var low = along[Math.Min(along.Count - 1, (int)Math.Floor((along.Count - 1) * 0.05))];
+                var high = along[Math.Min(along.Count - 1, (int)Math.Ceiling((along.Count - 1) * 0.95))];
+                edgeCoverage[edge] = Math.Clamp((high - low) / extent, 0, 1);
             }
             minimumCoverage = edgeCoverage.Values.Min();
+            foreach (var pair in assigned) edgeSupport[pair.Key] = pair.Value;
             residualRms = points.Count > 0 ? Math.Sqrt(sumSquares / points.Count) : 0;
             inlierRatio = points.Count > 0 ? inliers / (double)points.Count : 0;
             usableForDimension = minimumCoverage >= minEdgeCoverage - 1e-9 && inlierRatio >= minInlierRatio - 1e-9;
         }
 
         outputs["edgeCoverageJson"] = VisionValue.String(AdvancedJl.Json(edgeCoverage));
+        outputs["edgeSupportJson"] = VisionValue.String(AdvancedJl.Json(edgeSupport));
+        outputs["edgeCoverageRule"] = VisionValue.String("support-count + 5%..95% projected span");
         outputs["minEdgeCoverage"] = VisionValue.Double(minimumCoverage);
         outputs["residualRms"] = VisionValue.Double(residualRms);
         outputs["residualMax"] = VisionValue.Double(residualMax);
@@ -515,6 +581,10 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
         outputs["residualTolerancePx"] = VisionValue.Double(residualTolerance);
         outputs["evaluatedPointCount"] = VisionValue.Integer(evaluatedPointCount);
         outputs["usableForDimension"] = VisionValue.Boolean(usableForDimension);
+        outputs["nativeRectangleCount"] = VisionValue.Integer(rectangles.Count);
+        outputs["partialOutput"] = VisionValue.Boolean(partialOutput);
+        outputs["bindingPolicy"] = VisionValue.String("list-position-only-when-native-count-equals-input");
+        if (partialOutput) outputs["bindingReason"] = VisionValue.String("native-partial-output-unbound");
         if (selectedIndex >= 0 && selectedIndex < rectangles.Count)
         {
             var rectangle = rectangles[selectedIndex]; outputs["rectangle"] = VisionValue.Rectangle(rectangle); outputs["center"] = VisionValue.Point(new(rectangle.X, rectangle.Y)); outputs["pose"] = VisionValue.Pose(new(rectangle.X, rectangle.Y, rectangle.AngleDeg));
@@ -561,7 +631,10 @@ public sealed class JLVisionIntersectionsNode : IVisionNodeExecutor
             }
             var points = AdvancedJl.Points(rows!, columns!).OrderBy(p => p.X).ThenBy(p => p.Y).ToArray();
             var selected = AdvancedJl.Integer(node, "index", 0);
-            if (selected >= points.Length)
+            if (selected < 0)
+                throw new InvalidOperationException($"geometry.intersections.indexOutOfRange: index {selected} must be >= 0.");
+            // 零交点是合法结果（分离/相离），不能当作越界失败；只有存在交点时 index 才需要落在范围内。
+            if (points.Length > 0 && selected >= points.Length)
                 throw new InvalidOperationException($"geometry.intersections.indexOutOfRange: index {selected} is outside intersection count {points.Length}.");
             var isOverlapping = overlapping is { Length: > 0 } && overlapping[0].D != 0;
             var parallelSegments = false;

@@ -148,6 +148,43 @@ public sealed class Yolo26InferenceTests
     }
 
     [Fact]
+    public void AnomalyMapTreatsConstantMapsAsFlatAndSuppressesWholeFrameArea()
+    {
+        var flat = Enumerable.Repeat(0.9f, 20 * 10).ToArray();
+        var stat = InferenceStats.AnomalyMap(flat, 20, 10, threshold: 0.5, minRange: 1e-6);
+        Assert.True(stat.IsFlat);
+        Assert.Equal(0, stat.AreaFraction);
+        Assert.Equal(0.9, stat.Peak, 6);
+
+        // Without the guard (minRange 0) the legacy area fraction is kept for compatibility.
+        var legacy = InferenceStats.AnomalyMap(flat, 20, 10, threshold: 0.5);
+        Assert.False(legacy.IsFlat);
+        Assert.Equal(1, legacy.AreaFraction);
+    }
+
+    [Fact]
+    public void ComposeYoloSegMaskRejectsNonFiniteInputsAndHonoursCancellation()
+    {
+        float[] protos = [1f, 1f, 1f, 1f];
+        var mapping = new LetterboxMapping(2, 2, 2, 2, letterbox: false);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            InferenceStats.ComposeYoloSegMask(protos, 1, 2, 2, [float.NaN], 0, 0, 2, 2, mapping));
+        Assert.Throws<InvalidOperationException>(() =>
+            InferenceStats.ComposeYoloSegMask(protos, 1, 2, 2, [0f], double.NaN, 0, 2, 2, mapping));
+        Assert.Throws<InvalidOperationException>(() =>
+            InferenceStats.ComposeYoloSegMask(protos, 1, 2, 2, [0f], 1, 1, 1, 2, mapping));
+        // A NaN prototype makes the composed logit non-finite even with a finite coefficient.
+        Assert.Throws<InvalidOperationException>(() =>
+            InferenceStats.ComposeYoloSegMask([float.NaN, 1f, 1f, 1f], 1, 2, 2, [0f], 0, 0, 2, 2, mapping));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() =>
+            InferenceStats.ComposeYoloSegMask(protos, 1, 2, 2, [0f], 0, 0, 2, 2, mapping, cancellationToken: cts.Token));
+    }
+
+    [Fact]
     public void ComposeYoloSegMaskLetterboxMapsThroughPadding()
     {
         // Proto 2x2 all high after sigmoid(0*1)=0.5 -> use positive coeff so sigmoid > 0.5

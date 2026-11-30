@@ -49,6 +49,14 @@ public sealed class EdgeNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 var sourceImage = context.RequireImage("image");
+        if (sourceImage.Mat.Empty() || sourceImage.Width < 1 || sourceImage.Height < 1)
+            throw new InvalidOperationException("feature.edge requires a non-empty image.");
+        var maxPixels = node.GetInt("maxPixels", 50_000_000);
+        if (maxPixels is < 1 or > 500_000_000)
+            throw new InvalidOperationException("feature.edge maxPixels must be within 1..500000000.");
+        if ((long)sourceImage.Width * sourceImage.Height > maxPixels)
+            throw new InvalidOperationException(
+                $"feature.edge.pixelBudgetExceeded: image is {sourceImage.Width}x{sourceImage.Height} ({(long)sourceImage.Width * sourceImage.Height} pixels), above maxPixels={maxPixels}.");
         var low = node.GetDouble("lowThreshold", 50);
         var high = node.GetDouble("highThreshold", 150);
         if (!double.IsFinite(low) || !double.IsFinite(high) || low < 0 || high > 255 || low > high)
@@ -59,6 +67,9 @@ var sourceImage = context.RequireImage("image");
         var roi = node.GetRoi();
 
         using var gray = VisionGeometryHelpers.ToGray(sourceImage.Mat);
+        if (gray.Depth() != MatType.CV_8U)
+            throw new InvalidOperationException(
+                $"feature.edge.unsupportedDepth: Canny requires 8-bit pixels, got {gray.Depth()}. Convert the image to 8-bit first.");
         using var roiApplied = VisionGeometryHelpers.ApplyRoi(gray, roi);
         using var analysis = new Mat();
         if (blurSize > 0) JLVisionOperators.GaussianBlur(roiApplied, analysis, new Size(blurSize, blurSize), 0);
@@ -99,6 +110,9 @@ var sourceImage = context.RequireImage("image");
             };
         }).OrderByDescending(c => c.length).ToArray();
         var longest = chains.Length == 0 ? 0 : chains[0].length;
+        var chainLimit = 100;
+        var emittedChains = chains.Take(chainLimit).ToArray();
+        var chainsTruncated = chains.Length > emittedChains.Length;
         cancellationToken.ThrowIfCancellationRequested();
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -107,14 +121,17 @@ var sourceImage = context.RequireImage("image");
                 ["edgeCount"] = VisionValue.Integer(edgePixels),
                 ["found"] = VisionValue.Boolean(edgePixels > 0),
                 ["chainCount"] = VisionValue.Integer(chains.Length),
+                ["emittedChainCount"] = VisionValue.Integer(emittedChains.Length),
+                ["truncated"] = VisionValue.Boolean(chainsTruncated),
                 ["longestChain"] = VisionValue.Integer(longest),
-                ["chains"] = VisionValue.String(JsonSerializer.Serialize(chains.Take(100))),
-                ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type, ("edgeCount", edgePixels), ("chainCount", chains.Length), ("longestChain", longest), ("lowThreshold", low), ("highThreshold", high), ("subpixel", subpixel), ("blurSize", blurSize)))
+                ["chains"] = VisionValue.String(JsonSerializer.Serialize(emittedChains)),
+                ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type, ("edgeCount", edgePixels), ("chainCount", chains.Length), ("emittedChainCount", emittedChains.Length), ("truncated", chainsTruncated), ("longestChain", longest), ("lowThreshold", low), ("highThreshold", high), ("subpixel", subpixel), ("blurSize", blurSize), ("maxPixels", maxPixels)))
             },
             new Dictionary<string, object?>
             {
                 ["lowThreshold"] = low, ["highThreshold"] = high, ["blurSize"] = blurSize,
-                ["edgePixels"] = edgePixels, ["chainCount"] = chains.Length, ["longestChain"] = longest, ["subpixel"] = subpixel,
+                ["edgePixels"] = edgePixels, ["chainCount"] = chains.Length, ["emittedChainCount"] = emittedChains.Length,
+                ["truncated"] = chainsTruncated, ["longestChain"] = longest, ["subpixel"] = subpixel,
                 ["roi"] = roi?.Type.ToString() ?? "FullImage"
             }));
     }
@@ -198,9 +215,21 @@ var sourceImage = context.RequireImage("image");
             try { var fit = MultiPointFit.LineFit(points.ToArray(), cancellationToken); if (fit.Line.Length >= minLength * 0.5) fits.Add((fit, cluster.Count)); }
             catch (InvalidOperationException) { /* degenerate cluster: no usable line */ }
         }
-        var survivors = fits.OrderByDescending(f => f.Fit.Line.Length).ThenBy(f => f.Fit.RmsError).ToArray();
+        var survivors = fits.OrderByDescending(f => f.Fit.Line.Length).ThenBy(f => f.Fit.RmsError)
+            .ThenBy(f => f.Fit.Line.Start.X).ThenBy(f => f.Fit.Line.Start.Y)
+            .ThenBy(f => f.Fit.Line.End.X).ThenBy(f => f.Fit.Line.End.Y)
+            .ToArray();
         var ordered = survivors.Take(maxLines).ToArray();
         var truncated = survivors.Length > ordered.Length;
+        var touchTolerance = 1.0;
+        var touching = ordered.Select((fit, index) => new
+        {
+            index,
+            touches = new[] { fit.Fit.Line.Start, fit.Fit.Line.End }.Any(point =>
+                point.X <= touchTolerance || point.Y <= touchTolerance ||
+                point.X >= analysis.Width - 1 - touchTolerance || point.Y >= analysis.Height - 1 - touchTolerance)
+        }).Where(item => item.touches).ToArray();
+        var roiTouchLinesJson = JsonSerializer.Serialize(touching.Select(item => item.index).ToArray());
         var reasonCode = ordered.Length > 0 ? "none" : edgePixels == 0 ? "noEdges" : segments.Length == 0 ? "noCandidates" : fits.Count == 0 ? "allFilteredByLength" : "emptyAfterMerge";
         var outputs = new Dictionary<string, VisionValue>
         {
@@ -210,7 +239,9 @@ var sourceImage = context.RequireImage("image");
             ["candidateCount"] = VisionValue.Integer(segments.Length),
             ["mergedCount"] = VisionValue.Integer(survivors.Length),
             ["truncated"] = VisionValue.Boolean(truncated),
-            ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type, ("reasonCode", reasonCode), ("candidateCount", segments.Length), ("mergedCount", survivors.Length), ("truncated", truncated))),
+            ["roiTouchCount"] = VisionValue.Integer(touching.Length),
+            ["roiTouchLinesJson"] = VisionValue.String(roiTouchLinesJson),
+            ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type, ("reasonCode", reasonCode), ("candidateCount", segments.Length), ("mergedCount", survivors.Length), ("truncated", truncated), ("roiTouchCount", touching.Length), ("roiTouchHint", touching.Length > 0 ? "line endpoints touch the ROI border; enlarge the ROI to avoid clipped fits" : null))),
             ["lines"] = VisionValue.String(JsonSerializer.Serialize(ordered.Select(f => new
             {
                 x1 = f.Fit.Line.Start.X, y1 = f.Fit.Line.Start.Y, x2 = f.Fit.Line.End.X, y2 = f.Fit.Line.End.Y,
@@ -241,7 +272,7 @@ var sourceImage = context.RequireImage("image");
                 ["length"] = ordered.Length > 0 ? Math.Round(ordered[0].Fit.Line.Length, 3) : null,
                 ["angleDeg"] = ordered.Length > 0 ? Math.Round(ordered[0].Fit.AngleDeg, 3) : null,
                 ["rmsError"] = ordered.Length > 0 ? Math.Round(ordered[0].Fit.RmsError, 4) : null,
-                ["candidates"] = segments.Length, ["clusters"] = clusters.Count,
+                ["candidates"] = segments.Length, ["clusters"] = clusters.Count, ["roiTouchCount"] = touching.Length,
                 ["roi"] = roi?.Type.ToString() ?? "FullImage"
             }, overlays));
     }
@@ -298,7 +329,8 @@ var sourceImage = context.RequireImage("image");
         using var edges = new Mat();
         JLVisionOperators.Canny(analysis, edges, 50, 150);
         edges.GetArray(out byte[] edgePixels);
-        var refined = new List<(VisionCircle Circle, double? Rms, int Inliers, double CoverageDeg, double Confidence)>();
+        var refined = new List<(VisionCircle Circle, double? Rms, int Inliers, double CoverageDeg, double Confidence, string Quality)>();
+        var fitFailedCount = 0; var insufficientPointsCount = 0; var fallbackCount = 0;
         foreach (var candidate in circles.Take(25))
         {
             var points = new List<VisionPoint2D>();
@@ -320,27 +352,45 @@ var sourceImage = context.RequireImage("image");
                     {
                         var coverage = SubpixelEdgeRefinement.AngularCoverageDeg(points, fit.Circle.X, fit.Circle.Y);
                         var confidence = Math.Clamp((double)fit.InlierCount / Math.Max(1, points.Count) * Math.Exp(-fit.RmsError / 3d), 0, 1);
-                        refined.Add((fit.Circle, fit.RmsError, fit.InlierCount, coverage, confidence));
+                        refined.Add((fit.Circle, fit.RmsError, fit.InlierCount, coverage, confidence, "refined"));
                         continue;
                     }
                 }
-                catch (InvalidOperationException) { /* fall back to the Hough candidate below */ }
+                catch (InvalidOperationException) { fitFailedCount++; /* fall back to the Hough candidate below */ }
             }
-            refined.Add((new VisionCircle(cx, cy, candidate.Radius), null, 0, 0, 0));
+            else insufficientPointsCount++;
+            fallbackCount++;
+            refined.Add((new VisionCircle(cx, cy, candidate.Radius), null, 0, 0, 0, "houghFallback"));
         }
         var qualified = refined.Where(c => c.Inliers >= minInliers &&
             (maxRmsError <= 0 || c.Rms is { } rms && rms <= maxRmsError) && c.CoverageDeg >= minCoverageDeg).ToArray();
+        var qualityRejectedCount = refined.Count - qualified.Length;
         var ordered = qualified.OrderByDescending(c => c.Inliers).ThenBy(c => c.Rms ?? double.MaxValue).Take(maxCircles).ToArray();
         var candidateCount = qualified.Length;
         var truncated = candidateCount > ordered.Length;
+        var reasonCode = circles.Length == 0 ? "noCandidates"
+            : qualified.Length > 0 ? "ok"
+            : fallbackCount == circles.Take(25).Count() ? "fitRejected"
+            : "qualityGateRejected";
+        var diagnostics = CoordinateValidation.Diagnostics("feature.circle",
+            ("rawHoughCandidates", circles.Length), ("refinedCount", refined.Count - fallbackCount),
+            ("houghFallbackCount", fallbackCount), ("insufficientPointsCount", insufficientPointsCount),
+            ("fitFailedCount", fitFailedCount), ("qualityRejectedCount", qualityRejectedCount),
+            ("qualifiedCount", qualified.Length), ("emittedCount", ordered.Length),
+            ("truncated", truncated), ("reasonCode", reasonCode), ("roi", roi?.Type.ToString() ?? "FullImage"));
         var outputs = new Dictionary<string, VisionValue>
         {
             ["image"] = VisionValue.Image(sourceImage),
             ["found"] = VisionValue.Boolean(ordered.Length > 0),
             ["count"] = VisionValue.Integer(ordered.Length),
             ["candidateCount"] = VisionValue.Integer(candidateCount),
+            ["refinedCount"] = VisionValue.Integer(refined.Count - fallbackCount),
+            ["houghFallbackCount"] = VisionValue.Integer(fallbackCount),
+            ["qualityRejectedCount"] = VisionValue.Integer(qualityRejectedCount),
+            ["reasonCode"] = VisionValue.String(reasonCode),
             ["truncated"] = VisionValue.Boolean(truncated),
-            ["circles"] = VisionValue.String(JsonSerializer.Serialize(ordered.Select(c => new { x = c.Circle.X, y = c.Circle.Y, radius = c.Circle.Radius, rmsError = c.Rms, inliers = c.Inliers, coverageDeg = c.CoverageDeg, confidence = c.Confidence })))
+            ["diagnostics"] = VisionValue.String(diagnostics),
+            ["circles"] = VisionValue.String(JsonSerializer.Serialize(ordered.Select(c => new { x = c.Circle.X, y = c.Circle.Y, radius = c.Circle.Radius, rmsError = c.Rms, inliers = c.Inliers, coverageDeg = c.CoverageDeg, confidence = c.Confidence, quality = c.Quality })))
         };
         var overlays = new List<VisionOverlay>();
         if (ordered.Length > 0)
@@ -368,8 +418,9 @@ var sourceImage = context.RequireImage("image");
                 ["radius"] = ordered.Length > 0 ? Math.Round(ordered[0].Circle.Radius, 3) : null,
                 ["rmsError"] = ordered.Length > 0 ? ordered[0].Rms : null,
                 ["candidates"] = circles.Length, ["candidateCount"] = candidateCount, ["truncated"] = truncated,
+                ["houghFallbackCount"] = fallbackCount, ["qualityRejectedCount"] = qualityRejectedCount, ["reasonCode"] = reasonCode,
                 ["minInliers"] = minInliers, ["maxRmsError"] = maxRmsError, ["minCoverageDeg"] = minCoverageDeg,
-                ["roi"] = roi?.Type.ToString() ?? "FullImage"
+                ["roi"] = roi?.Type.ToString() ?? "FullImage", ["diagnostics"] = diagnostics
             }, overlays));
     }
 }
@@ -399,6 +450,17 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
         var search = SubpixelEdgeCore.ResolveSearchLine(context, node);
         var sampleWidth = SubpixelEdgeCore.NormalizeSampleWidth(SubpixelEdgeCore.ClampedIntParameter(node, "sampleWidth", 5, 1, 99));
         var minContrast = Math.Max(0, SubpixelEdgeCore.RequireFiniteParameter(node, contrastParameter, defaultContrast));
+        if (minContrast > 255)
+            throw new InvalidOperationException($"{nodeType} {contrastParameter} must be within 0..255 in normalized 8-bit gray levels.");
+        var inputBitDepth = node.GetInt("inputBitDepth", 0);
+        if (inputBitDepth != 0 && inputBitDepth is < 8 or > 16)
+            throw new InvalidOperationException($"{nodeType} inputBitDepth must be 0 (auto) or within 8..16.");
+        var sourceDepth = sourceImage.Mat.Depth();
+        var sourceBitDepth = inputBitDepth > 0 ? inputBitDepth : sourceDepth == MatType.CV_16U ? 16 : 8;
+        var normalizationMode = sourceDepth == MatType.CV_8U ? "identity-8bit"
+            : sourceDepth == MatType.CV_16U
+                ? inputBitDepth > 0 ? $"uint16-{inputBitDepth}bit-to-8bit" : "uint16-full-range-to-8bit"
+                : "numeric-saturate-to-8bit";
         var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "any", "any", "rising", "falling");
         var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend");
         var refine = SubpixelEdgeCore.ChoiceParameter(node, "refine", defaultRefine, "none", "parabolic");
@@ -410,7 +472,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
         {
             if (roi is not null)
                 mask = roi.BuildMaskForMeasurement(sourceImage.Mat.Size(), cancellationToken);
-            var gray = PreprocessImageHelpers.ToGray8(sourceImage.Mat, out var autoGray, out var owned);
+            var gray = PreprocessImageHelpers.ToGray8(sourceImage.Mat, out var autoGray, out var owned, inputBitDepth > 0 ? inputBitDepth : null);
             try
             {
                 if (MeasurementMath.Hypot(search.End.X - search.Start.X, search.End.Y - search.Start.Y) < 2)
@@ -439,15 +501,20 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                     ["image"] = VisionValue.Image(sourceImage.CloneOwned()),
                     ["found"] = VisionValue.Boolean(edge.Found),
                     ["searchLine"] = VisionValue.Line(searchLine),
-                    ["sampleCount"] = VisionValue.Integer(edge.SampleCount)
+                    ["sampleCount"] = VisionValue.Integer(edge.SampleCount),
+                    ["sourceBitDepth"] = VisionValue.Integer(sourceBitDepth),
+                    ["normalizationMode"] = VisionValue.String(normalizationMode),
+                    ["contrastUnit"] = VisionValue.String("normalized-8bit-gray-levels")
                 };
                 if (nodeType == "feature.edgeSubpixel")
                 {
                     var fallbackUsed = profile.Length > 0 && profile.Length < 8;
                     outputs["searchLineSource"] = VisionValue.String(context.TryGetValue("searchLine", out _) ? "port" : "parameters");
                     outputs["effectiveSampleWidth"] = VisionValue.Integer(sampleWidth);
+                    outputs["filterBackend"] = VisionValue.String(filter.Backend);
+                    outputs["effectiveSigma"] = VisionValue.Double(filter.EffectiveSigma);
                     outputs["fallbackUsed"] = VisionValue.Boolean(fallbackUsed);
-                    outputs["fallbackReason"] = VisionValue.String(fallbackUsed ? "short-profile-gradient" : "none");
+                    outputs["fallbackReason"] = VisionValue.String(fallbackUsed ? "short-profile-gradient" : filter.FallbackReason);
                 }
                 var overlays = new List<VisionOverlay>();
                 if (intersects) overlays.Add(VisionGeometryHelpers.OverlayLine((nodeType == "feature.edgeSubpixel" ? "edge-search" : "caliper-search"), searchLine, "#597ef7", 1.5));
@@ -507,6 +574,8 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                             outputs["found"] = VisionValue.Boolean(false);
                             outputs["reason"] = VisionValue.String(reason);
                             outputs.Remove("point");
+                            outputs.Remove("strength");
+                            outputs.Remove("fitError");
                             overlays.RemoveAll(overlay => overlay.Id is "caliper-edge" or "caliper-label");
                         }
                     }
@@ -529,32 +598,47 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                         edge.Found && double.IsFinite(edge.FitError) && edge.FitError >= 0 ? edge.FitError : null));
                 }
 
-                var diag = NodeCompletionGuards.BuildDiagnostics(nodeType, NodeCompletionGuards.DiagnosticsLevel(node), 0, 1,
+                var baseDiagnosticFields = new List<(string Key, object? Value)>
+                {
                     ("found", found), ("reason", reason), ("sampleCount", edge.SampleCount),
                     ("polarity", polarity), ("direction", direction), ("refine", refine), ("sigma", sigma),
                     (contrastParameter, minContrast), ("sampleWidth", sampleWidth),
-                    ("lineClampedToImage", clamped), ("roi", roi?.Type.ToString() ?? "FullImage"));
+                    ("sourceBitDepth", sourceBitDepth), ("normalizationMode", normalizationMode),
+                    ("contrastUnit", "normalized-8bit-gray-levels"),
+                    ("lineClampedToImage", clamped), ("roi", roi?.Type.ToString() ?? "FullImage")
+                };
                 if (nodeType == "feature.edgeSubpixel")
-                    diag += " " + CoordinateValidation.Diagnostics(nodeType,
-                        ("searchLineSource", context.TryGetValue("searchLine", out _) ? "port" : "parameters"),
-                        ("effectiveSampleWidth", sampleWidth), ("fallbackUsed", profile.Length > 0 && profile.Length < 8),
-                        ("fallbackReason", profile.Length > 0 && profile.Length < 8 ? "short-profile-gradient" : "none"));
-                if (nodeType == "measure.caliper")
-                    diag += " " + CoordinateValidation.Diagnostics(nodeType,
-                        ("filterBackend", filter.Backend), ("effectiveSigma", filter.EffectiveSigma),
-                        ("fallbackReason", filter.FallbackReason),
-                        ("shortProfileSegments", filter.ShortSegments), ("longProfileSegments", filter.LongSegments));
+                {
+                    baseDiagnosticFields.Add(("searchLineSource", context.TryGetValue("searchLine", out _) ? "port" : "parameters"));
+                    baseDiagnosticFields.Add(("effectiveSampleWidth", sampleWidth));
+                    baseDiagnosticFields.Add(("fallbackUsed", profile.Length > 0 && profile.Length < 8));
+                    baseDiagnosticFields.Add(("fallbackReason", profile.Length > 0 && profile.Length < 8 ? "short-profile-gradient" : filter.FallbackReason));
+                    baseDiagnosticFields.Add(("filterBackend", filter.Backend));
+                    baseDiagnosticFields.Add(("effectiveSigma", filter.EffectiveSigma));
+                    baseDiagnosticFields.Add(("shortProfileSegments", filter.ShortSegments));
+                    baseDiagnosticFields.Add(("longProfileSegments", filter.LongSegments));
+                }
+                else if (nodeType == "measure.caliper")
+                {
+                    baseDiagnosticFields.Add(("filterBackend", filter.Backend));
+                    baseDiagnosticFields.Add(("effectiveSigma", filter.EffectiveSigma));
+                    baseDiagnosticFields.Add(("fallbackReason", filter.FallbackReason));
+                    baseDiagnosticFields.Add(("shortProfileSegments", filter.ShortSegments));
+                    baseDiagnosticFields.Add(("longProfileSegments", filter.LongSegments));
+                }
+                // 单个可反序列化 JSON：此前 edgeSubpixel 把两段 JSON 用空格拼接，调用方无法一次解析。
+                var diag = CoordinateValidation.Diagnostics(nodeType, [.. baseDiagnosticFields]);
                 outputs["diagnostics"] = VisionValue.String(diag);
                 return ValueTask.FromResult(new NodeExecutorResult(outputs,
                     new Dictionary<string, object?>
                     {
                         ["found"] = found,
                         ["reason"] = reason,
-                        ["position"] = edge.Found ? Math.Round(edge.Position, 4) : null,
-                        ["x"] = edge.Found ? Math.Round(edgePoint!.Value.X, 4) : null,
-                        ["y"] = edge.Found ? Math.Round(edgePoint!.Value.Y, 4) : null,
-                        ["strength"] = edge.Found ? Math.Round(edge.Strength, 3) : null,
-                        ["fitError"] = edge.Found && double.IsFinite(edge.FitError) && edge.FitError >= 0 ? Math.Round(edge.FitError, 4) : null,
+                        ["position"] = found ? Math.Round(edge.Position, 4) : null,
+                        ["x"] = found ? Math.Round(edgePoint!.Value.X, 4) : null,
+                        ["y"] = found ? Math.Round(edgePoint!.Value.Y, 4) : null,
+                        ["strength"] = found ? Math.Round(edge.Strength, 3) : null,
+                        ["fitError"] = found && double.IsFinite(edge.FitError) && edge.FitError >= 0 ? Math.Round(edge.FitError, 4) : null,
                         ["sampleCount"] = edge.SampleCount,
                         ["polarity"] = polarity,
                         ["direction"] = direction,
@@ -565,6 +649,8 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                         ["fallbackReason"] = filter.FallbackReason,
                         [contrastParameter] = minContrast,
                         ["sampleWidth"] = sampleWidth,
+                        ["sourceBitDepth"] = sourceBitDepth, ["normalizationMode"] = normalizationMode,
+                        ["contrastUnit"] = "normalized-8bit-gray-levels",
                         ["lineClampedToImage"] = clamped,
                         ["autoGray"] = autoGray,
                         ["roi"] = roi?.Type.ToString() ?? "FullImage",
@@ -620,8 +706,11 @@ var sourceImage = context.RequireImage("image");
         if (!double.IsFinite(minArea) || minArea <= 0) throw new InvalidOperationException("measure.rotatedRect minArea must be finite and > 0.");
         var unit = (node.GetString("unit", "px") ?? "px").Trim();
         if (unit.Length is < 1 or > 16) throw new InvalidOperationException("measure.rotatedRect unit must be 1..16 characters.");
-        // 像素量不能直接当物理尺寸放行：只有显式声明物理单位才允许下游用于尺寸判定。
-        var dimensionalUseAllowed = !string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase);
+        // 像素量不能直接当物理尺寸放行；本节点没有标定来源，手填物理单位也不能证明尺度。
+        var dimensionalUseAllowed = false;
+        var dimensionalUseBlockedReason = string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase)
+            ? "pixel-unit"
+            : "no-calibration-evidence";
         var roi = node.GetRoi();
 
         using var gray = VisionGeometryHelpers.ToGray(sourceImage.Mat);
@@ -650,17 +739,22 @@ var sourceImage = context.RequireImage("image");
         var roiBounds = RoiAxisAlignedBounds(roi);
         var touchesRoiBoundary = false;
         var roiBoundaryDistance = double.PositiveInfinity;
-        if (roiBounds is { } bounds)
+        foreach (var point in best.Contour)
         {
-            foreach (var point in best.Contour)
-            {
-                var distance = Math.Min(
-                    Math.Min(point.X - bounds.Left, bounds.Right - point.X),
-                    Math.Min(point.Y - bounds.Top, bounds.Bottom - point.Y));
-                roiBoundaryDistance = Math.Min(roiBoundaryDistance, distance);
-                if (distance <= 1.0) touchesRoiBoundary = true;
-            }
+            var distance = RoiBoundaryDistance(roi, new VisionPoint2D(point.X, point.Y), roiBounds);
+            if (distance is not { } value) continue;
+            roiBoundaryDistance = Math.Min(roiBoundaryDistance, value);
+            if (value <= 1.0) touchesRoiBoundary = true;
         }
+        var roiBoundaryBasis = roi?.Type switch
+        {
+            null => "none",
+            VisionRoiType.Rectangle => "axis-aligned-roi-bounds",
+            VisionRoiType.Circle => "true-circle-boundary",
+            VisionRoiType.Polygon => "true-polygon-boundary",
+            VisionRoiType.Brush => "true-brush-stroke-boundary",
+            _ => "axis-aligned-roi-bounds"
+        };
 
         var rr = JLVisionOperators.MinAreaRect(best.Contour);
         var rectangle = new VisionRectangle2D(rr.Center.X, rr.Center.Y, rr.Size.Width, rr.Size.Height, rr.Angle);
@@ -689,11 +783,12 @@ var sourceImage = context.RequireImage("image");
                 ["selectionRule"] = VisionValue.String("largestArea"),
                 ["unit"] = VisionValue.String(unit),
                 ["dimensionalUseAllowed"] = VisionValue.Boolean(dimensionalUseAllowed),
+                ["dimensionalUseBlockedReason"] = VisionValue.String(dimensionalUseBlockedReason),
                 ["roiApplied"] = VisionValue.Boolean(roiBounds is not null),
                 ["touchesRoiBoundary"] = VisionValue.Boolean(touchesRoiBoundary),
-                ["roiBoundaryBasis"] = VisionValue.String(roiBounds is null ? "none" : "axis-aligned-roi-bounds"),
+                ["roiBoundaryBasis"] = VisionValue.String(roiBoundaryBasis),
                 ["roiTouchReason"] = VisionValue.String(!touchesRoiBoundary ? "none" : "contour-touches-roi-boundary"),
-                ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type, ("width", rectangle.Width), ("height", rectangle.Height), ("angleDeg", rectangle.AngleDeg), ("contourArea", best.Area), ("minArea", minArea), ("candidateContours", contours.Length), ("filteredContours", filteredCount), ("selectedIndex", selectedIndex), ("unit", unit), ("dimensionalUseAllowed", dimensionalUseAllowed), ("roiApplied", roiBounds is not null), ("touchesRoiBoundary", touchesRoiBoundary), ("roiBoundaryDistancePx", double.IsFinite(roiBoundaryDistance) ? roiBoundaryDistance : null)))
+                ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type, ("width", rectangle.Width), ("height", rectangle.Height), ("angleDeg", rectangle.AngleDeg), ("contourArea", best.Area), ("minArea", minArea), ("candidateContours", contours.Length), ("filteredContours", filteredCount), ("selectedIndex", selectedIndex), ("unit", unit), ("dimensionalUseAllowed", dimensionalUseAllowed), ("dimensionalUseBlockedReason", dimensionalUseBlockedReason), ("roiApplied", roiBounds is not null), ("touchesRoiBoundary", touchesRoiBoundary), ("roiBoundaryDistancePx", double.IsFinite(roiBoundaryDistance) ? roiBoundaryDistance : null)))
             };
         if (double.IsFinite(roiBoundaryDistance))
             rotatedRectOutputs["roiBoundaryDistancePx"] = VisionValue.Double(roiBoundaryDistance);
@@ -709,10 +804,65 @@ var sourceImage = context.RequireImage("image");
                 ["candidateCount"] = contours.Length, ["filteredCount"] = filteredCount,
                 ["selectedIndex"] = selectedIndex, ["selectionRule"] = "largestArea",
                 ["unit"] = unit, ["dimensionalUseAllowed"] = dimensionalUseAllowed,
+                ["dimensionalUseBlockedReason"] = dimensionalUseBlockedReason,
                 ["roiApplied"] = roiBounds is not null, ["touchesRoiBoundary"] = touchesRoiBoundary,
                 ["roiBoundaryDistancePx"] = double.IsFinite(roiBoundaryDistance) ? roiBoundaryDistance : null
             },
             overlays));
+    }
+
+    /// <summary>轮廓点到 ROI 真实边界的距离；圆形/多边形/笔刷不再用轴对齐包络误判触边。</summary>
+    private static double? RoiBoundaryDistance(VisionRoi? roi, VisionPoint2D point,
+        (double Left, double Top, double Right, double Bottom)? bounds)
+    {
+        if (roi is null) return null;
+        switch (roi.Type)
+        {
+            case VisionRoiType.Rectangle when bounds is { } rectangle:
+                return Math.Min(Math.Min(point.X - rectangle.Left, rectangle.Right - point.X),
+                    Math.Min(point.Y - rectangle.Top, rectangle.Bottom - point.Y));
+            case VisionRoiType.Circle:
+            {
+                var centerX = roi.X ?? 0; var centerY = roi.Y ?? 0; var radius = roi.Radius ?? 0;
+                return Math.Abs(MeasurementMath.Hypot(point.X - centerX, point.Y - centerY) - radius);
+            }
+            case VisionRoiType.Polygon when roi.Points is { Count: > 0 } points:
+                return DistanceToPolyline(point, points.Select(p => new VisionPoint2D(p.X, p.Y)).ToArray(), closed: true);
+            case VisionRoiType.Brush when roi.Strokes is { Count: > 0 } strokes:
+            {
+                var best = double.PositiveInfinity;
+                foreach (var stroke in strokes)
+                {
+                    if (stroke.Points.Count == 0) continue;
+                    var half = Math.Max(0, stroke.Width) / 2;
+                    best = Math.Min(best, Math.Max(0,
+                        DistanceToPolyline(point, stroke.Points.Select(p => new VisionPoint2D(p.X, p.Y)).ToArray(), closed: false) - half));
+                }
+                return double.IsFinite(best) ? best : null;
+            }
+            default:
+                return bounds is { } fallback
+                    ? Math.Min(Math.Min(point.X - fallback.Left, fallback.Right - point.X),
+                        Math.Min(point.Y - fallback.Top, fallback.Bottom - point.Y))
+                    : null;
+        }
+    }
+
+    private static double DistanceToPolyline(VisionPoint2D point, IReadOnlyList<VisionPoint2D> points, bool closed)
+    {
+        var best = double.PositiveInfinity;
+        var segments = closed ? points.Count : points.Count - 1;
+        for (var index = 0; index < segments; index++)
+        {
+            var a = points[index]; var b = points[(index + 1) % points.Count];
+            var dx = b.X - a.X; var dy = b.Y - a.Y;
+            var lengthSquared = dx * dx + dy * dy;
+            var t = lengthSquared > 1e-18
+                ? Math.Clamp(((point.X - a.X) * dx + (point.Y - a.Y) * dy) / lengthSquared, 0, 1)
+                : 0;
+            best = Math.Min(best, MeasurementMath.Hypot(point.X - (a.X + t * dx), point.Y - (a.Y + t * dy)));
+        }
+        return best;
     }
 
     /// <summary>ROI 的轴对齐包络：矩形/圆/多边形/笔刷都用同一包络判断“轮廓是否贴边”。</summary>
@@ -818,8 +968,10 @@ var a=CoordinateValidation.RequireFinitePoint(context.Require<VisionPoint2D>("po
         var sourceUnit=node.GetString("sourceUnit","px").Trim().ToLowerInvariant();
         if (sourceFrame.Length == 0) throw new InvalidOperationException("geometry.distance sourceFrame must not be empty.");
         if (sourceUnit.Length == 0) throw new InvalidOperationException("geometry.distance sourceUnit must not be empty.");
-        if (sourceUnit == "px" && !sourceFrame.Equals("Image", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("geometry.distance.calibratedFrameRequiresPhysicalUnit: pixel coordinates in a calibrated frame cannot be reported as a physical distance; convert points explicitly or set sourceUnit to the physical unit.");
+        if (sourceUnit != "px")
+            throw new InvalidOperationException("geometry.distance.physicalUnitRequiresProvenance: Point2D carries no frame/unit provenance, so sourceUnit cannot promote pixel coordinates to a physical unit. Use coordinate.distance with traced VisionCoordinatePoint2D values produced by a calibration transform.");
+        if (!sourceFrame.Equals("Image", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("geometry.distance.calibratedFrameRequiresPhysicalUnit: pixel coordinates in a calibrated frame cannot be reported as a physical distance; convert points explicitly or use coordinate.distance.");
         var distance=metric switch { "euclidean" => double.Hypot(dx, dy), "manhattan" => Math.Abs(dx)+Math.Abs(dy), _ => throw new InvalidOperationException("geometry.distance metric must be euclidean or manhattan.") };
         if (!double.IsFinite(distance)) throw new InvalidOperationException("geometry.distance produced a non-finite distance.");
         var midX = CoordinateValidation.RequireFinite(a.X + dx / 2, "distance.midX");
@@ -855,23 +1007,30 @@ public sealed class AngleNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 var a=context.Require<VisionLine2D>("lineA"); var b=context.Require<VisionLine2D>("lineB");
         var lenA=RequireAngleLine(a,"lineA"); var lenB=RequireAngleLine(b,"lineB");
+        var tolerance = node.GetDouble("angleToleranceDeg", 0.01);
+        if (!double.IsFinite(tolerance) || tolerance is < 0 or > 5)
+            throw new InvalidOperationException("geometry.angle angleToleranceDeg must be finite and within 0..5 degrees.");
         var angle=VisionGeometryHelpers.NormalizeAngleDifference(a.AngleDeg,b.AngleDeg); CoordinateValidation.RequireFinite(angle,"angle");
         var signed=(b.AngleDeg-a.AngleDeg)%360d;
         if (signed >= 180d) signed -= 360d;
         if (signed < -180d) signed += 360d;
         CoordinateValidation.RequireFinite(signed,"signedAngleDeg");
-        var diag=CoordinateValidation.Diagnostics(Type,("angleDeg",angle),("signedAngleDeg",signed),("signedAngleConvention","[-180,180); +180 maps to -180"),("acuteAngleConvention","min(|delta| mod 180, 180-|delta| mod 180)"),("lineAAngleDeg",a.AngleDeg),("lineBAngleDeg",b.AngleDeg),("lineALength",lenA),("lineBLength",lenB),("parallel",angle<1e-9),("perpendicular",Math.Abs(angle-90)<1e-9));
+        var parallel = angle <= tolerance || angle >= 180 - tolerance;
+        var perpendicular = Math.Abs(angle - 90) <= tolerance;
+        var diag=CoordinateValidation.Diagnostics(Type,("angleDeg",angle),("signedAngleDeg",signed),("signedAngleConvention","[-180,180); +180 maps to -180"),("acuteAngleConvention","min(|delta| mod 180, 180-|delta| mod 180)"),("lineAAngleDeg",a.AngleDeg),("lineBAngleDeg",b.AngleDeg),("lineALength",lenA),("lineBLength",lenB),("angleToleranceDeg",tolerance),("parallel",parallel),("perpendicular",perpendicular),("lineADirection",new[]{Math.Round((a.End.X-a.Start.X)/lenA,9),Math.Round((a.End.Y-a.Start.Y)/lenA,9)}),("lineBDirection",new[]{Math.Round((b.End.X-b.Start.X)/lenB,9),Math.Round((b.End.Y-b.Start.Y)/lenB,9)}));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["angle"] = VisionValue.Double(angle), ["signedAngleDeg"] = VisionValue.Double(signed),
                 ["lineALength"] = VisionValue.Double(lenA), ["lineBLength"] = VisionValue.Double(lenB),
+                ["parallel"] = VisionValue.Boolean(parallel), ["perpendicular"] = VisionValue.Boolean(perpendicular),
                 ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>
             {
                 ["angleDeg"] = Math.Round(angle, 3), ["signedAngleDeg"] = Math.Round(signed, 3),
-                ["lineA"] = Math.Round(a.AngleDeg, 3), ["lineB"] = Math.Round(b.AngleDeg, 3), ["diagnostics"] = diag
+                ["lineA"] = Math.Round(a.AngleDeg, 3), ["lineB"] = Math.Round(b.AngleDeg, 3),
+                ["parallel"] = parallel, ["perpendicular"] = perpendicular, ["diagnostics"] = diag
             },
             [VisionGeometryHelpers.OverlayLine("angle-a", a, "#1677ff", 1.5),
              VisionGeometryHelpers.OverlayLine("angle-b", b, "#fa541c", 1.5)]));

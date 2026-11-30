@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Mail;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -28,7 +30,7 @@ namespace VisionStudio.Engine.Nodes;
 /// - 企业微信 text 通道有 2048 字节上限：超长会截断并在 outputs/diagnostics 里标记 truncated，
 ///   而不是把一条"告警"变成另一个异常。
 /// </summary>
-public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecutor
+public sealed class NotifyNode(HttpClient? httpClient = null, INotificationCredentialStore? credentials = null) : IVisionNodeExecutor
 {
     public string Type => "output.notify";
 
@@ -38,8 +40,13 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private static readonly HttpClient SharedClient = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = Timeout.InfiniteTimeSpan
+    };
     private readonly HttpClient _client = httpClient ?? SharedClient;
+    private readonly bool _validateEgress = httpClient is null;
+    private readonly INotificationCredentialStore _credentials = credentials ?? RejectAllNotificationCredentialStore.Instance;
 
     /// <summary>企业微信 text 消息内容上限（UTF-8 字节）。</summary>
     private const int WeComTextLimitBytes = 2048;
@@ -67,17 +74,44 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
         var retryDelayMs = ProtocolFraming.RequireRange(node.GetInt("retryDelayMs", 500), 0, 10_000, "output.notify retryDelayMs");
         var failOnError = node.GetBool("failOnError", true);
         var maxPayloadBytes = ProtocolFraming.RequireRange(node.GetInt("maxPayloadBytes", 32768), 256, 1_048_576, "output.notify maxPayloadBytes");
+        var maxResponseBytes = ProtocolFraming.RequireRange(node.GetInt("maxResponseBytes", 65536), 256, 1_048_576, "output.notify maxResponseBytes");
+        var allowPrivateNetwork = node.GetBool("allowPrivateNetwork", false);
+        var credentialRef = node.GetString("credentialRef", string.Empty).Trim();
+        if (credentialRef.Length > 128)
+            throw new InvalidOperationException("output.notify credentialRef must be at most 128 characters.");
+        // Stable notification id: retries reuse the same value so the receiver can deduplicate an
+        // alert that was delivered even though the HTTP response timed out.
+        var explicitNotificationId = (context.TryGetValue("notificationId", out var notificationInput)
+            ? notificationInput.Require<string>("notificationId")
+            : node.GetString("notificationId", string.Empty)).Trim();
+        if (explicitNotificationId.Length > 128 || explicitNotificationId.Any(ch => ch < 33 || ch > 126))
+            throw new InvalidOperationException("output.notify notificationId must be at most 128 printable ASCII characters without spaces.");
+        var notificationId = explicitNotificationId.Length > 0
+            ? explicitNotificationId
+            : $"{context.RunId ?? "run"}:{node.Id}:{NotificationHash(subject + "\n" + message)}";
+        var deduplicate = node.GetBool("deduplicate", true);
+        var credential = await ResolveCredentialAsync(credentialRef, channel, cancellationToken).ConfigureAwait(false);
 
         var timer = Stopwatch.StartNew();
         var redactor = new NotificationRedactor();
-        redactor.AddSecret(node.GetString("smtpPassword", string.Empty));
+        redactor.AddSecret(credential?.Secret);
+        redactor.AddSecret(credential?.User);
+        redactor.AddSecret(credential?.Url);
         var attempts = 0;
         var truncated = false;
+        var responseTruncated = false;
         var statusCode = 0;
         string? responseBody = null;
         string? failure = null;
         string? failureKind = null;
-
+        var deduplicated = false;
+        if (explicitNotificationId.Length > 0 && deduplicate && WasDelivered(explicitNotificationId))
+        {
+            deduplicated = true;
+            failure = null;
+        }
+        else
+        {
         try
         {
             if (channel == "smtp")
@@ -87,7 +121,8 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
                     attempts = attempt;
                     try
                     {
-                        await SendMailAsync(node, subject, message, maxPayloadBytes, cancellationToken).ConfigureAwait(false);
+                        await SendMailAsync(node, credential, subject, message, maxPayloadBytes,
+                            allowPrivateNetwork, timeoutMs, notificationId, cancellationToken).ConfigureAwait(false);
                         failure = null; failureKind = null;
                         break;
                     }
@@ -111,14 +146,20 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
             }
             else
             {
-                var url = (context.TryGetValue("url", out var urlInput)
-                    ? urlInput.Require<string>("url")
-                    : node.GetString("url", string.Empty)).Trim();
+                var url = ResolveWebhookUrl(context, node, credential, credentialRef);
                 if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
                     throw new InvalidOperationException("output.notify url must be an absolute http or https URL.");
                 redactor.AddUri(uri);
+                if (credential is null && UrlCarriesInlineCredential(uri)
+                    && !node.GetBool("allowInlineUrlCredential", false))
+                    throw new InvalidOperationException(
+                        "output.notify.inlineUrlCredentialDenied: the webhook URL embeds user-info or a token-like query value. " +
+                        "Store it as a server-side credentialRef so the recipe keeps only the credential name; " +
+                        "set allowInlineUrlCredential=true only for an audited legacy endpoint.");
+                if (_validateEgress)
+                    await NetworkEgressPolicy.EnsureAllowedAsync(uri, allowPrivateNetwork, Type, cancellationToken).ConfigureAwait(false);
 
-                var (payload, wasTruncated) = BuildPayload(channel, context, node, subject, message);
+                var (payload, wasTruncated) = BuildPayload(channel, context, node, subject, message, notificationId);
                 truncated = wasTruncated;
                 var bytes = Encoding.UTF8.GetByteCount(payload);
                 if (bytes > maxPayloadBytes)
@@ -130,15 +171,13 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
                     attempts = attempt;
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     timeout.CancelAfter(timeoutMs);
-                    using var request = new HttpRequestMessage(HttpMethod.Post, uri)
-                    {
-                        Content = new StringContent(payload, Encoding.UTF8, "application/json")
-                    };
                     try
                     {
-                        using var response = await _client.SendAsync(request, timeout.Token).ConfigureAwait(false);
+                        using var response = await SendWebhookAsync(uri, payload, allowPrivateNetwork, notificationId, timeout.Token).ConfigureAwait(false);
                         statusCode = (int)response.StatusCode;
-                        var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+                        var (body, wasResponseTruncated) = await ReadBoundedResponseAsync(
+                            response.Content, maxResponseBytes, timeout.Token).ConfigureAwait(false);
+                        responseTruncated = wasResponseTruncated;
                         responseBody = body.Length > 512 ? body[..512] : body;
                         if (response.IsSuccessStatusCode) { failure = null; break; }
 
@@ -172,15 +211,22 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
             failure = ex.Message;
             failureKind = ex is SmtpException smtpException ? ClassifySmtpFailure(smtpException) : "configuration";
         }
+        }
 
         timer.Stop();
         responseBody = redactor.Redact(responseBody);
         failure = redactor.Redact(failure);
         var delivered = failure is null;
+        if (delivered && explicitNotificationId.Length > 0) MarkDelivered(explicitNotificationId);
         var diagnostics = CoordinateValidation.Diagnostics(
             Type, ("channel", channel), ("delivered", delivered), ("attempts", attempts),
             ("statusCode", statusCode), ("truncated", truncated), ("reason", failure),
             ("failureKind", failureKind), ("retryable", IsRecoverableFailureKind(failureKind)),
+            ("credentialRef", credentialRef.Length > 0 ? credentialRef : null),
+            ("credentialSource", credential is null ? "workflow" : "server"),
+            ("notificationId", notificationId), ("deduplicated", deduplicated),
+            ("responseTruncated", responseTruncated), ("maxResponseBytes", maxResponseBytes),
+            ("allowPrivateNetwork", allowPrivateNetwork),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
 
         var outputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
@@ -188,6 +234,9 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
             ["delivered"] = VisionValue.Boolean(delivered),
             ["attempts"] = VisionValue.Integer(attempts),
             ["truncated"] = VisionValue.Boolean(truncated),
+            ["deduplicated"] = VisionValue.Boolean(deduplicated),
+            ["notificationId"] = VisionValue.String(notificationId),
+            ["responseTruncated"] = VisionValue.Boolean(responseTruncated),
             ["failureKind"] = VisionValue.String(failureKind ?? "none"),
             ["diagnostics"] = VisionValue.String(diagnostics)
         };
@@ -203,13 +252,118 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
                 ["channel"] = channel, ["delivered"] = delivered, ["attempts"] = attempts,
                 ["statusCode"] = statusCode, ["truncated"] = truncated, ["reason"] = failure,
                 ["failureKind"] = failureKind, ["retryable"] = IsRecoverableFailureKind(failureKind),
+                ["notificationId"] = notificationId, ["deduplicated"] = deduplicated, ["responseTruncated"] = responseTruncated,
                 ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             });
     }
 
+    private async Task<NotificationCredential?> ResolveCredentialAsync(
+        string credentialRef, string channel, CancellationToken cancellationToken)
+    {
+        if (credentialRef.Length == 0) return null;
+        var credential = await _credentials.FindAsync(credentialRef, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException(
+                $"output.notify.credentialMissing: server-side notification credential '{credentialRef}' was not found. " +
+                "Create it in the host credential store; secrets must not be embedded in the recipe.");
+        if (!string.Equals(credential.Kind, channel, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"output.notify.credentialKindMismatch: credential '{credentialRef}' is for channel '{credential.Kind}', not '{channel}'.");
+        return credential;
+    }
+
+    private static string ResolveWebhookUrl(
+        NodeExecutionContext context, NodeDefinition node, NotificationCredential? credential, string credentialRef)
+    {
+        var url = credential?.Url?.Trim() ?? string.Empty;
+        if (url.Length > 0) return url;
+        if (credential is not null)
+            throw new InvalidOperationException($"output.notify.credentialMissingUrl: credential '{credentialRef}' has no webhook URL.");
+        return (context.TryGetValue("url", out var urlInput)
+            ? urlInput.Require<string>("url")
+            : node.GetString("url", string.Empty)).Trim();
+    }
+
+    private static bool UrlCarriesInlineCredential(Uri uri)
+    {
+        if (uri.UserInfo.Length > 0) return true;
+        foreach (var part in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var separator = part.IndexOf('=');
+            if (separator <= 0) continue;
+            var key = Uri.UnescapeDataString(part[..separator]);
+            if (key.Equals("key", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("token", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("access_token", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("api_key", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("apikey", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("secret", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("signature", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("sig", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("password", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("auth", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("authorization", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("webhookkey", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Follows redirects hop by hop. Every hop passes the egress policy again, and a redirect may
+    /// not cross hosts: the payload and URL-borne token must not be replayed to another endpoint.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendWebhookAsync(
+        Uri uri, string payload, bool allowPrivateNetwork, string notificationId, CancellationToken cancellationToken)
+    {
+        var current = uri;
+        for (var hop = 0; hop <= 5; hop++)
+        {
+            if (_validateEgress)
+                await NetworkEgressPolicy.EnsureAllowedAsync(current, allowPrivateNetwork, Type, cancellationToken).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Post, current)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+            if (notificationId.Length > 0) request.Headers.Add("X-Notification-Id", notificationId);
+            var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found
+                or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect))
+                return response;
+            if (hop == 5)
+            {
+                response.Dispose();
+                throw new HttpRequestException("output.notify redirect chain exceeded 5 hops.");
+            }
+
+            var location = response.Headers.Location;
+            if (location is null)
+            {
+                response.Dispose();
+                throw new HttpRequestException($"output.notify redirect {(int)response.StatusCode} did not include a Location header.");
+            }
+            if (!location.IsAbsoluteUri) location = new Uri(current, location);
+            if (location.Scheme is not ("http" or "https"))
+            {
+                response.Dispose();
+                throw new InvalidOperationException("output.notify redirect target must use http or https.");
+            }
+            if (!string.Equals(current.Host, location.Host, StringComparison.OrdinalIgnoreCase)
+                || current.Port != location.Port)
+            {
+                response.Dispose();
+                throw new InvalidOperationException(
+                    $"output.notify.redirectCrossHost: '{current.Host}:{current.Port}' redirected to '{location.Host}:{location.Port}'. " +
+                    "A notification payload or URL token must not be replayed to another host.");
+            }
+            response.Dispose();
+            current = location;
+        }
+        throw new HttpRequestException("output.notify redirect chain exceeded 5 hops.");
+    }
+
     private static (string Payload, bool Truncated) BuildPayload(
-        string channel, NodeExecutionContext context, NodeDefinition node, string subject, string message)
+        string channel, NodeExecutionContext context, NodeDefinition node, string subject, string message, string notificationId)
     {
         if (channel == "wecom")
         {
@@ -238,6 +392,7 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
         var text = ComposePlainText(subject, message);
         var body = JsonSerializer.Serialize(new
         {
+            notificationId,
             subject,
             message = text,
             valueType,
@@ -266,6 +421,57 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
         }
         builder.Append('…');
         return (builder.ToString(), true);
+    }
+
+    /// <summary>Explicit notification ids delivered by this process; bounded and time-limited.</summary>
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> DeliveredNotificationIds = new(StringComparer.Ordinal);
+    private const int MaxDeliveredNotificationIds = 2048;
+    private static readonly TimeSpan DeliveredNotificationTtl = TimeSpan.FromHours(1);
+
+    private static bool WasDelivered(string notificationId)
+    {
+        if (!DeliveredNotificationIds.TryGetValue(notificationId, out var deliveredAt)) return false;
+        if (DateTimeOffset.UtcNow - deliveredAt <= DeliveredNotificationTtl) return true;
+        DeliveredNotificationIds.TryRemove(notificationId, out _);
+        return false;
+    }
+
+    private static void MarkDelivered(string notificationId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        DeliveredNotificationIds[notificationId] = now;
+        if (DeliveredNotificationIds.Count <= MaxDeliveredNotificationIds) return;
+        foreach (var pair in DeliveredNotificationIds.OrderBy(item => item.Value).Take(256))
+            DeliveredNotificationIds.TryRemove(pair.Key, out _);
+    }
+
+    private static string NotificationHash(string text)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
+
+    /// <summary>Reads at most maxBytes of a response; truncation is observable instead of unbounded buffering.</summary>
+    private static async Task<(string Text, bool Truncated)> ReadBoundedResponseAsync(
+        HttpContent content, int maxBytes, CancellationToken cancellationToken)
+    {
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream(Math.Min(maxBytes, 8192));
+        var chunk = new byte[8192];
+        var truncated = false;
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+            if (read == 0) break;
+            var take = Math.Min(read, maxBytes - (int)buffer.Length);
+            if (take > 0) buffer.Write(chunk, 0, take);
+            if (take < read)
+            {
+                truncated = true;
+                break;
+            }
+        }
+        var charset = content.Headers.ContentType?.CharSet?.Trim('"');
+        var encoding = string.IsNullOrWhiteSpace(charset) ? Encoding.UTF8 : Encoding.GetEncoding(charset);
+        using var reader = new StreamReader(new MemoryStream(buffer.ToArray()), encoding, detectEncodingFromByteOrderMarks: true);
+        return (await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), truncated);
     }
 
     /// <summary>
@@ -339,7 +545,8 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
         => kind is "timeout" or "network" or "server";
 
     private static async Task SendMailAsync(
-        NodeDefinition node, string subject, string message, int maxPayloadBytes, CancellationToken cancellationToken)
+        NodeDefinition node, NotificationCredential? credential, string subject, string message, int maxPayloadBytes,
+        bool allowPrivateNetwork, int timeoutMs, string notificationId, CancellationToken cancellationToken)
     {
         var host = node.GetString("smtpHost", string.Empty).Trim();
         if (host.Length == 0) throw new InvalidOperationException("output.notify smtpHost is required for the smtp channel.");
@@ -350,25 +557,42 @@ public sealed class NotifyNode(HttpClient? httpClient = null) : IVisionNodeExecu
             .Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (recipients.Length == 0) throw new InvalidOperationException("output.notify smtpTo is required for the smtp channel.");
 
+        var smtpSsl = node.GetBool("smtpSsl", true);
+        if (!smtpSsl && !node.GetBool("allowInsecureSmtp", false))
+            throw new InvalidOperationException(
+                "output.notify.insecureSmtpDenied: smtpSsl=false is rejected because plaintext SMTP exposes credentials and message content. " +
+                "Set allowInsecureSmtp=true only for an audited local relay.");
+        await NetworkEgressPolicy.EnsureHostAllowedAsync(host, allowPrivateNetwork, "output.notify", cancellationToken).ConfigureAwait(false);
+
+        var user = credential?.User?.Trim();
+        if (string.IsNullOrEmpty(user)) user = node.GetString("smtpUser", string.Empty).Trim();
+        var password = credential?.Secret ?? string.Empty;
+        if (user.Length > 0 && password.Length == 0)
+            throw new InvalidOperationException(
+                "output.notify.credentialRequired: authenticated SMTP needs a server-side credentialRef. " +
+                "A plaintext smtpPassword is no longer read from the recipe.");
+        if (user.Length == 0 && password.Length > 0)
+            throw new InvalidOperationException("output.notify.credentialInvalid: the server credential supplies a password but no SMTP user.");
+
         var bodyBytes = Encoding.UTF8.GetByteCount(message);
         if (bodyBytes > maxPayloadBytes)
             throw new InvalidOperationException(
                 $"output.notify mail body is {bodyBytes} bytes which exceeds maxPayloadBytes={maxPayloadBytes}.");
 
         using var mail = new MailMessage { From = new MailAddress(from), Subject = subject, Body = message };
+        if (notificationId.Length > 0) mail.Headers.Add("X-Notification-Id", notificationId);
         foreach (var recipient in recipients) mail.To.Add(new MailAddress(recipient));
 
         using var client = new SmtpClient(host, port)
         {
-            EnableSsl = node.GetBool("smtpSsl", true),
+            EnableSsl = smtpSsl,
             DeliveryMethod = SmtpDeliveryMethod.Network
         };
-        var user = node.GetString("smtpUser", string.Empty).Trim();
         if (user.Length > 0)
-            client.Credentials = new NetworkCredential(user, node.GetString("smtpPassword", string.Empty));
+            client.Credentials = new NetworkCredential(user, password);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(ProtocolFraming.RequireRange(node.GetInt("timeoutMs", 5000), 200, 120_000, "output.notify timeoutMs"));
+        timeout.CancelAfter(timeoutMs);
         await client.SendMailAsync(mail, timeout.Token).ConfigureAwait(false);
     }
 }

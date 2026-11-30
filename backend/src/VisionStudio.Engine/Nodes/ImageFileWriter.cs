@@ -63,7 +63,7 @@ internal static class ImageFileWriter
             var temporary = Path.Combine(directory, $".vision-image-{Guid.NewGuid():N}.tmp");
             try
             {
-                await File.WriteAllBytesAsync(temporary, bytes, cancellationToken).ConfigureAwait(false);
+                await SaveImageNode.WriteDurableAsync(temporary, bytes, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 var candidate = path;
                 while (true)
@@ -107,6 +107,7 @@ internal static class ImageFileWriter
         RejectParentSegments(configuredPath, "path");
         var configuredFullPath = Path.GetFullPath(configuredPath);
         var archiveRoot = Path.GetDirectoryName(configuredFullPath)!;
+        RejectReparsePoint(archiveRoot);
         var safeContext = context;
 
         if (context.TryGetValue("path", out var pathInput))
@@ -118,6 +119,8 @@ internal static class ImageFileWriter
             RejectParentSegments(relativePath, "path");
             var resolved = Path.GetFullPath(Path.Combine(archiveRoot, relativePath.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)));
             EnsureWithinRoot(archiveRoot, resolved);
+            // 词法相对路径检查挡不住 junction/symlink：解析后的目录仍必须是真实目录。
+            RejectReparsePoint(Path.GetDirectoryName(resolved)!);
             var inputs = new Dictionary<string, VisionValue>(context.Inputs, StringComparer.OrdinalIgnoreCase)
             {
                 ["path"] = VisionValue.String(resolved)
@@ -149,6 +152,26 @@ internal static class ImageFileWriter
 
     private static bool HasDrivePrefix(string value)
         => value.Length >= 2 && char.IsLetter(value[0]) && value[1] == ':';
+
+    private static void RejectReparsePoint(string path)
+    {
+        FileSystemInfo? current = Directory.Exists(path) ? new DirectoryInfo(path) : File.Exists(path) ? new FileInfo(path) : null;
+        while (current is not null)
+        {
+            FileAttributes attributes;
+            try { attributes = current.Attributes; }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return; }
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException(
+                    $"output.saveImage.reparsePointDenied: '{path}' resolves through a symlink or junction ('{current.FullName}'). Use a real directory.");
+            current = current switch
+            {
+                FileInfo file => file.Directory,
+                DirectoryInfo directory => directory.Parent,
+                _ => null
+            };
+        }
+    }
 
     private static void RejectParentSegments(string value, string label)
     {
@@ -212,12 +235,13 @@ internal static class ImageFileWriter
     private static NodeExecutorResult Result(ImageSavePlan plan, string path, bool saved, long bytes, int width, int height, int attempts, string level, string reason, int collisions)
     {
         var diagnostics = NodeCompletionGuards.BuildDiagnostics("output.saveImage", level, 0, Math.Max(1, attempts),
-            ("path", path), ("requestedPath", plan.RequestedPath), ("format", plan.Codec), ("saved", saved), ("bytesWritten", bytes), ("width", width), ("height", height), ("reason", reason),
+            ("path", path), ("requestedPath", plan.RequestedPath), ("format", plan.Codec), ("saved", saved), ("published", saved), ("persisted", saved), ("bytesWritten", bytes), ("width", width), ("height", height), ("reason", reason),
             ("fileName", Path.GetFileName(path)), ("runId", plan.RunId), ("hostRunId", plan.HostRunId), ("saveId", plan.SaveId), ("timestamp", plan.Timestamp),
             ("namingMode", plan.NamingMode), ("resultMode", plan.ResultMode), ("disposition", plan.Disposition), ("conflictPolicy", plan.ConflictPolicy), ("collisionCount", collisions), ("fileWriteAttempts", attempts));
         return new(new Dictionary<string, VisionValue>
         {
-            ["path"] = VisionValue.String(path), ["saved"] = VisionValue.Boolean(saved), ["bytesWritten"] = VisionValue.Integer(bytes),
+            ["path"] = VisionValue.String(path), ["saved"] = VisionValue.Boolean(saved), ["published"] = VisionValue.Boolean(saved),
+            ["persisted"] = VisionValue.Boolean(saved), ["bytesWritten"] = VisionValue.Integer(bytes),
             ["format"] = VisionValue.String(plan.Codec), ["imageWidth"] = VisionValue.Integer(width), ["imageHeight"] = VisionValue.Integer(height),
             ["reason"] = VisionValue.String(reason), ["runId"] = VisionValue.String(plan.RunId), ["attemptCount"] = VisionValue.Integer(Math.Max(1, attempts)), ["warningCount"] = VisionValue.Integer(0),
             ["diagnostics"] = VisionValue.String(diagnostics)

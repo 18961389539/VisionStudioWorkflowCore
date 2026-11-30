@@ -151,6 +151,39 @@ public sealed class NodeCapabilityGapTests
     }
 
     [Fact]
+    public async Task WaitTag_QualityGapResetsTheRisingEdgeBaseline()
+    {
+        await using var manager = new DeviceManager();
+        // false -> Bad -> true would be a rising edge if the bad-quality gap kept the old level.
+        manager.Register(new ScriptedDriver("gap-quality", index =>
+            Sample("gap-quality", index == 2, index == 1 ? DeviceTagQuality.Bad : DeviceTagQuality.Good)));
+        var result = await new DeviceWaitTagNode(manager).ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue>()),
+            Node("device.waitTag", """{"deviceId":"gap-quality","tagId":"trigger","triggerMode":"Rising","qualityMode":"Good","onTimeout":"Continue","timeoutMs":150,"pollMs":10}"""),
+            CancellationToken.None);
+        Assert.False(result.Outputs["matched"].Require<bool>("matched"));
+        Assert.True(result.Outputs["edgeBaselineResets"].Require<long>("edgeBaselineResets") >= 1);
+        Assert.True(result.Outputs["attempts"].Require<long>("attempts") >= 2);
+        Assert.True(result.Outputs["timedOut"].Require<bool>("timedOut"));
+    }
+
+    [Fact]
+    public async Task WaitTag_ReadTimeoutBoundsADriverThatIgnoresCancellation()
+    {
+        await using var manager = new DeviceManager();
+        manager.Register(new StuckDriver("gap-stuck"));
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var error = await Assert.ThrowsAsync<TimeoutException>(async () =>
+            await new DeviceWaitTagNode(manager).ExecuteAsync(
+                new NodeExecutionContext(new Dictionary<string, VisionValue>()),
+                Node("device.waitTag", """{"deviceId":"gap-stuck","tagId":"trigger","timeoutMs":1000,"pollMs":10,"readTimeoutMs":50}"""),
+                CancellationToken.None));
+        Assert.Contains("read timed out", error.Message);
+        Assert.Contains("stage=read", error.Message);
+        Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds < 900);
+    }
+
+    [Fact]
     public async Task WaitTag_ContinueWithoutASample_ReportsTimeoutQuality()
     {
         await using var manager = new DeviceManager();
@@ -367,6 +400,37 @@ public sealed class NodeCapabilityGapTests
             if (_state != DeviceConnectionState.Connected) throw new DeviceDisconnectedException("Disconnected");
             return Task.FromResult(next(Interlocked.Increment(ref _reads) - 1));
         }
+        public Task WriteAsync(string tagId, object? value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class StuckDriver(string id) : IDeviceDriver
+    {
+        private DeviceConnectionState _state = DeviceConnectionState.Disconnected;
+        public string Id { get; } = id;
+        public string Name => Id;
+        public string Vendor => "Test";
+        public string Model => "Stuck";
+        public string Driver => "StuckDriver";
+        public string Protocol => "test";
+        public string Endpoint => "memory://stuck";
+        public DeviceConnectionState ConnectionState => _state;
+        public string? Error => null;
+        public DeviceDriverCapabilities Capabilities { get; } = new();
+        public IReadOnlyList<DeviceTagDefinition> Tags { get; } = [];
+        public Task ConnectAsync(CancellationToken cancellationToken = default)
+        {
+            _state = DeviceConnectionState.Connected;
+            return Task.CompletedTask;
+        }
+        public Task DisconnectAsync(CancellationToken cancellationToken = default)
+        {
+            _state = DeviceConnectionState.Disconnected;
+            return Task.CompletedTask;
+        }
+        // Deliberately ignores cancellation: only the caller's bounded WaitAsync can end it.
+        public Task<DeviceTagSample> ReadAsync(string tagId, CancellationToken cancellationToken = default)
+            => Task.Delay(Timeout.Infinite).ContinueWith<DeviceTagSample>(_ => throw new InvalidOperationException("unreachable"));
         public Task WriteAsync(string tagId, object? value, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

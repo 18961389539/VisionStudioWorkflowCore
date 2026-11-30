@@ -39,13 +39,15 @@ public static class PreprocessGapCatalog
                     new("Luminance only (keep color)", "luminance"),
                     new("Grayscale output", "gray")
                 ], Description: "luminance applies CLAHE to the Lab L channel and converts back, so color stays intact (what color defects need). gray collapses to single channel — use it when the next node thresholds grayscale anyway."),
-            ],
+            
+                new("inputColorSpace", "Input Color Space", "text", "srgb", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Contrast Limited Adaptive Histogram Equalization on 8-bit input. Unlike image.contrastNormalize (one global stretch) and jlvision.imageOp equHisto (one global histogram), CLAHE equalises per tile with a clip limit, so a part lit from one side keeps detail in both the bright and the dark half. Key params: clipLimit, tilesX/tilesY, colorMode. ROI only replaces pixels inside the selection. algorithmBackend=opencv.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
 
         new("image.polarUnwrap", "Polar Unwrap", "Preprocess",
             [Exec, ImageIn, new("circle", VisionDataType.Circle, Required: false)],
-            [ImageOut, Width, Height, new("centerX", VisionDataType.Double), new("centerY", VisionDataType.Double),
+            [ImageOut, new("validMask", VisionDataType.Image), new("validRatio", VisionDataType.Double), new("outOfBoundsSamples", VisionDataType.Integer),
+             Width, Height, new("centerX", VisionDataType.Double), new("centerY", VisionDataType.Double),
              new("innerRadius", VisionDataType.Double), new("outerRadius", VisionDataType.Double),
              new("angleStartDeg", VisionDataType.Double), new("angleSweepDeg", VisionDataType.Double), new("sourceAnglesJson", VisionDataType.String), Diagnostics, Next],
             [
@@ -91,6 +93,8 @@ public static class PreprocessGapCatalog
                     Description: "How different a neighbour's gray level may be and still be averaged. Smaller keeps edges harder and removes less texture; this is the parameter that separates 'smooth the brushed surface' from 'erase the scratch'."),
                 new("sigmaSpace", "Sigma Space", "number", 25, 1, 500, 1, Group: "Kernel",
                     Description: "Spatial extent of the kernel in pixels. Large values average far-away similar pixels, which is slow but flattens low-frequency texture."),
+                new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
+                    Description: "Reject the image before filtering above this pixel count. With a masked ROI only the ROI plus a diameter-sized halo is filtered, so a small selection stays fast on a large frame."),
             ],
             "Edge-preserving smoothing (OpenCV bilateral filter) for 8-bit 1/3 channel images. Gaussian blur averages across edges and non-local means denoises; neither separates 'brushed texture' from 'a scratch', which is what sigmaColor does here: only neighbours with a similar gray level are averaged. Wire: image -> image; ROI only replaces pixels inside the selection. Failures: non-8-bit input, or a channel count other than 1 or 3. algorithmBackend=opencv.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
@@ -117,7 +121,9 @@ public static class PreprocessGapCatalog
                     VisibleWhen: new("mode", ["manual"]), Description: "Blue channel multiplier applied as-is."),
                 new("preserveBrightness", "Preserve Brightness", "boolean", true, Group: "Gains",
                     Description: "Rescales all three gains so the mean brightness stays where it was. Without it a white balance can silently push the whole image toward clipping."),
-            ],
+            
+                new("minRoiPixels", "Min Roi Pixels", "number", 16, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },
+                new("roiMode", "Roi Mode", "text", "estimateAndApply", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Estimates and applies per-channel gains on a 3-channel 8-bit image. The apply step is already expressible with jlvision.imageOp (split, scale, compose3); what was missing is the estimation, which is why this node exists. Outputs the applied gains for traceability, so a later run or recipe can reuse them. Requires a 3-channel image; grayscale input fails instead of pretending. algorithmBackend=managed.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
 
@@ -126,12 +132,18 @@ public static class PreprocessGapCatalog
             [new("found", VisionDataType.Boolean), new("brightness", VisionDataType.Double), new("contrast", VisionDataType.Double),
              new("sharpness", VisionDataType.Double), new("noiseSigma", VisionDataType.Double),
              new("saturationRatio", VisionDataType.Double), new("darkRatio", VisionDataType.Double),
-             new("entropy", VisionDataType.Double), new("pixelCount", VisionDataType.Integer), new("invalidPixelCount", VisionDataType.Integer), Diagnostics, Next],
+             new("entropy", VisionDataType.Double), new("pixelCount", VisionDataType.Integer), new("invalidPixelCount", VisionDataType.Integer),
+             new("invalidPixelCountWholeImage", VisionDataType.Integer), Diagnostics, Next],
             [
                 new("saturationThreshold", "Saturation Threshold", "number", 254, 1, 255, 1, Group: "Thresholds",
                     Description: "Gray level at or above which a pixel counts as clipped. 254 catches pixels that are already quantisation-dead even if they are not exactly 255."),
                 new("darkThreshold", "Dark Threshold", "number", 1, 0, 254, 1, Group: "Thresholds",
                     Description: "Gray level at or below which a pixel counts as crushed black."),
+                new("validBits", "UInt16 Valid Bits (0=container)", "number", 0, 0, 16, 1, Group: "UInt16",
+                    Description: "Meaningful bits in a 16-bit container. 12-bit cameras fill 0..4095; dividing by 257 instead of 4095/255 reports a healthy image as low contrast."),
+                new("uint16Alignment", "UInt16 Alignment", "select", "low", Group: "UInt16", Options:
+                [new("Low aligned (0..2^bits-1)", "low"), new("High aligned (left shifted)", "high")],
+                    Description: "Where the valid bits sit inside the 16-bit word. High alignment is common for camera link/GigE packed formats and keeps the 1/257 scaling."),
             ],
             "One call, one row of numbers an auto-exposure or auto-focus loop can act on: brightness (masked mean), contrast (P95-P5), sharpness (mean squared Sobel gradient), noiseSigma (high-pass residual estimate), saturationRatio, darkRatio, entropy and pixelCount. Every value is derivable from existing nodes, but it takes 3-5 of them wired together and the saturated-pixel fraction has no direct source at all. Values are comparable across frames of the same scene, not calibrated physical units. algorithmBackend=opencv.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
@@ -158,13 +170,14 @@ public static class PreprocessGapCatalog
                 [
                     new("Fail before writing", "fail"), new("Saturate explicitly", "saturate")
                 ], Description: "When outputBits < inputBits, fail reports the predicted clipped-pixel count and maximum clipping amount before producing an image. saturate acknowledges the loss and emits the same statistics."),
-            ],
+            
+                new("alignment", "Alignment", "text", "low", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Explicit, auditable bit-depth conversion between 8 and 16 bits. Today the only conversions are implicit: threshold nodes scale UInt16 by 1/257, and jlvision.imageOp convertType/scale can do it in two steps with the parameters spread out. This node makes the mapping (inputBits, scale, offset) visible in the trace, which matters for 10/12/16-bit cameras. Rejects float input instead of guessing.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
 
         new("image.channelMix", "Channel Mix", "Preprocess",
             [Exec, ImageIn],
-            [ImageOut, new("channels", VisionDataType.Integer), new("weightsJson", VisionDataType.String), Diagnostics, Next],
+            [ImageOut, new("channels", VisionDataType.Integer), new("inputChannels", VisionDataType.Integer), new("outputChannels", VisionDataType.Integer), new("weightsJson", VisionDataType.String), Diagnostics, Next],
             [
                 new("weight1", "Weight 1 (B / gray)", "number", .114, -10, 10, .001, Group: "Weights",
                     Description: "Weight of channel 1: blue for BGR input, the only channel for grayscale. Defaults follow the Rec.601 luma coefficients."),
@@ -178,7 +191,8 @@ public static class PreprocessGapCatalog
                     Description: "Divides the weights by their sum so the result keeps the source brightness. Turn it off when the absolute scale matters (for example a difference-style mix)."),
                 new("offset", "Offset", "number", 0, -255, 255, 1, Group: "Weights",
                     Description: "Added after the mix and before saturation, useful to re-center a signed mix into the visible range."),
-            ],
+            
+                new("normalizeEpsilon", "Normalize Epsilon", "number", 1e-9, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Weighted linear mix of the input channels into one 8-bit gray image. image.grayscale offers three fixed luma presets; when a defect is only visible in one color direction you need arbitrary (including negative) coefficients, which previously took jlvision.imageOp imageToChannels + scale + add. Wire: image -> image. Channels beyond the input count are ignored; all-zero weights fail.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: [])
     ];

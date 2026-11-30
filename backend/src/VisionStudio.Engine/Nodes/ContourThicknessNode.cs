@@ -45,18 +45,38 @@ var mode = SubpixelEdgeCore.ChoiceParameter(node, "measurementMode", "shortest",
                 ? ContourThicknessMeasurement.Measure(inner, outer, mode, step, (int)budgetValue, cancellationToken)
                 : new ContourThicknessMeasurement.Result("open-contour", false, [], 0, 0, 0, null);
         var found = result.Reason == "ok";
-        var visibleSamples = found ? result.Samples : [];
-        var maxUnsampledArc = found && visibleSamples.Count > 0 ? visibleSamples.Max(sample => sample.Weight) : 0;
+        var pairingFailure = result.Reason is "shortest-pairing-failed" or "normal-pairing-failed";
+        // 配对失败仍保留已成功的有界部分样本：失败原因需要可复核，而不是只剩一个计数。
+        var visibleSamples = found || pairingFailure
+            ? result.Samples.Take(256).ToArray()
+            : Array.Empty<ContourThicknessMeasurement.Sample>();
+        var samplesTruncated = (found || pairingFailure) && result.Samples.Count > visibleSamples.Length;
+        var invalidIndicesJson = JsonSerializer.Serialize(result.InvalidIndices ?? []);
+        var samplingPlanComplete = found;
+        // 最小厚度来自 DistanceCcMinPoints 的全局精确解；最大厚度只来自离散采样，不能宣称极值已保证。
+        var minimumExact = found;
+        var maximumExact = false;
+        var extremaGuaranteed = false;
+        var extremaBasis = "minimum=exact-global-distance; maximum=discrete-samples-only";
+        var maxUnsampledArc = visibleSamples.Length > 0 ? visibleSamples.Max(sample => sample.Weight) : 0;
         var samplingUncertainty = maxUnsampledArc / 2;
         var outputs = new Dictionary<string, VisionValue>
         {
             ["found"] = VisionValue.Boolean(found), ["contained"] = VisionValue.Boolean(result.Contained),
             ["measurementValid"] = VisionValue.Boolean(found), ["reason"] = VisionValue.String(result.Reason),
-            ["sampleCount"] = VisionValue.Integer(visibleSamples.Count),
+            ["pairingFailureReason"] = VisionValue.String(pairingFailure ? result.Reason : ""),
+            ["sampleCount"] = VisionValue.Integer(visibleSamples.Length),
             ["requestedSamples"] = VisionValue.Integer(result.RequestedSamples),
             ["invalidSamples"] = VisionValue.Integer(result.InvalidSamples),
+            ["invalidSampleIndicesJson"] = VisionValue.String(invalidIndicesJson),
+            ["samplesTruncated"] = VisionValue.Boolean(samplesTruncated),
             ["withinTolerance"] = VisionValue.Boolean(false),
-            ["coverageComplete"] = VisionValue.Boolean(found),
+            ["coverageComplete"] = VisionValue.Boolean(samplingPlanComplete),
+            ["samplingPlanComplete"] = VisionValue.Boolean(samplingPlanComplete),
+            ["extremaGuaranteed"] = VisionValue.Boolean(extremaGuaranteed),
+            ["minimumExact"] = VisionValue.Boolean(minimumExact),
+            ["maximumExact"] = VisionValue.Boolean(maximumExact),
+            ["extremaBasis"] = VisionValue.String(extremaBasis),
             ["maxUnsampledArcPx"] = VisionValue.Double(maxUnsampledArc),
             ["samplingUncertaintyPx"] = VisionValue.Double(samplingUncertainty),
             ["thinSampleCount"] = VisionValue.Integer(0),
@@ -71,10 +91,15 @@ var mode = SubpixelEdgeCore.ChoiceParameter(node, "measurementMode", "shortest",
         var summary = new Dictionary<string, object?>
         {
             ["found"] = found, ["reason"] = result.Reason, ["measurementValid"] = found, ["contained"] = result.Contained,
-            ["measurementMode"] = mode, ["sampleCount"] = visibleSamples.Count,
+            ["pairingFailureReason"] = pairingFailure ? result.Reason : null,
+            ["measurementMode"] = mode, ["sampleCount"] = visibleSamples.Length,
             ["requestedSamples"] = result.RequestedSamples, ["invalidSamples"] = result.InvalidSamples,
+            ["invalidSampleIndicesJson"] = invalidIndicesJson, ["samplesTruncated"] = samplesTruncated,
             ["sampleStep"] = step, ["maxSamplesPerBoundary"] = budgetValue,
-            ["coverageComplete"] = found, ["maxUnsampledArcPx"] = maxUnsampledArc,
+            ["coverageComplete"] = samplingPlanComplete, ["samplingPlanComplete"] = samplingPlanComplete,
+            ["extremaGuaranteed"] = extremaGuaranteed, ["minimumExact"] = minimumExact,
+            ["maximumExact"] = maximumExact, ["extremaBasis"] = extremaBasis,
+            ["maxUnsampledArcPx"] = maxUnsampledArc,
             ["samplingUncertaintyPx"] = samplingUncertainty,
             ["lowerThicknessLimit"] = lower, ["upperThicknessLimit"] = upper,
             ["unit"] = "px", ["algorithmBackend"] = "jlvision"
@@ -131,10 +156,13 @@ var mode = SubpixelEdgeCore.ChoiceParameter(node, "measurementMode", "shortest",
         if (context.TryGetValue("image", out _)) outputs["image"] = VisionValue.Image(context.RequireImage("image").CloneOwned());
         var diag = CoordinateValidation.Diagnostics(Type,
             ("found", found), ("reason", result.Reason), ("measurementValid", found), ("contained", result.Contained),
-            ("measurementMode", mode), ("sampleCount", visibleSamples.Count),
+            ("measurementMode", mode), ("sampleCount", visibleSamples.Length),
             ("requestedSamples", result.RequestedSamples), ("invalidSamples", result.InvalidSamples),
             ("sampleStep", step), ("maxSamplesPerBoundary", budgetValue),
-            ("coverageComplete", found), ("maxUnsampledArcPx", maxUnsampledArc),
+            ("coverageComplete", samplingPlanComplete), ("samplingPlanComplete", samplingPlanComplete),
+            ("extremaGuaranteed", extremaGuaranteed), ("minimumExact", minimumExact), ("maximumExact", maximumExact),
+            ("maxUnsampledArcPx", maxUnsampledArc), ("invalidSampleIndices", invalidIndicesJson),
+            ("samplesTruncated", samplesTruncated), ("pairingFailureReason", pairingFailure ? result.Reason : null),
             ("samplingUncertaintyPx", samplingUncertainty), ("adaptiveSubdivision", mode == "innernormal"),
             ("minThickness", lower), ("maxThickness", upper));
         outputs["diagnostics"] = VisionValue.String(diag);

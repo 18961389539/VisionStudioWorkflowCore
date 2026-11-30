@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using VisionStudio.Engine.Nodes;
+using VisionStudio.Engine.Robot;
 namespace VisionStudio.Engine.Tests;
 public sealed class BatchGCoordinateGeometryTests
 {
@@ -88,13 +89,43 @@ public sealed class BatchGCoordinateGeometryTests
     [Fact] public async Task RobotGuidanceAndJ4_Validate()
     {
         var pose=new VisionCoordinatePose2D(100,200,90,"RobotBase","mm");
-        var g=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"offsetX\":10,\"offsetY\":0}"),CancellationToken.None);
+        var g=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"poseSource\":\"EyeToHand\",\"offsetX\":10,\"offsetY\":0}"),CancellationToken.None);
         Assert.Equal(100d,(double)g.Outputs["x"].Value!,6); Assert.Equal(210d,(double)g.Outputs["y"].Value!,6);
-        await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose with {Frame="Camera"})}}),Def("robot.guidance2d"),CancellationToken.None));
-        await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"guidanceMode\":\"Teleport\"}"),CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose with {Frame="Camera"})}}),Def("robot.guidance2d","{\"poseSource\":\"EyeToHand\"}"),CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"poseSource\":\"EyeToHand\",\"guidanceMode\":\"Teleport\"}"),CancellationToken.None));
         var target=new VisionRobotTarget2D(100,100,0,"RobotBase","mm","ABB","EyeToHand");
-        var j=await new J4TcpCompensationNode().ExecuteAsync(Ctx(new(){{"target",VisionValue.RobotTarget(target)}}),Def("robot.j4TcpCompensation","{\"tcpOffsetX\":10,\"tcpOffsetY\":0}"),CancellationToken.None);
+        var j=await new J4TcpCompensationNode().ExecuteAsync(Ctx(new(){{"target",VisionValue.RobotTarget(target)}}),Def("robot.j4TcpCompensation","{\"tcpOffsetX\":10,\"tcpOffsetY\":0,\"calibrationAsset\":\"test\",\"calibrationVersion\":\"1\"}"),CancellationToken.None);
         Assert.Equal(90d,(double)j.Outputs["x"].Value!,6); Assert.Equal(10d,(double)j.Outputs["eccentricity"].Value!,6);
+    }
+
+    [Fact]
+    public async Task Guidance2D_EnforcesOffsetMagnitudeWorkspaceAndRobotRegistry()
+    {
+        var pose = new VisionCoordinatePose2D(100, 200, 0, "RobotBase", "mm");
+        var tooFar = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new RobotGuidance2DNode().ExecuteAsync(Ctx(new() { ["pose"] = VisionValue.CoordinatePose(pose) }),
+                Def("robot.guidance2d", "{\"poseSource\":\"EyeToHand\",\"offsetX\":50,\"maxOffsetDistance\":10}"), CancellationToken.None));
+        Assert.Contains("maxOffsetDistance", tooFar.Message);
+
+        var outside = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new RobotGuidance2DNode().ExecuteAsync(Ctx(new() { ["pose"] = VisionValue.CoordinatePose(pose) }),
+                Def("robot.guidance2d", "{\"poseSource\":\"EyeToHand\",\"enforceWorkspace\":true,\"workspaceMinX\":0,\"workspaceMaxX\":50,\"workspaceMinY\":0,\"workspaceMaxY\":50}"),
+                CancellationToken.None));
+        Assert.Contains("workspaceOutOfBounds", outside.Message);
+
+        await using var robots = new RobotManager();
+        robots.Register(new VirtualAbbRobotAdapter());
+        var resolved = await new RobotGuidance2DNode(robots).ExecuteAsync(
+            Ctx(new() { ["pose"] = VisionValue.CoordinatePose(pose) }),
+            Def("robot.guidance2d", "{\"robot\":\"ABB\",\"poseSource\":\"EyeToHand\"}"), CancellationToken.None);
+        var target = resolved.Outputs["target"].Require<VisionRobotTarget2D>("target");
+        Assert.Equal("virtual-abb-1", target.Robot);
+
+        var unknown = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new RobotGuidance2DNode(robots).ExecuteAsync(
+                Ctx(new() { ["pose"] = VisionValue.CoordinatePose(pose) }),
+                Def("robot.guidance2d", "{\"robot\":\"NoSuchRobot\",\"poseSource\":\"EyeToHand\"}"), CancellationToken.None));
+        Assert.Contains("robotUnknown", unknown.Message);
     }
     [Fact] public async Task PlanarCalibration_EmitsPointCountAndRejectsBadJson()
     {

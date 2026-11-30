@@ -117,6 +117,9 @@ public sealed class DatabaseWriteNodeTests
         Assert.Equal("original", result.Outputs["recordId"].Require<string>("recordId"));
         Assert.True(result.Outputs["reused"].Require<bool>("reused"));
         Assert.False(result.Outputs["idempotencyConflict"].Require<bool>("idempotencyConflict"));
+        Assert.Equal("committed-hash", result.Outputs["committedPayloadSha256"].Require<string>("committedPayloadSha256"));
+        Assert.Equal("committed-hash", result.Outputs["payloadSha256"].Require<string>("payloadSha256"));
+        Assert.NotEqual("committed-hash", result.Outputs["requestedPayloadSha256"].Require<string>("requestedPayloadSha256"));
         Assert.False(result.Outputs.ContainsKey("warningCount"));
     }
 
@@ -149,6 +152,17 @@ public sealed class DatabaseWriteNodeTests
         Assert.False(result.Outputs["idempotencyConflict"].Require<bool>("idempotencyConflict"));
     }
 
+    [Fact]
+    public async Task StoreFailureRedactsCredentialShapedText()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new DatabaseWriteNode(new CredentialLeakingStore()).ExecuteAsync(
+                Ctx(("value", VisionValue.Double(1))), Def(("dataset", "d")), CancellationToken.None).AsTask());
+
+        Assert.DoesNotContain("hunter2", error.Message, StringComparison.Ordinal);
+        Assert.Contains("password=***", error.Message, StringComparison.Ordinal);
+    }
+
     // ===== 夹具 =====
 
     private sealed class CapturingStore : IResultRecordStore
@@ -167,6 +181,12 @@ public sealed class DatabaseWriteNodeTests
             => throw new InvalidOperationException("disk I/O error");
     }
 
+    private sealed class CredentialLeakingStore : IResultRecordStore
+    {
+        public Task AppendAsync(ResultRecord record, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("connection failed: password=hunter2 host=db");
+    }
+
     private sealed class LegacyIdempotentStore : IResultRecordStore
     {
         public List<string> Keys { get; } = [];
@@ -174,11 +194,11 @@ public sealed class DatabaseWriteNodeTests
         public Task AppendAsync(ResultRecord record, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("Expected an idempotent store call.");
 
-        public Task<(string RecordId, int PayloadBytes, bool Reused)> AppendIdempotentAsync(
+        public Task<(string RecordId, int PayloadBytes, bool Reused, string CommittedPayloadSha256)> AppendIdempotentAsync(
             ResultRecord record, string idempotencyKey, CancellationToken cancellationToken = default)
         {
             Keys.Add(idempotencyKey);
-            return Task.FromResult(("original", 10, true));
+            return Task.FromResult(("original", 10, true, "committed-hash"));
         }
     }
 

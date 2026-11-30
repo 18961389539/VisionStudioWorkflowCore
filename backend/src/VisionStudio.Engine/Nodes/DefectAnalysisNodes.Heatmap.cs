@@ -26,11 +26,23 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
         var samples = context.Require<IReadOnlyList<VisionPoint2D>>("samples");
         if (samples.Count > 20000)
             throw new InvalidOperationException("defect.edgeDefect sample budget exceeded (max 20000 points).");
+        for (var index = 0; index < samples.Count; index++)
+            if (!double.IsFinite(samples[index].X) || !double.IsFinite(samples[index].Y))
+                throw new InvalidOperationException($"defect.edgeDefect sample {index} is not finite ({samples[index].X},{samples[index].Y}); no defects were produced.");
         if (samples.Count < 3)
         {
             timer.Stop();
             return ValueTask.FromResult(Missing($"edge defects need at least 3 samples, got {samples.Count}", timer));
         }
+        var canvasWidth = node.GetInt("canvasWidth", 0);
+        var canvasHeight = node.GetInt("canvasHeight", 0);
+        if (canvasWidth is < 0 or > 32768 || canvasHeight is < 0 or > 32768 || (canvasWidth == 0) != (canvasHeight == 0))
+            throw new InvalidOperationException("defect.edgeDefect canvasWidth and canvasHeight must both be 0 (sample extents) or both positive within 1..32768.");
+        var samplesOutsideCanvas = 0;
+        if (canvasWidth > 0)
+            for (var index = 0; index < samples.Count; index++)
+                if (samples[index].X < 0 || samples[index].Y < 0 || samples[index].X >= canvasWidth || samples[index].Y >= canvasHeight)
+                    samplesOutsideCanvas++;
 
         var hasLine = context.TryGetValue("nominalLine", out _);
         var hasCircle = context.TryGetValue("nominalCircle", out _);
@@ -63,6 +75,8 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
         if (hasLine)
         {
             var line = context.Require<VisionLine2D>("nominalLine");
+            if (!double.IsFinite(line.Start.X) || !double.IsFinite(line.Start.Y) || !double.IsFinite(line.End.X) || !double.IsFinite(line.End.Y))
+                throw new InvalidOperationException("defect.edgeDefect nominalLine coordinates must be finite.");
             var dx = line.End.X - line.Start.X;
             var dy = line.End.Y - line.Start.Y;
             var length = Math.Sqrt(dx * dx + dy * dy);
@@ -80,6 +94,8 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
         else
         {
             var circle = context.Require<VisionCircle>("nominalCircle");
+            if (!double.IsFinite(circle.X) || !double.IsFinite(circle.Y) || !double.IsFinite(circle.Radius))
+                throw new InvalidOperationException("defect.edgeDefect nominalCircle must have finite centre and radius.");
             if (circle.Radius <= 0) throw new InvalidOperationException("defect.edgeDefect nominalCircle radius must be positive.");
             for (var index = 0; index < samples.Count; index++)
             {
@@ -160,14 +176,19 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
         double maxDepth = 0, totalLength = 0;
         foreach (var segment in merged)
         {
-            double length = 0, depth = 0;
+            double length = 0, depth = 0, area = 0;
             double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
             var wrapped = segment.Start > segment.End;
             var segmentSamples = wrapped ? (segment.End - segment.Start + samples.Count + 1) : segment.End - segment.Start + 1;
+            var previousIndex = -1;
             for (var position = 0; position < segmentSamples; position++)
             {
                 var index = (segment.Start + position) % samples.Count;
                 length += arcLengths[index];
+                // 面积用偏差曲线与名义轮廓之间的梯形积分，而不是把弧长直接塞进 Area。
+                if (previousIndex >= 0)
+                    area += (Math.Abs(deviations[previousIndex]) + Math.Abs(deviations[index])) * 0.5 * arcLengths[index];
+                previousIndex = index;
                 if (Math.Abs(deviations[index]) > Math.Abs(depth)) depth = deviations[index];
                 minX = Math.Min(minX, samples[index].X);
                 minY = Math.Min(minY, samples[index].Y);
@@ -181,7 +202,7 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
             var box = new VisionRectangle2D(minX, minY, width, height);
             var centreX = (minX + maxX) / 2;
             var centreY = (minY + maxY) / 2;
-            defects.Add(new VisionDetection(defects.Count, centreX, centreY, width, height, length, length, 0,
+            defects.Add(new VisionDetection(defects.Count, centreX, centreY, width, height, area, length, 0,
                 new VisionCircle(centreX, centreY, Math.Max(width, height) / 2), box));
             maxDepth = Math.Max(maxDepth, Math.Abs(depth));
             totalLength += length;
@@ -192,6 +213,7 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
                 endIndex = segment.End,
                 wrappedClosedSeam = wrapped,
                 length = Math.Round(length, 3),
+                area = Math.Round(area, 3),
                 depth = Math.Round(depth, 4),
                 x = Math.Round(centreX, 3),
                 y = Math.Round(centreY, 3)
@@ -207,6 +229,10 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
             ("closedContour", closed), ("fitResidual", fitResidual), ("sampleDiagnostics", sampleDiagnosticsJson),
             ("minSegmentLength", minLength), ("mergeGapPx", mergeGap),
             ("maxDepth", maxDepth), ("totalLength", totalLength),
+            ("areaDefinition", "trapezoidal-deviation-area"), ("lengthDefinition", "sampled-arc-length"),
+            ("canvas", canvasWidth > 0 ? $"{canvasWidth}x{canvasHeight}" : "sample-extents"),
+            ("samplesOutsideCanvasCount", samplesOutsideCanvas),
+            ("sampleJumpCount", sampleDiagnostics.Count),
             ("nominal", hasLine ? "line" : "circle"),
             ("nominalType", hasLine ? "line" : "circle"), ("fitResidual", fitResidual),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
@@ -228,6 +254,8 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
                 ["count"] = defects.Count, ["maxDepth"] = Math.Round(maxDepth, 4),
                 ["totalLength"] = Math.Round(totalLength, 3), ["nominal"] = hasLine ? "line" : "circle",
                 ["fitResidual"] = fitResidual, ["sampleDiagnosticsJson"] = sampleDiagnosticsJson,
+                ["canvas"] = canvasWidth > 0 ? $"{canvasWidth}x{canvasHeight}" : "sample-extents",
+                ["samplesOutsideCanvasCount"] = samplesOutsideCanvas,
                 ["exitDeviation"] = exitDeviation, ["closedContour"] = closed,
                 ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
@@ -299,14 +327,29 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
             canvasWidth = Math.Max(1, (int)Math.Ceiling(detections.Max(d => d.BoundingBox.X + d.BoundingBox.Width) - originX));
             canvasHeight = Math.Max(1, (int)Math.Ceiling(detections.Max(d => d.BoundingBox.Y + d.BoundingBox.Height) - originY));
         }
+        // Detection.Index 重复时不再静默丢弃：收集重复索引并显式报告（或按策略拒绝）。
+        var duplicateIndexPolicy = (node.GetString("duplicateIndexPolicy", "report") ?? "report").Trim().ToLowerInvariant();
+        if (duplicateIndexPolicy is not ("report" or "reject"))
+            throw new InvalidOperationException("defect.heatmap duplicateIndexPolicy must be report or reject.");
+        var unique = new Dictionary<int, VisionDetection>();
+        var duplicateIndices = new List<int>();
+        foreach (var detection in detections)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!unique.TryAdd(detection.Index, detection)) duplicateIndices.Add(detection.Index);
+        }
+        if (duplicateIndices.Count > 0 && duplicateIndexPolicy == "reject")
+            throw new InvalidOperationException($"defect.heatmap stage=duplicate-index: inputCount={detections.Length}, uniqueCount={unique.Count}, duplicateIndexCount={duplicateIndices.Count}; clear or reindex detections before building a heatmap.");
+
         var counts = new int[rows, cols];
         var outOfBoundsCount = 0;
-        foreach (var detection in detections.DistinctBy(item => item.Index))
+        foreach (var detection in unique.Values)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var centreX = detection.BoundingBox.X + detection.BoundingBox.Width / 2;
             var centreY = detection.BoundingBox.Y + detection.BoundingBox.Height / 2;
-            if (!automaticBounds && (centreX < 0 || centreY < 0 || centreX > canvasWidth || centreY > canvasHeight))
+            // 半开边界 [0,width)×[0,height)：恰在右下边缘的中心不归属任何像素格。
+            if (!automaticBounds && (centreX < 0 || centreY < 0 || centreX >= canvasWidth || centreY >= canvasHeight))
             {
                 outOfBoundsCount++;
                 continue;
@@ -317,6 +360,7 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
             row = Math.Clamp(row, 0, rows - 1);
             counts[row, column]++;
         }
+        var duplicateIndicesJson = JsonSerializer.Serialize(duplicateIndices.Take(64).ToArray());
 
         var total = counts.Cast<int>().Sum();
         var flat = counts.Cast<int>().Where(value => value > 0).OrderByDescending(value => value).ToArray();
@@ -358,17 +402,24 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
             canvas = new { width = canvasWidth, height = canvasHeight },
             effectiveBounds = new { x = originX, y = originY, width = canvasWidth, height = canvasHeight },
             automaticBounds,
+            boundaryRule = "half-open [0,width) x [0,height)",
+            inputCount = detections.Length,
+            uniqueCount = unique.Count,
+            duplicateIndexCount = duplicateIndices.Count,
+            duplicateIndicesJson,
             outOfBoundsCount,
             rows = Enumerable.Range(0, rows).Select(row => Enumerable.Range(0, cols).Select(column => counts[row, column]).ToArray()).ToArray()
         });
         timer.Stop();
 
         var diagnostics = CoordinateValidation.Diagnostics(
-            Type, ("count", detections.Length), ("occupiedCells", occupied), ("totalCells", rows * cols),
+            Type, ("inputCount", detections.Length), ("count", unique.Count), ("gridCount", total), ("occupiedCells", occupied), ("totalCells", rows * cols),
             ("hotspotCell", $"{hotspotColumn},{hotspotRow}"), ("hotspotCount", hotspotCount),
             ("concentration", concentration), ("canvas", $"{canvasWidth}x{canvasHeight}"),
             ("effectiveBounds", $"{originX},{originY},{canvasWidth},{canvasHeight}"),
-            ("automaticBounds", automaticBounds), ("outOfBoundsCount", outOfBoundsCount),
+            ("automaticBounds", automaticBounds), ("boundaryRule", "half-open [0,width) x [0,height)"),
+            ("outOfBoundsCount", outOfBoundsCount), ("duplicateIndexPolicy", duplicateIndexPolicy),
+            ("duplicateIndexCount", duplicateIndices.Count), ("duplicateIndicesJson", duplicateIndicesJson),
             ("grid", $"{cols}x{rows}"), ("elapsedMs", timer.Elapsed.TotalMilliseconds));
 
         return ValueTask.FromResult(new NodeExecutorResult(
@@ -380,14 +431,19 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
                 ["hotspotY"] = VisionValue.Double(hotspotY),
                 ["hotspotCount"] = VisionValue.Integer(hotspotCount),
                 ["concentration"] = VisionValue.Double(concentration),
-                ["count"] = VisionValue.Integer(detections.Length),
+                ["count"] = VisionValue.Integer(unique.Count),
+                ["inputCount"] = VisionValue.Integer(detections.Length),
+                ["duplicateIndexCount"] = VisionValue.Integer(duplicateIndices.Count),
+                ["duplicateIndicesJson"] = VisionValue.String(duplicateIndicesJson),
                 ["occupiedCells"] = VisionValue.Integer(occupied),
                 ["found"] = VisionValue.Boolean(total > 0),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["count"] = detections.Length, ["occupiedCells"] = occupied, ["totalCells"] = rows * cols,
+                ["count"] = unique.Count, ["inputCount"] = detections.Length,
+                ["duplicateIndexCount"] = duplicateIndices.Count, ["duplicateIndicesJson"] = duplicateIndicesJson,
+                ["gridCount"] = total, ["occupiedCells"] = occupied, ["totalCells"] = rows * cols,
                 ["hotspotX"] = Math.Round(hotspotX, 2), ["hotspotY"] = Math.Round(hotspotY, 2),
                 ["hotspotCount"] = hotspotCount, ["concentration"] = Math.Round(concentration, 4),
                 ["canvas"] = $"{canvasWidth}x{canvasHeight}", ["grid"] = $"{cols}x{rows}",

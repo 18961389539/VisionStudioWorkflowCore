@@ -107,6 +107,27 @@ internal static class OnnxInferenceHelpers
         return (width, height);
     }
 
+    /// <summary>
+    /// Build the source→spatial-output mapping for a letterboxed run. A mask or anomaly map
+    /// may be a uniform downsample (stride) of the model input; a non-uniform stride cannot
+    /// preserve the letterbox padding, so it is rejected instead of cropping an arbitrary region.
+    /// </summary>
+    public static LetterboxMapping ResolveLetterboxMapMapping(
+        int sourceWidth, int sourceHeight, int mapWidth, int mapHeight, int inputWidth, int inputHeight)
+    {
+        if (sourceWidth < 1 || sourceHeight < 1 || mapWidth < 1 || mapHeight < 1 || inputWidth < 1 || inputHeight < 1)
+            throw new InvalidOperationException("Letterbox map mapping sizes must be positive.");
+        var strideX = (double)inputWidth / mapWidth;
+        var strideY = (double)inputHeight / mapHeight;
+        var tolerance = 1e-6 * Math.Max(1d, Math.Max(strideX, strideY));
+        if (Math.Abs(strideX - strideY) > tolerance)
+            throw new InvalidOperationException(
+                $"Spatial output {mapWidth}x{mapHeight} is not a uniform downsample of the {inputWidth}x{inputHeight} letterbox input " +
+                $"(strideX={strideX:0.###}, strideY={strideY:0.###}); letterbox padding cannot be mapped. " +
+                "Export a square-stride output or disable letterbox.");
+        return new LetterboxMapping(sourceWidth, sourceHeight, mapWidth, mapHeight, letterbox: true);
+    }
+
     public static KeyValuePair<string, NodeMetadata> RequireSingleInput(OnnxModelSession net)
     {
         var inputs = net.Session.InputMetadata;

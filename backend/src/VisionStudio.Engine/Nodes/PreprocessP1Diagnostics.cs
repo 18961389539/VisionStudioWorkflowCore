@@ -50,7 +50,7 @@ internal static class PreprocessP1Diagnostics
         return true;
     }
 
-    public static (int Low, int High, double Ratio) ByteSaturation(Mat mat, byte maximum)
+    public static (long Low, long High, double Ratio) ByteSaturation(Mat mat, byte maximum)
     {
         if (mat.Empty() || mat.Depth() != MatType.CV_8U) return (0, 0, 0);
         using var channel = new Mat();
@@ -71,6 +71,56 @@ internal static class PreprocessP1Diagnostics
         }
         var samples = (long)mat.Total() * mat.Channels();
         return (lowCount, highCount, samples == 0 ? 0 : (double)(lowCount + highCount) / samples);
+    }
+
+    /// <summary>
+    /// Depth-aware saturation/non-finite statistics. 16-bit clipping happens at 0/65535;
+    /// float32 outputs are unbounded, so clipping is not defined and only non-finite samples are counted.
+    /// </summary>
+    public static (long Low, long High, double Ratio, long NonFinite, string Domain) Saturation(Mat mat)
+    {
+        if (mat.Empty()) return (0, 0, 0, 0, "empty");
+        if (mat.Depth() == MatType.CV_8U)
+        {
+            var (low, high, ratio) = ByteSaturation(mat, 255);
+            return (low, high, ratio, 0, "uint8-0..255");
+        }
+        if (mat.Depth() == MatType.CV_16U)
+        {
+            using var channel = new Mat();
+            using var lowMask = new Mat();
+            using var highMask = new Mat();
+            long low = 0, high = 0;
+            for (var index = 0; index < mat.Channels(); index++)
+            {
+                if (mat.Channels() == 1) mat.CopyTo(channel);
+                else Cv2.ExtractChannel(mat, channel, index);
+                Cv2.Compare(channel, Scalar.All(0), lowMask, CmpTypes.LE);
+                Cv2.Compare(channel, Scalar.All(65535), highMask, CmpTypes.GE);
+                low += Cv2.CountNonZero(lowMask);
+                high += Cv2.CountNonZero(highMask);
+            }
+            var samples = (long)mat.Total() * mat.Channels();
+            return (low, high, samples == 0 ? 0 : (double)(low + high) / samples, 0, "uint16-0..65535");
+        }
+        if (mat.Depth() == MatType.CV_32F || mat.Depth() == MatType.CV_64F)
+        {
+            using var copy = mat.IsContinuous() ? null : mat.Clone();
+            var source = copy ?? mat;
+            long nonFinite;
+            if (mat.Depth() == MatType.CV_32F)
+            {
+                source.GetArray(out float[] values);
+                nonFinite = values.LongCount(value => !float.IsFinite(value));
+            }
+            else
+            {
+                source.GetArray(out double[] values);
+                nonFinite = values.LongCount(value => !double.IsFinite(value));
+            }
+            return (0, 0, 0, nonFinite, mat.Depth() == MatType.CV_32F ? "float32-unbounded" : "float64-unbounded");
+        }
+        return (0, 0, 0, 0, mat.Depth().ToString());
     }
 
     public static (double Min, double Max) Range(Mat mat)

@@ -53,6 +53,10 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
         var sortedU = order.Select(i => projectedU[i]).ToArray();
         var sortedZ = order.Select(i => projectedZ[i]).ToArray();
         var (u, z) = ProfileMath.Uniformize(sortedU, sortedZ, step, 20000);
+        var actualStep = u.Length > 1 ? (u[^1] - u[0]) / (u.Length - 1) : step;
+        var maxObservedInputGap = 0d;
+        for (var i = 1; i < sortedU.Length; i++)
+            maxObservedInputGap = Math.Max(maxObservedInputGap, sortedU[i] - sortedU[i - 1]);
         var samples = new VisionPoint2D[u.Length];
         for (var i = 0; i < u.Length; i++)
             samples[i] = new VisionPoint2D(origin.X + u[i] * dx + normalX * z[i], origin.Y + u[i] * dy + normalY * z[i]);
@@ -85,28 +89,50 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
             return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, $"thread-crests-{crests.Count}",
                 new() { ["crestCount"] = VisionValue.Integer(crests.Count) }, nodeType: Type));
 
+        // 亚像素峰谷细化：三点抛物线求极值偏移，消除“峰正好落在采样点上”的量化偏差。
+        var refinedCrestU = crests.Select(index => RefineExtremum(u, z, index, actualStep).U).ToArray();
+        var refinedCrestZ = crests.Select(index => RefineExtremum(u, z, index, actualStep).Z).ToArray();
+        var refinedValleyU = valleys.Select(index => RefineExtremum(u, z, index, actualStep).U).ToArray();
+        var refinedValleyZ = valleys.Select(index => RefineExtremum(u, z, index, actualStep).Z).ToArray();
+
         // 直径取**原始** z（不平滑）：平滑会削峰，直接用会让大径系统偏小一个百分点量级
-        var crestZ = crests.Select(i => z[i]).Order().ToArray();
-        var valleyZ = valleys.Count > 0 ? valleys.Select(i => z[i]).Order().ToArray() : crestZ;
+        var crestZ = refinedCrestZ.Order().ToArray();
+        var valleyZ = refinedValleyZ.Length > 0 ? refinedValleyZ.Order().ToArray() : crestZ;
         var major = 2 * Median(crestZ);
         var minor = 2 * Median(valleyZ);
         var pitches = new List<double>();
-        for (var i = 1; i < crests.Count; i++) pitches.Add(u[crests[i]] - u[crests[i - 1]]);
+        for (var i = 1; i < crests.Count; i++) pitches.Add(refinedCrestU[i] - refinedCrestU[i - 1]);
         var pitch = Median(pitches.Order().ToArray());
         var halfAngles = new List<double>();
+        var valleyPositions = valleys.Select((index, position) => (index, position)).ToDictionary(item => item.index, item => item.position);
         for (var i = 0; i < crests.Count - 1; i++)
         {
             var between = valleys.Where(v => v > crests[i] && v < crests[i + 1]).ToArray();
             if (between.Length == 0) continue;
             var valley = between.OrderByDescending(v => u[crests[i + 1]] - u[v]).First();
-            var du = u[valley] - u[crests[i]]; var dz = smooth[crests[i]] - smooth[valley];
+            var du = refinedValleyU[valleyPositions[valley]] - refinedCrestU[i];
+            var dz = smooth[crests[i]] - smooth[valley];
             if (du > 1e-9 && dz > 1e-9) halfAngles.Add(Math.Atan2(dz, du) * 180 / Math.PI);
         }
         var threadAngle = halfAngles.Count > 0 ? 2 * Median(halfAngles.Order().ToArray()) : 0;
         var pitchDiameter = (major + minor) / 2;
         var maxPitchDeviation = pitches.Count > 0 ? pitches.Max(pitchValue => Math.Abs(pitchValue - pitch)) : 0;
-        var crestPositionsJson = JsonSerializer.Serialize(crests.Select(index => Math.Round(u[index], 6)).ToArray());
+        var crestPositionsJson = JsonSerializer.Serialize(refinedCrestU.Select(value => Math.Round(value, 6)).ToArray());
         var pitchIntervalsJson = JsonSerializer.Serialize(pitches.Select(value => Math.Round(value, 6)).ToArray());
+        // 每个栅距 interval 的源索引必须可追溯：crest 序号 + 采样网格索引 + 亚像素位置。
+        var pitchIntervalSourcesJson = JsonSerializer.Serialize(pitches.Select((value, interval) => new
+        {
+            fromCrestIndex = interval,
+            toCrestIndex = interval + 1,
+            fromSampleIndex = crests[interval],
+            toSampleIndex = crests[interval + 1],
+            fromRefinedU = Math.Round(refinedCrestU[interval], 6),
+            toRefinedU = Math.Round(refinedCrestU[interval + 1], 6),
+            pitch = Math.Round(value, 6)
+        }));
+        // 亚像素细化只消除量化主项，残余定位不确定度按半个采样步估计；栅距是两点之差。
+        var crestLocalizationUncertaintyPx = actualStep / 2;
+        var pitchUncertaintyPx = Math.Sqrt(2) * crestLocalizationUncertaintyPx;
         var validIntervalCount = pitches.Count;
         if (validIntervalCount < requiredIntervals)
             return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, "insufficient-pitch-intervals", new()
@@ -141,14 +167,25 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
             }, nodeType: Type));
 
         // pitchTolerance 只检查“栅距是否一致”，与 pitchDiameter 是否可以放行是两件事。
-        var pitchWithin = pitchTolerance <= 0 || pitches.All(pitchValue => Math.Abs(pitchValue - pitch) <= pitchTolerance);
+        // 采样/细化不确定度参与判定：贴限时先要求加密复测，而不是直接放行。
+        var conservativePitchDeviation = maxPitchDeviation + pitchUncertaintyPx;
+        var pitchWithinRaw = pitchTolerance <= 0 || maxPitchDeviation <= pitchTolerance;
+        var pitchWithin = pitchTolerance <= 0 || conservativePitchDeviation <= pitchTolerance;
+        var denseResampleRequired = pitchTolerance > 0 && pitchWithinRaw && !pitchWithin;
         var within = pitchWithin;
-        var certifiedUseAllowed = certifyPitchDiameter && validIntervalCount >= requiredIntervals && threadAnglePlausible;
+        // 影像法只能给出节径估计（大小径平均），不能开启计量认证语义；认证节径必须来自专用量具。
+        var certifiedUseAllowed = false;
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("crestCount", crests.Count),
             ("sampleCount", samples.Length), ("pitch", pitch), ("majorDiameter", major), ("minorDiameter", minor),
             ("pitchDiameter", pitchDiameter), ("pitchDiameterMethod", PitchDiameterMethod),
             ("pitchDiameterIsEstimate", true), ("certifiedUseAllowed", certifiedUseAllowed),
             ("maxPitchDeviation", maxPitchDeviation), ("validIntervalCount", validIntervalCount),
+            ("pitchIntervalSourcesJson", pitchIntervalSourcesJson),
+            ("actualSampleStep", actualStep), ("maxObservedInputGap", maxObservedInputGap),
+            ("crestLocalizationUncertaintyPx", crestLocalizationUncertaintyPx),
+            ("pitchUncertaintyPx", pitchUncertaintyPx),
+            ("conservativePitchDeviation", conservativePitchDeviation),
+            ("denseResampleRequired", denseResampleRequired),
             ("crestValleyAlternation", alternationRatio), ("peakValleySalience", peakValleySalience),
             ("threadAnglePlausible", threadAnglePlausible), ("polarityConfidence", polarityConfidence),
             ("threadAngleDeg", threadAngle), ("axisLength", axisLength), ("withinTolerance", within));
@@ -163,7 +200,14 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
                 ["certifiedUseAllowed"] = VisionValue.Boolean(certifiedUseAllowed),
                 ["crestPositionsJson"] = VisionValue.String(crestPositionsJson),
                 ["pitchIntervalsJson"] = VisionValue.String(pitchIntervalsJson),
+                ["pitchIntervalSourcesJson"] = VisionValue.String(pitchIntervalSourcesJson),
                 ["maxPitchDeviation"] = VisionValue.Double(maxPitchDeviation),
+                ["actualSampleStep"] = VisionValue.Double(actualStep),
+                ["maxObservedInputGap"] = VisionValue.Double(maxObservedInputGap),
+                ["crestLocalizationUncertaintyPx"] = VisionValue.Double(crestLocalizationUncertaintyPx),
+                ["pitchUncertaintyPx"] = VisionValue.Double(pitchUncertaintyPx),
+                ["conservativePitchDeviation"] = VisionValue.Double(conservativePitchDeviation),
+                ["denseResampleRequired"] = VisionValue.Boolean(denseResampleRequired),
                 ["validIntervalCount"] = VisionValue.Integer(validIntervalCount),
                 ["crestValleyAlternation"] = VisionValue.Double(alternationRatio),
                 ["peakValleySalience"] = VisionValue.Double(peakValleySalience),
@@ -179,14 +223,35 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
                 ["minorDiameter"] = minor, ["pitchDiameter"] = pitchDiameter, ["pitchDiameterMethod"] = PitchDiameterMethod,
                 ["pitchDiameterIsEstimate"] = true, ["certifiedUseAllowed"] = certifiedUseAllowed,
                 ["maxPitchDeviation"] = maxPitchDeviation, ["validIntervalCount"] = validIntervalCount,
+                ["pitchIntervalSourcesJson"] = pitchIntervalSourcesJson,
+                ["actualSampleStep"] = actualStep, ["maxObservedInputGap"] = maxObservedInputGap,
+                ["crestLocalizationUncertaintyPx"] = crestLocalizationUncertaintyPx,
+                ["pitchUncertaintyPx"] = pitchUncertaintyPx,
+                ["conservativePitchDeviation"] = conservativePitchDeviation,
+                ["denseResampleRequired"] = denseResampleRequired,
                 ["crestValleyAlternation"] = alternationRatio, ["peakValleySalience"] = peakValleySalience,
                 ["threadAnglePlausible"] = threadAnglePlausible, ["polarityConfidence"] = polarityConfidence,
                 ["threadAngleDeg"] = threadAngle,
                 ["sampleCount"] = samples.Length, ["withinTolerance"] = within, ["unit"] = "px",
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             },
-            crests.Select((i, k) => new VisionOverlay($"crest-{k}", VisionOverlayType.Point, X: samples[i].X,
-                Y: samples[i].Y, Label: k == 0 ? "crest" : null)).ToArray()));
+            crests.Select((_, k) => new VisionOverlay($"crest-{k}", VisionOverlayType.Point,
+                X: origin.X + refinedCrestU[k] * dx + normalX * refinedCrestZ[k],
+                Y: origin.Y + refinedCrestU[k] * dy + normalY * refinedCrestZ[k],
+                Label: k == 0 ? "crest" : null)).ToArray()));
+    }
+
+    /// <summary>三点抛物线细化：返回亚像素 u/z 与相对采样点的偏移（-0.5..0.5 个采样步）。</summary>
+    private static (double U, double Z, double Offset) RefineExtremum(double[] u, double[] z, int index, double step)
+    {
+        if (index <= 0 || index >= z.Length - 1) return (u[index], z[index], 0);
+        var before = z[index - 1];
+        var center = z[index];
+        var after = z[index + 1];
+        var denominator = before - 2 * center + after;
+        var offset = Math.Abs(denominator) < 1e-12 ? 0 : 0.5 * (before - after) / denominator;
+        offset = Math.Clamp(offset, -0.5, 0.5);
+        return (u[index] + offset * step, center - 0.25 * (before - after) * offset, offset);
     }
 
     private static double Median(double[] sorted)
@@ -242,9 +307,32 @@ public sealed class SpurGearNode : IVisionNodeExecutor
                 ["pinDiameter"] = VisionValue.Double(pin), ["invPin"] = VisionValue.Double(invPin),
                 ["unit"] = VisionValue.String(unit)
             }, nodeType: Type));
-        var alphaPin = InverseInvolute(invPin);
+        var inverse = SolveInvolute(invPin);
+        var alphaPin = inverse.Alpha;
+        // 渐开线反解的定义域：v>0 且解角必须严格小于 90°；Newton 未收敛时不能把近似角当结果。
+        var pinAngleWithinDomain = inverse.Converged && alphaPin > 0 && alphaPin < Math.PI / 2 - 1e-3;
+        if (!pinAngleWithinDomain || !double.IsFinite(alphaPin))
+            return ValueTask.FromResult(ToleranceGeometry.Missing(0, "pin-angle-out-of-domain", new()
+            {
+                ["reason"] = VisionValue.String("pin-angle-out-of-domain"),
+                ["invPin"] = VisionValue.Double(invPin),
+                ["alphaPinDeg"] = VisionValue.Double(double.IsFinite(alphaPin) ? alphaPin * 180 / Math.PI : double.NaN),
+                ["converged"] = VisionValue.Boolean(inverse.Converged),
+                ["iterations"] = VisionValue.Integer(inverse.Iterations),
+                ["residual"] = VisionValue.Double(inverse.Residual),
+                ["domainLimitDeg"] = VisionValue.Double(90)
+            }, nodeType: Type));
         var overPins = d * Math.Cos(alpha) / Math.Cos(alphaPin) + pin;
         if (teeth % 2 == 1) overPins = d * Math.Cos(alpha) / Math.Cos(alphaPin) * Math.Cos(Math.PI / (2 * teeth)) + pin;
+        if (!double.IsFinite(overPins))
+            return ValueTask.FromResult(ToleranceGeometry.Missing(0, "non-finite-gear-result", new()
+            {
+                ["reason"] = VisionValue.String("non-finite-gear-result"),
+                ["alphaPinDeg"] = VisionValue.Double(alphaPin * 180 / Math.PI),
+                ["overPins"] = VisionValue.Double(double.NaN)
+            }, nodeType: Type));
+        var alphaPinDeg = alphaPin * 180 / Math.PI;
+        var pinAngleAbovePressureAngle = alphaPin > alpha;
 
         // 齿轮公式审计：标准/版本、变位修正、跨齿数选择规则与直齿假设全部随结果落盘。
         var formulaAuditJson = JsonSerializer.Serialize(new
@@ -260,8 +348,19 @@ public sealed class SpurGearNode : IVisionNodeExecutor
             module,
             teeth,
             pressureAngleDeg = alpha * 180 / Math.PI,
+            involuteFunction = invAlpha,
             pinDiameter = pin,
             pinDiameterSource = pinParam > 0 ? "parameter" : "auto-1.728m",
+            inverseInvolute = new
+            {
+                alphaPinDeg,
+                converged = inverse.Converged,
+                iterations = inverse.Iterations,
+                residual = inverse.Residual,
+                derivative = inverse.Derivative,
+                withinDomain = pinAngleWithinDomain,
+                pinAngleAbovePressureAngle
+            },
             terms = new
             {
                 pitchDiameter = d, baseDiameter = db, outsideDiameter = da, rootDiameter = df,
@@ -275,6 +374,10 @@ public sealed class SpurGearNode : IVisionNodeExecutor
             ("pinDiameter", pin), ("pinDiameterSource", pinParam > 0 ? "parameter" : "auto"),
             ("formulaStandard", "ISO 21771 simplified involute (2D spur)"), ("formulaVersion", "gear-math-v1"),
             ("spanTeethSelection", "k=round(z*alpha/pi+0.5)"), ("helixAngleDeg", 0), ("helixAssumedZero", true),
+            ("involuteFunction", invAlpha), ("alphaPinDeg", alphaPinDeg),
+            ("inverseInvoluteConverged", inverse.Converged), ("inverseInvoluteIterations", inverse.Iterations),
+            ("inverseInvoluteResidual", inverse.Residual), ("inverseInvoluteDerivative", inverse.Derivative),
+            ("pinAngleWithinDomain", pinAngleWithinDomain), ("pinAngleAbovePressureAngle", pinAngleAbovePressureAngle),
             ("unit", unit), ("dimensionalUseAllowed", dimensionalUseAllowed));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -292,6 +395,12 @@ public sealed class SpurGearNode : IVisionNodeExecutor
                 ["spanTeethSelection"] = VisionValue.String("k=round(z*alpha/pi+0.5)"),
                 ["profileShiftApplied"] = VisionValue.Boolean(Math.Abs(shift) > 1e-12),
                 ["helixAngleDeg"] = VisionValue.Double(0), ["helixAssumedZero"] = VisionValue.Boolean(true),
+                ["involuteFunction"] = VisionValue.Double(invAlpha), ["alphaPinDeg"] = VisionValue.Double(alphaPinDeg),
+                ["inverseInvoluteConverged"] = VisionValue.Boolean(inverse.Converged),
+                ["inverseInvoluteIterations"] = VisionValue.Integer(inverse.Iterations),
+                ["inverseInvoluteResidual"] = VisionValue.Double(inverse.Residual),
+                ["pinAngleWithinDomain"] = VisionValue.Boolean(pinAngleWithinDomain),
+                ["pinAngleAbovePressureAngle"] = VisionValue.Boolean(pinAngleAbovePressureAngle),
                 ["formulaAuditJson"] = VisionValue.String(formulaAuditJson),
                 ["unit"] = VisionValue.String(unit), ["dimensionalUseAllowed"] = VisionValue.Boolean(dimensionalUseAllowed),
                 ["diagnostics"] = VisionValue.String(diagnostics)
@@ -305,27 +414,39 @@ public sealed class SpurGearNode : IVisionNodeExecutor
                 ["formulaStandard"] = "ISO 21771 simplified involute (2D spur)", ["formulaVersion"] = "gear-math-v1",
                 ["spanTeethSelection"] = "k=round(z*alpha/pi+0.5)", ["profileShiftApplied"] = Math.Abs(shift) > 1e-12,
                 ["helixAngleDeg"] = 0, ["helixAssumedZero"] = true, ["formulaAuditJson"] = formulaAuditJson,
+                ["involuteFunction"] = invAlpha, ["alphaPinDeg"] = alphaPinDeg,
+                ["inverseInvoluteConverged"] = inverse.Converged, ["inverseInvoluteIterations"] = inverse.Iterations,
+                ["inverseInvoluteResidual"] = inverse.Residual,
+                ["pinAngleWithinDomain"] = pinAngleWithinDomain, ["pinAngleAbovePressureAngle"] = pinAngleAbovePressureAngle,
                 ["unit"] = unit, ["dimensionalUseAllowed"] = dimensionalUseAllowed,
                 ["module"] = module, ["teeth"] = teeth, ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             }));
     }
 
-    /// <summary>渐开线函数求逆：solve tan(a)-a = v（Newton，v=0 时退化为 a=0）。</summary>
-    private static double InverseInvolute(double v)
+    /// <summary>渐开线函数求逆：solve tan(a)-a = v（Newton，返回收敛状态/残差/定义域证据）。</summary>
+    private static (double Alpha, bool Converged, int Iterations, double Residual, double Derivative) SolveInvolute(double v)
     {
-        if (v <= 0) return 0;
+        if (v <= 0) return (0, true, 0, 0, 0);
         var a = Math.Cbrt(3 * v);
-        for (var i = 0; i < 40; i++)
+        for (var i = 1; i <= 40; i++)
         {
-            var f = Math.Tan(a) - a - v;
-            var derivative = Math.Tan(a) * Math.Tan(a);
-            if (Math.Abs(derivative) < 1e-12) break;
-            var next = a - f / derivative;
-            if (!double.IsFinite(next)) break;
-            if (Math.Abs(next - a) < 1e-12) { a = next; break; }
+            var tangent = Math.Tan(a);
+            var derivative = tangent * tangent;
+            var residual = tangent - a - v;
+            if (!double.IsFinite(derivative) || !double.IsFinite(residual) || derivative < 1e-12)
+                return (a, false, i - 1, residual, derivative);
+            var next = a - residual / derivative;
+            if (!double.IsFinite(next) || next <= 0 || next >= Math.PI / 2)
+                return (a, false, i, residual, derivative);
+            var nextTangent = Math.Tan(next);
+            var nextResidual = nextTangent - next - v;
+            var step = Math.Abs(next - a);
             a = next;
+            if (Math.Abs(nextResidual) < 1e-12 || step < 1e-13)
+                return (a, true, i, nextResidual, nextTangent * nextTangent);
         }
-        return a;
+        var finalResidual = Math.Tan(a) - a - v;
+        return (a, Math.Abs(finalResidual) < 1e-9, 40, finalResidual, Math.Tan(a) * Math.Tan(a));
     }
 }
 
@@ -385,6 +506,7 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
         }
 
         var nominal = contributions.Sum(c => c.Sign * c.Nominal);
+        var rssMean = nominal;
         var upper = 0.0; var lower = 0.0; var sigmaTotal = 0.0;
         foreach (var c in contributions)
         {
@@ -392,6 +514,8 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
             var minus = c.Sign > 0 ? c.Minus : c.Plus;
             upper += c.Sign * c.Nominal + plus;
             lower += c.Sign * c.Nominal - minus;
+            // 非对称公差带的中心偏移不能丢；RSS 报告围绕实际分布中心，而不是标称值。
+            rssMean += c.Sign * (c.Plus - c.Minus) / 2;
             sigmaTotal = double.Hypot(sigmaTotal, c.Plus / 6 + c.Minus / 6);
         }
         var rssTolerance = 6 * sigmaTotal;
@@ -400,9 +524,9 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
         var assumeIndependent = node.GetBool("assumeIndependent", false);
         var assumeSixSigma = node.GetBool("assumeSixSigma", false);
         var assumptionsDeclared = !useRss || (assumeIndependent && assumeSixSigma);
-        var limitModel = useRss ? "independentSymmetricThreeSigma" : "worstCase";
-        var reportedUpper = useRss ? nominal + 3 * sigmaTotal : upper;
-        var reportedLower = useRss ? nominal - 3 * sigmaTotal : lower;
+        var limitModel = useRss ? "independentThreeSigmaWithMeanShift" : "worstCase";
+        var reportedUpper = useRss ? rssMean + 3 * sigmaTotal : upper;
+        var reportedLower = useRss ? rssMean - 3 * sigmaTotal : lower;
         var gap = gateMode == "interval"
             ? Math.Max(Math.Abs(reportedLower - target), Math.Abs(reportedUpper - target))
             : Math.Abs(nominal - target);
@@ -455,7 +579,7 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
 
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("method", method),
             ("contributorCount", contributions.Count), ("nominal", nominal), ("upper", reportedUpper),
-            ("lower", reportedLower), ("rssTolerance", rssTolerance), ("margin", margin), ("withinTolerance", within),
+            ("lower", reportedLower), ("rssMean", rssMean), ("rssTolerance", rssTolerance), ("margin", margin), ("withinTolerance", within),
             ("limitModel", limitModel), ("gateMode", gateMode), ("gateEnabled", gateEnabled), ("evaluatedDeviation", gap),
             ("unit", unit), ("assumptionsDeclared", assumptionsDeclared), ("assumeIndependent", assumeIndependent),
             ("assumeSixSigma", assumeSixSigma), ("nominalSource", nominalSource), ("evaluationState", evaluationState),
@@ -465,7 +589,8 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
             {
                 ["found"] = VisionValue.Boolean(true), ["contributorCount"] = VisionValue.Integer(contributions.Count),
                 ["nominal"] = VisionValue.Double(nominal), ["worstCaseMax"] = VisionValue.Double(upper),
-                ["worstCaseMin"] = VisionValue.Double(lower), ["rssTolerance"] = VisionValue.Double(rssTolerance),
+                ["worstCaseMin"] = VisionValue.Double(lower), ["rssMean"] = VisionValue.Double(rssMean),
+                ["rssTolerance"] = VisionValue.Double(rssTolerance),
                 ["upperLimit"] = VisionValue.Double(reportedUpper), ["lowerLimit"] = VisionValue.Double(reportedLower),
                 ["margin"] = VisionValue.Double(margin), ["utilization"] = VisionValue.Double(utilization),
                 ["limitModel"] = VisionValue.String(limitModel), ["gateMode"] = VisionValue.String(gateMode),
@@ -483,7 +608,7 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
             new Dictionary<string, object?>
             {
                 ["found"] = true, ["method"] = method, ["nominal"] = nominal, ["worstCaseMax"] = upper,
-                ["worstCaseMin"] = lower, ["rssTolerance"] = rssTolerance, ["margin"] = margin,
+                ["worstCaseMin"] = lower, ["rssMean"] = rssMean, ["rssTolerance"] = rssTolerance, ["margin"] = margin,
                 ["lowerLimit"] = reportedLower, ["upperLimit"] = reportedUpper,
                 ["limitModel"] = limitModel, ["gateMode"] = gateMode, ["gateEnabled"] = gateEnabled,
                 ["evaluatedDeviation"] = gap, ["unit"] = unit,
@@ -557,14 +682,19 @@ public sealed class DatumReferenceFrameNode : IVisionNodeExecutor
         }
         var pose = new VisionPose2D(origin.X, origin.Y, flip ? angle + 180 : angle);
         var within = limit <= 0 || orthogonality <= limit;
+        var allowOriginExtrapolation = node.GetBool("allowOriginExtrapolation", false);
 
         var conditionNumber = 1d / Math.Abs(cross);
         var intersectionDistanceA = PointToSegmentDistance(origin, primary.Line);
         var intersectionDistanceB = PointToSegmentDistance(origin, secondary.Line);
         var intersectionDistanceToSegments = Math.Max(intersectionDistanceA, intersectionDistanceB);
+        // 关闭距离门时也要报告交点是否落在两条实测线段内：外推原点不能默认放行。
+        var tPrimary = ProjectionT(origin, primary.Line);
+        var tSecondary = ProjectionT(origin, secondary.Line);
+        var originWithinMeasuredSegments = tPrimary is >= -1e-9 and <= 1 + 1e-9 && tSecondary is >= -1e-9 and <= 1 + 1e-9;
         var conditionExceeded = maxConditionNumber > 0 && conditionNumber > maxConditionNumber;
         var distanceExceeded = maxIntersectionDistance > 0 && intersectionDistanceToSegments > maxIntersectionDistance;
-        var originUnreliable = conditionExceeded || distanceExceeded;
+        var originUnreliable = conditionExceeded || distanceExceeded || !originWithinMeasuredSegments && !allowOriginExtrapolation;
         // 几何可构造 ≠ 基准可用：交点飘到线段之外时位姿仍能算出来，但不能再拿去放行。
         var datumValid = within && !originUnreliable;
 
@@ -574,6 +704,11 @@ public sealed class DatumReferenceFrameNode : IVisionNodeExecutor
             primaryAngleDeg = Math.Round(angle, 6), secondaryAngleDeg = Math.Round(secondaryAngle, 6),
             orthogonalityErrorDeg = Math.Round(orthogonality, 6), unit, flipped = flip,
             conditionNumber = Math.Round(conditionNumber, 6),
+            primaryRole = "A", secondaryRole = "B",
+            orthogonalityAssumption = "strict-90deg; orthogonality error reported, not silently corrected",
+            fitQualitySource = "upstream line fits; this node does not consume fit RMS",
+            tPrimary, tSecondary, originWithinMeasuredSegments, allowOriginExtrapolation,
+            originExtrapolationPx = Math.Round(Math.Max(0, intersectionDistanceToSegments), 6),
             intersectionDistanceToSegments = Math.Round(intersectionDistanceToSegments, 6),
             intersectionDistanceA = Math.Round(intersectionDistanceA, 6),
             intersectionDistanceB = Math.Round(intersectionDistanceB, 6),
@@ -583,6 +718,10 @@ public sealed class DatumReferenceFrameNode : IVisionNodeExecutor
             ("orthogonalityErrorDeg", orthogonality), ("primaryAngleDeg", angle), ("secondaryAngleDeg", secondaryAngle),
             ("withinTolerance", within), ("unit", unit), ("conditionNumber", conditionNumber),
             ("intersectionDistanceToSegments", intersectionDistanceToSegments),
+            ("tPrimary", tPrimary), ("tSecondary", tSecondary),
+            ("originWithinMeasuredSegments", originWithinMeasuredSegments), ("allowOriginExtrapolation", allowOriginExtrapolation),
+            ("primaryRole", "A"), ("secondaryRole", "B"), ("orthogonalityAssumption", "strict-90deg"),
+            ("fitQualitySource", "upstream line fits; fit RMS not consumed"),
             ("originUnreliable", originUnreliable), ("datumValid", datumValid), ("tertiaryProvided", tertiaryProvided),
             ("maxConditionNumber", maxConditionNumber), ("maxIntersectionDistance", maxIntersectionDistance));
         var outputs = new Dictionary<string, VisionValue>
@@ -593,6 +732,12 @@ public sealed class DatumReferenceFrameNode : IVisionNodeExecutor
                 ["tertiaryProvided"] = VisionValue.Boolean(tertiaryProvided),
                 ["conditionNumber"] = VisionValue.Double(conditionNumber),
                 ["intersectionDistanceToSegments"] = VisionValue.Double(intersectionDistanceToSegments),
+                ["originExtrapolationPx"] = VisionValue.Double(intersectionDistanceToSegments),
+                ["tPrimary"] = VisionValue.Double(tPrimary ?? 0), ["tSecondary"] = VisionValue.Double(tSecondary ?? 0),
+                ["originWithinMeasuredSegments"] = VisionValue.Boolean(originWithinMeasuredSegments),
+                ["primaryRole"] = VisionValue.String("A"), ["secondaryRole"] = VisionValue.String("B"),
+                ["orthogonalityAssumption"] = VisionValue.String("strict-90deg"),
+                ["fitQualitySource"] = VisionValue.String("upstream line fits; fit RMS not consumed"),
                 ["originUnreliable"] = VisionValue.Boolean(originUnreliable),
                 ["datumValid"] = VisionValue.Boolean(datumValid),
                 ["datumJson"] = VisionValue.String(payload), ["withinTolerance"] = VisionValue.Boolean(within),
@@ -614,6 +759,15 @@ public sealed class DatumReferenceFrameNode : IVisionNodeExecutor
             },
             [ToleranceGeometry.Segment("datum-a", primary.Line, "A"), ToleranceGeometry.Segment("datum-b", secondary.Line, "B"),
              new("datum-origin", VisionOverlayType.Point, X: origin.X, Y: origin.Y, Label: name)]));
+    }
+
+    private static double? ProjectionT(VisionPoint2D point, VisionLine2D line)
+    {
+        var dx = line.End.X - line.Start.X;
+        var dy = line.End.Y - line.Start.Y;
+        var lengthSquared = dx * dx + dy * dy;
+        if (lengthSquared < 1e-18) return null;
+        return ((point.X - line.Start.X) * dx + (point.Y - line.Start.Y) * dy) / lengthSquared;
     }
 
     /// <summary>点到线段的最近距离；投影落在延长线外时取端点距离。</summary>

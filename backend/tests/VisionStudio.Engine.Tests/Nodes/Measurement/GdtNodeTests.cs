@@ -80,7 +80,7 @@ public sealed class GdtNodeTests
             ["datum"] = VisionValue.Pose(new VisionPose2D(100, 100, 0))
         };
         var result = await Run(new PositionToleranceNode(), "tolerance.position", inputs,
-            """{"diameterTolerance":12}""");
+            """{"unit":"mm","diameterTolerance":12}""");
 
         Assert.Equal(3d, result.Outputs["deviationX"].Require<double>("deviationX"), 6);
         Assert.Equal(4d, result.Outputs["deviationY"].Require<double>("deviationY"), 6);
@@ -89,6 +89,20 @@ public sealed class GdtNodeTests
         Assert.Equal(10d / 12d, result.Outputs["utilization"].Require<double>("utilization"), 6);
         Assert.True(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
         Assert.Equal(0d, result.Outputs["bonus"].Require<double>("bonus"), 6);
+        Assert.True(result.Outputs["releaseAllowed"].Require<bool>("releaseAllowed"));
+    }
+
+    [Fact]
+    public async Task Position_WithoutDatumIsMeasuredButNotReleasable()
+    {
+        var result = await Run(new PositionToleranceNode(), "tolerance.position", new Dictionary<string, VisionValue>
+        {
+            ["point"] = VisionValue.Point(new VisionPoint2D(0, 0))
+        }, """{"unit":"mm","diameterTolerance":1}""");
+
+        Assert.True(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
+        Assert.False(result.Outputs["releaseAllowed"].Require<bool>("releaseAllowed"));
+        Assert.Equal("not-evaluated-no-datum", result.Outputs["evaluationState"].Require<string>("evaluationState"));
     }
 
     [Fact]

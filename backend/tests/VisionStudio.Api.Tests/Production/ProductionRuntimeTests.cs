@@ -758,6 +758,7 @@ public sealed class ProductionRuntimeTests
                 ["waitForInPosition"] = JsonSerializer.SerializeToElement(waitForInPosition),
                 ["timeoutMs"] = JsonSerializer.SerializeToElement(1000),
                 ["maxRetries"] = JsonSerializer.SerializeToElement(0),
+                ["allowSimulatedRobot"] = JsonSerializer.SerializeToElement(true),
                 ["autoAck"] = JsonSerializer.SerializeToElement(true)
             })],
             []);

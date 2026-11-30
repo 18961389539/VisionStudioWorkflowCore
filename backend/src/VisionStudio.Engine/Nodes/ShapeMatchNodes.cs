@@ -162,10 +162,16 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
         var maxOverlap = node.GetDouble("maxOverlap", 0.5);
         if (!double.IsFinite(maxOverlap) || maxOverlap is < 0 or > 1)
             throw new InvalidOperationException("maxOverlap must be finite in [0,1].");
-        Math.Clamp(node.GetDouble("chamferPolarityCosine", 0), -1, 1);
-        Math.Clamp(node.GetDouble("scaleTolerancePercent", 0), 0, 50);
-        Math.Clamp(node.GetDouble("scaleToleranceXPercent", 0), 0, 50);
-        Math.Clamp(node.GetDouble("scaleToleranceYPercent", 0), 0, 50);
+        var scaleTolerance = node.GetDouble("scaleTolerancePercent", 0);
+        var scaleToleranceX = node.GetDouble("scaleToleranceXPercent", 0);
+        var scaleToleranceY = node.GetDouble("scaleToleranceYPercent", 0);
+        if (!double.IsFinite(scaleTolerance) || scaleTolerance is < 0 or > 50 ||
+            !double.IsFinite(scaleToleranceX) || scaleToleranceX is < 0 or > 50 ||
+            !double.IsFinite(scaleToleranceY) || scaleToleranceY is < 0 or > 50)
+            throw new InvalidOperationException("match.shape scale tolerances must be finite and within 0..50 percent; NaN/Infinity is rejected instead of clamped.");
+        if (engine is "managedchamfer" or "chamfer" && (scaleToleranceX > 0 || scaleToleranceY > 0))
+            throw new InvalidOperationException(
+                "match.shape.anisotropicScaleUnsupported: the managed chamfer engine cannot evaluate independent X/Y scale tolerances; use engine=native or remove scaleToleranceXPercent/scaleToleranceYPercent.");
     }
 
     private static void EmitDouble(Dictionary<string, VisionValue> outputs, Dictionary<string, object?> summary, string outName, string key)
@@ -543,10 +549,65 @@ var debugImage = context.TryGetValue("debugImage", out _)
             0, 0, 1);
 
         var storedReferenceImage = node.GetString("referenceImage", "");
+        var storedReferenceHash = node.GetString("referenceHash", "");
+        var storedReferenceRoiVersion = node.GetString("referenceRoiVersion", "");
+        var currentRoiVersion = StableRoiVersion(roi);
         var referenceIntegrity = storedReferenceImage.Length == 0 ? "not-configured" : "complete";
-        if (storedReferenceImage.Length > 0 && (node.GetInt("referenceWidth", 0) <= 0 || node.GetInt("referenceHeight", 0) <= 0))
-            throw new InvalidOperationException(
-                "roi.transform.partial-reference: the saved reference lacks image dimensions. The previous complete reference is retained; capture the reference again.");
+        bool? referenceHashVerified = null;
+        var referenceHashStatus = storedReferenceImage.Length == 0 ? "not-configured" : "hash-missing";
+        if (storedReferenceImage.Length > 0)
+        {
+            if (node.GetInt("referenceWidth", 0) <= 0 || node.GetInt("referenceHeight", 0) <= 0)
+                throw new InvalidOperationException(
+                    "roi.transform.partial-reference: the saved reference lacks image dimensions. The previous complete reference is retained; capture the reference again.");
+            byte[] referenceBytes;
+            try { referenceBytes = Convert.FromBase64String(storedReferenceImage); }
+            catch (FormatException ex)
+            {
+                throw new InvalidOperationException(
+                    "roi.transform.partial-reference: the saved reference image bytes are not valid base64; capture the reference again.", ex);
+            }
+            var computedReferenceHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(referenceBytes)).ToLowerInvariant();
+            if (storedReferenceHash.Length == 0)
+                referenceIntegrity = "complete-hash-missing";
+            else
+            {
+                referenceHashVerified = string.Equals(computedReferenceHash, storedReferenceHash, StringComparison.OrdinalIgnoreCase);
+                if (referenceHashVerified == false)
+                    throw new InvalidOperationException(
+                        "roi.transform.reference-integrity-failed: the saved reference bytes do not match referenceHash. Capture the reference again before correcting the ROI.");
+                referenceIntegrity = "hash-verified";
+                referenceHashStatus = "verified";
+            }
+        }
+        bool? referenceRoiVersionMatch = storedReferenceRoiVersion.Length == 0 ? null : storedReferenceRoiVersion == currentRoiVersion;
+        var referenceRoiVersionStatus = referenceRoiVersionMatch is null ? "not-configured"
+            : referenceRoiVersionMatch == true ? "match" : "mismatch";
+
+        // 图内覆盖率：ROI 可能被位姿整体推出画面，此时几何仍“有效”但没有任何像素可测。
+        double? imageCoverage = null;
+        var roiPixelCount = 0;
+        var poseValid = true;
+        var poseValidityReason = "not-checked";
+        if (debugImage is not null && !debugImage.Mat.Empty())
+        {
+            using var coverageMask = transformed.BuildMask(debugImage.Mat.Size(), cancellationToken);
+            roiPixelCount = Cv2.CountNonZero(coverageMask);
+            var fullArea = transformed.Type switch
+            {
+                VisionRoiType.Circle => Math.PI * (transformed.Radius ?? 0) * (transformed.Radius ?? 0),
+                VisionRoiType.Rectangle => (transformed.Width ?? 0) * (transformed.Height ?? 0),
+                VisionRoiType.Polygon => PolygonArea(transformed.Points ?? []),
+                _ => double.NaN
+            };
+            if (double.IsFinite(fullArea) && fullArea > 0) imageCoverage = Math.Min(1d, roiPixelCount / fullArea);
+            if (roiPixelCount == 0)
+            {
+                poseValid = false;
+                poseValidityReason = "roi-outside-image";
+            }
+            else poseValidityReason = imageCoverage is { } coverage && coverage < 0.999 ? "partially-outside-image" : "inside-image";
+        }
 
         var outputs = new Dictionary<string, VisionValue>
         {
@@ -557,14 +618,23 @@ var debugImage = context.TryGetValue("debugImage", out _)
             ["pose"] = VisionValue.Pose(currentPose),
             ["transform"] = VisionValue.Transform(transform),
             ["poseSource"] = VisionValue.String(poseSource),
-            ["poseValid"] = VisionValue.Boolean(true),
+            ["poseValid"] = VisionValue.Boolean(poseValid),
+            ["poseValidityReason"] = VisionValue.String(poseValidityReason),
             ["poseThetaDeg"] = VisionValue.Double(currentPose.ThetaDeg),
             ["deltaThetaDeg"] = VisionValue.Double(thetaDeg),
             ["anglePeriodDeg"] = VisionValue.Double(anglePeriodDeg),
             ["normalizedAngleDifferenceDeg"] = VisionValue.Double(thetaDeg),
             ["referenceIntegrity"] = VisionValue.String(referenceIntegrity),
+            ["referenceHashVerified"] = VisionValue.Boolean(referenceHashVerified == true),
+            ["referenceHashStatus"] = VisionValue.String(referenceHashStatus),
+            ["roiVersion"] = VisionValue.String(currentRoiVersion),
+            ["referenceRoiVersion"] = VisionValue.String(storedReferenceRoiVersion),
+            ["referenceRoiVersionMatch"] = VisionValue.Boolean(storedReferenceRoiVersion.Length > 0 && referenceRoiVersionMatch == true),
+            ["referenceRoiVersionStatus"] = VisionValue.String(referenceRoiVersionStatus),
+            ["roiPixelCount"] = VisionValue.Integer(roiPixelCount),
             ["basePose"] = VisionValue.Pose(basePose)
         };
+        if (imageCoverage is { } coverageOut) outputs["imageCoverage"] = VisionValue.Double(coverageOut);
         if (poseQuality is { } qualityOut) outputs["poseQuality"] = VisionValue.Double(qualityOut);
         // 参考 ROI 与修正后 ROI 同时可见：非对称特征落错侧时能直接看出来，而不是只看 Δθ。
         List<VisionOverlay> overlays =
@@ -604,6 +674,17 @@ var debugImage = context.TryGetValue("debugImage", out _)
                 ["currentPose"] = $"{currentPose.X:0.##},{currentPose.Y:0.##},{currentPose.ThetaDeg:0.##}",
                 ["regionCenter"] = $"{center.X:0.##},{center.Y:0.##}",
                 ["boundingRadius"] = Math.Round(circle.Radius, 2),
+                ["poseValid"] = poseValid,
+                ["poseValidityReason"] = poseValidityReason,
+                ["imageCoverage"] = imageCoverage,
+                ["roiPixelCount"] = roiPixelCount,
+                ["referenceIntegrity"] = referenceIntegrity,
+                ["referenceHashVerified"] = referenceHashVerified,
+                ["referenceHashStatus"] = referenceHashStatus,
+                ["roiVersion"] = currentRoiVersion,
+                ["referenceRoiVersion"] = storedReferenceRoiVersion,
+                ["referenceRoiVersionMatch"] = referenceRoiVersionMatch,
+                ["referenceRoiVersionStatus"] = referenceRoiVersionStatus,
                 ["debugImageConnected"] = outputs.ContainsKey("image")
             },
             overlays));
@@ -764,6 +845,20 @@ var debugImage = context.TryGetValue("debugImage", out _)
             .Select(index => points[(int)Math.Round(index * stride)])
             .Select(point => new VisionOverlayPoint(point.X, point.Y))
             .ToArray();
+    }
+
+    /// <summary>多边形面积（鞋带公式）：用于估算修正后 ROI 的完整面积，以便给出图内覆盖率。</summary>
+    private static double PolygonArea(IReadOnlyList<VisionRoiPoint> points)
+    {
+        if (points.Count < 3) return 0;
+        var sum = 0.0;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var current = points[i];
+            var next = points[(i + 1) % points.Count];
+            sum += current.X * next.Y - next.X * current.Y;
+        }
+        return Math.Abs(sum) / 2;
     }
 
 }

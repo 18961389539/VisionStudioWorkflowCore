@@ -31,7 +31,7 @@ public sealed class AddOffsetTool : VisionToolBase
         "Add Offset",
         "Plugin / Math",
         [new("exec", VisionDataType.Control), new("value", VisionDataType.Double)],
-        [new("value", VisionDataType.Double), new("next", VisionDataType.Control)],
+        [new("value", VisionDataType.Double), new("isFinite", VisionDataType.Boolean, Required: false), new("next", VisionDataType.Control)],
         [new("offset", "Offset", "number", 10d, -100000, 100000, 0.1, Unit: "unit", Group: "Math")],
         "Add a configurable offset to a Double value.",
         Capabilities: new VisionToolCapabilities(EmitsOverlay: false));
@@ -43,11 +43,20 @@ public sealed class AddOffsetTool : VisionToolBase
         NodeDefinition node,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var value = context.RequireNumber("value");
         var offset = node.GetDouble("offset", 10);
+        if (!double.IsFinite(value) || !double.IsFinite(offset))
+            throw new InvalidOperationException("math.offset requires finite value and offset; NaN/Infinity cannot enter the workflow.");
         var result = value + offset;
+        if (!double.IsFinite(result))
+            throw new InvalidOperationException($"math.offset overflow: {value} + {offset} is not finite.");
         return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue> { ["value"] = VisionValue.Double(result) },
-            new Dictionary<string, object?> { ["input"] = value, ["offset"] = offset, ["result"] = result }));
+            new Dictionary<string, VisionValue>
+            {
+                ["value"] = VisionValue.Double(result),
+                ["isFinite"] = VisionValue.Boolean(true)
+            },
+            new Dictionary<string, object?> { ["input"] = value, ["offset"] = offset, ["result"] = result, ["isFinite"] = true }));
     }
 }

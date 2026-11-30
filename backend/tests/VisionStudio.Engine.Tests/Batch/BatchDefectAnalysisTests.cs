@@ -161,6 +161,13 @@ public sealed class BatchDefectAnalysisTests
         Assert.InRange((double)result.Outputs["maxDepth"].Value!, 1.5, 2.1);
         var detections = (IReadOnlyList<VisionDetection>)result.Outputs["detections"].Value!;
         Assert.All(detections, detection => Assert.True(detection.Area > 0));
+        Assert.All(detections, detection => Assert.NotEqual(detection.Perimeter, detection.Area));
+        using var segments = JsonDocument.Parse((string)result.Outputs["segmentsJson"].Value!);
+        Assert.All(segments.RootElement.EnumerateArray(), segment =>
+        {
+            Assert.True(segment.GetProperty("area").GetDouble() > 0);
+            Assert.True(segment.GetProperty("length").GetDouble() > 0);
+        });
     }
 
     [Fact]
@@ -232,6 +239,21 @@ public sealed class BatchDefectAnalysisTests
             Ctx(new() { ["series"] = VisionValue.NumberList([1, 2]) }),
             Def("defect.trend", """{"minSamples":5}"""), CancellationToken.None);
         Assert.False((bool)tooShort.Outputs["found"].Value!);
+    }
+
+    [Fact]
+    public async Task Trend_OnlyEvaluatesTheLatestSampleForOutOfControl()
+    {
+        // 基线 5 个恒定值 => σ=0；历史第 6 点异常，但最新样本已回到均值。
+        var series = VisionValue.NumberList([5d, 5, 5, 5, 5, 9, 5]);
+        var result = await new DefectTrendNode().ExecuteAsync(
+            Ctx(new() { ["series"] = series }),
+            Def("defect.trend", """{"minSamples":5,"baselineSamples":5}"""), CancellationToken.None);
+
+        Assert.True((bool)result.Outputs["sigmaZero"].Value!);
+        Assert.Equal(5d, (double)result.Outputs["last"].Value!, 6);
+        Assert.False((bool)result.Outputs["outOfControl"].Value!,
+            "historical anomaly must not keep the current sample flagged");
     }
 
     [Fact]

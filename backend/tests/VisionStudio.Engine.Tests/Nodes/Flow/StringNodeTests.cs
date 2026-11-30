@@ -152,6 +152,24 @@ public sealed class StringNodeTests
     }
 
     [Fact]
+    public async Task ExpandingOperationsRejectOversizedInputsAndReplacementsWithinBudget()
+    {
+        var oversizedInput = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(Def("join", ("maxLength", 16)), Ctx(("a", Str(new string('x', 100))), ("b", Str("y")))));
+        Assert.Contains("above maxLength", oversizedInput.Message);
+
+        var oversizedReplacement = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(Def("replace", ("find", "a"), ("replaceWith", new string('b', 20)), ("maxLength", 16)),
+                Ctx(("a", Str("aaa")))));
+        Assert.Contains("exceeded maxLength", oversizedReplacement.Message);
+
+        var oversizedTemplate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(Def("template", ("template", "{a}{a}{a}"), ("maxLength", 16)),
+                Ctx(("a", Str(new string('x', 10))))));
+        Assert.Contains("exceeded maxLength", oversizedTemplate.Message);
+    }
+
+    [Fact]
     public void Catalog_DeclaresStringNodeWithMatchingPorts()
     {
         var item = BuiltInNodeCatalog.Items.Single(entry => entry.Type == "value.string");

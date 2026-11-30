@@ -22,14 +22,60 @@ public sealed class JLVisionThresholdNode : IVisionNodeExecutor
 
         var key = node.GetString("operator", "threshold").Trim();
         var op = JlThresholdOperations.Resolve(key);
+        if (key == "regionGrowing")
+        {
+            // regionGrowing 把 count 同时用作宽和高；目录上限 100000 会放大成 1e10 个栅格单元。
+            const long maxRasterPixels = 16_777_216;
+            var rasterSize = node.GetInt("count", 5);
+            var rasterPixels = (long)rasterSize * rasterSize;
+            if (rasterSize < 1 || rasterPixels > maxRasterPixels)
+                throw new InvalidOperationException(
+                    $"jlvision.threshold.regionGrowingRasterBudget: count={rasterSize} allocates {rasterPixels} raster cells, above the {maxRasterPixels} budget. Use a smaller count.");
+        }
         OperatorParameterForms.Validate(node);
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "size", 3), "size");
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "size2", 3), "size2");
+        var sizeValue = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "size", 3), "size");
+        var size2Value = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "size2", 3), "size2");
         CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "mult", 0), "mult");
         CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "offset", 0), "offset");
         CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "threshold", 128), "threshold");
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "min", 0), "min");
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "max", 128), "max");
+        var minValue = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "min", 0), "min");
+        var maxValue = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "max", 128), "max");
+        // 每个算子对 min/max 与窗口尺寸的关系不同；在原生调用前拒绝，避免"参数看似生效"。
+        switch (key)
+        {
+            case "threshold":
+            case "fastThreshold":
+                if (minValue > maxValue)
+                    throw new InvalidOperationException($"jlvision.threshold operator '{key}' requires min <= max; got min={minValue}, max={maxValue}.");
+                break;
+            case "dualThreshold":
+                if (minValue == maxValue)
+                    throw new InvalidOperationException("jlvision.threshold dualThreshold requires min != max; the native dual threshold swaps them by size otherwise.");
+                break;
+            case "hysteresisThreshold":
+                if (minValue < 0 || maxValue < 0 || minValue != Math.Truncate(minValue) || maxValue != Math.Truncate(maxValue))
+                    throw new InvalidOperationException("jlvision.threshold hysteresisThreshold requires non-negative integer min (low) and max (high).");
+                if (minValue > maxValue)
+                    throw new InvalidOperationException($"jlvision.threshold hysteresisThreshold requires min <= max; got low={minValue}, high={maxValue}.");
+                break;
+            case "localThreshold":
+                if (sizeValue < 1 || sizeValue != Math.Truncate(sizeValue) || ((int)sizeValue) % 2 == 0)
+                    throw new InvalidOperationException($"jlvision.threshold localThreshold size must be a positive odd integer mask size; got {sizeValue}.");
+                break;
+            case "varThreshold":
+                if (sizeValue < 1 || size2Value < 1 || sizeValue != Math.Truncate(sizeValue) || size2Value != Math.Truncate(size2Value)
+                    || ((int)sizeValue) % 2 == 0 || ((int)size2Value) % 2 == 0)
+                    throw new InvalidOperationException($"jlvision.threshold varThreshold size/size2 must be positive odd integers; got {sizeValue}/{size2Value}.");
+                break;
+            case "autoThreshold":
+                if (sizeValue <= 0)
+                    throw new InvalidOperationException("jlvision.threshold autoThreshold size (sigma) must be positive.");
+                break;
+            case "regionGrowing":
+                if (sizeValue < 1)
+                    throw new InvalidOperationException("jlvision.threshold regionGrowing size (min region size) must be positive.");
+                break;
+        }
         if (op.NeedsSecond && !context.TryGetValue("image2", out _))
             throw new InvalidOperationException($"JLVision threshold operator '{key}' requires an image2 input (the threshold image).");
 
@@ -44,6 +90,9 @@ public sealed class JLVisionThresholdNode : IVisionNodeExecutor
             {
                 secondary = JLVisionImages.FromMat(secondMat);
                 secondConnected = true;
+                if (secondMat.Size() != source.Mat.Size() || secondMat.Type() != source.Mat.Type())
+                    throw new InvalidOperationException(
+                        $"jlvision.threshold operator '{key}' requires image2 to have the same size and pixel type as image; got {secondMat.Width}x{secondMat.Height} {secondMat.Type()} vs {source.Width}x{source.Height} {source.Mat.Type()}.");
             }
             if (op.NeedsSecond && !secondConnected)
                 throw new InvalidOperationException($"JLVision threshold operator '{key}' requires a non-empty image2 input (the threshold image).");

@@ -83,7 +83,8 @@ public sealed class DefectFilterNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        var detections = DefectAnalysisHelpers.ReadDetections(context, "detections", Type);
+        // 复用集合节点的完整 Detection 校验：畸形几何不能绕过 edge/region 门。
+        var detections = DetectionListInput.Read(context, cancellationToken).ToArray();
         var image = context.TryGetValue("image", out _) ? context.RequireImage("image") : null;
         var region = context.TryGetValue("region", out _) ? context.Require<VisionRegion>("region") : null;
 
@@ -110,6 +111,23 @@ public sealed class DefectFilterNode : IVisionNodeExecutor
         if (!allowMissing && edgeMargin > 0 && image is null && (node.GetInt("canvasWidth", 0) <= 0 || node.GetInt("canvasHeight", 0) <= 0))
             throw new InvalidOperationException("defect.filter edgeMarginPx requires an image or an explicit canvasWidth/canvasHeight pair.");
 
+        var explicitCanvas = node.GetInt("canvasWidth", 0) > 0 && node.GetInt("canvasHeight", 0) > 0;
+        var contrastGateAvailable = image is not null;
+        var edgeGateAvailable = image is not null || explicitCanvas;
+        var skippedGates = new List<object>();
+        if (minContrast > 0 && !contrastGateAvailable)
+            skippedGates.Add(new { gate = "contrast", reason = "image-port-missing" });
+        if (edgeMargin > 0 && !edgeGateAvailable)
+            skippedGates.Add(new { gate = "edge", reason = "image-and-explicit-canvas-missing" });
+        // 面积门始终执行；其余门按参数与可用输入记录。
+        var executedGates = new List<string> { "area" };
+        if (maxAspect > 0) executedGates.Add("aspect");
+        if (minCircularity > 0) executedGates.Add("circularity");
+        if (region is not null) executedGates.Add("region");
+        if (edgeMargin > 0 && edgeGateAvailable) executedGates.Add("edge");
+        if (minContrast > 0 && contrastGateAvailable) executedGates.Add("contrast");
+        var skippedGatesJson = JsonSerializer.Serialize(skippedGates);
+
         var (canvasWidth, canvasHeight) = DefectAnalysisHelpers.ResolveCanvas(node, image, detections);
         var removed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
@@ -133,14 +151,14 @@ public sealed class DefectFilterNode : IVisionNodeExecutor
 
             if (region is not null && !DefectAnalysisHelpers.RegionContains(region, centreX, centreY)) { removed["region"]++; continue; }
 
-            if (edgeMargin > 0)
+            if (edgeMargin > 0 && edgeGateAvailable)
             {
                 var nearEdge = centreX < edgeMargin || centreY < edgeMargin
                     || centreX > canvasWidth - edgeMargin || centreY > canvasHeight - edgeMargin;
                 if (nearEdge) { removed["edge"]++; continue; }
             }
 
-            if (minContrast > 0 && image is not null)
+            if (minContrast > 0 && contrastGateAvailable && image is not null)
             {
                 var contrast = DefectGeometryAlgorithms.LocalContrast(image.Mat, detection);
                 if (contrast < minContrast) { removed["contrast"]++; continue; }
@@ -174,7 +192,9 @@ public sealed class DefectFilterNode : IVisionNodeExecutor
             ("minArea", minArea), ("maxArea", maxArea), ("maxAspectRatio", maxAspect), ("minCircularity", minCircularity),
             ("minContrast", minContrast), ("edgeMarginPx", edgeMargin), ("canvas", $"{canvasWidth}x{canvasHeight}"),
             ("regionGate", region is not null), ("maxCount", maxCount), ("maxCountStrategy", retention),
-            ("allowMissingRequiredGates", allowMissing), ("discarded", discardedJson),
+            ("allowMissingRequiredGates", allowMissing),
+            ("skippedGates", skippedGatesJson),
+            ("executedGates", executedGates.ToArray()), ("discarded", discardedJson),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
 
         return ValueTask.FromResult(new NodeExecutorResult(
@@ -186,6 +206,8 @@ public sealed class DefectFilterNode : IVisionNodeExecutor
                 ["removedCount"] = VisionValue.Integer(removedTotal),
                 ["removedByJson"] = VisionValue.String(JsonSerializer.Serialize(removed)),
                 ["discardedByJson"] = VisionValue.String(discardedJson),
+                ["skippedGatesJson"] = VisionValue.String(skippedGatesJson),
+                ["skippedGateCount"] = VisionValue.Integer(skippedGates.Count),
                 ["found"] = VisionValue.Boolean(result.Length > 0),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
@@ -233,10 +255,32 @@ public sealed class DefectGeometryNode : IVisionNodeExecutor
         if (offset < 0) throw new InvalidOperationException("defect.geometry contourOffset must be >= 0.");
         var selection = (node.GetString("selectionStrategy", "first") ?? "first").Trim().ToLowerInvariant();
         if (selection is not ("first" or "largest-area")) throw new InvalidOperationException("defect.geometry selectionStrategy must be first or largest-area.");
-        if (contours is not null && contours.Count != detections.Length + offset)
-            throw new InvalidOperationException($"defect.geometry requires one contour per detection: got {contours.Count}, expected {detections.Length + offset} with contourOffset={offset}.");
-
+        var pairingMode = (node.GetString("pairingMode", "positional") ?? "positional").Trim().ToLowerInvariant();
+        if (pairingMode is not ("positional" or "detection-index" or "source-index"))
+            throw new InvalidOperationException("defect.geometry pairingMode must be positional, detection-index or source-index.");
+        var maxContourPoints = node.GetInt("maxContourPoints", 2_000_000);
+        if (maxContourPoints is < 1000 or > 100_000_000)
+            throw new InvalidOperationException("defect.geometry maxContourPoints must be within 1000..100000000.");
+        if (contours is not null && pairingMode == "positional" && contours.Count != detections.Length + offset)
+            throw new InvalidOperationException($"defect.geometry requires one contour per detection: got {contours.Count}, expected {detections.Length + offset} with contourOffset={offset} and pairingMode=positional. Use pairingMode=detection-index/source-index when the upstream contour list is reordered.");
         var useContours = contours is not null;
+        var positionalIndexMismatches = 0;
+        // 总点预算在测量前统一检查，避免大轮廓列表把 O(n) 最小外接矩形拖到不可控。
+        if (contours is not null)
+        {
+            long totalContourPoints = 0;
+            for (var i = 0; i < contours.Count; i++)
+            {
+                if (contours[i] is null || contours[i].Points is null)
+                    throw new InvalidOperationException($"defect.geometry contour {i} is null.");
+                totalContourPoints += contours[i].Points.Count;
+                if (contours[i].Index != i) positionalIndexMismatches++;
+            }
+            if (totalContourPoints > maxContourPoints)
+                throw new InvalidOperationException($"defect.geometry stage=contour-point-budget: contourCount={contours.Count}, totalPoints={totalContourPoints}, maxContourPoints={maxContourPoints}. Measure fewer contours or simplify them before geometry.");
+            if (pairingMode == "positional" && positionalIndexMismatches > 0)
+                throw new InvalidOperationException($"defect.geometry stage=positional-pairing: contourCount={contours.Count}, indexMismatchCount={positionalIndexMismatches}; contour.Index does not match list position, so positional pairing may bind the wrong contour. Use pairingMode=detection-index or source-index after a reorder.");
+        }
         var selectedIndices = selection == "largest-area"
             ? Enumerable.Range(0, detections.Length).OrderByDescending(i => detections[i].Area).ThenBy(i => detections[i].Index).Take(maxDefects).ToArray()
             : Enumerable.Range(0, Math.Min(maxDefects, detections.Length)).ToArray();
@@ -253,13 +297,27 @@ public sealed class DefectGeometryNode : IVisionNodeExecutor
             var detection = detections[index];
             double length, width, angle;
             string source;
-            if (useContours && contours![offset + index].Points.Count >= 3)
+            VisionContour? contour = null;
+            if (useContours)
             {
-                (length, width, angle) = DefectGeometryAlgorithms.MeasureContour(contours[offset + index].Points);
+                var contourList = contours!;
+                var contourIndex = pairingMode switch
+                {
+                    "detection-index" => detection.Index,
+                    "source-index" => detection.SourceIndex ?? detection.Index,
+                    _ => offset + index
+                };
+                if (contourIndex < 0 || contourIndex >= contourList.Count)
+                    throw new InvalidOperationException($"defect.geometry stage=pairing: pairingMode={pairingMode}, detectionIndex={index}, contourIndex={contourIndex}, contourCount={contourList.Count}; no contour can be bound.");
+                contour = contourList[contourIndex];
+            }
+            if (contour is not null && contour.Points.Count >= 3)
+            {
+                (length, width, angle) = DefectGeometryAlgorithms.MeasureContour(contour.Points);
                 source = "contour";
             }
-            else if (useContours)
-                throw new InvalidOperationException($"defect.geometry contour at offset+index={offset + index} has fewer than three points.");
+            else if (contour is not null)
+                throw new InvalidOperationException($"defect.geometry paired contour has fewer than three points (detectionIndex={index}, pairingMode={pairingMode}).");
             else
             {
                 length = Math.Max(detection.Width, detection.Height);
@@ -326,6 +384,8 @@ public sealed class DefectGeometryNode : IVisionNodeExecutor
         var diagnostics = CoordinateValidation.Diagnostics(
             Type, ("count", detections.Length), ("elongatedCount", elongated),
             ("geometrySource", useContours ? "contour" : "bbox"), ("maxDefects", maxDefects),
+            ("pairingMode", pairingMode), ("positionalIndexMismatchCount", positionalIndexMismatches),
+            ("maxContourPoints", maxContourPoints),
             ("measuredCount", entries.Count), ("unmeasuredCount", detections.Length - entries.Count),
             ("truncated", detections.Length > entries.Count), ("selectionStrategy", selection),
             ("measuredDetectionIndices", selectedIndices),
@@ -350,6 +410,7 @@ public sealed class DefectGeometryNode : IVisionNodeExecutor
             {
                 ["count"] = detections.Length, ["elongatedCount"] = elongated,
                 ["geometrySource"] = useContours ? "contour" : "bbox",
+                ["pairingMode"] = pairingMode,
                 ["measuredCount"] = entries.Count, ["unmeasuredCount"] = detections.Length - entries.Count,
                 ["truncated"] = detections.Length > entries.Count, ["selectionStrategy"] = selection,
                 ["measuredDetectionIndices"] = selectedIndices,

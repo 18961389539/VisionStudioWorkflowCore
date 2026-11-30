@@ -129,8 +129,11 @@ var source = context.RequireImage("image");
         NodeExecutorResult Result(CameraCalibrationView? candidate, CameraCalibrationView? accepted, string? failReason, CalibrationViewQuality.Report? report, bool legacyMetadata)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var found = candidate is not null;
-            var outputs = new Dictionary<string, VisionValue> { ["found"] = VisionValue.Boolean(found), ["count"] = VisionValue.Integer(candidate?.ImagePoints.Count ?? 0),
+            // found 表示“已接受并追加视图”，与 calibration.charuco 一致；识别到但被质量门限
+            // 拒绝的弱视图只通过 candidateFound 暴露，不能让流程误以为标定视图已积累。
+            var found = accepted is not null;
+            var candidateFound = candidate is not null;
+            var outputs = new Dictionary<string, VisionValue> { ["found"] = VisionValue.Boolean(found), ["candidateFound"] = VisionValue.Boolean(candidateFound), ["count"] = VisionValue.Integer(candidate?.ImagePoints.Count ?? 0),
                 ["calibrationDataJson"] = VisionValue.String(JsonSerializer.Serialize(request)),
                 ["blurVariance"] = VisionValue.Double(blurVariance) };
             if (candidate is not null) outputs["viewJson"] = VisionValue.String(JsonSerializer.Serialize(candidate));
@@ -143,13 +146,13 @@ var source = context.RequireImage("image");
             var overlays = candidate?.ImagePoints.Select((p, i) => new VisionOverlay($"board-{i}", VisionOverlayType.Circle, X: p[0], Y: p[1], Radius: 3, Label: i.ToString())).ToArray();
             outputs["image"] = VisionValue.Image(source.CloneOwned());
             var boardDiag = CoordinateValidation.Diagnostics(Type,
-                ("found", found), ("accepted", accepted is not null), ("count", candidate?.ImagePoints.Count ?? 0),
+                ("found", found), ("candidateFound", candidateFound), ("accepted", accepted is not null), ("count", candidate?.ImagePoints.Count ?? 0),
                 ("views", request.Views.Count), ("pattern", pattern), ("blurVariance", blurVariance),
                 ("coverageX", report?.CoverageX), ("coverageY", report?.CoverageY),
                 ("quality", report?.Verdict.ToString()), ("qualityReason", report?.Reason), ("reason", failReason),
                 ("boardMetadata", boardInfo), ("legacyBoardMetadata", legacyMetadata));
             outputs["diagnostics"] = VisionValue.String(boardDiag);
-            return new(outputs, new Dictionary<string, object?> { ["found"] = found, ["accepted"] = accepted is not null, ["count"] = candidate?.ImagePoints.Count ?? 0,
+            return new(outputs, new Dictionary<string, object?> { ["found"] = found, ["candidateFound"] = candidateFound, ["accepted"] = accepted is not null, ["count"] = candidate?.ImagePoints.Count ?? 0,
                 ["views"] = request.Views.Count, ["pattern"] = pattern, ["candidateCount"] = candidateCount, ["gridCandidates"] = points.Count,
                 ["reason"] = failReason, ["blurVariance"] = blurVariance,
                 ["coverageX"] = report?.CoverageX, ["coverageY"] = report?.CoverageY, ["quality"] = report?.Verdict.ToString(),

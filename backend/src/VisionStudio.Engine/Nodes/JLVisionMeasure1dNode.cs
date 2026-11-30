@@ -187,12 +187,22 @@ public sealed class JLVisionMeasure1dNode : IVisionNodeExecutor
                     });
                 }
             }
+            // 单位/取值契约按方法分开：投影法是灰度投影（gray），其余是像素边缘位置。
+            var projectionMethod = method == JlMeasureMethod.MeasureProjection;
+            var valueKind = projectionMethod ? "gray-projection" : "edge-position";
+            var profileUnit = projectionMethod ? "gray" : "px";
+            var profileCoordinateOrder = projectionMethod ? "native-profile-order" : "x=column,y=row";
+            var partialValid = validRows.Count > 0 && invalidReasons.Count > 0;
+            var measurementValid = validRows.Count > 0;
             var payload = new
             {
-                schemaVersion = 1, method = method.ToString(), shape, unit = "px",
+                schemaVersion = 1, method = method.ToString(), shape,
+                unit = profileUnit, valueKind, profileUnit, profileCoordinateOrder,
                 coordinateOrder = "x=column,y=row", edges,
-                invalidCount = invalidReasons.Count, invalidReasons = invalidReasons.Distinct().ToArray(),
-                measurementValid = validRows.Count > 0 && invalidReasons.Count == 0
+                validCount = validRows.Count, invalidCount = invalidReasons.Count,
+                invalidReasons = invalidReasons.Distinct().ToArray(),
+                partialValid, measurementValid,
+                validityRule = "at least one valid row is usable; partialValid marks rows rejected by native validation"
             };
 
             // 把找到的边缘点抽成平台轮廓，供下游拟合/可视化；同时画到 overlay 上便于调试。
@@ -218,20 +228,26 @@ public sealed class JLVisionMeasure1dNode : IVisionNodeExecutor
                 ["overlay"] = VisionValue.Image(VisionImage.Own(overlaySurface.Clone())),
                 ["contours"] = VisionValue.Contours(contours),
                 ["count"] = VisionValue.Integer(validRows.Count),
-                ["found"] = VisionValue.Boolean(validRows.Count > 0 && invalidReasons.Count == 0),
-                ["measurementValid"] = VisionValue.Boolean(validRows.Count > 0 && invalidReasons.Count == 0),
-                ["reason"] = VisionValue.String(payload.measurementValid ? "ok" : invalidReasons.Count > 0 ? "invalid-measurement-row" : "no-edges"),
+                ["validCount"] = VisionValue.Integer(validRows.Count),
+                ["invalidCount"] = VisionValue.Integer(invalidReasons.Count),
+                ["partialValid"] = VisionValue.Boolean(partialValid),
+                ["valueKind"] = VisionValue.String(valueKind), ["profileUnit"] = VisionValue.String(profileUnit),
+                ["profileCoordinateOrder"] = VisionValue.String(profileCoordinateOrder),
+                ["found"] = VisionValue.Boolean(measurementValid),
+                ["measurementValid"] = VisionValue.Boolean(measurementValid),
+                ["reason"] = VisionValue.String(invalidReasons.Count == 0 ? "ok" : partialValid ? "partial-valid-rows" : "no-edges"),
                 ["effectiveProfileLength"] = VisionValue.Double(effectiveProfileLength),
                 ["shape"] = VisionValue.String(shape), ["nativeMethod"] = VisionValue.String(method.ToString()),
                 ["grayConversion"] = VisionValue.String(grayConversion),
                 ["nativeCompatibility"] = VisionValue.String(nativeCompatibility),
-                ["invalidCount"] = VisionValue.Integer(invalidReasons.Count),
                 ["diagnostics"] = VisionValue.String(JLVisionNodeSupport.Diagnostics(
-                    node.Type, payload.measurementValid ? "standard" : "invalid-measurement-row", invalidReasons.Count,
+                    node.Type, partialValid ? "partial-valid-rows" : "standard", invalidReasons.Count,
                     ("shape", shape), ("method", method.ToString()), ("nativeMethod", method.ToString()),
                     ("effectiveProfileLength", effectiveProfileLength), ("grayConversion", grayConversion),
-                    ("nativeCompatibility", nativeCompatibility), ("count", validRows.Count),
-                    ("invalidReasons", invalidReasons.Distinct().ToArray()), ("schemaVersion", 1)))
+                    ("nativeCompatibility", nativeCompatibility), ("validCount", validRows.Count),
+                    ("invalidCount", invalidReasons.Count), ("partialValid", partialValid),
+                    ("valueKind", valueKind), ("profileUnit", profileUnit), ("profileCoordinateOrder", profileCoordinateOrder),
+                    ("invalidReasons", invalidReasons.Distinct().ToArray()), ("schemaVersion", 2)))
             };
             var summary = new Dictionary<string, object?>
             {
@@ -239,8 +255,11 @@ public sealed class JLVisionMeasure1dNode : IVisionNodeExecutor
                 ["shape"] = shape,
                 ["method"] = method.ToString(),
                 ["count"] = validRows.Count,
-                ["schemaVersion"] = 1,
+                ["schemaVersion"] = 2,
                 ["measurementValid"] = payload.measurementValid,
+                ["validCount"] = validRows.Count, ["invalidCount"] = invalidReasons.Count, ["partialValid"] = partialValid,
+                ["valueKind"] = valueKind, ["profileUnit"] = profileUnit,
+                ["profileCoordinateOrder"] = profileCoordinateOrder,
                 ["effectiveProfileLength"] = effectiveProfileLength, ["grayConversion"] = grayConversion,
                 ["nativeCompatibility"] = nativeCompatibility,
                 ["invalidReasons"] = payload.invalidReasons,

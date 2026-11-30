@@ -101,27 +101,32 @@ public sealed class ValueArithmeticNode : IVisionNodeExecutor
             _ => throw new InvalidOperationException($"value.arithmetic operation '{operation}' is not supported.")
         };
         var isFinite = double.IsFinite(result);
+        var rawResult = isFinite ? "finite" : double.IsNaN(result) ? "nan" : result > 0 ? "+inf" : "-inf";
         string errorCode;
+        var substituted = false;
         if (!isFinite)
         {
             errorCode = "resultOverflow";
-            var diagnostics = CoordinateValidation.Diagnostics(Type, ("a", a), ("b", b), ("op", operation), ("result", "non-finite"), ("failureStage", "result"), ("onNonFinite", onNonFinite), ("errorCode", errorCode));
+            var diagnostics = CoordinateValidation.Diagnostics(Type, ("a", a), ("b", b), ("op", operation), ("result", "non-finite"), ("rawResult", rawResult), ("failureStage", "result"), ("onNonFinite", onNonFinite), ("errorCode", errorCode), ("warningCount", onNonFinite == "zero" ? 1 : 0));
             if (onNonFinite == "fail")
                 throw new InvalidOperationException($"value.arithmetic errorCode={errorCode}: result is not finite. {diagnostics}");
             result = 0;
+            substituted = true;
         }
         else
         {
             errorCode = "none";
         }
-        var diag = CoordinateValidation.Diagnostics(Type, ("a", a), ("b", b), ("op", operation), ("result", result), ("isFinite", isFinite), ("onNonFinite", onNonFinite), ("errorCode", errorCode));
+        var warningCount = substituted ? 1 : 0;
+        var diag = CoordinateValidation.Diagnostics(Type, ("a", a), ("b", b), ("op", operation), ("result", result), ("rawResult", rawResult), ("isFinite", isFinite), ("substituted", substituted), ("onNonFinite", onNonFinite), ("errorCode", errorCode), ("warningCount", warningCount));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue> {
                 ["result"] = VisionValue.Double(result), ["isFinite"] = VisionValue.Boolean(isFinite),
+                ["substituted"] = VisionValue.Boolean(substituted), ["warningCount"] = VisionValue.Integer(warningCount),
                 ["errorCode"] = VisionValue.String(errorCode),
                 ["a"] = VisionValue.Double(a), ["b"] = VisionValue.Double(b ?? 0), ["op"] = VisionValue.String(operation),
                 ["diagnostics"] = VisionValue.String(diag) },
-            new Dictionary<string, object?> { ["op"] = operation, ["a"] = a, ["b"] = b, ["result"] = result, ["isFinite"] = isFinite, ["errorCode"] = errorCode, ["diagnostics"] = diag }));
+            new Dictionary<string, object?> { ["op"] = operation, ["a"] = a, ["b"] = b, ["result"] = result, ["isFinite"] = isFinite, ["substituted"] = substituted, ["warningCount"] = warningCount, ["errorCode"] = errorCode, ["diagnostics"] = diag }));
     }
 
     private InvalidOperationException InvalidInput(string operation, double a, double? b, string reason)

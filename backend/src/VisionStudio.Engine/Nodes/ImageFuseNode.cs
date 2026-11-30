@@ -97,6 +97,11 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
         var maxPixels = node.GetInt("maxPixels", 16_000_000);
         if (maxPixels is < 1000 or > 200_000_000)
             throw new InvalidOperationException("image.fuse maxPixels must be within 1000..200000000.");
+        var maxFrameSetMembers = ProtocolFraming.RequireRange(node.GetInt("maxFrameSetMembers", MaxInputs), 2, 64, "image.fuse maxFrameSetMembers");
+        var maxTotalPixels = ProtocolFraming.RequireRange(node.GetInt("maxTotalPixels", 64_000_000), 1000, 1_000_000_000, "image.fuse maxTotalPixels");
+        if (sourceMode == "frameset" && images.Count > maxFrameSetMembers)
+            throw new InvalidOperationException(
+                $"image.fuse.frameSetMembersExceeded: FrameSet has {images.Count} camera images but maxFrameSetMembers={maxFrameSetMembers}; reduce the synchronized camera group or raise the limit explicitly.");
 
         var reference = images[0].Mat;
         var referenceSource = inputSources[0];
@@ -127,6 +132,12 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
                     $"'{candidateSource}' is {candidate.Depth()}.");
         }
 
+        var totalPixels = pixels * images.Count;
+        if (totalPixels > maxTotalPixels)
+            throw new InvalidOperationException(
+                $"image.fuse.pixelBudgetExceeded: {images.Count} inputs at {reference.Cols}x{reference.Rows} need {totalPixels} input pixels, above maxTotalPixels={maxTotalPixels}. " +
+                "Reduce the number of fused frames or lower their resolution before fusion.");
+
         var coordinateFrames = images.Select(image => image.CoordinateFrame).ToArray();
         if (alignmentPolicy == "sameFrame" && (!IsKnownFrame(coordinateFrames[0]) ||
             coordinateFrames.Any(frame => !string.Equals(frame, coordinateFrames[0], StringComparison.OrdinalIgnoreCase))))
@@ -154,6 +165,7 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
             ("width", reference.Cols), ("height", reference.Rows), ("channels", reference.Channels()),
             ("alignmentPolicy", alignmentPolicy), ("alignmentStatus", alignmentStatus),
             ("referenceGrid", referenceGrid.Length == 0 ? null : referenceGrid),
+            ("maxFrameSetMembers", maxFrameSetMembers), ("totalPixels", totalPixels), ("maxTotalPixels", maxTotalPixels),
             ("inputSources", sourceNames), ("inputContracts", inputContracts), ("inputCoordinateFrames", coordinateFrames),
             ("cameraIds", cameraIds), ("frameSetGroupId", frameSet?.GroupId),
             ("timestampBasis", frameSet?.TimestampBasis), ("triggerSkewUs", frameSet?.TriggerSkewUs),

@@ -180,6 +180,7 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
         };
         using var current = ColorChannels.Create(source, "lab");
         var hasReference = context.TryGetValue("reference", out var referenceValue);
+        var registrationEvidence = "constant-reference";
         VisionImage? constant = null; ColorChannels? reference = null;
         try
         {
@@ -191,11 +192,21 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 var maxResidual = node.GetDouble("maxRegistrationResidualPx", .5);
                 if (!double.IsFinite(residual) || residual < 0 || !double.IsFinite(maxResidual) || maxResidual < 0)
                     throw new InvalidOperationException("Color difference registration residual must be finite and non-negative.");
-                if (!registered || residual > maxResidual)
+                // 同尺寸不代表已配准：参考图与当前图声明了不同坐标帧时，布尔标记不能覆盖这个冲突。
+                var frameMismatch = !string.IsNullOrWhiteSpace(image.CoordinateFrame)
+                    && !string.IsNullOrWhiteSpace(source.CoordinateFrame)
+                    && !string.Equals(image.CoordinateFrame, source.CoordinateFrame, StringComparison.OrdinalIgnoreCase);
+                registrationEvidence = frameMismatch ? "frame-mismatch"
+                    : !string.IsNullOrWhiteSpace(image.CoordinateFrame) && string.Equals(image.CoordinateFrame, source.CoordinateFrame, StringComparison.OrdinalIgnoreCase)
+                        ? "same-coordinate-frame"
+                        : "declared-registration";
+                if (frameMismatch || !registered || residual > maxResidual)
                 {
-                    var reason = !registered ? "reference-not-registered" : "registration-residual-exceeds-tolerance";
+                    var reason = frameMismatch ? "reference-frame-mismatch"
+                        : !registered ? "reference-not-registered" : "registration-residual-exceeds-tolerance";
                     var failureDiag = CoordinateValidation.Diagnostics(Type, ("found", false), ("reason", reason),
                         ("referenceFrame", image.CoordinateFrame), ("currentFrame", source.CoordinateFrame),
+                        ("registrationEvidence", registrationEvidence),
                         ("registrationResidualPx", residual), ("maxRegistrationResidualPx", maxResidual),
                         ("alignmentValid", false), ("metric", metricName),
                         ("whitePoint", "D65"), ("observer", "CIE 1931 2-degree"),
@@ -246,7 +257,7 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
             var evaluationReason = !found ? "empty-domain" : !thresholdEnabled ? "not-evaluated" : withinTolerance ? "ok" : "above-threshold";
 
             using var distanceImage = VisionImage.Own(JLVisionImages.ToMat(distance));
-            var (p50, p90, p95, p99, overflow) = Percentiles(distanceImage.Mat, differenceRegion, cancellationToken);
+            var (p50, p90, p95, p99, overflow, histogramSamples, nonFiniteSamples) = Percentiles(distanceImage.Mat, differenceRegion, cancellationToken);
 
             var outputs = new Dictionary<string, VisionValue>
             {
@@ -282,13 +293,34 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 var stats = DefectNodeHelpers.Statistics(distance, domain);
                 outputs["deltaE"] = VisionValue.Double(stats.Mean); outputs["maxDeltaE"] = VisionValue.Double(stats.Max); outputs["stdDev"] = VisionValue.Double(stats.Deviation);
                 summary["deltaE"] = stats.Mean; summary["maxDeltaE"] = stats.Max; summary["stdDev"] = stats.Deviation;
+                // 全零差异是“参考与当前一致”的明确状态，不是缺测；下游需要能区分 0 差异与空域。
+                var allZeroDifference = stats.Max <= 0;
+                outputs["allZeroDifference"] = VisionValue.Boolean(allZeroDifference);
+                outputs["differenceState"] = VisionValue.String(allZeroDifference ? "zero" : "non-zero");
+                summary["allZeroDifference"] = allZeroDifference;
+                summary["differenceState"] = allZeroDifference ? "zero" : "non-zero";
             }
+            else
+            {
+                outputs["differenceState"] = VisionValue.String("empty-domain");
+                summary["differenceState"] = "empty-domain";
+            }
+            summary["percentileDefinition"] = "histogram-upper-bin-bound";
+            summary["percentileBinWidth"] = 0.25;
+            summary["percentileOverflowThreshold"] = 100;
+            summary["histogramSampleCount"] = histogramSamples;
+            summary["nonFiniteSampleCount"] = nonFiniteSamples;
+            summary["differencePixelCount"] = differenceArea;
+            summary["histogramCoverageComplete"] = histogramSamples + nonFiniteSamples >= differenceArea;
+            outputs["percentileDefinition"] = VisionValue.String("histogram-upper-bin-bound");
+            outputs["histogramSampleCount"] = VisionValue.Integer((int)Math.Min(int.MaxValue, histogramSamples));
+            outputs["nonFiniteSampleCount"] = VisionValue.Integer((int)Math.Min(int.MaxValue, nonFiniteSamples));
             summary["p50DeltaE"] = p50; summary["p90DeltaE"] = p90; summary["p95DeltaE"] = p95; summary["p99DeltaE"] = p99;
             summary["clippedDeltaECount"] = overflow;
             var colorDiag = CoordinateValidation.Diagnostics(Type, ("found", found), ("area", area), ("metric", metricName),
                 ("whitePoint", "D65"), ("observer", "CIE 1931 2-degree"),
                 ("srgbConversion", "sRGB EOTF -> linear RGB -> XYZ(D65) -> CIELAB"),
-                ("referenceSource", hasReference ? "image" : "srgb-constant"), ("alignmentValid", true),
+                ("referenceSource", hasReference ? "image" : "srgb-constant"), ("registrationEvidence", registrationEvidence), ("alignmentValid", true),
                 ("referenceFrame", hasReference ? referenceValue!.Require<VisionImage>("reference").CoordinateFrame : "constant"),
                 ("currentFrame", source.CoordinateFrame),
                 ("registrationResidualPx", hasReference ? node.GetDouble("registrationResidualPx", 0) : 0), ("width", source.Width), ("height", source.Height),
@@ -296,7 +328,11 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 ("thresholdEnabled", thresholdEnabled), ("deltaEThreshold", threshold), ("withinTolerance", withinTolerance),
                 ("evaluationState", evaluationState), ("reason", evaluationReason),
                 ("p50DeltaE", p50), ("p95DeltaE", p95), ("p99DeltaE", p99), ("clippedDeltaECount", overflow),
-                ("deltaE", summary.GetValueOrDefault("deltaE")), ("maxDeltaE", summary.GetValueOrDefault("maxDeltaE")));
+                ("percentileDefinition", "histogram-upper-bin-bound"), ("histogramSampleCount", histogramSamples),
+                ("nonFiniteSampleCount", nonFiniteSamples), ("differencePixelCount", differenceArea),
+                ("histogramCoverageComplete", histogramSamples + nonFiniteSamples >= differenceArea),
+                ("deltaE", summary.GetValueOrDefault("deltaE")), ("maxDeltaE", summary.GetValueOrDefault("maxDeltaE")),
+                ("allZeroDifference", summary.GetValueOrDefault("allZeroDifference")));
             outputs["diagnostics"] = VisionValue.String(colorDiag); summary["diagnostics"] = colorDiag;
             cancellationToken.ThrowIfCancellationRequested();
             try
@@ -310,7 +346,7 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
         finally { reference?.Dispose(); constant?.Dispose(); }
     }
     /// <summary>在差异区域的像素上建 0.25 ΔE 直方图；>100 的极值单独计数，避免截断后分位数失真。</summary>
-    private static (double P50, double P90, double P95, double P99, long Overflow) Percentiles(Mat mat, VisionRegion region, CancellationToken cancellationToken)
+    private static (double P50, double P90, double P95, double P99, long Overflow, long Samples, long NonFinite) Percentiles(Mat mat, VisionRegion region, CancellationToken cancellationToken)
     {
         using var single = new Mat();
         mat.ConvertTo(single, MatType.CV_32F);
@@ -318,6 +354,7 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
         const double binWidth = 0.25; const int bins = 400;
         var histogram = new long[bins + 1];
         long overflow = 0;
+        long nonFinite = 0;
         foreach (var component in region.Components)
         {
             foreach (var run in component.Runs)
@@ -326,7 +363,7 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 for (var column = run.StartColumn; column <= run.EndColumn; column++)
                 {
                     var value = rows[run.Row][column];
-                    if (!float.IsFinite(value)) continue;
+                    if (!float.IsFinite(value)) { nonFinite++; continue; }
                     var bin = value >= 100 ? bins : (int)(value / binWidth);
                     histogram[bin]++;
                     if (bin == bins) overflow++;
@@ -342,11 +379,12 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
             for (var index = 0; index < histogram.Length; index++)
             {
                 cumulative += histogram[index];
+                // 返回桶上界：样本值落在 [lower, upper)，对外声明的是不低估该分位的上界。
                 if (cumulative >= target) return Math.Min(100, (index + 1) * binWidth);
             }
             return 100;
         }
-        return (At(.5), At(.9), At(.95), At(.99), overflow);
+        return (At(.5), At(.9), At(.95), At(.99), overflow, total, nonFinite);
     }
 
     /// <summary>CIE76：逐像素 Lab 欧氏距离，保持历史输出、阈值与分位数口径不变。</summary>

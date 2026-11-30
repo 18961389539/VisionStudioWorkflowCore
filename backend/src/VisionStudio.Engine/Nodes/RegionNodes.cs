@@ -31,6 +31,24 @@ internal static class RegionNodeHelpers
         return connected.CountObj();
     }
 
+    /// <summary>最大单个区域对象的像素面积；诊断与配额判断共用同一口径。</summary>
+    public static double LargestComponentArea(VisionRegion region, CancellationToken cancellationToken)
+    {
+        var largest = 0d;
+        foreach (var component in region.Components)
+        {
+            var area = 0d;
+            for (var index = 0; index < component.Runs.Count; index++)
+            {
+                if ((index & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+                var run = component.Runs[index];
+                area += (double)run.EndColumn - run.StartColumn + 1;
+            }
+            largest = Math.Max(largest, area);
+        }
+        return largest;
+    }
+
     /// <summary>整幅画布区域（每行一个 run）。反选时作为补集的底。</summary>
     public static VisionRegion FullCanvas(int width, int height)
     {
@@ -150,10 +168,14 @@ internal static class RegionNodeHelpers
         {
             foreach (var output in outputs.EnumerateArray())
             {
-                if (!output.TryGetProperty("aObjects", out var objects) || objects.ValueKind != JsonValueKind.Array) continue;
-                var indices = objects.EnumerateArray().Select(v => v.GetInt32()).OrderBy(v => v).ToArray();
-                for (var i = 0; i < indices.Length; i++)
-                for (var j = i + 1; j < indices.Length; j++) pairs.Add((indices[i], indices[j]));
+                // 两侧都要查：并集时一个输出对象可能只由 B 侧多个对象桥接而成。
+                foreach (var property in new[] { "aObjects", "bObjects" })
+                {
+                    if (!output.TryGetProperty(property, out var objects) || objects.ValueKind != JsonValueKind.Array) continue;
+                    var indices = objects.EnumerateArray().Select(v => v.GetInt32()).OrderBy(v => v).ToArray();
+                    for (var i = 0; i < indices.Length; i++)
+                    for (var j = i + 1; j < indices.Length; j++) pairs.Add((indices[i], indices[j]));
+                }
             }
         }
         return pairs.Select(pair => new[] { pair.A, pair.B }).OrderBy(pair => pair[0]).ThenBy(pair => pair[1]).ToList();
@@ -239,6 +261,12 @@ public sealed class RegionFromRangeNode : IVisionNodeExecutor
             throw new InvalidOperationException("region.fromRange requires a non-empty image.");
         if (source.Width > 16384 || source.Height > 16384)
             throw new InvalidOperationException("region.fromRange image must be at most 16384 per axis.");
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("region.fromRange maxPixels must be within 1000..500000000.");
+        if ((long)source.Width * source.Height > maxPixels)
+            throw new InvalidOperationException(
+                $"region.fromRange.pixelBudgetExceeded: image is {source.Width}x{source.Height} ({(long)source.Width * source.Height} px), above maxPixels={maxPixels}.");
         if (context.TryGetValue("region", out var regionValue))
         {
             var limitingRegion = regionValue.Require<VisionRegion>("region");
@@ -274,7 +302,10 @@ public sealed class RegionFromRangeNode : IVisionNodeExecutor
             if (!found && emptyPolicy == "fail")
                 throw new InvalidOperationException("region.fromRange produced an empty region and emptyPolicy=fail.");
             var blobCount = RegionNodeHelpers.CountBlobs(inner.Outputs["region"].Require<VisionRegion>("region"), cancellationToken);
-            var finalArea = JLVisionRegions.PixelArea(inner.Outputs["region"].Require<VisionRegion>("region"));
+            var finalRegion = inner.Outputs["region"].Require<VisionRegion>("region");
+            var finalArea = JLVisionRegions.PixelArea(finalRegion);
+            var largestComponentArea = RegionNodeHelpers.LargestComponentArea(finalRegion, cancellationToken);
+            var finalAreaRatio = (double)source.Width * source.Height <= 0 ? 0 : finalArea / ((double)source.Width * source.Height);
             var graySource = context.TryGetValue("minGray", out _) || context.TryGetValue("maxGray", out _) ? "ports" : "parameters";
             var colorMin = new[] { node.GetDouble("min1", 0), node.GetDouble("min2", 0), node.GetDouble("min3", .5) };
             var colorMax = new[] { node.GetDouble("max1", 360), node.GetDouble("max2", 1), node.GetDouble("max3", 1) };
@@ -288,7 +319,8 @@ public sealed class RegionFromRangeNode : IVisionNodeExecutor
                 ("colorSpace", mode == "color" ? node.GetString("space", "hsv") : null),
                 ("effectiveColorMin", mode == "color" ? colorMin : null), ("effectiveColorMax", mode == "color" ? colorMax : null),
                 ("hsvHueWrap", hsvWrap), ("invert", node.GetBool("invert", false)),
-                ("preInvertHitPixels", preInvertArea), ("postInvertHitPixels", finalArea), ("hasRoi", node.GetRoi() is not null), ("blobCount", blobCount));
+                ("preInvertHitPixels", preInvertArea), ("postInvertHitPixels", finalArea), ("hasRoi", node.GetRoi() is not null), ("blobCount", blobCount),
+                ("areaRatio", finalAreaRatio), ("largestComponentArea", largestComponentArea), ("maxPixels", maxPixels));
             var outputs = new Dictionary<string, VisionValue>(inner.Outputs) { ["blobCount"] = VisionValue.Integer(blobCount), ["diagnostics"] = VisionValue.String(diag) };
             var summary = new Dictionary<string, object?>(innerSummary)
             {
@@ -298,6 +330,7 @@ public sealed class RegionFromRangeNode : IVisionNodeExecutor
                 ["grayRangeSource"] = mode == "gray" ? graySource : null,
                 ["effectiveColorMin"] = mode == "color" ? colorMin : null, ["effectiveColorMax"] = mode == "color" ? colorMax : null,
                 ["hsvHueWrap"] = hsvWrap, ["preInvertHitPixels"] = preInvertArea, ["postInvertHitPixels"] = finalArea,
+                ["areaRatio"] = finalAreaRatio, ["largestComponentArea"] = largestComponentArea, ["maxPixels"] = maxPixels,
                 ["invert"] = node.GetBool("invert", false), ["hasRoi"] = node.GetRoi() is not null, ["diagnostics"] = diag
             };
             return ValueTask.FromResult(inner with { Outputs = outputs, Summary = summary });
@@ -407,6 +440,15 @@ public sealed class RegionConnectedComponentsNode : IVisionNodeExecutor
         if (emptyPolicy is not ("empty" or "fail")) throw new InvalidOperationException("region.connectedComponents emptyPolicy must be empty or fail.");
         if (region.Width > 16384 || region.Height > 16384)
             throw new InvalidOperationException("region.connectedComponents canvas must be at most 16384 per axis.");
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("region.connectedComponents maxPixels must be within 1000..500000000.");
+        if ((long)region.Width * region.Height > maxPixels)
+            throw new InvalidOperationException(
+                $"region.connectedComponents.pixelBudgetExceeded: canvas is {region.Width}x{region.Height} ({(long)region.Width * region.Height} px), above maxPixels={maxPixels}.");
+        var maxSourceMappings = node.GetInt("maxSourceMappings", 20_000);
+        if (maxSourceMappings is < 0 or > 200_000)
+            throw new InvalidOperationException("region.connectedComponents maxSourceMappings must be within 0..200000 (0 disables the mapping output).");
         if (region.Components.Count > 100_000) throw new InvalidOperationException("region.connectedComponents refuses more than 100000 input objects.");
         var connectivity = node.GetString("connectivity", "8").Trim().ToLowerInvariant();
         if (connectivity is not ("4" or "8")) throw new InvalidOperationException("region.connectedComponents connectivity must be 4 or 8.");
@@ -431,9 +473,13 @@ public sealed class RegionConnectedComponentsNode : IVisionNodeExecutor
             var outCount = result.Summary.TryGetValue("count", out var cs) ? Convert.ToInt32(cs) : 0;
             if (outCount == 0 && emptyPolicy == "fail")
                 throw new InvalidOperationException("region.connectedComponents produced no components and emptyPolicy=fail.");
-            var mappings = RegionNodeHelpers.SourceMappings(connectedRegion, region, null, "connectedComponents", cancellationToken);
+            var mappings = outCount > maxSourceMappings || maxSourceMappings == 0
+                ? "[]"
+                : RegionNodeHelpers.SourceMappings(connectedRegion, region, null, "connectedComponents", cancellationToken);
+            var mappingsTruncated = outCount > maxSourceMappings || maxSourceMappings == 0;
             var diag = CoordinateValidation.Diagnostics(Type, ("inputComponentCount", region.Components.Count), ("outputCount", outCount),
-                ("width", region.Width), ("height", region.Height), ("emptyPolicy", emptyPolicy),
+                ("width", region.Width), ("height", region.Height), ("emptyPolicy", emptyPolicy), ("maxPixels", maxPixels),
+                ("maxSourceMappings", maxSourceMappings), ("sourceMappingsTruncated", mappingsTruncated),
                 ("connectivity", int.Parse(connectivity)), ("coordinateSystem", region.CoordinateSystem));
             var outputs = new Dictionary<string, VisionValue>(result.Outputs)
             {
@@ -443,6 +489,7 @@ public sealed class RegionConnectedComponentsNode : IVisionNodeExecutor
             var summary = new Dictionary<string, object?>(result.Summary)
             {
                 ["inputComponentCount"] = region.Components.Count, ["diagnostics"] = diag, ["emptyPolicy"] = emptyPolicy,
+                ["maxPixels"] = maxPixels, ["maxSourceMappings"] = maxSourceMappings, ["sourceMappingsTruncated"] = mappingsTruncated,
                 ["connectivity"] = int.Parse(connectivity), ["sourceMappings"] = mappings
             };
             return result with { Outputs = outputs, Summary = summary };
@@ -497,7 +544,15 @@ public sealed class RegionFilterNode : IVisionNodeExecutor
             return new { sourceIndex = p.Index, sourceRegionId = p.SourceRegionId, feature, value, min = minimum, max = maximum, accepted = reason == "accepted", reason };
         }).ToArray();
         using var selected = native.SelectShape(feature, "and", minimum, maximum);
-        var baseResult = RegionNodeHelpers.Result(JLVisionRegions.FromNative(selected, region.Width, region.Height, cancellationToken), cancellationToken);
+        var selectedRegion = JLVisionRegions.FromNative(selected, region.Width, region.Height, cancellationToken)
+            .WithMetadata(region.CoordinateSystem, region.SchemaVersion, region.SourceRegionId);
+        var managedAcceptedCount = details.Count(detail => detail.accepted);
+        // 托管口径与原生 SelectShape 必须给出同一批对象；任何分歧都意味着特征公式漂移。
+        var nativeSelectedCount = selectedRegion.Components.Count;
+        if (nativeSelectedCount != managedAcceptedCount)
+            throw new InvalidOperationException(
+                $"region.filter feature '{feature}' native SelectShape selected {nativeSelectedCount} object(s) but the managed interval check accepted {managedAcceptedCount} in [{minimum}, {maximum}]; the feature implementation diverged from the native operator.");
+        var baseResult = RegionNodeHelpers.Result(selectedRegion, cancellationToken);
         var detailsJson = JsonSerializer.Serialize(details);
         var definition = feature switch
         {
@@ -509,7 +564,10 @@ public sealed class RegionFilterNode : IVisionNodeExecutor
         var enriched = RegionNodeHelpers.EnrichExtras(baseResult, Type,
             ("feature", feature), ("featureDefinition", definition), ("unit", unit),
             ("min", minimum), ("max", maximum), ("inputComponentCount", region.Components.Count),
-            ("filterDetails", details), ("acceptedCount", details.Count(item => item.accepted)));
+            ("filterDetails", details), ("acceptedCount", managedAcceptedCount),
+            ("managedAcceptedCount", managedAcceptedCount), ("nativeSelectedCount", nativeSelectedCount),
+            ("managedNativeMatch", true),
+            ("coordinateSystem", region.CoordinateSystem), ("schemaVersion", region.SchemaVersion), ("sourceRegionId", region.SourceRegionId));
         var outputs = new Dictionary<string, VisionValue>(enriched.Outputs) { ["filterDetails"] = VisionValue.String(detailsJson) };
         return ValueTask.FromResult(enriched with { Outputs = outputs });
     }
@@ -535,9 +593,13 @@ public sealed class RegionBooleanNode : IVisionNodeExecutor
             .WithMetadata(a.CoordinateSystem, a.SchemaVersion, a.SourceRegionId);
         var mappings = RegionNodeHelpers.SourceMappings(outputRegion, a, b, op, cancellationToken);
         var baseResult = RegionNodeHelpers.Result(outputRegion, cancellationToken);
+        // union 运算直接复用结果面积；其他运算才额外算一次并集，避免同一并集执行两遍。
+        var unionArea = op == "union" ? JLVisionRegions.PixelArea(outputRegion) : JLVisionRegions.PixelArea(RegionNodeHelpers.SetOperation(a, b, "union", cancellationToken));
+        var bridgedPairs = RegionNodeHelpers.BridgedPairs(mappings);
         var enriched = RegionNodeHelpers.EnrichExtras(baseResult, Type, ("operation", op), ("width", a.Width), ("height", a.Height),
             ("aObjects", a.Components.Count), ("bObjects", b.Components.Count), ("aArea", JLVisionRegions.PixelArea(a)),
-            ("bArea", JLVisionRegions.PixelArea(b)), ("unionArea", JLVisionRegions.PixelArea(RegionNodeHelpers.SetOperation(a, b, "union", cancellationToken))),
+            ("bArea", JLVisionRegions.PixelArea(b)), ("unionArea", unionArea),
+            ("bridgedPairCount", bridgedPairs.Count), ("bridgedPairs", bridgedPairs),
             ("coordinateSystemA", a.CoordinateSystem), ("coordinateSystemB", b.CoordinateSystem),
             ("schemaVersionA", a.SchemaVersion), ("schemaVersionB", b.SchemaVersion));
         var outputs = new Dictionary<string, VisionValue>(enriched.Outputs) { ["sourceMappings"] = VisionValue.String(mappings) };
@@ -563,6 +625,15 @@ public sealed class RegionFillHolesNode : IVisionNodeExecutor
         if (emptyPolicy is not ("empty" or "fail")) throw new InvalidOperationException("region.fillHoles emptyPolicy must be empty or fail.");
         if (region.Width > 16384 || region.Height > 16384)
             throw new InvalidOperationException("region.fillHoles canvas must be at most 16384 per axis.");
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException("region.fillHoles maxPixels must be within 1000..500000000.");
+        if ((long)region.Width * region.Height > maxPixels)
+            throw new InvalidOperationException(
+                $"region.fillHoles.pixelBudgetExceeded: canvas is {region.Width}x{region.Height} ({(long)region.Width * region.Height} px), above maxPixels={maxPixels}.");
+        var maxHolesReported = node.GetInt("maxHolesReported", 2000);
+        if (maxHolesReported is < 0 or > 100_000)
+            throw new InvalidOperationException("region.fillHoles maxHolesReported must be within 0..100000.");
         if (region.Components.Count > 100_000) throw new InvalidOperationException("region.fillHoles refuses more than 100000 input objects.");
         var maxHoleArea = node.GetInt("maxHoleArea", 0);
         if (maxHoleArea is < 0 or > 100000000) throw new InvalidOperationException("region.fillHoles maxHoleArea must be 0 (unlimited) or 1..100000000.");
@@ -575,20 +646,26 @@ public sealed class RegionFillHolesNode : IVisionNodeExecutor
                 throw new InvalidOperationException("region.fillHoles produced an empty region and emptyPolicy=fail.");
             var inputArea = JLVisionRegions.PixelArea(region);
             var outputArea = JLVisionRegions.PixelArea(filledRegion);
-            var holesJson = JsonSerializer.Serialize(holes);
+            var holesReported = holes.Take(maxHolesReported).ToArray();
+            var diagnosticsTruncated = holes.Count > holesReported.Length;
+            var holesJson = JsonSerializer.Serialize(holesReported);
             var diag = CoordinateValidation.Diagnostics(Type, ("inputComponentCount", region.Components.Count), ("outputCount", outCount),
                 ("width", region.Width), ("height", region.Height), ("emptyPolicy", emptyPolicy),
                 ("maxHoleArea", maxHoleArea), ("inputArea", inputArea), ("outputArea", outputArea),
-                ("filledPixels", outputArea - inputArea), ("holes", holes));
+                ("filledPixels", outputArea - inputArea), ("holeCount", holes.Count), ("holesReported", holesReported.Length),
+                ("diagnosticsTruncated", diagnosticsTruncated), ("holes", holesReported));
             var outputs = new Dictionary<string, VisionValue>(result.Outputs)
             {
                 ["diagnostics"] = VisionValue.String(diag), ["holesJson"] = VisionValue.String(holesJson),
+                ["holeCount"] = VisionValue.Integer(holes.Count), ["diagnosticsTruncated"] = VisionValue.Boolean(diagnosticsTruncated),
                 ["filledPixels"] = VisionValue.Integer(outputArea - inputArea)
             };
             var summary = new Dictionary<string, object?>(result.Summary)
             {
                 ["inputComponentCount"] = region.Components.Count, ["diagnostics"] = diag, ["emptyPolicy"] = emptyPolicy,
-                ["maxHoleArea"] = maxHoleArea, ["holes"] = holes, ["filledPixels"] = outputArea - inputArea
+                ["maxPixels"] = maxPixels, ["maxHoleArea"] = maxHoleArea, ["holeCount"] = holes.Count,
+                ["holesReported"] = holesReported.Length, ["diagnosticsTruncated"] = diagnosticsTruncated,
+                ["holes"] = holesReported, ["filledPixels"] = outputArea - inputArea
             };
             return result with { Outputs = outputs, Summary = summary };
         }));
@@ -606,6 +683,11 @@ public sealed class ReduceDomainNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
         var (source, existing) = RegionNodeHelpers.Source(context);
         var requested = context.Require<VisionRegion>("region");
+        // 尺寸相同不代表坐标语义相同：只有像素中心约定的区域才能直接叠加到图像域。
+        if (!string.Equals(requested.CoordinateSystem, VisionRegion.ImagePixelCenterContract, StringComparison.Ordinal))
+            throw new InvalidOperationException($"image.reduceDomain requires region coordinate system '{VisionRegion.ImagePixelCenterContract}'; got '{requested.CoordinateSystem}'.");
+        if (existing is not null && !string.Equals(existing.CoordinateSystem, VisionRegion.ImagePixelCenterContract, StringComparison.Ordinal))
+            throw new InvalidOperationException($"image.reduceDomain requires existing domain coordinate system '{VisionRegion.ImagePixelCenterContract}'; got '{existing.CoordinateSystem}'.");
         if (source.Width != requested.Width || source.Height != requested.Height)
             throw new InvalidOperationException($"image.reduceDomain region size mismatch: image={source.Width}x{source.Height}, region={requested.Width}x{requested.Height}.");
         if (existing is not null && (source.Width != existing.Width || source.Height != existing.Height))

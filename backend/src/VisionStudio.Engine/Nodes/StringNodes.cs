@@ -58,6 +58,16 @@ public sealed class ValueStringNode : IVisionNodeExecutor
         double? number = null;
         var detail = new List<(string Key, object? Value)>();
 
+        // Peak-memory budget: expanding operations are checked against maxLength before they build
+        // a second full copy; trim/substring/toNumber may legitimately shrink a large input.
+        if (op is "template" or "join" or "replace" or "pad" or "upper" or "lower")
+        {
+            RequireInputBudget("a", a, maxLength);
+            RequireInputBudget("b", b, maxLength);
+            RequireInputBudget("c", c, maxLength);
+            RequireInputBudget("d", d, maxLength);
+        }
+
         switch (op)
         {
             case "template":
@@ -65,7 +75,7 @@ public sealed class ValueStringNode : IVisionNodeExecutor
                     var template = node.GetString("template", "{a}");
                     if (template.Length > MaxTemplateLength)
                         throw new InvalidOperationException($"value.string template exceeds {MaxTemplateLength} characters.");
-                    text = RenderTemplate(template, a, b, c, d, context, out var usedValue);
+                    text = RenderTemplate(template, a, b, c, d, context, maxLength, cancellationToken, out var usedValue);
                     detail.Add(("usedValueInput", usedValue));
                     break;
                 }
@@ -80,7 +90,16 @@ public sealed class ValueStringNode : IVisionNodeExecutor
                     var included = parts.Where(part => emptyPolicy == "preserve"
                         ? context.TryGetValue(part.Item1, out _)
                         : part.Item2.Length > 0).ToArray();
-                    text = string.Join(separator, included.Select(part => part.Item2));
+                    var builder = new StringBuilder(Math.Min(maxLength, 64));
+                    for (var index = 0; index < included.Length; index++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (index > 0) builder.Append(separator);
+                        builder.Append(included[index].Item2);
+                        if (builder.Length > maxLength)
+                            throw new InvalidOperationException($"value.string join exceeded maxLength={maxLength} while appending port '{included[index].Item1}'.");
+                    }
+                    text = builder.ToString();
                     detail.Add(("separator", separator));
                     detail.Add(("emptyPolicy", emptyPolicy));
                     detail.Add(("joinedPorts", string.Join(",", included.Select(part => part.Item1))));
@@ -177,7 +196,7 @@ public sealed class ValueStringNode : IVisionNodeExecutor
                             var regex = new Regex(find, options, ReplaceRegexTimeout);
                             // 用 MatchEvaluator 而不是替换模板串：replaceWith 一律按字面量写入，
                             // 避免用户输入 "$1" 时被当成捕获组引用（不做隐式反向引用展开）。
-                            text = regex.Replace(a, _ => replaceWith, replaceAll ? int.MaxValue : 1);
+                            text = BoundedRegexReplace(a, regex, replaceWith, replaceAll, maxLength, cancellationToken);
                         }
                         catch (RegexMatchTimeoutException ex)
                         {
@@ -190,9 +209,7 @@ public sealed class ValueStringNode : IVisionNodeExecutor
                     }
                     else
                     {
-                        text = replaceAll
-                            ? a.Replace(find, replaceWith, ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-                            : ReplaceFirst(a, find, replaceWith, ignoreCase);
+                        text = BoundedLiteralReplace(a, find, replaceWith, replaceAll, ignoreCase, maxLength, cancellationToken);
                     }
                     detail.Add(("useRegex", useRegex));
                     detail.Add(("replaceAll", replaceAll));
@@ -207,6 +224,8 @@ public sealed class ValueStringNode : IVisionNodeExecutor
                     var side = node.GetString("padSide", "left").Trim().ToLowerInvariant();
                     if (width is < 0 or > 1_048_576)
                         throw new InvalidOperationException("value.string padWidth must be within 0..1048576.");
+                    if (width > maxLength)
+                        throw new InvalidOperationException($"value.string padWidth={width} exceeds maxLength={maxLength}; raise maxLength or reduce the width.");
                     if (padCharText.EnumerateRunes().Count() != 1)
                         throw new InvalidOperationException("value.string padChar must be exactly one Unicode code point.");
                     if (side is not ("left" or "right"))
@@ -293,12 +312,14 @@ public sealed class ValueStringNode : IVisionNodeExecutor
     /// 展开模板：{a}/{b}/{c}/{d}/{value} 与序号别名 {0}..{3}，{{ 与 }} 表示字面量花括号。
     /// 未知占位符、未闭合花括号、引用未接线的 {value} 都显式报错——静默忽略会让上报串缺字段。
     /// </summary>
-    private static string RenderTemplate(string template, string a, string b, string c, string d, NodeExecutionContext context, out bool usedValue)
+    private static string RenderTemplate(string template, string a, string b, string c, string d, NodeExecutionContext context,
+        int maxLength, CancellationToken cancellationToken, out bool usedValue)
     {
         usedValue = false;
-        var builder = new StringBuilder(template.Length + 32);
+        var builder = new StringBuilder(Math.Min(maxLength, template.Length + 32));
         for (var index = 0; index < template.Length; index++)
         {
+            if ((index & 0xFF) == 0) cancellationToken.ThrowIfCancellationRequested();
             var current = template[index];
             if (current == '{')
             {
@@ -308,6 +329,8 @@ public sealed class ValueStringNode : IVisionNodeExecutor
                 var token = template[(index + 1)..close].Trim();
                 if (token.Length == 0) throw new InvalidOperationException("value.string template contains an empty placeholder '{}'.");
                 builder.Append(ResolveToken(token, a, b, c, d, context, ref usedValue));
+                if (builder.Length > maxLength)
+                    throw new InvalidOperationException($"value.string template exceeded maxLength={maxLength} after placeholder '{{{token}}}'.");
                 index = close;
                 continue;
             }
@@ -317,7 +340,67 @@ public sealed class ValueStringNode : IVisionNodeExecutor
                 throw new InvalidOperationException("value.string template contains an unmatched '}'.");
             }
             builder.Append(current);
+            if (builder.Length > maxLength)
+                throw new InvalidOperationException($"value.string template exceeded maxLength={maxLength}.");
         }
+        return builder.ToString();
+    }
+
+    private static void RequireInputBudget(string name, string value, int maxLength)
+    {
+        if (value.Length > maxLength)
+            throw new InvalidOperationException(
+                $"value.string input '{name}' has {value.Length} characters, above maxLength={maxLength}; reduce it upstream instead of building an oversized intermediate string.");
+    }
+
+    private static string BoundedLiteralReplace(string text, string find, string replaceWith, bool replaceAll, bool ignoreCase,
+        int maxLength, CancellationToken cancellationToken)
+    {
+        var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var builder = new StringBuilder(Math.Min(maxLength, text.Length + 16));
+        var last = 0;
+        var replaced = 0;
+        var search = 0;
+        while (search <= text.Length - find.Length)
+        {
+            if ((replaced & 0x3F) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var index = text.IndexOf(find, search, comparison);
+            if (index < 0) break;
+            builder.Append(text, last, index - last);
+            builder.Append(replaceWith);
+            if (builder.Length > maxLength)
+                throw new InvalidOperationException($"value.string replace exceeded maxLength={maxLength} after {replaced + 1} replacement(s).");
+            last = index + find.Length;
+            search = last;
+            replaced++;
+            if (!replaceAll) break;
+        }
+        builder.Append(text, last, text.Length - last);
+        if (builder.Length > maxLength)
+            throw new InvalidOperationException($"value.string replace exceeded maxLength={maxLength}.");
+        return builder.ToString();
+    }
+
+    private static string BoundedRegexReplace(string text, Regex regex, string replaceWith, bool replaceAll,
+        int maxLength, CancellationToken cancellationToken)
+    {
+        var builder = new StringBuilder(Math.Min(maxLength, text.Length + 16));
+        var last = 0;
+        var replaced = 0;
+        foreach (var match in regex.EnumerateMatches(text))
+        {
+            if ((replaced & 0x3F) == 0) cancellationToken.ThrowIfCancellationRequested();
+            builder.Append(text, last, match.Index - last);
+            builder.Append(replaceWith);
+            if (builder.Length > maxLength)
+                throw new InvalidOperationException($"value.string replace exceeded maxLength={maxLength} after {replaced + 1} replacement(s).");
+            last = match.Index + match.Length;
+            replaced++;
+            if (!replaceAll) break;
+        }
+        builder.Append(text, last, text.Length - last);
+        if (builder.Length > maxLength)
+            throw new InvalidOperationException($"value.string replace exceeded maxLength={maxLength}.");
         return builder.ToString();
     }
 

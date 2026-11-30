@@ -3,6 +3,8 @@ using System.Collections.Concurrent;
 namespace VisionStudio.Engine.Runtime;
 
 /// <summary>Result of recording one flow.result contribution.</summary>
+public enum ParallelDispositionKind { Pass, Review, Fail }
+
 public sealed record DispositionContribution(
     string Disposition,
     bool ScopedToBranch,
@@ -130,6 +132,7 @@ public sealed class ParallelDispositionTracker
     private readonly Dictionary<string, RegionScope> _regionsByJoinId;
     private readonly Dictionary<string, RegionScope> _regionsById;
     private readonly ConcurrentDictionary<string, string> _branchDispositions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, ParallelDispositionKind> _branchKinds = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ParallelBranchExecution> _branchExecutions = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _cancellationReasons = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _currentRunIds = new(StringComparer.OrdinalIgnoreCase);
@@ -235,14 +238,33 @@ public sealed class ParallelDispositionTracker
 
     /// <summary>Clears one branch slot so an explicit reset can start a new disposition in that branch.</summary>
     public bool ResetBranch(string regionId, string branchName)
-        => _branchDispositions.TryRemove(SlotKey(regionId, branchName), out _);
+    {
+        _branchKinds.TryRemove(SlotKey(regionId, branchName), out _);
+        return _branchDispositions.TryRemove(SlotKey(regionId, branchName), out _);
+    }
 
     /// <summary>Records a branch contribution (any-NG) and returns the combined branch value.</summary>
-    public string ContributeBranchDisposition(string regionId, string branchName, string disposition)
-        => _branchDispositions.AddOrUpdate(
+    public string ContributeBranchDisposition(string regionId, string branchName, string disposition,
+        ParallelDispositionKind? kind = null)
+    {
+        var resolvedKind = kind ?? KindFromLabel(disposition);
+        _branchKinds.AddOrUpdate(SlotKey(regionId, branchName), resolvedKind,
+            (_, current) => CombineKind(current, resolvedKind));
+        return _branchDispositions.AddOrUpdate(
             SlotKey(regionId, branchName),
             disposition,
             (_, current) => Combine(current, disposition));
+    }
+
+    public static ParallelDispositionKind KindFromLabel(string label)
+        => label.Equals("NG", StringComparison.OrdinalIgnoreCase) ? ParallelDispositionKind.Fail
+            : label.Equals("REVIEW", StringComparison.OrdinalIgnoreCase) ? ParallelDispositionKind.Review
+            : ParallelDispositionKind.Pass;
+
+    private static ParallelDispositionKind CombineKind(ParallelDispositionKind current, ParallelDispositionKind incoming)
+        => current == ParallelDispositionKind.Fail || incoming == ParallelDispositionKind.Fail ? ParallelDispositionKind.Fail
+            : current == ParallelDispositionKind.Review || incoming == ParallelDispositionKind.Review ? ParallelDispositionKind.Review
+            : ParallelDispositionKind.Pass;
 
     /// <summary>
     /// Starts a new run of a Parallel region: new execution ids, cleared terminal states, and a
@@ -260,6 +282,9 @@ public sealed class ParallelDispositionTracker
         {
             var key = SlotKey(regionId, branchName);
             _cancellationReasons.TryRemove(key, out _);
+            // 新一轮 Parallel 必须清空上一轮的处置，否则第一轮 NG、第二轮全 OK 仍会被判 NG。
+            _branchDispositions.TryRemove(key, out _);
+            _branchKinds.TryRemove(key, out _);
             _branchExecutions[key] = new ParallelBranchExecution(regionId, branchName, $"{runId}/{branchName}",
                 region.BranchLabels.GetValueOrDefault(branchName, branchName), ParallelBranchStatus.Pending);
         }
@@ -363,6 +388,16 @@ public sealed class ParallelDispositionTracker
         return result;
     }
 
+    public IReadOnlyDictionary<string, ParallelDispositionKind> BranchDispositionKinds(string regionId)
+    {
+        var result = new Dictionary<string, ParallelDispositionKind>(StringComparer.OrdinalIgnoreCase);
+        if (!_regionsById.TryGetValue(regionId, out var region)) return result;
+        foreach (var branchName in region.BranchNames)
+            if (_branchKinds.TryGetValue(SlotKey(regionId, branchName), out var value))
+                result[branchName] = value;
+        return result;
+    }
+
     /// <summary>Idempotency gate for Join: the second token for the same Join returns the cached aggregation.</summary>
     public bool TryGetCachedJoin(string joinNodeId, out ParallelJoinAggregation aggregation)
         => _joinResults.TryGetValue(joinNodeId, out aggregation!);
@@ -372,11 +407,18 @@ public sealed class ParallelDispositionTracker
 
     /// <summary>Policy evaluation shared by the live Join and by the report-only view.</summary>
     public static (string? Aggregate, bool Satisfied) Evaluate(
-        ParallelRegionView view, IReadOnlyDictionary<string, string> dispositions, int quorum, string policy)
+        ParallelRegionView view, IReadOnlyDictionary<string, string> dispositions, int quorum, string policy,
+        IReadOnlyDictionary<string, ParallelDispositionKind>? kinds = null)
     {
-        var okCount = dispositions.Values.Count(x => x.Equals("OK", StringComparison.OrdinalIgnoreCase));
-        var ngCount = dispositions.Values.Count(x => x.Equals("NG", StringComparison.OrdinalIgnoreCase));
-        var evaluated = okCount + ngCount;
+        ParallelDispositionKind KindOf(string branch)
+            => kinds is not null && kinds.TryGetValue(branch, out var kind) ? kind
+                : dispositions.TryGetValue(branch, out var label) ? KindFromLabel(label)
+                : ParallelDispositionKind.Pass;
+        var evaluatedBranches = view.BranchNames.Where(dispositions.ContainsKey).ToArray();
+        var okCount = evaluatedBranches.Count(branch => KindOf(branch) == ParallelDispositionKind.Pass);
+        var ngCount = evaluatedBranches.Count(branch => KindOf(branch) == ParallelDispositionKind.Fail);
+        var reviewCount = evaluatedBranches.Count(branch => KindOf(branch) == ParallelDispositionKind.Review);
+        var evaluated = okCount + ngCount + reviewCount;
         var branches = view.BranchNames.Count;
 
         switch (policy)
@@ -384,23 +426,25 @@ public sealed class ParallelDispositionTracker
             case ParallelMergePolicies.AllPass:
                 if (evaluated == 0) return (null, false);
                 var allOk = okCount == branches && evaluated == branches;
-                return (allOk ? "OK" : "NG", allOk);
+                return allOk ? ("OK", true) : ngCount > 0 ? ("NG", false) : ("REVIEW", false);
             case ParallelMergePolicies.AnyPass:
                 if (evaluated == 0) return (null, false);
-                return okCount > 0 ? ("OK", true) : ("NG", false);
+                return okCount > 0 ? ("OK", true) : ngCount > 0 ? ("NG", false) : ("REVIEW", false);
             case ParallelMergePolicies.Quorum:
                 var required = quorum > 0 ? quorum : branches;
                 if (evaluated == 0) return (null, false);
-                return okCount >= required ? ("OK", true) : ("NG", false);
+                return okCount >= required ? ("OK", true) : ngCount > 0 ? ("NG", false) : ("REVIEW", false);
             default:
                 if (evaluated == 0) return (null, false);
-                return ngCount > 0 ? ("NG", false) : ("OK", true);
+                return ngCount > 0 ? ("NG", false) : reviewCount > 0 ? ("REVIEW", false) : ("OK", true);
         }
     }
 
     /// <summary>Any-NG merge: once a side is NG the result stays NG; otherwise the incoming value wins.</summary>
     public static string Combine(string current, string incoming)
-        => current.Equals("NG", StringComparison.OrdinalIgnoreCase) ? "NG" : incoming;
+        => current.Equals("NG", StringComparison.OrdinalIgnoreCase) ? "NG"
+            : current.Equals("REVIEW", StringComparison.OrdinalIgnoreCase) ? "REVIEW"
+            : incoming;
 
     private void Transition(string regionId, string branchName, Func<ParallelBranchExecution, ParallelBranchExecution> update)
     {

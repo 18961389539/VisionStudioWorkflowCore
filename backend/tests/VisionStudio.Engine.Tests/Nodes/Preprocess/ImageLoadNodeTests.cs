@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
@@ -115,6 +116,34 @@ public sealed class ImageLoadNodeTests : IDisposable
     }
 
     [Fact]
+    public async Task StoredDimensionsAbovePixelBudgetAreRejectedBeforeDecoding()
+    {
+        var path = WriteImage("bomb.png", 1, 1);
+        var bytes = await File.ReadAllBytesAsync(path);
+        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(16, 4), 50_000);
+        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(20, 4), 50_000);
+        await File.WriteAllBytesAsync(path, bytes);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(Node(("maxPixels", "1000")), S(("path", path))));
+
+        Assert.Contains("pixelBudgetExceeded", error.Message);
+        Assert.Contains("50000x50000", error.Message);
+    }
+
+    [Fact]
+    public async Task ValidImageStaysBelowThePixelBudget()
+    {
+        var path = WriteImage("normal.png", 20, 10);
+
+        var result = await Run(Node(("maxPixels", "1000")), S(("path", path)));
+
+        using var image = Image(result);
+        Assert.Equal((20, 10), (image.Width, image.Height));
+        Assert.Contains("\"maxPixels\":1000", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
+    [Fact]
     public async Task UnauthorizedPathIsRejectedWithActionableMessage()
     {
         var outside = Path.Combine(Path.GetTempPath(), "vs-not-authorized-" + Guid.NewGuid().ToString("N") + ".png");
@@ -204,6 +233,21 @@ public sealed class ImageLoadNodeTests : IDisposable
 
         var error = await Assert.ThrowsAsync<InvalidDataException>(() => Run(Node(("pageIndex", "2")), S(("path", path))));
         Assert.Contains("has 2 pages", error.Message);
+    }
+
+    [Fact]
+    public async Task FileMode_RejectsSymlinkInsideAuthorizedRoot()
+    {
+        var target = WriteImage("real.png", 8, 8);
+        var link = Path.Combine(_root, "link.png");
+        try { File.CreateSymbolicLink(link, target); }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            return; // 无符号链接权限的环境跳过，安全逻辑仍由目录枚举用例覆盖。
+        }
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(Node(), S(("path", link))));
+        Assert.Contains("reparsePointDenied", error.Message);
     }
 
     // ===== 夹具 =====

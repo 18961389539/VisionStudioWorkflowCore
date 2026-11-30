@@ -317,6 +317,36 @@ public sealed class JlVisionAdvancedIntegrationTests
         finally { Release(map); }
     }
 
+    [Fact]
+    public async Task WorldMap_ApplyAcceptsTheSameCalibrationUsedToGenerateTheMap()
+    {
+        using var image = VisionImage.Own(new Mat(96, 96, MatType.CV_8UC1, Scalar.All(100)));
+        var camera = JsonSerializer.Serialize(new object[] { "area_scan_polynomial", .006, 0, 0, 0, 0, 0, .00001, .00001, 48, 48, 96, 96 });
+        var settings = new Dictionary<string, object>
+        {
+            ["operator"] = "map", ["cameraParameters"] = camera, ["worldPoseJson"] = "[0,0,0.1,0,0,0,0]", ["width"] = 32, ["height"] = 32
+        };
+        var map = await Run(new JLVisionWorldPlaneNode(), settings, new() { ["image"] = VisionValue.Image(image) });
+        try
+        {
+            var applied = await Run(new JLVisionWorldPlaneNode(), new { @operator = "applyMap" }, new()
+            {
+                ["image"] = VisionValue.Image(image),
+                ["mapRows"] = map.Outputs["mapRows"],
+                ["mapColumns"] = map.Outputs["mapColumns"],
+                ["mapInfo"] = map.Outputs["mapInfo"],
+                ["calibration"] = VisionValue.String(camera)
+            });
+            try
+            {
+                Assert.True(applied.Outputs["validPixelCount"].Require<long>("validPixelCount") > 0);
+                Assert.True(applied.Outputs["invalidPixelCount"].Require<long>("invalidPixelCount") >= 0);
+            }
+            finally { Release(applied); }
+        }
+        finally { Release(map); }
+    }
+
     [Theory]
     [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)] [InlineData(5)]
     public async Task MotionPsf_SupportsAllVelocityProfiles(int type)
@@ -356,6 +386,24 @@ public sealed class JlVisionAdvancedIntegrationTests
         var definition = Node(executor, new { @operator = operation });
         var error = Assert.Throws<InvalidOperationException>(() => new VisionWorkflowCompiler(registry).Compile(new("required", "required", [definition], [])));
         Assert.Contains($"advanced.{required}", error.Message);
+    }
+
+    [Fact]
+    public async Task Intersections_ZeroIntersectionsAreAValidEmptyResult()
+    {
+        var result = await Run(new JLVisionIntersectionsNode(), new { @operator = "circles" }, new()
+        {
+            ["circle"] = VisionValue.Circle(new VisionCircle(0, 0, 1)),
+            ["circle2"] = VisionValue.Circle(new VisionCircle(10, 0, 1))
+        });
+        try
+        {
+            Assert.False(result.Outputs["found"].Require<bool>("found"));
+            Assert.Equal(0L, result.Outputs["count"].Require<long>("count"));
+            Assert.False(result.Outputs.ContainsKey("point"));
+            Assert.Equal("separated", result.Outputs["intersectionType"].Require<string>("intersectionType"));
+        }
+        finally { Release(result); }
     }
 
     [Fact]

@@ -12,7 +12,7 @@ internal static class ImageOperationGeometry
     internal static bool IsSpatial(NodeDefinition node) => BuiltInNodeTypes.Is(node, BuiltInNodeTypes.JlVisionImageOp)
         && Operations.Contains(node.GetString("operator", "abs").Trim());
 
-    internal static NodeExecutorResult Execute(VisionImage source, NodeDefinition node, string operation, CancellationToken token)
+    internal static NodeExecutorResult Execute(VisionImage source, NodeDefinition node, string operation, CancellationToken token, int maxOutputPixels = 100_000_000)
     {
         token.ThrowIfCancellationRequested();
         double Read(string name, double fallback) => OperatorParameterForms.Number(node, name, fallback);
@@ -59,7 +59,9 @@ internal static class ImageOperationGeometry
             case "changeFormat":
                 width = Dimension(Read("size", 256)); height = Dimension(Read("size2", 256)); break;
         }
-        if ((long)width * height > 100_000_000) throw new InvalidOperationException("Spatial operation exceeds the 100 MP output budget.");
+        if ((long)width * height > maxOutputPixels)
+            throw new InvalidOperationException(
+                $"jlvision.imageOp.outputPixelBudgetExceeded: spatial operation '{operation}' would allocate {width}x{height} ({(long)width * height} px), above maxOutputPixels={maxOutputPixels}.");
         using var matrix = new Mat(2, 3, MatType.CV_64FC1);
         matrix.SetArray(new[] { a, b, c, d, e, f });
         var output = new Mat();

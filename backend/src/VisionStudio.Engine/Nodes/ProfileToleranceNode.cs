@@ -65,13 +65,20 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
         var unit = node.GetString("unit", "px").Trim();
         if (unit.Length is < 1 or > 16)
             throw new InvalidOperationException("tolerance.profile unit must be 1..16 characters (label only, no conversion).");
+        // 非 px 标签本身不构成标定证据；没有真实尺度来源时只允许量测报告。
+        if (!string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase) && !measurementOnly)
+            throw new InvalidOperationException(
+                $"tolerance.profile.unit-not-calibrated: unit '{unit}' is a label only. Connect calibrated samples in the same unit and keep px here, or set measurementOnly=true to report without a judgement.");
 
         var deviations = new double[samples.Count];
+        var parameters = new double[samples.Count];
         var nominalRadius = 0d;
+        var nominalLength = 0d;
         if (hasLine)
         {
             var line = context.Require<VisionLine2D>("nominalLine");
-            var (_, ux, uy, _) = ToleranceGeometry.Line(line);
+            var (_, ux, uy, length) = ToleranceGeometry.Line(line);
+            nominalLength = length;
             for (var index = 0; index < samples.Count; index++)
             {
                 var point = samples[index];
@@ -80,6 +87,7 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
                 var ry = point.Y - line.Start.Y;
                 // 有符号法向距离：正 = 线的 +90° 侧（右向线即图像下方）。
                 deviations[index] = ry * ux - rx * uy;
+                parameters[index] = rx * ux + ry * uy;
             }
         }
         else
@@ -96,6 +104,7 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
                 var dx = point.X - circle.X;
                 var dy = point.Y - circle.Y;
                 deviations[index] = Math.Sqrt(dx * dx + dy * dy) - circle.Radius;
+                parameters[index] = Math.Atan2(dy, dx);
             }
         }
 
@@ -134,16 +143,66 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
                 break;
         }
 
+        // 样本顺序校验：乱序样本直接按输入相邻点算间距会低估采样误差。
+        // 圆基准先把角度展开成连续序列，再检测方向反转。
+        var orderedParameters = new double[samples.Count];
+        if (hasLine)
+            Array.Copy(parameters, orderedParameters, parameters.Length);
+        else
+        {
+            orderedParameters[0] = parameters[0];
+            for (var index = 1; index < parameters.Length; index++)
+            {
+                var delta = parameters[index] - parameters[index - 1];
+                while (delta > Math.PI) delta -= 2 * Math.PI;
+                while (delta < -Math.PI) delta += 2 * Math.PI;
+                orderedParameters[index] = orderedParameters[index - 1] + delta;
+            }
+        }
+        var orderReversals = 0;
+        var expectedDirection = 0;
+        var orderDirection = "undefined";
+        for (var index = 1; index < orderedParameters.Length; index++)
+        {
+            var delta = orderedParameters[index] - orderedParameters[index - 1];
+            if (Math.Abs(delta) <= 1e-9) continue;
+            var sign = Math.Sign(delta);
+            if (expectedDirection == 0)
+            {
+                expectedDirection = sign;
+                orderDirection = sign > 0 ? "increasing" : "decreasing";
+            }
+            else if (sign != expectedDirection) orderReversals++;
+        }
+        var sampleOrderValid = orderReversals == 0;
+        var sortedForSamplingError = !sampleOrderValid;
+        var sortedIndices = Enumerable.Range(0, samples.Count).OrderBy(index => orderedParameters[index]).ToArray();
+
         var coverageLength = 0d;
         var maxAdjacentPointDistance = 0d;
-        for (var index = 1; index < samples.Count; index++)
+        for (var sorted = 1; sorted < sortedIndices.Length; sorted++)
         {
-            var spacing = MeasurementMath.Hypot(
-                samples[index].X - samples[index - 1].X, samples[index].Y - samples[index - 1].Y);
+            var previous = samples[sortedIndices[sorted - 1]];
+            var current = samples[sortedIndices[sorted]];
+            var spacing = MeasurementMath.Hypot(current.X - previous.X, current.Y - previous.Y);
             coverageLength += spacing;
             maxAdjacentPointDistance = Math.Max(maxAdjacentPointDistance, spacing);
         }
         var meanSampleSpacing = samples.Count > 1 ? coverageLength / (samples.Count - 1) : 0;
+
+        // 理论要素范围：直线段外的样本必须显式标记，不能只按法向偏差判合格。
+        var outsideExtentIndices = new List<int>();
+        var extentTolerance = Math.Max(1e-6, nominalLength * 1e-9);
+        if (hasLine)
+        {
+            for (var index = 0; index < parameters.Length; index++)
+                if (parameters[index] < -extentTolerance || parameters[index] > nominalLength + extentTolerance)
+                    outsideExtentIndices.Add(index);
+        }
+        var nominalExtentCoveredRatio = hasLine && nominalLength > 1e-12
+            ? Math.Clamp((orderedParameters.Max() - orderedParameters.Min()) / nominalLength, 0, 1)
+            : 1;
+        var outsideExtentIndicesJson = System.Text.Json.JsonSerializer.Serialize(outsideExtentIndices.Take(256));
 
         var firstCrossedIndex = -1;
         if (crossed > 0)
@@ -157,7 +216,8 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
 
         var worstPointIndex = mode == "unilateralinside" ? minIndex : maxIndex;
         var worstSignedDeviation = deviations[worstPointIndex];
-        var within = gateEnabled && profile <= tolerance + epsilon && crossed == 0;
+        var outsideNominalExtent = outsideExtentIndices.Count > 0;
+        var within = gateEnabled && profile <= tolerance + epsilon && crossed == 0 && !outsideNominalExtent;
 
         // 稀疏采样会漏掉两点之间的窄高点：贴着公差上限时要求加密复测，而不是直接放行。
         // 圆基准用弦高 s²/(8R) 作误差上界；直线基准没有曲率可依，取保守的半个采样间距。
@@ -170,6 +230,7 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
 
         var reason = !gateEnabled ? "measurement-only"
             : crossed > 0 ? "crossed-material-side"
+            : outsideNominalExtent ? "outside-nominal-extent"
             : profile > tolerance + epsilon ? "profile-exceeded"
             : denseResampleRequired ? "dense-resample-required"
             : "ok";
@@ -185,6 +246,13 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
             ("worstSignedDeviation", worstSignedDeviation),
             ("nominal", hasLine ? "line" : "circle"), ("nominalType", hasLine ? "line" : "circle"),
             ("meanSampleSpacing", meanSampleSpacing), ("maxAdjacentPointDistance", maxAdjacentPointDistance),
+            ("sampleOrderValid", sampleOrderValid), ("sampleOrderDirection", orderDirection),
+            ("sampleOrderReversals", orderReversals), ("sortedForSamplingError", sortedForSamplingError),
+            ("nominalExtentLength", hasLine ? nominalLength : 2 * Math.PI * nominalRadius),
+            ("nominalExtentKind", hasLine ? "line-segment" : "full-circle"),
+            ("nominalExtentCoveredRatio", nominalExtentCoveredRatio),
+            ("outsideNominalExtentCount", outsideExtentIndices.Count),
+            ("outsideNominalExtentIndicesJson", outsideExtentIndicesJson),
             ("samplingErrorBoundPx", samplingErrorBoundPx),
             ("coverageLength", coverageLength), ("samplingDensitySufficient", samplingDensitySufficient),
             ("gateEnabled", gateEnabled), ("measurementOnly", measurementOnly), ("unit", unit),
@@ -209,6 +277,15 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
                 ["nominalType"] = VisionValue.String(hasLine ? "line" : "circle"),
                 ["meanSampleSpacing"] = VisionValue.Double(meanSampleSpacing),
                 ["maxAdjacentPointDistance"] = VisionValue.Double(maxAdjacentPointDistance),
+                ["sampleOrderValid"] = VisionValue.Boolean(sampleOrderValid),
+                ["sampleOrderDirection"] = VisionValue.String(orderDirection),
+                ["sampleOrderReversals"] = VisionValue.Integer(orderReversals),
+                ["sortedForSamplingError"] = VisionValue.Boolean(sortedForSamplingError),
+                ["nominalExtentLength"] = VisionValue.Double(hasLine ? nominalLength : 2 * Math.PI * nominalRadius),
+                ["nominalExtentKind"] = VisionValue.String(hasLine ? "line-segment" : "full-circle"),
+                ["nominalExtentCoveredRatio"] = VisionValue.Double(nominalExtentCoveredRatio),
+                ["outsideNominalExtentCount"] = VisionValue.Integer(outsideExtentIndices.Count),
+                ["outsideNominalExtentIndicesJson"] = VisionValue.String(outsideExtentIndicesJson),
                 ["samplingErrorBoundPx"] = VisionValue.Double(samplingErrorBoundPx),
                 ["coverageLength"] = VisionValue.Double(coverageLength),
                 ["samplingDensitySufficient"] = VisionValue.Boolean(samplingDensitySufficient),
@@ -228,6 +305,13 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
                 ["firstCrossedIndex"] = firstCrossedIndex, ["worstPointIndex"] = worstPointIndex,
                 ["worstSignedDeviation"] = worstSignedDeviation,
                 ["meanSampleSpacing"] = meanSampleSpacing, ["maxAdjacentPointDistance"] = maxAdjacentPointDistance,
+                ["sampleOrderValid"] = sampleOrderValid, ["sampleOrderDirection"] = orderDirection,
+                ["sampleOrderReversals"] = orderReversals, ["sortedForSamplingError"] = sortedForSamplingError,
+                ["nominalExtentLength"] = hasLine ? nominalLength : 2 * Math.PI * nominalRadius,
+                ["nominalExtentKind"] = hasLine ? "line-segment" : "full-circle",
+                ["nominalExtentCoveredRatio"] = nominalExtentCoveredRatio,
+                ["outsideNominalExtentCount"] = outsideExtentIndices.Count,
+                ["outsideNominalExtentIndicesJson"] = outsideExtentIndicesJson,
                 ["samplingErrorBoundPx"] = samplingErrorBoundPx, ["coverageLength"] = coverageLength,
                 ["samplingDensitySufficient"] = samplingDensitySufficient,
                 ["nominal"] = hasLine ? "line" : "circle", ["nominalType"] = hasLine ? "line" : "circle",

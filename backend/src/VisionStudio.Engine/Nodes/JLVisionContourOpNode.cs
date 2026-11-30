@@ -16,6 +16,8 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
     public string Type => "jlvision.contourOp";
 
     private const int MaxOutputPoints = 2000000;
+    private const int MaxAggregateContours = 10000;
+    private const int MaxAggregatePoints = 2000000;
 
     private static readonly Dictionary<string,string[]> EffectiveParameters = new(StringComparer.Ordinal)
     {
@@ -86,11 +88,17 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
         JlXLDCont? second = null;
         JlRegion? region = null;
         var output = new List<VisionContour>();
+        long aggregatePoints = 0;
+        var secondContourCount = 0;
         try
         {
             if (op.NeedsSecond && context.TryGetValue("contour2", out var secondValue)
                 && secondValue.Value is IReadOnlyList<VisionContour> secondContours && secondContours.Count > 0)
+            {
+                // 契约：contour2 只取首条，并应用到每个输入轮廓；不是逐条配对。诊断显式给出该策略。
+                secondContourCount = secondContours.Count;
                 second = ToXld(secondContours[0]);
+            }
             if (op.NeedsSecond && second is null)
                 throw new InvalidOperationException($"JLVision contour operator '{key}' requires at least one contour in contour2.");
 
@@ -131,7 +139,10 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
                 };
                 using var result = op.Run(local);
                 var firstOutput = output.Count;
-                AppendContours(result, output, cancellationToken);
+                aggregatePoints += AppendContours(result, output, cancellationToken);
+                if (output.Count > MaxAggregateContours || aggregatePoints > MaxAggregatePoints)
+                    throw new InvalidOperationException(
+                        $"jlvision.contourOp stage=aggregate-budget: operator='{key}', outputCount={output.Count}, aggregatePointCount={aggregatePoints}, contourLimit={MaxAggregateContours}, pointLimit={MaxAggregatePoints}. No partial contours were emitted; reduce the input set or split the operation.");
                 if (contour is not null)
                     for (var i = firstOutput; i < output.Count; i++) output[i] = output[i] with { Unit = contour.Unit, CoordinateFrame = contour.CoordinateFrame };
                 else
@@ -151,7 +162,10 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
                 ["operator"] = VisionValue.String(key),
                 ["diagnostics"] = VisionValue.String(JLVisionNodeSupport.Diagnostics(
                     node.Type, "standard", 0, ("operator", key), ("inputCount", source.Count),
-                    ("outputCount", output.Count), ("outputPointCount", pointCount), ("previewTransform", viewport)))
+                    ("outputCount", output.Count), ("outputPointCount", pointCount),
+                    ("contour2Policy", op.NeedsSecond ? "first-contour-applied-to-every-input" : "not-used"),
+                    ("contour2Count", secondContourCount), ("aggregateContourLimit", MaxAggregateContours),
+                    ("aggregatePointLimit", MaxAggregatePoints), ("previewTransform", viewport)))
             };
             var summary = new Dictionary<string, object?>
             {
@@ -161,7 +175,9 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
                 ["parametersUsed"] = op.Note,
                 ["inputCount"] = source.Count,
                 ["outputCount"] = output.Count,
-                ["outputPointCount"] = output.Sum(item => item.Points.Count)
+                ["outputPointCount"] = pointCount,
+                ["contour2Policy"] = op.NeedsSecond ? "first-contour-applied-to-every-input" : "not-used",
+                ["contour2Count"] = secondContourCount
             };
             return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
         }
@@ -177,11 +193,16 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
         }
     }
 
-    /// <summary>把结果 XLD 的每个对象拆成平台轮廓，保留多段结构。</summary>
-    private static void AppendContours(JlXLDCont source, List<VisionContour> output, CancellationToken token)
+    /// <summary>把结果 XLD 的每个对象拆成平台轮廓，保留多段结构；返回新增点数供聚合预算使用。</summary>
+    private static int AppendContours(JlXLDCont source, List<VisionContour> output, CancellationToken token)
     {
+        var added = 0;
         foreach (var contour in JlContourCodec.FromNative(source, token, MaxOutputPoints))
+        {
             output.Add(contour with { Index = output.Count });
+            added += contour.Points.Count;
+        }
+        return added;
     }
 
     private static JlXLDCont ToXld(VisionContour contour)

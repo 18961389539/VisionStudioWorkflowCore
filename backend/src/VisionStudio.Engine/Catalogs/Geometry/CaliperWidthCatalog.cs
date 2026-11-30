@@ -25,7 +25,11 @@ internal static class CaliperWidthCatalog
                 new("widthDeviation", VisionDataType.Double, Required: false), new("withinTolerance", VisionDataType.Boolean),
                 new("widthOutOfTolerance", VisionDataType.Boolean), new("toleranceEnabled", VisionDataType.Boolean),
                 new("evaluationState", VisionDataType.String),
-                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
+                ,new("duplicatePairCount", VisionDataType.Integer, Required: false),
+                new("inputBitDepth", VisionDataType.Integer, Required: false),
+                new("runnerUpDistinctEndpoints", VisionDataType.Boolean, Required: false),
+                new("thresholdUnit", VisionDataType.String, Required: false),],
             [
                 new("startX", "Start X", "number", 120, -10000000, 10000000, 1, Unit: "px", Group: "Search Line", Description: "Search-line start X in pixels.") { OverriddenByPorts = ["searchLine"] },
                 new("startY", "Start Y", "number", 240, -10000000, 10000000, 1, Unit: "px", Group: "Search Line", Description: "Search-line start Y in pixels.") { OverriddenByPorts = ["searchLine"] },
@@ -51,7 +55,9 @@ internal static class CaliperWidthCatalog
                 new("upperTolerance", "Upper Tolerance", "number", 0, 0, 10000000, 0.01, Unit: "px", Group: "Validation",
                     Description: "Allowed plus deviation from nominalWidth. Keep minWidth/maxWidth for candidate filtering only; this gate decides pass/fail."),
                 new("minEdgeSegmentSamples", "Min Edge Segment Samples (0=off)", "number", 0, 0, 100000, 1, Group: "Validation",
-                    Description: "Reject a pair when either edge sits in a continuous-sample segment shorter than this. Pairs spanning a mask break are always rejected.")
+                    Description: "Reject a pair when either edge sits in a continuous-sample segment shorter than this. Pairs spanning a mask break are always rejected."),
+                new("inputBitDepth", "Input Bit Depth (0=auto)", "number", 0, 0, 16, 1, Group: "Input",
+                    Description: "Declares the source bit depth when a 16-bit image has been normalized. 0 auto-detects; the effective depth and thresholdUnit=normalized-8bit are reported.") { Integer = true }
             ],
             "Native subpixel edge-pair measurement of bright strips, dark gaps and line widths. Returns width along the search line, ordered endpoints and center; supports width filtering and nominal-width selection. Place the line perpendicular to the target boundaries for perpendicular width. Selection evidence is structured: candidatePairCount, selectedPairIndex, firstAmplitude/secondAmplitude, and runnerUpPairIndex/runnerUpWidth/runnerUpStrength plus widthDeltaToRunnerUp/strengthDeltaToRunnerUp show why a pair won, especially when direction=closestwidth could pick the wrong target. continuousSegmentCount/longestContinuousSamples/maskBreakIndicesJson expose how ROI holes split the profile, and pairs that would bridge a mask break are rejected (reason=edge-pair-spans-mask-break), because a width across a hole has no physical meaning. Uses Gaussian sigma=1 and at least 8 contiguous profile samples. No qualifying pair returns found=false with no width or points. Supports rigid px-to-px localization transforms; outputs remain in image pixels.",
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true), RoiImageBindings: [new("roi", "image")]),
@@ -75,7 +81,13 @@ internal static class CaliperWidthCatalog
                 new("widthDeviation", VisionDataType.Double),
                 new("withinTolerance", VisionDataType.Boolean), new("toleranceEnabled", VisionDataType.Boolean),
                 new("evaluationState", VisionDataType.String),
-                new("searchLine", VisionDataType.Line2D), new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+                new("searchLine", VisionDataType.Line2D), new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)
+                ,new("inputBitDepth", VisionDataType.Integer, Required: false),
+                new("longestContinuousArcLength", VisionDataType.Double, Required: false),
+                new("perStationValidSampleRatio", VisionDataType.Double, Required: false),
+                new("thresholdUnit", VisionDataType.String, Required: false),
+                new("validArcLength", VisionDataType.Double, Required: false),
+                new("validSpanArcLength", VisionDataType.Double, Required: false),],
             [
                 new("startX", "Start X", "number", 120, -10000000, 10000000, 1, Unit: "px", Group: "Search Line", Description: "Search-line start X in pixels.") { OverriddenByPorts = ["searchLine"] },
                 new("startY", "Start Y", "number", 240, -10000000, 10000000, 1, Unit: "px", Group: "Search Line", Description: "Search-line start Y in pixels.") { OverriddenByPorts = ["searchLine"] },
@@ -110,7 +122,9 @@ internal static class CaliperWidthCatalog
                 new("includeProfiles", "Include Profile Samples", "boolean", false, Group: "Diagnostics",
                     Description: "When true, calipersJson embeds a downsampled grayscale profile per station for edge-curve diagnostics."),
                 new("profileSampleCap", "Profile Sample Cap", "number", 64, 8, 256, 1, Group: "Diagnostics", VisibleWhen: new("includeProfiles", ["true"]),
-                    Description: "Maximum samples stored per station when includeProfiles is enabled.")
+                    Description: "Maximum samples stored per station when includeProfiles is enabled."),
+                new("inputBitDepth", "Input Bit Depth (0=auto)", "number", 0, 0, 16, 1, Group: "Input",
+                    Description: "Declares the source bit depth when a 16-bit image has been normalized. 0 auto-detects; effective depth and thresholdUnit=normalized-8bit are reported.") { Integer = true }
             ],
             "Multi-station edge-pair width array (Cognex Caliper Tool / HALCON measure_pairs style). Places caliperCount search profiles parallel to the authored search line, spaced along the edge-normal direction over edgeLength (or the search-line length when 0). Each station reuses native JLVision pair measurement with the same polarity, threshold, width filter and pair-selection rules as measure.caliperWidth. Outputs aggregate width mean/min/max/std/cv, validCount, mean center/strength, and calipersJson with per-station status, geometry and optional profile samples. Every sampled station also carries the profile coordinate contract: profileStart/profileEnd, spacing, profileDirection, validSegmentCount and longestValidSegment, so a downsampled gray array can still be mapped back to image coordinates and ROI gaps are explainable. found requires minValidCalipers, minValidRatio, span and continuous-block coverage, and optional maxWidthStd. invalidStations lists every missing station and reason. Linear layout only—circular arrays use measure.caliperCircle. No interactive score-curve editor. Supports ROI masks and rigid px-to-px transforms; results stay in image pixels.",
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true), RoiImageBindings: [new("roi", "image")])

@@ -11,7 +11,10 @@ internal static class ContourThicknessMeasurement
     internal sealed record Sample(string Boundary, int Index, double ArcLength, double Weight,
         VisionPoint2D Inner, VisionPoint2D Outer, double Thickness);
     internal sealed record Result(string Reason, bool Contained, IReadOnlyList<Sample> Samples,
-        int RequestedSamples, int InvalidSamples, double Minimum, VisionLine2D? MinimumLine);
+        int RequestedSamples, int InvalidSamples, double Minimum, VisionLine2D? MinimumLine,
+        IReadOnlyList<int>? InvalidIndices = null);
+
+    private const int MaxInvalidIndices = 256;
 
     public static Result Measure(VisionPoint2D[] inner, VisionPoint2D[] outer, string mode, double step,
         int budget, CancellationToken cancellationToken)
@@ -53,6 +56,12 @@ internal static class ContourThicknessMeasurement
             return new("sampling-coverage-incomplete", true, [], innerCount, 0, 0, null);
         var samples = new List<Sample>(innerCount + outerCount);
         var invalid = 0;
+        var invalidIndices = new List<int>();
+        void RecordInvalid(int index)
+        {
+            invalid++;
+            if (invalidIndices.Count < MaxInvalidIndices) invalidIndices.Add(index);
+        }
         var visibilityBudget = MaximumWork - work;
         if (mode == "shortest")
         {
@@ -60,9 +69,9 @@ internal static class ContourThicknessMeasurement
             // global minimum still uses every segment of both original contours.
             AddShortest(SampleBoundary(outer, step, outerArea, cancellationToken), inner, innerCurve, "outer");
             if (visibilityBudget < 0) return new("geometry-work-budget-exceeded", true, [], innerCount + outerCount, 0, 0, null);
-            if (invalid > 0) return new("shortest-pairing-failed", true, samples, innerCount + outerCount, invalid, 0, null);
+            if (invalid > 0) return new("shortest-pairing-failed", true, samples, innerCount + outerCount, invalid, 0, null, invalidIndices.ToArray());
             if (samples.Count != outerCount)
-                return new("sampling-coverage-incomplete", true, [], outerCount, invalid, 0, null);
+                return new("sampling-coverage-incomplete", true, [], outerCount, invalid, 0, null, invalidIndices.ToArray());
         }
         else
         {
@@ -73,28 +82,28 @@ internal static class ContourThicknessMeasurement
                 var outerHit = FirstRayHit(query.Point, query.Normal, outer, cancellationToken);
                 var innerHit = FirstRayHit(query.Point, query.Normal, inner, cancellationToken);
                 if (!double.IsFinite(outerHit) || outerHit <= Epsilon || innerHit < outerHit - Epsilon)
-                { invalid++; continue; }
+                { RecordInvalid(i); continue; }
                 var endpoint = new VisionPoint2D(query.Point.X + query.Normal.X * outerHit, query.Point.Y + query.Normal.Y * outerHit);
                 samples.Add(new("inner", i, query.Arc, query.Weight, query.Point, endpoint, outerHit));
             }
-            if (invalid > 0) return new("normal-pairing-failed", true, samples, innerCount, invalid, 0, null);
+            if (invalid > 0) return new("normal-pairing-failed", true, samples, innerCount, invalid, 0, null, invalidIndices.ToArray());
             if (samples.Count != adaptiveInnerCount)
-                return new("sampling-coverage-incomplete", true, [], innerCount, invalid, 0, null);
+                return new("sampling-coverage-incomplete", true, [], innerCount, invalid, 0, null, invalidIndices.ToArray());
             // Keep the exact global minimum and its endpoints from DistanceCcMinPoints;
             // normal samples must never replace them with a larger sampled value.
         }
-        if (visibilityBudget < 0) return new("geometry-work-budget-exceeded", true, [], innerCount + outerCount, 0, 0, null);
+        if (visibilityBudget < 0) return new("geometry-work-budget-exceeded", true, [], innerCount + outerCount, 0, 0, null, invalidIndices.ToArray());
         var minimumStart = new VisionPoint2D(c1, r1);
         var minimumEnd = new VisionPoint2D(c2, r2);
         if (!StaysInside(minimumStart, minimumEnd, outer, ref visibilityBudget, cancellationToken))
         {
-            if (visibilityBudget < 0) return new("geometry-work-budget-exceeded", true, [], innerCount + outerCount, 0, 0, null);
-            invalid++;
+            if (visibilityBudget < 0) return new("geometry-work-budget-exceeded", true, [], innerCount + outerCount, 0, 0, null, invalidIndices.ToArray());
+            RecordInvalid(-1);
             return new(mode == "shortest" ? "shortest-pairing-failed" : "normal-pairing-failed",
-                true, samples, innerCount + outerCount, invalid, 0, null);
+                true, samples, innerCount + outerCount, invalid, 0, null, invalidIndices.ToArray());
         }
         cancellationToken.ThrowIfCancellationRequested();
-        return new("ok", true, samples, innerCount + outerCount, invalid, minimum, new(minimumStart, minimumEnd));
+        return new("ok", true, samples, innerCount + outerCount, invalid, minimum, new(minimumStart, minimumEnd), invalidIndices.ToArray());
 
         void AddShortest(Query[] queries, VisionPoint2D[] target, JlXLDCont targetCurve, string boundary)
         {
@@ -112,7 +121,7 @@ internal static class ContourThicknessMeasurement
                 // Euclidean proximity alone can cross a concave hole or leave the
                 // outer shell. Such a connection is not a reliable wall section.
                 if (!StaysInside(query.Point, closest, outer, ref visibilityBudget, cancellationToken))
-                { invalid++; if (visibilityBudget < 0) return; continue; }
+                { RecordInvalid(i); if (visibilityBudget < 0) return; continue; }
                 if (visibilityBudget < 0) return;
                 samples.Add(new(boundary, i, query.Arc, query.Weight,
                     boundary == "inner" ? query.Point : closest, boundary == "inner" ? closest : query.Point, distance));

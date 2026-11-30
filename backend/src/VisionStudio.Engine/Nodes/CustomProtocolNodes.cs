@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Ports;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using VisionStudio.Engine.Device;
@@ -14,12 +15,16 @@ namespace VisionStudio.Engine.Nodes;
 /// </summary>
 internal sealed class ProtocolIncompleteResponseException(string message) : InvalidOperationException(message);
 
+/// <summary>One decoded protocol frame plus any bytes that followed it in the same read.</summary>
+internal sealed record ProtocolResponse(byte[] Payload, byte[] Trailing);
+
 internal static class ProtocolFraming
 {
     public const int MaxRequestBytes = 65536;
     public const int MaxResponseCeiling = 1048576;
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(100);
-    private static long _nextSequence;
+    // 进程会话随机起点：即使上一次运行的最后一个序号相同，旧响应也不会被当成当前请求的应答。
+    private static long _nextSequence = RandomNumberGenerator.GetInt32(0, 1 << 20);
 
     public static uint NextSequence() => unchecked((uint)Interlocked.Increment(ref _nextSequence));
 
@@ -53,13 +58,108 @@ internal static class ProtocolFraming
     {
         if (format.Equals("none", StringComparison.OrdinalIgnoreCase)) return true;
         if (format.Equals("ascii", StringComparison.OrdinalIgnoreCase))
-            return response.IndexOf(Encoding.ASCII.GetBytes(sequence.ToString(CultureInfo.InvariantCulture))) >= 0;
+            return ContainsStandaloneToken(response, sequence.ToString(CultureInfo.InvariantCulture), hexToken: false);
         if (format.Equals("hex", StringComparison.OrdinalIgnoreCase))
-            return response.IndexOf(Encoding.ASCII.GetBytes(sequence.ToString("X8", CultureInfo.InvariantCulture))) >= 0;
+            return ContainsStandaloneToken(response, sequence.ToString("X8", CultureInfo.InvariantCulture), hexToken: true);
         var echo = format.Equals("binary2", StringComparison.OrdinalIgnoreCase)
             ? new byte[] { (byte)(sequence & 0xFF), (byte)((sequence >> 8) & 0xFF) }
             : new byte[] { (byte)(sequence & 0xFF), (byte)((sequence >> 8) & 0xFF), (byte)((sequence >> 16) & 0xFF), (byte)((sequence >> 24) & 0xFF) };
         return response.IndexOf(echo) >= 0;
+    }
+
+    private static bool ContainsStandaloneToken(ReadOnlySpan<byte> response, string token, bool hexToken)
+    {
+        if (response.IsEmpty || token.Length == 0) return false;
+        var text = Encoding.ASCII.GetString(response);
+        // 序号必须是独立数值字段：9 1234 里的 1234 或 12345 里的 1234 都不是本请求的关联号。
+        var pattern = hexToken
+            ? $"(?<![0-9A-Fa-f]){Regex.Escape(token)}(?![0-9A-Fa-f])"
+            : $"(?<![0-9]){Regex.Escape(token)}(?![0-9])";
+        return Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    }
+
+    /// <summary>Fixed response layout for private protocols: prefix/suffix, length, checksum and a fixed sequence field.</summary>
+    internal sealed record ResponseProfile(byte[] Prefix, byte[] Suffix, int FrameLength, string Checksum, int SequenceOffset)
+    {
+        public bool Configured => Prefix.Length > 0 || Suffix.Length > 0 || FrameLength > 0
+            || !Checksum.Equals("none", StringComparison.OrdinalIgnoreCase) || SequenceOffset >= 0;
+    }
+
+    public static byte[]? SequenceEcho(string format, uint sequence) => format.ToLowerInvariant() switch
+    {
+        "none" => null,
+        "ascii" => Encoding.ASCII.GetBytes(sequence.ToString(CultureInfo.InvariantCulture)),
+        "hex" => Encoding.ASCII.GetBytes(sequence.ToString("X8", CultureInfo.InvariantCulture)),
+        "binary2" => [(byte)(sequence & 0xFF), (byte)((sequence >> 8) & 0xFF)],
+        "binary4" => [(byte)(sequence & 0xFF), (byte)((sequence >> 8) & 0xFF), (byte)((sequence >> 16) & 0xFF), (byte)((sequence >> 24) & 0xFF)],
+        _ => throw new InvalidOperationException($"sequenceFormat '{format}' is not supported.")
+    };
+
+    /// <summary>
+    /// Validate a response against a fixed protocol profile. Returns null when valid, otherwise a
+    /// human-readable reason. The checksum field is assumed to be the last 1 (xor8/sum8) or 2
+    /// (crc16modbus) bytes before the suffix, covering the bytes between prefix and checksum.
+    /// </summary>
+    public static string? ValidateResponseProfile(ReadOnlySpan<byte> response, ResponseProfile profile, string sequenceFormat, uint sequence)
+    {
+        if (!profile.Configured) return null;
+        if (profile.FrameLength > 0 && response.Length != profile.FrameLength)
+            return $"response length {response.Length} does not equal responseFrameLength={profile.FrameLength}.";
+        if (profile.Prefix.Length > 0 && !response.StartsWith(profile.Prefix))
+            return $"response does not start with prefix {ToHex(profile.Prefix)}.";
+        if (profile.Suffix.Length > 0 && !response.EndsWith(profile.Suffix))
+            return $"response does not end with suffix {ToHex(profile.Suffix)}.";
+        if (profile.SequenceOffset >= 0)
+        {
+            var echo = SequenceEcho(sequenceFormat, sequence)
+                ?? throw new InvalidOperationException("responseSequenceOffset requires sequenceFormat other than none.");
+            if (profile.SequenceOffset + echo.Length > response.Length)
+                return $"sequence field at offset {profile.SequenceOffset} exceeds the {response.Length}-byte response.";
+            if (!response.Slice(profile.SequenceOffset, echo.Length).SequenceEqual(echo))
+                return $"sequence field at offset {profile.SequenceOffset} does not echo request sequence {sequence} ({sequenceFormat}).";
+        }
+        if (!profile.Checksum.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            var checksumLength = profile.Checksum.Equals("crc16modbus", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
+            var payloadEnd = response.Length - profile.Suffix.Length - checksumLength;
+            if (payloadEnd <= profile.Prefix.Length)
+                return "response is too short for the configured checksum field.";
+            var payload = response[profile.Prefix.Length..payloadEnd];
+            var actual = response[payloadEnd..(payloadEnd + checksumLength)];
+            int expected;
+            switch (profile.Checksum.ToLowerInvariant())
+            {
+                case "xor8":
+                    expected = 0;
+                    foreach (var value in payload) expected ^= value;
+                    break;
+                case "sum8":
+                    expected = 0;
+                    foreach (var value in payload) expected = (expected + value) & 0xFF;
+                    break;
+                case "crc16modbus":
+                    expected = Crc16Modbus(payload);
+                    break;
+                default:
+                    throw new InvalidOperationException($"responseChecksum '{profile.Checksum}' is not supported.");
+            }
+            var actualValue = checksumLength == 1 ? actual[0] : actual[0] | (actual[1] << 8);
+            if (actualValue != expected)
+                return $"response checksum {(checksumLength == 1 ? actualValue.ToString("X2") : actualValue.ToString("X4"))} does not match computed {expected.ToString(checksumLength == 1 ? "X2" : "X4")} ({profile.Checksum}).";
+        }
+        return null;
+    }
+
+    private static int Crc16Modbus(ReadOnlySpan<byte> payload)
+    {
+        var crc = 0xFFFF;
+        foreach (var value in payload)
+        {
+            crc ^= value;
+            for (var bit = 0; bit < 8; bit++)
+                crc = (crc & 1) == 1 ? (crc >> 1) ^ 0xA001 : crc >> 1;
+        }
+        return crc;
     }
 
     public static InvalidOperationException Failure(
@@ -113,8 +213,8 @@ internal static class ProtocolFraming
         return value;
     }
 
-    /// <summary>读取应答：直到终止符、固定长度或空。</summary>
-    public static async Task<byte[]> ReadResponseAsync(
+    /// <summary>读取应答：直到首个终止符、固定长度或空。</summary>
+    public static async Task<ProtocolResponse> ReadResponseAsync(
         Stream stream,
         string readMode,
         byte[] readTerminator,
@@ -123,7 +223,7 @@ internal static class ProtocolFraming
         CancellationToken cancellationToken,
         int? interByteTimeoutMs = null)
     {
-        if (readMode.Equals("none", StringComparison.OrdinalIgnoreCase)) return [];
+        if (readMode.Equals("none", StringComparison.OrdinalIgnoreCase)) return new ProtocolResponse([], []);
 
         var buffer = new byte[1024];
         using var collected = new MemoryStream();
@@ -162,21 +262,25 @@ internal static class ProtocolFraming
 
             if (readMode.Equals("untilTerminator", StringComparison.OrdinalIgnoreCase) && readTerminator.Length > 0)
             {
+                // Return the first complete frame. Bytes after its terminator may be another
+                // frame glued into the same read; they are reported instead of concatenated.
                 var bytes = collected.GetBuffer().AsSpan(0, (int)collected.Length);
-                if (bytes.EndsWith(readTerminator)) break;
+                var terminatorIndex = bytes.IndexOf(readTerminator);
+                if (terminatorIndex >= 0)
+                {
+                    var payload = bytes[..terminatorIndex].ToArray();
+                    var trailing = bytes[(terminatorIndex + readTerminator.Length)..].ToArray();
+                    return new ProtocolResponse(payload, trailing);
+                }
             }
         }
 
         var result = collected.ToArray();
         if (readMode.Equals("untilTerminator", StringComparison.OrdinalIgnoreCase) && readTerminator.Length > 0)
-        {
-            if (!result.AsSpan().EndsWith(readTerminator))
-                throw new ProtocolIncompleteResponseException($"protocol response did not end with the configured terminator ({ToHex(readTerminator)}) before the connection closed; got {result.Length} bytes.");
-            result = result[..^readTerminator.Length];
-        }
+            throw new ProtocolIncompleteResponseException($"protocol response did not contain the configured terminator ({ToHex(readTerminator)}) before the connection closed; got {result.Length} bytes.");
         if (readMode.Equals("fixedLength", StringComparison.OrdinalIgnoreCase) && result.Length < readLength)
             throw new ProtocolIncompleteResponseException($"protocol response returned {result.Length} bytes but readLength={readLength} was requested.");
-        return result;
+        return new ProtocolResponse(result, []);
     }
 
     public static void ValidateNoReplyMatch(string type, string readMode, string expectPattern, bool requireMatch)
@@ -236,9 +340,13 @@ internal static class ProtocolFraming
         double? connectMs = null,
         double? sendMs = null,
         double? readMs = null,
-        string? matchOn = null)
+        string? matchOn = null,
+        byte[]? trailing = null,
+        IReadOnlyDictionary<string, VisionValue>? extraOutputs = null,
+        IReadOnlyDictionary<string, object?>? extraSummary = null)
     {
         var text = Encoding.UTF8.GetString(response);
+        var trailingText = trailing is { Length: > 0 } ? Encoding.UTF8.GetString(trailing) : string.Empty;
         var diagnostics = CoordinateValidation.Diagnostics(
             type,
             [("deviceId", deviceId), ("endpoint", endpoint), ("transport", transport),
@@ -246,6 +354,8 @@ internal static class ProtocolFraming
              ("elapsedMs", elapsedMs), ("connectMs", connectMs), ("sendMs", sendMs), ("readMs", readMs),
              ("requestId", requestId), ("requestState", requestState), ("sequence", sequence),
              ("sequenceFormat", sequenceFormat), ("automaticRetry", false),
+             ("trailingBytes", trailing?.Length ?? 0),
+             ("trailingHex", trailing is { Length: > 0 } ? ToHex(trailing.AsSpan(0, Math.Min(trailing.Length, 128))) : null),
              ("responseHex", ToHex(response.AsSpan(0, Math.Min(response.Length, 256))))]);
         var summary = new Dictionary<string, object?>(detail)
         {
@@ -265,31 +375,39 @@ internal static class ProtocolFraming
             ["sequence"] = sequence,
             ["sequenceFormat"] = sequenceFormat,
             ["automaticRetry"] = false,
+            ["trailingBytes"] = trailing?.Length ?? 0,
+            ["trailingHex"] = trailing is { Length: > 0 } ? ToHex(trailing.AsSpan(0, Math.Min(trailing.Length, 128))) : null,
+            ["trailingText"] = trailingText.Length <= 200 ? trailingText : trailingText[..200] + "…",
             ["response"] = text.Length <= 200 ? text : text[..200] + "…",
             ["diagnostics"] = diagnostics
         };
-        return new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
-            {
-                ["response"] = VisionValue.String(text),
-                ["responseHex"] = VisionValue.String(ToHex(response)),
-                ["bytesRead"] = VisionValue.Integer(response.Length),
-                ["matched"] = VisionValue.Boolean(matched),
-                ["matchEvaluated"] = VisionValue.Boolean(matchEvaluated),
-                ["matchOn"] = VisionValue.String(matchOn ?? "text"),
-                ["endpoint"] = VisionValue.String(endpoint),
-                ["connectMs"] = VisionValue.Double(connectMs ?? 0),
-                ["sendMs"] = VisionValue.Double(sendMs ?? 0),
-                ["readMs"] = VisionValue.Double(readMs ?? 0),
-                ["elapsedMs"] = VisionValue.Double(elapsedMs),
-                ["requestId"] = VisionValue.String(requestId),
-                ["requestState"] = VisionValue.String(requestState),
-                ["sequence"] = VisionValue.Integer(sequence),
-                ["sequenceFormat"] = VisionValue.String(sequenceFormat),
-                ["automaticRetry"] = VisionValue.Boolean(false),
-                ["diagnostics"] = VisionValue.String(diagnostics)
-            },
-            summary);
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["response"] = VisionValue.String(text),
+            ["responseHex"] = VisionValue.String(ToHex(response)),
+            ["bytesRead"] = VisionValue.Integer(response.Length),
+            ["matched"] = VisionValue.Boolean(matched),
+            ["matchEvaluated"] = VisionValue.Boolean(matchEvaluated),
+            ["matchOn"] = VisionValue.String(matchOn ?? "text"),
+            ["endpoint"] = VisionValue.String(endpoint),
+            ["connectMs"] = VisionValue.Double(connectMs ?? 0),
+            ["sendMs"] = VisionValue.Double(sendMs ?? 0),
+            ["readMs"] = VisionValue.Double(readMs ?? 0),
+            ["elapsedMs"] = VisionValue.Double(elapsedMs),
+            ["requestId"] = VisionValue.String(requestId),
+            ["requestState"] = VisionValue.String(requestState),
+            ["sequence"] = VisionValue.Integer(sequence),
+            ["sequenceFormat"] = VisionValue.String(sequenceFormat),
+            ["automaticRetry"] = VisionValue.Boolean(false),
+            ["trailingBytes"] = VisionValue.Integer(trailing?.Length ?? 0),
+            ["trailingHex"] = VisionValue.String(trailing is { Length: > 0 } ? ToHex(trailing.AsSpan(0, Math.Min(trailing.Length, 128))) : string.Empty),
+            ["diagnostics"] = VisionValue.String(diagnostics)
+        };
+        if (extraOutputs is not null)
+            foreach (var pair in extraOutputs) outputs[pair.Key] = pair.Value;
+        if (extraSummary is not null)
+            foreach (var pair in extraSummary) summary[pair.Key] = pair.Value;
+        return new NodeExecutorResult(outputs, summary);
     }
 }
 
@@ -349,6 +467,7 @@ public sealed class TcpRequestNode(IDeviceCommandOwnershipGate? ownershipGate = 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs));
         byte[] response;
+        byte[] trailing = [];
         bool matched;
         var transmissionAttempted = false;
         var stage = "connect";
@@ -374,7 +493,9 @@ public sealed class TcpRequestNode(IDeviceCommandOwnershipGate? ownershipGate = 
             }
             stage = "read";
             var readWatch = Stopwatch.StartNew();
-            response = await ProtocolFraming.ReadResponseAsync(stream, readMode, readTerminator, readLength, maxResponse, timeout.Token, interByteTimeoutMs).ConfigureAwait(false);
+            var readResult = await ProtocolFraming.ReadResponseAsync(stream, readMode, readTerminator, readLength, maxResponse, timeout.Token, interByteTimeoutMs).ConfigureAwait(false);
+            response = readResult.Payload;
+            trailing = readResult.Trailing;
             readWatch.Stop(); readMs = readWatch.Elapsed.TotalMilliseconds;
             stage = "validate";
             if (readMode != "none" && !ProtocolFraming.HasSequenceEcho(response, sequenceFormat, sequence))
@@ -415,9 +536,9 @@ public sealed class TcpRequestNode(IDeviceCommandOwnershipGate? ownershipGate = 
                 $"{ex.Message} The request may already have reached the peer; verify device state before retrying.", ex);
         }
         return ProtocolFraming.Result(Type, deviceId, endpoint, "tcp", response, matched, stopwatch.Elapsed.TotalMilliseconds,
-            new Dictionary<string, object?> { ["requestBytes"] = frame.Length, ["readMode"] = readMode, ["interByteTimeoutMs"] = interByteTimeoutMs },
+            new Dictionary<string, object?> { ["requestBytes"] = frame.Length, ["readMode"] = readMode, ["interByteTimeoutMs"] = interByteTimeoutMs, ["trailingBytes"] = trailing.Length },
             requestId, readMode == "none" ? "sentNoReply" : "responseConfirmed", sequence, sequenceFormat,
-            matchEvaluated: readMode != "none", connectMs: connectMs, sendMs: sendMs, readMs: readMs);
+            matchEvaluated: readMode != "none", connectMs: connectMs, sendMs: sendMs, readMs: readMs, trailing: trailing);
     }
 
     internal static string ReadMode(NodeDefinition node)
@@ -464,10 +585,15 @@ public sealed class UdpMessageNode(IDeviceCommandOwnershipGate? ownershipGate = 
             throw new InvalidOperationException("device.udpMessage sequenceFormat must be none, ascii, hex, binary2 or binary4.");
         var datagram = ProtocolFraming.ApplySequence(payload, node.GetString("payloadEncoding", "text"), sequenceFormat, sequence, out _)
             .Concat(terminator).ToArray();
-        if (datagram.Length > ProtocolFraming.MaxRequestBytes)
-            throw new InvalidOperationException($"device.udpMessage payload is {datagram.Length} bytes; the limit is {ProtocolFraming.MaxRequestBytes}.");
+        const int maxUdpPayload = 65_507;
+        if (datagram.Length > maxUdpPayload)
+            throw new InvalidOperationException($"device.udpMessage payload is {datagram.Length} bytes; the IPv4 UDP payload limit is {maxUdpPayload} (65 536 minus UDP/IP headers). Split the message or use TCP.");
 
         var expectsReply = node.GetBool("expectReply", true);
+        var allowUncorrelatedReply = node.GetBool("allowUncorrelatedReply", false);
+        if (expectsReply && sequenceFormat == "none" && !allowUncorrelatedReply)
+            throw new InvalidOperationException(
+                "device.udpMessage.uncorrelatedReplyRefused: sequenceFormat=none cannot correlate a reply to this request. Configure ascii/hex/binary2/binary4, or set allowUncorrelatedReply=true only for a legacy protocol where the peer is the sole sender.");
         var expectPattern = node.GetString("expectPattern", string.Empty);
         var requireMatch = node.GetBool("requireMatch", false);
         if (!expectsReply && (!string.IsNullOrWhiteSpace(expectPattern) || requireMatch))
@@ -500,7 +626,7 @@ public sealed class UdpMessageNode(IDeviceCommandOwnershipGate? ownershipGate = 
                         throw new InvalidOperationException($"device.udpMessage reply is {received.Buffer.Length} bytes which exceeds maxResponseBytes={maxResponse}; the datagram was rejected without truncation.");
                     // A missing/mismatched echo is an old or unrelated datagram: discard it and
                     // keep waiting within the original budget rather than accepting stale data.
-                    if (ProtocolFraming.HasSequenceEcho(received.Buffer, sequenceFormat, sequence))
+                    if (sequenceFormat == "none" || ProtocolFraming.HasSequenceEcho(received.Buffer, sequenceFormat, sequence))
                     {
                         response = received.Buffer;
                         break;
@@ -608,6 +734,20 @@ public sealed class SerialRequestNode(IDeviceCommandOwnershipGate? ownershipGate
         var sequenceFormat = node.GetString("sequenceFormat", "none").Trim().ToLowerInvariant();
         if (sequenceFormat is not ("none" or "ascii" or "hex" or "binary2" or "binary4"))
             throw new InvalidOperationException("device.serialPort sequenceFormat must be none, ascii, hex, binary2 or binary4.");
+        // Fixed response layout: prefix/suffix, exact length, checksum and an exact sequence field
+        // replace "the number appears somewhere in the reply" for private protocols.
+        var responsePrefix = ProtocolFraming.EncodePayload(node.GetString("responsePrefixHex", string.Empty), "hex");
+        var responseSuffix = ProtocolFraming.EncodePayload(node.GetString("responseSuffixHex", string.Empty), "hex");
+        var responseFrameLength = ProtocolFraming.RequireRange(node.GetInt("responseFrameLength", 0), 0, 65535, "device.serialPort responseFrameLength");
+        var responseChecksum = node.GetString("responseChecksum", "none").Trim().ToLowerInvariant();
+        if (responseChecksum is not ("none" or "xor8" or "sum8" or "crc16modbus"))
+            throw new InvalidOperationException("device.serialPort responseChecksum must be none, xor8, sum8 or crc16modbus.");
+        var sequenceOffset = node.GetInt("responseSequenceOffset", -1);
+        if (sequenceOffset is < -1 or > 65535)
+            throw new InvalidOperationException("device.serialPort responseSequenceOffset must be -1 (search anywhere) or 0..65535.");
+        if (sequenceOffset >= 0 && sequenceFormat == "none")
+            throw new InvalidOperationException("device.serialPort responseSequenceOffset requires sequenceFormat other than none.");
+        var profile = new ProtocolFraming.ResponseProfile(responsePrefix, responseSuffix, responseFrameLength, responseChecksum, sequenceOffset);
         var frame = ProtocolFraming.ApplySequence(payload, node.GetString("payloadEncoding", "text"), sequenceFormat, sequence, out _)
             .Concat(ProtocolFraming.Terminator(node.GetString("sendTerminator", "crlf"))).ToArray();
         if (frame.Length == 0) throw new InvalidOperationException("device.serialPort requires a non-empty payload.");
@@ -641,10 +781,29 @@ public sealed class SerialRequestNode(IDeviceCommandOwnershipGate? ownershipGate
             // 串口读不支持可靠的异步取消（Windows 上 BaseStream.ReadAsync 无视 CancellationToken），
             // 因此用同步 Read + ReadTimeout 逐字节读，并在每字节之间检查取消，避免超时后仍挂住。
             stage = "read";
-            response = await Task.Run(() => ReadSerial(port, readMode, readTerminator, readLength, maxResponse, timeout.Token), timeout.Token).ConfigureAwait(false);
+            // SerialPort.Read 是同步阻塞调用，CancellationToken 不能中断它。读取放到独立任务，
+            // 超时时先关闭端口解除阻塞并等待任务退出，再让 using 释放，避免 Dispose 与读线程竞态。
+            var readTask = Task.Run(() => ReadSerial(port, readMode, readTerminator, readLength, maxResponse, timeout.Token));
+            try
+            {
+                response = await readTask.WaitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                try { port.Close(); } catch (Exception closeError) when (closeError is IOException or InvalidOperationException or ObjectDisposedException) { }
+                try { await readTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+                catch (Exception readError) when (readError is TimeoutException or OperationCanceledException or IOException or ObjectDisposedException or InvalidOperationException) { }
+                throw new TimeoutException($"serial read did not finish within {timeoutMs} ms; the port was closed to release the blocking read.");
+            }
             stage = "validate";
-            if (readMode != "none" && !ProtocolFraming.HasSequenceEcho(response, sequenceFormat, sequence))
-                throw new InvalidOperationException($"response did not echo sequence {sequence} in {sequenceFormat} format.");
+            if (readMode != "none")
+            {
+                if (sequenceOffset < 0 && !ProtocolFraming.HasSequenceEcho(response, sequenceFormat, sequence))
+                    throw new InvalidOperationException($"response did not echo sequence {sequence} in {sequenceFormat} format.");
+                var profileError = ProtocolFraming.ValidateResponseProfile(response, profile, sequenceFormat, sequence);
+                if (profileError is not null)
+                    throw new InvalidOperationException($"serial response profile rejected: {profileError}");
+            }
         }
         catch (TimeoutException ex)
         {
@@ -685,10 +844,20 @@ public sealed class SerialRequestNode(IDeviceCommandOwnershipGate? ownershipGate
             throw ProtocolFraming.Failure(Type, deviceId, endpoint, requestId, "validate", true,
                 $"response from {portName} did not match expectPattern using matchOn={matchOn}; got '{TcpRequestNode.Clip(text)}'.");
 
+        var profileOutputs = new Dictionary<string, VisionValue>();
+        var profileSummary = new Dictionary<string, object?>();
+        if (profile.Configured)
+        {
+            profileOutputs["profileValid"] = VisionValue.Boolean(true);
+            profileOutputs["profileErrors"] = VisionValue.String(string.Empty);
+            profileSummary["profileValid"] = true;
+            profileSummary["profileErrors"] = string.Empty;
+            profileSummary["responseProfile"] = $"prefix={ProtocolFraming.ToHex(profile.Prefix)}, suffix={ProtocolFraming.ToHex(profile.Suffix)}, length={profile.FrameLength}, checksum={profile.Checksum}, sequenceOffset={profile.SequenceOffset}";
+        }
         return ProtocolFraming.Result(Type, deviceId, endpoint, "serial", response, matched, stopwatch.Elapsed.TotalMilliseconds,
-            new Dictionary<string, object?> { ["requestBytes"] = frame.Length, ["readMode"] = readMode, ["interByteTimeoutMs"] = interByteTimeoutMs, ["inputBufferDiscarded"] = true },
+            new Dictionary<string, object?> { ["requestBytes"] = frame.Length, ["readMode"] = readMode, ["interByteTimeoutMs"] = interByteTimeoutMs, ["inputBufferDiscarded"] = true, ["profileConfigured"] = profile.Configured },
             requestId, readMode == "none" ? "sentNoReply" : "responseConfirmed", sequence, sequenceFormat,
-            matchEvaluated: readMode != "none", matchOn: matchOn);
+            matchEvaluated: readMode != "none", matchOn: matchOn, extraOutputs: profileOutputs, extraSummary: profileSummary);
     }
 
     /// <summary>同步读取串口应答：ReadTimeout 由端口配置承担，逐字节读取以便每字节检查取消。</summary>

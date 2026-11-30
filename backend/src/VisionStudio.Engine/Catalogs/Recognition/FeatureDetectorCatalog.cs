@@ -88,8 +88,8 @@ public static class FeatureDetectorCatalog
                 new("cannyHigh", "Canny High", "number", 150, 1, 255, 1, Group: "Detection", Description: "Upper hysteresis threshold; must be >= Canny Low."),
                 new("minArea", "Min Area (px)", "number", 200, 1, 1e8, 1, Group: "Size", Description: "Reject ellipses whose area is smaller than this; the cheapest way to drop edge noise."),
                 new("maxArea", "Max Area (px)", "number", 10000000, 1, 1e9, 1, Group: "Size", Description: "Reject ellipses larger than this. Set to the image area to disable."),
-                new("minAspectRatio", "Min Aspect Ratio", "number", 1, 1, 100, 0.05, Group: "Shape", Description: "Minor/major axis ratio floor. 1 only accepts near-circles; lower it to accept flattened ellipses."),
-                new("maxAspectRatio", "Max Aspect Ratio", "number", 1, 1, 100, 0.05, Group: "Shape", Description: "Minor/major axis ratio ceiling. Keep below 1 unless the inspection explicitly allows round features, because a circle also fits an ellipse."),
+                new("minAspectRatio", "Min Aspect Ratio", "number", 1, 0.01, 1, 0.01, Group: "Shape", Description: "Minor/major axis ratio floor in (0,1]. 1 only accepts near-circles; lower it to accept flattened ellipses."),
+                new("maxAspectRatio", "Max Aspect Ratio", "number", 1, 0.01, 1, 0.01, Group: "Shape", Description: "Minor/major axis ratio ceiling in (0,1]. 1 accepts circles; lower it to exclude round features when flattened ellipses are required."),
                 new("minCoverageDeg", "Min Coverage (deg)", "number", 200, 10, 360, 5, Unit: "deg", Group: "Shape", Description: "Angular coverage of the supporting contour. Partially occluded holes still pass at 200..300; anything below this is usually a straight edge faking an ellipse."),
                 new("maxRmsError", "Max RMS Error (px)", "number", 2, 0, 1000, 0.1, Group: "Shape", Description: "Reject fits whose radial RMS residual exceeds this. 0 disables the gate. Typical clean edges land below 0.5 px."),
                 new("maxEllipses", "Max Ellipses", "number", 10, 1, 200, 1, Group: "Limits", Description: "Maximum number of returned ellipses, strongest support first."),
@@ -105,6 +105,10 @@ public static class FeatureDetectorCatalog
                 new("contours", VisionDataType.Contour),
                 new("points", VisionDataType.PointList),
                 new("count", VisionDataType.Integer),
+                new("nativeContourCount", VisionDataType.Integer, Required: false),
+                new("bridgedContourCount", VisionDataType.Integer, Required: false),
+                new("filteredByLengthCount", VisionDataType.Integer, Required: false),
+                new("widthMissingCount", VisionDataType.Integer, Required: false),
                 new("totalLength", VisionDataType.Double),
                 new("meanWidth", VisionDataType.Double),
                 Found,
@@ -163,7 +167,8 @@ public static class FeatureDetectorCatalog
                     Description: "sum answers 'how much texture is here', max answers 'is there a strong oriented structure here'. For defect detection sum is the usual pick; for dominant-direction work choose max."),
                 new("directionMap", "Emit Direction Map", "boolean", true,
                     Description: "Also emit an 8-bit image where each pixel holds the orientation (0..180 deg mapped to 0..255) of its strongest response. Doubles the analysis buffer.")
-            ],
+            
+                ,new("energyNormalization", "Energy Normalization", "text", "normalized", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Gabor filter bank texture energy: one filter per orientation at a fixed wavelength, squared and combined. Catches what a single band-pass cannot - woven cloth, brushed metal, sand-blasted or knurled surfaces - because the energy is directional while the defect usually is not. Outputs a normalised energy image, the per-orientation energy array, the dominant direction and an anisotropy ratio (max/min over orientations). Anisotropy near 1 means isotropic texture; a value well above 1 flags a strongly oriented background that will fight any rotation-invariant threshold. Wavelength must be within 1.5..500 px and no larger than half the image; otherwise the kernel degenerates and the node fails instead of returning an all-black image.",
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true))
     ];

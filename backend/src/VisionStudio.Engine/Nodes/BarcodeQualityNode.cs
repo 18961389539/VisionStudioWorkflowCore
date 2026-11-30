@@ -39,41 +39,52 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
         var region = new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
         if (region.Width < 8 || region.Height < 8)
             throw new InvalidOperationException($"recognition.barcodeQuality requires an ROI of at least 8x8 px; got {region.Width}x{region.Height}.");
-
-        var decodePolicy = node.GetString("decodePolicy", "legacy").Trim();
-        if (decodePolicy is not ("requireDecode" or "legacy"))
-            throw new InvalidOperationException("recognition.barcodeQuality decodePolicy must be requireDecode or legacy.");
-
-        // ISO 15415 的 SC 取符号区 5%/95% 分位差而不是绝对极值：单个镜面反光点或坏像素
-        // 不应把对比度抬高到"看起来可读"的程度。
-        double low, high;
-        using (var roiMat = new Mat(gray, region))
+        // 非矩形 ROI 必须用真实掩膜：只取包围盒会把圆/多边形外的背景算进对比度和单元均值。
+        Mat? roiMask = null;
+        try
         {
-            var bins = PreprocessGapMath.Histogram(roiMat, null);
-            var pixelCount = (long)roiMat.Width * roiMat.Height;
-            low = PreprocessGapMath.Percentile(bins, pixelCount, 5);
-            high = PreprocessGapMath.Percentile(bins, pixelCount, 95);
-        }
-        var symbolContrast = high - low;
-        if (!double.IsFinite(symbolContrast) || (symbolContrast < 5 && decodePolicy == "legacy"))
-            throw new InvalidOperationException(
-                $"recognition.barcodeQuality found symbol contrast {symbolContrast:0.#} in the ROI; there is no readable symbol (needs at least 5 gray levels).");
+            if (context.TryGetValue("roi", out var roiValue) && roiValue.Require<VisionRoi>("roi") is { } roi)
+                roiMask = roi.BuildMask(gray.Size());
+            var decodePolicy = node.GetString("decodePolicy", "legacy").Trim();
+            if (decodePolicy is not ("requireDecode" or "legacy"))
+                throw new InvalidOperationException("recognition.barcodeQuality decodePolicy must be requireDecode or legacy.");
 
-        var gridMode = node.GetString("gridMode", "modules").Trim().ToLowerInvariant();
-        var (rows, cols) = ResolveGrid(node, gridMode, region);
-        var means = CellMeans(gray, region, rows, cols);
-        var mid = (low + high) / 2d;
+            // ISO 15415 的 SC 取符号区 5%/95% 分位差而不是绝对极值：单个镜面反光点或坏像素
+            // 不应把对比度抬高到"看起来可读"的程度。
+            double low, high;
+            using (var roiMat = new Mat(gray, region))
+            using (var regionMask = roiMask is null ? null : new Mat(roiMask, region))
+            {
+                var bins = PreprocessGapMath.Histogram(roiMat, regionMask);
+                var pixelCount = regionMask is null ? (long)roiMat.Width * roiMat.Height : Cv2.CountNonZero(regionMask);
+                if (pixelCount == 0)
+                    throw new InvalidOperationException("recognition.barcodeQuality ROI mask selects no pixels inside the image.");
+                low = PreprocessGapMath.Percentile(bins, pixelCount, 5);
+                high = PreprocessGapMath.Percentile(bins, pixelCount, 95);
+            }
+            var symbolContrast = high - low;
+            if (!double.IsFinite(symbolContrast) || (symbolContrast < 5 && decodePolicy == "legacy"))
+                throw new InvalidOperationException(
+                    $"recognition.barcodeQuality found symbol contrast {symbolContrast:0.#} in the ROI; there is no readable symbol (needs at least 5 gray levels).");
 
-        var darkCells = means.Count(mean => mean < mid);
-        var darkFraction = darkCells / (double)means.Count;
-        var detail = new Dictionary<string, object?>
-        {
-            ["gridMode"] = gridMode,
-            ["rows"] = rows,
-            ["cols"] = cols,
-            ["darkFraction"] = darkFraction,
-            ["coveredParameters"] = gridMode == "whole" ? "SC" : "SC,MOD,AN"
-        };
+            var gridMode = node.GetString("gridMode", "modules").Trim().ToLowerInvariant();
+            var (rows, cols) = ResolveGrid(node, gridMode, region);
+            var means = CellMeans(gray, region, rows, cols, roiMask);
+            var mid = (low + high) / 2d;
+            var validMeans = means.Where(double.IsFinite).ToArray();
+
+            var darkCells = validMeans.Count(mean => mean < mid);
+            var darkFraction = validMeans.Length == 0 ? 0 : darkCells / (double)validMeans.Length;
+            var detail = new Dictionary<string, object?>
+            {
+                ["gridMode"] = gridMode,
+                ["rows"] = rows,
+                ["cols"] = cols,
+                ["darkFraction"] = darkFraction,
+                ["roiMaskApplied"] = roiMask is not null,
+                ["bboxOnly"] = false,
+                ["coveredParameters"] = gridMode == "whole" ? "SC" : "SC,MOD,AN"
+            };
 
         var outputs = new Dictionary<string, VisionValue>
         {
@@ -88,19 +99,31 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
         {
             // MOD 近似：每个单元偏离全局中值的程度（中值上的单元没有调制）。取最差单元。
             var half = symbolContrast / 2d;
-            modulation = half > 0 ? means.Min(mean => Math.Clamp(Math.Abs(mean - mid) / half, 0d, 1d)) : 0d;
-            // AN 按 ISO 15415 定义：左右/上下半区均值差比的较大者。
-            var left = RangeMean(means, cols, 0, rows, 0, cols / 2);
-            var right = RangeMean(means, cols, 0, rows, cols / 2, cols);
-            var top = RangeMean(means, cols, 0, rows / 2, 0, cols);
-            var bottom = RangeMean(means, cols, rows / 2, rows, 0, cols);
-            axial = Math.Max(Ratio(left, right), Ratio(top, bottom));
+            modulation = half > 0 && validMeans.Length > 0
+                ? validMeans.Min(mean => Math.Clamp(Math.Abs(mean - mid) / half, 0d, 1d))
+                : 0d;
+            // AN 按 ISO 15415 定义：左右/上下半区均值差比的较大者；单行/单列没有轴向信息。
+            var axialAvailable = rows > 1 && cols > 1;
+            detail["axialApplicable"] = axialAvailable;
+            if (axialAvailable)
+            {
+                var left = RangeMean(means, cols, 0, rows, 0, cols / 2);
+                var right = RangeMean(means, cols, 0, rows, cols / 2, cols);
+                var top = RangeMean(means, cols, 0, rows / 2, 0, cols);
+                var bottom = RangeMean(means, cols, rows / 2, rows, 0, cols);
+                axial = new[] { Ratio(left, right), Ratio(top, bottom) }.Where(double.IsFinite).DefaultIfEmpty(double.NaN).Max();
+                if (!double.IsFinite(axial.Value)) axial = null;
+                detail["axialApplicable"] = axial is not null;
+            }
             outputs["modulation"] = VisionValue.Double(modulation.Value);
-            outputs["axialNonUniformity"] = VisionValue.Double(axial.Value);
             grades.Add(GradeModulation(modulation.Value));
-            grades.Add(GradeAxial(axial.Value));
+            if (axial is not null)
+            {
+                outputs["axialNonUniformity"] = VisionValue.Double(axial.Value);
+                grades.Add(GradeAxial(axial.Value));
+                detail["axialNonUniformity"] = axial;
+            }
             detail["modulation"] = modulation;
-            detail["axialNonUniformity"] = axial;
         }
 
         bool? decodeOk = context.TryGetValue("decodeOk", out var decodeValue) ? decodeValue.Require<bool>("decodeOk") : null;
@@ -128,6 +151,10 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
             detail["minGrade"] = minGrade;
         }
 
+        outputs["roiMaskApplied"] = VisionValue.Boolean(roiMask is not null);
+        outputs["bboxOnly"] = VisionValue.Boolean(false);
+        if (detail.TryGetValue("axialApplicable", out var axialApplicable) && axialApplicable is bool applicable)
+            outputs["axialApplicable"] = VisionValue.Boolean(applicable);
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
             [.. new (string Key, object? Value)[]
@@ -152,6 +179,8 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
             ["diagnostics"] = diagnostics
         };
         return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
+        }
+        finally { roiMask?.Dispose(); }
     }
 
     /// <summary>ROI 存在则取包围盒并裁剪到图像内，否则整幅图。</summary>
@@ -231,17 +260,21 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
     /// 单遍桶统计每个单元的平均灰度：只扫 ROI 一次，把像素累加到所属单元。
     /// 不用积分图/逐单元 Cv2.Mean，避免上千次分配，也不依赖具体 OpenCV 重载。
     /// </summary>
-    private static List<double> CellMeans(Mat gray, Rect region, int rows, int cols)
+    private static List<double> CellMeans(Mat gray, Rect region, int rows, int cols, Mat? mask = null)
     {
         var sums = new double[rows * cols];
         var counts = new int[rows * cols];
         gray.GetArray(out byte[] pixels);
+        byte[]? maskPixels = null;
+        if (mask is not null) mask.GetArray(out maskPixels);
         var stride = gray.Cols;
+        var maskStride = mask?.Cols ?? 0;
         for (var y = region.Y; y < region.Bottom; y++)
         {
             var row = Math.Min(rows - 1, (y - region.Y) * rows / region.Height);
             for (var x = region.X; x < region.Right; x++)
             {
+                if (maskPixels is not null && maskPixels[y * maskStride + x] == 0) continue;
                 var col = Math.Min(cols - 1, (x - region.X) * cols / region.Width);
                 var slot = row * cols + col;
                 sums[slot] += pixels[y * stride + x];
@@ -251,18 +284,20 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
 
         var means = new List<double>(rows * cols);
         for (var slot = 0; slot < sums.Length; slot++)
-            means.Add(counts[slot] == 0 ? 0 : sums[slot] / counts[slot]);
+            means.Add(counts[slot] == 0 ? double.NaN : sums[slot] / counts[slot]);
         return means;
     }
 
-    /// <summary>按行列区间取单元均值（左右/上下半区）。</summary>
+    /// <summary>按行列区间取单元均值（左右/上下半区）；掩膜外单元为 NaN，不参与平均。</summary>
     private static double RangeMean(List<double> means, int cols, int rowStart, int rowEnd, int colStart, int colEnd)
     {
         double sum = 0; var count = 0;
         for (var row = rowStart; row < rowEnd; row++)
             for (var col = colStart; col < colEnd; col++)
             {
-                sum += means[row * cols + col];
+                var value = means[row * cols + col];
+                if (!double.IsFinite(value)) continue;
+                sum += value;
                 count++;
             }
         return count == 0 ? 0 : sum / count;

@@ -164,8 +164,8 @@ internal static class ColorClassificationAlgorithms
         var order = Enumerable.Range(0, samples.Rows).ToArray();
         Array.Sort(order, (left, right) =>
         {
-            var comparison = Key(samples.At<float>(left, 0), samples.At<float>(left, 1), samples.At<float>(left, 2), colorSpace)
-                .CompareTo(Key(samples.At<float>(right, 0), samples.At<float>(right, 1), samples.At<float>(right, 2), colorSpace));
+            var comparison = CompareColor(samples.At<float>(left, 0), samples.At<float>(left, 1), samples.At<float>(left, 2),
+                samples.At<float>(right, 0), samples.At<float>(right, 1), samples.At<float>(right, 2));
             return comparison != 0 ? comparison : left.CompareTo(right);
         });
         for (var rank = 0; rank < order.Length; rank++)
@@ -182,9 +182,14 @@ internal static class ColorClassificationAlgorithms
                 throw new InvalidOperationException("color.classify K-means produced an empty cluster; lower clusterCount or increase sampleStride coverage.");
             values[index] = center;
         }
-        Array.Sort(values, (left, right) =>
-            Key(left.Item0, left.Item1, left.Item2, colorSpace).CompareTo(Key(right.Item0, right.Item1, right.Item2, colorSpace)));
-        return values;
+        var indexed = values.Select((value, index) => (Value: value, Index: index)).ToArray();
+        Array.Sort(indexed, (left, right) =>
+        {
+            var comparison = CompareColor(left.Value.Item0, left.Value.Item1, left.Value.Item2,
+                right.Value.Item0, right.Value.Item1, right.Value.Item2);
+            return comparison != 0 ? comparison : left.Index.CompareTo(right.Index);
+        });
+        return indexed.Select(item => item.Value).ToArray();
     }
 
     private static long AssignClusterLabels(
@@ -262,8 +267,14 @@ internal static class ColorClassificationAlgorithms
         return d0 * d0 + d1 * d1 + d2 * d2;
     }
 
-    private static double Key(float c0, float c1, float c2, string colorSpace) =>
-        colorSpace == "lab" ? c0 : (double)c0 + c1 + c2;
+    /// <summary>Deterministic channel-lexicographic order (R,G,B or L,a,b); equal sums no longer alias.</summary>
+    private static int CompareColor(float l0, float l1, float l2, float r0, float r1, float r2)
+    {
+        var comparison = l0.CompareTo(r0);
+        if (comparison != 0) return comparison;
+        comparison = l1.CompareTo(r1);
+        return comparison != 0 ? comparison : l2.CompareTo(r2);
+    }
 
     private static int Dominant(List<ColorClassStat> stats)
     {

@@ -56,7 +56,9 @@ public static class CoordinateValidation
         foreach (var v in transform.Matrix) RequireFinite(v, name + ".matrix");
         var det = Determinant(transform);
         RequireFinite(det, name + ".determinant");
-        if (Math.Abs(det) < 1e-12) throw new InvalidOperationException($"{name} transform is singular (|det| < 1e-12).");
+        var threshold = SingularityThreshold(transform);
+        if (Math.Abs(det) < threshold)
+            throw new InvalidOperationException($"{name} transform is singular or near-degenerate (|det| {Math.Abs(det):0.####e0} < scale-aware threshold {threshold:0.####e0}).");
         return det;
     }
     public static double Determinant(VisionTransform2D t)

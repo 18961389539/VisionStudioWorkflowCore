@@ -190,10 +190,12 @@ internal static partial class JLVisionMatching
                 {
                     "scorethenabsangle" => matchedCandidates
                         .OrderByDescending(candidate => CandidateScore(candidate, p.ScoreUsingClutter))
-                        .ThenBy(candidate => Math.Abs(VisionTransform2D.NormalizeAngleDeg(candidate.Angle * 180 / Math.PI))),
+                        .ThenBy(candidate => Math.Abs(VisionTransform2D.NormalizeAngleDeg(candidate.Angle * 180 / Math.PI)))
+                        .ThenBy(candidate => candidate.X).ThenBy(candidate => candidate.Y).ThenBy(candidate => candidate.Index),
                     "scorethenscale" => matchedCandidates
                         .OrderByDescending(candidate => CandidateScore(candidate, p.ScoreUsingClutter))
-                        .ThenBy(candidate => Math.Abs(candidate.Scale - 1d)),
+                        .ThenBy(candidate => Math.Abs(candidate.Scale - 1d))
+                        .ThenBy(candidate => candidate.X).ThenBy(candidate => candidate.Y).ThenBy(candidate => candidate.Index),
                     _ => matchedCandidates
                         .OrderByDescending(candidate => CandidateScore(candidate, p.ScoreUsingClutter))
                         .ThenBy(candidate => candidate.Index)

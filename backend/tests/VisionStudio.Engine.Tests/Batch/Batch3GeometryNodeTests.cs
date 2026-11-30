@@ -127,8 +127,11 @@ public sealed class Batch3GeometryNodeTests
             await new PlanarHandEyeCalibrationNode().ExecuteAsync(new(new Dictionary<string,VisionValue>()),Node("calibration.handEye2D",JsonSerializer.Serialize(new{mode="eyeInHand",samplesJson=json,sourceUnit="px",unit="mm"})),default));
         Assert.Contains("visionScale=1", unscaled.Message);
         // confirmUnitScale 只在人工核对过尺度来源后放行，并保留告警供下游追溯。
-        var confirmed = await new PlanarHandEyeCalibrationNode().ExecuteAsync(new(new Dictionary<string,VisionValue>()),Node("calibration.handEye2D",JsonSerializer.Serialize(new{mode="eyeInHand",samplesJson=json,sourceUnit="px",unit="mm",confirmUnitScale=true})),default);
+        var confirmed = await new PlanarHandEyeCalibrationNode().ExecuteAsync(new(new Dictionary<string,VisionValue>()),Node("calibration.handEye2D",JsonSerializer.Serialize(new{mode="eyeInHand",samplesJson=json,sourceUnit="px",unit="mm",confirmUnitScale=true,allowUnconverged=true})),default);
         Assert.NotNull(confirmed.Summary["unitWarning"]);
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new PlanarHandEyeCalibrationNode().ExecuteAsync(new(new Dictionary<string,VisionValue>()),Node("calibration.handEye2D",JsonSerializer.Serialize(new{mode="eyeInHand",samplesJson=json,sourceUnit="px",unit="mm",confirmUnitScale=true})),default));
+        Assert.Contains("calibration.handEye2D.unconverged", rejected.Message);
     }
 
     [Fact]

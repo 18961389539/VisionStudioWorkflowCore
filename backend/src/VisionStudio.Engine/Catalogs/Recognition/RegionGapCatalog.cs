@@ -105,7 +105,8 @@ public static class RegionGapCatalog
             [Exec, new("region", VisionDataType.Region)],
             [new("image", VisionDataType.Image), new("width", VisionDataType.Integer), new("height", VisionDataType.Integer),
              new("area", VisionDataType.Integer), new("count", VisionDataType.Integer), new("sourceMappings", VisionDataType.String),
-             new("labelImage", VisionDataType.Image, Required: false), new("warningCount", VisionDataType.Integer), Diagnostics, Next],
+             new("labelImage", VisionDataType.Image, Required: false), new("warningCount", VisionDataType.Integer), Diagnostics, Next
+                ,new("warningsJson", VisionDataType.String, Required: false),],
             [
                 new("foreground", "Foreground Value", "number", 255, 0, 255, 1, Group: "Values",
                     Description: "Gray value written inside the region. 255 is what region.fromMask and contour.fromMask expect; 1 keeps it usable as a weight map. 0 cannot be recovered by a non-zero mask threshold and raises a warning."),
@@ -113,7 +114,8 @@ public static class RegionGapCatalog
                     Description: "Gray value outside the region."),
                 new("emitLabels", "Emit Object Label Image", "boolean", false, Group: "Output",
                     Description: "Also emit an int32 labelImage where 0 is background and label N maps to zero-based object index N-1."),
-            ],
+            
+                new("maxPixels", "Max Pixels", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },],
             "Renders a pixel region into an 8-bit mask image. Every mask consumer in the catalog (region.fromMask, contour.fromMask, image.reduceDomain, inference) had no producer, so a region could not be fed back as a mask, exported, or handed to a model. Wire: region -> image. Region dimensions are carried by the region itself, so no canvas image is needed. algorithmBackend=managed.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
 
@@ -124,7 +126,8 @@ public static class RegionGapCatalog
              new("area", VisionDataType.Double), new("hullArea", VisionDataType.Double), new("convexity", VisionDataType.Double),
              new("maxDefectDepth", VisionDataType.Double), new("maxDefectPoint", VisionDataType.Point2D),
              new("defectCount", VisionDataType.Integer), new("defectsJson", VisionDataType.String),
-             new("withinTolerance", VisionDataType.Boolean), Diagnostics, Next],
+             new("withinTolerance", VisionDataType.Boolean), Diagnostics, Next
+                ,new("evaluationState", VisionDataType.String, Required: false),],
             [
                 Index,
                 new("closed", "Closed Contour", "boolean", true,
@@ -133,7 +136,8 @@ public static class RegionGapCatalog
                     Description: "Depressions shallower than this are ignored when counting defects. Below roughly one pixel you are counting contour sampling noise."),
                 new("maxDefectDepth", "Max Defect Depth (0=off)", "number", 0, 0, 1000000, .1, Unit: "px", Group: "Limits",
                     Description: "Optional gate: 0 disables it and diagnostics report an infinite effective threshold; when enabled it must be >= minDefectDepth."),
-            ],
+            
+                new("maxDistanceEvaluations", "Max Distance Evaluations", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },],
             "Convexity of one closed contour: area / hullArea, the deepest dent and how many dents there are. A dent (chipped edge, notch, burr pocket) is a stretch of contour that sits inside the convex hull; the node measures each sample's distance to the hull boundary and groups consecutive samples above minDefectDepth into one defect. jlvision.contourOp has no convexity operator, and building the same result from regions required region.fromContour first. Units: pixels.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: [])
     ];

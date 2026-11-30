@@ -24,7 +24,7 @@ public static partial class BuiltInNodeCatalog
             "Arithmetic",
             "Value",
             [ExecIn, new("a", VisionDataType.Double), new("b", VisionDataType.Double, Required: false) { RequiredWhen = new("op", ["add", "subtract", "multiply", "divide", "pow", "min", "max"]) }],
-            [new("result", VisionDataType.Double), new("diagnostics", VisionDataType.String), new("isFinite", VisionDataType.Boolean), new("errorCode", VisionDataType.String), new("a", VisionDataType.Double), new("b", VisionDataType.Double), new("op", VisionDataType.String), Next],
+            [new("result", VisionDataType.Double), new("diagnostics", VisionDataType.String), new("isFinite", VisionDataType.Boolean), new("substituted", VisionDataType.Boolean), new("warningCount", VisionDataType.Integer), new("errorCode", VisionDataType.String), new("a", VisionDataType.Double), new("b", VisionDataType.Double), new("op", VisionDataType.String), Next],
             [
                 new("op", "Operation", "select", "add", Description: "One of add/subtract/multiply/divide/pow/sqrt/abs/min/max/clamp; unknown operations fail instead of defaulting to add.", Options:
                 [
@@ -43,8 +43,8 @@ public static partial class BuiltInNodeCatalog
                 new("clampMax", "Clamp Maximum", "number", 1, -1000000000, 1000000000, 0.001, Group: "Clamp", VisibleWhen: new("op", ["clamp"]), Description: "Upper bound used only by Clamp. Must be greater than or equal to Clamp Minimum.")
             ,
 
-                new("onNonFinite", "Non-Finite Policy", "select", "fail", Options: [new("Fail", "fail"), new("Clamp zero", "zero")], Description: "Applies only to result overflow. Divide-by-zero, sqrt/pow domain errors and non-finite inputs always fail with errorCode=invalidInput; zero emits result=0, isFinite=false and errorCode=resultOverflow.")],
-            "Combine measurements. Add, subtract, multiply, divide, power, min, and max read a and b. Square root, absolute value, and clamp read a only. Domain errors (divide by zero, negative sqrt, invalid pow arguments) and non-finite inputs always fail with errorCode=invalidInput. Result overflow follows onNonFinite and reports errorCode=resultOverflow. Emits JSON diagnostics with operands, operation and result.",
+                new("onNonFinite", "Non-Finite Policy", "select", "fail", Options: [new("Fail", "fail"), new("Clamp zero", "zero")], Description: "Applies only to result overflow. Divide-by-zero, sqrt/pow domain errors and non-finite inputs always fail with errorCode=invalidInput; zero emits result=0, isFinite=false, substituted=true, warningCount=1 and errorCode=resultOverflow so Try(failOnWarning) can catch it.")],
+            "Combine measurements. Add, subtract, multiply, divide, power, min, and max read a and b. Square root, absolute value, and clamp read a only. Domain errors (divide by zero, negative sqrt, invalid pow arguments) and non-finite inputs always fail with errorCode=invalidInput. Result overflow follows onNonFinite and reports errorCode=resultOverflow; zero substitution also sets substituted=true and warningCount=1, so a real measured 0 is never confused with overflow. Emits JSON diagnostics with operands, operation and result.",
             "builtin"),
         new(
             "value.range",
@@ -152,7 +152,8 @@ public static partial class BuiltInNodeCatalog
                 new("range", VisionDataType.Double), new("sum", VisionDataType.Double),
                 new("cp", VisionDataType.Double, Required: false), new("cpk", VisionDataType.Double, Required: false),
                 new("pp", VisionDataType.Double, Required: false), new("ppk", VisionDataType.Double, Required: false),
-                new("outOfSpecCount", VisionDataType.Integer),
+                new("outOfSpecCount", VisionDataType.Integer, Required: false),
+                new("specsConfigured", VisionDataType.Boolean),
                 new("pass", VisionDataType.Boolean, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
                 new("deviation", "Deviation", "select", "sample", Group: "Statistics", Options:
@@ -167,7 +168,7 @@ public static partial class BuiltInNodeCatalog
                 new("passPolicy", "Pass Policy", "select", "allSamples", Group: "Capability", VisibleWhen: new("enableLimits", ["true"]), Options: [new("All samples in spec", "allSamples"), new("Mean in spec", "mean"), new("Minimum Cpk/Ppk", "cpkMin")], Description: "Default allSamples fails if any sample is outside LSL/USL, even when the mean is inside."),
                 new("cpkMin", "Minimum Capability", "number", 1.33, 0, 100, 0.01, Group: "Capability", VisibleWhen: new("enableLimits", ["true"]), Description: "Minimum cpk or ppk required by passPolicy=cpkMin.")
                 ],
-            "Summarize a NumberList with scaled, overflow-checked mean/sum/variance. With spec limits, capabilityMethod=within emits cp/cpk and overall emits pp/ppk; passPolicy defaults to allSamples and outOfSpecCount reports rejected samples. Empty lists, non-finite samples and numeric overflow fail explicitly.",
+            "Summarize a NumberList with scaled, overflow-checked mean/sum/variance. specsConfigured reports whether limits were enabled; outOfSpecCount is only emitted when they are, so a fixed 0 can never be misread as all-pass. With spec limits, capabilityMethod=within emits cp/cpk and overall emits pp/ppk; passPolicy defaults to allSamples. Empty lists, non-finite samples and numeric overflow fail explicitly.",
             "builtin"),
         new(
             "logic.boolean",
@@ -252,16 +253,17 @@ public static partial class BuiltInNodeCatalog
             [ExecIn],
             [new("branch1", VisionDataType.Control), new("branch2", VisionDataType.Control), new("branches", VisionDataType.Integer),
              new("nodeId", VisionDataType.String), new("marker", VisionDataType.String),
+             new("branchId1", VisionDataType.String), new("branchId2", VisionDataType.String),
              new("branchLabel1", VisionDataType.String), new("branchLabel2", VisionDataType.String),
              new("branchTimeoutMs", VisionDataType.Integer),
              new("diagnostics", VisionDataType.String), new("elapsedMs", VisionDataType.Double)],
             [
                 new("branchLabels", "Branch Labels", "text", "", Group: "Branches",
-                    Description: "Optional pair of comma-separated labels (e.g. \"camera1,camera2\"). Labels identify which branch timed out or was cancelled in the report; give both or neither."),
+                    Description: "Optional pair of comma-separated, distinct labels (e.g. \"camera1,camera2\"). Labels identify which branch timed out or was cancelled in the report; give both or neither. Duplicate labels are rejected because they make attribution ambiguous."),
                 new("branchTimeoutMs", "Branch Timeout (0=off)", "number", 0, 0, 600000, 100, Unit: "ms", Group: "Branches",
                     Description: "Optional wall-clock budget per branch. A branch that exceeds it is cancelled with cancellationReason=timeout, its siblings are cancelled, and the run fails with a node_timeout error naming the branch label.")
                 ],
-            "Start two Workflow Core parallel paths. Emits a JSON diagnostics marker; branch scheduling, cancellation and disposition merging are handled by the structured runtime. When one branch throws, the sibling is cancelled before it can start another node (no device command is issued after a failure) and the Join reports which branches completed, failed, were cancelled or never ran. Data edges between branches are rejected at compile time because the two branches never share a data context.",
+            "Start two Workflow Core parallel paths. Emits stable branchId1/branchId2 plus the configured labels in a JSON diagnostics marker; branch scheduling, cancellation and disposition merging are handled by the structured runtime. When one branch throws, the sibling is cancelled before it can start another node (no device command is issued after a failure) and the Join reports which branches completed, failed, were cancelled or never ran. Data edges between branches are rejected at compile time because the two branches never share a data context.",
             "builtin"),
         .. Batch2ImageCatalog.Items.Select(item => item with { PluginId = "builtin" }),
         .. Batch2UtilityCatalog.Items,
