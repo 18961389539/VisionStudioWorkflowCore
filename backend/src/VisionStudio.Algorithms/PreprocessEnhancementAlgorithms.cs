@@ -12,6 +12,22 @@ internal static class PreprocessEnhancementAlgorithms
 
     internal static Mat Clahe(Mat source, Mat? mask, double clipLimit, int tilesX, int tilesY, string colorMode)
     {
+        // 常量图（单值平场、全黑/全白）没有可分配的动态范围：OpenCV 的 CLAHE 对退化直方图
+        // 会把整幅推到 255，等于把平场放大成饱和噪声。这种情况直接恒等返回。
+        using (var probe = new Mat())
+        {
+            // 常量判定要看真正的处理输入：colorMode=gray 时 3 通道源会先塌成单通道，
+            // 恒等返回也必须保持“单通道”这个契约，不能原样回吐 3 通道。
+            var toGray = source.Channels() != 1 || colorMode == "gray";
+            var uniform = source;
+            if (toGray) { Cv2.CvtColor(source, probe, ColorConversionCodes.BGR2GRAY); uniform = probe; }
+            double minimum;
+            double maximum;
+            if (mask is null) Cv2.MinMaxLoc(uniform, out minimum, out maximum);
+            else Cv2.MinMaxLoc(uniform, out minimum, out maximum, out _, out _, mask);
+            if (Math.Abs(maximum - minimum) < 1e-12)
+                return ReferenceEquals(uniform, source) ? source.Clone() : uniform.Clone();
+        }
         using var clahe = CLAHE.Create(clipLimit, new Size(tilesX, tilesY));
         if (source.Channels() == 1 || colorMode == "gray")
         {
@@ -242,6 +258,12 @@ internal static class PreprocessEnhancementAlgorithms
                     var k = meanAll / adjusted;
                     for (var i = 0; i < 3; i++) gains[i] = Math.Clamp(gains[i] * k, .01, 20);
                 }
+            }
+            if (!applyRoi)
+            {
+                // estimateOnly：只估计增益，不改任何像素。旧实现把 applyRoi 当成“是否把增益限制在 ROI 内”，
+                // 传 false 时反而对整幅图应用增益，estimateOnly 等于失效。
+                return new WhiteBalanceResult(source.Clone(), means, gains);
             }
             for (var i = 0; i < 3; i++)
             {

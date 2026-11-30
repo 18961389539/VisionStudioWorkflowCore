@@ -24,12 +24,18 @@ public sealed class Doc03P1ContractTests
 
     private static VisionContour Contour(int index, VisionPoint2D[] points, double area = 0,
         double perimeter = 0, bool closed = true, int parent = -1, bool isHole = false)
-        => new(index, points, parent, isHole, area, perimeter, 0,
+    {
+        // 平均中心只能算一次：把它写在 Max 的 lambda 里会退化成 O(n²)，
+        // 200k 点的“预算拒绝”用例因此变成几十分钟甚至挂死整个测试宿主。
+        var centerX = points.Average(p => p.X);
+        var centerY = points.Average(p => p.Y);
+        var radius = points.Max(p => Math.Sqrt((p.X - centerX) * (p.X - centerX) + (p.Y - centerY) * (p.Y - centerY)));
+        return new VisionContour(index, points, parent, isHole, area, perimeter, 0,
             new VisionRectangle2D(points.Min(p => p.X), points.Min(p => p.Y),
                 points.Max(p => p.X) - points.Min(p => p.X), points.Max(p => p.Y) - points.Min(p => p.Y)),
-            new VisionCircle(points.Average(p => p.X), points.Average(p => p.Y),
-                points.Max(p => Math.Sqrt(Math.Pow(p.X - points.Average(q => q.X), 2) + Math.Pow(p.Y - points.Average(q => q.Y), 2)))))
+            new VisionCircle(centerX, centerY, radius))
         { Closed = closed };
+    }
 
     /// <summary>一块实心区域（每个行一个 run，全部属于同一个 component）。</summary>
     private static VisionRegion Block(int width, int height, int left, int top, int blockWidth, int blockHeight)

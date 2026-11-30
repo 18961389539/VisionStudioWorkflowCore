@@ -19,8 +19,8 @@ public static class Batch2UtilityCatalog
                 new("precision", "Timing Precision", "select", "standard", Options: [new("Standard", "standard"), new("High-res spin", "hires")], Description: "Whether to spin-wait the final millisecond for tighter elapsedMs."),
                 
                 new("jitterSeed", "Jitter Seed", "number", -1, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },],
-            "Wait for the configured duration; optional jitter staggers stations and the actual overshoot is reported for scheduler diagnostics. Cancellation stops the wait immediately and returns cancelled=true with the remaining request time, without executing next. Reports requested/effective/measured elapsed time in JSON diagnostics; out-of-range delays fail deterministically.", "builtin",
-            new VisionToolCapabilities(SupportsParallel: false, ExecutionMode: VisionExecutionMode.WorkflowCore), Actions: []),
+            "Wait for the configured duration; optional jitter staggers stations and the actual overshoot is reported for scheduler diagnostics. Cancellation stops the wait immediately and returns cancelled=true with the remaining request time, without executing next. Reports requested/effective/measured elapsed time in JSON diagnostics; out-of-range delays fail deterministically. Jitter is random unless jitterSeed >= 0, so the node declares Deterministic=false.", "builtin",
+            new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, ExecutionMode: VisionExecutionMode.WorkflowCore), Actions: []),
         new("flow.log", "Log", "Flow",
             [Exec, new("message", VisionDataType.String, Required: false), new("stationId", VisionDataType.String, Required: false),
              new("batchId", VisionDataType.String, Required: false), new("measurement", VisionDataType.String, Required: false)],

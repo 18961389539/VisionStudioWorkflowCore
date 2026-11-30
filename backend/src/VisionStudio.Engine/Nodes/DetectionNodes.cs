@@ -63,9 +63,11 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
             // 像素面积来自填充前的连通域：轮廓是填孔后的外边界，多边形面积会把小目标算小
             // （1–3 px 的斑甚至退化成 0），而 area 需要与 region 家族 / region.toDetections 同口径。
             JLVisionOperators.FindBlobContours(gray, domain, out Point[][] contours, out double[] pixelAreas,
-                out VisionRegionComponent[] regions, cancellationToken);
+                out VisionRegionComponent[] regions, out int[] holeCounts, cancellationToken);
 
-            var candidates = new List<(VisionDetection Detection, VisionRegionComponent Region)>();
+            var candidates = new List<(VisionDetection Detection, VisionRegionComponent Region, int Holes)>();
+            // 孔洞统计受预算约束：连通域过多时 FindBlobContours 返回空数组，输出必须显式降级。
+            var holesKnown = holeCounts.Length == contours.Length;
             for (var contourIndex = 0; contourIndex < contours.Length; contourIndex++)
             {
                 // 每轮检查取消：上千个连通域时这是唯一能中断的位置。
@@ -98,10 +100,11 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
                     Perimeter: perimeter,
                     Circularity: circularity,
                     Circle: new VisionCircle(center.X, center.Y, radius),
-                    BoundingBox: new VisionRectangle2D(rect.X, rect.Y, rect.Width, rect.Height)), regions[contourIndex]));
+                    BoundingBox: new VisionRectangle2D(rect.X, rect.Y, rect.Width, rect.Height)), regions[contourIndex],
+                    holesKnown ? holeCounts[contourIndex] : -1));
             }
 
-            IEnumerable<(VisionDetection Detection, VisionRegionComponent Region)> ordered = sortBy switch
+            IEnumerable<(VisionDetection Detection, VisionRegionComponent Region, int Holes)> ordered = sortBy switch
             {
                 "circularity" => descending
                     ? candidates.OrderByDescending(x => x.Detection.Circularity).ThenByDescending(x => x.Detection.Area)
@@ -142,10 +145,19 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
                 ["circularityDefinition"] = VisionValue.String("4*pi*pixelArea/outerPerimeter^2; holes excluded from area"),
                 ["areaDefinition"] = VisionValue.String("pixel area of filled blob region; holes excluded"),
                 ["perimeterDefinition"] = VisionValue.String("outer contour perimeter after hole filling"),
-                ["holeCountAvailable"] = VisionValue.Boolean(false),
-                ["eulerNumberAvailable"] = VisionValue.Boolean(false),
+                ["holeCountAvailable"] = VisionValue.Boolean(holesKnown),
+                ["eulerNumberAvailable"] = VisionValue.Boolean(holesKnown),
                 ["detections"] = VisionValue.Detections(detections)
             };
+            // 孔洞数来自“填孔区域 − 原区域”的连通分量计数，与 circularity 口径同一套原生算子；
+            // 单连通目标欧拉数 = 1 − 孔洞数，环形目标因此可与同外框实心斑直接区分。
+            // 连通域超过预算时 holesKnown=false，此时只报“不可用”，不给假 0。
+            if (holesKnown)
+            {
+                outputs["holeCountTotal"] = VisionValue.Integer(selected.Sum(x => x.Holes));
+                outputs["holeCountsJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(selected.Select(x => x.Holes).ToArray()));
+                outputs["eulerNumbersJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(selected.Select(x => 1 - x.Holes).ToArray()));
+            }
             // 单斑点便利口永远描述"最大斑点"，与 sortBy 的展示顺序无关。
             VisionDetection? best = null;
             if (detections.Length > 0) best = detections.MaxBy(x => x.Area);

@@ -252,12 +252,9 @@ internal static class FeatureDetectionAlgorithms
             if (emitDirection)
             {
                 direction = new Mat();
-                if (energyMode == "sum")
-                {
-                    direction.Create(analysis.Rows, analysis.Cols, MatType.CV_8UC1);
-                    direction.SetTo(Scalar.All(0));
-                }
-                else bestDirection.ConvertTo(direction, MatType.CV_8UC1, 255.0 / 180.0, 0);
+                // bestDirection 逐方向按“该像素能量是否更大”覆盖，两种 energyMode 下都已维护；
+                // 旧实现只在 best 模式转成字节图，sum 模式输出恒 0，等于给了一张假方向图。
+                bestDirection.ConvertTo(direction, MatType.CV_8UC1, 255.0 / 180.0, 0);
             }
             return new GaborResult(normalized, direction, energies, mean, maximum, dominant, anisotropy, sigma, kernelSize, gainNormalized, kernelGain);
         }

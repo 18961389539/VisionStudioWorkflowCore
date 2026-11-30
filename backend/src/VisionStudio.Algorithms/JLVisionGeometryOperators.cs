@@ -117,16 +117,25 @@ internal static partial class JLVisionOperators
     /// 也让 ROI / region 输入 / domainImage 三种限制走同一条路径（域外像素不参与连通）。
     /// </summary>
     public static void FindContours(Mat source, VisionRegion? domain, out Point[][] contours, out double[] pixelAreas, out HierarchyIndex[] hierarchy, RetrievalModes retrieval, ContourApproximationModes approximation)
-        => FindContoursWithRegions(source, domain, out contours, out pixelAreas, out hierarchy, out _, retrieval, false, CancellationToken.None);
+        => FindContoursWithRegions(source, domain, out contours, out pixelAreas, out _, out hierarchy, out _, retrieval, false, false, CancellationToken.None);
 
     internal static void FindBlobContours(Mat source, VisionRegion? domain, out Point[][] contours, out double[] pixelAreas,
         out VisionRegionComponent[] regions, CancellationToken token)
-        => FindContoursWithRegions(source, domain, out contours, out pixelAreas, out _, out regions,
-            RetrievalModes.External, true, token);
+        => FindBlobContours(source, domain, out contours, out pixelAreas, out regions, out _, token);
+
+    /// <summary>
+    /// 同前，额外给出每个斑点的孔洞数（填孔区域减去原区域后的连通分量数）。
+    /// 圆度口径是“面积排除孔洞、周长取填孔外轮廓”，孔洞数让“环形 vs 实心”可以直接判断，
+    /// 不必再看 fillRatio 去反推。
+    /// </summary>
+    internal static void FindBlobContours(Mat source, VisionRegion? domain, out Point[][] contours, out double[] pixelAreas,
+        out VisionRegionComponent[] regions, out int[] holeCounts, CancellationToken token)
+        => FindContoursWithRegions(source, domain, out contours, out pixelAreas, out holeCounts, out _, out regions,
+            RetrievalModes.External, true, true, token);
 
     private static void FindContoursWithRegions(Mat source, VisionRegion? domain, out Point[][] contours, out double[] pixelAreas,
-        out HierarchyIndex[] hierarchy, out VisionRegionComponent[] regions, RetrievalModes retrieval,
-        bool includeRegions, CancellationToken token)
+        out int[] holeCounts, out HierarchyIndex[] hierarchy, out VisionRegionComponent[] regions, RetrievalModes retrieval,
+        bool includeRegions, bool computeHoles, CancellationToken token)
     {
         using var image = JLVisionImages.FromMat(source);
         JlImage? reduced = null;
@@ -140,8 +149,8 @@ internal static partial class JLVisionOperators
                 reduced = image.ReduceDomain(nativeDomain);
                 scoped = reduced;
             }
-            FindContoursCore(scoped, source.Width, source.Height, out contours, out pixelAreas, out hierarchy, out regions,
-                retrieval, includeRegions, token);
+            FindContoursCore(scoped, source.Width, source.Height, out contours, out pixelAreas, out holeCounts, out hierarchy, out regions,
+                retrieval, includeRegions, computeHoles, token);
         }
         finally
         {
@@ -151,12 +160,18 @@ internal static partial class JLVisionOperators
     }
 
     private static void FindContoursCore(JlImage image, int width, int height, out Point[][] contours, out double[] pixelAreas,
-        out HierarchyIndex[] hierarchy, out VisionRegionComponent[] regions, RetrievalModes retrieval,
-        bool includeRegions, CancellationToken token)
+        out int[] holeCounts, out HierarchyIndex[] hierarchy, out VisionRegionComponent[] regions, RetrievalModes retrieval,
+        bool includeRegions, bool computeHoles, CancellationToken token)
     {
         using var foreground = image.Threshold(1d, 255d);
         using var components = foreground.Connection();
-        var items = new List<(Point[] Points, int Parent, double PixelArea, VisionRegionComponent? Region)>();
+        // 逐斑点孔洞数要付一次 Difference+Connection；连通域数量大时这笔开销会压垮热点路径，
+        // 因此设上限：超过预算就不统计，由调用方把 holeCountAvailable 置 false。
+        const int holeBudget = 512;
+        var holesInBudget = computeHoles && components.CountObj() <= holeBudget;
+        // 孔洞数跟着条目一起存：External 模式最后会按“被包含”过滤重叠轮廓，
+        // 用并行数组会在过滤后错位，只能让每个条目自带自己的孔洞数。
+        var items = new List<(Point[] Points, int Parent, double PixelArea, int Holes, VisionRegionComponent? Region)>();
         var runCount = 0;
         for (var i = 1; i <= components.CountObj(); i++)
         {
@@ -173,7 +188,21 @@ internal static partial class JLVisionOperators
                 runCount = checked(runCount + region.Runs.Count);
                 if (runCount > VisionRegion.MaxRuns) throw new InvalidOperationException("Region run budget exceeded (1000000).");
             }
-            var parent = items.Count; items.Add((RegionContour(solid), -1, componentArea, region));
+            var contour = RegionContour(solid);
+            var holeCount = 0;
+            if (retrieval == RetrievalModes.External && holesInBudget)
+            {
+                // 填孔区域 - 原区域 = 孔洞；沿用下方“逐孔轮廓”的同一套原生算子，口径一致。
+                // 没要求孔洞数时跳过：这是每个连通域一次 Difference+Connection，热点路径不该白付。
+                using var holeImage = solid.Difference(component);
+                using var separatedHoles = holeImage.Connection();
+                for (var j = 1; j <= separatedHoles.CountObj(); j++)
+                {
+                    using var holeObject = separatedHoles.SelectObj(j);
+                    if ((double)holeObject.AreaCenter(out double _, out double _) > 0) holeCount++;
+                }
+            }
+            var parent = items.Count; items.Add((contour, -1, componentArea, holeCount, region));
             if (retrieval == RetrievalModes.External) continue;
             using var holes = solid.Difference(component);
             using var separated = holes.Connection();
@@ -183,7 +212,7 @@ internal static partial class JLVisionOperators
                 var holeArea = (double)hole.AreaCenter(out double _, out double _);
                 if (holeArea == 0) continue;
                 using var border = hole.DilationCircle(1d);
-                items.Add((RegionContour(border), parent, holeArea, null));
+                items.Add((RegionContour(border), parent, holeArea, 0, null));
             }
         }
         if (retrieval == RetrievalModes.External)
@@ -194,6 +223,7 @@ internal static partial class JLVisionOperators
         }
         contours = items.Select(x => x.Points).ToArray();
         pixelAreas = items.Select(x => x.PixelArea).ToArray();
+        holeCounts = holesInBudget ? items.Select(x => x.Holes).ToArray() : [];
         hierarchy = items.Select(x => new HierarchyIndex(-1, -1, -1, x.Parent)).ToArray();
         regions = includeRegions ? items.Select(x => x.Region!).ToArray() : [];
     }

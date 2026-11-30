@@ -257,7 +257,7 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
             var evaluationReason = !found ? "empty-domain" : !thresholdEnabled ? "not-evaluated" : withinTolerance ? "ok" : "above-threshold";
 
             using var distanceImage = VisionImage.Own(JLVisionImages.ToMat(distance));
-            var (p50, p90, p95, p99, overflow, histogramSamples, nonFiniteSamples) = Percentiles(distanceImage.Mat, differenceRegion, cancellationToken);
+            var (p50, p90, p95, p99, overflow, histogramSamples, nonFiniteSamples, overflowSaturated) = Percentiles(distanceImage.Mat, differenceRegion, cancellationToken);
 
             var outputs = new Dictionary<string, VisionValue>
             {
@@ -308,11 +308,14 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
             summary["percentileDefinition"] = "histogram-upper-bin-bound";
             summary["percentileBinWidth"] = 0.25;
             summary["percentileOverflowThreshold"] = 100;
+            summary["percentileOverflowSaturatedCount"] = overflowSaturated;
+            summary["percentileOverflowDefinition"] = "1.0-resolution bins in [100,300); values >= 300 saturate at 300";
             summary["histogramSampleCount"] = histogramSamples;
             summary["nonFiniteSampleCount"] = nonFiniteSamples;
             summary["differencePixelCount"] = differenceArea;
             summary["histogramCoverageComplete"] = histogramSamples + nonFiniteSamples >= differenceArea;
             outputs["percentileDefinition"] = VisionValue.String("histogram-upper-bin-bound");
+            outputs["percentileOverflowSaturatedCount"] = VisionValue.Integer(overflowSaturated);
             outputs["histogramSampleCount"] = VisionValue.Integer((int)Math.Min(int.MaxValue, histogramSamples));
             outputs["nonFiniteSampleCount"] = VisionValue.Integer((int)Math.Min(int.MaxValue, nonFiniteSamples));
             summary["p50DeltaE"] = p50; summary["p90DeltaE"] = p90; summary["p95DeltaE"] = p95; summary["p99DeltaE"] = p99;
@@ -328,7 +331,9 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 ("thresholdEnabled", thresholdEnabled), ("deltaEThreshold", threshold), ("withinTolerance", withinTolerance),
                 ("evaluationState", evaluationState), ("reason", evaluationReason),
                 ("p50DeltaE", p50), ("p95DeltaE", p95), ("p99DeltaE", p99), ("clippedDeltaECount", overflow),
-                ("percentileDefinition", "histogram-upper-bin-bound"), ("histogramSampleCount", histogramSamples),
+                ("percentileDefinition", "histogram-upper-bin-bound"),
+                ("percentileOverflowDefinition", "1.0-resolution bins in [100,300); values >= 300 saturate at 300"),
+                ("percentileOverflowSaturatedCount", overflowSaturated), ("histogramSampleCount", histogramSamples),
                 ("nonFiniteSampleCount", nonFiniteSamples), ("differencePixelCount", differenceArea),
                 ("histogramCoverageComplete", histogramSamples + nonFiniteSamples >= differenceArea),
                 ("deltaE", summary.GetValueOrDefault("deltaE")), ("maxDeltaE", summary.GetValueOrDefault("maxDeltaE")),
@@ -346,14 +351,17 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
         finally { reference?.Dispose(); constant?.Dispose(); }
     }
     /// <summary>在差异区域的像素上建 0.25 ΔE 直方图；>100 的极值单独计数，避免截断后分位数失真。</summary>
-    private static (double P50, double P90, double P95, double P99, long Overflow, long Samples, long NonFinite) Percentiles(Mat mat, VisionRegion region, CancellationToken cancellationToken)
+    private static (double P50, double P90, double P95, double P99, long Overflow, long Samples, long NonFinite, long OverflowSaturated) Percentiles(Mat mat, VisionRegion region, CancellationToken cancellationToken)
     {
         using var single = new Mat();
         mat.ConvertTo(single, MatType.CV_32F);
         var rows = single.AsRows<float>();
-        const double binWidth = 0.25; const int bins = 400;
-        var histogram = new long[bins + 1];
+        const double binWidth = 0.25; const int bins = 400;      // [0,100)
+        const int overflowBins = 200;                            // [100,300)，1.0 分辨率
+        var histogram = new long[bins];
+        var overflowHistogram = new long[overflowBins];
         long overflow = 0;
+        long overflowSaturated = 0;
         long nonFinite = 0;
         foreach (var component in region.Components)
         {
@@ -364,27 +372,40 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 {
                     var value = rows[run.Row][column];
                     if (!float.IsFinite(value)) { nonFinite++; continue; }
-                    var bin = value >= 100 ? bins : (int)(value / binWidth);
-                    histogram[bin]++;
-                    if (bin == bins) overflow++;
+                    if (value >= 100)
+                    {
+                        // >100 的极值不再全部塞进同一个桶：1.0 分辨率保证 p99 不会一律报 100，
+                        // 只有 >=300 才退化为饱和计数（单独报，提示分位被下界化）。
+                        overflow++;
+                        var index = (int)(value - 100);
+                        if (index >= overflowBins) { index = overflowBins - 1; overflowSaturated++; }
+                        overflowHistogram[index]++;
+                    }
+                    else histogram[(int)(value / binWidth)]++;
                 }
             }
         }
-        var total = histogram.Sum();
+        // 总样本数必须把 [100,300) 的溢出区算进来，否则分位会按偏小的分母计算而整体偏低。
+        var total = histogram.Sum() + overflow;
         double At(double fraction)
         {
             if (total == 0) return 0;
             var target = (long)Math.Ceiling(fraction * total);
             long cumulative = 0;
-            for (var index = 0; index < histogram.Length; index++)
+            for (var index = 0; index < bins; index++)
             {
                 cumulative += histogram[index];
                 // 返回桶上界：样本值落在 [lower, upper)，对外声明的是不低估该分位的上界。
-                if (cumulative >= target) return Math.Min(100, (index + 1) * binWidth);
+                if (cumulative >= target) return (index + 1) * binWidth;
             }
-            return 100;
+            for (var index = 0; index < overflowBins; index++)
+            {
+                cumulative += overflowHistogram[index];
+                if (cumulative >= target) return 100 + index + 1;
+            }
+            return 100 + overflowBins;
         }
-        return (At(.5), At(.9), At(.95), At(.99), overflow, total, nonFinite);
+        return (At(.5), At(.9), At(.95), At(.99), overflow, total, nonFinite, overflowSaturated);
     }
 
     /// <summary>CIE76：逐像素 Lab 欧氏距离，保持历史输出、阈值与分位数口径不变。</summary>

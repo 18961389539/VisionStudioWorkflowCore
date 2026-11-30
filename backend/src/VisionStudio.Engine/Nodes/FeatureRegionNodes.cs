@@ -550,6 +550,9 @@ internal static class RegionShapeProcessing
                 boundaryWarnings.Add(new { code = "full-canvas-boundary-incomplete", message = "No background pixels exist outside a full-canvas region." });
             warningCount += boundaryWarnings.Count;
             var skeletonObjectsAfter = operation == "skeleton" ? region.Components.Count : 0;
+            // “被完全删掉的对象数”：剪枝后净减少的对象数（下界口径）。剪枝把细支路整条吃掉时
+            // 对象会消失，但也可能把一条对象劈成两条，因此这里报净值并在 diagnostics 里注明口径。
+            var skeletonObjectsRemoved = operation == "skeleton" ? Math.Max(0, skeletonObjectsBefore - skeletonObjectsAfter) : 0;
             var prunedToEmpty = operation == "skeleton" && skeletonObjectsBefore > 0 && region.Components.Count == 0;
             if (prunedToEmpty)
             {
@@ -567,6 +570,8 @@ internal static class RegionShapeProcessing
                 ("vertexCount", metrics.VertexCount), ("emptyInput", inputPixelArea <= 0),
                 ("pruneLength", pruneLength), ("prunedPixels", prunedPixels),
                 ("skeletonObjectsBefore", skeletonObjectsBefore), ("skeletonObjectsAfter", skeletonObjectsAfter),
+                ("skeletonObjectsRemoved", skeletonObjectsRemoved),
+                ("skeletonObjectsRemovedDefinition", operation == "skeleton" ? "net object count decrease after pruning; objects split by pruning are not counted as removed" : null),
                 ("prunedToEmpty", prunedToEmpty),
                 ("skeletonPixelsBeforePrune", beforeMetrics.Length), ("skeletonPixelsAfterPrune", metrics.Length),
                 ("endpointsBeforePrune", beforeMetrics.Endpoints), ("endpointsAfterPrune", metrics.Endpoints),
@@ -601,6 +606,8 @@ internal static class RegionShapeProcessing
                 ["length"] = metrics.Length, ["endpoints"] = metrics.Endpoints,
                 ["junctions"] = metrics.Junctions, ["vertexCount"] = metrics.VertexCount,
                 ["emptyInput"] = inputPixelArea <= 0, ["pruneLength"] = pruneLength, ["prunedPixels"] = prunedPixels,
+                ["skeletonObjectsBefore"] = skeletonObjectsBefore, ["skeletonObjectsAfter"] = skeletonObjectsAfter,
+                ["skeletonObjectsRemoved"] = skeletonObjectsRemoved,
                 ["skeletonPixelsBeforePrune"] = beforeMetrics.Length, ["skeletonPixelsAfterPrune"] = metrics.Length,
                 ["endpointsBeforePrune"] = beforeMetrics.Endpoints, ["endpointsAfterPrune"] = metrics.Endpoints,
                 ["junctionsBeforePrune"] = beforeMetrics.Junctions, ["junctionsAfterPrune"] = metrics.Junctions,

@@ -135,7 +135,10 @@ public static partial class BuiltInNodeCatalog
                 new("circularityDefinition", VisionDataType.String, Required: false),
                 new("eulerNumberAvailable", VisionDataType.Boolean, Required: false),
                 new("holeCountAvailable", VisionDataType.Boolean, Required: false),
-                new("perimeterDefinition", VisionDataType.String, Required: false),],
+                new("perimeterDefinition", VisionDataType.String, Required: false),
+                new("holeCountTotal", VisionDataType.Integer, Required: false),
+                new("holeCountsJson", VisionDataType.String, Required: false),
+                new("eulerNumbersJson", VisionDataType.String, Required: false),],
             [
                 new("mode", "Blob Mode", "select", "all", Options:
                 [new("All Blobs", "all"), new("Largest Blob", "largest")], Group: "Mode", Description: "all returns every filtered blob up to Max Count; largest returns the qualifying blob with the largest area. The filters and Min Area apply in both modes; Max Count, Sort By and Descending are used only by all."),
