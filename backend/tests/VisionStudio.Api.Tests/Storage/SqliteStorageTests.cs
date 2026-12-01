@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using VisionStudio.Api;
+using VisionStudio.Api.Infrastructure;
 using VisionStudio.Engine;
 
 namespace VisionStudio.Api.Tests;
@@ -193,7 +194,7 @@ VALUES($run,$started,'Test','job-a',1,'wf','WF','hash','Complete',$disp,2.0,1,0,
     }
 
     private static TraceabilityStore Store(SqliteMetadataDatabase db, TempWebHostEnvironment env, TraceRetentionOptions options)
-        => new(db, env, Options.Create(options));
+        => new(db, env, new VisionStudio.Api.Infrastructure.FixedOptionsMonitor<TraceRetentionOptions>(options));
 
     private static WorkflowRunResult Result(string runId, string disposition, byte[] jpeg)
         => new(runId, true, 1.0, true, 1, 1, [new NodeRunReport("n1", "test", true, 0.1, new Dictionary<string, object?>())], [], jpeg, QualityDisposition: disposition);
