@@ -129,6 +129,74 @@ public static class ChamferShapeMatching
         return (score, coverage, mean, polarityFrac, coverageScore, distanceScore);
     }
 
+    /// <summary>旋转+缩放后的模型点与法向（模板空间），同一 (angle, scale) 下的整张网格共用。</summary>
+    private readonly record struct PreparedPoint(double X, double Y, double Nx, double Ny, bool HasNormal);
+
+    /// <summary>
+    /// 把旋转与缩放提到网格循环外（2026-12-01）：旧实现每个网格位置都重算 sin/cos 并对全部
+    /// 模型点做一次旋转缩放，粗搜索因此是 O(网格×位姿×点数) 次三角函数与乘加。这里每位姿
+    /// 只准备一次，网格内退化为加法与查表；运算次序与原实现一致，结果逐位相同。
+    /// </summary>
+    private static PreparedPoint[] PrepareModel(IReadOnlyList<ModelPoint> model, double angleDeg, double scale)
+    {
+        var rad = angleDeg * Math.PI / 180; var cos = Math.Cos(rad); var sin = Math.Sin(rad);
+        var prepared = new PreparedPoint[model.Count];
+        for (var index = 0; index < prepared.Length; index++)
+        {
+            var p = model[index];
+            prepared[index] = new(
+                (cos * p.X + sin * p.Y) * scale,
+                (-sin * p.X + cos * p.Y) * scale,
+                cos * p.Nx + sin * p.Ny,
+                -sin * p.Nx + cos * p.Ny,
+                p.HasNormal);
+        }
+        return prepared;
+    }
+
+    /// <summary>与 <see cref="ScoreAt"/> 同口径，但模型点已按当前位姿预变换（仅平移）。</summary>
+    private static (double Score, double Coverage, double MeanDistance, double PolarityMatchFraction, double CoverageScore, double DistanceScore) ScorePrepared(
+        float[,] dist, PreparedPoint[] model, double cx, double cy, double tolerancePx,
+        bool ignorePolarity, float[,]? gradX, float[,]? gradY, double polarityCosine, double minGradient)
+    {
+        var h = dist.GetLength(0); var w = dist.GetLength(1);
+        var covered = 0; var coveredDist = 0d; var polarityOk = 0; var polarityChecked = 0;
+        var usePolarity = !ignorePolarity && gradX is not null && gradY is not null;
+        foreach (var p in model)
+        {
+            var x = cx + p.X;
+            var y = cy + p.Y;
+            var xi = (int)Math.Round(x); var yi = (int)Math.Round(y);
+            if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
+            var d = dist[yi, xi];
+            if (d > tolerancePx) continue;
+
+            if (usePolarity && p.HasNormal)
+            {
+                polarityChecked++;
+                var nx = p.Nx;
+                var ny = p.Ny;
+                var gx = gradX![yi, xi]; var gy = gradY![yi, xi];
+                var mag = Math.Sqrt(gx * gx + gy * gy);
+                if (mag < Math.Max(1e-6, minGradient)) continue;
+                var dot = (nx * gx + ny * gy) / mag;
+                if (dot < polarityCosine) continue;
+                polarityOk++;
+            }
+
+            covered++;
+            coveredDist += d;
+        }
+        if (model.Length == 0) return (0, 0, double.PositiveInfinity, 1, 0, 0);
+        var coverage = (double)covered / model.Length;
+        var mean = covered > 0 ? coveredDist / covered : tolerancePx * 4;
+        var coverageScore = coverage;
+        var distanceScore = Math.Exp(-mean / Math.Max(0.1, tolerancePx)) * coverage;
+        var score = 0.7 * coverageScore + 0.3 * distanceScore;
+        var polarityFrac = polarityChecked == 0 ? 1.0 : (double)polarityOk / polarityChecked;
+        return (score, coverage, mean, polarityFrac, coverageScore, distanceScore);
+    }
+
     /// <summary>Fraction of scene edge pixels inside ROI that are farther than clutterTolerance from any projected model point.</summary>
     public static double MeasureClutter(
         bool[,] sceneEdges, IReadOnlyList<ModelPoint> model, double cx, double cy, double angleDeg, double scale,
@@ -162,6 +230,103 @@ public static class ChamferShapeMatching
         return edgeCount == 0 ? 0 : (double)unexplained / edgeCount;
     }
 
+    /// <summary>
+    /// 场景边缘像素的空间索引（2026-12-01）。同一 Search 的所有 clutter 候选共用同一 ROI 边缘集合：
+    /// 旧实现为每个候选重新扫描 ROI，并对每个边缘像素遍历全部模型点（O(边缘×模型)）；
+    /// 这里按单元格索引边缘像素，改为遍历投影模型点、只检查邻域单元格，判定条件与旧实现逐位一致。
+    /// </summary>
+    private sealed class ClutterEdgeIndex
+    {
+        private const double MaxCells = 1_000_000d;
+        private readonly int[] _x;
+        private readonly int[] _y;
+        private readonly int[] _head;
+        private readonly int[] _next;
+        private readonly int[] _stamp;
+        private readonly int _cellsX;
+        private readonly int _cellsY;
+        private readonly double _cell;
+        private readonly double _originX;
+        private readonly double _originY;
+        private int _generation;
+
+        private ClutterEdgeIndex(int[] x, int[] y, int[] head, int[] next, int[] stamp,
+            int cellsX, int cellsY, double cell, double originX, double originY)
+            => (_x, _y, _head, _next, _stamp, _cellsX, _cellsY, _cell, _originX, _originY)
+                = (x, y, head, next, stamp, cellsX, cellsY, cell, originX, originY);
+
+        public static ClutterEdgeIndex? Build(bool[,] sceneEdges, double tolerancePx, int roiX, int roiY, int roiW, int roiH)
+        {
+            var h = sceneEdges.GetLength(0); var w = sceneEdges.GetLength(1);
+            var x0 = Math.Clamp(roiX, 0, w); var y0 = Math.Clamp(roiY, 0, h);
+            var x1 = Math.Clamp(roiX + Math.Max(0, roiW), 0, w); var y1 = Math.Clamp(roiY + Math.Max(0, roiH), 0, h);
+            if (x1 <= x0 || y1 <= y0) { x0 = 0; y0 = 0; x1 = w; y1 = h; }
+
+            var xs = new List<int>(); var ys = new List<int>();
+            for (var y = y0; y < y1; y++)
+            for (var x = x0; x < x1; x++)
+                if (sceneEdges[y, x]) { xs.Add(x); ys.Add(y); }
+            if (xs.Count == 0) return null;
+
+            // 单元格边长不小于 tolerance：任意"距离 ≤ tolerance"的边缘像素必落在该点的 3×3 邻域内。
+            var spanX = Math.Max(0, x1 - x0); var spanY = Math.Max(0, y1 - y0);
+            var cell = Math.Max(tolerancePx, 1d);
+            if (spanX > 0 && spanY > 0)
+                cell = Math.Max(cell, Math.Sqrt(spanX * (double)spanY / MaxCells));
+            var cellsX = Math.Max(1, (int)Math.Ceiling(spanX / cell));
+            var cellsY = Math.Max(1, (int)Math.Ceiling(spanY / cell));
+
+            var head = new int[cellsX * cellsY];
+            Array.Fill(head, -1);
+            var next = new int[xs.Count];
+            for (var i = 0; i < xs.Count; i++)
+            {
+                var cellX = Math.Clamp((int)((xs[i] - x0) / cell), 0, cellsX - 1);
+                var cellY = Math.Clamp((int)((ys[i] - y0) / cell), 0, cellsY - 1);
+                var slot = cellY * cellsX + cellX;
+                next[i] = head[slot];
+                head[slot] = i;
+            }
+            return new(xs.ToArray(), ys.ToArray(), head, next, new int[xs.Count], cellsX, cellsY, cell, x0, y0);
+        }
+
+        /// <summary>与 <see cref="MeasureClutter"/> 同口径，但只检查投影点邻域内的边缘像素。</summary>
+        public double Measure(IReadOnlyList<ModelPoint> model, double cx, double cy, double angleDeg, double scale, double tolerancePx)
+        {
+            var rad = angleDeg * Math.PI / 180; var cos = Math.Cos(rad); var sin = Math.Sin(rad);
+            var tol2 = tolerancePx * tolerancePx;
+            var stamp = ++_generation;
+            var explained = 0;
+            var edgeCount = _x.Length;
+            foreach (var p in model)
+            {
+                var px = cx + (cos * p.X + sin * p.Y) * scale;
+                var py = cy + (-sin * p.X + cos * p.Y) * scale;
+                var fx = (px - _originX) / _cell;
+                var fy = (py - _originY) / _cell;
+                // 极端坐标直接跳过：它不可能落在 ROI 边缘像素的 tolerance 邻域内，也避免 int 转换溢出。
+                if (!(fx > -32768 && fx < 32767 && fy > -32768 && fy < 32767)) continue;
+                var cellX = (int)Math.Floor(fx); var cellY = (int)Math.Floor(fy);
+                var lowX = Math.Max(0, cellX - 1); var highX = Math.Min(_cellsX - 1, cellX + 1);
+                var lowY = Math.Max(0, cellY - 1); var highY = Math.Min(_cellsY - 1, cellY + 1);
+                for (var gridY = lowY; gridY <= highY; gridY++)
+                for (var gridX = lowX; gridX <= highX; gridX++)
+                {
+                    for (var index = _head[gridY * _cellsX + gridX]; index >= 0; index = _next[index])
+                    {
+                        if (_stamp[index] == stamp) continue;
+                        var dx = _x[index] - px; var dy = _y[index] - py;
+                        if (dx * dx + dy * dy > tol2) continue;
+                        _stamp[index] = stamp;
+                        explained++;
+                        if (explained == edgeCount) return 0;
+                    }
+                }
+            }
+            return (double)(edgeCount - explained) / edgeCount;
+        }
+    }
+
     public sealed record SuppressedHit(Hit Hit, string Reason);
 
     public static IReadOnlyList<Hit> Search(
@@ -176,18 +341,38 @@ public static class ChamferShapeMatching
         // Pyramid refines seeds only — never coarsens the initial search grid (keeps CoarseStride).
         var stride = Math.Max(1, o.CoarseStride);
         var clutterTol = o.ClutterTolerancePx > 0 ? o.ClutterTolerancePx : o.TolerancePx * 1.5;
+        // 边缘像素索引只建一次：同一 Search 的所有候选共用同一场景与 ROI。
+        var clutterIndex = o.ClutterEnabled && sceneEdges is not null
+            ? ClutterEdgeIndex.Build(sceneEdges, clutterTol, o.ClutterRoiX, o.ClutterRoiY, o.ClutterRoiWidth, o.ClutterRoiHeight)
+            : null;
         var candidates = new List<Hit>();
+        // 位姿（scale × angle）彼此独立：按位姿并行，每位姿内部保持原来的 y/x 顺序，
+        // 最后按位姿顺序拼接——候选顺序与旧的串行实现逐条一致，后续稳定排序不受影响。
+        var poses = new List<(double AngleDeg, double Scale)>();
         for (var scale = o.ScaleMin; scale <= o.ScaleMax + 1e-9; scale += o.ScaleStep <= 0 ? 1 : o.ScaleStep)
-        for (var angle = o.AngleMinDeg; angle <= o.AngleMaxDeg + 1e-9; angle += o.AngleStepDeg <= 0 ? 5 : o.AngleStepDeg)
         {
-            for (var y = stride / 2; y < h; y += stride)
-            for (var x = stride / 2; x < w; x += stride)
-            {
-                var scored = ScoreAt(dist, coarse, x, y, angle, scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
-                if (scored.Score >= o.MinScore * 0.75)
-                    candidates.Add(ToHit(x, y, angle, scale, scored, coarse.Length, nativeOnly: true) with { PyramidLevelUsed = levels });
-            }
+            for (var angle = o.AngleMinDeg; angle <= o.AngleMaxDeg + 1e-9; angle += o.AngleStepDeg <= 0 ? 5 : o.AngleStepDeg)
+                poses.Add((angle, scale));
             if (o.ScaleStep <= 0) break;
+        }
+        if (poses.Count > 0)
+        {
+            var perPose = new List<Hit>[poses.Count];
+            Parallel.For(0, poses.Count, poseIndex =>
+            {
+                var (angle, scale) = poses[poseIndex];
+                var prepared = PrepareModel(coarse, angle, scale);
+                var scoredHits = new List<Hit>();
+                for (var y = stride / 2; y < h; y += stride)
+                for (var x = stride / 2; x < w; x += stride)
+                {
+                    var scored = ScorePrepared(dist, prepared, x, y, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
+                    if (scored.Score >= o.MinScore * 0.75)
+                        scoredHits.Add(ToHit(x, y, angle, scale, scored, coarse.Length, nativeOnly: true) with { PyramidLevelUsed = levels });
+                }
+                perPose[poseIndex] = scoredHits;
+            });
+            foreach (var scoredHits in perPose) candidates.AddRange(scoredHits);
         }
         for (var level = levels - 1; level >= 1; level--)
         {
@@ -197,10 +382,12 @@ public static class ChamferShapeMatching
             foreach (var seed in seeds)
             {
                 var best = seed;
+                // 种子位姿固定，邻域搜索复用同一份预变换模型点。
+                var prepared = PrepareModel(coarse, seed.AngleDeg, seed.Scale);
                 for (var dy = -fineStride; dy <= fineStride; dy += Math.Max(1, fineStride / 2))
                 for (var dx = -fineStride; dx <= fineStride; dx += Math.Max(1, fineStride / 2))
                 {
-                    var scored = ScoreAt(dist, coarse, seed.X + dx, seed.Y + dy, seed.AngleDeg, seed.Scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
+                    var scored = ScorePrepared(dist, prepared, seed.X + dx, seed.Y + dy, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
                     if (scored.Score > best.Score + 1e-9)
                         best = ToHit(seed.X + dx, seed.Y + dy, seed.AngleDeg, seed.Scale, scored, coarse.Length, nativeOnly: true) with { PyramidLevelUsed = level };
                 }
@@ -216,7 +403,7 @@ public static class ChamferShapeMatching
                 best = RefineContinuousPose(dist, model, best, o, gradX, gradY);
             if (o.XldContourSnap)
                 best = SnapContourAlongGradient(dist, model, best, o, gradX, gradY);
-            best = ApplyClutter(best, model, o, sceneEdges, clutterTol);
+            best = ApplyClutter(best, model, o, clutterTol, clutterIndex);
             if (best.Score >= o.MinScore && (!o.ClutterEnabled || best.ClutterScore <= o.MaxClutterScore + 1e-12))
                 refined.Add(best with { PyramidLevelUsed = levels });
         }
@@ -330,11 +517,10 @@ public static class ChamferShapeMatching
         return dist[iy, ix];
     }
 
-    private static Hit ApplyClutter(Hit hit, IReadOnlyList<ModelPoint> model, Options o, bool[,]? sceneEdges, double clutterTol)
+    private static Hit ApplyClutter(Hit hit, IReadOnlyList<ModelPoint> model, Options o, double clutterTol, ClutterEdgeIndex? clutterIndex)
     {
-        if (!o.ClutterEnabled || sceneEdges is null) return hit with { NativeScore = hit.Score };
-        var clutter = MeasureClutter(sceneEdges, model, hit.X, hit.Y, hit.AngleDeg, hit.Scale, clutterTol,
-            o.ClutterRoiX, o.ClutterRoiY, o.ClutterRoiWidth, o.ClutterRoiHeight);
+        if (!o.ClutterEnabled || clutterIndex is null) return hit with { NativeScore = hit.Score };
+        var clutter = clutterIndex.Measure(model, hit.X, hit.Y, hit.AngleDeg, hit.Scale, clutterTol);
         var native = hit.Score;
         var final = o.ScoreUsingClutter ? native * (1 - clutter) : native;
         return hit with { Score = final, ClutterScore = clutter, NativeScore = native };

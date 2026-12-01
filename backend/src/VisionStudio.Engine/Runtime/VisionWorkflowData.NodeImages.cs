@@ -8,7 +8,11 @@ public sealed partial class VisionWorkflowData
     public bool CaptureNodeImages { get; private set; }
 
     private sealed record PendingNodeImage(NodeImageKey Key, Mat Image, int Width, int Height, bool Mask);
-    private readonly List<PendingNodeImage> _pendingNodeImages = [];
+    /// <summary>按节点分组待编码图像（2026-12-01）：节点重执行时只摘除自己的条目，不再全表扫描。</summary>
+    private readonly Dictionary<string, List<PendingNodeImage>> _pendingNodeImages = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>已编码图像按节点的键索引：重执行时无需遍历全部已捕获键。</summary>
+    private readonly Dictionary<string, List<NodeImageKey>> _nodeImageKeys = new(StringComparer.OrdinalIgnoreCase);
+    private int _pendingImageCount;
 
     /// <summary>
     /// Records every image-typed output of a node without encoding inline. Live Mats are owned by the
@@ -20,29 +24,34 @@ public sealed partial class VisionWorkflowData
     public void CaptureNodeImage(string nodeId, IReadOnlyDictionary<string, VisionValue> outputs)
     {
         if (!CaptureNodeImages) return;
-        var captures = new List<PendingNodeImage>();
+        List<PendingNodeImage>? captures = null;
         foreach (var (portName, value) in outputs)
         {
             if (value.Type is not (VisionDataType.Image or VisionDataType.DomainImage) || value.Value is not IVisionImage image || image.NativeImage is not Mat mat) continue;
             var maskPort = portName.Contains("mask", StringComparison.OrdinalIgnoreCase);
-            captures.Add(new PendingNodeImage(new NodeImageKey(nodeId, portName), mat, image.Width, image.Height, maskPort));
+            (captures ??= []).Add(new PendingNodeImage(new NodeImageKey(nodeId, portName), mat, image.Width, image.Height, maskPort));
         }
 
         // 更新、移除旧输出以及预算记账作为一个整体串行化。若节点重执行时输出端口集合发生变化，
         // 不应让上一次执行留下的端口图像继续冒充本次结果。
         lock (_imageGate)
         {
-            _pendingNodeImages.RemoveAll(pending => StringComparer.OrdinalIgnoreCase.Equals(pending.Key.NodeId, nodeId));
-            foreach (var key in _nodeImages.Keys.Where(key => StringComparer.OrdinalIgnoreCase.Equals(key.NodeId, nodeId)).ToArray())
+            if (_pendingNodeImages.Remove(nodeId, out var previousPending)) _pendingImageCount -= previousPending.Count;
+            if (_nodeImageKeys.Remove(nodeId, out var previousKeys))
             {
-                if (_nodeImages.TryRemove(key, out var previous)) _nodeImageBytes -= previous.Bytes.Length;
+                foreach (var key in previousKeys)
+                    if (_nodeImages.TryRemove(key, out var previous)) _nodeImageBytes -= previous.Bytes.Length;
             }
+            if (captures is null) return;
 
+            List<PendingNodeImage>? accepted = null;
             foreach (var capture in captures)
             {
-                if (_pendingNodeImages.Count + _nodeImages.Count >= MaxNodeImages) break;
-                _pendingNodeImages.Add(capture);
+                if (_pendingImageCount + _nodeImages.Count >= MaxNodeImages) break;
+                (accepted ??= new List<PendingNodeImage>(captures.Count)).Add(capture);
+                _pendingImageCount++;
             }
+            if (accepted is not null) _pendingNodeImages[nodeId] = accepted;
         }
     }
 
@@ -66,12 +75,14 @@ public sealed partial class VisionWorkflowData
         if (!CaptureNodeImages) return;
         lock (_imageGate)
         {
-            if (_pendingNodeImages.Count == 0) return;
-            var pending = _pendingNodeImages.ToArray();
+            if (_pendingImageCount == 0 || _pendingNodeImages.Count == 0) return;
+            var pending = new List<PendingNodeImage>(_pendingImageCount);
+            foreach (var nodeCaptures in _pendingNodeImages.Values) pending.AddRange(nodeCaptures);
             _pendingNodeImages.Clear();
+            _pendingImageCount = 0;
 
-            var encoded = new RunNodeImage?[pending.Length];
-            Parallel.For(0, pending.Length, index =>
+            var encoded = new RunNodeImage?[pending.Count];
+            Parallel.For(0, pending.Count, index =>
             {
                 var item = pending[index];
                 try
@@ -88,7 +99,11 @@ public sealed partial class VisionWorkflowData
                 if (image is null || _nodeImages.Count >= MaxNodeImages) continue;
                 var nextBytes = _nodeImageBytes + image.Bytes.LongLength;
                 if (nextBytes > MaxNodeImagesTotalBytes) continue;
-                _nodeImages[new NodeImageKey(image.NodeId, image.PortName)] = image;
+                var key = new NodeImageKey(image.NodeId, image.PortName);
+                _nodeImages[key] = image;
+                if (!_nodeImageKeys.TryGetValue(image.NodeId, out var keys))
+                    _nodeImageKeys[image.NodeId] = keys = [];
+                keys.Add(key);
                 _nodeImageBytes = nextBytes;
             }
         }

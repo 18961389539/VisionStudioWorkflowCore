@@ -152,6 +152,10 @@ public sealed partial class VisionWorkflowData : IDisposable
     public IReadOnlyDictionary<string, IReadOnlyList<string>> PipelineSegments { get; set; } =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>随编译计划下发的段内并行分支布局；为空时执行器回退到按运行期台账推导。</summary>
+    public IReadOnlyDictionary<string, PipelineBranchPlan> PipelineBranchPlans { get; set; } =
+        new Dictionary<string, PipelineBranchPlan>(StringComparer.OrdinalIgnoreCase);
+
     // Retained for source compatibility with V0.28 plugins; the recursive compiler no longer reads
     // this global value because nested If nodes must not overwrite their parent's condition.
     public bool BranchCondition { get; set; }

@@ -127,16 +127,19 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
             new WorkflowDslDocument(workflowCoreId, 1, _dataType, compiled.Steps),
             DslJsonOptions);
 
+        var segments = context.SnapshotSegments();
         return new CompiledWorkflow(
             workflowCoreId,
             1,
             dsl,
             compiled.VisualOrder,
-            context.SnapshotSegments(),
+            segments,
             compiled.ControlRegions,
             context.SnapshotWarnings())
         {
-            TryRetryEligibility = compiled.TryRetryEligibility
+            TryRetryEligibility = compiled.TryRetryEligibility,
+            // 分支布局在编译期定稿：段在循环里每轮重入时不再重建字典/字符串键/分支列表。
+            PipelineBranchPlans = PipelineBranchPlanner.Build(compiled.ControlRegions, segments)
         };
     }
 
@@ -180,4 +183,8 @@ public sealed record CompiledWorkflow(
 {
     public IReadOnlyDictionary<string, TryRetryEligibility> TryRetryEligibility { get; init; }
         = new Dictionary<string, TryRetryEligibility>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>每个流水线段预计算好的并行分支布局；顺序执行的段不在表中。</summary>
+    public IReadOnlyDictionary<string, PipelineBranchPlan> PipelineBranchPlans { get; init; }
+        = new Dictionary<string, PipelineBranchPlan>(StringComparer.OrdinalIgnoreCase);
 }

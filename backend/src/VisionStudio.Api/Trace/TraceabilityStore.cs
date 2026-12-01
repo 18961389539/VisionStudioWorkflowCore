@@ -149,35 +149,63 @@ public sealed partial class TraceabilityStore
         await using (var db = await _dbFactory.CreateDbContextAsync(ct, strongDurability))
         await using (var transaction = await _dbFactory.BeginImmediateTransactionAsync(db, ct))
         {
-            var entity = await db.RunTraces.AsTracking().FirstOrDefaultAsync(x => x.RunId == record.RunId, ct);
-            if (entity is null)
+            // 周期的起始行已由 BeginAsync 写入：这里直接一条 UPDATE，省掉每周期一次 SELECT
+            // 与 EF 变更跟踪（2026-12-01）。未经过 BeginAsync 的调用方（直接调用/迁移路径）
+            // 仍回退为插入，语义与旧实现一致。
+            var updated = await db.RunTraces
+                .Where(x => x.RunId == record.RunId)
+                .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(x => x.StartedAt, record.StartedAt)
+                        .SetProperty(x => x.Source, record.Source)
+                        .SetProperty(x => x.JobId, record.JobId)
+                        .SetProperty(x => x.JobVersion, record.JobVersion)
+                        .SetProperty(x => x.WorkflowId, record.WorkflowId)
+                        .SetProperty(x => x.WorkflowName, record.WorkflowName)
+                        .SetProperty(x => x.WorkflowHash, record.WorkflowHash)
+                        .SetProperty(x => x.DependencyManifestHash, record.DependencyManifestHash)
+                        .SetProperty(x => x.ExecutionStatus, record.ExecutionStatus)
+                        .SetProperty(x => x.Disposition, record.Disposition)
+                        .SetProperty(x => x.TotalDurationMs, record.TotalDurationMs)
+                        .SetProperty(x => x.NodeCount, record.NodeCount)
+                        .SetProperty(x => x.OverlayCount, record.OverlayCount)
+                        .SetProperty(x => x.Error, record.Error)
+                        .SetProperty(x => x.Note, record.Note)
+                        .SetProperty(x => x.NodeReportsJson, nodesJson)
+                        .SetProperty(x => x.WorkflowJson, embeddedWorkflow)
+                        .SetProperty(x => x.OverlaysJson, overlaysJson)
+                        .SetProperty(x => x.ErrorCode, record.ErrorCode),
+                    ct);
+            if (updated == 0)
             {
-                entity = new RunTraceEntity { RunId = record.RunId };
-                db.RunTraces.Add(entity);
+                db.RunTraces.Add(new RunTraceEntity
+                {
+                    RunId = record.RunId,
+                    StartedAt = record.StartedAt,
+                    Source = record.Source,
+                    JobId = record.JobId,
+                    JobVersion = record.JobVersion,
+                    WorkflowId = record.WorkflowId,
+                    WorkflowName = record.WorkflowName,
+                    WorkflowHash = record.WorkflowHash,
+                    DependencyManifestHash = record.DependencyManifestHash,
+                    ExecutionStatus = record.ExecutionStatus,
+                    Disposition = record.Disposition,
+                    TotalDurationMs = record.TotalDurationMs,
+                    NodeCount = record.NodeCount,
+                    OverlayCount = record.OverlayCount,
+                    Error = record.Error,
+                    Note = record.Note,
+                    NodeReportsJson = nodesJson,
+                    WorkflowJson = embeddedWorkflow,
+                    OverlaysJson = overlaysJson,
+                    ErrorCode = record.ErrorCode
+                });
             }
-            entity.StartedAt = record.StartedAt;
-            entity.Source = record.Source;
-            entity.JobId = record.JobId;
-            entity.JobVersion = record.JobVersion;
-            entity.WorkflowId = record.WorkflowId;
-            entity.WorkflowName = record.WorkflowName;
-            entity.WorkflowHash = record.WorkflowHash;
-            entity.DependencyManifestHash = record.DependencyManifestHash;
-            entity.ExecutionStatus = record.ExecutionStatus;
-            entity.Disposition = record.Disposition;
-            entity.TotalDurationMs = record.TotalDurationMs;
-            entity.NodeCount = record.NodeCount;
-            entity.OverlayCount = record.OverlayCount;
-            entity.Error = record.Error;
-            entity.Note = record.Note;
-            entity.NodeReportsJson = nodesJson;
-            entity.WorkflowJson = embeddedWorkflow;
-            entity.OverlaysJson = overlaysJson;
-            entity.ErrorCode = record.ErrorCode;
 
-            foreach (var report in nodeReports.Where(x => x.ExecutionSequence > 0).OrderBy(x => x.ExecutionSequence))
-            {
-                db.RunNodeObservations.Add(new RunNodeObservationEntity
+            var observations = nodeReports
+                .Where(x => x.ExecutionSequence > 0)
+                .OrderBy(x => x.ExecutionSequence)
+                .Select(report => new RunNodeObservationEntity
                 {
                     RunId = result.RunId,
                     ExecutionSequence = report.ExecutionSequence,
@@ -189,8 +217,9 @@ public sealed partial class TraceabilityStore
                     EndOffsetMs = Math.Max(report.StartOffsetMs, report.EndOffsetMs),
                     DurationMs = Math.Max(0, report.DurationMs),
                     Error = report.Error
-                });
-            }
+                })
+                .ToList();
+            if (observations.Count > 0) db.RunNodeObservations.AddRange(observations);
 
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);

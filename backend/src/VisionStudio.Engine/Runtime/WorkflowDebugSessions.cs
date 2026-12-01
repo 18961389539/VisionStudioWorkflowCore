@@ -182,6 +182,7 @@ public sealed class WorkflowDebugSessionService(
             // Session executions share the same workflow scope as the plan they pinned.
             data.WorkflowScope = lease.Key;
             data.PipelineSegments = lease.Plan.PipelineSegments;
+            data.PipelineBranchPlans = lease.Plan.PipelineBranchPlans;
             data.ConfigureParallelDispositions(lease.Plan.ControlRegions);
 
             var risks = DebugSideEffectPolicy.FindImplicitSideEffectNodes(

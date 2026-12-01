@@ -177,13 +177,9 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
         }
         else
         {
-            CheckSize(fullPath, new FileInfo(fullPath).Length, maxMegabytes);
-            using (var probe = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                if (ImageHeaderProbe.TryRead(probe, extension, out var headerWidth, out var headerHeight))
-                    EnsurePixelBudget(headerWidth, headerHeight, maxPixels, fullPath);
-            }
-            mat = Cv2.ImRead(fullPath, colorMode);
+            var file = new FileInfo(fullPath);
+            CheckSize(fullPath, file.Length, maxMegabytes);
+            mat = LoadDecoded(fullPath, extension, file, colorMode, maxMegabytes, maxPixels);
         }
         if (mat.Empty())
         {
@@ -282,6 +278,78 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
             throw new InvalidOperationException(
                 $"image.load.pixelBudgetExceeded: '{Path.GetFileName(path)}' is {width}x{height} ({pixels} px) above maxPixels={maxPixels}. " +
                 "Downsample the file or raise maxPixels for a deliberate high-resolution batch.");
+    }
+
+    private const int DecodeCacheMaxEntries = 8;
+    private const long DecodeCacheMaxBytes = 64L * 1024 * 1024;
+    private sealed record CachedDecode(string Key, Mat Image, long Bytes);
+    private static readonly object DecodeCacheGate = new();
+    private static readonly Dictionary<string, LinkedListNode<CachedDecode>> DecodeCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<CachedDecode> DecodeCacheOrder = new();
+    private static long DecodeCacheBytes;
+
+    /// <summary>
+    /// 普通文件解码缓存（2026-12-01）：交互调试与批量重跑会对同一文件反复调用 image.load，
+    /// 此前每次都完整读盘 + 解码。按 (完整路径, 最后写入时间, 长度, 解码模式) 记忆解码结果，
+    /// 命中时返回克隆（调用方拥有并负责释放），文件被改写会因 mtime/长度变化自动失效。
+    /// 缓存有界（8 条 / 64 MB），超出后按 LRU 淘汰并释放。
+    /// </summary>
+    private static Mat LoadDecoded(string fullPath, string extension, FileInfo file, ImreadModes colorMode,
+        int maxMegabytes, int maxPixels)
+    {
+        var key = FormattableString.Invariant(
+            $"{fullPath}|{file.LastWriteTimeUtc.Ticks}|{file.Length}|{(int)colorMode}");
+        lock (DecodeCacheGate)
+        {
+            if (DecodeCache.TryGetValue(key, out var cached))
+            {
+                TouchDecodeCache(cached);
+                // 命中也要按当前节点的上限复核文件大小；像素预算仍由解码后的统一检查兜底。
+                CheckSize(fullPath, file.Length, maxMegabytes);
+                return cached.Value.Image.Clone();
+            }
+        }
+
+        using (var probe = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (ImageHeaderProbe.TryRead(probe, extension, out var headerWidth, out var headerHeight))
+                EnsurePixelBudget(headerWidth, headerHeight, maxPixels, fullPath);
+        }
+        var decoded = Cv2.ImRead(fullPath, colorMode);
+        if (decoded.Empty()) return decoded;
+
+        var cachedCopy = decoded.Clone();
+        if (!TryCacheDecoded(key, cachedCopy)) cachedCopy.Dispose();
+        return decoded;
+    }
+
+    private static bool TryCacheDecoded(string key, Mat image)
+    {
+        var bytes = image.Total() * image.ElemSize();
+        if (bytes <= 0 || bytes > DecodeCacheMaxBytes) return false;
+        lock (DecodeCacheGate)
+        {
+            if (DecodeCache.ContainsKey(key)) return false;
+            var node = DecodeCacheOrder.AddLast(new CachedDecode(key, image, bytes));
+            DecodeCache[key] = node;
+            DecodeCacheBytes += bytes;
+            while (DecodeCache.Count > DecodeCacheMaxEntries || DecodeCacheBytes > DecodeCacheMaxBytes)
+            {
+                var oldest = DecodeCacheOrder.First;
+                if (oldest is null) break;
+                DecodeCacheOrder.RemoveFirst();
+                DecodeCache.Remove(oldest.Value.Key);
+                DecodeCacheBytes -= oldest.Value.Bytes;
+                oldest.Value.Image.Dispose();
+            }
+            return true;
+        }
+    }
+
+    private static void TouchDecodeCache(LinkedListNode<CachedDecode> node)
+    {
+        DecodeCacheOrder.Remove(node);
+        DecodeCacheOrder.AddLast(node);
     }
 
     internal static FileStream OpenBounded(string path, int maxMegabytes)

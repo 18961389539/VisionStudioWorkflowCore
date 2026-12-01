@@ -25,8 +25,13 @@ public sealed class VisionPipelineExecutor(VisionNodeRuntime nodeRuntime)
         if (!data.PipelineSegments.TryGetValue(segmentId, out var nodeIds))
             throw new InvalidOperationException($"Pipeline segment '{segmentId}' was not found in the compiled execution plan.");
 
-        var branches = ParallelBranchGroups(data, nodeIds);
-        if (branches is null)
+        // 分支布局随编译计划预生成（2026-12-01）：旧实现每次进入段——循环体内就是每一轮——
+        // 都要重建 Dictionary、拼接 region::branch 字符串键并分配 record/List。计划缺失时
+        // （直接构造数据执行的测试/嵌入式路径）回退到按运行时台账推导，行为与旧实现一致。
+        var plan = data.PipelineBranchPlans.TryGetValue(segmentId, out var compiledPlan)
+            ? compiledPlan
+            : PipelineBranchPlanner.FromRuntime(data, nodeIds);
+        if (plan is null)
         {
             foreach (var nodeId in nodeIds)
             {
@@ -38,105 +43,120 @@ public sealed class VisionPipelineExecutor(VisionNodeRuntime nodeRuntime)
             return;
         }
 
-        await ExecuteBranchesAsync(data, branches, cancellationToken).ConfigureAwait(false);
+        await ExecuteBranchesAsync(data, plan, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ExecuteBranchesAsync(
         VisionWorkflowData data,
-        IReadOnlyList<BranchWork> branches,
+        PipelineBranchPlan plan,
         CancellationToken cancellationToken)
     {
-        var regionId = branches[0].RegionId;
+        var regionId = plan.RegionId;
+        var branches = plan.Branches;
         var timeoutMs = data.ParallelBranchTimeoutMs(regionId);
-        var sources = new Dictionary<string, CancellationTokenSource>(StringComparer.OrdinalIgnoreCase);
-        var timers = new List<Timer>();
+        var sources = new CancellationTokenSource?[branches.Count];
+        // 分支是否仍在执行（1/0）：区域级 Timer 用它决定超时归属——仍运行的第一个分支记
+        // timeout，其余兄弟记 sibling-timeout，与被替换掉的逐分支 Timer 归因保持一致。
+        var active = new int[branches.Count];
         Exception? firstFailure = null;
         var regionStarted = Stopwatch.GetTimestamp();
+        Timer? regionTimer = null;
 
         try
         {
-            foreach (var branch in branches)
+            for (var index = 0; index < branches.Count; index++)
             {
                 var source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                sources[branch.BranchName] = source;
+                sources[index] = source;
                 // 节点运行时要能"立刻"停掉兄弟分支，而不必等到异常冒泡到本执行器。
-                data.RegisterBranchCanceller(regionId, branch.BranchName, source.Cancel);
+                data.RegisterBranchCanceller(regionId, branches[index].BranchName, source.Cancel);
             }
 
-            var tasks = branches.Select(branch => Task.Run(async () =>
+            if (timeoutMs > 0)
             {
-                var source = sources[branch.BranchName];
-                var token = source.Token;
-                data.MarkBranchRunning(regionId, branch.BranchName);
-                var started = Stopwatch.GetTimestamp();
-                Timer? timer = null;
-                try
+                // 超时是区域级的：所有分支共享同一个 branchTimeoutMs，一个 Timer 足够。
+                // 旧实现给每个分支各建一个 Timer + 闭包，并行区域在循环里每轮都会重复分配。
+                regionTimer = new Timer(_ =>
                 {
-                    if (timeoutMs > 0)
+                    try
                     {
-                        // 超时原因必须在取消前写入：节点侧要靠它区分"兄弟失败"与"本分支超时"。
-                        timer = new Timer(_ =>
+                        var attributed = false;
+                        for (var index = 0; index < branches.Count; index++)
                         {
-                            try
-                            {
-                                data.RequestBranchCancellation(regionId, branch.BranchName, ParallelCancellationReasons.Timeout);
-                                source.Cancel();
-                                // 超时的分支同样让区域无法产出有效结果：兄弟分支没有继续跑完的意义。
-                                foreach (var sibling in branches)
-                                {
-                                    if (ReferenceEquals(sibling, branch)) continue;
-                                    data.RequestBranchCancellation(regionId, sibling.BranchName, ParallelCancellationReasons.SiblingTimedOut);
-                                    try { sources[sibling.BranchName].Cancel(); }
-                                    catch (ObjectDisposedException) { /* 兄弟已结束 */ }
-                                }
-                            }
-                            catch (ObjectDisposedException) { /* 运行已结束，竞态可忽略 */ }
-                        }, null, timeoutMs, Timeout.Infinite);
-                        lock (timers) timers.Add(timer);
+                            if (Volatile.Read(ref active[index]) == 0) continue;
+                            // 超时原因必须在取消前写入：节点侧要靠它区分"兄弟失败"与"本分支超时"。
+                            data.RequestBranchCancellation(regionId, branches[index].BranchName,
+                                attributed
+                                    ? ParallelCancellationReasons.SiblingTimedOut
+                                    : ParallelCancellationReasons.Timeout);
+                            attributed = true;
+                        }
+                        for (var index = 0; index < sources.Length; index++)
+                        {
+                            try { sources[index]!.Cancel(); }
+                            catch (ObjectDisposedException) { /* 分支已结束 */ }
+                        }
                     }
+                    catch (ObjectDisposedException) { /* 运行已结束，竞态可忽略 */ }
+                }, null, timeoutMs, Timeout.Infinite);
+            }
 
-                    foreach (var nodeId in branch.NodeIds)
+            var tasks = new Task[branches.Count];
+            for (var index = 0; index < branches.Count; index++)
+            {
+                var branchIndex = index;
+                var branch = branches[index];
+                tasks[index] = Task.Run(async () =>
+                {
+                    var token = sources[branchIndex]!.Token;
+                    Volatile.Write(ref active[branchIndex], 1);
+                    data.MarkBranchRunning(regionId, branch.BranchName);
+                    var started = Stopwatch.GetTimestamp();
+                    try
                     {
-                        token.ThrowIfCancellationRequested();
-                        var outcome = await nodeRuntime.ExecuteAsync(data, nodeId, token).ConfigureAwait(false);
-                        if (data.Halted || outcome == VisionNodeRuntimeOutcome.HaltedBefore) break;
+                        foreach (var nodeId in branch.NodeIds)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            var outcome = await nodeRuntime.ExecuteAsync(data, nodeId, token).ConfigureAwait(false);
+                            if (data.Halted || outcome == VisionNodeRuntimeOutcome.HaltedBefore) break;
+                        }
+                        data.CompleteBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                     }
-                    data.CompleteBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    // 兄弟失败或本分支超时：记录为 cancelled，不抢占根因归因。
-                    var reason = ResolveCancellationReason(data, regionId, branch, timeoutMs);
-                    data.CancelBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, reason);
-                    // 已取消的分支不会再被 Join 消费；释放其图像等输出资源，避免等待运行结束才回收。
-                    data.ReleaseBranchResources(regionId, branch.BranchName);
-                }
-                catch (Exception ex)
-                {
-                    data.FailBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, ex.Message);
-                    data.ReleaseBranchResources(regionId, branch.BranchName);
-                    Interlocked.CompareExchange(ref firstFailure, ex, null);
-                    foreach (var sibling in branches)
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
-                        if (ReferenceEquals(sibling, branch)) continue;
-                        data.RequestBranchCancellation(regionId, sibling.BranchName, ParallelCancellationReasons.SiblingFailed);
-                        try { sources[sibling.BranchName].Cancel(); }
-                        catch (ObjectDisposedException) { /* 兄弟已结束 */ }
+                        // 兄弟失败或本分支超时：记录为 cancelled，不抢占根因归因。
+                        var reason = ResolveCancellationReason(data, regionId, branch, timeoutMs);
+                        data.CancelBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, reason);
+                        // 已取消的分支不会再被 Join 消费；释放其图像等输出资源，避免等待运行结束才回收。
+                        data.ReleaseBranchResources(regionId, branch.BranchName);
                     }
-                }
-                finally
-                {
-                    timer?.Dispose();
-                    data.UnregisterBranchCanceller(regionId, branch.BranchName);
-                }
-            }, CancellationToken.None));
+                    catch (Exception ex)
+                    {
+                        data.FailBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, ex.Message);
+                        data.ReleaseBranchResources(regionId, branch.BranchName);
+                        Interlocked.CompareExchange(ref firstFailure, ex, null);
+                        for (var sibling = 0; sibling < branches.Count; sibling++)
+                        {
+                            if (sibling == branchIndex) continue;
+                            data.RequestBranchCancellation(regionId, branches[sibling].BranchName, ParallelCancellationReasons.SiblingFailed);
+                            try { sources[sibling]!.Cancel(); }
+                            catch (ObjectDisposedException) { /* 兄弟已结束 */ }
+                        }
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref active[branchIndex], 0);
+                        data.UnregisterBranchCanceller(regionId, branch.BranchName);
+                    }
+                }, CancellationToken.None);
+            }
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
         }
         finally
         {
-            foreach (var timer in timers) timer.Dispose();
-            foreach (var source in sources.Values) source.Dispose();
+            regionTimer?.Dispose();
+            foreach (var source in sources) source?.Dispose();
         }
 
         // 失败优先：异常链路必须原样上行（NodeTimeoutException / IntentionalWorkflowFailureException
@@ -146,7 +166,7 @@ public sealed class VisionPipelineExecutor(VisionNodeRuntime nodeRuntime)
         ThrowIfBranchTimedOut(data, regionId, timeoutMs, Stopwatch.GetElapsedTime(regionStarted));
     }
 
-    private static string ResolveCancellationReason(VisionWorkflowData data, string regionId, BranchWork branch, int timeoutMs)
+    private static string ResolveCancellationReason(VisionWorkflowData data, string regionId, PipelineBranchWork branch, int timeoutMs)
     {
         if (branch.NodeIds.Count > 0 && data.CancellationReasonForNode(branch.NodeIds[0]) is { } recorded) return recorded;
         return timeoutMs > 0 ? ParallelCancellationReasons.Timeout : ParallelCancellationReasons.RunCancelled;
@@ -172,26 +192,82 @@ public sealed class VisionPipelineExecutor(VisionNodeRuntime nodeRuntime)
         data.RecordFault(regionId, failure);
         ExceptionDispatchInfo.Capture(failure).Throw();
     }
+}
 
-    /// <summary>段内节点全部属于同一并行区域的 ≥2 个不同分支时返回分支分组；否则返回 null（保持顺序执行）。</summary>
-    private static List<BranchWork>? ParallelBranchGroups(VisionWorkflowData data, IReadOnlyList<string> nodeIds)
+/// <summary>一个并行分支在编译计划里的固定成员（分支名 + 节点顺序）。</summary>
+public sealed record PipelineBranchWork(string BranchName, IReadOnlyList<string> NodeIds);
+
+/// <summary>一个流水线段内预编译好的并行分支布局；不存在的段表示按顺序执行。</summary>
+public sealed record PipelineBranchPlan(string RegionId, IReadOnlyList<PipelineBranchWork> Branches);
+
+/// <summary>
+/// 编译期推导流水线段的分支布局（2026-12-01）。判定口径与旧运行期实现逐条一致：
+/// 段内所有节点必须属于同一个 Parallel 区域且至少两条分支，否则该段保持顺序执行。
+/// </summary>
+public static class PipelineBranchPlanner
+{
+    public static IReadOnlyDictionary<string, PipelineBranchPlan> Build(
+        IReadOnlyList<StructuredControlRegion> regions,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> segments)
     {
-        var groups = new Dictionary<string, BranchWork>(StringComparer.OrdinalIgnoreCase);
-        string? regionId = null;
-        foreach (var nodeId in nodeIds)
-        {
-            if (!data.ParallelDispositions.TryGetBranchScope(nodeId, out var nodeRegionId, out var branchName))
-                return null;
-            // 一个流水线段只承载一个并行区域；跨区域融合会让取消语义无法界定。
-            if (regionId is null) regionId = nodeRegionId;
-            else if (!regionId.Equals(nodeRegionId, StringComparison.OrdinalIgnoreCase)) return null;
+        var plans = new Dictionary<string, PipelineBranchPlan>(StringComparer.OrdinalIgnoreCase);
+        if (segments.Count == 0) return plans;
 
-            var key = $"{nodeRegionId}::{branchName}";
-            if (!groups.TryGetValue(key, out var group)) groups[key] = group = new BranchWork(nodeRegionId, branchName, []);
-            group.NodeIds.Add(nodeId);
-        }
-        return groups.Count > 1 ? [.. groups.Values] : null;
+        // 与 ParallelDispositionTracker.FromRegions 同口径：嵌套时内层区域覆盖外层。
+        var scopes = new Dictionary<string, (string RegionId, string BranchName)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var region in regions
+                     .Where(x => x.Kind.Equals("Parallel", StringComparison.OrdinalIgnoreCase))
+                     .OrderBy(x => x.Depth))
+            foreach (var (branchName, nodeIds) in region.BranchNodeIds)
+                foreach (var nodeId in nodeIds)
+                    scopes[nodeId] = (region.ControlNodeId, branchName);
+        if (scopes.Count == 0) return plans;
+
+        foreach (var (segmentId, nodeIds) in segments)
+            if (FromScopes(scopes, nodeIds) is { } plan)
+                plans[segmentId] = plan;
+        return plans;
     }
 
-    private sealed record BranchWork(string RegionId, string BranchName, List<string> NodeIds);
+    /// <summary>计划未携带布局时，按运行期台账推导（直接构造数据执行的测试/嵌入式路径）。</summary>
+    internal static PipelineBranchPlan? FromRuntime(VisionWorkflowData data, IReadOnlyList<string> nodeIds)
+    {
+        var scopes = new Dictionary<string, (string RegionId, string BranchName)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var nodeId in nodeIds)
+            if (data.ParallelDispositions.TryGetBranchScope(nodeId, out var regionId, out var branchName))
+                scopes[nodeId] = (regionId, branchName);
+        return FromScopes(scopes, nodeIds);
+    }
+
+    private static PipelineBranchPlan? FromScopes(
+        Dictionary<string, (string RegionId, string BranchName)> scopes,
+        IReadOnlyList<string> nodeIds)
+    {
+        string? regionId = null;
+        var slots = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var names = new List<string>();
+        var nodeLists = new List<List<string>>();
+        foreach (var nodeId in nodeIds)
+        {
+            if (!scopes.TryGetValue(nodeId, out var scope)) return null;
+            // 一个流水线段只承载一个并行区域；跨区域融合会让取消语义无法界定。
+            if (regionId is null) regionId = scope.RegionId;
+            else if (!regionId.Equals(scope.RegionId, StringComparison.OrdinalIgnoreCase)) return null;
+
+            if (!slots.TryGetValue(scope.BranchName, out var slot))
+            {
+                slot = nodeLists.Count;
+                slots[scope.BranchName] = slot;
+                names.Add(scope.BranchName);
+                nodeLists.Add([]);
+            }
+            nodeLists[slot].Add(nodeId);
+        }
+        if (nodeLists.Count <= 1) return null;
+
+        var branches = new PipelineBranchWork[names.Count];
+        for (var index = 0; index < names.Count; index++)
+            branches[index] = new PipelineBranchWork(names[index], nodeLists[index]);
+        return new PipelineBranchPlan(regionId!, branches);
+    }
 }

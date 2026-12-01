@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using JLVisionLib;
@@ -460,12 +461,27 @@ internal static partial class JLVisionMatching
         return samples;
     }
 
+    /// <summary>
+    /// 模板像素指纹按 Mat 实例弱引用记忆（2026-12-01）：旧实现每次调用都对整幅模板
+    /// Marshal.Copy + SHA-256，即使同一个 Mat 在同一/多次执行中重复参与模型缓存键计算。
+    /// 模板图像按不可变快照使用；实例被回收时记忆随之消失。
+    /// </summary>
+    private static readonly ConditionalWeakTable<Mat, string> TemplateFingerprints = new();
+
     private static string Key(Mat template, bool shape, double range, double step, double x, double y, int levels = 0,
         double scaleMin = 1, double scaleMax = 1, double scaleStep = 0, bool ignorePolarity = false, int minContrast = 5,
         double scaleXMin = 1, double scaleXMax = 1, double scaleYMin = 1, double scaleYMax = 1, string clutterConfig = "")
     {
-        using var packed = template.IsContinuous() ? null : template.Clone(); var buffer = packed ?? template;
-        var bytes = new byte[checked((int)(buffer.Total() * buffer.ElemSize()))]; Marshal.Copy(buffer.Data, bytes, 0, bytes.Length);
-        return FormattableString.Invariant($"{shape}:{buffer.Width}:{buffer.Height}:{buffer.Type()}:{range:R}:{step:R}:{x:R}:{y:R}:{levels}:{scaleMin:R}:{scaleMax:R}:{scaleStep:R}:{scaleXMin:R}:{scaleXMax:R}:{scaleYMin:R}:{scaleYMax:R}:{ignorePolarity}:{minContrast}:{clutterConfig}:{Convert.ToHexString(SHA256.HashData(bytes))}");
+        var fingerprint = TemplateFingerprints.GetValue(template, static mat => ContentFingerprint(mat));
+        return FormattableString.Invariant($"{shape}:{template.Width}:{template.Height}:{template.Type()}:{range:R}:{step:R}:{x:R}:{y:R}:{levels}:{scaleMin:R}:{scaleMax:R}:{scaleStep:R}:{scaleXMin:R}:{scaleXMax:R}:{scaleYMin:R}:{scaleYMax:R}:{ignorePolarity}:{minContrast}:{clutterConfig}:{fingerprint}");
+    }
+
+    private static string ContentFingerprint(Mat template)
+    {
+        using var packed = template.IsContinuous() ? null : template.Clone();
+        var buffer = packed ?? template;
+        var bytes = new byte[checked((int)(buffer.Total() * buffer.ElemSize()))];
+        Marshal.Copy(buffer.Data, bytes, 0, bytes.Length);
+        return Convert.ToHexString(SHA256.HashData(bytes));
     }
 }

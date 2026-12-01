@@ -36,21 +36,37 @@ internal static class NodeOutputContracts
     internal static NodeExecutorResult Telemetry(NodeDefinition node, NodeCatalogItem catalog, NodeExecutorResult result, double elapsedMs)
     {
         if (catalog.PluginId != "builtin") return result;
-        var outputs = result.Outputs.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
-        foreach (var port in catalog.Outputs.Where(port => !outputs.ContainsKey(port.Name)))
+
+        // 只有目录声明的派生端口确实缺失时才复制输出字典（2026-12-01）：旧实现每个内置节点
+        // 每帧都无条件 ToDictionary 全量复制 + 一次 LINQ 枚举，即使执行器已经返回了全部端口。
+        Dictionary<string, VisionValue>? filled = null;
+        foreach (var port in catalog.Outputs)
         {
-            switch (port.Name)
+            if (port.Name is not ("warningCount" or "attemptCount" or "elapsedMs" or "diagnostics")) continue;
+            if (HasPort(filled ?? (IReadOnlyDictionary<string, VisionValue>)result.Outputs, port.Name)) continue;
+
+            var value = port.Name switch
             {
-                case "warningCount": outputs[port.Name] = VisionValue.Integer(Count("warningCount", 0)); break;
-                case "attemptCount": outputs[port.Name] = VisionValue.Integer(Count("attemptCount", Count("attempts", 1))); break;
-                case "elapsedMs": outputs[port.Name] = VisionValue.Double(elapsedMs); break;
-                case "diagnostics":
-                    outputs[port.Name] = VisionValue.String(result.Summary.TryGetValue("diagnostics", out var diagnostic) && diagnostic is string text
-                        ? text : System.Text.Json.JsonSerializer.Serialize(new { node = node.Type, valid = true, elapsedMs }));
-                    break;
-            }
+                "warningCount" => VisionValue.Integer(Count("warningCount", 0)),
+                "attemptCount" => VisionValue.Integer(Count("attemptCount", Count("attempts", 1))),
+                "elapsedMs" => VisionValue.Double(elapsedMs),
+                _ => VisionValue.String(result.Summary.TryGetValue("diagnostics", out var diagnostic) && diagnostic is string text
+                    ? text : System.Text.Json.JsonSerializer.Serialize(new { node = node.Type, valid = true, elapsedMs }))
+            };
+            filled ??= new Dictionary<string, VisionValue>(result.Outputs, StringComparer.OrdinalIgnoreCase);
+            filled[port.Name] = value;
         }
-        return result with { Outputs = outputs };
+        return filled is null ? result : result with { Outputs = filled };
+
+        // 旧实现先把输出复制成 OrdinalIgnoreCase 字典再判存在；这里保持同一口径，
+        // 避免大小写不同但语义相同的端口被重复补一遍。
+        static bool HasPort(IReadOnlyDictionary<string, VisionValue> outputs, string name)
+        {
+            if (outputs.ContainsKey(name)) return true;
+            foreach (var key in outputs.Keys)
+                if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
 
         long Count(string key, long fallback)
         {

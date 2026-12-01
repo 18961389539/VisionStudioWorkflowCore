@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Text.Json;
 using VisionStudio.Engine.Algorithms;
@@ -693,9 +694,12 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         new Dictionary<string, VisionValueSnapshot>(0, StringComparer.OrdinalIgnoreCase);
 
     private static IReadOnlyDictionary<string, VisionValueSnapshot> SnapshotValues(IReadOnlyDictionary<string, VisionValue> values)
-        => values.Count == 0
-            ? EmptySnapshotValues
-            : values.ToDictionary(x => x.Key, x => SnapshotValue(x.Value), StringComparer.OrdinalIgnoreCase);
+    {
+        if (values.Count == 0) return EmptySnapshotValues;
+        var snapshots = new Dictionary<string, VisionValueSnapshot>(values.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in values) snapshots[pair.Key] = SnapshotValue(pair.Value);
+        return snapshots;
+    }
 
     private static VisionValueSnapshot SnapshotValue(VisionValue value)
     {
@@ -707,8 +711,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         if (value.Value is IVisionImage image)
             return new VisionValueSnapshot(value.Type.ToString(), $"Image {image.Width}x{image.Height}", new { image.Width, image.Height });
         if (value.Value is IReadOnlyList<VisionContour> contours)
-            return new VisionValueSnapshot(value.Type.ToString(), $"Contours {contours.Count}",
-                contours.Select(contour => contour with { NativeSnapshot = null }).ToArray());
+            return new VisionValueSnapshot(value.Type.ToString(), $"Contours {contours.Count}", new LazyContourSnapshot(contours));
         if (value.Value is IVisionFrameSet frameSet)
             return new VisionValueSnapshot(value.Type.ToString(), $"FrameSet {frameSet.GroupId} · {frameSet.Images.Count} cameras · {frameSet.TriggerSkewUs:0.###} us", new
             {
@@ -732,6 +735,34 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             _ => value.Value.ToString()
         };
         return new VisionValueSnapshot(value.Type.ToString(), value.Value.ToString() ?? value.Type.ToString(), payload);
+    }
+
+    /// <summary>
+    /// 轮廓快照的延迟视图（2026-12-01）：旧实现每个节点每帧都为每条轮廓执行一次
+    /// <c>with { NativeSnapshot = null }</c> 复制；这里只建一个包装对象，逐条复制推迟到
+    /// 报告被序列化或读取时（生产 OK 周期的 trace 只保留前 100 条，多数复制因此完全省掉）。
+    /// 轮廓列表在节点产出后不再变更，且复制只清空托管快照引用、不解引用原生句柄，
+    /// 因此运行资源释放后再枚举同样安全。
+    /// </summary>
+    private sealed class LazyContourSnapshot(IReadOnlyList<VisionContour> source) : IReadOnlyList<VisionContour>
+    {
+        private VisionContour[]? _materialized;
+
+        public int Count => source.Count;
+        public VisionContour this[int index] => Materialize()[index];
+
+        public IEnumerator<VisionContour> GetEnumerator() => ((IEnumerable<VisionContour>)Materialize()).GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        private VisionContour[] Materialize()
+        {
+            var existing = Volatile.Read(ref _materialized);
+            if (existing is not null) return existing;
+            var copy = new VisionContour[source.Count];
+            for (var index = 0; index < copy.Length; index++)
+                copy[index] = source[index] with { NativeSnapshot = null };
+            return Interlocked.CompareExchange(ref _materialized, copy, null) ?? copy;
+        }
     }
 
     private static VisionValueSnapshot SnapshotRoi(VisionRoi roi)

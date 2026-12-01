@@ -47,6 +47,7 @@ public sealed class WorkflowCoreVisionRunner(
             // instances, a different workflow (or edited content) never does.
             data.WorkflowScope = planLease.Key;
             data.PipelineSegments = compiled.PipelineSegments;
+            data.PipelineBranchPlans = compiled.PipelineBranchPlans;
             data.ConfigureParallelDispositions(compiled.ControlRegions);
             data.ConfigureTryRetryEligibility(compiled.TryRetryEligibility);
             EnsureDebugSideEffectsAllowed(workflow, compiled.OrderedNodeIds, options, plans);

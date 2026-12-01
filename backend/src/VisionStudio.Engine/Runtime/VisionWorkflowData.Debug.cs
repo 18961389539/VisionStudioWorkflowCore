@@ -23,6 +23,14 @@ public sealed partial class VisionWorkflowData
 
     public StepDebugDecision BeforeNode(string nodeId)
     {
+        // 生产 Full 模式没有断点、强制执行或恢复跳过：直接放行（2026-12-01）。
+        // 旧实现每个节点都要取 _debugGate，并行分支会在这个全局锁上互相串行。
+        if (DebugMode == DebugRunMode.Full &&
+            Volatile.Read(ref _forceExecuteNodeId) is null &&
+            !Volatile.Read(ref _resumeSkipCompleted) &&
+            !Halted)
+            return StepDebugDecision.Execute;
+
         lock (_debugGate)
         {
             if (_forceExecuteNodeId is { } forced && forced.Equals(nodeId, StringComparison.OrdinalIgnoreCase))
@@ -66,6 +74,9 @@ public sealed partial class VisionWorkflowData
 
     public void AfterNode(string nodeId)
     {
+        // 只有 RunNode 模式会在目标节点执行后暂停；Full/断点模式下这里不产生任何状态变化。
+        if (DebugMode != DebugRunMode.RunNode) return;
+
         lock (_debugGate)
         {
             if (DebugMode == DebugRunMode.RunNode && nodeId.Equals(TargetNodeId, StringComparison.OrdinalIgnoreCase))
