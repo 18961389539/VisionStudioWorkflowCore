@@ -1,0 +1,124 @@
+{
+  "id": "demo-repeat",
+  "name": "Repeat Loop with Delay",
+  "nodes": [
+    {
+      "id": "seed-1",
+      "type": "value.number",
+      "name": "Start",
+      "position": { "x": 40, "y": 200 },
+      "parameters": { "value": 0 }
+    },
+    {
+      "id": "loop-1",
+      "type": "flow.repeat",
+      "name": "Repeat 3 Times",
+      "position": { "x": 340, "y": 200 },
+      "parameters": {
+        "count": 3,
+        "maxWallClockMs": 60000
+      }
+    },
+    {
+      "id": "delay-1",
+      "type": "flow.delay",
+      "name": "Station Settle Delay",
+      "position": { "x": 660, "y": 100 },
+      "parameters": {
+        "delayMs": 100,
+        "maxDelayMs": 600000,
+        "precision": "standard"
+      }
+    },
+    {
+      "id": "loop-end-1",
+      "type": "flow.loopEnd",
+      "name": "Loop End",
+      "position": { "x": 960, "y": 100 },
+      "parameters": {}
+    },
+    {
+      "id": "final-range-1",
+      "type": "value.range",
+      "name": "Iteration Count Check",
+      "position": { "x": 660, "y": 400 },
+      "parameters": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "id": "result-1",
+      "type": "flow.result",
+      "name": "Result / Disposition",
+      "position": { "x": 960, "y": 400 },
+      "parameters": {}
+    }
+  ],
+  "edges": [
+    {
+      "id": "c1",
+      "sourceNodeId": "seed-1",
+      "sourcePort": "next",
+      "targetNodeId": "loop-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c2",
+      "sourceNodeId": "loop-1",
+      "sourcePort": "body",
+      "targetNodeId": "delay-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c3",
+      "sourceNodeId": "delay-1",
+      "sourcePort": "next",
+      "targetNodeId": "loop-end-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c4",
+      "sourceNodeId": "loop-end-1",
+      "sourcePort": "repeat",
+      "targetNodeId": "loop-1",
+      "targetPort": "repeat",
+      "kind": "control"
+    },
+    {
+      "id": "c5",
+      "sourceNodeId": "loop-1",
+      "sourcePort": "done",
+      "targetNodeId": "final-range-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c6",
+      "sourceNodeId": "final-range-1",
+      "sourcePort": "next",
+      "targetNodeId": "result-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d1",
+      "sourceNodeId": "loop-1",
+      "sourcePort": "total",
+      "targetNodeId": "final-range-1",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "d2",
+      "sourceNodeId": "final-range-1",
+      "sourcePort": "pass",
+      "targetNodeId": "result-1",
+      "targetPort": "pass",
+      "kind": "data"
+    }
+  ]
+}

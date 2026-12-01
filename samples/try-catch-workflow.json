@@ -1,0 +1,199 @@
+{
+  "id": "demo-try",
+  "name": "Try Catch Arithmetic",
+  "nodes": [
+    {
+      "id": "seed-1",
+      "type": "value.number",
+      "name": "Start",
+      "position": { "x": 40, "y": 200 },
+      "parameters": { "value": 0 }
+    },
+    {
+      "id": "try-1",
+      "type": "flow.try",
+      "name": "Guarded Division",
+      "position": { "x": 320, "y": 200 },
+      "parameters": {
+        "maxRetries": 1,
+        "retryDelayMs": 100,
+        "backoff": "fixed",
+        "failurePolicy": "route"
+      }
+    },
+    {
+      "id": "numerator-1",
+      "type": "value.number",
+      "name": "Numerator 10",
+      "position": { "x": 620, "y": 60 },
+      "parameters": { "value": 10 }
+    },
+    {
+      "id": "denominator-1",
+      "type": "value.number",
+      "name": "Denominator 2",
+      "position": { "x": 620, "y": 200 },
+      "parameters": { "value": 2 }
+    },
+    {
+      "id": "divide-1",
+      "type": "value.arithmetic",
+      "name": "Divide",
+      "position": { "x": 900, "y": 120 },
+      "parameters": { "op": "divide" }
+    },
+    {
+      "id": "success-range-1",
+      "type": "value.range",
+      "name": "Expect 5",
+      "position": { "x": 1180, "y": 60 },
+      "parameters": {
+        "min": 5,
+        "max": 5
+      }
+    },
+    {
+      "id": "error-log-1",
+      "type": "flow.log",
+      "name": "Log Failure",
+      "position": { "x": 1180, "y": 320 },
+      "parameters": { "level": "error" }
+    },
+    {
+      "id": "merge-1",
+      "type": "flow.merge",
+      "name": "Merge",
+      "position": { "x": 1460, "y": 200 },
+      "parameters": {}
+    },
+    {
+      "id": "result-1",
+      "type": "flow.result",
+      "name": "Result / Disposition",
+      "position": { "x": 1740, "y": 200 },
+      "parameters": {}
+    }
+  ],
+  "edges": [
+    {
+      "id": "c1",
+      "sourceNodeId": "seed-1",
+      "sourcePort": "next",
+      "targetNodeId": "try-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c2",
+      "sourceNodeId": "try-1",
+      "sourcePort": "body",
+      "targetNodeId": "numerator-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c3",
+      "sourceNodeId": "numerator-1",
+      "sourcePort": "next",
+      "targetNodeId": "denominator-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c4",
+      "sourceNodeId": "denominator-1",
+      "sourcePort": "next",
+      "targetNodeId": "divide-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c5",
+      "sourceNodeId": "try-1",
+      "sourcePort": "success",
+      "targetNodeId": "success-range-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c6",
+      "sourceNodeId": "try-1",
+      "sourcePort": "error",
+      "targetNodeId": "error-log-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c7",
+      "sourceNodeId": "divide-1",
+      "sourcePort": "next",
+      "targetNodeId": "merge-1",
+      "targetPort": "case1",
+      "kind": "control"
+    },
+    {
+      "id": "c8",
+      "sourceNodeId": "success-range-1",
+      "sourcePort": "next",
+      "targetNodeId": "merge-1",
+      "targetPort": "case2",
+      "kind": "control"
+    },
+    {
+      "id": "c9",
+      "sourceNodeId": "error-log-1",
+      "sourcePort": "next",
+      "targetNodeId": "merge-1",
+      "targetPort": "default",
+      "kind": "control"
+    },
+    {
+      "id": "c10",
+      "sourceNodeId": "merge-1",
+      "sourcePort": "next",
+      "targetNodeId": "result-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d1",
+      "sourceNodeId": "numerator-1",
+      "sourcePort": "value",
+      "targetNodeId": "divide-1",
+      "targetPort": "a",
+      "kind": "data"
+    },
+    {
+      "id": "d2",
+      "sourceNodeId": "denominator-1",
+      "sourcePort": "value",
+      "targetNodeId": "divide-1",
+      "targetPort": "b",
+      "kind": "data"
+    },
+    {
+      "id": "d3",
+      "sourceNodeId": "divide-1",
+      "sourcePort": "result",
+      "targetNodeId": "success-range-1",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "d4",
+      "sourceNodeId": "try-1",
+      "sourcePort": "errorMessage",
+      "targetNodeId": "error-log-1",
+      "targetPort": "message",
+      "kind": "data"
+    },
+    {
+      "id": "d5",
+      "sourceNodeId": "try-1",
+      "sourcePort": "succeeded",
+      "targetNodeId": "result-1",
+      "targetPort": "pass",
+      "kind": "data"
+    }
+  ]
+}

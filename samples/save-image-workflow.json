@@ -1,0 +1,180 @@
+{
+  "id": "demo-save-image",
+  "name": "Save Image and Result",
+  "nodes": [
+    {
+      "id": "source-1",
+      "type": "image.synthetic",
+      "name": "Synthetic Image",
+      "position": { "x": 40, "y": 200 },
+      "parameters": {
+        "width": 640,
+        "height": 480,
+        "centerX": 320,
+        "centerY": 240,
+        "radius": 80
+      }
+    },
+    {
+      "id": "threshold-1",
+      "type": "image.threshold",
+      "name": "Threshold",
+      "position": { "x": 320, "y": 200 },
+      "parameters": {
+        "threshold": 128
+      }
+    },
+    {
+      "id": "blobs-1",
+      "type": "measure.blobs",
+      "name": "Blob Analysis",
+      "position": { "x": 600, "y": 200 },
+      "parameters": {
+        "minArea": 500
+      }
+    },
+    {
+      "id": "save-1",
+      "type": "output.saveImage",
+      "name": "Archive Binary Image",
+      "position": { "x": 900, "y": 200 },
+      "parameters": {
+        "path": "artifacts/samples/save-image-demo.png",
+        "namingMode": "fixed",
+        "resultMode": "all",
+        "format": "png",
+        "colorMode": "asIs",
+        "conflictPolicy": "overwrite",
+        "createDirectories": true
+      }
+    },
+    {
+      "id": "export-1",
+      "type": "output.exportResult",
+      "name": "Export Blob Area",
+      "position": { "x": 1240, "y": 200 },
+      "parameters": {
+        "path": "artifacts/samples/save-image-result.json",
+        "format": "json",
+        "pretty": true,
+        "conflictPolicy": "overwrite",
+        "createDirectories": true
+      }
+    },
+    {
+      "id": "range-1",
+      "type": "value.range",
+      "name": "Area Check",
+      "position": { "x": 1560, "y": 200 },
+      "parameters": {
+        "min": 500,
+        "max": 1000000000
+      }
+    },
+    {
+      "id": "result-1",
+      "type": "flow.result",
+      "name": "Result / Disposition",
+      "position": { "x": 1840, "y": 200 },
+      "parameters": {}
+    }
+  ],
+  "edges": [
+    {
+      "id": "c1",
+      "sourceNodeId": "source-1",
+      "sourcePort": "next",
+      "targetNodeId": "threshold-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d1",
+      "sourceNodeId": "source-1",
+      "sourcePort": "image",
+      "targetNodeId": "threshold-1",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "c2",
+      "sourceNodeId": "threshold-1",
+      "sourcePort": "next",
+      "targetNodeId": "blobs-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d2",
+      "sourceNodeId": "threshold-1",
+      "sourcePort": "image",
+      "targetNodeId": "blobs-1",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "c3",
+      "sourceNodeId": "blobs-1",
+      "sourcePort": "next",
+      "targetNodeId": "save-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d3",
+      "sourceNodeId": "threshold-1",
+      "sourcePort": "image",
+      "targetNodeId": "save-1",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "c4",
+      "sourceNodeId": "save-1",
+      "sourcePort": "next",
+      "targetNodeId": "export-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d4",
+      "sourceNodeId": "blobs-1",
+      "sourcePort": "area",
+      "targetNodeId": "export-1",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "c5",
+      "sourceNodeId": "export-1",
+      "sourcePort": "next",
+      "targetNodeId": "range-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d5",
+      "sourceNodeId": "blobs-1",
+      "sourcePort": "area",
+      "targetNodeId": "range-1",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "c6",
+      "sourceNodeId": "range-1",
+      "sourcePort": "next",
+      "targetNodeId": "result-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d6",
+      "sourceNodeId": "range-1",
+      "sourcePort": "pass",
+      "targetNodeId": "result-1",
+      "targetPort": "pass",
+      "kind": "data"
+    }
+  ]
+}

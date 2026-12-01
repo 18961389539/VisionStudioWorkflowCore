@@ -1,0 +1,195 @@
+{
+  "id": "demo-if-boolean",
+  "name": "Boolean Branch",
+  "nodes": [
+    {
+      "id": "source-1",
+      "type": "image.synthetic",
+      "name": "Synthetic Image",
+      "position": { "x": 40, "y": 200 },
+      "parameters": {
+        "width": 640,
+        "height": 480,
+        "centerX": 320,
+        "centerY": 240,
+        "radius": 80
+      }
+    },
+    {
+      "id": "threshold-1",
+      "type": "image.threshold",
+      "name": "Threshold",
+      "position": { "x": 320, "y": 200 },
+      "parameters": { "threshold": 128 }
+    },
+    {
+      "id": "blobs-1",
+      "type": "measure.blobs",
+      "name": "Blob Analysis",
+      "position": { "x": 600, "y": 200 },
+      "parameters": { "minArea": 1000 }
+    },
+    {
+      "id": "range-1",
+      "type": "value.range",
+      "name": "Area In Range",
+      "position": { "x": 880, "y": 200 },
+      "parameters": {
+        "min": 1000,
+        "max": 1000000000
+      }
+    },
+    {
+      "id": "if-1",
+      "type": "flow.ifBoolean",
+      "name": "Branch On Area",
+      "position": { "x": 1160, "y": 200 },
+      "parameters": {
+        "trueLabel": "in-range",
+        "falseLabel": "out-of-range"
+      }
+    },
+    {
+      "id": "log-true-1",
+      "type": "flow.log",
+      "name": "In Range Log",
+      "position": { "x": 1440, "y": 70 },
+      "parameters": { "level": "info", "message": "Part area is in range" }
+    },
+    {
+      "id": "log-false-1",
+      "type": "flow.log",
+      "name": "Out Of Range Log",
+      "position": { "x": 1440, "y": 340 },
+      "parameters": { "level": "warning", "message": "Part area is out of range" }
+    },
+    {
+      "id": "join-1",
+      "type": "flow.join",
+      "name": "Join",
+      "position": { "x": 1740, "y": 200 },
+      "parameters": {}
+    },
+    {
+      "id": "result-1",
+      "type": "flow.result",
+      "name": "Result / Disposition",
+      "position": { "x": 2020, "y": 200 },
+      "parameters": {}
+    }
+  ],
+  "edges": [
+    {
+      "id": "c1",
+      "sourceNodeId": "source-1",
+      "sourcePort": "next",
+      "targetNodeId": "threshold-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d1",
+      "sourceNodeId": "source-1",
+      "sourcePort": "image",
+      "targetNodeId": "threshold-1",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "c2",
+      "sourceNodeId": "threshold-1",
+      "sourcePort": "next",
+      "targetNodeId": "blobs-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d2",
+      "sourceNodeId": "threshold-1",
+      "sourcePort": "image",
+      "targetNodeId": "blobs-1",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "c3",
+      "sourceNodeId": "blobs-1",
+      "sourcePort": "next",
+      "targetNodeId": "range-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d3",
+      "sourceNodeId": "blobs-1",
+      "sourcePort": "area",
+      "targetNodeId": "range-1",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "c4",
+      "sourceNodeId": "range-1",
+      "sourcePort": "next",
+      "targetNodeId": "if-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d4",
+      "sourceNodeId": "range-1",
+      "sourcePort": "pass",
+      "targetNodeId": "if-1",
+      "targetPort": "condition",
+      "kind": "data"
+    },
+    {
+      "id": "c5",
+      "sourceNodeId": "if-1",
+      "sourcePort": "true",
+      "targetNodeId": "log-true-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c6",
+      "sourceNodeId": "if-1",
+      "sourcePort": "false",
+      "targetNodeId": "log-false-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c7",
+      "sourceNodeId": "log-true-1",
+      "sourcePort": "next",
+      "targetNodeId": "join-1",
+      "targetPort": "branch1",
+      "kind": "control"
+    },
+    {
+      "id": "c8",
+      "sourceNodeId": "log-false-1",
+      "sourcePort": "next",
+      "targetNodeId": "join-1",
+      "targetPort": "branch2",
+      "kind": "control"
+    },
+    {
+      "id": "c9",
+      "sourceNodeId": "join-1",
+      "sourcePort": "next",
+      "targetNodeId": "result-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d5",
+      "sourceNodeId": "if-1",
+      "sourcePort": "condition",
+      "targetNodeId": "result-1",
+      "targetPort": "pass",
+      "kind": "data"
+    }
+  ]
+}
