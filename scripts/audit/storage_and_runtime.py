@@ -118,7 +118,6 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
 
     auto_backup = ctx.read_family("backend/src/VisionStudio.Api/Storage/AutoBackup*.cs")
     auto_backup_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Storage/AutoBackupTests.cs")
-    auto_backup_doc = ctx.read_safe("docs/auto-backup.md")
     for token in ["AutoBackupOptions", "CreateAsync", "ListAsync", "IsDue", "IsStale", "BackgroundService"]:
         if token not in auto_backup:
             ctx.fail(f"P1 automatic backup missing: {token}")
@@ -134,13 +133,10 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
             ctx.fail(f"P1 Storage:AutoBackup configuration missing: {key}")
     if "AutomaticBackup_IsRestorable_Drill" not in auto_backup_tests:
         ctx.fail("P1 automatic backup restore drill test missing")
-    if "stale" not in auto_backup_doc or "degradedReasons" not in auto_backup_doc:
-        ctx.fail("P1 auto backup documentation must state that a stale backup does not change readiness")
     ctx.ok("P1 automatic backup + freshness disclosure present")
 
     security_headers = ctx.read_safe("backend/src/VisionStudio.Api/Security/SecurityHeaders.cs")
     security_header_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/SecurityHeadersTests.cs")
-    security_header_doc = ctx.read_safe("docs/security-headers.md")
     for token in ["ContentSecurityPolicy", "XContentTypeOptions", "XFrameOptions", "Referrer-Policy", "StrictTransportSecurity", "frame-ancestors", "IsHttps", "OnStarting"]:
         if token not in security_headers:
             ctx.fail(f"P1 security response headers missing: {token}")
@@ -162,8 +158,6 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     for token in ["ProblemDetailsErrorResponse_AlsoCarriesSecurityHeaders", "HttpsRequest_CarriesHsts", "DisabledConfiguration_EmitsNoSecurityHeaders"]:
         if token not in security_header_tests:
             ctx.fail(f"P1 security header regression test missing: {token}")
-    if "ws:" not in security_header_doc or "unsafe-inline" not in security_header_doc:
-        ctx.fail("P1 security headers documentation must explain the SignalR/antd CSP allowances")
     ctx.ok("P1 security response headers present")
 
     api_csproj = ctx.read_safe("backend/src/VisionStudio.Api/VisionStudio.Api.csproj")
@@ -171,7 +165,6 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     install_service_script = ctx.read_safe("scripts/install-windows-service.ps1")
     uninstall_service_script = ctx.read_safe("scripts/uninstall-windows-service.ps1")
     crash_dump_script = ctx.read_safe("scripts/configure-crash-dumps.ps1")
-    windows_service_doc = ctx.read_safe("docs/windows-service.md")
     if "Microsoft.Extensions.Hosting.WindowsServices" not in api_csproj or "Microsoft.Extensions.Hosting.WindowsServices" not in package_props:
         ctx.fail("P1 Windows service hosting package is not referenced/version-pinned")
     if "builder.Host.UseWindowsService();" not in program:
@@ -184,11 +177,6 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     for token in ["LocalDumps", "DumpFolder", "DumpType", "DumpCount", "Remove"]:
         if token not in crash_dump_script:
             ctx.fail(f"P1 crash dump script missing: {token}")
-    for token in ["UseWindowsService", "LocalDumps", "DOTNET_DbgEnableMiniDump", "WindowsServiceLifetime", "DataRoot"]:
-        if token not in windows_service_doc:
-            ctx.fail(f"P1 Windows service documentation missing: {token}")
-    if "windows-service.md" not in ctx.read_safe("docs/README.md"):
-        ctx.fail("P1 Windows service documentation is not indexed")
     ctx.ok("P1 Windows service hosting + crash dump configuration present")
 
     engine_bench_program = ctx.read_safe("backend/src/VisionStudio.Benchmark.Cli/Program.cs")
@@ -196,7 +184,6 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     engine_bench_project = ctx.read_safe("backend/src/VisionStudio.Benchmark.Cli/VisionStudio.Benchmark.Cli.csproj")
     engine_bench_gate = ctx.read_safe("scripts/engine-benchmark-gate.ps1")
     engine_bench_workflow = ctx.read_safe(".github/workflows/engine-performance-gate.yml")
-    engine_bench_doc = ctx.read_safe("docs/engine-benchmark.md")
     if "VisionStudio.Engine.csproj" not in engine_bench_project:
         ctx.fail("P2 engine benchmark CLI does not reference the engine project")
     if "EngineBenchmark.Run" not in engine_bench_program:
@@ -227,12 +214,6 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
         entry = baseline_cases.get(case_id)
         if not isinstance(entry, dict) or float(entry.get("medianMs", 0)) <= 0:
             ctx.fail(f"P2 engine benchmark baseline median missing or non-positive: {case_id}")
-    if "25%" not in engine_bench_doc or "MACHINE_MISMATCH" not in engine_bench_doc:
-        ctx.fail("P2 engine benchmark documentation must state the 25% tolerance and machine-mismatch behaviour")
-    if "engine-benchmark.md" not in ctx.read_safe("docs/README.md"):
-        ctx.fail("P2 engine benchmark documentation is not indexed")
-    if "engine-performance-gate.yml" not in ctx.read_safe("docs/quality-gates.md"):
-        ctx.fail("P2 engine performance gate is not documented in quality-gates.md")
     ctx.ok("P2 engine algorithm performance regression gate present")
 
     asset_health = ctx.read_safe("backend/src/VisionStudio.Engine/Diagnostics/AssetHealth.cs")
@@ -354,12 +335,11 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
         ctx.fail("/api/health does not expose frame pool counters (the pool becomes an invisible second memory ledger)")
     ctx.ok("Camera frames are pooled and the pool is observable through /api/health")
 
-    for doc in ("docs/golden-regression.md", "docs/diagnostic-bundle.md", "docs/login-lockout.md", "docs/engine-telemetry.md", "docs/frame-mat-pool.md"):
-        ctx.doc_present(doc)
-    ctx.doc_has("docs/login-lockout.md", "account_locked")
+    # 2026-12-01：docs/ 目录已移除。原先这里断言五份设计说明存在、并检查 login-lockout.md
+    # 含 account_locked token。文档删除后这条契约随之退役；能力本身仍由上面的代码/测试断言守着。
     if not (ctx.root / "frontend/e2e/recipe-publication.spec.ts").is_file():
         ctx.fail("Publication/rollback e2e spec is missing (maturity acknowledgement is only verified in jsdom)")
-    ctx.ok("2026-11-12 capabilities keep their design notes and the publication e2e spec")
+    ctx.ok("2026-11-12 capabilities keep the publication e2e spec")
 
     for ps1 in (ctx.root / "scripts").rglob("*.ps1"):
         raw = ps1.read_bytes()

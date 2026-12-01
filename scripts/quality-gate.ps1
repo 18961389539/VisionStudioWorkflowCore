@@ -99,8 +99,9 @@ if ($runBackend) {
     & "$root/scripts/test-data-migration.ps1"
     Assert-LastExitCode 'data migration staging'
 
-    # 2026-12-01：回滚路径此前零覆盖。docs/windows-service.md 声称"回滚需用 SqliteSnapshot
-    # 检查点恢复"，这条断言把它变成机器可验证的动作链（快照 → 新增数据 → 停机 → 恢复 → 重启）。
+    # 2026-12-01：回滚路径此前零覆盖。Windows 服务模式下升级不可逆（新版本迁移过的库会被
+    # 旧版本拒绝），这条断言把"回滚要用 SqliteSnapshot 检查点恢复"从口头约定变成
+    # 机器可验证的动作链（快照 → 新增数据 → 停机 → 恢复 → 重启）。
     & "$root/scripts/test-upgrade-rollback.ps1"
     Assert-LastExitCode 'upgrade rollback drill'
 

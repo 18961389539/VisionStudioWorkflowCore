@@ -15,7 +15,7 @@ DumpCount bounds disk usage by keeping only the newest N dumps.
 Managed unhandled exceptions can additionally be captured through the .NET runtime crash
 dump environment variables (DOTNET_DbgEnableMiniDump / DOTNET_DbgMiniDumpType /
 DOTNET_DbgMiniDumpName). They are intentionally not set machine-wide here: they affect every
-.NET process on the machine. See docs/windows-service.md.
+.NET process on the machine. Use them only for a single-process diagnosis session.
 #>
 param(
     [string]$ProcessName = 'VisionStudio.Api',

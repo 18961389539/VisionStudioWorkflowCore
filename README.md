@@ -25,7 +25,6 @@
 | `frontend/src` | 编辑器：画布、节点配置、调参工作区、配方与生产面板 |
 | `frontend/src/generated` | 生成物：目录快照、OpenAPI 快照、由快照生成的 TS 类型 |
 | `scripts` | 开发/发布/质量门禁脚本（见下） |
-| `docs` | 设计与审计文档，索引见 [`docs/README.md`](docs/README.md) |
 | `samples` | 可直接导入的示例流程 |
 
 ### 后端程序集依赖方向
@@ -80,7 +79,7 @@ cd frontend; npm install; npm run dev
 ```powershell
 ./scripts/publish-runtime.ps1 -Output D:\VisionStudio\0.63 -DataRoot D:\VisionStudioData
 ./scripts/run-runtime.ps1      # 或手工 dotnet <publish>/VisionStudio.Api.dll --contentRoot <publish>
-# Windows 服务方式（长期运行）：安装/卸载/崩溃转储见 docs/windows-service.md
+# Windows 服务方式（长期运行）：安装/卸载/崩溃转储见 scripts/install-windows-service.ps1 头部说明
 ./scripts/install-windows-service.ps1 -PublishDir D:\VisionStudio\0.63 -DataRoot D:\VisionStudioData
 ```
 
@@ -110,7 +109,9 @@ cd frontend; npm install; npm run dev
 ./scripts/quality-gate.ps1 -Scope Frontend -SkipInstall   # 本地迭代：复用现成 node_modules
 ```
 
-口径、棘轮与"为什么这么定"见 [`docs/quality-gates.md`](docs/quality-gates.md)。CI 把三段并行跑，
+口径、棘轮与阈值由来直接看脚本本身：`scripts/check-coverage.py`（行/分支下限与棘轮）、
+`scripts/check-size-budget.py`（单文件行数预算）、`scripts/check-metric-floor.py`（目录条数与测试数下限）、
+`scripts/bundle-budget.json`（前端产物体积预算），每个脚本头部都写了"为什么这么定"。CI 把三段并行跑，
 三段全绿才算通过。`-SkipInstall` 只在本地迭代时用，它跳过 `npm ci`，因此可能掩盖
 `package-lock.json` 漂移——提交前请至少跑一次不带该开关的 `-Scope Frontend`。
 

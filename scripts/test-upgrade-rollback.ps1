@@ -1,7 +1,7 @@
 ﻿# 升级 → 回滚演练（2026-12-01）。
 #
-# 为什么需要它：docs/windows-service.md 明确写了「回滚数据库需使用 VisionStudio.SqliteSnapshot 的
-# 检查点恢复（新版本迁移过的库会被旧版本拒绝）」，但仓库此前只有正向迁移回归
+# 为什么需要它：Windows 服务模式下升级是不可逆的——新版本迁移过的库会被旧版本拒绝启动，
+# 恢复只能靠 VisionStudio.SqliteSnapshot 的检查点。但仓库此前只有正向迁移回归
 # （test-data-migration.ps1 验的是"数据搬到新数据根"）和故障演练（l3-fault-drills.ps1 验的是
 # 设备动作与重启一致性），**回滚路径从未被机器验证过一次**。
 #

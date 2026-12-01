@@ -271,9 +271,7 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     for token in ["ModifiedRow_IsReportedWithItsSequence", "DeletedMiddleRow_BreaksTheLinkAtTheNextRow", "VerificationEndpoint_RequiresAdministrator"]:
         if token not in audit_chain_tests:
             ctx.fail(f"P3 audit-chain regression test missing: {token}")
-    for doc in ["docs/service-tokens.md", "docs/audit-integrity.md"]:
-        if not (ctx.root / doc).exists():
-            ctx.fail(f"P3 documentation missing: {doc}")
+    # 2026-12-01：docs/ 已移除，原先对 service-tokens.md / audit-integrity.md 的存在性断言随之退役。
     ctx.ok("P3 scoped hashed service tokens + tamper-evident audit hash chain present")
 
     trace_store_dependency = ctx.read_family("backend/src/VisionStudio.Api/Trace/TraceabilityStore*.cs")

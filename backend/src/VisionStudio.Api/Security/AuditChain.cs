@@ -27,8 +27,11 @@ public sealed record AuditChainEntry(
 /// <summary>
 /// 审计防篡改（P3-7）：每行 hash = SHA-256(JSON 数组[前一行 hash, 本行字段...])，
 /// 首行前驱为 64 个 0。本地直接改库（UPDATE/DELETE/插行）都会在下一行或本行校验时暴露。
-/// 局限：能改写整条链的攻击者可以重算全部 hash；要发现这类改写需要库外锚点（备份/外部日志），
-/// 详见 docs/audit-integrity.md。
+///
+/// 能力边界（2026-12-01 文档删除后就地说明，别再删这段）：
+/// 能发现——改单行字段、删中间行、插行、改 seq，断链会出现在被改动行或它的下一行；
+/// 不能发现——攻击者改写整条链并重算全部 hash。这类改写只能靠库外锚点（备份、外部日志、
+/// 定期导出的链尾 hash）比对，本类既不做也不声称能做。
 /// </summary>
 public static class AuditChain
 {

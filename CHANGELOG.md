@@ -36,6 +36,13 @@
 
 ### 移除
 
+- **`docs/` 目录整体移除**：22 份设计与运维文档不再随仓库分发。`scripts/audit/` 中针对这些文档的
+  存在性/token 断言同步退役；**能力本身的代码断言与回归测试全部保留**，门禁强度不变。
+  升级注意：安装/升级/回滚、自动备份、诊断包、安全响应头、登录锁定、帧池、引擎基准等
+  现场操作说明不再有独立文档。这些知识改由代码承载——`scripts/install-windows-service.ps1`、
+  `scripts/publish-runtime.ps1`、`scripts/test-upgrade-rollback.ps1` 的头部注释，
+  `AuditChain` 与 `VisionWorkflowData` 的类注释，以及 `README.md` 的配置要点表。
+  需要旧版说明时用 `git show <commit>:docs/<文件名>` 取回。
 - **WPF 桌面客户端**：仓库不再包含 `wpf/`、`third_party/ImageViewer`、WPF 启动/发布/测试脚本
   与 `docs/wpf-desktop.md`；质量门禁从 Backend / Frontend / WPF / E2E 四段收敛为三段，
   根解决方案 `VisionStudio.slnx` 只保留后端项目。

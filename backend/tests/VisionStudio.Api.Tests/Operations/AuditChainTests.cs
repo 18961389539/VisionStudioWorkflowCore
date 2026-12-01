@@ -12,7 +12,7 @@ namespace VisionStudio.Api.Tests;
 
 /// <summary>
 /// 审计防篡改（P3-7）：每行挂在上一行哈希上；直接改库/删行必须被 /api/security/audit/verify 指出。
-/// 注意：能整体重算链的攻击者仍可伪造，见 docs/audit-integrity.md 的边界说明。
+/// 注意：能整体重算链的攻击者仍可伪造——这类改写只能靠库外锚点比对，边界说明见 AuditChain 的类注释。
 /// </summary>
 public sealed class AuditChainTests
 {
