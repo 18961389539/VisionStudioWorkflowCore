@@ -50,12 +50,16 @@ internal sealed partial class ProductionStationRuntime
             cycleActivity?.SetTag("production.run_id", runId);
             var traceContext = new RunTraceContext(_traceSource, locked.JobId, locked.Version, locked.WorkflowHash,
                 DependencyManifestHash: locked.DependencyManifest.ManifestHash);
+            bool sideEffectsAtStart;
+            lock (_stateSync) sideEffectsAtStart = _hasDeviceSideEffects;
             string? startRecordError = null;
             try
             {
                 using var beginTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                // R03：起始登记是关键恢复锚点——强持久提交（断电后"已接受未完成"依然可见）。
-                await _traces.BeginAsync(runId, DateTimeOffset.UtcNow, locked.Workflow, traceContext, beginTimeout.Token, strongDurability: true);
+                // R03：动作类周期的起始登记是关键恢复锚点——强持久提交（断电后"已接受未完成"依然可见）。
+                // 纯计算周期没有需要在断电后闭合的设备动作意图，用 WAL+NORMAL 写入即可：记录仍然落库，
+                // 只是不再为每个周期付一次 fsync。
+                await _traces.BeginAsync(runId, DateTimeOffset.UtcNow, locked.Workflow, traceContext, beginTimeout.Token, strongDurability: sideEffectsAtStart);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -82,8 +86,6 @@ internal sealed partial class ProductionStationRuntime
 
                     // Q01：副作用流程在**执行任何设备动作之前**耐久登记意图（RunId + 锁定清单 + 指纹）。
                     // 先获得执行槽，避免排队超时产生一个从未派发到硬件的未决动作标记。
-                    bool sideEffectsAtStart;
-                    lock (_stateSync) sideEffectsAtStart = _hasDeviceSideEffects;
                     var intentRecorded = !sideEffectsAtStart || RecordDeviceActionIntent(locked.DependencyManifest, runId);
                     if (!intentRecorded)
                     {
@@ -161,6 +163,8 @@ internal sealed partial class ProductionStationRuntime
             // 生产使用等待式写入：Task 完成只在 TraceabilityStore 的持久化步骤成功后返回。
             // 未确认动作、动作失败或 trace 写入失败时意图一直保留；只有同步动作成功且 trace 已提交，
             // 才删除意图记录。取消/进程终止也不会走到清除分支。
+            // 耐久强度按副作用区分：动作类周期必须 FULL（意图闭合以"证据已耐久"为前提）；
+            // 纯计算周期用 WAL+NORMAL，去掉每件两次 fsync 但仍等待提交，保持既有顺序与失败语义。
             var tracePersisted = false;
             try
             {
@@ -168,7 +172,7 @@ internal sealed partial class ProductionStationRuntime
                 // 在途提交未收尾前禁止新周期——不允许"超时返回继续生产"。
                 using var traceBudget = new CancellationTokenSource(TimeSpan.FromMilliseconds(Math.Max(1_000, _traceOptions.CommitBudgetMs)));
                 using var traceWait = CancellationTokenSource.CreateLinkedTokenSource(ct, traceBudget.Token);
-                await writer.EnqueueAndPersistAsync(result, locked.Workflow, traceContext, traceWait.Token);
+                await writer.EnqueueAndPersistAsync(result, locked.Workflow, traceContext, strongDurability: sideEffects, ct: traceWait.Token);
                 tracePersisted = true;
             }
             catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)

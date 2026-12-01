@@ -62,6 +62,21 @@ public sealed class OpenCvExtraNodeTests
     }
 
     [Fact]
+    public async Task ColorCluster_SampleStrideCountsMaskedGridExactly()
+    {
+        using var source = new Mat(64, 96, MatType.CV_8UC3, Scalar.All(0));
+        source[new Rect(0, 0, 48, 64)].SetTo(new Scalar(0, 0, 255));
+        source[new Rect(48, 0, 48, 64)].SetTo(new Scalar(0, 255, 0));
+
+        var result = await Run(new ColorClassifyNode(), "color.classify", Image(source),
+            """{"mode":"cluster","clusterCount":2,"sampleStride":4,"roi":{"type":"Rectangle","x":0,"y":0,"width":64,"height":64}}""");
+
+        // 采样网格 x=0,4,…,60 与 y=0,4,…,60，各 16 个 → ROI 内 256 个样本；ROI 像素 64×64。
+        Assert.Equal(256, Convert.ToInt32(result.Summary["sampleCount"]));
+        Assert.Equal(4096, Convert.ToInt32(result.Summary["roiPixels"]));
+    }
+
+    [Fact]
     public async Task ColorClassify_RejectsInvalidModeCountAndDepth()
     {
         using var source = TwoColourImage();

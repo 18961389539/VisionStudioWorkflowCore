@@ -305,6 +305,17 @@ public sealed class P1CompletionNodeTests
     }
 
     [Fact]
+    public async Task Fuse_MedianEvenCountUsesIntegerAverageOfMiddlePair()
+    {
+        using var low = Constant(16, 100);
+        using var high = Constant(16, 101);
+        var median = await Run(new ImageFuseNode(), "image.fuse",
+            Inputs(("image1", low), ("image2", high)), """{"mode":"median"}""");
+        using var medianImage = Result(median);
+        Assert.Equal(100, medianImage.Mat.At<byte>(5, 5));
+    }
+
+    [Fact]
     public async Task Fuse_RejectsMismatchedStacksAndMedianOnSixteenBit()
     {
         using var small = Constant(64, 100);

@@ -494,7 +494,7 @@ public sealed class DatasetValidationService(DatasetValidationStore store, Trace
                     OfflineReplayResult result;
                     if (item.SourceKind == "TRACE")
                     {
-                        result = await replay.ExecuteAsync(item.SourceRef, new OfflineReplayRequest(candidate, new VisionRunOptions(DebugRunMode.Full)), $"Validation:{runId}", ct, persistReplayInput: false);
+                        result = await replay.ExecuteAsync(item.SourceRef, new OfflineReplayRequest(candidate, new VisionRunOptions(DebugRunMode.Full) { CaptureReplayInput = false }), $"Validation:{runId}", ct, persistReplayInput: false);
                     }
                     else
                     {

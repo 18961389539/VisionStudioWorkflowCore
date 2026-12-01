@@ -88,6 +88,30 @@ public sealed class NodeTypeMigrationTests
     }
 
     [Fact]
+    public void PlanCacheKeyMemoTracksContentEditsAndCatalogRevision()
+    {
+        var registry = new VisionNodeRegistry();
+        foreach (var item in BuiltInNodeCatalog.Items)
+            registry.Register(item, new NoopExecutor(item.Type), "test-catalog");
+        var compiler = new VisionWorkflowCompiler(registry);
+
+        var workflow = Workflow("image.filter", """{"method":"median"}""");
+        var key = compiler.GetPlanCacheKey(workflow);
+        Assert.Equal(key, compiler.GetPlanCacheKey(workflow));
+
+        // 编辑保存产生新实例：引用记忆不得吞掉内容变化。
+        var edited = workflow with
+        {
+            Nodes = [workflow.Nodes[0] with { Parameters = new() { ["method"] = JsonSerializer.SerializeToElement("gaussian") } }]
+        };
+        Assert.NotEqual(key, compiler.GetPlanCacheKey(edited));
+
+        // 目录修订后同一个实例必须重算，不能返回旧修订的 key。
+        registry.Register(new NodeCatalogItem("test.extra", "Extra", "Test", [], [], []), new NoopExecutor("test.extra"), "extra");
+        Assert.NotEqual(key, compiler.GetPlanCacheKey(workflow));
+    }
+
+    [Fact]
     public void AliasExecutorsExistForEveryLegacyType()
     {
         var aliasTypes = typeof(NodeTypeMigration).Assembly.GetTypes()

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using VisionStudio.Engine.Camera;
 using VisionStudio.Engine.Diagnostics;
 
@@ -15,6 +16,32 @@ namespace VisionStudio.Engine.Runtime;
 /// </param>
 public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurationStatistics? durations = null)
 {
+    private sealed record PortNameIndex(
+        IReadOnlyDictionary<string, PortDescriptor> Inputs,
+        IReadOnlyDictionary<string, PortDescriptor> Outputs);
+
+    /// <summary>
+    /// 目录条目的端口名索引，按引用弱缓存：每个节点每次执行都要校验输入/输出端口，
+    /// 线性查找会为每个端口值付出一次 LINQ 枚举。目录条目是稳定单例，缓存随注册表回收。
+    /// </summary>
+    private readonly ConditionalWeakTable<NodeCatalogItem, PortNameIndex> _portIndex = new();
+
+    private PortNameIndex Ports(NodeCatalogItem catalog)
+        => _portIndex.GetValue(catalog, static item => new PortNameIndex(
+            BuildPortIndex(item.Inputs),
+            BuildPortIndex(item.Outputs)));
+
+    private static Dictionary<string, PortDescriptor> BuildPortIndex(IReadOnlyList<PortDescriptor> ports)
+    {
+        var index = new Dictionary<string, PortDescriptor>(ports.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < ports.Count; i++)
+        {
+            var port = ports[i];
+            index[port.Name] = port;
+        }
+        return index;
+    }
+
     public IReadOnlyDictionary<string, VisionValue> ResolveInputs(VisionWorkflowData data, NodeDefinition node)
         => ResolveInputs(node, data.IncomingDataEdges(node.Id), data.OutputsByNode, registry);
 
@@ -49,7 +76,8 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         double? loopElapsedMs = null)
     {
         var registration = registry.Require(node.Type);
-        ValidateInputs(node, registration.Catalog, inputs);
+        var ports = Ports(registration.Catalog);
+        ValidateInputs(node, registration.Catalog, ports.Inputs, inputs);
         // 标准遥测（2026-11-12）：无监听者时 StartActivity 返回 null，不建对象、不改变控制流。
         // 放在 ValidateInputs 之后：端口校验失败属于"调用方接错线"，不该算一次节点执行。
         using var activity = EngineTelemetry.ActivitySource.StartActivity("node.execute");
@@ -102,7 +130,7 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         {
             result = NodeOutputContracts.Telemetry(node, registration.Catalog, result, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             result = AttachImageCoordinateFrames(node, registration.Catalog, inputs, result);
-            ValidateOutputs(node, registration.Catalog, result.Outputs);
+            ValidateOutputs(node, registration.Catalog, ports.Outputs, result.Outputs);
             return result;
         }
         catch (Exception ex)
@@ -166,8 +194,11 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
                 : null) ?? inputFrame ?? $"image:{node.Id}:source";
 
         Dictionary<string, VisionValue>? rewrittenOutputs = null;
-        foreach (var port in catalog.Outputs.Where(port => port.DataType == VisionDataType.Image))
+        var declaredOutputs = catalog.Outputs;
+        for (var index = 0; index < declaredOutputs.Count; index++)
         {
+            var port = declaredOutputs[index];
+            if (port.DataType != VisionDataType.Image) continue;
             if (!result.Outputs.TryGetValue(port.Name, out var value) || value.Value is not VisionImage image)
                 continue;
             var inputImage = inputs.TryGetValue(imageInputPort, out var inputValue) ? inputValue.Value : null;
@@ -209,7 +240,7 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         return value.Value is VisionImage image ? image.CoordinateFrame : "CurrentImage";
     }
 
-    private static Dictionary<string, VisionValue> ResolveInputs(
+    private Dictionary<string, VisionValue> ResolveInputs(
         NodeDefinition node,
         IReadOnlyList<EdgeDefinition> incomingDataEdges,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, VisionValue>> outputsByNode,
@@ -217,11 +248,12 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
     {
         var result = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase);
         var targetCatalog = registry.Require(node.Type).Catalog;
+        var ports = Ports(targetCatalog).Inputs;
 
         foreach (var edge in incomingDataEdges)
         {
-            var expected = targetCatalog.Inputs.FirstOrDefault(p => p.Name.Equals(edge.TargetPort, StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidOperationException($"Input port '{edge.TargetPort}' does not exist on node type '{node.Type}'.");
+            if (!ports.TryGetValue(edge.TargetPort, out var expected))
+                throw new InvalidOperationException($"Input port '{edge.TargetPort}' does not exist on node type '{node.Type}'.");
 
             if (!outputsByNode.TryGetValue(edge.SourceNodeId, out var sourceOutputs))
             {
@@ -243,35 +275,51 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
                 throw new InvalidOperationException($"Input '{node.Id}.{expected.Name}' has multiple data sources. One source per data input is required.");
         }
 
-        ValidateInputs(node, targetCatalog, result);
+        ValidateInputs(node, targetCatalog, ports, result);
         return result;
     }
 
-    private static void ValidateInputs(NodeDefinition node, NodeCatalogItem catalog, IReadOnlyDictionary<string, VisionValue> inputs)
+    private static void ValidateInputs(
+        NodeDefinition node,
+        NodeCatalogItem catalog,
+        IReadOnlyDictionary<string, PortDescriptor> portsByName,
+        IReadOnlyDictionary<string, VisionValue> inputs)
     {
-        foreach (var required in catalog.Inputs.Where(p => p.DataType != VisionDataType.Control && p.IsRequired(node, catalog)))
+        var declared = catalog.Inputs;
+        for (var index = 0; index < declared.Count; index++)
         {
+            var required = declared[index];
+            if (required.DataType == VisionDataType.Control || !required.IsRequired(node, catalog)) continue;
             if (!inputs.ContainsKey(required.Name))
                 throw new InvalidOperationException($"Required input '{node.Id}.{required.Name}' ({required.DataType}) is not connected.");
         }
         foreach (var input in inputs)
         {
-            var port = catalog.Inputs.FirstOrDefault(p => p.Name.Equals(input.Key, StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidOperationException($"Input port '{input.Key}' does not exist on node type '{node.Type}'.");
+            if (!portsByName.TryGetValue(input.Key, out var port))
+                throw new InvalidOperationException($"Input port '{input.Key}' does not exist on node type '{node.Type}'.");
             if (!AreCompatible(input.Value.Type, port.DataType))
                 throw new InvalidOperationException($"Runtime type mismatch on {node.Id}.{input.Key}: {input.Value.Type} -> {port.DataType}.");
         }
     }
 
-    private static void ValidateOutputs(NodeDefinition node, NodeCatalogItem catalog, IReadOnlyDictionary<string, VisionValue> outputs)
+    private static void ValidateOutputs(
+        NodeDefinition node,
+        NodeCatalogItem catalog,
+        IReadOnlyDictionary<string, PortDescriptor> portsByName,
+        IReadOnlyDictionary<string, VisionValue> outputs)
     {
-        foreach (var required in catalog.Outputs.Where(port => port.DataType != VisionDataType.Control && port.IsRequired(node, catalog)))
+        var declared = catalog.Outputs;
+        for (var index = 0; index < declared.Count; index++)
+        {
+            var required = declared[index];
+            if (required.DataType == VisionDataType.Control || !required.IsRequired(node, catalog)) continue;
             if (!outputs.ContainsKey(required.Name))
                 throw new InvalidOperationException($"Executor '{node.Type}' did not return required output '{required.Name}' on node '{node.Id}'.");
+        }
         foreach (var output in outputs)
         {
-            var port = catalog.Outputs.FirstOrDefault(p => p.Name.Equals(output.Key, StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidOperationException($"Executor '{node.Type}' returned undeclared output '{output.Key}'.");
+            if (!portsByName.TryGetValue(output.Key, out var port))
+                throw new InvalidOperationException($"Executor '{node.Type}' returned undeclared output '{output.Key}'.");
             if (!AreCompatible(output.Value.Type, port.DataType))
                 throw new InvalidOperationException($"Executor '{node.Type}' returned {output.Value.Type} on '{output.Key}', catalog declares {port.DataType}.");
         }

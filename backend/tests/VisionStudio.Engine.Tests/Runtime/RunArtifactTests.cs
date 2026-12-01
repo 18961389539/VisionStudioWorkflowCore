@@ -42,6 +42,16 @@ public sealed class RunArtifactTests
     }
 
     [Fact]
+    public void PreviewEncodingCapsLongEdgeAndKeepsAspectRatio()
+    {
+        using var source = new Mat(1000, 4000, MatType.CV_8UC1, Scalar.All(64));
+        var jpeg = PreviewEncoding.EncodeJpeg(source, out var width, out var height);
+        Assert.NotEmpty(jpeg);
+        Assert.Equal(PreviewEncoding.MaxEdge, width);
+        Assert.Equal(512, height);
+    }
+
+    [Fact]
     public async Task DeferredRunnerReturnsRawArtifactsAndInlineRunnerKeepsImmediatePreview()
     {
         var services = new ServiceCollection();
@@ -74,9 +84,14 @@ public sealed class RunArtifactTests
         Assert.NotNull(inline.PreviewJpeg);
         Assert.NotNull(inline.ReplayInput);
         Assert.Null(inline.DeferredArtifacts);
+        var noReplay = await runner.RunAsync(workflow, new VisionRunOptions { CaptureReplayInput = false });
+        Assert.True(noReplay.Success, noReplay.Error);
+        Assert.NotNull(noReplay.PreviewJpeg);
+        Assert.Null(noReplay.ReplayInput);
         Assert.Equal(1, provider.GetRequiredService<WorkflowPlanCache>().CompilationCount);
         var json = System.Text.Json.JsonSerializer.Serialize(new VisionRunOptions(Artifacts: new(DeferEncoding: true)));
         Assert.DoesNotContain("Artifacts", json);
+        Assert.DoesNotContain("CaptureReplayInput", json);
         Assert.DoesNotContain("DeferredArtifacts", System.Text.Json.JsonSerializer.Serialize(deferred));
     }
 

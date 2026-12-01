@@ -526,9 +526,9 @@ public sealed class PluginPerformanceBenchmarkService(
     private Task<OfflineReplayResult> ExecuteItemAsync(ValidationDatasetItem item, WorkflowDefinition workflow, CancellationToken ct)
     {
         if (item.SourceKind == "TRACE")
-            return replay.ExecuteAsync(item.SourceRef, new OfflineReplayRequest(workflow, new VisionRunOptions(DebugRunMode.Full)), "PluginBenchmark", ct, persistReplayInput: false, persistTrace: false);
+            return replay.ExecuteAsync(item.SourceRef, new OfflineReplayRequest(workflow, new VisionRunOptions(DebugRunMode.Full) { CaptureReplayInput = false }), "PluginBenchmark", ct, persistReplayInput: false, persistTrace: false);
         var path = media.ResolveItemPath(item.SourceRef);
-        return replay.ExecuteImageAsync(item.SourceRef, path, workflow, "PluginBenchmark", new VisionRunOptions(DebugRunMode.Full), ct, persistReplayInput: false, persistTrace: false);
+        return replay.ExecuteImageAsync(item.SourceRef, path, workflow, "PluginBenchmark", new VisionRunOptions(DebugRunMode.Full) { CaptureReplayInput = false }, ct, persistReplayInput: false, persistTrace: false);
     }
 
     private static PluginWorkerLatencyDistribution Dist(double[] sorted)

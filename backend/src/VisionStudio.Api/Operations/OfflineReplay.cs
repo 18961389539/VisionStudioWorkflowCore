@@ -152,7 +152,7 @@ public sealed class OfflineReplayService(
     }
 
     public Task<OfflineReplayResult> ExecuteImageAsync(string sourceRef, string imagePath, WorkflowDefinition workflow, string traceSource, CancellationToken ct, bool persistReplayInput = false)
-        => ExecuteImageAsync(sourceRef, imagePath, workflow, traceSource, new VisionRunOptions(DebugRunMode.Full), ct, persistReplayInput, persistTrace: true);
+        => ExecuteImageAsync(sourceRef, imagePath, workflow, traceSource, new VisionRunOptions(DebugRunMode.Full) { CaptureReplayInput = false }, ct, persistReplayInput, persistTrace: true);
 
     public async Task<OfflineReplayResult> ExecuteImageAsync(string sourceRef, string imagePath, WorkflowDefinition workflow, string traceSource, VisionRunOptions options, CancellationToken ct, bool persistReplayInput = false, bool persistTrace = true)
     {

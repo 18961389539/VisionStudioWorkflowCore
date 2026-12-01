@@ -54,8 +54,8 @@ public sealed class ParameterTuningService(
             throw new ApiValidationException($"Target node '{request.TargetNodeId}' is not present in the candidate workflow.");
 
         var options = request.FullWorkflow
-            ? new VisionRunOptions(DebugRunMode.Full)
-            : new VisionRunOptions(DebugRunMode.RunNode, request.TargetNodeId, []);
+            ? new VisionRunOptions(DebugRunMode.Full) { CaptureReplayInput = false }
+            : new VisionRunOptions(DebugRunMode.RunNode, request.TargetNodeId, []) { CaptureReplayInput = false };
 
         OfflineReplayResult result;
         if (item.SourceKind == "TRACE")

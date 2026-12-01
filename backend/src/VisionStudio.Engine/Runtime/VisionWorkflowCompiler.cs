@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -23,6 +24,13 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
     private long _catalogRevision = -1;
     private string _catalogIdentity = string.Empty;
     /// <summary>
+    /// 计划 key 的每实例记忆。生产循环每件复用同一个锁定快照，交互请求各自反序列化新实例，
+    /// 因此引用身份就是天然的内容版本（所有编辑都通过 record `with` 产生新实例）。
+    /// 键按弱引用持有、随实例回收；目录修订号参与校验，目录变化后同一个实例会重算。
+    /// </summary>
+    private readonly ConditionalWeakTable<WorkflowDefinition, PlanKeyMemo> _planKeys = new();
+    private sealed record PlanKeyMemo(long CatalogRevision, string Key);
+    /// <summary>
     /// DSL 是给人读、给 Workflow Core 解析的工件（非 HTML 场景）：默认编码器会把条件表达式里的
     /// 引号转义成 \u0022，视图/日志里难以辨认；relaxed 编码输出标准的 \" 转义，两种形式解析等价。
     /// </summary>
@@ -33,12 +41,12 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
 
     public string GetPlanCacheKey(WorkflowDefinition workflow)
     {
-        // 迁移后再取指纹：同一份旧文档与它迁移后的新文档必须命中同一个计划缓存条目。
-        workflow = NodeTypeMigration.Normalize(workflow);
+        ArgumentNullException.ThrowIfNull(workflow);
+        long revision;
         string identity;
         lock (_identityGate)
         {
-            var revision = registry.Revision;
+            revision = registry.Revision;
             if (_catalogRevision != revision)
             {
                 _catalogIdentity = VisionCatalogSnapshot.ComputeHash(registry.Catalog);
@@ -46,16 +54,25 @@ public sealed partial class VisionWorkflowCompiler(VisionNodeRegistry registry)
             }
             identity = _catalogIdentity;
         }
+
+        // 命中记忆时连类型迁移与规范化都省掉：生产每件都会走到这里，而锁定快照的内容不会变。
+        if (_planKeys.TryGetValue(workflow, out var memo) && memo.CatalogRevision == revision)
+            return memo.Key;
+
+        // 迁移后再取指纹：同一份旧文档与它迁移后的新文档必须命中同一个计划缓存条目。
+        var normalized = NodeTypeMigration.Normalize(workflow);
         // Include the full identity: sanitized workflow IDs can otherwise alias each other.
-        var input = System.Text.Json.JsonSerializer.Serialize(new
+        var input = JsonSerializer.Serialize(new
         {
-            workflow.Id,
-            Workflow = WorkflowFingerprint.Compute(workflow),
+            normalized.Id,
+            Workflow = WorkflowFingerprint.Compute(normalized),
             Catalog = identity,
             Compiler = typeof(VisionWorkflowCompiler).Module.ModuleVersionId,
             Schema = PlanSchemaVersion
         });
-        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(input))).ToLowerInvariant();
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(input))).ToLowerInvariant();
+        _planKeys.AddOrUpdate(workflow, new PlanKeyMemo(revision, key));
+        return key;
     }
 
     private readonly string _visionStepType = typeof(VisionNodeStep).AssemblyQualifiedName

@@ -62,7 +62,7 @@ public sealed class WorkflowCoreVisionRunner(
 
             var deferEncoding = options?.Artifacts?.DeferEncoding == true;
             var preview = deferEncoding ? null : data.BuildPreview();
-            var replayInput = deferEncoding ? null : data.BuildReplayInput();
+            var replayInput = deferEncoding || options?.CaptureReplayInput == false ? null : data.BuildReplayInput();
             var overlays = data.SnapshotOverlays();
 
             var reachedTarget = options?.Mode switch

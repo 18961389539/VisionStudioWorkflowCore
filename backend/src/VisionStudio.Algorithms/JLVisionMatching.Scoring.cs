@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
@@ -44,24 +45,25 @@ internal static partial class JLVisionMatching
         if (points.Length == 0) throw new InvalidOperationException("The shape model contains no contour points for contrast measurement.");
         var stride = Math.Max(1, (int)Math.Ceiling(points.Length / 1024d));
         var samples = points.Where((_, index) => index % stride == 0).ToArray();
-        var trainingMean = trainingImage is null ? 0 : MeanPointContrast(trainingImage, samples,
+        var trainingMap = trainingImage is null ? null : GradientContrastMap.Build(trainingImage);
+        var trainingMean = trainingMap is null ? 0 : MeanPointContrast(trainingMap, samples,
             point => (point.X + trainingOriginX, point.Y + trainingOriginY));
         if (trainingImage is not null && trainingMean <= 1e-6)
             throw new InvalidOperationException("The stored training image has no measurable contrast along the shape-model features.");
         return new(samples, trainingMean, trainingOriginX, trainingOriginY);
     }
 
-    private static double MeasureCandidateContrast(Mat image, ShapeContrastReference reference,
+    private static double MeasureCandidateContrast(GradientContrastMap contrastMap, ShapeContrastReference reference,
         double poseX, double poseY, double angle, double scaleX, double scaleY)
     {
         var cos = Math.Cos(angle);
         var sin = Math.Sin(angle);
-        return MeanPointContrast(image, reference.Points, point =>
+        return MeanPointContrast(contrastMap, reference.Points, point =>
             (poseX + cos * scaleX * point.X + sin * scaleY * point.Y,
              poseY - sin * scaleX * point.X + cos * scaleY * point.Y));
     }
 
-    private static double MeanPointContrast(Mat image, IReadOnlyList<ShapeFeaturePoint> points,
+    private static double MeanPointContrast(GradientContrastMap contrastMap, IReadOnlyList<ShapeFeaturePoint> points,
         Func<ShapeFeaturePoint, (double X, double Y)> project)
     {
         if (points.Count == 0) return 0;
@@ -69,27 +71,63 @@ internal static partial class JLVisionMatching
         foreach (var point in points)
         {
             var position = project(point);
-            total += LocalGradientContrast(image, position.X, position.Y);
+            total += contrastMap.Sample(position.X, position.Y);
         }
         return total / points.Count;
     }
 
-    private static double LocalGradientContrast(Mat image, double x, double y)
+    /// <summary>
+    /// 预计算的梯度幅值 3×3 邻域最大值表。一次 Sobel/幅值/膨胀，之后每个候选的每个采样点只做一次
+    /// 托管数组查表，不再跨 native 边界读取 9 个邻域像素。边界语义与旧实现一致：越界邻域本就跳过，
+    /// 这里把边界像素标记为 -1，最大滤波会自然忽略它们。
+    /// </summary>
+    private sealed class GradientContrastMap
     {
-        var centerX = (int)Math.Round(x);
-        var centerY = (int)Math.Round(y);
-        var best = 0d;
-        for (var offsetY = -1; offsetY <= 1; offsetY++)
-            for (var offsetX = -1; offsetX <= 1; offsetX++)
+        private readonly double[] _values;
+        private readonly int _cols;
+        private readonly int _rows;
+
+        private GradientContrastMap(double[] values, int cols, int rows)
+            => (_values, _cols, _rows) = (values, cols, rows);
+
+        public static GradientContrastMap Build(Mat gray)
+        {
+            var rows = gray.Rows;
+            var cols = gray.Cols;
+            using var gx = new Mat();
+            using var gy = new Mat();
+            Cv2.Sobel(gray, gx, MatType.CV_64F, 1, 0, ksize: 1);
+            Cv2.Sobel(gray, gy, MatType.CV_64F, 0, 1, ksize: 1);
+            using var magnitude = new Mat();
+            Cv2.Magnitude(gx, gy, magnitude);
+            if (rows > 2 && cols > 2)
             {
-                var px = centerX + offsetX;
-                var py = centerY + offsetY;
-                if (px <= 0 || py <= 0 || px >= image.Width - 1 || py >= image.Height - 1) continue;
-                var gx = image.At<byte>(py, px + 1) - image.At<byte>(py, px - 1);
-                var gy = image.At<byte>(py + 1, px) - image.At<byte>(py - 1, px);
-                best = Math.Max(best, Math.Min(255, Math.Sqrt(gx * gx + gy * gy)));
+                using var border = new Mat(rows, cols, MatType.CV_8UC1, Scalar.All(255));
+                Cv2.Rectangle(border, new Rect(1, 1, cols - 2, rows - 2), Scalar.All(0), -1);
+                magnitude.SetTo(Scalar.All(-1), border);
             }
-        return best;
+            else
+            {
+                magnitude.SetTo(Scalar.All(-1));
+            }
+            Cv2.Threshold(magnitude, magnitude, 255, 255, ThresholdTypes.Trunc);
+            using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3));
+            using var dilated = new Mat();
+            Cv2.Dilate(magnitude, dilated, kernel, anchor: null, iterations: 1,
+                borderType: BorderTypes.Constant, borderValue: Scalar.All(-1));
+            var values = new double[checked(rows * cols)];
+            Marshal.Copy(dilated.Data, values, 0, values.Length);
+            return new GradientContrastMap(values, cols, rows);
+        }
+
+        public double Sample(double x, double y)
+        {
+            var px = (int)Math.Round(x);
+            var py = (int)Math.Round(y);
+            if ((uint)px >= (uint)_cols || (uint)py >= (uint)_rows) return 0;
+            var value = _values[py * _cols + px];
+            return value < 0 ? 0 : value;
+        }
     }
 
     private static double CandidateScore(ShapeMatchCandidate candidate, bool scoreUsingClutter) =>

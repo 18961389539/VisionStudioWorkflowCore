@@ -91,21 +91,20 @@ public static class NodeTypeMigration
     public static WorkflowDefinition Normalize(WorkflowDefinition workflow)
     {
         ArgumentNullException.ThrowIfNull(workflow);
+        // 先探测再分配：绝大多数文档没有旧类型，这条热路径（每次编译计划 key）不应为
+        // 一份不变图构造新列表。旧类型只在迁移时才付出第二次遍历的代价。
         var changed = false;
+        for (var index = 0; index < workflow.Nodes.Count; index++)
+        {
+            if (!TryMigrate(workflow.Nodes[index], out _)) continue;
+            changed = true;
+            break;
+        }
+        if (!changed) return workflow;
+
         var nodes = new List<NodeDefinition>(workflow.Nodes.Count);
         foreach (var node in workflow.Nodes)
-        {
-            if (TryMigrate(node, out var migrated))
-            {
-                nodes.Add(migrated);
-                changed = true;
-            }
-            else
-            {
-                nodes.Add(node);
-            }
-        }
-
-        return changed ? workflow with { Nodes = nodes } : workflow;
+            nodes.Add(TryMigrate(node, out var migrated) ? migrated : node);
+        return workflow with { Nodes = nodes };
     }
 }

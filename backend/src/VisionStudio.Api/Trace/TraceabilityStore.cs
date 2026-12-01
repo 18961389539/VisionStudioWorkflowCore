@@ -130,13 +130,17 @@ public sealed partial class TraceabilityStore
             : result.ErrorCode == VisionRunErrorCodes.Cancelled ? "Cancelled" : "Failed";
         var wantsPreview = result.PreviewJpeg is { Length: > 0 } && ShouldPersistPreview(result.RunId, disposition);
 
+        // 生产 OK 周期占绝大多数：落库时压缩空输入/输出与超长轮廓，NG/调试/回放保留完整报告。
+        // 只影响持久化 JSON，不影响运行结果在接口上的实时返回。
+        var nodeReports = CompactNodeReportsForTrace(result.NodeReports, disposition, context.Source);
+
         var record = new RunTraceRecord(
             result.RunId, startedAt, context.Source, context.JobId, context.JobVersion,
             workflow.Id, workflow.Name, context.WorkflowHash, context.DependencyManifestHash,
-            executionStatus, disposition, result.TotalDurationMs, result.NodeReports.Count,
-            result.Overlays.Count, false, false, null, result.Error, context.Note, result.NodeReports, result.ErrorCode);
+            executionStatus, disposition, result.TotalDurationMs, nodeReports.Count,
+            result.Overlays.Count, false, false, null, result.Error, context.Note, nodeReports, result.ErrorCode);
 
-        var nodesJson = JsonSerializer.Serialize(record.NodeReports, _json);
+        var nodesJson = JsonSerializer.Serialize(nodeReports, _json);
         var embeddedWorkflow = string.IsNullOrWhiteSpace(record.JobId) || record.JobVersion is null
             ? JsonSerializer.Serialize(workflow, _json)
             : null;
@@ -171,7 +175,7 @@ public sealed partial class TraceabilityStore
             entity.OverlaysJson = overlaysJson;
             entity.ErrorCode = record.ErrorCode;
 
-            foreach (var report in result.NodeReports.Where(x => x.ExecutionSequence > 0).OrderBy(x => x.ExecutionSequence))
+            foreach (var report in nodeReports.Where(x => x.ExecutionSequence > 0).OrderBy(x => x.ExecutionSequence))
             {
                 db.RunNodeObservations.Add(new RunNodeObservationEntity
                 {
@@ -251,6 +255,64 @@ public sealed partial class TraceabilityStore
             }
             if (capacityReservation > 0) _capacity?.ReleaseArtifactReservation(capacityReservation);
         }
+    }
+
+    /// <summary>生产 OK 周期落库时每个端口最多保留的轮廓条数；NG/调试/回放保留全量。</summary>
+    private const int MaxPersistedSnapshotContours = 100;
+
+    private static IReadOnlyList<NodeRunReport> CompactNodeReportsForTrace(
+        IReadOnlyList<NodeRunReport> reports, string disposition, string source)
+    {
+        if (!disposition.Equals("OK", StringComparison.OrdinalIgnoreCase) ||
+            !source.StartsWith("ProductionRuntime", StringComparison.OrdinalIgnoreCase))
+            return reports;
+
+        NodeRunReport[]? compacted = null;
+        for (var index = 0; index < reports.Count; index++)
+        {
+            var report = reports[index];
+            var inputs = CompactSnapshots(report.Inputs);
+            var outputs = CompactSnapshots(report.Outputs);
+            if (ReferenceEquals(inputs, report.Inputs) && ReferenceEquals(outputs, report.Outputs)) continue;
+            compacted ??= reports.ToArray();
+            compacted[index] = report with { Inputs = inputs, Outputs = outputs };
+        }
+        return compacted ?? reports;
+    }
+
+    private static IReadOnlyDictionary<string, VisionValueSnapshot>? CompactSnapshots(
+        IReadOnlyDictionary<string, VisionValueSnapshot>? snapshots)
+    {
+        // 空端口不写进追溯 JSON：生产中多数控制/值流节点都没有输入或输出。
+        if (snapshots is null || snapshots.Count == 0) return null;
+
+        Dictionary<string, VisionValueSnapshot>? compacted = null;
+        foreach (var pair in snapshots)
+        {
+            var compact = CompactSnapshot(pair.Value);
+            if (ReferenceEquals(compact, pair.Value)) continue;
+            if (compacted is null)
+            {
+                compacted = new Dictionary<string, VisionValueSnapshot>(snapshots.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var existing in snapshots) compacted[existing.Key] = existing.Value;
+            }
+            compacted[pair.Key] = compact;
+        }
+        return compacted ?? snapshots;
+    }
+
+    private static VisionValueSnapshot CompactSnapshot(VisionValueSnapshot snapshot)
+    {
+        if (snapshot.Type != nameof(VisionDataType.Contour) ||
+            snapshot.Value is not IReadOnlyList<VisionContour> contours ||
+            contours.Count <= MaxPersistedSnapshotContours)
+            return snapshot;
+
+        return snapshot with
+        {
+            Display = $"{snapshot.Display} · trace keeps first {MaxPersistedSnapshotContours}",
+            Value = contours.Take(MaxPersistedSnapshotContours).ToArray()
+        };
     }
 
     private async Task AppendTraceNoteAsync(string runId, string note)

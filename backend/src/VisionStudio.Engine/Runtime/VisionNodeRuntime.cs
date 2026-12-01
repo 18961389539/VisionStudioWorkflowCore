@@ -51,8 +51,8 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
 
         var phase = data.CurrentPhase;
         var observation = data.BeginNodeObservation(node.Id);
-        var sw = Stopwatch.StartNew();
-        IReadOnlyDictionary<string, VisionValue> inputs = new Dictionary<string, VisionValue>();
+        var started = Stopwatch.GetTimestamp();
+        IReadOnlyDictionary<string, VisionValue> inputs = EmptyNodeInputs;
         CaliperCircleDiagnostic? caliperDiagnostic = null;
         CaliperEdgeDiagnostic? caliperEdgeDiagnostic = null;
         var captureCaliperDiagnostic = data.CaptureNodeImages && node.Type.Equals("measure.caliperCircle", StringComparison.OrdinalIgnoreCase)
@@ -74,7 +74,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             if (FlowSemantics.IsTry(node.Type))
                 result = await ExecuteTryBodyAsync(data, node, result, cancellationToken,
                     enclosingLoopId, loopIteration, loopTotal, loopElapsedMs);
-            sw.Stop();
+            var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
             data.OutputsByNode[node.Id] = result.Outputs;
             data.RecordNodeExecution(node.Id);
@@ -105,7 +105,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             // flow 语义分支（2026-12-01 拆分）：条件/开关/并行/循环起止/结果/合并各自独立，
             // 主流程只保留"执行 → 记账 → 分发语义"三段。每个分支的行为与原内联实现逐行等价。
             var semantics = ApplyFlowSemantics(new FlowSemanticContext(
-                data, node, result, reportSummary, sw.Elapsed.TotalMilliseconds,
+                data, node, result, reportSummary, elapsedMs,
                 enclosingLoopId, loopIteration, loopTotal));
             result = semantics.Result;
             reportSummary = semantics.Summary;
@@ -114,21 +114,21 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 node.Id,
                 node.Type,
                 true,
-                sw.Elapsed.TotalMilliseconds,
+                elapsedMs,
                 reportSummary,
                 Phase: phase,
                 Inputs: SnapshotValues(inputs),
                 Outputs: SnapshotValues(result.Outputs),
                 ExecutionSequence: observation.Sequence,
                 StartOffsetMs: observation.StartOffsetMs,
-                EndOffsetMs: observation.StartOffsetMs + sw.Elapsed.TotalMilliseconds));
+                EndOffsetMs: observation.StartOffsetMs + elapsedMs));
 
             data.AfterNode(node.Id);
             return VisionNodeRuntimeOutcome.Executed;
         }
         catch (Exception ex)
         {
-            sw.Stop();
+            var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
             // flow.forEach continueOnError：当前项失败只记录并跳过本轮剩余节点，不把整个运行置为失败。
             // 失败项必须带索引/检测标识，后续项由 Foreach 原语继续调度。
@@ -151,7 +151,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                     node.Id,
                     node.Type,
                     false,
-                    sw.Elapsed.TotalMilliseconds,
+                    elapsedMs,
                     new Dictionary<string, object?>
                     {
                         ["loopId"] = forEachLoopId,
@@ -163,10 +163,10 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                     continuedError,
                     phase,
                     SnapshotValues(inputs),
-                    new Dictionary<string, VisionValueSnapshot>(),
+                    EmptySnapshotValues,
                     observation.Sequence,
                     observation.StartOffsetMs,
-                    observation.StartOffsetMs + sw.Elapsed.TotalMilliseconds));
+                    observation.StartOffsetMs + elapsedMs));
                 data.AfterNode(node.Id);
                 return VisionNodeRuntimeOutcome.Skipped;
             }
@@ -197,15 +197,15 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 node.Id,
                 node.Type,
                 false,
-                sw.Elapsed.TotalMilliseconds,
+                elapsedMs,
                 failureSummary,
                 schedulerCancellation is null ? effectiveException.Message : $"cancelled by {schedulerCancellation}",
                 phase,
                 SnapshotValues(inputs),
-                new Dictionary<string, VisionValueSnapshot>(),
+                EmptySnapshotValues,
                 observation.Sequence,
                 observation.StartOffsetMs,
-                observation.StartOffsetMs + sw.Elapsed.TotalMilliseconds));
+                observation.StartOffsetMs + elapsedMs));
             if (ReferenceEquals(effectiveException, ex)) throw;
             throw effectiveException;
         }
@@ -686,8 +686,16 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         return null;
     }
 
+    private static readonly IReadOnlyDictionary<string, VisionValue> EmptyNodeInputs =
+        new Dictionary<string, VisionValue>(0, StringComparer.OrdinalIgnoreCase);
+
+    private static readonly IReadOnlyDictionary<string, VisionValueSnapshot> EmptySnapshotValues =
+        new Dictionary<string, VisionValueSnapshot>(0, StringComparer.OrdinalIgnoreCase);
+
     private static IReadOnlyDictionary<string, VisionValueSnapshot> SnapshotValues(IReadOnlyDictionary<string, VisionValue> values)
-        => values.ToDictionary(x => x.Key, x => SnapshotValue(x.Value), StringComparer.OrdinalIgnoreCase);
+        => values.Count == 0
+            ? EmptySnapshotValues
+            : values.ToDictionary(x => x.Key, x => SnapshotValue(x.Value), StringComparer.OrdinalIgnoreCase);
 
     private static VisionValueSnapshot SnapshotValue(VisionValue value)
     {

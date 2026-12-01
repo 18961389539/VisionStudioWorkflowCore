@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Runtime.InteropServices;
 using OpenCvSharp;
 
 namespace VisionStudio.Engine.Algorithms;
@@ -122,54 +124,96 @@ internal static class ColorClassificationAlgorithms
     {
         var rows = colors.Rows;
         var cols = colors.Cols;
-        var count = 0;
-        for (var y = 0; y < rows; y++)
+        // 无 ROI 时样本数可以直接算出来，不需要遍历整图。
+        if (mask is null)
+            return ((rows + stride - 1) / stride) * ((cols + stride - 1) / stride);
+
+        var maskRow = ArrayPool<byte>.Shared.Rent(cols);
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            for (var x = 0; x < cols; x++)
+            var count = 0;
+            for (var y = 0; y < rows; y += stride)
             {
-                if (x % stride != 0 || y % stride != 0) continue;
-                if (mask is not null && mask.At<byte>(y, x) == 0) continue;
-                count++;
+                cancellationToken.ThrowIfCancellationRequested();
+                Marshal.Copy(mask.Ptr(y), maskRow, 0, cols);
+                for (var x = 0; x < cols; x += stride)
+                    if (maskRow[x] != 0) count++;
             }
+            return count;
         }
-        return count;
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(maskRow);
+        }
     }
 
     private static void FillSamples(Mat colors, Mat? mask, int stride, Mat samples, CancellationToken cancellationToken)
     {
         var rows = colors.Rows;
         var cols = colors.Cols;
-        var sample = 0;
-        for (var y = 0; y < rows; y++)
+        var rowFloats = cols * 3;
+        var colorRow = ArrayPool<float>.Shared.Rent(rowFloats);
+        var maskRow = mask is null ? null : ArrayPool<byte>.Shared.Rent(cols);
+        var sampleValues = ArrayPool<float>.Shared.Rent(samples.Rows * 3);
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            for (var x = 0; x < cols; x++)
+            var sample = 0;
+            for (var y = 0; y < rows; y += stride)
             {
-                if (x % stride != 0 || y % stride != 0) continue;
-                if (mask is not null && mask.At<byte>(y, x) == 0) continue;
-                var color = colors.At<Vec3f>(y, x);
-                samples.Set(sample, 0, color.Item0);
-                samples.Set(sample, 1, color.Item1);
-                samples.Set(sample, 2, color.Item2);
-                sample++;
+                cancellationToken.ThrowIfCancellationRequested();
+                Marshal.Copy(colors.Ptr(y), colorRow, 0, rowFloats);
+                if (maskRow is not null) Marshal.Copy(mask!.Ptr(y), maskRow, 0, cols);
+                for (var x = 0; x < cols; x += stride)
+                {
+                    if (maskRow is not null && maskRow[x] == 0) continue;
+                    var source = x * 3;
+                    var target = sample * 3;
+                    sampleValues[target] = colorRow[source];
+                    sampleValues[target + 1] = colorRow[source + 1];
+                    sampleValues[target + 2] = colorRow[source + 2];
+                    sample++;
+                }
             }
+            if (sample != samples.Rows)
+                throw new InvalidOperationException("color.classify sampled pixel count changed while filling the K-means matrix.");
+            Marshal.Copy(sampleValues, 0, samples.Data, sample * 3);
         }
-        if (sample != samples.Rows)
-            throw new InvalidOperationException("color.classify sampled pixel count changed while filling the K-means matrix.");
+        finally
+        {
+            ArrayPool<float>.Shared.Return(colorRow);
+            if (maskRow is not null) ArrayPool<byte>.Shared.Return(maskRow);
+            ArrayPool<float>.Shared.Return(sampleValues);
+        }
     }
 
     private static void InitializeLabels(Mat samples, Mat labels, int clusterCount, string colorSpace)
     {
-        var order = Enumerable.Range(0, samples.Rows).ToArray();
-        Array.Sort(order, (left, right) =>
+        var count = samples.Rows;
+        var values = ArrayPool<float>.Shared.Rent(count * 3);
+        var order = ArrayPool<int>.Shared.Rent(count);
+        var labelValues = ArrayPool<int>.Shared.Rent(count);
+        try
         {
-            var comparison = CompareColor(samples.At<float>(left, 0), samples.At<float>(left, 1), samples.At<float>(left, 2),
-                samples.At<float>(right, 0), samples.At<float>(right, 1), samples.At<float>(right, 2));
-            return comparison != 0 ? comparison : left.CompareTo(right);
-        });
-        for (var rank = 0; rank < order.Length; rank++)
-            labels.Set(order[rank], 0, rank % clusterCount);
+            Marshal.Copy(samples.Data, values, 0, count * 3);
+            for (var index = 0; index < count; index++) order[index] = index;
+            Array.Sort(order, 0, count, Comparer<int>.Create((left, right) =>
+            {
+                var l = left * 3;
+                var r = right * 3;
+                var comparison = CompareColor(values[l], values[l + 1], values[l + 2],
+                    values[r], values[r + 1], values[r + 2]);
+                return comparison != 0 ? comparison : left.CompareTo(right);
+            }));
+            for (var rank = 0; rank < count; rank++)
+                labelValues[order[rank]] = rank % clusterCount;
+            Marshal.Copy(labelValues, 0, labels.Data, count);
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(values);
+            ArrayPool<int>.Shared.Return(order);
+            ArrayPool<int>.Shared.Return(labelValues);
+        }
     }
 
     private static Vec3f[] ReadAndSortCenters(Mat centers, int clusterCount, string colorSpace)
@@ -197,28 +241,51 @@ internal static class ColorClassificationAlgorithms
     {
         var rows = colors.Rows;
         var cols = colors.Cols;
+        var rowFloats = cols * 3;
         long roiPixels = 0;
-        for (var y = 0; y < rows; y++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            for (var x = 0; x < cols; x++)
+        Parallel.For(0, rows, new ParallelOptions { CancellationToken = cancellationToken },
+            () => new RowAssignmentBuffers(rowFloats, cols, centers.Length + 1, mask is not null),
+            (y, _, local) =>
             {
-                if (mask is not null && mask.At<byte>(y, x) == 0) continue;
-                roiPixels++;
-                var color = colors.At<Vec3f>(y, x);
-                var best = 0;
-                var bestDistance = double.MaxValue;
-                for (var index = 0; index < centers.Length; index++)
+                Marshal.Copy(colors.Ptr(y), local.Colors, 0, rowFloats);
+                if (local.Mask is not null) Marshal.Copy(mask!.Ptr(y), local.Mask, 0, cols);
+                var labels = local.Labels;
+                for (var x = 0; x < cols; x++)
                 {
-                    var distance = DistanceSquared(color, centers[index]);
-                    if (distance >= bestDistance) continue;
-                    bestDistance = distance;
-                    best = index;
+                    if (local.Mask is not null && local.Mask[x] == 0) continue;
+                    local.RoiPixels++;
+                    var offset = x * 3;
+                    var c0 = local.Colors[offset];
+                    var c1 = local.Colors[offset + 1];
+                    var c2 = local.Colors[offset + 2];
+                    var best = 0;
+                    var bestDistance = double.MaxValue;
+                    for (var index = 0; index < centers.Length; index++)
+                    {
+                        var center = centers[index];
+                        var d0 = (double)c0 - center.Item0;
+                        var d1 = (double)c1 - center.Item1;
+                        var d2 = (double)c2 - center.Item2;
+                        var distance = d0 * d0 + d1 * d1 + d2 * d2;
+                        if (distance >= bestDistance) continue;
+                        bestDistance = distance;
+                        best = index;
+                    }
+                    labels[x] = (byte)(best + 1);
+                    local.Counts[best + 1]++;
                 }
-                labelMap.Set(y, x, (byte)(best + 1));
-                counts[best + 1]++;
-            }
-        }
+                Marshal.Copy(labels, 0, labelMap.Ptr(y), cols);
+                return local;
+            },
+            local =>
+            {
+                local.Dispose();
+                lock (counts)
+                {
+                    for (var index = 0; index < counts.Length; index++) counts[index] += local.Counts[index];
+                    roiPixels += local.RoiPixels;
+                }
+            });
         return roiPixels;
     }
 
@@ -227,44 +294,85 @@ internal static class ColorClassificationAlgorithms
     {
         var rows = colors.Rows;
         var cols = colors.Cols;
+        var rowFloats = cols * 3;
         long roiPixels = 0;
-        long unmatched = 0;
-        for (var y = 0; y < rows; y++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            for (var x = 0; x < cols; x++)
+        long unmatchedPixels = 0;
+        Parallel.For(0, rows, new ParallelOptions { CancellationToken = cancellationToken },
+            () => new RowAssignmentBuffers(rowFloats, cols, targets.Count + 1, mask is not null),
+            (y, _, local) =>
             {
-                if (mask is not null && mask.At<byte>(y, x) == 0) continue;
-                roiPixels++;
-                var color = colors.At<Vec3f>(y, x);
-                var best = -1;
-                var bestDistance = double.MaxValue;
-                for (var index = 0; index < targets.Count; index++)
+                Marshal.Copy(colors.Ptr(y), local.Colors, 0, rowFloats);
+                if (local.Mask is not null) Marshal.Copy(mask!.Ptr(y), local.Mask, 0, cols);
+                var labels = local.Labels;
+                for (var x = 0; x < cols; x++)
                 {
-                    var target = targets[index];
-                    var distance = DistanceSquared(color, target.Color);
-                    if (distance > target.ToleranceSquared || distance >= bestDistance) continue;
-                    bestDistance = distance;
-                    best = index;
+                    if (local.Mask is not null && local.Mask[x] == 0) continue;
+                    local.RoiPixels++;
+                    var offset = x * 3;
+                    var c0 = local.Colors[offset];
+                    var c1 = local.Colors[offset + 1];
+                    var c2 = local.Colors[offset + 2];
+                    var best = -1;
+                    var bestDistance = double.MaxValue;
+                    for (var index = 0; index < targets.Count; index++)
+                    {
+                        var target = targets[index];
+                        var d0 = (double)c0 - target.Color.Item0;
+                        var d1 = (double)c1 - target.Color.Item1;
+                        var d2 = (double)c2 - target.Color.Item2;
+                        var distance = d0 * d0 + d1 * d1 + d2 * d2;
+                        if (distance > target.ToleranceSquared || distance >= bestDistance) continue;
+                        bestDistance = distance;
+                        best = index;
+                    }
+                    if (best < 0)
+                    {
+                        local.UnmatchedPixels++;
+                        continue;
+                    }
+                    labels[x] = (byte)(best + 1);
+                    local.Counts[best + 1]++;
                 }
-                if (best < 0)
+                Marshal.Copy(labels, 0, labelMap.Ptr(y), cols);
+                return local;
+            },
+            local =>
+            {
+                local.Dispose();
+                lock (counts)
                 {
-                    unmatched++;
-                    continue;
+                    for (var index = 0; index < counts.Length; index++) counts[index] += local.Counts[index];
+                    roiPixels += local.RoiPixels;
+                    unmatchedPixels += local.UnmatchedPixels;
                 }
-                labelMap.Set(y, x, (byte)(best + 1));
-                counts[best + 1]++;
-            }
-        }
-        return (roiPixels, unmatched);
+            });
+        return (roiPixels, unmatchedPixels);
     }
 
-    private static double DistanceSquared(Vec3f left, Vec3f right)
+    /// <summary>Per-worker row buffers: managed copies avoid one native transition per pixel.</summary>
+    private sealed class RowAssignmentBuffers : IDisposable
     {
-        var d0 = (double)left.Item0 - right.Item0;
-        var d1 = (double)left.Item1 - right.Item1;
-        var d2 = (double)left.Item2 - right.Item2;
-        return d0 * d0 + d1 * d1 + d2 * d2;
+        public float[] Colors { get; }
+        public byte[]? Mask { get; }
+        public byte[] Labels { get; }
+        public long[] Counts { get; }
+        public long RoiPixels;
+        public long UnmatchedPixels;
+
+        public RowAssignmentBuffers(int rowFloats, int cols, int countSlots, bool withMask)
+        {
+            Colors = ArrayPool<float>.Shared.Rent(rowFloats);
+            Mask = withMask ? ArrayPool<byte>.Shared.Rent(cols) : null;
+            Labels = ArrayPool<byte>.Shared.Rent(cols);
+            Counts = new long[countSlots];
+        }
+
+        public void Dispose()
+        {
+            ArrayPool<float>.Shared.Return(Colors);
+            if (Mask is not null) ArrayPool<byte>.Shared.Return(Mask);
+            ArrayPool<byte>.Shared.Return(Labels);
+        }
     }
 
     /// <summary>Deterministic channel-lexicographic order (R,G,B or L,a,b); equal sums no longer alias.</summary>

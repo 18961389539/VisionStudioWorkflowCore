@@ -52,7 +52,17 @@ public sealed record VisionRunOptions(
     bool AllowSideEffects = false,
     bool CaptureNodeImages = false,
     [property: System.Text.Json.Serialization.JsonIgnore] IModelAssetSource? ModelAssets = null,
-    [property: System.Text.Json.Serialization.JsonIgnore] Action<NodeRunProgressEvent>? ProgressObserver = null);
+    [property: System.Text.Json.Serialization.JsonIgnore] Action<NodeRunProgressEvent>? ProgressObserver = null)
+{
+    /// <summary>
+    /// Whether an inline run encodes the full-resolution PNG replay input. Preview-only runs
+    /// (tuning previews, dataset validation, plugin benchmarks) turn this off. Editor ad-hoc/debug
+    /// runs keep it: their traces are used to add dataset items and replay from trace.
+    /// Deferred/production runs control replay through <see cref="RunArtifactOptions"/> instead.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CaptureReplayInput { get; init; } = true;
+}
 
 public sealed record ControlFlowDecision(
     string NodeId,

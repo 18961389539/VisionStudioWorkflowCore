@@ -15,7 +15,7 @@ public sealed class ProductionTraceWriterTests
         var entered = Signal();
         var release = Signal();
         var saved = new ConcurrentQueue<string>();
-        var writer = new ProductionTraceWriter(async (result, _, _, _) =>
+        var writer = new ProductionTraceWriter(async (result, _, _, _, _) =>
         {
             if (result.RunId == "first") { entered.SetResult(); await release.Task; }
             saved.Enqueue(result.RunId);
@@ -42,7 +42,7 @@ public sealed class ProductionTraceWriterTests
         var entered = Signal();
         var release = Signal();
         var saved = new ConcurrentQueue<string>();
-        var writer = new ProductionTraceWriter(async (result, _, _, _) =>
+        var writer = new ProductionTraceWriter(async (result, _, _, _, _) =>
         {
             if (result.RunId == "failed")
             {
@@ -70,7 +70,7 @@ public sealed class ProductionTraceWriterTests
         var entered = Signal();
         var release = Signal();
         var fail = false;
-        var writer = new ProductionTraceWriter(async (_, _, _, _) =>
+        var writer = new ProductionTraceWriter(async (_, _, _, _, _) =>
         {
             entered.TrySetResult();
             await release.Task;
@@ -88,7 +88,7 @@ public sealed class ProductionTraceWriterTests
 
         var enteredFailure = Signal();
         var releaseFailure = Signal();
-        var failedWriter = new ProductionTraceWriter(async (_, _, _, _) =>
+        var failedWriter = new ProductionTraceWriter(async (_, _, _, _, _) =>
         {
             enteredFailure.TrySetResult();
             await releaseFailure.Task;
@@ -100,6 +100,25 @@ public sealed class ProductionTraceWriterTests
         releaseFailure.SetResult();
         await Assert.ThrowsAsync<InvalidOperationException>(() => failed);
         await Assert.ThrowsAsync<InvalidOperationException>(() => failedWriter.DisposeAsync().AsTask());
+    }
+
+    [Fact]
+    public async Task EnqueuePassesDurabilityIntentToPersistence()
+    {
+        var seen = new ConcurrentQueue<bool>();
+        var writer = new ProductionTraceWriter((_, _, _, strongDurability, _) =>
+        {
+            seen.Enqueue(strongDurability);
+            return Task.CompletedTask;
+        }, new RunStore(), new() { QueueCapacity = 4 }, NullLogger.Instance);
+        try
+        {
+            await writer.EnqueueAsync(Result("normal"), Workflow, Context, strongDurability: false);
+            await writer.EnqueueAndPersistAsync(Result("strong"), Workflow, Context, strongDurability: true);
+        }
+        finally { await writer.DisposeAsync(); }
+
+        Assert.Equal([false, true], seen.ToArray());
     }
 
     [Fact]
@@ -151,7 +170,7 @@ public sealed class ProductionTraceWriterTests
         // 超限放弃等待后 PendingCount 保持 > 0——Runtime 的启动闸门据此禁止新周期，意图保持未闭合。
         var entered = Signal();
         var release = Signal();
-        var writer = new ProductionTraceWriter(async (_, _, _, _) =>
+        var writer = new ProductionTraceWriter(async (_, _, _, _, _) =>
         {
             entered.TrySetResult();
             await release.Task; // 模拟存储永久挂起。

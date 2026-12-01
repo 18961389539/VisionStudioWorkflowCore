@@ -22,9 +22,14 @@ public sealed class ProductionTraceOptions
 /// </summary>
 public sealed class ProductionTraceWriter : IAsyncDisposable
 {
-    private sealed record Item(WorkflowRunResult Result, WorkflowDefinition Workflow, RunTraceContext Context, TaskCompletionSource Persisted);
+    private sealed record Item(
+        WorkflowRunResult Result,
+        WorkflowDefinition Workflow,
+        RunTraceContext Context,
+        bool StrongDurability,
+        TaskCompletionSource Persisted);
     private readonly Channel<Item> _queue;
-    private readonly Func<WorkflowRunResult, WorkflowDefinition, RunTraceContext, CancellationToken, Task> _persist;
+    private readonly Func<WorkflowRunResult, WorkflowDefinition, RunTraceContext, bool, CancellationToken, Task> _persist;
     private readonly RunStore _runs;
     private readonly ILogger _logger;
     private readonly ProductionTraceOptions _options;
@@ -36,12 +41,14 @@ public sealed class ProductionTraceWriter : IAsyncDisposable
     public int PendingCount => Volatile.Read(ref _pending);
 
     public ProductionTraceWriter(TraceabilityStore traces, RunStore runs, ProductionTraceOptions options, ILogger logger)
-        // R03：生产追溯提交走强持久连接（synchronous=FULL）——意图闭合以"提交已耐久"为前提。
-        : this(async (result, workflow, context, ct) => { await traces.RecordAsync(result, workflow, context, ct, strongDurability: true); },
+        // R03：设备动作周期的追溯提交走强持久连接（synchronous=FULL）——意图闭合以"提交已耐久"为前提。
+        // 纯计算周期的耐久强度由调用方按副作用显式传入，见 EnqueueCoreAsync。
+        : this((result, workflow, context, strongDurability, ct) =>
+            traces.RecordAsync(result, workflow, context, ct, strongDurability: strongDurability),
             runs, options, logger, traces.GetArtifactOptions(options.MaxRawArtifactBytesPerRun)) { }
 
     public ProductionTraceWriter(
-        Func<WorkflowRunResult, WorkflowDefinition, RunTraceContext, CancellationToken, Task> persist,
+        Func<WorkflowRunResult, WorkflowDefinition, RunTraceContext, bool, CancellationToken, Task> persist,
         RunStore runs, ProductionTraceOptions options, ILogger logger, RunArtifactOptions? artifacts = null)
     {
         if (options.QueueCapacity is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(options.QueueCapacity));
@@ -68,17 +75,23 @@ public sealed class ProductionTraceWriter : IAsyncDisposable
     }
 
     // Always transfers ownership, including rejection/cancellation: callers must not dispose accepted artifacts.
-    public async Task EnqueueAsync(WorkflowRunResult result, WorkflowDefinition workflow, RunTraceContext context, CancellationToken ct = default)
-        => await EnqueueCoreAsync(result, workflow, context, waitForPersistence: false, ct);
+    public async Task EnqueueAsync(WorkflowRunResult result, WorkflowDefinition workflow, RunTraceContext context, bool strongDurability = true, CancellationToken ct = default)
+        => await EnqueueCoreAsync(result, workflow, context, waitForPersistence: false, strongDurability, ct);
 
     /// <summary>Enqueue a production run and wait until its trace transaction has committed.</summary>
-    public async Task EnqueueAndPersistAsync(WorkflowRunResult result, WorkflowDefinition workflow, RunTraceContext context, CancellationToken ct = default)
-        => await EnqueueCoreAsync(result, workflow, context, waitForPersistence: true, ct);
+    public async Task EnqueueAndPersistAsync(WorkflowRunResult result, WorkflowDefinition workflow, RunTraceContext context, bool strongDurability = true, CancellationToken ct = default)
+        => await EnqueueCoreAsync(result, workflow, context, waitForPersistence: true, strongDurability, ct);
 
-    private async Task EnqueueCoreAsync(WorkflowRunResult result, WorkflowDefinition workflow, RunTraceContext context, bool waitForPersistence, CancellationToken ct)
+    private async Task EnqueueCoreAsync(
+        WorkflowRunResult result,
+        WorkflowDefinition workflow,
+        RunTraceContext context,
+        bool waitForPersistence,
+        bool strongDurability,
+        CancellationToken ct)
     {
         Interlocked.Increment(ref _pending);
-        var item = new Item(result, workflow, context, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var item = new Item(result, workflow, context, strongDurability, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
         var accepted = false;
         try
         {
@@ -124,7 +137,7 @@ public sealed class ProductionTraceWriter : IAsyncDisposable
                     }
                 }
                 _runs.Put(result);
-                await _persist(result, item.Workflow, context, CancellationToken.None);
+                await _persist(result, item.Workflow, context, item.StrongDurability, CancellationToken.None);
                 item.Persisted.TrySetResult();
             }
             catch (Exception ex)

@@ -71,6 +71,43 @@ public sealed class RunTraceLifecycleTests
     }
 
     [Fact]
+    public async Task ProductionOkTracesCompactContourSnapshotsWhileNgKeepsFullDetail()
+    {
+        using var env = new TempWebHostEnvironment();
+        var store = Store(new SqliteMetadataDatabase(env), env);
+        var workflow = Workflow(6);
+        var contours = Enumerable.Range(0, 150)
+            .Select(index => new VisionContour(
+                index, [new VisionPoint2D(index, index)], -1, false, 0, 0, 0,
+                new VisionRectangle2D(0, 0, 1, 1), new VisionCircle(0, 0, 1)))
+            .ToArray();
+        var report = new NodeRunReport(
+            "n1", "test.lifecycle", true, 1, new Dictionary<string, object?>(),
+            Inputs: new Dictionary<string, VisionValueSnapshot>(),
+            Outputs: new Dictionary<string, VisionValueSnapshot>
+            {
+                ["contours"] = new VisionValueSnapshot(
+                    nameof(VisionDataType.Contour), $"Contours {contours.Length}", contours)
+            });
+
+        await store.RecordAsync(
+            new WorkflowRunResult("run-ok", true, 5, false, 0, 0, [report], [], null, QualityDisposition: "OK"),
+            workflow, new RunTraceContext("ProductionRuntime"), default);
+        var ok = (await store.GetAsync("run-ok", default))!.NodeReports.Single();
+        var okContours = Assert.IsType<JsonElement>(ok.Outputs!["contours"].Value);
+        Assert.Equal(100, okContours.GetArrayLength());
+        Assert.Contains("100", ok.Outputs["contours"].Display);
+        Assert.Null(ok.Inputs);
+
+        await store.RecordAsync(
+            new WorkflowRunResult("run-ng", true, 5, false, 0, 0, [report], [], null, QualityDisposition: "NG"),
+            workflow, new RunTraceContext("ProductionRuntime"), default);
+        var ng = (await store.GetAsync("run-ng", default))!.NodeReports.Single();
+        var ngContours = Assert.IsType<JsonElement>(ng.Outputs!["contours"].Value);
+        Assert.Equal(150, ngContours.GetArrayLength());
+    }
+
+    [Fact]
     public async Task SweepStaleRuns_MarksInterruptedRunsUnknown_AndLeavesFinalizedRows()
     {
         using var env = new TempWebHostEnvironment();

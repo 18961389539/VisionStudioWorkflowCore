@@ -933,7 +933,16 @@ public sealed partial class VisionWorkflowData : IDisposable
     /// 所有权判定与释放语义见 <see cref="RunResourceOwner"/>。
     /// </summary>
     public void TrackOutputs(string nodeId, IReadOnlyDictionary<string, VisionValue> outputs)
-        => _resources.Track(nodeId, outputs.Values.Select(v => v.Value).OfType<IDisposable>());
+    {
+        // 无 disposable 输出的节点（控制/值流）不产生任何分配；有图像输出时才建一个列表。
+        List<IDisposable>? resources = null;
+        foreach (var value in outputs.Values)
+        {
+            if (value.Value is not IDisposable disposable) continue;
+            (resources ??= new List<IDisposable>(outputs.Count)).Add(disposable);
+        }
+        if (resources is not null) _resources.Track(nodeId, resources);
+    }
 
     /// <summary>释放一个节点持有的资源与输出；返回实际处置的资源数。</summary>
     public int ReleaseNodeResources(string nodeId)

@@ -20,6 +20,46 @@ public static class RunArtifactSampling
     }
 }
 
+/// <summary>
+/// Encodes trace evidence previews with a bounded long edge. Evidence and operator views never need
+/// full camera resolution, and a 5 MP JPEG encode on the production trace path is a measurable
+/// per-cycle cost. Interactive previews stay full resolution because the viewer derives ROI
+/// coordinates from the reported preview size. Aspect ratio is preserved, so trace overlays still map.
+/// </summary>
+public static class PreviewEncoding
+{
+    /// <summary>Longest edge of the encoded preview; larger images are downscaled with area interpolation.</summary>
+    public const int MaxEdge = 2048;
+    public const int JpegQuality = 85;
+
+    public static byte[] EncodeJpeg(Mat source, out int width, out int height)
+    {
+        Mat? resized = null;
+        try
+        {
+            var longest = Math.Max(source.Width, source.Height);
+            var display = source;
+            if (longest > MaxEdge)
+            {
+                var scale = MaxEdge / (double)longest;
+                resized = new Mat();
+                Cv2.Resize(source, resized, new Size(
+                    Math.Max(1, (int)Math.Round(source.Width * scale)),
+                    Math.Max(1, (int)Math.Round(source.Height * scale))), 0, 0, InterpolationFlags.Area);
+                display = resized;
+            }
+            Cv2.ImEncode(".jpg", display, out var jpeg, [new ImageEncodingParam(ImwriteFlags.JpegQuality, JpegQuality)]);
+            width = display.Width;
+            height = display.Height;
+            return jpeg;
+        }
+        finally
+        {
+            resized?.Dispose();
+        }
+    }
+}
+
 /// <summary>Owned copies of sampled images. The background trace consumer must dispose them after encoding.</summary>
 public sealed class RunImageArtifacts : IDisposable
 {
@@ -58,8 +98,13 @@ public sealed class RunImageArtifacts : IDisposable
     public WorkflowRunResult Encode(WorkflowRunResult result)
     {
         byte[]? jpeg = null;
+        var previewWidth = 0;
+        var previewHeight = 0;
         ReplayInputArtifact? replayInput = null;
-        if (_preview is not null) Cv2.ImEncode(".jpg", _preview, out jpeg);
+        if (_preview is not null)
+        {
+            jpeg = PreviewEncoding.EncodeJpeg(_preview, out previewWidth, out previewHeight);
+        }
         if (_replay is not null)
         {
             Cv2.ImEncode(".png", _replay, out var png);
@@ -69,8 +114,8 @@ public sealed class RunImageArtifacts : IDisposable
         {
             PreviewJpeg = jpeg,
             PreviewAvailable = jpeg is not null,
-            PreviewWidth = _preview?.Cols ?? 0,
-            PreviewHeight = _preview?.Rows ?? 0,
+            PreviewWidth = previewWidth,
+            PreviewHeight = previewHeight,
             ReplayInput = replayInput,
             DeferredArtifacts = null
         };

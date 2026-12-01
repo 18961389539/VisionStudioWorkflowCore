@@ -143,6 +143,7 @@ internal static partial class JLVisionMatching
             using var template = templateChannels.I == 1 ? templateColor.CopyImage() : templateColor.Rgb1ToGray();
             var p = ParseMatchParameters(context, node, shape, savedModel.Length > 0, templateBuffer);
             using var contrastSceneImage = p.ContrastEnabled ? JLVisionImages.ToMat(gray) : null;
+            var contrastMap = p.ContrastEnabled ? GradientContrastMap.Build(contrastSceneImage!) : null;
             var templateSource = shape && savedModel.Length > 0 ? "trained-model" : fromPort ? "input-port" : templateCacheIdentity.StartsWith("asset:", StringComparison.Ordinal) ? "asset" : "file";
             var (outputs, summary) = BuildInitialOutputs(p, shape, savedModel.Length > 0, templateSource);
             summary["templateSource"] = templateSource;
@@ -248,7 +249,7 @@ internal static partial class JLVisionMatching
                 {
                     var reference = candidate.ContrastReference
                         ?? throw new InvalidOperationException("The shape model has no contrast reference points.");
-                    contrast = MeasureCandidateContrast(contrastSceneImage!, reference,
+                    contrast = MeasureCandidateContrast(contrastMap!, reference,
                         candidate.X + prepared.SearchOffsetX, candidate.Y + prepared.SearchOffsetY, radians, candidate.ScaleX, candidate.ScaleY);
                     if (contrast.Value < p.RuntimeContrastThreshold) continue;
                     if (p.ContrastFractionThreshold > 0)
