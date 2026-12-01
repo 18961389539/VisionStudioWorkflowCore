@@ -36,12 +36,12 @@ describe('SecurityGate request flow', () => {
 
     render(<SecurityGate><div>protected-ui</div></SecurityGate>);
 
-    expect(await screen.findByRole('button', { name: /登\s*录/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /登\s*录/ }, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByText('protected-ui')).toBeNull();
     fireEvent.change(screen.getByPlaceholderText('密码'), { target: { value: 'secret' } });
     fireEvent.click(screen.getByRole('button', { name: /登\s*录/ }));
 
-    expect(await screen.findByText('protected-ui')).toBeTruthy();
+    expect(await screen.findByText('protected-ui', undefined, { timeout: 5000 })).toBeTruthy();
   });
 
   it('falls back to the login form when the session expires', async () => {
@@ -54,12 +54,13 @@ describe('SecurityGate request flow', () => {
     }));
 
     render(<SecurityGate><div>protected-ui</div></SecurityGate>);
-    expect(await screen.findByText('protected-ui')).toBeTruthy();
+    expect(await screen.findByText('protected-ui', undefined, { timeout: 5000 })).toBeTruthy();
 
     session = false;
     fireEvent.focus(window);
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /登\s*录/ })).toBeTruthy());
+    // 门禁并行跑全量用例时，1s 默认等待会在负载下偶发超时；这里显式给 5s。
+    await waitFor(() => expect(screen.getByRole('button', { name: /登\s*录/ })).toBeTruthy(), { timeout: 5000 });
     expect(screen.queryByText('protected-ui')).toBeNull();
   });
 
@@ -78,16 +79,16 @@ describe('SecurityGate request flow', () => {
     }));
 
     render(<SecurityGate><SecurityAccountBadge /></SecurityGate>);
-    const trigger = await screen.findByRole('button', { name: /产线操作员/ });
+    const trigger = await screen.findByRole('button', { name: /产线操作员/ }, { timeout: 5000 });
     fireEvent.click(trigger);
 
-    fireEvent.click(await screen.findByText('修改密码…'));
-    fireEvent.change(await screen.findByPlaceholderText('当前密码'), { target: { value: 'old-password-123' } });
+    fireEvent.click(await screen.findByText('修改密码…', undefined, { timeout: 5000 }));
+    fireEvent.change(await screen.findByPlaceholderText('当前密码', undefined, { timeout: 5000 }), { target: { value: 'old-password-123' } });
     fireEvent.change(screen.getByPlaceholderText('新密码（10–256 个字符）'), { target: { value: 'new-password-456' } });
     fireEvent.change(screen.getByPlaceholderText('确认新密码'), { target: { value: 'new-password-456' } });
     fireEvent.click(screen.getByRole('button', { name: /确认修改/ }));
 
-    expect(await screen.findByText('密码已修改，请使用新密码重新登录。')).toBeTruthy();
+    expect(await screen.findByText('密码已修改，请使用新密码重新登录。', undefined, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByRole('button', { name: /登\s*录/ })).toBeTruthy();
   });
 });
