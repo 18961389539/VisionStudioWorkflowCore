@@ -43,26 +43,19 @@ public sealed partial class VisionWorkflowData : IDisposable
     private readonly ConcurrentQueue<VisionOverlay> _overlays = new();
     private readonly ConcurrentDictionary<string, bool> _branchConditions = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _switchSelections = new(StringComparer.OrdinalIgnoreCase);
-    // 通用循环（flow.while / flow.repeat / flow.break）的跨迭代状态：
+    // 通用循环（flow.while / flow.repeat / flow.break）的跨迭代状态已迁入 LoopLedger（2026-12-01）：
     // 条件槽由循环末尾的采样步写入，Workflow Core 的 While 原语每轮重新求值 Condition 表达式。
-    private readonly ConcurrentDictionary<string, bool> _loopConditions = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, bool> _loopBreaks = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, (int Generation, string? Code, string? Reason)> _loopBreakReasons = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, int> _loopCounters = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, int> _loopTotals = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, string> _loopKinds = new(StringComparer.OrdinalIgnoreCase);
+    // 主类保留同名门面属性（LoopConditions / LoopBreaks / ...），因为编译期生成的 Condition
+    // 是字符串 "data.LoopConditions[id]"，运行期按名字取值，改名会静默失效而不是编译报错。
+    private readonly LoopLedger _loops;
     private readonly ConcurrentDictionary<string, long> _nodeExecutionCounts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, long> _loopConditionStartCounts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, int> _loopGenerations = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>迭代 token 唯一性守卫（2026-12-01 拆出）：见 <see cref="LoopIterationGuard"/>。</summary>
-    private readonly LoopIterationGuard _loopTokens;
 
     /// <summary>
-    /// <see cref="RunId"/> 是运行期才赋值的可变属性，<see cref="LoopGeneration"/> 依赖运行期台账，
-    /// 所以守卫用委托按需读取，而不是构造时快照。
+    /// <see cref="RunId"/> 是运行期才赋值的可变属性，循环台账依赖运行期状态，
+    /// 所以用委托按需读取，而不是构造时快照。
     /// </summary>
     public VisionWorkflowData()
-        => _loopTokens = new LoopIterationGuard(() => RunId, LoopGeneration);
+        => _loops = new LoopLedger(() => RunId, () => Definition);
     private readonly ConcurrentDictionary<string, int> _forEachIterationIndices = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, bool> _forEachIterationFailed = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ConcurrentQueue<ForEachIterationFailure>> _forEachFailures = new(StringComparer.OrdinalIgnoreCase);
@@ -70,10 +63,6 @@ public sealed partial class VisionWorkflowData : IDisposable
     private readonly ConcurrentDictionary<string, int> _forEachFailureDropped = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, bool> _mergeExecutions = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, bool> _mergeDuplicateFlags = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, ConcurrentQueue<LoopConditionSample>> _loopConditionSamples = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, long> _loopStartTicks = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, long> _loopLastEndTicks = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, ConcurrentQueue<double>> _loopIterationTimings = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyDictionary<string, TryRetryEligibility> _tryRetryEligibility =
         new Dictionary<string, TryRetryEligibility>(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<StructuredControlRegion> _controlRegions = [];
@@ -106,8 +95,6 @@ public sealed partial class VisionWorkflowData : IDisposable
         new Dictionary<string, NodeDefinition>(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyDictionary<string, IReadOnlyList<EdgeDefinition>> _incomingDataEdges =
         new Dictionary<string, IReadOnlyList<EdgeDefinition>>(StringComparer.OrdinalIgnoreCase);
-    private Dictionary<string, string>? _loopBodyEntries;
-    private readonly object _loopEntryGate = new();
 
     public WorkflowDefinition Definition
     {
@@ -122,7 +109,7 @@ public sealed partial class VisionWorkflowData : IDisposable
                 .Where(e => !WorkflowGraph.IsControlEdge(e))
                 .GroupBy(e => e.TargetNodeId, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(x => x.Key, x => (IReadOnlyList<EdgeDefinition>)x.ToArray(), StringComparer.OrdinalIgnoreCase);
-            _loopBodyEntries = null;
+            _loops.InvalidateBodyEntries();
         }
     }
 
@@ -210,32 +197,29 @@ public sealed partial class VisionWorkflowData : IDisposable
     /// <c>data.LoopConditions[id] &amp;&amp; data.LoopBreaks[id] == false &amp;&amp; 迭代预算</c>；
     /// 每轮循环体末尾由采样步写入本轮条件，因此 Condition 每轮都会被重新求值。
     /// </summary>
-    public IReadOnlyDictionary<string, bool> LoopConditions => _loopConditions;
+    public IReadOnlyDictionary<string, bool> LoopConditions => _loops.Conditions;
 
     /// <summary>中断标志：flow.break 置位后，本轮剩余步骤被跳过，下一轮条件求值直接失败从而退出循环。</summary>
-    public IReadOnlyDictionary<string, bool> LoopBreaks => _loopBreaks;
+    public IReadOnlyDictionary<string, bool> LoopBreaks => _loops.Breaks;
 
-    public IReadOnlyDictionary<string, int> LoopCounters => _loopCounters;
+    public IReadOnlyDictionary<string, int> LoopCounters => _loops.Counters;
 
-    public IReadOnlyDictionary<string, int> LoopTotals => _loopTotals;
+    public IReadOnlyDictionary<string, int> LoopTotals => _loops.Totals;
 
     /// <summary>循环种类（while / repeat），仅用于诊断与追溯。</summary>
-    public IReadOnlyDictionary<string, string> LoopKinds => _loopKinds;
+    public IReadOnlyDictionary<string, string> LoopKinds => _loops.Kinds;
 
     /// <summary>
     /// 循环开始前重置状态。条件槽初始为 true —— flow.while 是 **do-while** 语义
     /// （先执行循环体再判断），这与"先拍一次、不 OK 就重拍"的产线用法一致，
     /// 也避开了"条件来自循环体、首轮却还没有值"的求值死区。
+    ///
+    /// forEach 的失败台账与逐项计数留在本类：它横跨 forEach 与循环两套状态，
+    /// 搬进 <see cref="LoopLedger"/> 会让两块账本互相引用。
     /// </summary>
     public void BeginLoop(string nodeId, string kind, int total = 0)
     {
-        _loopKinds[nodeId] = kind;
-        _loopConditions[nodeId] = true;
-        _loopBreaks[nodeId] = false;
-        _loopBreakReasons.TryRemove(nodeId, out _);
-        _loopCounters[nodeId] = 0;
-        _loopTotals[nodeId] = total;
-        _loopConditionStartCounts.TryRemove(nodeId, out _);
+        _loops.Begin(nodeId, kind, total);
         if (kind.Equals("forEach", StringComparison.OrdinalIgnoreCase))
         {
             // 外层循环重新进入同一个 forEach 时，上一次调用的失败台账与逐项计数不能继承：
@@ -248,72 +232,38 @@ public sealed partial class VisionWorkflowData : IDisposable
             if (OutputsByNode.TryGetValue(nodeId, out var existing))
                 OutputsByNode[nodeId] = ResetForEachLedger(existing);
         }
-        // 每次进入循环生成新的代数：嵌套循环每轮重新进入内层循环时，loopEnd 的迭代 token 必须重新唯一，
-        // 否则“第 2 轮外层的第 1 次内层迭代”会被误判为重放。
-        _loopGenerations.AddOrUpdate(nodeId, 1, (_, value) => value + 1);
-        var started = Stopwatch.GetTimestamp();
-        _loopStartTicks[nodeId] = started;
-        _loopLastEndTicks[nodeId] = started;
-        _loopIterationTimings.TryRemove(nodeId, out _);
     }
 
     /// <summary>累计一轮循环耗时；每轮结束时由 VisionLoopStep 调用，用于逐迭代性能诊断。</summary>
-    public void RecordLoopIteration(string nodeId)
-    {
-        var now = Stopwatch.GetTimestamp();
-        var last = _loopLastEndTicks.TryGetValue(nodeId, out var previous) ? previous : now;
-        var elapsedMs = Stopwatch.GetElapsedTime(last, now).TotalMilliseconds;
-        _loopIterationTimings.GetOrAdd(nodeId, _ => new ConcurrentQueue<double>()).Enqueue(elapsedMs);
-        _loopLastEndTicks[nodeId] = now;
-    }
+    public void RecordLoopIteration(string nodeId) => _loops.RecordIteration(nodeId);
 
-    public double LoopElapsedMs(string nodeId)
-        => _loopStartTicks.TryGetValue(nodeId, out var started)
-            ? Stopwatch.GetElapsedTime(started).TotalMilliseconds
-            : 0;
+    public double LoopElapsedMs(string nodeId) => _loops.ElapsedMs(nodeId);
 
-    public IReadOnlyList<double> LoopIterationTimings(string nodeId)
-        => _loopIterationTimings.TryGetValue(nodeId, out var queue) ? queue.ToArray() : [];
+    public IReadOnlyList<double> LoopIterationTimings(string nodeId) => _loops.IterationTimings(nodeId);
 
     /// <summary>当前循环调用的代数（BeginLoop 递增）；用于构造不会被嵌套循环误撞的迭代 token。</summary>
-    public int LoopGeneration(string nodeId) => _loopGenerations.TryGetValue(nodeId, out var value) ? value : 0;
+    public int LoopGeneration(string nodeId) => _loops.Generation(nodeId);
 
     /// <summary>一次迭代的稳定 token：运行 + 循环 + 代数 + 迭代号。语义见 <see cref="LoopIterationGuard.Token"/>。</summary>
     public string LoopIterationToken(string loopNodeId, int iteration)
-        => _loopTokens.Token(loopNodeId, iteration);
+        => _loops.IterationToken(loopNodeId, iteration);
 
     /// <summary>
     /// 循环体首节点在产生任何副作用前登记本轮 token。LoopEnd 之后只核验这条登记：
     /// 重放的同一次迭代会在体首就被拒绝，不会先执行副作用再在 loopEnd 报重复。
     /// </summary>
     public void EnterLoopBodyIteration(string loopNodeId, int iteration)
-        => _loopTokens.EnterBody(loopNodeId, iteration);
+        => _loops.EnterBodyIteration(loopNodeId, iteration);
 
     /// <summary>节点是否直接由指定循环的 body 端口进入（循环体首节点）。</summary>
-    public bool IsLoopBodyEntry(string nodeId, string loopNodeId)
-    {
-        var entries = Volatile.Read(ref _loopBodyEntries);
-        if (entries is null)
-        {
-            lock (_loopEntryGate)
-            {
-                entries = _loopBodyEntries ??= Definition.Edges
-                    .Where(edge => WorkflowGraph.IsControlEdge(edge) &&
-                                   edge.SourcePort.Equals("body", StringComparison.OrdinalIgnoreCase))
-                    .GroupBy(edge => edge.TargetNodeId, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(group => group.Key, group => group.First().SourceNodeId, StringComparer.OrdinalIgnoreCase);
-            }
-        }
-        return entries.TryGetValue(nodeId, out var entryLoop) &&
-               entryLoop.Equals(loopNodeId, StringComparison.OrdinalIgnoreCase);
-    }
+    public bool IsLoopBodyEntry(string nodeId, string loopNodeId) => _loops.IsBodyEntry(nodeId, loopNodeId);
 
     /// <summary>
     /// 登记一次 loopEnd 到达。必须先存在体首签发的 token；同一 token 第二次出现
     /// 说明旧迭代被重放，必须拒绝而不是再次进入循环体。
     /// </summary>
     public string RegisterLoopEndToken(string loopNodeId, int iteration)
-        => _loopTokens.RegisterEnd(loopNodeId, iteration);
+        => _loops.RegisterEndToken(loopNodeId, iteration);
 
     /// <summary>forEach 失败台账上限：报告不能随 maxItems 线性增长。</summary>
     public const int MaxForEachFailureEntries = 100;
@@ -524,7 +474,7 @@ public sealed partial class VisionWorkflowData : IDisposable
     /// <summary>merge 重放标志的快照（布尔字典，可直接用于 Workflow Core 条件表达式）。</summary>
     public IReadOnlyDictionary<string, bool> MergeDuplicateFlags => _mergeDuplicateFlags;
 
-    public void SetLoopCondition(string nodeId, bool condition) => _loopConditions[nodeId] = condition;
+    public void SetLoopCondition(string nodeId, bool condition) => _loops.SetCondition(nodeId, condition);
 
     /// <summary>
     /// Record a break request for the current loop generation. When the break node id is known,
@@ -532,12 +482,12 @@ public sealed partial class VisionWorkflowData : IDisposable
     /// </summary>
     public void RequestLoopBreak(string nodeId, string? breakNodeId = null)
     {
-        _loopBreaks[nodeId] = true;
+        _loops.SetBroken(nodeId);
         if (string.IsNullOrWhiteSpace(breakNodeId) ||
             !OutputsByNode.TryGetValue(breakNodeId, out var outputs)) return;
         var code = outputs.TryGetValue("reasonCode", out var codeValue) ? codeValue.Value as string : null;
         var reason = outputs.TryGetValue("reason", out var reasonValue) ? reasonValue.Value as string : null;
-        _loopBreakReasons[nodeId] = (LoopGeneration(nodeId), code, reason);
+        _loops.SetBreakReason(nodeId, code, reason);
     }
 
     /// <summary>
@@ -552,32 +502,29 @@ public sealed partial class VisionWorkflowData : IDisposable
         _nodeExecutionCounts.AddOrUpdate(nodeId, 1, (_, value) => value + 1);
 
     public void BeginLoopConditionSample(string loopNodeId, string sourceNodeId) =>
-        _loopConditionStartCounts[loopNodeId] = _nodeExecutionCounts.GetOrAdd(sourceNodeId, 0);
+        _loops.BeginConditionSample(loopNodeId, sourceNodeId, _nodeExecutionCounts.GetOrAdd(sourceNodeId, 0));
 
     public bool WasLoopConditionSourceExecuted(string loopNodeId, string sourceNodeId) =>
-        _loopConditionStartCounts.TryGetValue(loopNodeId, out var start) && GetNodeExecutionCount(sourceNodeId) > start;
+        _loops.WasConditionSourceExecuted(loopNodeId, sourceNodeId, GetNodeExecutionCount(sourceNodeId));
 
     /// <summary>记录一次 while 条件采样；迭代号采用 1 基，与 node 文档/验收口径一致。</summary>
     public void RecordLoopConditionSample(string loopNodeId, int iteration, string sourceNodeId, string sourcePort,
         bool executed, bool? condition)
-    {
-        var queue = _loopConditionSamples.GetOrAdd(loopNodeId, _ => new ConcurrentQueue<LoopConditionSample>());
-        queue.Enqueue(new LoopConditionSample(iteration, sourceNodeId, sourcePort, executed, condition));
-    }
+        => _loops.RecordConditionSample(loopNodeId, iteration, sourceNodeId, sourcePort, executed, condition);
 
     public IReadOnlyList<LoopConditionSample> LoopConditionSamples(string loopNodeId)
-        => _loopConditionSamples.TryGetValue(loopNodeId, out var queue) ? queue.ToArray() : [];
+        => _loops.ConditionSamples(loopNodeId);
 
     private long GetNodeExecutionCount(string nodeId) =>
         _nodeExecutionCounts.TryGetValue(nodeId, out var value) ? value : 0;
 
-    public int IncrementLoopCounter(string nodeId) => _loopCounters.AddOrUpdate(nodeId, 1, (_, value) => value + 1);
+    public int IncrementLoopCounter(string nodeId) => _loops.IncrementCounter(nodeId);
 
-    public int GetLoopCounter(string nodeId) => _loopCounters.TryGetValue(nodeId, out var value) ? value : 0;
+    public int GetLoopCounter(string nodeId) => _loops.Counter(nodeId);
 
-    public int GetLoopTotal(string nodeId) => _loopTotals.TryGetValue(nodeId, out var value) ? value : 0;
+    public int GetLoopTotal(string nodeId) => _loops.Total(nodeId);
 
-    public bool IsLoopBroken(string nodeId) => _loopBreaks.TryGetValue(nodeId, out var value) && value;
+    public bool IsLoopBroken(string nodeId) => _loops.IsBroken(nodeId);
 
     public void PublishLoopExit(string nodeId, int iterations, string reason)
     {
@@ -613,7 +560,7 @@ public sealed partial class VisionWorkflowData : IDisposable
             outputs["lastConditionSampleIteration"] = VisionValue.Integer(retained[^1].Iteration);
             outputs["lastConditionSampleExecuted"] = VisionValue.Boolean(retained[^1].Executed);
         }
-        if (reason == "break" && _loopBreakReasons.TryGetValue(nodeId, out var breakReason) &&
+        if (reason == "break" && _loops.TryGetBreakReason(nodeId, out var breakReason) &&
             breakReason.Generation == LoopGeneration(nodeId))
         {
             if (!string.IsNullOrEmpty(breakReason.Code))
