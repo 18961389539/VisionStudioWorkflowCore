@@ -17,36 +17,86 @@ public sealed class JLVisionDxfNode : IVisionNodeExecutor
         var path = SaveImageNode.RequirePath(node, "");
         if (!string.Equals(Path.GetExtension(path), ".dxf", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("轮廓文件必须使用 .dxf 扩展名。");
         if (Directory.Exists(path)) throw new InvalidOperationException("DXF path must name a file, not a directory.");
-        IReadOnlyList<VisionContour> contours; string status; string unit;
+        IReadOnlyList<VisionContour> contours; string status; string unit; object? importSummary = null;
         if (operation == "read")
         {
             if (!File.Exists(path)) throw new FileNotFoundException("DXF 文件不存在。", path);
             if (new FileInfo(path).Length > 100 * 1024 * 1024) throw new InvalidOperationException("DXF 文件超过 100 MB。");
-            using var native = new JlXLDCont(); using var names = new JlTuple(); using var values = new JlTuple();
-            using var readStatus = native.ReadContourXldDxf(path, names, values);
-            contours = JlContourCodec.FromNative(native, cancellationToken, 1000000);
             unit = AdvancedJl.Choice(node, "unit", "unspecified", "unspecified", "px", "mm", "cm", "m", "um");
             var scale = AdvancedJl.Number(node, "scale", 1, 1e-9, 1e9);
             var signY = node.GetBool("flipY", false) ? -1 : 1;
             var offsetX = AdvancedJl.Number(node, "offsetX", 0); var offsetY = AdvancedJl.Number(node, "offsetY", 0);
-            if (contours.Count > 0)
+            // A zero-byte/whitespace file is a valid empty import, not a native parser failure.
+            // Malformed tag pairs or a missing EOF are rejected before entering native code.
+            var empty = true;
+            using (var reader = new StreamReader(path))
             {
-                var adjusted = contours.Select(c => c with { Points = c.Points.Select(p => new VisionPoint2D(p.X * scale + offsetX, p.Y * scale * signY + offsetY)).ToArray() }).ToArray();
-                using var transformed = JlContourCodec.ToNative(adjusted);
-                contours = JlContourCodec.FromNative(transformed, cancellationToken, 1000000)
-                    .Select(c => c with { Unit = unit, CoordinateFrame = $"cad:{node.Id}:{unit}" }).ToArray();
+                string? line; var lineNumber = 0; var groupSeen = false; var commentSeen = false; var eofSeen = false;
+                while ((line = reader.ReadLine()) is not null)
+                {
+                    lineNumber++;
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    empty = false;
+                    if (commentSeen) { commentSeen = false; continue; }
+                    if (!groupSeen)
+                    {
+                        if (!int.TryParse(line.Trim(), out var group) || group is < 0 or > 1071)
+                            throw DxfCorrupt($"invalid group code at line {lineNumber}");
+                        // DXF comments are group 999 followed by free-form text.
+                        if (group == 999) { commentSeen = true; continue; }
+                        groupSeen = true;
+                        if (group == 0 && eofSeen) throw DxfCorrupt("content follows EOF");
+                    }
+                    else { groupSeen = false; if (line.Trim() == "EOF") eofSeen = true; }
+                }
+                if (groupSeen || commentSeen) throw DxfCorrupt("dangling group code");
+                if (!empty && !eofSeen) throw DxfCorrupt("missing EOF record");
             }
-            status = string.Join("; ", Enumerable.Range(0, readStatus.Length).Select(i => readStatus[i].ToString()));
+            if (empty)
+            {
+                contours = [];
+                status = "empty-file";
+            }
+            else
+            {
+                try
+                {
+                    using var native = new JlXLDCont(); using var names = new JlTuple(); using var values = new JlTuple();
+                    using var readStatus = native.ReadContourXldDxf(path, names, values);
+                    contours = JlContourCodec.FromNative(native, cancellationToken, 1000000);
+                    status = string.Join("; ", Enumerable.Range(0, readStatus.Length).Select(i => readStatus[i].ToString()));
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    throw new InvalidDataException("jlvision.dxf.corruptFile: the native DXF reader rejected the file.", ex);
+                }
+                if (contours.Count > 0)
+                {
+                    var adjusted = contours.Select(c => c with { Points = c.Points.Select(p => new VisionPoint2D(p.X * scale + offsetX, p.Y * scale * signY + offsetY)).ToArray() }).ToArray();
+                    using var transformed = JlContourCodec.ToNative(adjusted);
+                    contours = JlContourCodec.FromNative(transformed, cancellationToken, 1000000)
+                        .Select(c => c with { Unit = unit, CoordinateFrame = $"cad:{node.Id}:{unit}" }).ToArray();
+                }
+            }
+            importSummary = new
+            {
+                schemaVersion = 1, result = empty ? "empty" : "imported", nativeStatus = empty ? null : status,
+                contourCount = contours.Count, unit, coordinateFrame = $"cad:{node.Id}:{unit}",
+                transform = new { x = $"x*{scale}+{offsetX}", y = $"y*{scale}*{signY}+{offsetY}" },
+                nativeUnitHeaderUsed = false
+            };
         }
         else
         {
             contours = context.Require<IReadOnlyList<VisionContour>>("contours");
             if (contours.Count == 0) throw new InvalidOperationException("不能导出空轮廓集合。");
             unit = contours[0].Unit;
-            if (string.IsNullOrWhiteSpace(unit) || unit.Equals("unspecified",StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(contours[0].CoordinateFrame))
-                throw new InvalidOperationException("jlvision.dxf export requires a known unit and coordinate frame on every contour; unspecified/unknown contracts are rejected.");
+            string[] knownUnits = ["px", "mm", "cm", "m", "um"];
+            for (var i = 0; i < contours.Count; i++)
+                if (!knownUnits.Contains(contours[i].Unit, StringComparer.Ordinal) || string.IsNullOrWhiteSpace(contours[i].CoordinateFrame))
+                    throw new InvalidOperationException($"jlvision.dxf.unknownUnit: contour[{i}] unit='{contours[i].Unit}' frame='{contours[i].CoordinateFrame}'; export requires px, mm, cm, m or um and a coordinate frame on every contour.");
             if (contours.Any(c => c.Unit != unit || c.CoordinateFrame != contours[0].CoordinateFrame))
-                throw new InvalidOperationException("导出轮廓的单位与坐标系必须一致；请先完成坐标转换。");
+                throw new InvalidOperationException("jlvision.dxf.mixedUnits: export requires identical units and coordinate frames on every contour; convert coordinates before export.");
             var overwrite = node.GetBool("overwrite", false);
             if (!overwrite && File.Exists(path)) throw new IOException("DXF 文件已存在；启用覆盖或更改路径。");
             SaveImageNode.EnsureDirectory(path); var temporary = SaveImageNode.CreateTempPath(path);
@@ -61,9 +111,18 @@ public sealed class JLVisionDxfNode : IVisionNodeExecutor
         var diagnostics=CoordinateValidation.Diagnostics(Type,("operator",operation),("path",path),("unit",unit),("count",contours.Count),("writePolicy","temporary file + atomic replace; preserve original on failure"),
             ("importChain",operation=="read"?$"x'=(x*{node.GetDouble("scale",1)})+{node.GetDouble("offsetX",0)}; y'=(y*{node.GetDouble("scale",1)}*{(node.GetBool("flipY",false)?-1:1)})+{node.GetDouble("offsetY",0)}":null),
             ("coordinateFrame",operation=="read"?$"cad:{node.Id}:{unit}":contours[0].CoordinateFrame));
-        return ValueTask.FromResult(AdvancedJl.Result(node, operation, new() { ["contours"] = VisionValue.Contours(contours), ["count"] = VisionValue.Integer(contours.Count),
-            ["found"] = VisionValue.Boolean(contours.Count > 0), ["path"] = VisionValue.String(path), ["status"] = VisionValue.String(status), ["unit"] = VisionValue.String(unit), ["diagnostics"]=VisionValue.String(diagnostics) }));
+        var outputs = new Dictionary<string, VisionValue> { ["contours"] = VisionValue.Contours(contours), ["count"] = VisionValue.Integer(contours.Count),
+            ["found"] = VisionValue.Boolean(contours.Count > 0), ["path"] = VisionValue.String(path), ["status"] = VisionValue.String(status), ["unit"] = VisionValue.String(unit), ["diagnostics"]=VisionValue.String(diagnostics) };
+        if (operation == "read") outputs["importSummary"] = VisionValue.String(JsonSerializer.Serialize(importSummary));
+        return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
+        {
+            ["algorithmBackend"] = "jlvision", ["operator"] = operation, ["diagnostics"] = diagnostics,
+            ["importSummary"] = operation == "read" ? JsonSerializer.Serialize(importSummary) : null
+        }));
     }
+
+    internal static InvalidDataException DxfCorrupt(string reason) =>
+        new($"jlvision.dxf.corruptFile: {reason}. The file was not passed to the native DXF reader.");
 }
 
 public sealed class JLVisionWorldPlaneNode : IVisionNodeExecutor

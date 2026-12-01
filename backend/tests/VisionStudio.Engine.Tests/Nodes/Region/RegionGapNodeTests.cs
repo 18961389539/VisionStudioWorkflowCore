@@ -173,6 +173,35 @@ public sealed class RegionGapNodeTests
         Assert.Contains("\"overlapPixels\":3", result.Outputs["diagnostics"].Require<string>("diagnostics"));
     }
 
+    [Fact]
+    public async Task RegionFromContour_RejectsSingleContourAboveTheConfigurablePointBudget()
+    {
+        // 单轮廓预算与总量预算独立：总量远未触顶，单条轮廓超限也必须在光栅化前拒绝。
+        var points = Enumerable.Range(0, 12)
+            .Select(i => new VisionPoint2D(20 + 20 * Math.Cos(2 * Math.PI * i / 12), 20 + 20 * Math.Sin(2 * Math.PI * i / 12)))
+            .ToArray();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new RegionFromContourNode().ExecuteAsync(
+            Ctx(new() { ["contours"] = VisionValue.Contours([Contour(points)]) }),
+            Def("region.fromContour", """{"maxPointsPerContour":10}"""), CancellationToken.None).AsTask());
+        Assert.Contains("contourPointBudgetExceeded", error.Message);
+        Assert.Contains("maxPointsPerContour=10", error.Message);
+    }
+
+    [Fact]
+    public async Task RegionFromContour_DefaultPerContourBudgetRejectsHugeContoursBeforeRasterizing()
+    {
+        // 默认预算（10 万点）对单条轮廓生效；没有独立预算时它只会被 20 万总量间接拦住。
+        const int count = 100_001;
+        var points = new VisionPoint2D[count];
+        for (var i = 0; i < count; i++)
+            points[i] = new VisionPoint2D(20 + 20 * Math.Cos(2 * Math.PI * i / count), 20 + 20 * Math.Sin(2 * Math.PI * i / count));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new RegionFromContourNode().ExecuteAsync(
+            Ctx(new() { ["contours"] = VisionValue.Contours([Contour(points)]) }),
+            Def("region.fromContour"), CancellationToken.None).AsTask());
+        Assert.Contains("contourPointBudgetExceeded", error.Message);
+        Assert.Contains("100000", error.Message);
+    }
+
     // ── 凸性缺陷 ────────────────────────────────────────────────────
     [Fact]
     public async Task Convexity_ConvexSquareHasNoDefect()

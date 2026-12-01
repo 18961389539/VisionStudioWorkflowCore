@@ -138,11 +138,17 @@ public static partial class BuiltInNodeCatalog
                 new("perimeterDefinition", VisionDataType.String, Required: false),
                 new("holeCountTotal", VisionDataType.Integer, Required: false),
                 new("holeCountsJson", VisionDataType.String, Required: false),
-                new("eulerNumbersJson", VisionDataType.String, Required: false),],
+                new("eulerNumbersJson", VisionDataType.String, Required: false),
+                new("touchesDomainBoundary", VisionDataType.Boolean),
+                new("boundaryTouchingCount", VisionDataType.Integer),
+                new("thresholdSensitiveCount", VisionDataType.Integer),
+                new("thresholdStabilityJson", VisionDataType.String),
+                new("thresholdStabilityDefinition", VisionDataType.String),],
             [
                 new("mode", "Blob Mode", "select", "all", Options:
                 [new("All Blobs", "all"), new("Largest Blob", "largest")], Group: "Mode", Description: "all returns every filtered blob up to Max Count; largest returns the qualifying blob with the largest area. The filters and Min Area apply in both modes; Max Count, Sort By and Descending are used only by all."),
                 new("threshold", "Binary Threshold (0=require binary)", "number", 0, 0, 255, 1, Group: "Input", Description: "0 requires input pixels to contain only background and one foreground value; non-binary input returns inputNotBinary. Positive values explicitly threshold 8-bit gray to 0/255 and record the conversion."),
+                new("thresholdStabilityDelta", "Threshold Stability Delta", "number", 1, 0, 64, 1, Group: "Diagnostics", Description: "Probe the matched blob at threshold +/- delta; 0 disables. Reports threshold-sensitive diagnostics, not confidence."),
                 new("minArea", "Min Area", "number", 100, 0, 99999999, 10, Group: "Filter", Description: "Minimum accepted area in pixels."),
                 new("maxArea", "Max Area", "number", 0, 0, 99999999, 10, Group: "Filter", Description: "0 disables the upper bound."),
                 new("minCircularity", "Min Circularity", "number", 0, 0, 1, 0.05, Group: "Filter", Description: "4*pi*A/P^2, 1 = perfect circle."),
@@ -162,7 +168,7 @@ public static partial class BuiltInNodeCatalog
                 new("descending", "Descending", "boolean", true, Group: "Sorting", VisibleWhen: new("mode", ["all"]), Description: "Rank largest or highest first; turn off for ascending order.")
             ,
                 ],
-            "Analyze either all filtered/sorted blobs or only the largest one. The input must be binary — every non-zero pixel counts as foreground — unless threshold is explicitly enabled; non-binary input with threshold=0 returns found=false and reason=inputNotBinary. Connect exactly one of image or domainImage; an optional region or ROI restricts the analysis area without copying the image. detections.index is a post-sort ordinal, not a tracking id across frames. area counts real foreground pixels and excludes holes; circularity, rectangularity and the bounding box come from the filled outer contour, so a ring reads as round while its hole is not counted in area. Filters combine area, circularity, bounding-box width/height and rectangularity (HALCON select_shape style); sorting supports area, X, Y and circularity. Outputs a DetectionList, the selected target geometry and source image; zero blobs is a normal result (count=0). count is the emitted length and inputCount the pre-cap candidate count, so truncated=true means maxCount (default 20) cut the list and more blobs exist than the outputs show. totalArea sums the emitted blobs only — compare count with inputCount before treating it as the whole-scene area.",
+            "Analyze either all filtered/sorted blobs or only the largest one. The input must be binary — every non-zero pixel counts as foreground — unless threshold is explicitly enabled; non-binary input with threshold=0 returns found=false and reason=inputNotBinary. Connect exactly one of image or domainImage; an optional region or ROI restricts the analysis area without copying the image. detections.index is a post-sort ordinal, not a tracking id across frames. area counts real foreground pixels and excludes holes; circularity, rectangularity and the bounding box come from the filled outer contour, so a ring reads as round while its hole is not counted in area. Filters combine area, circularity, bounding-box width/height and rectangularity (HALCON select_shape style); sorting supports area, X, Y and circularity. Outputs a DetectionList, the selected target geometry and source image; zero blobs is a normal result (count=0). count is the emitted length and inputCount the pre-cap candidate count, so truncated=true means maxCount (default 20) cut the list and more blobs exist than the outputs show. totalArea sums the emitted blobs only — compare count with inputCount before treating it as the whole-scene area. touchesDomainBoundary/boundaryTouchingCount identify emitted blobs with a pixel adjacent to the image or scoped domain boundary; thresholdStabilityJson reports matched-blob area at threshold +/- thresholdStabilityDelta and thresholdSensitiveCount counts changes beyond 5%. These are review diagnostics, never standard confidence.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true), OutputFrames: [new(NodeOutputFrameSource.ImageInput, InputPort: "image")]),
         new(
@@ -473,10 +479,17 @@ public static partial class BuiltInNodeCatalog
             "Line Intersection",
             "Geometry",
             [ExecIn, new("lineA", VisionDataType.Line2D), new("lineB", VisionDataType.Line2D)],
-            [new("point", VisionDataType.Point2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("withinSegments", VisionDataType.Boolean), new("intersectionType", VisionDataType.String), new("endpointDistance", VisionDataType.Double), new("angleDeg", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next],
+            [
+                new("point", VisionDataType.Point2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double),
+                new("tA", VisionDataType.Double, Required: false), new("tB", VisionDataType.Double, Required: false),
+                new("withinSegments", VisionDataType.Boolean, Required: false), new("intersectionType", VisionDataType.String),
+                new("endpointDistanceA", VisionDataType.Double, Required: false), new("endpointDistanceB", VisionDataType.Double, Required: false),
+                new("endpointDistance", VisionDataType.Double), new("angleDeg", VisionDataType.Double),
+                new("diagnostics", VisionDataType.String), Next
+            ],
             [new("parallelTolerance", "Parallel Angle Tolerance (deg)", "number", 0.000001, 0, 0.1, 0.000001, Group: "Validation", Description: "Maximum angular separation in degrees treated as parallel. The decision is scale-invariant because it compares normalized direction vectors."), new("endpointTolerance", "Endpoint Tolerance", "number", 0.000001, 0, 1000000, 0.000001, Group: "Validation", Description: "Distance tolerance in input coordinate units used for finite-segment acceptance and endpoint classification."), new("requireWithinSegments", "Require Within Segments", "boolean", false, Group: "Validation", Description: "When true, reject intersections outside either finite segment beyond endpointTolerance; when false, intersect the infinite lines."),
                 ],
-            "Intersect two Line2D values with scale-invariant angular parallel detection. Distinguishes parallel and coincident failures with stable error codes, reports intersectionType and endpointDistance, and applies endpointTolerance when finite-segment membership is required.",
+            "Intersect two Line2D values with scale-invariant angular parallel detection. Distinguishes parallel and coincident failures with stable error codes, reports intersectionType, normalized segment parameters tA/tB, per-line endpoint-to-intersection distances and finite-segment membership. endpointDistance remains the minimum distance to any endpoint; endpointTolerance controls endpoint classification and finite-segment acceptance.",
             "builtin",
             new VisionToolCapabilities(EmitsOverlay: true)),
         new(

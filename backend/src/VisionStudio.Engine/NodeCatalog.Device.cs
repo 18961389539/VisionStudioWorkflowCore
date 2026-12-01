@@ -82,6 +82,9 @@ public static partial class BuiltInNodeCatalog
                 new("isGoodQuality", VisionDataType.Boolean),
                 new("confirmed", VisionDataType.Boolean),
                 new("writeOutcome", VisionDataType.String),
+                new("retryAllowed", VisionDataType.Boolean),
+                new("reconciliationRequired", VisionDataType.Boolean),
+                new("recoveryAction", VisionDataType.String),
                 new("commandId", VisionDataType.String),
                 new("expectedValue", VisionDataType.String),
                 new("actualValue", VisionDataType.String),
@@ -97,7 +100,7 @@ public static partial class BuiltInNodeCatalog
                 new("autoConnect", "Auto Connect", "boolean", true, Group: "Device", Description: "Connect the device first when it is disconnected."),
                 new("valueTolerance", "Read-back Tolerance", "number", 1e-9, 0, 1000000, 1e-9, Group: "Verification", Description: "Absolute tolerance for Double read-back comparison. Boolean, Integer (Int64) and String require exact equality; Good quality is always required for confirmed=true."),
                 new("requireConfirmation", "Require Confirmation", "boolean", false, Group: "Verification",
-                    Description: "When true, a write whose read-back differs (wrong value or bad quality) fails the node with device.writeTag.unconfirmed instead of succeeding with confirmed=false. Retry remains forbidden.")
+                    Description: "When true, a write whose read-back differs (wrong value or bad quality) fails the node with device.writeTag.unconfirmed instead of succeeding with confirmed=false. Unconfirmed and outcomeUnknown writes expose reconciliationRequired=true/recoveryAction=manual-intent and are never automatically retried.")
             ,
 
 
@@ -106,7 +109,7 @@ public static partial class BuiltInNodeCatalog
 
 
                 ],
-            "Write a typed device tag and read it back inside one command critical section, so a competing write cannot land between the write and verification. Connected input overrides both fallback parameters. Int64 inputs retain their integer precision and numeric conversions reject non-finite values. writeOutcome is confirmed or unconfirmed; requireConfirmation turns an unconfirmed write into a failure. Conversion validity ports describe the read-back sample.",
+            "Write a typed device tag and read it back inside one command critical section, so a competing write cannot land between the write and verification. Connected input overrides both fallback parameters. Int64 inputs retain their integer precision and numeric conversions reject non-finite values. retryAllowed is always false. writeOutcome is confirmed, unconfirmed, or outcomeUnknown; unconfirmed/unknown writes set reconciliationRequired=true and recoveryAction=manual-intent so the existing action-intent recovery path requires audited manual reconciliation. requireConfirmation turns an unconfirmed write into a failure. Conversion validity ports describe the read-back sample.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -155,9 +158,10 @@ public static partial class BuiltInNodeCatalog
                 new("maxResponseBytes", "Max Response Bytes", "number", 4096, 16, 1048576, 1, Group: "Response", Description: "Hard reply cap. Exceeding it fails the node instead of silently truncating."),
                 new("expectPattern", "Expect Pattern", "text", "", Group: "Validation", Description: "Optional .NET regular expression evaluated against the reply text (100 ms budget). Empty disables the check."),
                 new("requireMatch", "Require Match", "boolean", false, Group: "Validation", Description: "When true a reply that does not match expectPattern fails the node; when false it only sets matched=false."),
-                new("ignoreCase", "Ignore Case", "boolean", false, Group: "Validation", Description: "Case-insensitive expectPattern matching.")
+                new("ignoreCase", "Ignore Case", "boolean", false, Group: "Validation", Description: "Case-insensitive expectPattern matching."),
+                new("responseSequenceOffset", "Sequence Field Offset (-1=search)", "number", -1, -1, 65535, 1, Unit: "bytes", Group: "Profile", Description: "Exact zero-based byte offset of the correlation sequence in the reply. -1 keeps the legacy search-anywhere echo; a fixed offset requires sequenceFormat other than none and compares only that field instead of scanning the whole reply.")
                 ],
-            "Talk to devices that only speak a private TCP protocol (scanners, light controllers, torque tools). One connection per request: connect, send, read per readMode, close. The request may be binary (payloadEncoding=hex) and the reply is exposed both as UTF-8 text and as hex. untilTerminator returns the first complete frame and reports any trailing bytes from the same read instead of gluing multiple frames together. Responses are capped by maxResponseBytes; timeouts close the connection and fail with a message that states the request may already have reached the peer. The dispatch is guarded by the device ownership permit for deviceId, so a released lease blocks the send.",
+            "Talk to devices that only speak a private TCP protocol (scanners, light controllers, torque tools). One connection per request: connect, send, read per readMode, close. The request may be binary (payloadEncoding=hex) and the reply is exposed both as UTF-8 text and as hex. untilTerminator returns the first complete frame and reports any trailing bytes from the same read instead of gluing multiple frames together. responseSequenceOffset locates the correlation sequence at an exact byte offset instead of a whole-reply substring search. Responses are capped by maxResponseBytes; timeouts close the connection and fail with a message that states the request may already have reached the peer. The dispatch is guarded by the device ownership permit for deviceId, so a released lease blocks the send.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -186,6 +190,8 @@ public static partial class BuiltInNodeCatalog
                 new("automaticRetry", VisionDataType.Boolean),
                 new("trailingBytes", VisionDataType.Integer, Required: false),
                 new("trailingHex", VisionDataType.String, Required: false),
+                new("warningCount", VisionDataType.Integer),
+                new("warnings", VisionDataType.String),
                 new("diagnostics", VisionDataType.String),
                 Next
             ],
@@ -197,15 +203,15 @@ public static partial class BuiltInNodeCatalog
                 new("payload", "Payload", "textarea", "", Group: "Request", Description: "Datagram contents. Overridden by the payload input port.") { OverriddenByPorts = ["payload"] },
                 new("payloadEncoding", "Payload Encoding", "select", "text", Options: [new("Text (UTF-8)", "text"), new("Hex", "hex")], Group: "Request", Description: "text sends UTF-8 bytes; hex parses pairs such as '02 31 0D'."),
                 new("sendTerminator", "Send Terminator", "select", "none", Options: [new("None", "none"), new("CR", "cr"), new("LF", "lf"), new("CRLF", "crlf")], Group: "Request", Description: "Bytes appended after the payload."),
-                new("sequenceFormat", "Correlation Sequence", "select", "none", Options: [new("None (legacy)", "none"), new("ASCII decimal", "ascii"), new("ASCII hex32", "hex"), new("Binary uint16 LE", "binary2"), new("Binary uint32 LE", "binary4")], Group: "Request", Description: "Appends a process-unique request sequence, or substitutes {sequence}. A reply must echo it in the same representation; mismatched/old replies are never accepted. Automatic retry after send is forbidden."),
+                new("sequenceFormat", "Correlation Sequence", "select", "ascii", Options: [new("None (legacy)", "none"), new("ASCII decimal", "ascii"), new("ASCII hex32", "hex"), new("Binary uint16 LE", "binary2"), new("Binary uint32 LE", "binary4")], Group: "Request", Description: "Appends a process-unique request sequence, or substitutes {sequence}, and is on by default. A reply must echo it in the same representation; mismatched/old replies are discarded until the budget expires. none is an explicit legacy protocol mode: it warns, marks the accepted reply responseUncorrelated and never claims a confirmed correlation. Automatic retry after send is forbidden."),
                 new("expectReply", "Expect Reply", "boolean", true, Group: "Response", Description: "When true the node waits for one correlated reply datagram within timeoutMs; when false it only sends and reports matched=false/matchEvaluated=false. Response matching parameters must be disabled."),
-                new("allowUncorrelatedReply", "Allow Uncorrelated Reply", "boolean", false, Group: "Response", Description: "Legacy escape hatch: accepts the first reply datagram even when sequenceFormat=none cannot correlate it to this request. Only enable for a peer that is the sole sender on the socket."),
+                new("allowUncorrelatedReply", "Allow Uncorrelated Reply", "boolean", false, Group: "Response", Description: "Legacy escape hatch for sequenceFormat=none: accepts the first reply datagram even though it cannot be correlated to this request, and reports requestState=responseUncorrelated with a warning instead of a confirmed response. Only enable for a peer that is the sole sender on the socket."),
                 new("maxResponseBytes", "Max Response Bytes", "number", 4096, 16, 1048576, 1, Group: "Response", Description: "Hard reply datagram cap. Oversized datagrams fail with their actual length and are never truncated."),
                 new("expectPattern", "Expect Pattern", "text", "", Group: "Validation", Description: "Optional regular expression over the reply text; empty disables it."),
                 new("requireMatch", "Require Match", "boolean", false, Group: "Validation", Description: "Fail when the reply does not match expectPattern instead of only reporting matched=false."),
                 new("ignoreCase", "Ignore Case", "boolean", false, Group: "Validation", Description: "Case-insensitive expectPattern matching.")
                 ],
-            "Send one UDP datagram to a private-protocol device and optionally wait for a single reply datagram. Same payload encoding, terminator and expectPattern semantics as TCP Request, but no connection state: suitable for broadcast-style devices and simple ASCII protocols over Ethernet.",
+            "Send one UDP datagram to a private-protocol device and optionally wait for a single reply datagram. Same payload encoding, terminator and expectPattern semantics as TCP Request, but no connection state: suitable for broadcast-style devices and simple ASCII protocols over Ethernet. Correlation is on by default (sequenceFormat=ascii): only a reply echoing the request sequence is accepted and reported as responseConfirmed. sequenceFormat=none is an explicit legacy mode that warns and reports an accepted reply as responseUncorrelated instead of claiming confirmation.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -503,7 +509,7 @@ public static partial class BuiltInNodeCatalog
             "Robot Guidance 2D",
             "Robot",
             [ExecIn, new("pose", VisionDataType.CoordinatePose2D)],
-            [new("target", VisionDataType.RobotTarget2D), new("inputPose", VisionDataType.CoordinatePose2D), new("inputX", VisionDataType.Double), new("inputY", VisionDataType.Double), new("inputR", VisionDataType.Double), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("r", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("offsetUnit", VisionDataType.String), new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer), Next],
+            [new("target", VisionDataType.RobotTarget2D), new("inputPose", VisionDataType.CoordinatePose2D), new("inputX", VisionDataType.Double), new("inputY", VisionDataType.Double), new("inputR", VisionDataType.Double), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("r", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("offsetUnit", VisionDataType.String), new("calibrationAsset", VisionDataType.String), new("calibrationVersion", VisionDataType.String), new("transformAsset", VisionDataType.String), new("calibrationStatus", VisionDataType.String), new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer), Next],
             [
                 new("robot", "Robot", "text", "ABB", Group: "Target", Description: "Robot identifier the generated target is intended for. When the execution registry is available this free text must resolve to a registered id/name/vendor/model."),
                 new("robotId", "Robot ID (registry)", "text", "", Group: "Target", Description: "Optional registered robot id. Takes precedence over the free-text Robot field and writes the canonical id into the target."),
@@ -523,15 +529,19 @@ public static partial class BuiltInNodeCatalog
 
 
                 new("frame", "Guidance Frame", "text", "", Group: "Target", Description: "Optional output frame label; when set it must exactly match expectedFrame. Empty inherits the validated input pose frame."),
-                new("poseSource", "Pose Source", "select", "EyeToHand", Options: [new("Eye-to-Hand", "EyeToHand"), new("Eye-in-Hand", "EyeInHand"), new("Manual", "Manual"), new("Resolved Robot Frame", "RobotFrame")], Group: "Target", Description: "Source attestation for the input pose. A declared source must match guidanceMode (RobotFrame is accepted only for Manual), otherwise no target is produced."),
+                new("poseSource", "Pose Source", "select", Options: [new("Eye-to-Hand", "EyeToHand"), new("Eye-in-Hand", "EyeInHand"), new("Manual", "Manual"), new("Resolved Robot Frame", "RobotFrame")], Group: "Target", Description: "Source attestation for the input pose; must be chosen explicitly because guidanceMode cannot attest itself. A declared source must match guidanceMode (RobotFrame is accepted only for Manual), otherwise no target is produced."),
                 new("offsetUnit", "Pick Offset Unit", "text", "", Group: "Pick Offset", Description: "Unit of offsetX/offsetY. Empty inherits the input pose unit; a non-empty mismatch is rejected instead of mixing units."),
+                new("calibrationAsset", "Calibration Asset", "text", "", Group: "Calibration", Description: "Calibration asset id that produced the camera-to-frame mapping behind the input pose. EyeToHand/EyeInHand sources must reference it together with calibrationVersion (or bind transformAsset instead)."),
+                new("calibrationVersion", "Calibration Version", "text", "", Group: "Calibration", Description: "Version of the calibration asset. Together with calibrationAsset it forms the traceable evidence for camera-derived poses."),
+                new("calibrationValidUntil", "Calibration Valid Until (ISO-8601)", "text", "", Group: "Calibration", Description: "Optional expiry timestamp of the bound calibration. A past or unparsable value is rejected before the target is generated."),
+                new("transformAsset", "Transform Asset", "text", "", Group: "Calibration", Description: "Asset id of the frame transform that resolved the pose into expectedFrame (e.g. a frame-tree edge). Accepted as the evidence in place of calibrationAsset+calibrationVersion."),
 
 
 
 
 
                 ],
-            "Create a vendor-neutral RobotTarget2D from a pose already resolved into RobotBase (or another configured robot frame). Validates frame, finite pose/offsets, guidance mode, pick-offset magnitude and the final workspace rectangle. When the execution registry is available the robot is resolved through registered ids/names/vendors/models and the canonical id is written into the target. Pick offset is applied in pose-local coordinates. Emits frame, unit and JSON diagnostics. Does not send motion to hardware.",
+            "Create a vendor-neutral RobotTarget2D from a pose already resolved into RobotBase (or another configured robot frame). Validates frame, finite pose/offsets, guidance mode, pick-offset magnitude and the final workspace rectangle. Camera-derived pose sources (EyeToHand/EyeInHand) must bind the calibration/transform asset that put the pose into the expected frame (transformAsset, or calibrationAsset+calibrationVersion with an optional calibrationValidUntil); without that evidence no target is generated. When the execution registry is available the robot is resolved through registered ids/names/vendors/models and the canonical id is written into the target. Pick offset is applied in pose-local coordinates. Emits frame, unit, calibration status and JSON diagnostics. Does not send motion to hardware.",
             "builtin"),
         new(
             "robot.j4TcpCompensation",

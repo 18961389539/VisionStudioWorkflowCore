@@ -95,21 +95,23 @@ public sealed class ImageFlipNode : IVisionNodeExecutor
         {
             if (emptyPolicy == "fail")
                 throw new InvalidOperationException("image.flip requires a non-empty image.");
-            var sentinel = new Mat(1, 1, source.Mat.Type(), Scalar.All(0));
+            var sentinel = new Mat(1, 1, MatType.CV_8UC1, Scalar.All(0));
             var emptyDiag = CoordinateValidation.Diagnostics(Type, ("mode", mode), ("emptyPassthrough", true),
                 ("sourceWidth", source.Width), ("sourceHeight", source.Height), ("sourceChannels", source.Mat.Channels()),
-                ("sourceType", source.Mat.Type().ToString()), ("sentinelWidth", 1), ("sentinelHeight", 1));
+                ("sourceType", source.Mat.Type().ToString()), ("sentinelWidth", 1), ("sentinelHeight", 1),
+                ("sentinelChannels", 1), ("sentinelType", MatType.CV_8UC1.ToString()));
             return ValueTask.FromResult(new NodeExecutorResult(
                 new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["image"] = VisionValue.Image(VisionImage.Own(sentinel)), ["width"] = VisionValue.Integer(source.Width),
-                    ["height"] = VisionValue.Integer(source.Height), ["channels"] = VisionValue.Integer(source.Mat.Channels()),
+                    ["image"] = VisionValue.Image(VisionImage.Own(sentinel)), ["width"] = VisionValue.Integer(1),
+                    ["height"] = VisionValue.Integer(1), ["channels"] = VisionValue.Integer(1),
                     ["diagnostics"] = VisionValue.String(emptyDiag)
                 },
                 new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["mode"] = mode, ["emptyPassthrough"] = true, ["sourceWidth"] = source.Width, ["sourceHeight"] = source.Height,
-                    ["sourceChannels"] = source.Mat.Channels(), ["sentinelWidth"] = 1, ["sentinelHeight"] = 1, ["diagnostics"] = emptyDiag
+                    ["sourceChannels"] = source.Mat.Channels(), ["sentinelWidth"] = 1, ["sentinelHeight"] = 1,
+                    ["sentinelChannels"] = 1, ["diagnostics"] = emptyDiag
                 }));
         }
         ImageGeometryMath.ValidateGeometryDepth(source.Mat, Type);

@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
@@ -335,6 +338,150 @@ public sealed class OutputP0SafetyTests
         finally { Directory.Delete(root, true); }
     }
 
+    // ── output.httpRequest：连接级 IP 固定（DNS rebinding TOCTOU）────────────
+
+    [Fact]
+    public async Task HttpEgressPin_ConnectsToTheValidatedIpWithoutASecondDnsResolution()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var validated = IPAddress.Loopback;
+        // "rebind.test" 无法被 DNS 解析：连接仍然成功，只能因为建连直接使用校验解析出的 IP。
+        using var pin = HttpConnectionPinning.Begin("rebind.test", new[] { validated });
+        using var handler = HttpConnectionPinning.CreateHandler();
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+        var accept = Task.Run(async () =>
+        {
+            using var accepted = await listener.AcceptTcpClientAsync();
+            var remote = ((IPEndPoint)accepted.Client.RemoteEndPoint!).Address;
+            using var stream = accepted.GetStream();
+            var buffer = new byte[4096];
+            _ = await stream.ReadAsync(buffer);
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"));
+            return remote;
+        });
+
+        using var response = await client.GetAsync($"http://rebind.test:{port}/");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("ok", await response.Content.ReadAsStringAsync());
+        // 连接目标 IP 与校验 IP 一致。
+        Assert.Equal(validated, await accept);
+    }
+
+    [Fact]
+    public async Task HttpEgressPin_RejectsConnectionsOutsideTheValidatedAddresses()
+    {
+        var withoutPin = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            HttpConnectionPinning.ConnectAsync("rebind.test", 80, CancellationToken.None).AsTask());
+        Assert.Contains("connectWithoutEgressValidation", withoutPin.Message, StringComparison.Ordinal);
+
+        using var pin = HttpConnectionPinning.Begin("validated.test", new[] { IPAddress.Loopback });
+        var wrongHost = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            HttpConnectionPinning.ConnectAsync("evil.test", 80, CancellationToken.None).AsTask());
+        Assert.Contains("connectOutsideValidatedAddresses", wrongHost.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HttpRequest_DnsRebindingAfterValidation_ConnectsToTheValidatedAddress()
+    {
+        var resolutions = 0;
+        IPAddress? connected = null;
+        // 第一次解析通过 egress 校验；如果建连前再解析一次，攻击者 DNS 会翻转成内网地址。
+        using var resolution = NetworkEgressPolicy.OverrideResolution((_, _) =>
+        {
+            resolutions++;
+            return Task.FromResult<IPAddress[]>([resolutions == 1 ? IPAddress.Parse("203.0.113.7") : IPAddress.Parse("10.0.0.1")]);
+        });
+        using var connect = HttpConnectionPinning.OverrideConnect((_, _, address, _) =>
+        {
+            connected = address;
+            return ValueTask.FromResult<Stream>(new CannedResponseStream(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")));
+        });
+
+        var result = await Run(new HttpRequestNode(), "output.httpRequest",
+            new Dictionary<string, VisionValue>(), """{"url":"http://rebind.test/poll","retries":0}""");
+
+        Assert.True(result.Outputs["success"].Require<bool>("success"));
+        Assert.Equal("ok", result.Outputs["body"].Require<string>("body"));
+        Assert.Equal(IPAddress.Parse("203.0.113.7"), connected);
+        Assert.Equal(1, resolutions);
+    }
+
+    // ── output.saveImage：junction/symlink 逃逸与发布前二次校验 ─────────────
+
+    [Fact]
+    public async Task SaveImageRejectsJunctionSwappedIntoTheDerivedPublishDirectory()
+    {
+        var root = NewTempDirectory();
+        try
+        {
+            var archive = Path.Combine(root, "archive");
+            Directory.CreateDirectory(archive);
+            var outside = Path.Combine(root, "outside");
+            Directory.CreateDirectory(outside);
+            // resultMode=byResult 的 OK/NG 派生发布目录在入参校验之外；发布前必须再校验。
+            if (!TryCreateDirectoryJunction(Path.Combine(archive, "OK"), outside)) return;
+            using var image = NewImage();
+            var definition = Definition("output.saveImage", JsonSerializer.Serialize(new
+            {
+                path = Path.Combine(archive, "base.png"),
+                resultMode = "byResult"
+            }));
+            var context = ImageContext(image, new Dictionary<string, VisionValue> { ["pass"] = VisionValue.Boolean(true) });
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new SaveImageNode().ExecuteAsync(context, definition, CancellationToken.None).AsTask());
+            Assert.Contains("reparsePointDenied", error.Message, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFileSystemEntries(outside));
+        }
+        finally { DeleteTree(root, Path.Combine(root, "archive", "OK")); }
+    }
+
+    [Fact]
+    public async Task SaveImageRejectsDynamicPathThroughJunctionPointingOutsideTheArchiveRoot()
+    {
+        var root = NewTempDirectory();
+        try
+        {
+            var archive = Path.Combine(root, "archive");
+            Directory.CreateDirectory(archive);
+            var outside = Path.Combine(root, "outside");
+            Directory.CreateDirectory(outside);
+            if (!TryCreateDirectoryJunction(Path.Combine(archive, "link"), outside)) return;
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RunImage(new SaveImageNode(), root, "link/escape.png"));
+            Assert.Contains("escapes the configured root", error.Message, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFileSystemEntries(outside));
+        }
+        finally { DeleteTree(root, Path.Combine(root, "archive", "link")); }
+    }
+
+    [Fact]
+    public async Task SaveImageRejectsDynamicPathThroughDirectorySymlinkPointingOutsideTheArchiveRoot()
+    {
+        var root = NewTempDirectory();
+        try
+        {
+            var archive = Path.Combine(root, "archive");
+            Directory.CreateDirectory(archive);
+            var outside = Path.Combine(root, "outside");
+            Directory.CreateDirectory(outside);
+            var link = Path.Combine(archive, "link");
+            try { Directory.CreateSymbolicLink(link, outside); }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+            {
+                return; // 无符号链接权限的环境跳过，junction 逃逸用例仍覆盖同一拒绝路径。
+            }
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RunImage(new SaveImageNode(), root, "link/escape.png"));
+            Assert.Contains("escapes the configured root", error.Message, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFileSystemEntries(outside));
+        }
+        finally { DeleteTree(root, Path.Combine(root, "archive", "link")); }
+    }
+
     private static async Task<NodeExecutorResult> RunImage(SaveImageNode node, string root, string wiredPath)
     {
         using var image = NewImage();
@@ -357,6 +504,73 @@ public sealed class OutputP0SafetyTests
         var path = Path.Combine(Path.GetTempPath(), "vision-output-p0-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    /// <summary>junction/符号链接不能递归删除，先摘链接本体再删整棵目录树。</summary>
+    private static void DeleteTree(string root, params string[] links)
+    {
+        foreach (var link in links)
+        {
+            try { if (Directory.Exists(link) || File.Exists(link)) Directory.Delete(link); }
+            catch { /* 清理失败不影响断言结果 */ }
+        }
+        try { Directory.Delete(root, true); }
+        catch { /* 清理失败不影响断言结果 */ }
+    }
+
+    /// <summary>junction 不需要管理员权限（mklink /J）；失败的环境由调用方跳过。</summary>
+    private static bool TryCreateDirectoryJunction(string link, string target)
+    {
+        try
+        {
+            var startInfo = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            using var process = Process.Start(startInfo);
+            if (process is null) return false;
+            if (!process.WaitForExit(10000)) { process.Kill(entireProcessTree: true); return false; }
+            return process.ExitCode == 0 && Directory.Exists(link);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>连接钩子返回的双向假流：请求写入被丢弃，读取返回预置的 HTTP 报文。</summary>
+    private sealed class CannedResponseStream(byte[] response) : Stream
+    {
+        private int _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _position; set => throw new NotSupportedException(); }
+
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var available = Math.Min(count, response.Length - _position);
+            Array.Copy(response, _position, buffer, offset, available);
+            _position += available;
+            return available;
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken)
+        {
+            var available = Math.Min(buffer.Length, response.Length - _position);
+            response.AsMemory(_position, available).CopyTo(buffer);
+            _position += available;
+            return ValueTask.FromResult(available);
+        }
+        public override void Write(byte[] buffer, int offset, int count) { }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
     }
 
     private static Task<NodeExecutorResult> Run(IVisionNodeExecutor node, string type, Dictionary<string, VisionValue> inputs, string json)

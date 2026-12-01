@@ -13,7 +13,13 @@ internal sealed class OnnxModelSession : IDisposable
     public OnnxModelSession(string path)
     {
         var file = new FileInfo(path);
-        _lease = JLVisionModelCache.Acquire($"onnx:{file.FullName}:{file.Length}:{file.LastWriteTimeUtc.Ticks}", () => new InferenceSession(path));
+        using var stream = File.OpenRead(file.FullName);
+        var contentHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+        // Metadata alone cannot distinguish an in-place replacement that preserves length and
+        // LastWriteTimeUtc. Bind the cached native session to the bytes that were actually loaded.
+        _lease = JLVisionModelCache.Acquire(
+            $"onnx:{file.FullName}:{file.Length}:{file.LastWriteTimeUtc.Ticks}:{contentHash}",
+            () => new InferenceSession(path));
         Session = (InferenceSession)_lease.Model;
     }
     public void Dispose() { Input = null; _lease.Dispose(); }

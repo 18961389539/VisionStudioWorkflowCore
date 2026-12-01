@@ -38,7 +38,7 @@ public static class AlignmentRegionCatalog
              new("kernelHeight", "Kernel Height", "number", 3, 1, 255, 2, Description: "Odd structuring-element height in 1..255."),
              new("unionFirst", "Union Objects First", "boolean", false, Description: "Merge all objects before morphology so the kernel can bridge gaps."),
                 new("emptyPolicy", "Empty Region Policy", "select", "empty", Options: [new("Emit empty", "empty"), new("Fail", "fail")], Description: "Applies to both empty input and an empty result after erosion/opening.")
-                ,new("maxPixels", "Max Pixels", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },],
+                ,new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000, Group: "Advanced", Description: "Hard pixel budget for the working canvas. Exceeding it fails with pixelBudgetExceeded instead of allocating another full-size buffer; the default covers a 64000000-pixel canvas.") { Integer = true },],
             "Rectangular morphology per region object, clipped to image bounds (erode/dilate/open/close). Key params: odd kernel sizes; unionFirst merges objects before morphology so the kernel can bridge gaps — then split components explicitly. Oversized kernels merge neighbors.", "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
         new("region.properties", "Region Properties", "Region", [Exec, Region],
             [new("propertiesJson", VisionDataType.String), Count, Found, new("area", VisionDataType.Double, Required: false), new("center", VisionDataType.Point2D, Required: false),

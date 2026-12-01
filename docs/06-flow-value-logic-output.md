@@ -4,6 +4,7 @@
 > **P1 收口状态（2026-11-30 复核）**：
 > P1 30 条 → ✅ 已复核 30。
 > 逐条状态与证据见 [07-p1-status-matrix.md](07-p1-status-matrix.md)。
+> **P2 收口状态（2026-11-30）**：P2 4 条 → ✅ 已闭环 4；证据见 [08-p2-status-matrix.md](08-p2-status-matrix.md)。
 
 
 
@@ -21,7 +22,7 @@
 ## 流程控制
 
 ### `flow.ifBoolean` — 布尔条件分支
-- **P2｜建议**：无论 strictLabels 是否开启都拒绝 C0/DEL 控制字符；strictLabels 只控制空白和唯一性，避免标签承担路由语义。
+- **P2｜已闭环**：无论 strictLabels 是否开启都拒绝 C0/DEL 控制字符；strictLabels 只控制空白和唯一性，避免标签承担路由语义。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/UtilityFlowNodes.cs:84-101`；`backend/tests/VisionStudio.Engine.Tests/Runtime/FlowP1ContractTests.cs:19-40`。
 - **验收**：换行/ESC 标签编译失败；修改展示标签不改变 branchId=true/false 路由。
 
@@ -120,7 +121,7 @@
 
 ### `value.number` — 数值常量
 - **P1｜建议**：补 Double→Int64 在 ±2^53、Int64 边界、中点舍入和越界的属性测试。
-- **P2｜建议**：bounds 记录“用户是否确认区间”，避免 UI 默认 min/max 被物化为显式参数后只允许 0。
+- **P2｜已闭环**：bounds 记录“用户是否确认区间”，避免 UI 默认 min/max 被物化为显式参数后只允许 0。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/ValueNodes.cs:23-46`；`backend/src/VisionStudio.Engine/NodeCatalog.ValueFlow.cs:14-18`；`backend/tests/VisionStudio.Engine.Tests/Batch/Batch1NodeTests.cs:430-435`。
 - **验收**：边界属性测试通过；开启 bounds 未确认时作者工具提示并显示有效区间。
 
@@ -136,7 +137,7 @@
 - **验收**：原生 number 请求 text 按契约失败；a..b/a./a[x] 不意外读字段。
 
 ### `value.range` — 数值区间判断
-- **P2｜建议**：统一非有限输入契约；目录称 valid=false 且不产生 pass，实现却抛异常，测试也锁定异常。
+- **P2｜已闭环**：统一非有限输入契约；目录称 valid=false 且不产生 pass，实现却抛异常，测试也锁定异常。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/ValueNodes.cs:154-156`；`backend/src/VisionStudio.Engine/NodeCatalog.ValueFlow.cs:62`；`backend/tests/VisionStudio.Engine.Tests/Nodes/ValueP0ImprovementTests.cs:35-44`。
 - **验收**：目录、运行时和测试对 NaN/Inf 完全一致。
 
@@ -159,7 +160,7 @@
 ## 逻辑判定
 
 ### `logic.boolean` — 布尔运算
-- **P2｜建议**：op=not 与 invertResult=true 双重取反时给可化简 warning，并输出规范化表达式，避免 operationApplied=NOT(not) 歧义。
+- **P2｜已闭环**：op=not 与 invertResult=true 双重取反时给可化简 warning，并输出规范化表达式，避免 operationApplied=NOT(not) 歧义。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/ValueNodes.cs:213-224`；`backend/tests/VisionStudio.Engine.Tests/Batch/Batch1NodeTests.cs:493-509`。
 - **验收**：双重取反结果不变，warning 和语义明确。
 

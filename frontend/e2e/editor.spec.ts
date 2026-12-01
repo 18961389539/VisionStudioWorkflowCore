@@ -288,8 +288,10 @@ test.describe('编辑器画布（真实浏览器）', () => {
       await page.waitForTimeout(150);
       return search.isVisible();
     }, { timeout: 15_000 }).toBe(true);
-    await search.fill('阈值');
-    await page.keyboard.press('Enter');
+    await search.fill('阈值分割（单阈值）');
+    // 画布里的同名节点会作为“画布节点”排在前面，Enter 只会定位、不新增；
+    // 显式点中“添加节点”组里带类型提示的那一行，才走 addNode 与最近使用写入。
+    await page.getByRole('option', { name: /image\.threshold/ }).click();
 
     // 不能再用"DOM 节点数 +1"断言：画布开了 onlyRenderVisibleElements，新节点若落在视口外就不在 DOM 里。
     // 改用"最近使用"被写入（addNode 的必经副作用）——它不依赖视口，也不挑具体命中了哪个阈值节点。
@@ -325,7 +327,8 @@ test.describe('编辑器画布（真实浏览器）', () => {
     await stubApi(page);
     await page.goto('/');
 
-    const toggle = page.getByRole('button', { name: '切换界面语言' });
+    // 按钮的 aria-label 随语言切换；用两种文案的并集定位，切换后同一个 locator 仍能命中。
+    const toggle = page.getByRole('button', { name: /^(切换界面语言|Switch interface language)$/ });
     await expect(toggle).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
 

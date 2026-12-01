@@ -279,6 +279,83 @@ public sealed class DefectNodeTests : IDisposable
     }
 
     [Theory]
+    [InlineData("byte", "byte", 10d)]
+    [InlineData("uint2", "uint2", 1000d)]
+    [InlineData("real", "real", .25d)]
+    public async Task IntensityPreservesSourceUnitsAndReportsGrayConversion(string matType, string pixelType, double value)
+    {
+        var type=matType switch{"byte"=>MatType.CV_8UC1,"uint2"=>MatType.CV_16UC1,"real"=>MatType.CV_32FC1,_=>throw new ArgumentOutOfRangeException(nameof(matType))};
+        using var source=VisionImage.Own(new Mat(32,32,type,Scalar.All(value)));
+        var region=RectRegion(2,2);
+        var result=await Run(new RegionIntensityNode(),new() {["image"]=VisionValue.Image(source),["region"]=VisionValue.Region(region)});
+        Assert.Equal(value,result.Outputs["mean"].Require<double>("mean"),6);
+        Assert.Equal(value,result.Outputs["max"].Require<double>("max"),6);
+        using var json=JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        Assert.Equal(pixelType,json.RootElement.GetProperty("sourcePixelType").GetString());
+        Assert.Equal("none",json.RootElement.GetProperty("grayConversion").GetString());
+        Assert.Equal(1d,json.RootElement.GetProperty("intensityScale").GetDouble());
+        Assert.False(json.RootElement.GetProperty("implicitIntensityScaling").GetBoolean());
+    }
+
+    [Fact]
+    public async Task IntensityColorToGrayUsesNativeConversionWithoutNormalization()
+    {
+        using var source=VisionImage.Own(new Mat(32,32,MatType.CV_8UC3,new Scalar(0,0,255)));
+        var result=await Run(new RegionIntensityNode(),new() {["image"]=VisionValue.Image(source),["region"]=VisionValue.Region(RectRegion(2,2))});
+        Assert.InRange(result.Outputs["mean"].Require<double>("mean"),70,80);
+        using var json=JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        Assert.Equal("Rgb1ToGray(byte BGR/BGRA)",json.RootElement.GetProperty("grayConversion").GetString());
+        Assert.Equal(3,json.RootElement.GetProperty("sourceChannels").GetInt32());
+        Assert.False(json.RootElement.GetProperty("implicitIntensityScaling").GetBoolean());
+    }
+
+    [Fact]
+    public async Task IntensityZeroMeanNonzeroVarianceHasUndefinedCvAndTraceableGate()
+    {
+        using var source=VisionImage.Own(new Mat(32,32,MatType.CV_32FC1,Scalar.All(0)));
+        source.Mat.Set(0,0,-2f); source.Mat.Set(0,1,2f);
+        var result=await Run(new RegionIntensityNode(),new() {["image"]=VisionValue.Image(source),["region"]=VisionValue.Region(RectRegion(2,1))},"""{"maxCv":1}""");
+        Assert.False(result.Outputs["cvDefined"].Require<bool>("cvDefined"));
+        Assert.False(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
+        Assert.False(result.Outputs.ContainsKey("cv"));
+        using var json=JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        Assert.Equal("maxCv",json.RootElement.GetProperty("failedGates")[0].GetString());
+        Assert.Equal("cv-undefined-zero-mean-nonzero-variance",json.RootElement.GetProperty("gateReasons")[0].GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task IntensityRejectsMismatchedDomainImageCoordinateContract()
+    {
+        using var source = Image();
+        var invalidDomain = new VisionRegion(32, 32, RectRegion(2, 2).Components, "world-meters-v1");
+        using var scoped = new VisionDomainImage(source.CloneOwned(), invalidDomain);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new RegionIntensityNode(), new()
+        {
+            ["domainImage"] = VisionValue.DomainImage(scoped),
+            ["region"] = VisionValue.Region(RectRegion(2, 2))
+        }));
+        Assert.Contains("sourceCoordinateContract", error.Message);
+        Assert.Contains("domainImage.Domain", error.Message);
+        Assert.Contains("world-meters-v1", error.Message);
+    }
+
+    [Fact]
+    public async Task IntensityRejectsUnsupportedDepthAndCoordinateContract()
+    {
+        using var source=VisionImage.Own(new Mat(2,2,MatType.CV_64FC1,Scalar.All(1)));
+        var inputs=new Dictionary<string,VisionValue>{["image"]=VisionValue.Image(source),["region"]=VisionValue.Region(RectRegion(2,2))};
+        var depthError=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new RegionIntensityNode(),inputs));
+        Assert.Contains("unsupportedPixelType",depthError.Message);
+        using var bytes=Image();
+        inputs["image"]=VisionValue.Image(bytes);
+        inputs["region"]=VisionValue.Region(new VisionRegion(32,32,RectRegion(2,2).Components,"world-meters-v1"));
+        var contractError=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new RegionIntensityNode(),inputs));
+        Assert.Contains("sourceCoordinateContract",contractError.Message);
+    }
+
+    private static VisionRegion RectRegion(int width,int height)=>new(32,32,[new(Enumerable.Range(0,height).Select(y=>new VisionRegionRun(y,0,width-1)).ToArray())]);
+
+    [Theory]
     [InlineData("image.flatFieldCorrect")]
     [InlineData("image.dynamicThreshold")]
     [InlineData("image.difference")]

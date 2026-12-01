@@ -116,8 +116,25 @@ describe('consistent node validation', () => {
   });
 
   it('keeps the catalog defaults valid for every built-in node', () => {
-    for (const catalog of fallbackCatalogRaw)
-      expect(validateParameterValues(catalog.parameters, makeDefaultParameters(catalog)), catalog.type).toEqual([]);
+    for (const catalog of fallbackCatalogRaw) {
+      // 必填且无默认值的参数（如 robot.guidance2d.poseSource）本就要求显式选择，默认值校验只覆盖其余参数。
+      const requiredWithoutDefault = new Set(
+        (catalog.parameters ?? [])
+          .filter((parameter) => parameter.defaultValue === undefined && !parameter.optional)
+          .map((parameter) => parameter.name)
+      );
+      const issues = validateParameterValues(catalog.parameters, makeDefaultParameters(catalog))
+        .filter((issue) => !(requiredWithoutDefault.has(issue.name) && issue.message === '必选：尚未选择'));
+      expect(issues, catalog.type).toEqual([]);
+    }
+  });
+
+  it('requires an explicit pose source for robot guidance', () => {
+    const guidance = item('robot.guidance2d');
+    const poseSource = guidance.parameters?.find((parameter) => parameter.name === 'poseSource');
+    expect(poseSource?.defaultValue).toBeUndefined();
+    expect(validateParameterValues(guidance.parameters, makeDefaultParameters(guidance)))
+      .toContainEqual({ name: 'poseSource', message: '必选：尚未选择' });
   });
 
   it.each(['42', true, [], {}, NaN, Infinity])('rejects a nonnumeric parameter without coercion: %j', value => {

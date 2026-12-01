@@ -405,6 +405,44 @@ public sealed class OpenCvExtraNodeTests
         Assert.Contains("maxMarkers", tooMany.Message);
     }
 
+    [Fact]
+    public void Aruco_PoseRejectsQuadWhoseSolutionLiesBehindTheCamera()
+    {
+        // 健全性：正常正对四角能解出位姿，拒绝用例不得靠“什么都解不出来”蒙混过关。
+        var (frontOk, frontReason) = SolvePose([
+            new Point2f(110, 210), new Point2f(210, 210), new Point2f(210, 110), new Point2f(110, 110)]);
+        Assert.True(frontOk, frontReason);
+
+        // 相机背后四角：两个分解解的深度都部分为负，位姿不得发布并给出逐标记原因。
+        var (ok, reason) = SolvePose([
+            new Point2f(-314f, -77f), new Point2f(634f, -77f),
+            new Point2f(-1128f, -484f), new Point2f(1448f, -484f)]);
+        Assert.False(ok);
+        Assert.Contains("camera-behind", reason);
+    }
+
+    [Fact]
+    public void Aruco_PoseRejectsQuadWithExcessiveReprojectionRms()
+    {
+        // 4:1 矩形四角没有刚体解释（平面方形的投影不存在该形状），重投影 RMS 超限必须拒绝。
+        var (ok, reason) = SolvePose([
+            new Point2f(100f, 400f), new Point2f(1300f, 400f),
+            new Point2f(1300f, 100f), new Point2f(100f, 100f)]);
+        Assert.False(ok);
+        Assert.StartsWith("reprojection-rms-", reason);
+    }
+
+    private static (bool Ok, string Reason) SolvePose(Point2f[] quad)
+    {
+        var calibration = new CameraCalibrationModel(320, 320,
+            [[600d, 0d, 160d], [0d, 600d, 160d], [0d, 0d, 1d]], [0d, 0d, 0d, 0d, 0d], 0.1);
+        var method = typeof(ArucoMarkerNode).GetMethod("TrySolvePose",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var args = new object?[] { calibration, quad, 50d, 7, null, null };
+        var ok = (bool)method.Invoke(null, args)!;
+        return (ok, (string)args[5]!);
+    }
+
     private static async Task<NodeExecutorResult> Run(
         IVisionNodeExecutor executor, string type, Dictionary<string, VisionValue> inputs, string json)
     {

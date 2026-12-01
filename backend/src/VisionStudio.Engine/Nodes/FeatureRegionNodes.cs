@@ -123,6 +123,10 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
             throw new InvalidOperationException("measure.grayHistogram percentileMethod must be nearestRank or linear.");
         var (source, scoped) = RegionNodeHelpers.Source(context);
         if (source.Width < 1 || source.Height < 1) throw new InvalidOperationException("measure.grayHistogram requires a non-empty image.");
+        var sourceBitDepth = source.Mat.ElemSize() * 8 / source.Mat.Channels();
+        if (source.Mat.Depth() != MatType.CV_8U)
+            throw new InvalidOperationException($"measure.grayHistogram supports 8-bit images only; received {sourceBitDepth}-bit input. 16-bit input is rejected, never truncated or implicitly scaled.");
+        const string scaleMode = "identity-8bit";
         using var gray = ColorChannels.Gray(source);
         using var domain = DefectNodeHelpers.Domain(gray, source.Width, source.Height, scoped, context);
         var count = domain.AreaCenter(out double _, out double _);
@@ -160,6 +164,8 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
                 ? "linear: order statistic at p*(n-1), interpolated between floor/ceil ranks"
                 : "nearestRank: ceil(p*n)-th sample value (1-based)"),
             ["sourceKind"] = VisionValue.String(sourceKind),
+            ["sourceBitDepth"] = VisionValue.Integer(sourceBitDepth), ["scaleMode"] = VisionValue.String(scaleMode),
+            ["bitDepthContract"] = VisionValue.String("8-bit-only; 16-bit input rejected without scaling"),
             ["regionApplied"] = VisionValue.Boolean(regionApplied),
             ["domainPixelCount"] = VisionValue.Integer(count),
             ["sourcePixelCount"] = VisionValue.Integer(sourcePixelCount),
@@ -170,6 +176,7 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
             ["found"] = count > 0, ["pixelCount"] = count, ["algorithmBackend"] = "jlvision",
             ["histogramSchemaVersion"] = 1, ["percentileMethod"] = percentileMethod,
             ["sourceKind"] = sourceKind, ["regionApplied"] = regionApplied,
+            ["sourceBitDepth"] = sourceBitDepth, ["scaleMode"] = scaleMode,
             ["domainPixelCount"] = count, ["sourcePixelCount"] = sourcePixelCount, ["grayConversion"] = grayConversion
         };
         double? meanOut = null, stdOut = null, lowOut = null, highOut = null;
@@ -192,6 +199,7 @@ var low = node.GetDouble("lowPercent", 5); var high = node.GetDouble("highPercen
             ("histogramSchemaVersion", 1),
             ("binMin", 0), ("binMax", 255), ("cdfLast", cdf[^1]),
             ("sourceKind", sourceKind), ("regionApplied", regionApplied),
+            ("sourceBitDepth", sourceBitDepth), ("scaleMode", scaleMode),
             ("domainPixelCount", count), ("sourcePixelCount", sourcePixelCount),
             ("grayConversion", grayConversion),
             ("width", source.Width), ("height", source.Height));

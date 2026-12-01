@@ -66,6 +66,73 @@ public sealed class DeviceActionAuthorizationTests
         Assert.True(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow, errored));
     }
 
+    [Fact]
+    public void RequiresManualReconciliation_ClassifiesWriteTagRecoveryEvidence()
+    {
+        var workflow = WriteTagWorkflow();
+        Assert.False(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            WriteTagResult("confirmed", success: true)));
+        Assert.True(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            WriteTagResult("unconfirmed", success: true)));
+        Assert.True(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            WriteTagResult("outcomeUnknown", success: false)));
+        Assert.False(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            WriteTagResult("notSent", success: false)));
+        Assert.False(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            WriteTagResult("confirmed", success: false)));
+    }
+
+    [Fact]
+    public void RequiresManualReconciliation_WriteTagMissingEvidenceIsConservativeAndSummaryFallbackWorks()
+    {
+        var workflow = WriteTagWorkflow();
+        Assert.True(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            WriteTagResult(null, success: true)));
+        Assert.True(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            WriteTagResult(null, success: false)));
+        Assert.True(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            new WorkflowRunResult("write-empty", true, 1, false, 0, 0, [], [], null, QualityDisposition: "OK")));
+
+        // Try can route around a failed write, so Summary is the durable fallback when no outputs exist.
+        Assert.False(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            WriteTagResult("confirmed", success: false, outputs: false)));
+        Assert.True(DeviceSideEffectClassifier.RequiresManualReconciliation(workflow,
+            WriteTagResult("outcomeUnknown", success: false, outputs: false)));
+    }
+
+    private static WorkflowDefinition WriteTagWorkflow()
+        => new("write-probe", "Write Probe", [new NodeDefinition("w1", "device.writeTag", "Write", null, null)], []);
+
+    private static WorkflowRunResult WriteTagResult(string? outcome, bool success, bool outputs = true)
+    {
+        var summary = new Dictionary<string, object?>
+        {
+            ["writeOutcome"] = outcome,
+            ["retryAllowed"] = false,
+            ["reconciliationRequired"] = !string.Equals(outcome, "confirmed", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(outcome, "notSent", StringComparison.OrdinalIgnoreCase),
+            ["recoveryAction"] = string.Equals(outcome, "confirmed", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(outcome, "notSent", StringComparison.OrdinalIgnoreCase) ? "none" : "manual-intent",
+            ["commandId"] = "write-command-1"
+        };
+        Dictionary<string, VisionValueSnapshot>? snapshots = outputs ? new()
+        {
+            ["writeOutcome"] = new VisionValueSnapshot("String", outcome ?? "", outcome),
+            ["confirmed"] = new VisionValueSnapshot("Boolean",
+                string.Equals(outcome, "confirmed", StringComparison.OrdinalIgnoreCase) ? "True" : "False",
+                string.Equals(outcome, "confirmed", StringComparison.OrdinalIgnoreCase)),
+            ["retryAllowed"] = new VisionValueSnapshot("Boolean", "False", false),
+            ["reconciliationRequired"] = new VisionValueSnapshot("Boolean",
+                Convert.ToString(summary["reconciliationRequired"]) ?? "", summary["reconciliationRequired"]),
+            ["recoveryAction"] = new VisionValueSnapshot("String",
+                Convert.ToString(summary["recoveryAction"], System.Globalization.CultureInfo.InvariantCulture) ?? "", summary["recoveryAction"])
+        } : null;
+        return new WorkflowRunResult("write-run", true, 1, false, 0, 0,
+            [new NodeRunReport("w1", "device.writeTag", success, 1, summary,
+                Phase: NodeExecutionPhase.Run, Outputs: snapshots)],
+            [], null, QualityDisposition: "OK");
+    }
+
     /// <summary>N02：构造带手势快照摘要的机器人节点报告。</summary>
     private static NodeRunReport HandshakeReport(bool ack, bool busy, bool error)
         => new("r1", "robot.executeTarget", true, 1,

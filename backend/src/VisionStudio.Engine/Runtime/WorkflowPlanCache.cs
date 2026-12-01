@@ -21,10 +21,17 @@ public sealed class WorkflowPlanCache(
     private readonly int _capacity = capacity > 0 ? capacity : throw new ArgumentOutOfRangeException(nameof(capacity));
     private readonly object _sync = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    /// <summary>
+    /// 正在编译的 key（2026-12-01）：同一份计划只允许一个调用方编译，其余等待它的结果。
+    /// 有了它，编译才能从 <see cref="_sync"/> 的临界区里搬出去而不会重复编译。
+    /// </summary>
+    private readonly Dictionary<string, TaskCompletionSource<Entry>> _pending = new(StringComparer.Ordinal);
     private TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _clock;
     private long _compilations;
     public int Count { get { lock (_sync) return _entries.Count; } }
+    /// <summary>当前正在编译的 key 数（诊断/测试用）。</summary>
+    public int PendingCount { get { lock (_sync) return _pending.Count; } }
     public long CompilationCount { get { lock (_sync) return _compilations; } }
 
     /// <summary>
@@ -60,57 +67,108 @@ public sealed class WorkflowPlanCache(
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            Task wait;
+
+            // 计划键包含 SHA-256 与整图指纹，本身不便宜；放在锁外算，避免它和缓存操作互相拖慢。
+            var key = compiler.GetPlanCacheKey(workflow);
+            Task? waitFor = null;
+            TaskCompletionSource<Entry>? buildSlot = null;
+
             lock (_sync)
             {
-                var key = compiler.GetPlanCacheKey(workflow);
-                var canCreate = true;
-                wait = _released.Task;
-                if (!_entries.TryGetValue(key, out var entry))
+                if (_entries.TryGetValue(key, out var cached))
                 {
-                    if (_entries.Count >= _capacity)
-                    {
-                        var oldest = _entries.Where(x => x.Value.References == 0).OrderBy(x => x.Value.LastUsed).FirstOrDefault();
-                        if (oldest.Value is null)
-                        {
-                            canCreate = false;
-                        }
-                        else
-                        {
-                            registry.DeregisterWorkflow(oldest.Value.Plan.WorkflowCoreId, oldest.Value.Plan.Version);
-                            _entries.Remove(oldest.Key);
-                            // PerNode plugin instances are scoped to the plan identity: releasing them together with the
-                            // evicted entry keeps stateful plugin caches bounded by the plan cache capacity.
-                            nodes.ReleaseScope(oldest.Key);
-                        }
-                    }
-                    if (canCreate)
-                    {
-                        var revision = nodes.Revision;
-                        var plan = compiler.Compile(workflow);
-                        if (revision != nodes.Revision || key != compiler.GetPlanCacheKey(workflow)) continue;
-                        loader.LoadDefinition(plan.DslJson, Deserializers.Json);
-                        entry = new Entry(plan, ++_clock);
-                        _entries.Add(key, entry);
-                        _compilations++;
-                    }
+                    cached.References++;
+                    cached.LastUsed = ++_clock;
+                    return new Lease(this, cached.Plan, key);
                 }
-                if (entry is not null)
+
+                if (_pending.TryGetValue(key, out var inFlight))
                 {
-                    entry.References++;
-                    entry.LastUsed = ++_clock;
-                    return new Lease(this, entry.Plan, key);
+                    // 别人正在编译同一份计划：等它的结果，不要重复编译。
+                    waitFor = inFlight.Task;
+                }
+                else if (TryReserveCapacity())
+                {
+                    buildSlot = new TaskCompletionSource<Entry>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _pending[key] = buildSlot;
+                }
+                else
+                {
+                    // 缓存与在编译条目已占满容量且没有任何可驱逐的条目：等一次释放再重试。
+                    waitFor = _released.Task;
                 }
             }
-            await wait.WaitAsync(ct);
+
+            if (waitFor is not null)
+            {
+                await waitFor.WaitAsync(ct).ConfigureAwait(false);
+                continue;
+            }
+            if (buildSlot is null) continue;
+
+            // 编译与 DSL 装载是本类最重的操作（图分析 + JSON 序列化 + 反射装载）。
+            // 旧实现把它们放在 _sync 临界区里：任意一个工作流首次编译都会让其他所有工作流的
+            // Acquire 排队等锁，多工位并发时表现为可测量的启动尖刺。
+            var revision = nodes.Revision;
+            try
+            {
+                var plan = compiler.Compile(workflow);
+                loader.LoadDefinition(plan.DslJson, Deserializers.Json);
+
+                lock (_sync)
+                {
+                    _pending.Remove(key);
+                    _compilations++;
+                    // 目录在编译期间变了：这份计划的 identity 已过期，不能进缓存。
+                    // （旧实现在这里 `continue` 却仍去 await 一个不会有人置位的 _released，
+                    //  没有并发运行时会一直挂住——现在改为直接让本次调用重来。）
+                    if (revision == nodes.Revision)
+                    {
+                        var fresh = new Entry(plan, ++_clock) { References = 1 };
+                        _entries[key] = fresh;
+                        buildSlot.TrySetResult(fresh);
+                        return new Lease(this, plan, key);
+                    }
+                }
+                buildSlot.TrySetResult(null!);
+            }
+            catch (Exception ex)
+            {
+                lock (_sync) _pending.Remove(key);
+                // 把失败传播给所有等待同一 key 的调用方，否则它们会一直等一个已放弃的槽位。
+                buildSlot.TrySetException(ex);
+                throw;
+            }
         }
+    }
+
+    /// <summary>
+    /// 为一次即将发生的编译预留槽位。调用方必须持有 <see cref="_sync"/>。
+    /// 容量按"已缓存 + 正在编译"计算，否则并发的不同 key 可以一起越过上限。
+    /// </summary>
+    private bool TryReserveCapacity()
+    {
+        if (_entries.Count + _pending.Count < _capacity) return true;
+
+        var oldest = _entries.Where(x => x.Value.References == 0).OrderBy(x => x.Value.LastUsed).FirstOrDefault();
+        if (oldest.Value is null) return false;
+
+        registry.DeregisterWorkflow(oldest.Value.Plan.WorkflowCoreId, oldest.Value.Plan.Version);
+        _entries.Remove(oldest.Key);
+        // PerNode plugin instances are scoped to the plan identity: releasing them together with the
+        // evicted entry keeps stateful plugin caches bounded by the plan cache capacity.
+        nodes.ReleaseScope(oldest.Key);
+        return true;
     }
 
     private void Release(string key)
     {
         lock (_sync)
         {
-            _entries[key].References--;
+            // 条目可能已被驱逐（容量压力下只驱逐 References==0 的条目，正常不会命中这里），
+            // 旧实现用 _entries[key] 会抛 KeyNotFoundException，把 Dispose 变成崩溃点。
+            if (!_entries.TryGetValue(key, out var entry)) return;
+            entry.References--;
             var signal = _released;
             _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
             signal.TrySetResult();

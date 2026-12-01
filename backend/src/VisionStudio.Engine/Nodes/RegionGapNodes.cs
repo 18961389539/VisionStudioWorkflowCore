@@ -422,6 +422,9 @@ public sealed class RegionFromContourNode : IVisionNodeExecutor
         var expand = node.GetInt("expand", 0);
         if (expand is < 0 or > 50) throw new InvalidOperationException("region.fromContour expand must be within 0..50 px.");
         var invert = node.GetBool("invert", false);
+        var maxPointsPerContour = node.GetInt("maxPointsPerContour", 100_000);
+        if (maxPointsPerContour is < 3 or > 200_000)
+            throw new InvalidOperationException("region.fromContour maxPointsPerContour must be within 3..200000.");
         if (contours.Count == 0)
             throw new InvalidOperationException("region.fromContour received an empty contour list; there is no contour to rasterize.");
         if (!all && index >= contours.Count)
@@ -438,6 +441,10 @@ public sealed class RegionFromContourNode : IVisionNodeExecutor
             if (totalPoints > maxTotalPoints)
                 throw new InvalidOperationException(
                     $"region.fromContour.pointBudgetExceeded: selected contours contain more than {maxTotalPoints} points; simplify the contour set before rasterizing.");
+            // 单轮廓预算独立于总量预算：单条超限在光栅化、自交扫描前稳定拒绝，避免一条超大轮廓拖垮后续阶段。
+            if (contour.Points.Count > maxPointsPerContour)
+                throw new InvalidOperationException(
+                    $"region.fromContour.contourPointBudgetExceeded: contour {i} has {contour.Points.Count} points, above maxPointsPerContour={maxPointsPerContour}; simplify the contour before rasterizing.");
             for (var p = 0; p < contour.Points.Count; p++)
             {
                 var point = contour.Points[p];

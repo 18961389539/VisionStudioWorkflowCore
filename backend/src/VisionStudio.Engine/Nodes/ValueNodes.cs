@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using VisionStudio.Abstractions;
 namespace VisionStudio.Engine.Nodes;
 
@@ -8,9 +9,13 @@ namespace VisionStudio.Engine.Nodes;
 /// 常量入参、四则运算、范围比较、布尔逻辑，配合 flow.if / flow.result 形成判定链。
 /// 设计约定：除零、未知运算符、上下限颠倒等非法配置**显式报错**（不产生 NaN/Infinity，也不静默改成加法或对调区间）。
 /// </summary>
-public sealed class ValueNumberNode : IVisionNodeExecutor
+public sealed class ValueNumberNode : IVisionNodeExecutor, IVisionNodeDefinitionValidator
 {
     public string Type => "value.number";
+
+    void IVisionNodeDefinitionValidator.ValidateDefinition(NodeDefinition node, NodeCatalogItem catalog, IReadOnlySet<string> connectedInputs)
+        => ValidateBounds(node);
+
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -25,15 +30,9 @@ var value = CoordinateValidation.RequireFinite(node.GetDouble("value", 0), "valu
         if (value >= longUpperExclusive || value < -longUpperExclusive) throw new InvalidOperationException("value.number is outside the supported 64-bit integer range.");
         var enforceBounds = node.GetBool("enforceBounds", false);
         var min = node.GetDouble("min", 0); var max = node.GetDouble("max", 0);
-        if (enforceBounds)
-        {
-            if (node.Parameters is null || !node.Parameters.ContainsKey("min") || !node.Parameters.ContainsKey("max"))
-                throw new InvalidOperationException("value.number enforceBounds requires explicit min and max parameters.");
-            if (!double.IsFinite(min) || !double.IsFinite(max) || min > max)
-                throw new InvalidOperationException("value.number enforceBounds requires finite min <= max.");
-            if (value < min || value > max)
-                throw new InvalidOperationException($"value.number {value} is outside enforced bounds [{min}, {max}].");
-        }
+        ValidateBounds(node);
+        if (enforceBounds && (value < min || value > max))
+            throw new InvalidOperationException($"value.number {value} is outside enforced bounds [{min}, {max}].");
         var roundingText = node.GetString("rounding", "away").Trim().ToLowerInvariant();
         if (roundingText is not ("away" or "even")) throw new InvalidOperationException("value.number rounding must be away or even.");
         var rounding = roundingText == "even" ? MidpointRounding.ToEven : MidpointRounding.AwayFromZero;
@@ -44,6 +43,26 @@ var value = CoordinateValidation.RequireFinite(node.GetDouble("value", 0), "valu
         var integer = (long)rounded; var isInteger = value == Math.Truncate(value);
         var diag = CoordinateValidation.Diagnostics(Type, ("value", value), ("integer", integer), ("isInteger", isInteger), ("enforceBounds", enforceBounds), ("min", min), ("max", max), ("rounding", roundingText));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue> { ["value"] = VisionValue.Double(value), ["integer"] = VisionValue.Integer(integer), ["isInteger"] = VisionValue.Boolean(isInteger), ["isFinite"] = VisionValue.Boolean(double.IsFinite(value)), ["isZero"] = VisionValue.Boolean(value == 0), ["sign"] = VisionValue.Integer(value > 0 ? 1 : value < 0 ? -1 : 0), ["diagnostics"] = VisionValue.String(diag) }, new Dictionary<string, object?> { ["value"] = value, ["diagnostics"] = diag }));
+    }
+
+    internal static void ValidateBounds(NodeDefinition node)
+    {
+        if (!node.GetBool("enforceBounds", false)) return;
+        if (!node.GetBool("boundsConfirmed", false))
+            throw new InvalidOperationException(
+                "value.number enforceBounds requires boundsConfirmed=true after reviewing min and max. " +
+                "The valid value range is [-9223372036854775808, 9223372036854775807]; UI defaults are not confirmed bounds.");
+        if (node.Parameters is null || !node.Parameters.ContainsKey("min") || !node.Parameters.ContainsKey("max"))
+            throw new InvalidOperationException("value.number enforceBounds requires explicit min and max parameters.");
+        var min = node.GetDouble("min", 0);
+        var max = node.GetDouble("max", 0);
+        const double longUpperExclusive = 9_223_372_036_854_775_808d;
+        if (!double.IsFinite(min) || !double.IsFinite(max) || min > max)
+            throw new InvalidOperationException("value.number enforceBounds requires finite min <= max.");
+        if (min < -longUpperExclusive || max >= longUpperExclusive)
+            throw new InvalidOperationException(
+                "value.number enforceBounds min/max must stay within the supported range " +
+                "[-9223372036854775808, 9223372036854775807].");
     }
 }
 public sealed class ValueArithmeticNode : IVisionNodeExecutor
@@ -158,7 +177,25 @@ public sealed class ValueRangeNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
         var rawValue = context.RequireNumber("value");
         if (!double.IsFinite(rawValue))
-            throw new InvalidOperationException($"value.range valid=false: input 'value' must be finite, but was {rawValue.ToString(CultureInfo.InvariantCulture)}.");
+        {
+            var reason = $"input 'value' must be finite, but was {rawValue.ToString(CultureInfo.InvariantCulture)}.";
+            var invalidDiagnostics = JsonSerializer.Serialize(new
+            {
+                node = Type, valid = false, value = rawValue.ToString(CultureInfo.InvariantCulture),
+                errorCode = "nonFiniteInput", reason
+            });
+            return ValueTask.FromResult(new NodeExecutorResult(
+                new Dictionary<string, VisionValue>
+                {
+                    ["valid"] = VisionValue.Boolean(false),
+                    ["diagnostics"] = VisionValue.String(invalidDiagnostics)
+                },
+                new Dictionary<string, object?>
+                {
+                    ["value"] = rawValue, ["valid"] = false,
+                    ["errorCode"] = "nonFiniteInput", ["reason"] = reason, ["diagnostics"] = invalidDiagnostics
+                }));
+        }
         var value = rawValue;
         var min = CoordinateValidation.RequireFinite(node.GetDouble("min", 0), "min");
         var max = CoordinateValidation.RequireFinite(node.GetDouble("max", 100), "max");
@@ -225,15 +262,30 @@ var a = context.Require<bool>("a");
 
         var invert = node.GetBool("invertResult", false);
         if (invert) result = !result;
-        var operationApplied = invert ? $"NOT({operation})" : operation;
-        var diag = CoordinateValidation.Diagnostics(Type, ("a", a), ("b", operation == "not" ? "ignored" : b), ("op", operation), ("operationApplied", operationApplied), ("result", result), ("usesB", usedB), ("bIgnored", operation == "not"), ("invertResult", invert));
+        var simplifiedDoubleNegation = operation == "not" && invert;
+        var operationApplied = simplifiedDoubleNegation ? "identity(a)" : invert ? $"NOT({operation})" : operation;
+        var warnings = simplifiedDoubleNegation
+            ? new[] { "logic.boolean: op=not with invertResult=true simplifies to identity(a); the double negation was removed." }
+            : Array.Empty<string>();
+        var diag = CoordinateValidation.Diagnostics(Type, ("a", a), ("b", operation == "not" ? "ignored" : b),
+            ("op", operation), ("operationApplied", operationApplied), ("result", result), ("usesB", usedB),
+            ("bIgnored", operation == "not"), ("invertResult", invert), ("simplifiedDoubleNegation", simplifiedDoubleNegation),
+            ("warningCount", warnings.Length), ("warnings", warnings));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["result"] = VisionValue.Boolean(result),
                 ["operationApplied"] = VisionValue.String(operationApplied),
+                ["warningCount"] = VisionValue.Integer(warnings.Length),
+                ["warnings"] = VisionValue.StringList(warnings),
                 ["diagnostics"] = VisionValue.String(diag)
             },
-            new Dictionary<string, object?> { ["op"] = operation, ["a"] = a, ["result"] = result, ["usesB"] = usedB, ["invertResult"] = invert, ["diagnostics"] = diag }));
+            new Dictionary<string, object?>
+            {
+                ["op"] = operation, ["a"] = a, ["result"] = result, ["usesB"] = usedB,
+                ["invertResult"] = invert, ["operationApplied"] = operationApplied,
+                ["simplifiedDoubleNegation"] = simplifiedDoubleNegation,
+                ["warningCount"] = warnings.Length, ["warnings"] = warnings, ["diagnostics"] = diag
+            }));
     }
 }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "59801ebb1afb49a55f2fbd909e098d0295f416f393722efc5f7344f37411d9a1",
+  "hash": "cac99dbea40ce5c1d6e483d05270936d57d18b429d462227126135fcfbe3e34f",
   "items": [
     {
       "type": "image.acquire",
@@ -3919,7 +3919,7 @@
           "description": "Behavior when the detection list is empty."
         }
       ],
-      "description": "Return the number of items in a DetectionList, with an isEmpty flag and JSON diagnostics. The list is validated for finite geometry before counting.",
+      "description": "Return the number of items in a DetectionList, with an isEmpty flag and JSON diagnostics. Every call performs O(n) full-list validation of finite geometry and measurements before counting; it does not use a cached list length.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -4841,9 +4841,12 @@
           "name": "maxDistanceEvaluations",
           "label": "Max Distance Evaluations",
           "type": "number",
-          "defaultValue": 0,
+          "defaultValue": 4000000,
+          "min": 10000,
+          "max": 100000000,
+          "step": 1000,
           "group": "Advanced",
-          "description": "Read by the executor; exposed for tuning and traceability.",
+          "description": "Hard budget for the point × hull-edge distance sweep. Exceeding it fails with a distance-budget reason instead of stalling on dense contours.",
           "integer": true
         }
       ],
@@ -6942,6 +6945,11 @@
           "required": true
         },
         {
+          "name": "importSummary",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -7099,7 +7107,7 @@
           }
         }
       ],
-      "description": "Imports or exports floating-point contours with the native DXF operators. Import explicitly sets the coordinate unit, scale, Y direction and origin offset; an unspecified unit stays unknown. Export preserves coordinate values verbatim and requires a known unit and coordinate frame on every contour; unspecified/unknown contracts are rejected and no CAD unit header is written. Diagnostics record the import scale/flip/offset chain or export frame. status keeps the native read report.",
+      "description": "Imports or exports floating-point contours with the native DXF operators. Import explicitly sets the coordinate unit, scale, Y direction and origin offset; an unspecified unit stays unknown. Export preserves coordinate values verbatim and requires a known unit and coordinate frame on every contour; unspecified/unknown contracts are rejected and no CAD unit header is written. Diagnostics record the import scale/flip/offset chain or export frame. status keeps the native read report; importSummary is a separate schemaVersion=1 JSON result (empty-file imports return count=0, found=false and status=empty-file). Empty/whitespace files are valid empty imports. Malformed group pairs or missing EOF throw InvalidDataException with code jlvision.dxf.corruptFile before native parsing. Export accepts only px/mm/cm/m/um; unknown units throw jlvision.dxf.unknownUnit and differing unit/frame contracts throw jlvision.dxf.mixedUnits before writing.",
       "capabilities": {
         "supportsRoi": false,
         "emitsOverlay": false,
@@ -7568,7 +7576,7 @@
           }
         }
       ],
-      "description": "Extracts native subpixel edges, lines and corners; contours keep floating-point coordinates. Line/edge operators output contours; corner operators output a points JSON array and the selected point, and detections can feed collection or loop nodes. Förstner also outputs covariance details. Gray operators require one channel; color operators require exactly three. points is a versioned JSON object (schemaVersion=1, image-pixels, px, subpixel). Non-default parameters irrelevant to the selected operator are rejected.",
+      "description": "Extracts native subpixel edges, lines and corners; contours keep floating-point coordinates. Line/edge operators output contours; corner operators output a points JSON array and the selected point, and detections can feed collection or loop nodes. Förstner also outputs covariance details with schemaVersion=1, covarianceOrder=[rr,rc,cc], parallel-arrays and point order junctions-then-areas. Gray operators require one channel; color operators require exactly three. points is a versioned JSON object (schemaVersion=1, image-pixels, px, subpixel). selectedIndex is consumed only by Harris/Förstner (corner-selection); other operators explicitly ignore its default zero (ignored-default) and reject non-default values (rejected-non-default). Empty corner lists throw jlvision.featureExtract.emptyCorners without emitting a pseudo point. Non-default parameters irrelevant to the selected operator are rejected.",
       "capabilities": {
         "supportsRoi": false,
         "emitsOverlay": false,
@@ -12638,7 +12646,7 @@
           "advanced": true
         }
       ],
-      "description": "Full grayscale statistics on the union of region pixels intersected with the image domain; overlapping pixels count once and color is converted to gray. Gray values preserve source intensity units, including 16-bit and real images. All enabled nominal/mean/std-dev/CV/area limits must pass. Empty regions emit zero statistics and NG or fail according to emptyPolicy. CV is omitted when a nonempty signal has zero mean and nonzero deviation; cvDefined=false. image is the effective region mask. Diagnostics list failedGates. Legacy sampleMode/statSet/retryPolicy are ignored.",
+      "description": "Full grayscale statistics on the union of region pixels intersected with the image domain; overlapping pixels count once and color is converted to gray. Gray values preserve source intensity units, including 16-bit and real images. All enabled nominal/mean/std-dev/CV/area limits must pass. Empty regions emit zero statistics and NG or fail according to emptyPolicy. CV is omitted when a nonempty signal has zero mean and nonzero deviation; cvDefined=false. image is the effective region mask. Diagnostics list failedGates and gateReasons with actual/limit values. Supported layouts are single-channel 8U/16U/16S/32F/32S and 8U BGR/BGRA (converted to gray); other depths/layouts are rejected explicitly. Statistics use a gray intensity scale of 1 with no implicit normalization. Source frame, both region and domainImage.Domain coordinate contracts (image-pixel-center-v1, schemaVersion=1), source pixel type and gray conversion are validated and reported. Legacy sampleMode/statSet/retryPolicy are ignored.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -14068,9 +14076,22 @@
           "group": "Validation",
           "description": "Case-insensitive expectPattern matching.",
           "advanced": true
+        },
+        {
+          "name": "responseSequenceOffset",
+          "label": "Sequence Field Offset (-1=search)",
+          "type": "number",
+          "defaultValue": -1,
+          "min": -1,
+          "max": 65535,
+          "step": 1,
+          "unit": "bytes",
+          "group": "Profile",
+          "description": "Exact zero-based byte offset of the correlation sequence in the reply. -1 keeps the legacy search-anywhere echo; a fixed offset requires sequenceFormat other than none and compares only that field instead of scanning the whole reply.",
+          "advanced": true
         }
       ],
-      "description": "Talk to devices that only speak a private TCP protocol (scanners, light controllers, torque tools). One connection per request: connect, send, read per readMode, close. The request may be binary (payloadEncoding=hex) and the reply is exposed both as UTF-8 text and as hex. untilTerminator returns the first complete frame and reports any trailing bytes from the same read instead of gluing multiple frames together. Responses are capped by maxResponseBytes; timeouts close the connection and fail with a message that states the request may already have reached the peer. The dispatch is guarded by the device ownership permit for deviceId, so a released lease blocks the send.",
+      "description": "Talk to devices that only speak a private TCP protocol (scanners, light controllers, torque tools). One connection per request: connect, send, read per readMode, close. The request may be binary (payloadEncoding=hex) and the reply is exposed both as UTF-8 text and as hex. untilTerminator returns the first complete frame and reports any trailing bytes from the same read instead of gluing multiple frames together. responseSequenceOffset locates the correlation sequence at an exact byte offset instead of a whole-reply substring search. Responses are capped by maxResponseBytes; timeouts close the connection and fail with a message that states the request may already have reached the peer. The dispatch is guarded by the device ownership permit for deviceId, so a released lease blocks the send.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -14207,6 +14228,16 @@
           "required": false
         },
         {
+          "name": "warningCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "warnings",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -14316,7 +14347,7 @@
           "name": "sequenceFormat",
           "label": "Correlation Sequence",
           "type": "select",
-          "defaultValue": "none",
+          "defaultValue": "ascii",
           "options": [
             {
               "label": "None (legacy)",
@@ -14340,7 +14371,7 @@
             }
           ],
           "group": "Request",
-          "description": "Appends a process-unique request sequence, or substitutes {sequence}. A reply must echo it in the same representation; mismatched/old replies are never accepted. Automatic retry after send is forbidden."
+          "description": "Appends a process-unique request sequence, or substitutes {sequence}, and is on by default. A reply must echo it in the same representation; mismatched/old replies are discarded until the budget expires. none is an explicit legacy protocol mode: it warns, marks the accepted reply responseUncorrelated and never claims a confirmed correlation. Automatic retry after send is forbidden."
         },
         {
           "name": "expectReply",
@@ -14357,7 +14388,7 @@
           "type": "boolean",
           "defaultValue": false,
           "group": "Response",
-          "description": "Legacy escape hatch: accepts the first reply datagram even when sequenceFormat=none cannot correlate it to this request. Only enable for a peer that is the sole sender on the socket.",
+          "description": "Legacy escape hatch for sequenceFormat=none: accepts the first reply datagram even though it cannot be correlated to this request, and reports requestState=responseUncorrelated with a warning instead of a confirmed response. Only enable for a peer that is the sole sender on the socket.",
           "advanced": true
         },
         {
@@ -14400,7 +14431,7 @@
           "advanced": true
         }
       ],
-      "description": "Send one UDP datagram to a private-protocol device and optionally wait for a single reply datagram. Same payload encoding, terminator and expectPattern semantics as TCP Request, but no connection state: suitable for broadcast-style devices and simple ASCII protocols over Ethernet.",
+      "description": "Send one UDP datagram to a private-protocol device and optionally wait for a single reply datagram. Same payload encoding, terminator and expectPattern semantics as TCP Request, but no connection state: suitable for broadcast-style devices and simple ASCII protocols over Ethernet. Correlation is on by default (sequenceFormat=ascii): only a reply echoing the request sequence is accepted and reported as responseConfirmed. sequenceFormat=none is an explicit legacy mode that warns and reports an accepted reply as responseUncorrelated instead of claiming confirmation.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -14926,6 +14957,21 @@
           "required": true
         },
         {
+          "name": "retryAllowed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "reconciliationRequired",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "recoveryAction",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "commandId",
           "dataType": "String",
           "required": true
@@ -15048,10 +15094,10 @@
           "type": "boolean",
           "defaultValue": false,
           "group": "Verification",
-          "description": "When true, a write whose read-back differs (wrong value or bad quality) fails the node with device.writeTag.unconfirmed instead of succeeding with confirmed=false. Retry remains forbidden."
+          "description": "When true, a write whose read-back differs (wrong value or bad quality) fails the node with device.writeTag.unconfirmed instead of succeeding with confirmed=false. Unconfirmed and outcomeUnknown writes expose reconciliationRequired=true/recoveryAction=manual-intent and are never automatically retried."
         }
       ],
-      "description": "Write a typed device tag and read it back inside one command critical section, so a competing write cannot land between the write and verification. Connected input overrides both fallback parameters. Int64 inputs retain their integer precision and numeric conversions reject non-finite values. writeOutcome is confirmed or unconfirmed; requireConfirmation turns an unconfirmed write into a failure. Conversion validity ports describe the read-back sample.",
+      "description": "Write a typed device tag and read it back inside one command critical section, so a competing write cannot land between the write and verification. Connected input overrides both fallback parameters. Int64 inputs retain their integer precision and numeric conversions reject non-finite values. retryAllowed is always false. writeOutcome is confirmed, unconfirmed, or outcomeUnknown; unconfirmed/unknown writes set reconciliationRequired=true and recoveryAction=manual-intent so the existing action-intent recovery path requires audited manual reconciliation. requireConfirmation turns an unconfirmed write into a failure. Conversion validity ports describe the read-back sample.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -17357,24 +17403,24 @@
           "label": "True Branch Label",
           "type": "text",
           "defaultValue": "true",
-          "description": "Label recorded in diagnostics when the boolean is true."
+          "description": "Label recorded in diagnostics when the boolean is true. C0 control characters and DEL are always rejected."
         },
         {
           "name": "falseLabel",
           "label": "False Branch Label",
           "type": "text",
           "defaultValue": "false",
-          "description": "Label recorded in diagnostics when the boolean is false."
+          "description": "Label recorded in diagnostics when the boolean is false. C0 control characters and DEL are always rejected."
         },
         {
           "name": "strictLabels",
           "label": "Strict Labels",
           "type": "boolean",
           "defaultValue": true,
-          "description": "Reject blank or identical branch labels so trace records can always identify the executed branch."
+          "description": "Reject blank or identical branch labels. C0 control characters and DEL are rejected regardless of this setting."
         }
       ],
-      "description": "Choose the true or false path from the Boolean condition input, then converge the paths at a Join. Also emits the condition, the selected branch name (true/false) and JSON diagnostics for run tracing.",
+      "description": "Choose the true or false path from the Boolean condition input, then converge the paths at a Join. Also emits the condition, the selected branch name (true/false) and JSON diagnostics for run tracing. C0 control characters and DEL are always rejected in branch labels; strictLabels only additionally rejects blank or identical labels.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -17606,12 +17652,12 @@
           "integer": true
         }
       ],
-      "description": "Wait for the configured duration; optional jitter staggers stations and the actual overshoot is reported for scheduler diagnostics. Cancellation stops the wait immediately and returns cancelled=true with the remaining request time, without executing next. Reports requested/effective/measured elapsed time in JSON diagnostics; out-of-range delays fail deterministically.",
+      "description": "Wait for the configured duration; optional jitter staggers stations and the actual overshoot is reported for scheduler diagnostics. Cancellation stops the wait immediately and returns cancelled=true with the remaining request time, without executing next. Reports requested/effective/measured elapsed time in JSON diagnostics; out-of-range delays fail deterministically. Jitter is random unless jitterSeed >= 0, so the node declares Deterministic=false.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
         "emitsOverlay": false,
-        "deterministic": true,
+        "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": false,
         "executionMode": "WorkflowCore"
@@ -21494,10 +21540,24 @@
           "description": "Read-only root for fileExists/listFiles/getCurrentDir, relative to the working directory. Absolute paths, drive paths, '..' segments and links escaping this root are rejected.",
           "visibleWhen": {
             "parameter": "operator",
-            "values": []
+            "values": [
+              "getCurrentDir",
+              "fileExists",
+              "listFiles"
+            ]
           },
           "variantParameter": "operator",
-          "variants": {}
+          "variants": {
+            "getCurrentDir": {
+              "description": "allowedRoot 根目录"
+            },
+            "fileExists": {
+              "description": "mode=allowedRoot 内相对路径"
+            },
+            "listFiles": {
+              "description": "mode=allowedRoot 内相对目录"
+            }
+          }
         }
       ],
       "description": "JLVision JlMisc geometry and filter-info operators, evaluated from scalar parameters (no image needed): point/point, point/line, point/segment, segment/line and segment/segment distances (min and max), line angle, angle between two lines, line intersection with a parallel flag, line orientation and line position (centre/length/phi), point on ellipse, 1D Gaussian kernel, and info_edges/info_smooth filter coefficient queries. Angle outputs are radians; Value is the primary scalar and Values holds every named component (row/column/min/max/phiDeg). point/points/count/found describe computed 2D points only (intersection, projection, ellipse point or line centre); parallel lines have no point. inputPoints are debug inputs; componentCount counts named scalar fields. This node covers the geometry math that used to be hand-written inside scripts when converting a located pose into robot offsets.",
@@ -21577,7 +21637,7 @@
           "defaultValue": "translate",
           "options": [
             {
-              "label": "Compose (right multiply) (compose)",
+              "label": "Compose translate + rotate (compose)",
               "value": "compose"
             },
             {
@@ -21653,6 +21713,10 @@
               "value": "translateLocal"
             },
             {
+              "label": "Transpose (transpose)",
+              "value": "transpose"
+            },
+            {
               "label": "Anisotropic transform from point pairs (vectorToAniso)",
               "value": "vectorToAniso"
             },
@@ -21705,6 +21769,9 @@
             },
             "reflectLocal": {
               "description": "px, py"
+            },
+            "transpose": {
+              "description": "无参数"
             },
             "invert": {
               "description": "tx, ty, phi（先旋转再平移）"
@@ -22411,14 +22478,34 @@
           "required": true
         },
         {
+          "name": "tA",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "tB",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "withinSegments",
           "dataType": "Boolean",
-          "required": true
+          "required": false
         },
         {
           "name": "intersectionType",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "endpointDistanceA",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "endpointDistanceB",
+          "dataType": "Double",
+          "required": false
         },
         {
           "name": "endpointDistance",
@@ -22473,7 +22560,7 @@
           "description": "When true, reject intersections outside either finite segment beyond endpointTolerance; when false, intersect the infinite lines."
         }
       ],
-      "description": "Intersect two Line2D values with scale-invariant angular parallel detection. Distinguishes parallel and coincident failures with stable error codes, reports intersectionType and endpointDistance, and applies endpointTolerance when finite-segment membership is required.",
+      "description": "Intersect two Line2D values with scale-invariant angular parallel detection. Distinguishes parallel and coincident failures with stable error codes, reports intersectionType, normalized segment parameters tA/tB, per-line endpoint-to-intersection distances and finite-segment membership. endpointDistance remains the minimum distance to any endpoint; endpointTolerance controls endpoint classification and finite-segment acceptance.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -23838,7 +23925,7 @@
           "type": "text",
           "defaultValue": "",
           "group": "Model",
-          "description": "Optional ONNX output/layer name; leave empty for the model's default output."
+          "description": "Optional ONNX output/layer name. Set it explicitly when multiple model outputs cannot be selected unambiguously from their shapes; otherwise leave empty for the default output."
         },
         {
           "name": "inputWidth",
@@ -24193,7 +24280,7 @@
           "type": "text",
           "defaultValue": "",
           "group": "Model",
-          "description": "Optional ONNX output/layer name; leave empty for the model's default output.",
+          "description": "Optional ONNX output/layer name. Set it explicitly when multiple model outputs cannot be selected unambiguously from their shapes; otherwise leave empty for the default output.",
           "advanced": true
         },
         {
@@ -24549,7 +24636,7 @@
           "type": "text",
           "defaultValue": "",
           "group": "Model",
-          "description": "Optional ONNX output/layer name; leave empty for the model's default output."
+          "description": "Optional ONNX output/layer name. Set it explicitly when multiple model outputs cannot be selected unambiguously from their shapes; otherwise leave empty for the default output."
         },
         {
           "name": "inputWidth",
@@ -24896,7 +24983,7 @@
           "type": "text",
           "defaultValue": "",
           "group": "Model",
-          "description": "Optional ONNX output/layer name; leave empty for the model's default output."
+          "description": "Optional ONNX output/layer name. Set it explicitly when multiple model outputs cannot be selected unambiguously from their shapes; otherwise leave empty for the default output."
         },
         {
           "name": "inputWidth",
@@ -24994,7 +25081,7 @@
           "type": "text",
           "defaultValue": "",
           "group": "Model",
-          "description": "Second ONNX output (mask prototypes). Leave empty with outputName empty to use the model's first two outputs in order.",
+          "description": "ONNX output name for mask prototypes. Set both outputName and protoOutputName explicitly when shape-based output selection is ambiguous; only unambiguous two-output models may leave both empty.",
           "advanced": true
         },
         {
@@ -25145,7 +25232,7 @@
           "advanced": true
         }
       ],
-      "description": "Run Ultralytics YOLO26/YOLOv8 instance-seg ONNX with raw or YOLO26 end-to-end rows plus mask prototypes. Raw heads use class-aware NMS; end-to-end rows skip it in automatic mode. Prototype/coefficient/layout/nmsMode contracts are validated before mask allocation; non-finite box centers or non-positive sizes and non-finite mask coefficients fail before composition, and full-resolution composition honours cancellation. Each instance carries a deterministic content id (instanceId, class + quantized geometry) so same-class instances are distinguishable regardless of NMS ordering; ids are stable per output, not tracker identities across frames. Composes each mask from sigmoid(coeff·proto), crops to the box, and maps through letterboxing. The class-id label mask is a highest-score-wins composite storing classId + maskClassOffset (1 here, so 0 is background); instances reports overlapPixelCount, per-instance overlap/ownership counts and compositePolicy. With includeMaskRuns each instance retains lossless row-major background/foreground runs. result carries only the decode summary. contours carries one outer ring per instance with Index aligned to detections Index; empty masks yield zero-area contours. For semantic masks use inference.segmentation; for rotated boxes use inference.obb; for keypoints use inference.pose. count is the emitted length; truncated=true means maxCount stopped NMS while more survivors were still available.",
+      "description": "Run Ultralytics YOLO26/YOLOv8 instance-seg ONNX with raw or YOLO26 end-to-end rows plus mask prototypes. Raw heads use class-aware NMS; end-to-end rows skip it in automatic mode. Prototype/coefficient/layout/nmsMode contracts are validated before mask allocation; non-finite box centers or non-positive sizes and non-finite mask coefficients fail before composition, and full-resolution composition honours cancellation. Each instance carries a deterministic content id (instanceId, class + quantized geometry) so same-class instances are distinguishable regardless of NMS ordering; ids are stable per output, not tracker identities across frames. Composes each mask from sigmoid(coeff·proto), crops to the box, and maps through letterboxing. The class-id label mask is a highest-score-wins composite storing classId + maskClassOffset (1 here, so 0 is background); instances reports overlapPixelCount, per-instance overlap/ownership counts and compositePolicy. With includeMaskRuns each instance retains lossless row-major background/foreground runs. result carries only the decode summary. contours carries one outer ring per instance with Index aligned to detections Index; empty masks yield zero-area contours. For semantic masks use inference.segmentation; for rotated boxes use inference.obb; for keypoints use inference.pose. count is the emitted length; truncated=true means maxCount stopped NMS while more survivors were still available. When multiple outputs cannot be selected unambiguously by shape, outputName and protoOutputName must both be set explicitly.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -25243,7 +25330,7 @@
           "type": "text",
           "defaultValue": "",
           "group": "Model",
-          "description": "Optional ONNX output/layer name; leave empty for the model's default output."
+          "description": "Optional ONNX output/layer name. Set it explicitly when multiple model outputs cannot be selected unambiguously from their shapes; otherwise leave empty for the default output."
         },
         {
           "name": "inputWidth",
@@ -25569,7 +25656,7 @@
           "type": "text",
           "defaultValue": "",
           "group": "Model",
-          "description": "Optional ONNX output/layer name; leave empty for the model's default output.",
+          "description": "Optional ONNX output/layer name. Set it explicitly when multiple model outputs cannot be selected unambiguously from their shapes; otherwise leave empty for the default output.",
           "advanced": true
         },
         {
@@ -25958,7 +26045,7 @@
           "type": "text",
           "defaultValue": "",
           "group": "Model",
-          "description": "Optional ONNX output/layer name; leave empty for the model's default output."
+          "description": "Optional ONNX output/layer name. Set it explicitly when multiple model outputs cannot be selected unambiguously from their shapes; otherwise leave empty for the default output."
         },
         {
           "name": "inputWidth",
@@ -26180,6 +26267,16 @@
           "required": true
         },
         {
+          "name": "warningCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "warnings",
+          "dataType": "StringList",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -26216,10 +26313,10 @@
           "label": "Invert Result",
           "type": "boolean",
           "defaultValue": false,
-          "description": "When true, negate the boolean result after applying op."
+          "description": "When true, negate the boolean result after applying op. With op=not this is a double negation: result is preserved, operationApplied is identity(a), and warningCount=1 with a simplification warning."
         }
       ],
-      "description": "Combine boolean results with strict operation validation (NOT uses a only; unknown operations fail instead of defaulting to AND). Feeds flow.result / flow.if for the final OK/NG disposition; emits JSON diagnostics.",
+      "description": "Combine boolean results with strict operation validation (NOT uses a only; unknown operations fail instead of defaulting to AND). op=not plus invertResult=true simplifies to identity(a), preserves the result, and emits warningCount/warnings plus a normalized operationApplied. Feeds flow.result / flow.if for the final OK/NG disposition; emits JSON diagnostics.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -28328,7 +28425,7 @@
           "max": 1,
           "step": 0.05,
           "group": "Matching",
-          "description": "Maximum axis-aligned IoU in scene pixels allowed between accepted matches. Candidates are ranked by score, then |angle|, |scale-1|, x, y and source index; suppressed candidates are retained in suppressionReasonsJson with their reason.",
+          "description": "Axis-aligned IoU limit handed to the native search, controlling whether overlapping candidates may be returned at all. This is the search-stage gate; the post-search dedupe that drops repeated hits of one target uses Duplicate Overlap instead.",
           "visibleWhen": {
             "parameter": "engine",
             "values": [
@@ -28336,6 +28433,18 @@
               "auto"
             ]
           },
+          "advanced": true
+        },
+        {
+          "name": "duplicateOverlap",
+          "label": "Duplicate Overlap",
+          "type": "number",
+          "defaultValue": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Multi-target",
+          "description": "Axis-aligned IoU applied after the native search to reject a candidate whose box overlaps an already accepted match by more than this value. Distinct from Max Overlap, which gates the native search itself: this value removes repeated hits of the same target. 0 suppresses any later box that overlaps an accepted match; lower is stricter.",
           "advanced": true
         },
         {
@@ -33496,6 +33605,26 @@
           "required": true
         },
         {
+          "name": "hasPointCircle",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "zeroRadiusPolicy",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "pointCircleAllowed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "gapDefinition",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "measurement",
           "dataType": "Measurement",
           "required": true
@@ -33603,6 +33732,24 @@
       ],
       "parameters": [
         {
+          "name": "zeroRadiusPolicy",
+          "label": "Zero Radius Policy",
+          "type": "select",
+          "defaultValue": "reject",
+          "options": [
+            {
+              "label": "Reject point-circle gaps",
+              "value": "reject"
+            },
+            {
+              "label": "Allow point circles",
+              "value": "allowPointCircle"
+            }
+          ],
+          "group": "Relation",
+          "description": "reject makes any zero-radius circle's gap undefined. allowPointCircle accepts point circles and defines external gap as centerDistance - radiusA - radiusB (therefore center distance to a nonzero circle's circumference)."
+        },
+        {
           "name": "relationTolerancePx",
           "label": "Tangency Tolerance",
           "type": "number",
@@ -33675,7 +33822,7 @@
           "description": "Per-circle radius uncertainty from the fit. Combined as sqrt(2)*value and added to the tangency band and gap confidence interval."
         }
       ],
-      "description": "gap is the minimum circumference clearance only for separate circles. It is NaN with gapValid=false for tangent, intersecting and contained circles; never interpret a contained circle's negative gap as interference. disksIntersect includes tangency and containment; boundariesIntersect includes external/internal tangency. relation is separate|tangent|overlapping|contained. Optional minGap/maxGap/maxCenterDistance gates set withinTolerance; with no gate toleranceEnabled=false and evaluationState=not-evaluated, so the geometric relation is never silently reported as a PASS. A configured gap gate fails with reason=gap-undefined when gap is not physical.",
+      "description": "gap is centerDistance - radiusA - radiusB only for separate, non-contained circles; zero-radius circles require zeroRadiusPolicy=allowPointCircle (external point-circle gap is centerDistance minus the nonzero radius). It is NaN with gapValid=false for tangent, intersecting and contained circles; never interpret a contained circle's negative gap as interference. disksIntersect includes tangency and containment; boundariesIntersect includes external/internal tangency. relation is separate|tangent|overlapping|contained. Optional minGap/maxGap/maxCenterDistance gates set withinTolerance; with no gate toleranceEnabled=false and evaluationState=not-evaluated, so the geometric relation is never silently reported as a PASS. A configured gap gate fails with reason=gap-undefined when gap is not physical.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -34263,6 +34410,11 @@
           "name": "reference",
           "dataType": "Image",
           "required": false
+        },
+        {
+          "name": "registrationTransform",
+          "dataType": "Transform2D",
+          "required": false
         }
       ],
       "outputs": [
@@ -34435,6 +34587,11 @@
           "name": "percentileDefinition",
           "dataType": "String",
           "required": false
+        },
+        {
+          "name": "percentileOverflowSaturatedCount",
+          "dataType": "Integer",
+          "required": false
         }
       ],
       "parameters": [
@@ -34491,7 +34648,7 @@
           "label": "Reference Registered",
           "type": "boolean",
           "defaultValue": false,
-          "description": "Explicit attestation that the reference image is registered to the current image coordinate frame. Unregistered references are rejected."
+          "description": "Explicit attestation that the reference image is registered to the current image coordinate frame. The attestation alone is not evidence: registration also needs either matching declared coordinate frames or a wired registrationTransform homography; otherwise the run is rejected with reason=registration-evidence-required."
         },
         {
           "name": "registrationResidualPx",
@@ -34527,7 +34684,7 @@
           "description": "Defect threshold. 0 keeps the legacy full-difference region; > 0 splits the result into differenceRegion (every nonzero delta) and defectRegion (>= threshold), and withinTolerance means no pixel exceeds it."
         }
       ],
-      "description": "Pixelwise Delta E in sRGB/D65 Lab with D65 white point and 2-degree observer. metric selects CIE76 (legacy Lab Euclidean distance) or CIEDE2000 (perceptual weighting, kL=kC=kH=1); the constant reference color or reference image is converted through the same sRGB EOTF -> linear RGB -> XYZ(D65) -> CIELAB path, reported by srgbConversion/referenceSource. A reference image must be explicitly registered and carry a residual within the configured gate; otherwise found=false and no scalar is emitted. Wire: aligned same-size reference image or a constant sRGB color; optional domain. deltaE is the mean of per-pixel distances, not the distance between mean colors. With deltaEThreshold the node separates the full difference region from the above-threshold defect region: region/area follow the active gate (defect when the threshold is on), while differenceRegion/differenceArea always describe the complete difference and defectRegion/defectArea the exceedance. p50/p90/p95/p99 delta E and clippedDeltaECount make the distribution auditable, so a tiny number of bad pixels cannot hide behind a mean. Empty regions omit scalars. For patch consistency, not semantic segmentation.",
+      "description": "Pixelwise Delta E in sRGB/D65 Lab with D65 white point and 2-degree observer. metric selects CIE76 (legacy Lab Euclidean distance) or CIEDE2000 (perceptual weighting, kL=kC=kH=1); the constant reference color or reference image is converted through the same sRGB EOTF -> linear RGB -> XYZ(D65) -> CIELAB path, reported by srgbConversion/referenceSource. A reference image must be explicitly registered, carry a residual within the configured gate, and have real registration evidence: either matching declared coordinate frames (registrationEvidence=same-coordinate-frame) or a wired registrationTransform homography (registrationEvidence=transform-evidence) that is actually applied to warp the reference into the current frame - a bare referenceRegistered attestation with hand-filled residual is not evidence and is rejected with reason=registration-evidence-required. Wire: aligned same-size reference image or a constant sRGB color; optional domain. deltaE is the mean of per-pixel distances, not the distance between mean colors. With deltaEThreshold the node separates the full difference region from the above-threshold defect region: region/area follow the active gate (defect when the threshold is on), while differenceRegion/differenceArea always describe the complete difference and defectRegion/defectArea the exceedance. p50/p90/p95/p99 delta E and clippedDeltaECount make the distribution auditable, so a tiny number of bad pixels cannot hide behind a mean. Empty regions omit scalars. For patch consistency, not semantic segmentation.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -37163,9 +37320,50 @@
           "name": "fitPointCount",
           "dataType": "Integer",
           "required": false
+        },
+        {
+          "name": "inlierSourceIndicesJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "outlierSourceIndicesJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "pointResidualsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "evidenceTruncated",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "evidenceClassificationThresholdPx",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxEvidencePoints",
+          "dataType": "Integer",
+          "required": true
         }
       ],
       "parameters": [
+        {
+          "name": "maxEvidencePoints",
+          "label": "Max Evidence Points",
+          "type": "number",
+          "defaultValue": 256,
+          "min": 1,
+          "max": 512,
+          "step": 1,
+          "group": "Diagnostics",
+          "description": "Caps each JSON evidence array independently. Truncation is explicit in diagnostics; source indices are one-based point1..point12 slots."
+        },
         {
           "name": "maxRmsError",
           "label": "Max RMS Error (0=off)",
@@ -37226,7 +37424,7 @@
           "description": "Residual threshold of the pair-consensus seed before JLVision refinement. 0 derives it from maxRmsError (at least 0.75 px), otherwise 2 px. The effective value and its source are recorded in diagnostics as seedInlierThresholdPx/seedThresholdSource."
         }
       ],
-      "description": "Fit 2..12 Point2D inputs with JLVision. Emit line/length/angle plus robust inlier RMS, maximum residual, full-point RMS and actual support count/ratio. angleMod180/directionSign/polarityKnown make the signed direction explicit, so a reversed point order only flips angle by 180°. Gates (maxRmsError, minInlierCount, minInlierRatio) return found=false with a stable reason (rms-exceeded, insufficient-inliers, insufficient-inlier-ratio) while keeping the fitted line for review; all gates off yields evaluationState=not-evaluated. The pair-consensus seed threshold is parameterised (seedInlierThresholdPx) so sub-pixel noise or calibrated units do not silently rely on a fixed 2 px assumption; diagnostics record the effective value and whether it came from the parameter, maxRmsError or the default.",
+      "description": "Fit 2..12 Point2D inputs with JLVision. Emit line/length/angle plus robust inlier RMS, maximum residual, full-point RMS and actual support count/ratio. JSON evidence ports map bounded one-based source point slots to inliers/outliers and final-line perpendicular residuals; maxEvidencePoints caps each array and diagnostics report truncation. Evidence inliers use the effective seedInlierThresholdPx and are distinct from the robust fit gate's support count. angleMod180/directionSign/polarityKnown make the signed direction explicit, so a reversed point order only flips angle by 180°. Gates (maxRmsError, minInlierCount, minInlierRatio) return found=false with a stable reason (rms-exceeded, insufficient-inliers, insufficient-inlier-ratio) while keeping the fitted line for review; all gates off yields evaluationState=not-evaluated. The pair-consensus seed threshold is parameterised (seedInlierThresholdPx) so sub-pixel noise or calibrated units do not silently rely on a fixed 2 px assumption; diagnostics record the effective value and whether it came from the parameter, maxRmsError or the default.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -37605,6 +37803,21 @@
           "required": true
         },
         {
+          "name": "sourceBitDepth",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "scaleMode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "bitDepthContract",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "regionApplied",
           "dataType": "Boolean",
           "required": true
@@ -37719,7 +37932,7 @@
           "description": "nearestRank returns the 8-bit bin that reaches the target count; linear interpolates inside the CDF and can express sub-gray percentiles. The chosen method is echoed on the result."
         }
       ],
-      "description": "Native 256-bin histogram over selected pixels ∩ image domain. Connect exactly one of image or domainImage; optional region restricts further. bins/cdf are typed NumberList outputs with histogramSchemaVersion=1, fixed bin boundaries [0,255] and cdfLast=1 for a non-empty domain, so downstream code no longer has to parse or guess the JSON strings. 8-bit color converts to gray. sourceKind (image|domainImage), regionApplied, domainPixelCount/sourcePixelCount and grayConversion (identity-8bit|bgr-to-gray-8bit|bgra-to-gray-8bit) state what was actually counted, so an empty-domain or ROI-scope problem is visible without guessing. An empty domain emits found=false, pixelCount=0 and zero bins/CDF; scalar statistics are omitted.",
+      "description": "Native 256-bin histogram over selected pixels ∩ image domain. Connect exactly one of image or domainImage; optional region restricts further. bins/cdf are typed NumberList outputs with histogramSchemaVersion=1, fixed bin boundaries [0,255] and cdfLast=1 for a non-empty domain, so downstream code no longer has to parse or guess the JSON strings. 8-bit only: 8-bit color converts to gray with sourceBitDepth=8 and scaleMode=identity-8bit; 16-bit (or any non-8-bit) input is explicitly rejected before conversion, never truncated or implicitly scaled. sourceKind (image|domainImage), regionApplied, domainPixelCount/sourcePixelCount and grayConversion (identity-8bit|bgr-to-gray-8bit|bgra-to-gray-8bit) state what was actually counted, so an empty-domain or ROI-scope problem is visible without guessing. An empty domain emits found=false, pixelCount=0 and zero bins/CDF; scalar statistics are omitted.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -38302,7 +38515,7 @@
           "type": "textarea",
           "defaultValue": "[]",
           "group": "Model",
-          "description": "JSON array of measurement objects. line: {type,rowBegin,columnBegin,rowEnd,columnEnd}; circle: {type,row,column,radius}; ellipse: {type,row,column,phiDeg,radius1,radius2}; rectangle2: {type,row,column,phiDeg,length1,length2}. Optional per object: name, measureLength1, measureLength2, sigma, threshold, transition, select, minScore, qualityConfirmed."
+          "description": "JSON array of measurement objects. line: {type,rowBegin,columnBegin,rowEnd,columnEnd}; circle: {type,row,column,radius}; ellipse: {type,row,column,phiDeg,radius1,radius2}; rectangle2: {type,row,column,phiDeg,length1,length2}. phiDeg is counter-clockwise-positive in image coordinates (image-ccw-deg, same convention as roi.transform and the reported phiDeg). Optional per object: name, measureLength1, measureLength2, sigma, threshold, transition, select, minScore, qualityConfirmed."
         },
         {
           "name": "alignMode",
@@ -38324,7 +38537,7 @@
             }
           ],
           "group": "Alignment",
-          "description": "Rigidly moves every object before measuring. pose expects a Pose2D input (x/column, y/row, theta) such as a match.shape result; fixed uses the three parameters below."
+          "description": "Rigidly moves every object before measuring. pose expects a Pose2D input (x/column, y/row, theta) such as a match.shape result, with theta counter-clockwise-positive in image coordinates (the roi.transform convention); fixed uses the three parameters below."
         },
         {
           "name": "alignRow",
@@ -38372,7 +38585,7 @@
           "step": 0.1,
           "unit": "deg",
           "group": "Alignment",
-          "description": "Clockwise rotation in image coordinates applied to all objects (and their phi) when Alignment = fixed; pose alignment uses the same image-coordinate convention.",
+          "description": "Counter-clockwise rotation in image coordinates (y-down; the roi.transform / match.shape convention) applied to all objects and their phiDeg when Alignment = fixed; pose alignment uses the same counter-clockwise convention.",
           "visibleWhen": {
             "parameter": "alignMode",
             "values": [
@@ -38523,7 +38736,7 @@
           "advanced": true
         }
       ],
-      "description": "One JLVision metrology model with mixed line / circle / ellipse / rectangle2 measurement objects, applied once per image. Objects can be rigidly aligned by a pose input (dynamic ROI) or fixed offsets, which is the intended way to measure at a located position. Outputs one JSON row per object in image coordinates: circle -> row/column/radius; ellipse -> row/column/phiDeg/radius1/radius2; rectangle2 -> row/column/phiDeg/length1/length2; line -> ny/nx/distancePx (Hesse normal form) plus normalAngleDeg. Real limits of JLVisionLib 1.0.0: get_metrology_object_result returns a fixed value tuple per object type and no native score, so quality is reported as residualPx computed from the native measure points for circle and line only; ellipse/rectangle2 carry qualityUnknown=true and qualityStatus=unknown until explicitly confirmed. found never auto-passes unknown quality. Alignment is applied to the object geometry before measuring (AlignMetrologyModel is not used because its pose semantics are undocumented in this wrapper). No fuzzy-score map, no per-region rejection list, and no multi-instance (instance='all' only) in this version.",
+      "description": "One JLVision metrology model with mixed line / circle / ellipse / rectangle2 measurement objects, applied once per image. Objects can be rigidly aligned by a pose input (dynamic ROI) or fixed offsets, which is the intended way to measure at a located position. Outputs one JSON row per object in image coordinates: circle -> row/column/radius; ellipse -> row/column/phiDeg/radius1/radius2; rectangle2 -> row/column/phiDeg/length1/length2; line -> ny/nx/distancePx (Hesse normal form) plus normalAngleDeg. All Pose2D and phiDeg angles use the image counter-clockwise convention (positive = counter-clockwise on screen, y-down), matching roi.transform: object phiDeg, the pose/fixed alignment rotation and the reported phiDeg (phiConvention=image-ccw-deg) are one convention end to end, so a match.shape pose wired into alignMode=pose lands objects at the same physical position roi.transform would compute. Real limits of JLVisionLib 1.0.0: get_metrology_object_result returns a fixed value tuple per object type and no native score, so quality is reported as residualPx computed from the native measure points for circle and line only; ellipse/rectangle2 carry qualityUnknown=true and qualityStatus=unknown until explicitly confirmed. found never auto-passes unknown quality. Alignment is applied to the object geometry before measuring (AlignMetrologyModel is not used because its pose semantics are undocumented in this wrapper). No fuzzy-score map, no per-region rejection list, and no multi-instance (instance='all' only) in this version.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -38981,6 +39194,46 @@
           "name": "perimeterDefinition",
           "dataType": "String",
           "required": false
+        },
+        {
+          "name": "holeCountTotal",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "holeCountsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "eulerNumbersJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "touchesDomainBoundary",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "boundaryTouchingCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "thresholdSensitiveCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "thresholdStabilityJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "thresholdStabilityDefinition",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -39012,6 +39265,17 @@
           "step": 1,
           "group": "Input",
           "description": "0 requires input pixels to contain only background and one foreground value; non-binary input returns inputNotBinary. Positive values explicitly threshold 8-bit gray to 0/255 and record the conversion."
+        },
+        {
+          "name": "thresholdStabilityDelta",
+          "label": "Threshold Stability Delta",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 64,
+          "step": 1,
+          "group": "Diagnostics",
+          "description": "Probe the matched blob at threshold +/- delta; 0 disables. Reports threshold-sensitive diagnostics, not confidence."
         },
         {
           "name": "minArea",
@@ -39080,7 +39344,8 @@
           "step": 1,
           "unit": "px",
           "group": "Filter",
-          "description": "0 disables the lower bound."
+          "description": "0 disables the lower bound.",
+          "advanced": true
         },
         {
           "name": "maxHeight",
@@ -39182,7 +39447,7 @@
           "internal": true
         }
       ],
-      "description": "Analyze either all filtered/sorted blobs or only the largest one. The input must be binary — every non-zero pixel counts as foreground — unless threshold is explicitly enabled; non-binary input with threshold=0 returns found=false and reason=inputNotBinary. Connect exactly one of image or domainImage; an optional region or ROI restricts the analysis area without copying the image. detections.index is a post-sort ordinal, not a tracking id across frames. area counts real foreground pixels and excludes holes; circularity, rectangularity and the bounding box come from the filled outer contour, so a ring reads as round while its hole is not counted in area. Filters combine area, circularity, bounding-box width/height and rectangularity (HALCON select_shape style); sorting supports area, X, Y and circularity. Outputs a DetectionList, the selected target geometry and source image; zero blobs is a normal result (count=0). count is the emitted length and inputCount the pre-cap candidate count, so truncated=true means maxCount (default 20) cut the list and more blobs exist than the outputs show. totalArea sums the emitted blobs only — compare count with inputCount before treating it as the whole-scene area.",
+      "description": "Analyze either all filtered/sorted blobs or only the largest one. The input must be binary — every non-zero pixel counts as foreground — unless threshold is explicitly enabled; non-binary input with threshold=0 returns found=false and reason=inputNotBinary. Connect exactly one of image or domainImage; an optional region or ROI restricts the analysis area without copying the image. detections.index is a post-sort ordinal, not a tracking id across frames. area counts real foreground pixels and excludes holes; circularity, rectangularity and the bounding box come from the filled outer contour, so a ring reads as round while its hole is not counted in area. Filters combine area, circularity, bounding-box width/height and rectangularity (HALCON select_shape style); sorting supports area, X, Y and circularity. Outputs a DetectionList, the selected target geometry and source image; zero blobs is a normal result (count=0). count is the emitted length and inputCount the pre-cap candidate count, so truncated=true means maxCount (default 20) cut the list and more blobs exist than the outputs show. totalArea sums the emitted blobs only — compare count with inputCount before treating it as the whole-scene area. touchesDomainBoundary/boundaryTouchingCount identify emitted blobs with a pixel adjacent to the image or scoped domain boundary; thresholdStabilityJson reports matched-blob area at threshold +/- thresholdStabilityDelta and thresholdSensitiveCount counts changes beyond 5%. These are review diagnostics, never standard confidence.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": true,
@@ -39250,6 +39515,11 @@
         {
           "name": "lineDistance",
           "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "signedConvention",
+          "dataType": "String",
           "required": true
         },
         {
@@ -39829,6 +40099,11 @@
           "name": "nominalCircle",
           "dataType": "Circle",
           "required": false
+        },
+        {
+          "name": "calibration",
+          "dataType": "Transform2D",
+          "required": false
         }
       ],
       "outputs": [
@@ -40048,7 +40323,7 @@
           "type": "boolean",
           "defaultValue": false,
           "group": "Limits",
-          "description": "Required when tolerance=0. Makes report-only usage explicit so a recipe that forgot the tolerance cannot be mistaken for a PASS."
+          "description": "Required when tolerance=0, and never produces a judgement: withinTolerance stays false and evaluationState=not-evaluated even when tolerance>0, so a report-only run cannot be mistaken for a PASS."
         },
         {
           "name": "unit",
@@ -40056,10 +40331,10 @@
           "type": "text",
           "defaultValue": "px",
           "group": "Reporting",
-          "description": "Label only, no conversion (1..16 chars). px reports calibrationSource=pixel-uncalibrated; any other label reports declared-unit."
+          "description": "Label only, no conversion (1..16 chars). px reports calibrationSource=pixel-uncalibrated; any other label needs a wired calibration transform (px -> unit) and reports calibrationSource=transform:<src>-><dst>; without it the label is only declared-unit and a physical judgement is refused."
         }
       ],
-      "description": "Profile of a line against a theoretical nominal: signed normal distance from every sample point to the nominal line or circle. Wire: samples PointList + exactly one of nominalLine/nominalCircle -> profile/max/min/mean/rms/crossedSampleCount, plus firstCrossedIndex/worstPointIndex/worstSignedDeviation for direct troubleshooting. nominalType states whether a line or a circle was used. Positive deviation means the +90 degree side of the line (below a left-to-right line) or outside the circle. Bilateral profile is max-min; unilateral modes report the allowed side only and count samples that crossed over. gateEnabled/evaluationState separate a real gate from report-only mode: tolerance=0 requires measurementOnly=true, withinTolerance stays false and reason=measurement-only, so a missing tolerance is never read as a pass. unit and calibrationSource (pixel-uncalibrated|declared-unit) state the reporting basis. meanSampleSpacing/maxAdjacentPointDistance/coverageLength expose the sampling grid: when a sparse grid would miss a narrow high point within 20% of the limit, withinTolerance turns false with reason=dense-resample-required instead of passing. Fewer than 3 samples returns found=false. Units follow the input coordinates; the nominal must be theoretical, not a golden-part fit.",
+      "description": "Profile of a line against a theoretical nominal: signed normal distance from every sample point to the nominal line or circle. Wire: samples PointList + exactly one of nominalLine/nominalCircle -> profile/max/min/mean/rms/crossedSampleCount, plus firstCrossedIndex/worstPointIndex/worstSignedDeviation for direct troubleshooting. nominalType states whether a line or a circle was used. Positive deviation means the +90 degree side of the line (below a left-to-right line) or outside the circle. Bilateral profile is max-min; unilateral modes report the allowed side only and count samples that crossed over. gateEnabled/evaluationState separate a real gate from report-only mode: tolerance=0 requires measurementOnly=true, and measurementOnly=true never publishes a judgement (withinTolerance stays false, reason=measurement-only) even when tolerance>0, so a report-only run is never read as a pass. Physical judgements need real calibration provenance: wire the calibration Transform2D (px -> unit, carrying source/scale/target frame); a unit label alone is refused with unit-not-calibrated. unit and calibrationSource (pixel-uncalibrated|declared-unit|transform:<src>-><dst>) state the reporting basis. meanSampleSpacing/maxAdjacentPointDistance/coverageLength expose the sampling grid: when a sparse grid would miss a narrow high point within 20% of the limit, withinTolerance turns false with reason=dense-resample-required instead of passing. Fewer than 3 samples returns found=false. Units follow the input coordinates; the nominal must be theoretical, not a golden-part fit.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -42957,9 +43232,9 @@
           "name": "maxZoneEvaluations",
           "label": "Max Zone Evaluations",
           "type": "number",
-          "defaultValue": 50000000,
+          "defaultValue": 4000000,
           "min": 1000,
-          "max": 2000000000,
+          "max": 500000000,
           "step": 1000,
           "group": "Fit",
           "description": "Hard budget for the minimum-zone strip search. Exceeding it fails with a budget reason instead of stalling on dense contours.",
@@ -43151,7 +43426,7 @@
           }
         }
       ],
-      "description": "Select one typed metrology result by name or authored index. resultsJson previews every authored object with index/name/kind/found/status/selected and a compact geometry summary, so the full result list is auditable before selecting; diagnostics repeat both selectedName and selectedIndex. Names are trimmed and validated on load: blank or duplicate names are listed in conflictsJson and the node returns found=false / status=name-conflict instead of silently taking the first match. Missing or failed objects return found=false, authoredId and status/reason, and geometryValid=false with no geometry ports assigned, so a downstream node cannot reuse stale cached geometry. Reject duplicate object indices, lists over 512 objects, and invalid geometry or residuals in a successful selected result.",
+      "description": "Select one typed metrology result by name or authored index. resultsJson is versioned as {schemaVersion:1,results:[...]} and previews every authored object with index/name/kind/found/status/selected, compact geometry and failureReasons (including add-failure, quality-unknown and residual-exceeded), so the full result list is auditable before selecting; diagnostics repeat both selectedName and selectedIndex. Names are trimmed and validated on load: blank or duplicate names are listed in conflictsJson and the node returns found=false / status=name-conflict instead of silently taking the first match. Missing or failed objects return found=false, authoredId and status/reason, and geometryValid=false with no geometry ports assigned, so a downstream node cannot reuse stale cached geometry. Reject duplicate object indices, lists over 512 objects, and invalid geometry or residuals in a successful selected result.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -43226,9 +43501,14 @@
           "required": true
         },
         {
-          "name": "measurementOverPins",
+          "name": "calculatedMeasurementOverPins",
           "dataType": "Double",
-          "required": true
+          "required": false
+        },
+        {
+          "name": "overPinsIsMeasured",
+          "dataType": "Boolean",
+          "required": false
         },
         {
           "name": "baseToothThickness",
@@ -43459,7 +43739,7 @@
           "description": "One unit contract for module and pinDiameter; no conversion is applied. unit=px sets dimensionalUseAllowed=false."
         }
       ],
-      "description": "Closed-form spur-gear geometry from module, tooth count and pressure angle: pitch/base/outside/root diameters, circular pitch, span length W_k with its k, and measurement over pins. Combinations are validated before evaluation (tip/root relation, span teeth, involute domain and derived pin diameter); unusable combinations return found=false / reason=invalid-gear-combination with the offending values. module and pinDiameter share the unit label echoed on the result. This is arithmetic, not vision — no input ports, deterministic output. formulaStandard/formulaVersion (ISO 21771 simplified involute, gear-math-v1), spanTeethSelection, profileShiftApplied, helixAngleDeg=0/helixAssumedZero and formulaAuditJson record the formula assumptions and every intermediate term so two recipes can be audited. Helical gears are out of scope (helix angle assumed 0).",
+      "description": "Closed-form spur-gear geometry from module, tooth count and pressure angle: pitch/base/outside/root diameters, circular pitch, span length W_k with its k, and calculated measurement over pins (theoretical, never a measured value; overPinsIsMeasured=false). Combinations are validated before evaluation (tip/root relation, span teeth, involute domain and derived pin diameter); unusable combinations return found=false / reason=invalid-gear-combination with the offending values. module and pinDiameter share the unit label echoed on the result. This is arithmetic, not vision — no input ports, deterministic output. formulaStandard/formulaVersion (ISO 21771 simplified involute, gear-math-v1), spanTeethSelection, profileShiftApplied, helixAngleDeg=0/helixAssumedZero and formulaAuditJson record the formula assumptions and every intermediate term so two recipes can be audited. Helical gears are out of scope (helix angle assumed 0).",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -43952,6 +44232,11 @@
           "required": true
         },
         {
+          "name": "contributionSchemaVersion",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
           "name": "withinTolerance",
           "dataType": "Boolean",
           "required": true
@@ -43997,7 +44282,7 @@
             }
           ],
           "group": "Chain",
-          "description": "Worst case combines all signed tolerance bounds. RSS estimates symmetric limits around nominal assuming independent contributors with each full tolerance width treated as six sigma."
+          "description": "Worst case combines all signed tolerance bounds. RSS treats each full tolerance width as six sigma and requires independent contributors; asymmetric plus/minus values shift the RSS center, and the reported limits surround that shifted mean."
         },
         {
           "name": "gateMode",
@@ -44045,7 +44330,7 @@
           "type": "text",
           "defaultValue": "mm",
           "group": "Reporting",
-          "description": "Report the unit used by the inputs. Up to 16 characters. Values are used as supplied."
+          "description": "Required non-empty unit used by the inputs (1..16 characters). Values are used as supplied; blank units are rejected."
         },
         {
           "name": "assumeIndependent",
@@ -44064,7 +44349,7 @@
           "description": "Declares that each full tolerance width equals six sigma (three per side). Required for an RSS result to be usable for release."
         }
       ],
-      "description": "Combines a one-dimensional tolerance chain using worst-case or RSS limits. Reports the limit model, which values were checked against the target, the resulting margin and the input unit. Optional inputs a through f replace the first six nominal values; nominalSource (json|ports|mixed) and connectionMask record where each nominal came from, and contributorSigmasJson publishes the per-contributor sigma conversion. RSS treats every full width as six sigma and assumes independent contributors: unless assumeIndependent and assumeSixSigma are both declared, withinTolerance stays false with evaluationState=not-evaluated and reason=assumptions-undeclared, so the numbers are reported but never silently released.",
+      "description": "Combines a one-dimensional tolerance chain using worst-case or RSS limits. Reports the limit model, which values were checked against the target, the resulting margin and the input unit. Optional inputs a through f replace the first six nominal values; nominalSource (json|ports|mixed) and connectionMask record where each nominal came from, and contributorSigmasJson publishes the per-contributor sigma conversion. contributionsJson entries carry schemaVersion=1 and unit; contributionSchemaVersion publishes the same version on the node result. RSS treats every full width as six sigma and assumes independent contributors; asymmetric plus/minus values shift the RSS center before limits are calculated. Unless assumeIndependent and assumeSixSigma are both declared, withinTolerance stays false with evaluationState=not-evaluated and reason=assumptions-undeclared, so the numbers are reported but never silently released.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -44120,6 +44405,11 @@
         {
           "name": "datumValid",
           "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibration",
+          "dataType": "Transform2D",
           "required": false
         }
       ],
@@ -44197,6 +44487,11 @@
         {
           "name": "datumCalibrated",
           "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibrationSource",
+          "dataType": "String",
           "required": false
         },
         {
@@ -44372,7 +44667,7 @@
           "type": "text",
           "defaultValue": "px",
           "group": "Reporting",
-          "description": "Label only, no conversion (1..16 chars). Use mm when the upstream coordinates are calibrated. Wire tolerance.datum.unit into datumUnit so a px/mm mismatch is rejected instead of comparing magnitudes."
+          "description": "Label only, no conversion (1..16 chars). A label alone is never calibration: wire the calibration Transform2D (px -> unit) for real provenance and releaseAllowed. Wire tolerance.datum.unit into datumUnit so a px/mm mismatch is rejected instead of comparing magnitudes."
         },
         {
           "name": "measurementOnly",
@@ -44396,11 +44691,11 @@
           "type": "boolean",
           "defaultValue": false,
           "group": "Reporting",
-          "description": "Fail with found=false / reason=unit-not-calibrated when unit is px. Use when the result is a physical tolerance decision.",
+          "description": "Fail with found=false / reason=unit-not-calibrated when no real calibration provenance is wired (calibration px->physical transform). A px->mm unit label change alone is not calibration. Use when the result is a physical tolerance decision.",
           "advanced": true
         }
       ],
-      "description": "True position (position tolerance) of a feature centre against basic dimensions in a datum frame. Wire exactly one of point or circle, plus an optional datum Pose2D from tolerance.datum (identity when absent); size overrides the circle diameter for MMC. Outputs deviationX/deviationY in datum coordinates, radialDeviation, diametralDeviation (2x radial, the value on the drawing), positionDeviation and utilization for SPC. gateEnabled/activeAxes report which axes were actually checked; with every axis at 0 you must set measurementOnly=true or the node fails instead of silently passing. MMC bonus applies to a diametral zone only (rectangular + mmcBonus is a configuration error) and requires a measured size. datumSource=identity, datumCalibrated=false mark diagnostic-only runs; requireDatum and requireCalibratedUnit turn those into found=false refusals. Both or neither of point/circle fails hard. Image-plane (2D) only; true 3D position needs a 3D datum.",
+      "description": "True position (position tolerance) of a feature centre against basic dimensions in a datum frame. Wire exactly one of point or circle, plus an optional datum Pose2D from tolerance.datum (identity when absent); size overrides the circle diameter for MMC. Outputs deviationX/deviationY in datum coordinates, radialDeviation, diametralDeviation (2x radial, the value on the drawing), positionDeviation and utilization for SPC. gateEnabled/activeAxes report which axes were actually checked; with every axis at 0 you must set measurementOnly=true or the node fails instead of silently passing. MMC bonus applies to a diametral zone only (rectangular + mmcBonus is a configuration error) and requires a measured size. Without a wired datum there is no real reference, so withinTolerance stays false (identity datum is never a pass) and evaluationState=not-evaluated-no-datum. Release needs real calibration provenance: wire the calibration Transform2D (px -> unit) and calibrationSource reports transform:<src>-><dst>; a unit label alone yields datumCalibrated=false, calibrationSource=declared-unit and releaseAllowed=false. requireDatum and requireCalibratedUnit turn missing datum/missing calibration into found=false refusals. Both or neither of point/circle fails hard. Image-plane (2D) only; true 3D position needs a 3D datum.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -56661,18 +56956,24 @@
           "name": "maxPixels",
           "label": "Max Pixels",
           "type": "number",
-          "defaultValue": 0,
+          "defaultValue": 64000000,
+          "min": 1000,
+          "max": 500000000,
+          "step": 1000,
           "group": "Advanced",
-          "description": "Read by the executor; exposed for tuning and traceability.",
+          "description": "Hard pixel budget for the region canvas. Exceeding it fails with pixelBudgetExceeded instead of allocating full-size connectivity buffers; the default covers a 64000000-pixel canvas.",
           "integer": true
         },
         {
           "name": "maxSourceMappings",
           "label": "Max Source Mappings",
           "type": "number",
-          "defaultValue": 0,
+          "defaultValue": 20000,
+          "min": 0,
+          "max": 200000,
+          "step": 1,
           "group": "Advanced",
-          "description": "Read by the executor; exposed for tuning and traceability.",
+          "description": "Maximum source-object mappings retained for traceability; 0 disables the mapping output.",
           "integer": true
         }
       ],
@@ -56827,9 +57128,12 @@
           "name": "maxPixels",
           "label": "Max Pixels",
           "type": "number",
-          "defaultValue": 0,
+          "defaultValue": 64000000,
+          "min": 1000,
+          "max": 500000000,
+          "step": 1000,
           "group": "Advanced",
-          "description": "Read by the executor; exposed for tuning and traceability.",
+          "description": "Hard pixel budget for the region canvas. Exceeding it fails with pixelBudgetExceeded instead of allocating full-size fill buffers; the default covers a 64000000-pixel canvas.",
           "integer": true
         }
       ],
@@ -57302,9 +57606,12 @@
           "name": "maxPixels",
           "label": "Max Pixels",
           "type": "number",
-          "defaultValue": 0,
+          "defaultValue": 64000000,
+          "min": 1000,
+          "max": 500000000,
+          "step": 1000,
           "group": "Advanced",
-          "description": "Read by the executor; exposed for tuning and traceability.",
+          "description": "Hard pixel budget for the source image. Exceeding it fails with pixelBudgetExceeded instead of allocating full-size threshold buffers; the default covers a 64000000-pixel image.",
           "integer": true
         },
         {
@@ -57494,9 +57801,12 @@
           "name": "maxBrushOperations",
           "label": "Max Brush Operations",
           "type": "number",
-          "defaultValue": 0,
+          "defaultValue": 10000,
+          "min": 0,
+          "max": 100000,
+          "step": 1,
           "group": "Advanced",
-          "description": "Read by the executor; exposed for tuning and traceability.",
+          "description": "Maximum number of brush strokes accepted in a brush ROI; exceeding it fails with rasterizationBudgetExceeded. 0 accepts no brush strokes.",
           "integer": true
         },
         {
@@ -57512,9 +57822,12 @@
           "name": "maxRoiPoints",
           "label": "Max Roi Points",
           "type": "number",
-          "defaultValue": 0,
+          "defaultValue": 100000,
+          "min": 1,
+          "max": 1000000,
+          "step": 1,
           "group": "Advanced",
-          "description": "Read by the executor; exposed for tuning and traceability.",
+          "description": "Maximum polygon plus brush points allowed in the ROI; exceeding it fails with rasterizationBudgetExceeded.",
           "integer": true
         },
         {
@@ -58238,6 +58551,18 @@
           "defaultValue": false,
           "group": "Raster",
           "description": "Fill everything outside the polygon instead of inside. Useful to build a background region for region.boolean."
+        },
+        {
+          "name": "maxPointsPerContour",
+          "label": "Max Points Per Contour",
+          "type": "number",
+          "defaultValue": 100000,
+          "min": 3,
+          "max": 200000,
+          "step": 1,
+          "group": "Advanced",
+          "description": "Per-contour point budget checked before rasterization. A single contour above the limit fails with region.fromContour.contourPointBudgetExceeded before the self-intersection sweep and the fill; the 200000-point total budget still applies on top.",
+          "integer": true
         }
       ],
       "description": "Rasterizes one contour (or all of them) into a pixel region. jlvision.regionOp only accepts 11 scalar parameters, so genRegionPolygon can never receive a fitted contour; region.fromMask needs a mask image and contour.fromMask goes the other way. This closes contour -> area / IoU / morphology / convexity. Wire: contours (+ optional image for the canvas size) -> region + mask image. Components are split by 8-connectivity, so region.properties and region.filter see real objects.",
@@ -58539,9 +58864,12 @@
           "name": "maxPixels",
           "label": "Max Pixels",
           "type": "number",
-          "defaultValue": 0,
+          "defaultValue": 64000000,
+          "min": 1000,
+          "max": 500000000,
+          "step": 1000,
           "group": "Advanced",
-          "description": "Read by the executor; exposed for tuning and traceability.",
+          "description": "Hard pixel budget for the working canvas. Exceeding it fails with pixelBudgetExceeded instead of allocating another full-size buffer; the default covers a 64000000-pixel canvas.",
           "integer": true
         }
       ],
@@ -61098,9 +61426,12 @@
           "name": "maxPixels",
           "label": "Max Pixels",
           "type": "number",
-          "defaultValue": 0,
+          "defaultValue": 64000000,
+          "min": 1000,
+          "max": 500000000,
+          "step": 1000,
           "group": "Advanced",
-          "description": "Read by the executor; exposed for tuning and traceability.",
+          "description": "Hard pixel budget for the rendered mask. Exceeding it fails with pixelBudgetExceeded instead of allocating a full-size image; the default covers a 64000000-pixel mask.",
           "integer": true
         }
       ],
@@ -62654,6 +62985,26 @@
           "required": true
         },
         {
+          "name": "calibrationAsset",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "transformAsset",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -62863,7 +63214,6 @@
           "name": "poseSource",
           "label": "Pose Source",
           "type": "select",
-          "defaultValue": "EyeToHand",
           "options": [
             {
               "label": "Eye-to-Hand",
@@ -62883,7 +63233,7 @@
             }
           ],
           "group": "Target",
-          "description": "Source attestation for the input pose. A declared source must match guidanceMode (RobotFrame is accepted only for Manual), otherwise no target is produced.",
+          "description": "Source attestation for the input pose; must be chosen explicitly because guidanceMode cannot attest itself. A declared source must match guidanceMode (RobotFrame is accepted only for Manual), otherwise no target is produced.",
           "advanced": true
         },
         {
@@ -62894,9 +63244,45 @@
           "group": "Pick Offset",
           "description": "Unit of offsetX/offsetY. Empty inherits the input pose unit; a non-empty mismatch is rejected instead of mixing units.",
           "advanced": true
+        },
+        {
+          "name": "calibrationAsset",
+          "label": "Calibration Asset",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Calibration",
+          "description": "Calibration asset id that produced the camera-to-frame mapping behind the input pose. EyeToHand/EyeInHand sources must reference it together with calibrationVersion (or bind transformAsset instead).",
+          "advanced": true
+        },
+        {
+          "name": "calibrationVersion",
+          "label": "Calibration Version",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Calibration",
+          "description": "Version of the calibration asset. Together with calibrationAsset it forms the traceable evidence for camera-derived poses.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationValidUntil",
+          "label": "Calibration Valid Until (ISO-8601)",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Calibration",
+          "description": "Optional expiry timestamp of the bound calibration. A past or unparsable value is rejected before the target is generated.",
+          "advanced": true
+        },
+        {
+          "name": "transformAsset",
+          "label": "Transform Asset",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Calibration",
+          "description": "Asset id of the frame transform that resolved the pose into expectedFrame (e.g. a frame-tree edge). Accepted as the evidence in place of calibrationAsset+calibrationVersion.",
+          "advanced": true
         }
       ],
-      "description": "Create a vendor-neutral RobotTarget2D from a pose already resolved into RobotBase (or another configured robot frame). Validates frame, finite pose/offsets, guidance mode, pick-offset magnitude and the final workspace rectangle. When the execution registry is available the robot is resolved through registered ids/names/vendors/models and the canonical id is written into the target. Pick offset is applied in pose-local coordinates. Emits frame, unit and JSON diagnostics. Does not send motion to hardware.",
+      "description": "Create a vendor-neutral RobotTarget2D from a pose already resolved into RobotBase (or another configured robot frame). Validates frame, finite pose/offsets, guidance mode, pick-offset magnitude and the final workspace rectangle. Camera-derived pose sources (EyeToHand/EyeInHand) must bind the calibration/transform asset that put the pose into the expected frame (transformAsset, or calibrationAsset+calibrationVersion with an optional calibrationValidUntil); without that evidence no target is generated. When the execution registry is available the robot is resolved through registered ids/names/vendors/models and the canonical id is written into the target. Pick offset is applied in pose-local coordinates. Emits frame, unit, calibration status and JSON diagnostics. Does not send motion to hardware.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -63559,17 +63945,40 @@
           "label": "Value",
           "type": "number",
           "defaultValue": 0,
-          "min": -1000000000,
-          "max": 1000000000,
+          "min": -9.223372036854776E+18,
+          "max": 9.223372036854775E+18,
           "step": 1,
-          "description": "Finite constant within the signed 64-bit integer range; non-finite values fail deterministically."
+          "description": "Finite constant within the signed 64-bit integer range [-9223372036854775808, 9223372036854775807]; non-finite values fail deterministically."
+        },
+        {
+          "name": "enforceBounds",
+          "label": "Enforce Min/Max",
+          "type": "boolean",
+          "defaultValue": false,
+          "description": "When true, require explicit finite min/max with min <= max and reject values outside them. Materialized UI defaults [0,0] are not accepted as confirmed bounds."
+        },
+        {
+          "name": "boundsConfirmed",
+          "label": "Confirm Min/Max Bounds",
+          "type": "boolean",
+          "defaultValue": false,
+          "description": "Author confirmation required after reviewing min and max. Valid bounds are finite and within [-9223372036854775808, 9223372036854775807]; UI defaults are not confirmed bounds.",
+          "visibleWhen": {
+            "parameter": "enforceBounds",
+            "values": [
+              "true"
+            ]
+          }
         },
         {
           "name": "min",
-          "label": "Minimum (optional)",
+          "label": "Minimum",
           "type": "number",
           "defaultValue": 0,
-          "description": "Optional lower bound; when set with enforceBounds, values below fail.",
+          "min": -9.223372036854776E+18,
+          "max": 9.223372036854775E+18,
+          "step": 1,
+          "description": "Explicit inclusive lower bound. Required with enforceBounds; values below fail. Review and confirm this bound instead of relying on the materialized default.",
           "visibleWhen": {
             "parameter": "enforceBounds",
             "values": [
@@ -63579,23 +63988,19 @@
         },
         {
           "name": "max",
-          "label": "Maximum (optional)",
+          "label": "Maximum",
           "type": "number",
           "defaultValue": 0,
-          "description": "Optional upper bound; enforceBounds requires both min and max to be explicitly configured and min <= max.",
+          "min": -9.223372036854776E+18,
+          "max": 9.223372036854775E+18,
+          "step": 1,
+          "description": "Explicit inclusive upper bound. Required with enforceBounds and must be >= min. Review and confirm this bound instead of relying on the materialized default.",
           "visibleWhen": {
             "parameter": "enforceBounds",
             "values": [
               "true"
             ]
           }
-        },
-        {
-          "name": "enforceBounds",
-          "label": "Enforce Min/Max",
-          "type": "boolean",
-          "defaultValue": false,
-          "description": "When true, require explicit finite min/max with min <= max and reject values outside them."
         },
         {
           "name": "rounding",
@@ -63615,7 +64020,7 @@
           "description": "How the integer port is rounded from value."
         }
       ],
-      "description": "Emit a constant number (with an integer variant and an isInteger flag) for comparisons, arithmetic and thresholds. Non-finite or out-of-range values are rejected instead of silently propagating; includes JSON diagnostics.",
+      "description": "Emit a constant number (with an integer variant and an isInteger flag) for comparisons, arithmetic and thresholds. Non-finite or out-of-range values are rejected instead of silently propagating. enforceBounds requires explicit min/max and boundsConfirmed=true so materialized UI defaults cannot silently enforce only [0,0]; the supported range is [-9223372036854775808, 9223372036854775807]. Includes JSON diagnostics.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -63989,12 +64394,12 @@
         {
           "name": "pass",
           "dataType": "Boolean",
-          "required": true
+          "required": false
         },
         {
           "name": "inside",
           "dataType": "Boolean",
-          "required": true
+          "required": false
         },
         {
           "name": "valid",
@@ -64004,17 +64409,17 @@
         {
           "name": "margin",
           "dataType": "Double",
-          "required": true
+          "required": false
         },
         {
           "name": "deviation",
           "dataType": "Double",
-          "required": true
+          "required": false
         },
         {
           "name": "clamped",
           "dataType": "Double",
-          "required": true
+          "required": false
         },
         {
           "name": "diagnostics",
@@ -64036,7 +64441,7 @@
           "min": -1000000000,
           "max": 1000000000,
           "step": 1,
-          "description": "Inclusive lower bound; reversed bounds are swapped and reported in diagnostics."
+          "description": "Inclusive lower bound. Reversed bounds fail by default; only boundOrderPolicy=swap explicitly orders them and reports the original bounds."
         },
         {
           "name": "max",

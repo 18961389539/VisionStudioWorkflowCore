@@ -282,13 +282,9 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
 
         var detName = node.GetString("outputName", string.Empty).Trim();
         var protoName = node.GetString("protoOutputName", string.Empty).Trim();
-        if ((detName.Length > 0) != (protoName.Length > 0))
-            throw new InvalidOperationException("Instance segmentation requires both outputName and protoOutputName, or leave both empty to use the model's first two outputs.");
-        if (detName.Length > 0 && detName == protoName)
-            throw new InvalidOperationException("Instance segmentation requires distinct detection and prototype output names.");
-        var names = detName.Length > 0 ? [detName, protoName] : net.Session.OutputMetadata.Keys.Take(2).ToArray();
-        if (names.Length < 2)
-            throw new InvalidOperationException($"YOLO-Seg models must expose at least two outputs (detections + prototypes); received {names.Length}.");
+        var outputShapes = net.Session.OutputMetadata.ToDictionary(
+            output => output.Key, output => output.Value.Dimensions.ToArray(), StringComparer.Ordinal);
+        var names = ResolveOutputNames(outputShapes, detName, protoName);
 
         cancellationToken.ThrowIfCancellationRequested();
         using var input = OnnxInferenceHelpers.PrepareInput(net, source, node, (inputWidth, inputHeight), letterbox, swapRB).Blob;
@@ -488,6 +484,42 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
         }
         finally { foreach (var o in outputs) o.Dispose(); }
     }
+
+    internal static string[] ResolveOutputNames(
+        IReadOnlyDictionary<string, int[]> outputShapes, string detectionName, string prototypeName)
+    {
+        if ((detectionName.Length > 0) != (prototypeName.Length > 0))
+            throw new InvalidOperationException("Instance segmentation requires both outputName and protoOutputName, or leave both empty for shape-based selection of the model's first two outputs.");
+        if (detectionName.Length > 0)
+        {
+            if (detectionName == prototypeName)
+                throw new InvalidOperationException("Instance segmentation requires distinct detection and prototype output names.");
+            if (!outputShapes.ContainsKey(detectionName) || !outputShapes.ContainsKey(prototypeName))
+                throw new InvalidOperationException("Instance segmentation outputName and protoOutputName must name outputs exposed by the model.");
+            return [detectionName, prototypeName];
+        }
+
+        var firstTwo = outputShapes.Take(2).ToArray();
+        if (firstTwo.Length < 2)
+            throw new InvalidOperationException($"YOLO-Seg models must expose at least two outputs (detections + prototypes); received {firstTwo.Length}.");
+        var firstIsPrototype = IsUnambiguousPrototypeShape(firstTwo[0].Value);
+        var secondIsPrototype = IsUnambiguousPrototypeShape(firstTwo[1].Value);
+        // Detection heads are rank 2/3; prototypes are rank 4. If both (or neither) look like
+        // prototypes, names carry information that shape alone cannot recover.
+        if (firstIsPrototype == secondIsPrototype ||
+            (firstIsPrototype && !IsDetectionShape(firstTwo[1].Value)) ||
+            (secondIsPrototype && !IsDetectionShape(firstTwo[0].Value)))
+            throw new InvalidOperationException(
+                "Instance segmentation cannot unambiguously distinguish detection and prototype outputs by shape; "
+                + "set outputName and protoOutputName explicitly.");
+        return [firstTwo[0].Key, firstTwo[1].Key];
+    }
+
+    private static bool IsUnambiguousPrototypeShape(int[] shape)
+        => shape.Length == 4 && (shape[0] == 1 || shape[0] < 0) && shape.Skip(1).All(dimension => dimension > 0);
+
+    private static bool IsDetectionShape(int[] shape)
+        => shape.Length is 2 or 3 && shape.All(dimension => dimension != 0);
 
     // Omit disabled per-instance fields entirely so consumers can test for presence.
     private static readonly JsonSerializerOptions InstanceJsonOptions = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };

@@ -59,9 +59,15 @@ public sealed class ValueP0ImprovementTests
     [InlineData(double.NegativeInfinity)]
     public async Task Range_NonFiniteInputCannotBecomeInvertedPass(double value)
     {
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new ValueRangeNode(),
-            new() { ["value"] = VisionValue.Double(value) }, new() { ["invert"] = true }));
-        Assert.Contains("valid=false", error.Message);
+        var result = await Run(new ValueRangeNode(),
+            new() { ["value"] = VisionValue.Double(value) }, new() { ["invert"] = true });
+        Assert.False(result.Outputs["valid"].Require<bool>("valid"));
+        Assert.False(result.Outputs.ContainsKey("pass"));
+        Assert.False(result.Outputs.ContainsKey("inside"));
+        Assert.False(result.Outputs.ContainsKey("clamped"));
+        Assert.Equal("nonFiniteInput", result.Summary["errorCode"]);
+        Assert.Contains("finite", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        Assert.Contains("errorCode", result.Outputs["diagnostics"].Require<string>("diagnostics"));
     }
 
     [Fact]
@@ -69,6 +75,16 @@ public sealed class ValueP0ImprovementTests
     {
         var result = await Run(new ValueRangeNode(), new() { ["value"] = VisionValue.Double(5) }, new() { ["min"] = 0, ["max"] = 10 });
         Assert.True(result.Outputs["valid"].Require<bool>("valid"));
+    }
+
+    [Fact]
+    public void Range_NonFiniteMeasurementOutputsAreOptionalInCatalog()
+    {
+        var item = BuiltInNodeCatalog.Require("value.range");
+        foreach (var name in new[] { "pass", "inside", "margin", "deviation", "clamped" })
+            Assert.False(item.Outputs.Single(output => output.Name == name).Required);
+        Assert.True(item.Outputs.Single(output => output.Name == "valid").Required);
+        Assert.True(item.Outputs.Single(output => output.Name == "diagnostics").Required);
     }
 
     [Fact]

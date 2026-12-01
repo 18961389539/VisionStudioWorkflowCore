@@ -427,6 +427,59 @@ public sealed class Batch1NodeTests
 
     // ---------- 数值 / 布尔判定 ----------
 
+    [Fact]
+    public async Task ValueNumber_UnconfirmedBoundsFailAtExecutionAndCompileTime()
+    {
+        const string json = """{"value":5,"enforceBounds":true,"min":0,"max":0}""";
+        var runtime = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ValueNumberNode(), new Dictionary<string, VisionValue>(), json));
+        Assert.Contains("boundsConfirmed=true", runtime.Message);
+        Assert.Contains("[-9223372036854775808, 9223372036854775807]", runtime.Message);
+
+        var compile = Assert.Throws<InvalidOperationException>(() => CompileNumber(json));
+        Assert.Contains("boundsConfirmed=true", compile.Message);
+
+        // Bounds are opt-in; an unconfirmed dormant default must not constrain a normal constant.
+        var disabled = await Run(new ValueNumberNode(), new Dictionary<string, VisionValue>(),
+            """{"value":5,"enforceBounds":false,"min":0,"max":0}""");
+        Assert.Equal(5d, disabled.Outputs["value"].Require<double>("value"));
+    }
+
+    [Fact]
+    public async Task ValueNumber_ConfirmedBoundsAreEnforcedAndMustBeExplicit()
+    {
+        var inside = await Run(new ValueNumberNode(), new Dictionary<string, VisionValue>(),
+            """{"value":15,"enforceBounds":true,"boundsConfirmed":true,"min":10,"max":20}""");
+        Assert.Equal(15d, inside.Outputs["value"].Require<double>("value"));
+
+        var outside = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ValueNumberNode(), new Dictionary<string, VisionValue>(),
+                """{"value":21,"enforceBounds":true,"boundsConfirmed":true,"min":10,"max":20}"""));
+        Assert.Contains("outside enforced bounds [10, 20]", outside.Message);
+
+        const string missingBounds = """{"value":15,"enforceBounds":true,"boundsConfirmed":true}""";
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ValueNumberNode(), new Dictionary<string, VisionValue>(), missingBounds));
+        Assert.Contains("explicit min and max", missing.Message);
+        Assert.Contains("explicit min and max", Assert.Throws<InvalidOperationException>(() => CompileNumber(missingBounds)).Message);
+        Assert.NotNull(CompileNumber("""{"value":15,"enforceBounds":true,"boundsConfirmed":true,"min":10,"max":20}"""));
+    }
+
+    [Fact]
+    public void ValueNumber_CatalogRequiresAuthorConfirmationAndStatesValidRange()
+    {
+        var item = BuiltInNodeCatalog.Require("value.number");
+        var confirmation = item.Parameters.Single(parameter => parameter.Name == "boundsConfirmed");
+        Assert.False(Convert.ToBoolean(confirmation.DefaultValue));
+        Assert.NotNull(confirmation.VisibleWhen);
+        Assert.Equal("enforceBounds", confirmation.VisibleWhen.Parameter);
+        Assert.Contains("[-9223372036854775808, 9223372036854775807]", item.Description);
+        Assert.Contains("boundsConfirmed=true", item.Description);
+        Assert.Contains("materialized UI defaults cannot silently enforce only [0,0]", item.Description);
+        Assert.All(item.Parameters.Where(parameter => parameter.Name is "value" or "min" or "max"),
+            parameter => Assert.Equal(9223372036854774784d, parameter.Max));
+    }
+
     [Theory]
     [InlineData(9007199254740992d, 9007199254740992L)]      // 2^53, exact
     [InlineData(-9007199254740992d, -9007199254740992L)]
@@ -547,6 +600,39 @@ public sealed class Batch1NodeTests
         Assert.True((bool)(await Run(new LogicBooleanNode(), onlyA, """{"op":"not"}""")).Outputs["result"].Value!);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LogicBoolean_NotWithInvertPreservesResultAndEmitsSimplificationWarning(bool input)
+    {
+        var result = await Run(new LogicBooleanNode(), new Dictionary<string, VisionValue> { ["a"] = VisionValue.Boolean(input) },
+            """{"op":"not","invertResult":true}""");
+
+        Assert.Equal(input, result.Outputs["result"].Require<bool>("result"));
+        Assert.Equal("identity(a)", result.Outputs["operationApplied"].Require<string>("operationApplied"));
+        Assert.Equal(1L, result.Outputs["warningCount"].Require<long>("warningCount"));
+        var warning = Assert.Single(result.Outputs["warnings"].Require<IReadOnlyList<string>>("warnings"));
+        Assert.Contains("double negation", warning);
+        Assert.Equal(true, result.Summary["simplifiedDoubleNegation"]);
+        Assert.Contains("identity(a)", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+
+        var ordinary = await Run(new LogicBooleanNode(), new Dictionary<string, VisionValue> { ["a"] = VisionValue.Boolean(input) },
+            """{"op":"not","invertResult":false}""");
+        Assert.Equal(!input, ordinary.Outputs["result"].Require<bool>("result"));
+        Assert.Equal("not", ordinary.Outputs["operationApplied"].Require<string>("operationApplied"));
+        Assert.Equal(0L, ordinary.Outputs["warningCount"].Require<long>("warningCount"));
+        Assert.Empty(ordinary.Outputs["warnings"].Require<IReadOnlyList<string>>("warnings"));
+    }
+
+    [Fact]
+    public void LogicBoolean_CatalogExposesNormalizedOperationAndWarnings()
+    {
+        var outputs = BuiltInNodeCatalog.Require("logic.boolean").Outputs.Select(output => output.Name).ToArray();
+        Assert.Contains("operationApplied", outputs);
+        Assert.Contains("warningCount", outputs);
+        Assert.Contains("warnings", outputs);
+    }
+
     // ---------- 目录/参数契约 ----------
 
     [Theory]
@@ -607,6 +693,15 @@ public sealed class Batch1NodeTests
     }
 
     // ---------- 测试辅助 ----------
+
+    private static CompiledWorkflow CompileNumber(string parametersJson)
+    {
+        var registry = new VisionNodeRegistry();
+        registry.Register(BuiltInNodeCatalog.Require("value.number"), new ValueNumberNode(), "builtin");
+        var workflow = new WorkflowDefinition("number-bounds", "Number bounds",
+            [NodeOf("value.number", parametersJson)], []);
+        return new VisionWorkflowCompiler(registry).Compile(workflow);
+    }
 
     private static Dictionary<string, JsonElement>? Params(string json) =>
         string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);

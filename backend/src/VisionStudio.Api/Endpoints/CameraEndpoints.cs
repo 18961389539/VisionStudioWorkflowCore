@@ -11,10 +11,13 @@ public static class CameraEndpoints
 {
     public static IEndpointRouteBuilder MapCameraEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/cameras", (CameraManager cameras) => Results.Ok(cameras.List()))
+        // 相机参数（曝光/增益/触发/同步）属于工程配置，改动会直接影响成像与判定（2026-12-01）。
+        // 此前只有 fallback「任意已认证用户」，与标定端点同样收紧到 Engineer 及以上。
+        var api = app.MapGroup(string.Empty).RequireAuthorization(SecurityPolicies.Engineer);
+        api.MapGet("/api/cameras", (CameraManager cameras) => Results.Ok(cameras.List()))
             .Produces<IReadOnlyList<CameraDescriptor>>();
 
-        app.MapGet("/api/cameras/adapters", (IEnumerable<ICameraAdapterProvider> providers) => Results.Ok(
+        api.MapGet("/api/cameras/adapters", (IEnumerable<ICameraAdapterProvider> providers) => Results.Ok(
             providers.OrderBy(x => x.Driver, StringComparer.OrdinalIgnoreCase).Select(x => new
             {
                 x.Driver,
@@ -23,7 +26,7 @@ public static class CameraEndpoints
                 x.SdkError
             }).ToArray()));
 
-        app.MapGet("/api/cameras/discover", async (string? driver, IEnumerable<ICameraAdapterProvider> providers, CancellationToken ct) =>
+        api.MapGet("/api/cameras/discover", async (string? driver, IEnumerable<ICameraAdapterProvider> providers, CancellationToken ct) =>
         {
             var selected = string.IsNullOrWhiteSpace(driver)
                 ? providers.ToArray()
@@ -42,7 +45,7 @@ public static class CameraEndpoints
             return Results.Ok(result.OrderBy(x => x.Driver).ThenBy(x => x.SerialNumber).ToArray());
         }).Produces<IReadOnlyList<CameraDiscoveredDevice>>().RequireEngineer("camera.discover", "camera");
 
-        app.MapPost("/api/cameras/vendor", (VendorCameraRegistrationRequest request, IEnumerable<ICameraAdapterProvider> providers, CameraManager cameras) =>
+        api.MapPost("/api/cameras/vendor", (VendorCameraRegistrationRequest request, IEnumerable<ICameraAdapterProvider> providers, CameraManager cameras) =>
         {
             if (string.IsNullOrWhiteSpace(request.Driver) || string.IsNullOrWhiteSpace(request.Id))
                 throw new ApiValidationException("Driver and Id are required.");
@@ -55,7 +58,7 @@ public static class CameraEndpoints
             return Results.Ok(cameras.Get(request.Id.Trim()));
         }).Produces<CameraDescriptor>().RequireEngineer("camera.register.vendor", "camera");
 
-        app.MapPost("/api/cameras/file", (FileCameraRegistrationRequest request, CameraManager cameras, MediaLibraryService media) =>
+        api.MapPost("/api/cameras/file", (FileCameraRegistrationRequest request, CameraManager cameras, MediaLibraryService media) =>
         {
             if (string.IsNullOrWhiteSpace(request.Id))
                 throw new ApiValidationException("Id is required.");
@@ -72,38 +75,38 @@ public static class CameraEndpoints
             return Results.Ok(cameras.Get(request.Id.Trim()));
         }).Produces<CameraDescriptor>().RequireEngineer("camera.register.file", "camera");
 
-        app.MapPost("/api/cameras/{id}/open", async (string id, CameraManager cameras, CancellationToken ct) =>
+        api.MapPost("/api/cameras/{id}/open", async (string id, CameraManager cameras, CancellationToken ct) =>
         {
             await cameras.OpenAsync(id, ct);
             return Results.Ok(cameras.Get(id));
         }).Produces<CameraDescriptor>().RequireOperator("camera.open", "camera");
 
-        app.MapPost("/api/cameras/{id}/close", async (string id, CameraManager cameras, CancellationToken ct) =>
+        api.MapPost("/api/cameras/{id}/close", async (string id, CameraManager cameras, CancellationToken ct) =>
         {
             await cameras.CloseAsync(id, ct);
             return Results.Ok(cameras.Get(id));
         }).Produces<CameraDescriptor>().RequireOperator("camera.close", "camera");
 
-        app.MapPost("/api/cameras/{id}/start", async (string id, CameraManager cameras, CancellationToken ct) =>
+        api.MapPost("/api/cameras/{id}/start", async (string id, CameraManager cameras, CancellationToken ct) =>
         {
             await cameras.StartAsync(id, ct);
             return Results.Ok(cameras.Get(id));
         }).Produces<CameraDescriptor>().RequireOperator("camera.start", "camera");
 
-        app.MapPost("/api/cameras/{id}/stop", async (string id, CameraManager cameras, CancellationToken ct) =>
+        api.MapPost("/api/cameras/{id}/stop", async (string id, CameraManager cameras, CancellationToken ct) =>
         {
             await cameras.StopAsync(id, ct);
             return Results.Ok(cameras.Get(id));
         }).Produces<CameraDescriptor>().RequireOperator("camera.stop", "camera");
 
-        app.MapPut("/api/cameras/{id}/settings", async (string id, CameraSettings request, CameraManager cameras, ProductionRuntimeService production, CancellationToken ct) =>
+        api.MapPut("/api/cameras/{id}/settings", async (string id, CameraSettings request, CameraManager cameras, ProductionRuntimeService production, CancellationToken ct) =>
         {
             production.EnsureDependencyMutationAllowed("camera", id);
             await cameras.ApplySettingsAsync(id, request, ct);
             return Results.Ok(cameras.Get(id));
         }).Produces<CameraDescriptor>().RequireEngineer("camera.settings.update", "camera");
 
-        app.MapPost("/api/cameras/{id}/trigger", async (string id, CameraManager cameras, DeviceLeaseRegistry leases, DeviceActionAuthorizationService auth, CancellationToken ct) =>
+        api.MapPost("/api/cameras/{id}/trigger", async (string id, CameraManager cameras, DeviceLeaseRegistry leases, DeviceActionAuthorizationService auth, CancellationToken ct) =>
         {
             // 请求期硬件租约：触发期间独占该相机（TTL 仅作为释放路径丢失时的兜底）
             using var lease = leases.AcquireManualOrThrow("camera", id, $"Cannot trigger camera '{id}'");
@@ -134,10 +137,10 @@ public static class CameraEndpoints
             return Results.Ok(cameras.Get(id));
         }).Produces<CameraDescriptor>().RequireOperator("camera.trigger", "camera");
 
-        app.MapGet("/api/cameras/{id}/transport-telemetry", (string id, CameraManager cameras)
+        api.MapGet("/api/cameras/{id}/transport-telemetry", (string id, CameraManager cameras)
             => Results.Ok(cameras.GetTransportTelemetry(id))).Produces<CameraTransportTelemetry>();
 
-        app.MapGet("/api/cameras/{id}/preview", async (string id, int? maxWidth, int? quality, CameraManager cameras, CancellationToken ct) =>
+        api.MapGet("/api/cameras/{id}/preview", async (string id, int? maxWidth, int? quality, CameraManager cameras, CancellationToken ct) =>
         {
             var preview = await cameras.CapturePreviewAsync(id, maxWidth ?? 960, quality ?? 80, ct);
             return Results.File(preview.Jpeg, "image/jpeg", enableRangeProcessing: false);

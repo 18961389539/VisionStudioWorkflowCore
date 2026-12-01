@@ -38,7 +38,7 @@ var contours = context.Require<IReadOnlyList<VisionContour>>("contours");
         if (!double.IsFinite(maxEccentricity) || maxEccentricity is < 0 or > 1)
             throw new InvalidOperationException("measure.fitEllipse maxEccentricity must be within 0..1 (0 disables).");
         var robustFit = node.GetBool("robustFit", false);
-        var minInlierRatio = node.GetDouble("minInlierRatio", 0.6);
+        var minInlierRatio = node.GetDouble("minInlierRatio", 0.5);
         if (!double.IsFinite(minInlierRatio) || minInlierRatio is <= 0 or > 1)
             throw new InvalidOperationException("measure.fitEllipse minInlierRatio must be within (0,1].");
         if (selectBy is not ("largest" or "smallest" or "first" or "last" or "index"))

@@ -4,6 +4,7 @@
 > **P1 收口状态（2026-11-30 复核）**：
 > P1 44 条 → ✅ 已复核 44。
 > 逐条状态与证据见 [07-p1-status-matrix.md](07-p1-status-matrix.md)。
+> **P2 收口状态（2026-11-30）**：P2 4 条 → ✅ 已闭环 4；证据见 [08-p2-status-matrix.md](08-p2-status-matrix.md)。
 
 
 
@@ -175,19 +176,19 @@
 - **验收**：长度不能整除时 stepUsed 等于实际间距；uniform 可追溯源点；预算测试保持。
 
 ### `jlvision.dxf` — DXF 轮廓读写
-- **P2｜建议**：补 scale、flipY、offset、混合单位和空文件测试；原生状态文本与结构化导入摘要分开。
+- **P2｜已闭环**：补 scale、flipY、offset、混合单位和空文件测试；原生状态文本与结构化导入摘要分开。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/JLVisionAdvancedImageNodes.cs:21-65`；`backend/tests/VisionStudio.Engine.Tests/Vision/JlVisionAdvancedIntegrationTests.cs:176-188`。
 - **验收**：已知坐标按公式导入；未知单位导出拒绝；空/损坏 DXF 和混合单位有稳定结果。
 
 ### `jlvision.featureExtract` — 亚像素特征提取
-- **P2｜建议**：Förstner 协方差 details 增加版本化 schema；明确曲线算子无关 selectedIndex 参数策略。
+- **P2｜已闭环**：Förstner 协方差 details 增加版本化 schema；明确曲线算子无关 selectedIndex 参数策略。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/JLVisionAdvancedNodes.cs:102-112,149-186`；`backend/tests/VisionStudio.Engine.Tests/Vision/JlVisionAdvancedIntegrationTests.cs:35-94`。
-- **验收**：协方差排列可机器解析；九种算子无关参数策略一致；空角点有明确错误。
+- **验收**：协方差排列可机器解析；八种算子无关参数策略一致；空角点有明确错误。
 
 ## 集合处理
 
 ### `collection.detections.count` — 目标计数
-- **P2｜建议**：现有空策略和有限几何校验合理；补属性化边界测试，并在目录明确 count 会做 O(n) 全量校验。
+- **P2｜已闭环**：现有空策略和有限几何校验合理；补属性化边界测试，并在目录明确 count 会做 O(n) 全量校验。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/CollectionNodes.cs:15-32,177-196`；`backend/tests/VisionStudio.Engine.Tests/Batch/Batch3GeometryNodeTests.cs:169-188`。
 - **验收**：zero/fail、单元素、大列表和任一非有限字段行为固定。
 
@@ -282,7 +283,7 @@
 - **验收**：参考包超预算在加载阶段拒绝；内存不随数量无界增长；插值边缘有有效样本证据。
 
 ### `measure.regionIntensity` — 区域灰度统计
-- **P2｜建议**：现有重叠去重、空域和 CV 未定义处理较完整；补 16 位、实数、彩色灰度及来源坐标契约测试，诊断记录像素类型和转换方式。
+- **P2｜已闭环**：现有重叠去重、空域和 CV 未定义处理较完整；补 16 位、实数、彩色灰度及来源坐标契约测试，诊断记录像素类型和转换方式。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/DefectNodes.cs:696-758`；`backend/tests/VisionStudio.Engine.Tests/Nodes/Recognition/DefectNodeTests.cs:248-268`。
 - **验收**：不同类型不隐式缩放；彩色口径固定；零均值非零方差仍 cvDefined=false；门限原因可追溯。
 

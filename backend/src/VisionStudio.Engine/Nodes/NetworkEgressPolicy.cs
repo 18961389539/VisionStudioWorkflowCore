@@ -10,6 +10,9 @@ namespace VisionStudio.Engine.Nodes;
 /// </summary>
 internal static class NetworkEgressPolicy
 {
+    // 测试钩子：回归用例模拟 DNS rebinding（校验后 DNS 答案翻转），生产路径始终走系统 DNS。
+    private static readonly AsyncLocal<Func<string, CancellationToken, Task<IPAddress[]>>?> ResolutionOverride = new();
+
     public static async Task EnsureAllowedAsync(Uri uri, bool allowPrivateNetwork, string nodeType, CancellationToken cancellationToken)
     {
         if (allowPrivateNetwork) return;
@@ -21,9 +24,38 @@ internal static class NetworkEgressPolicy
     public static async Task EnsureHostAllowedAsync(string host, bool allowPrivateNetwork, string nodeType, CancellationToken cancellationToken)
     {
         if (allowPrivateNetwork) return;
+        await ResolveAllowedHostAddressesAsync(host, allowPrivateNetwork: false, nodeType, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 校验并返回本跳允许建连的地址集合。连接层只允许连接这些 IP（见 <see cref="HttpConnectionPinning"/>）：
+    /// 校验与建连共用同一份解析结果，中间不再解析 DNS，消除 rebinding TOCTOU 窗口。
+    /// </summary>
+    public static Task<IPAddress[]> ResolveAllowedAddressesAsync(Uri uri, bool allowPrivateNetwork, string nodeType, CancellationToken cancellationToken)
+    {
+        if (uri.Scheme is not ("http" or "https"))
+            throw new InvalidOperationException($"{nodeType} URL must use http or https.");
+        return ResolveAllowedHostAddressesAsync(uri.DnsSafeHost, allowPrivateNetwork, nodeType, cancellationToken);
+    }
+
+    private static async Task<IPAddress[]> ResolveAllowedHostAddressesAsync(string host, bool allowPrivateNetwork, string nodeType, CancellationToken cancellationToken)
+    {
+        var addresses = await ResolveHostAddressesAsync(host, nodeType, cancellationToken).ConfigureAwait(false);
+        if (allowPrivateNetwork) return addresses;
+        var blocked = addresses.FirstOrDefault(IsBlockedAddress);
+        if (blocked is not null)
+            throw new InvalidOperationException(
+                $"{nodeType}.egressDenied: '{host}' resolves to non-public address {blocked}. Loopback, link-local, private, CGNAT and metadata endpoints are blocked by default; set allowPrivateNetwork=true only for an audited isolated network.");
+        return addresses;
+    }
+
+    private static async Task<IPAddress[]> ResolveHostAddressesAsync(string host, string nodeType, CancellationToken cancellationToken)
+    {
         IPAddress[] addresses;
         if (IPAddress.TryParse(host, out var literal))
             addresses = [literal];
+        else if (ResolutionOverride.Value is { } resolve)
+            addresses = await resolve(host, cancellationToken).ConfigureAwait(false);
         else
         {
             try { addresses = await Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false); }
@@ -34,10 +66,14 @@ internal static class NetworkEgressPolicy
         }
         if (addresses.Length == 0)
             throw new InvalidOperationException($"{nodeType}.egressResolveFailed: host '{host}' resolved to no addresses.");
-        var blocked = addresses.FirstOrDefault(IsBlockedAddress);
-        if (blocked is not null)
-            throw new InvalidOperationException(
-                $"{nodeType}.egressDenied: '{host}' resolves to non-public address {blocked}. Loopback, link-local, private, CGNAT and metadata endpoints are blocked by default; set allowPrivateNetwork=true only for an audited isolated network.");
+        return addresses;
+    }
+
+    internal static IDisposable OverrideResolution(Func<string, CancellationToken, Task<IPAddress[]>> resolver)
+    {
+        var previous = ResolutionOverride.Value;
+        ResolutionOverride.Value = resolver;
+        return new Scope(() => ResolutionOverride.Value = previous);
     }
 
     public static bool IsBlockedAddress(IPAddress address)
@@ -61,5 +97,90 @@ internal static class NetworkEgressPolicy
             return b[0] == 0xff || (b[0] & 0xfe) == 0xfc;
         }
         return true;
+    }
+
+    private sealed class Scope(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
+    }
+}
+
+/// <summary>
+/// 连接级 IP 固定：建连只允许连接 egress 校验解析出的地址（ConnectCallback 不再二次解析 DNS），
+/// 消除校验与 SendAsync 之间的 DNS rebinding TOCTOU 窗口。未经校验固定的连接一律失败关闭。
+/// </summary>
+internal static class HttpConnectionPinning
+{
+    private static readonly AsyncLocal<Pin?> Current = new();
+    // 测试钩子：记录或替代真实 socket 建连（验证"连接目标 IP == 校验 IP"），生产路径始终用真实连接。
+    private static readonly AsyncLocal<Func<string, int, IPAddress, CancellationToken, ValueTask<Stream>>?> ConnectOverride = new();
+
+    /// <summary>生产共享客户端与回归测试使用同一套 ConnectCallback 接线。</summary>
+    public static SocketsHttpHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        ConnectCallback = (context, cancellationToken) =>
+            ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken)
+    };
+
+    public static IDisposable Begin(string host, IReadOnlyList<IPAddress> addresses)
+    {
+        var previous = Current.Value;
+        Current.Value = new Pin(host, addresses);
+        return new Scope(() => Current.Value = previous);
+    }
+
+    public static async ValueTask<Stream> ConnectAsync(string host, int port, CancellationToken cancellationToken)
+    {
+        var pin = Current.Value ?? throw new HttpRequestException(
+            $"output.httpRequest.connectWithoutEgressValidation: refused to connect to '{host}:{port}' because no egress check pinned the destination address.");
+        if (!SameHost(host, pin.Host))
+            throw new HttpRequestException(
+                $"output.httpRequest.connectOutsideValidatedAddresses: connection to '{host}:{port}' was rejected; only '{pin.Host}' passed the egress check.");
+        Exception? last = null;
+        foreach (var address in pin.Addresses)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (ConnectOverride.Value is { } connect)
+                    return await connect(host, port, address, cancellationToken).ConfigureAwait(false);
+                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                try
+                {
+                    await socket.ConnectAsync(address, port, cancellationToken).ConfigureAwait(false);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch { socket.Dispose(); throw; }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { last = ex; }
+        }
+        throw new HttpRequestException($"output.httpRequest.connectFailed: could not reach any address validated for '{host}:{port}'.", last);
+    }
+
+    internal static IDisposable OverrideConnect(Func<string, int, IPAddress, CancellationToken, ValueTask<Stream>> connect)
+    {
+        var previous = ConnectOverride.Value;
+        ConnectOverride.Value = connect;
+        return new Scope(() => ConnectOverride.Value = previous);
+    }
+
+    private static bool SameHost(string left, string right)
+    {
+        if (string.Equals(left, right, StringComparison.OrdinalIgnoreCase)) return true;
+        var normalizedLeft = left.Trim('[', ']');
+        var normalizedRight = right.Trim('[', ']');
+        if (string.Equals(normalizedLeft, normalizedRight, StringComparison.OrdinalIgnoreCase)) return true;
+        return IPAddress.TryParse(normalizedLeft, out var leftAddress)
+            && IPAddress.TryParse(normalizedRight, out var rightAddress)
+            && leftAddress.Equals(rightAddress);
+    }
+
+    private sealed record Pin(string Host, IReadOnlyList<IPAddress> Addresses);
+
+    private sealed class Scope(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
     }
 }

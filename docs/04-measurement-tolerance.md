@@ -4,6 +4,7 @@
 > **P1 收口状态（2026-11-30 复核）**：
 > P1 68 条 → ✅ 已复核 68。
 > 逐条状态与证据见 [07-p1-status-matrix.md](07-p1-status-matrix.md)。
+> **P2 收口状态（2026-11-30）**：P2 8 条 → ✅ 已闭环 8；证据见 [08-p2-status-matrix.md](08-p2-status-matrix.md)。
 
 
 
@@ -82,7 +83,7 @@
 
 ### `measure.fitLine` — 多点拟合直线
 - **P1｜建议**：审计重复点权重；当前只排序不去重，重复关键点会隐式增加权重。
-- **P2｜建议**：输出有界内点/离群点索引和逐点残差，便于现场修正。
+- **P2｜已闭环**：输出有界内点/离群点索引和逐点残差，便于现场修正。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/ExtendedMeasurementNodes.cs:171,195,475`。
 - **验收**：重复点不静默改变结果或明确报告权重；离群点可映射原端口。
 
@@ -108,7 +109,7 @@
 
 ### `measure.circleSpacing` — 圆间距
 - **P1｜建议**：相切分类容差与两圆拟合不确定度关联，并输出分类置信区间。
-- **P2｜建议**：明确零半径圆语义，增加 allowPointCircle 或拒绝圆际间隙使用。
+- **P2｜已闭环**：明确零半径圆语义，增加 allowPointCircle 或拒绝圆际间隙使用。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/ExtendedMeasurementNodes.cs:100-107`；`backend/tests/VisionStudio.Engine.Tests/Nodes/Measurement/MeasurementContractBatchTests.cs:99`。
 - **验收**：边界附近微扰时分类翻转落在声明不确定度内。
 
@@ -167,7 +168,7 @@
 
 ### `measure.grayHistogram` — 灰度直方图与百分位
 - **P1｜建议**：明确线性分位定义；当前 percent/100×count 不是 (count-1) 插值口径。
-- **P2｜建议**：评估 16 位支持，增加源位深、bin 范围和缩放模式，而非隐式截断。
+- **P2｜已闭环**：评估 16 位支持，增加源位深、bin 范围和缩放模式，而非隐式截断。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/FeatureRegionNodes.cs:118,196`；`backend/src/VisionStudio.Engine/Nodes/ColorEnhancementNodes.cs:16`；`backend/tests/VisionStudio.Engine.Tests/Nodes/Region/FeatureRegionNodeTests.cs:54`。
 - **验收**：0/100%、空域、单 bin 可复算；16 位明确支持或拒绝。
 
@@ -184,7 +185,7 @@
 
 ### `measure.pointLineDistance` — 点线距离
 - **P1｜建议**：补 sourceFrame/sourceUnit，防止像素距离进入标定流程后被当作毫米。
-- **P2｜建议**：明确有符号距离为 Start→End 左法向，并输出 convention。
+- **P2｜已闭环**：明确有符号距离为 Start→End 左法向，并输出 convention。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/ExtendedMeasurementNodes.cs:31-59`；`backend/tests/VisionStudio.Engine.Tests/Nodes/Measurement/MeasurementP2ContractTests.cs:48`。
 - **验收**：px 进入标定帧给警告/拒绝；反转端点后距离不变、符号按约定翻转。
 
@@ -196,7 +197,7 @@
 
 ### `measure.blobs` — 多斑点分析
 - **P1｜建议**：明确圆度口径；面积排除孔洞而周长/外框来自填孔轮廓，建议输出 holeCount/eulerNumber 或改名 outerContourCircularity。
-- **P2｜建议**：增加 touchesDomainBoundary 和阈值稳定性诊断，不将其称为标准置信度。
+- **P2｜已闭环**：增加 touchesDomainBoundary 和阈值稳定性诊断，不将其称为标准置信度。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/DetectionNodes.cs:63-91`；`backend/tests/VisionStudio.Engine.Tests/Nodes/Region/BlobAnalysisTests.cs:37`。
 - **验收**：环形与同外框实心斑点可区分；触边目标有显式状态。
 
@@ -258,7 +259,7 @@
 
 ### `measure.metrologyResult` — 提取计量结果
 - **P1｜建议**：VisionMetrologyResult 携带 qualityStatus/qualityKnown；当前只验几何和残差，无法区分质量未知。
-- **P2｜建议**：resultsJson 增加 schema 版本和失败原因，保留 add failure/quality unknown/residual-exceeded。
+- **P2｜已闭环**：resultsJson 增加 schema 版本和失败原因，保留 add failure/quality unknown/residual-exceeded。
 - **依据**：`backend/src/VisionStudio.Abstractions/VisionData.cs:203`；`backend/src/VisionStudio.Engine/Nodes/MetrologyResultNode.cs:121,145`；`backend/tests/VisionStudio.Engine.Tests/Nodes/Measurement/MetrologyResultNodeTests.cs:25`。
 - **验收**：ellipse 未知质量传到选择结果；失败对象保留原因；geometryValid 不被当质量通过。
 
@@ -269,7 +270,7 @@
 - **验收**：尺寸不一致调用前失败；分量单位可机器读取；NaN/Inf 不输出。
 
 ### `measure.gear` — 直齿圆柱齿轮几何
-- **P2｜建议**：避免把理论计算命名实测；measurementOverPins 改 calculatedMeasurementOverPins，或增加实测输入/偏差。
+- **P2｜已闭环**：避免把理论计算命名实测；measurementOverPins 改 calculatedMeasurementOverPins，或增加实测输入/偏差。
 - **P1｜建议**：验证渐开线 Newton 逆解收敛，输出 residual/converged 并检查定义域和压力角范围。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/MeasurementGapNodes.ThreadGear.cs:245,286,314`；`backend/tests/VisionStudio.Engine.Tests/Nodes/Measurement/MeasurementGapNodeTests.cs:351`。
 - **验收**：理论输出明确标记；边界组合不收敛必须失败。
@@ -282,7 +283,7 @@
 
 ### `tolerance.stackup` — 公差累叠
 - **P0｜建议**：非对称贡献不能按 (plus+minus)/6 后输出 nominal±3σ；应明确拒绝或按分布偏移计算。
-- **P2｜建议**：统一非空单位和 contribution schema 版本。
+- **P2｜已闭环**：统一非空单位和 contribution schema 版本。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/MeasurementGapNodes.ThreadGear.cs:347,387-405`；`backend/tests/VisionStudio.Engine.Tests/Nodes/Measurement/MeasurementGapNodeTests.cs:380`。
 - **验收**：非对称 RSS 要么拒绝要么正确偏移；空单位和旧 JSON 有确定契约。
 

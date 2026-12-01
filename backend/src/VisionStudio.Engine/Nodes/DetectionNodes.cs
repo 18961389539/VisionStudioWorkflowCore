@@ -50,9 +50,13 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
         var threshold = node.GetDouble("threshold", 0);
         if (!double.IsFinite(threshold) || threshold is < 0 or > 255)
             throw new InvalidOperationException("Blob threshold must be within 0..255 (0 requires binary input).");
+        var thresholdStabilityDelta = node.GetInt("thresholdStabilityDelta", 1);
+        if (thresholdStabilityDelta is < 0 or > 64)
+            throw new InvalidOperationException("Blob thresholdStabilityDelta must be within 0..64 (0 disables the probe).");
         if (threshold == 0 && !IsBinary(source))
             return ValueTask.FromResult(BinaryInputFailure(sourceImage, node.Type));
         var gray = PreprocessImageHelpers.ToGray8(source, out var converted, out var ownedGray);
+        using var stabilitySource = threshold > 0 && thresholdStabilityDelta > 0 ? gray.Clone() : null;
         if (threshold > 0)
             OpenCvSharp.Cv2.Threshold(gray, gray, threshold, 255, OpenCvSharp.ThresholdTypes.Binary);
         try
@@ -131,6 +135,44 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
             var emittedArea = detections.Sum(x => x.Area);
             var candidateArea = candidates.Sum(x => x.Detection.Area);
             var filteredOutCount = Math.Max(0, contours.Length - candidates.Count);
+            var domainRows = domain is null ? null : BuildDomainRows(domain);
+            var boundaryTouchingCount = 0;
+            var thresholdSensitiveCount = 0;
+            var stabilityDiagnostics = new List<object>();
+            foreach (var (item, detectionIndex) in selected.Select((value, index) => (value, index)))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var detection = item.Detection;
+                var touchesBoundary = domainRows is null
+                    ? detection.X <= 0 || detection.Y <= 0
+                        || detection.X + detection.Width >= gray.Width
+                        || detection.Y + detection.Height >= gray.Height
+                    : TouchesDomainBoundary(item.Region, domainRows!);
+                if (touchesBoundary) boundaryTouchingCount++;
+                var stable = false;
+                string stabilityState = threshold == 0 || thresholdStabilityDelta == 0 ? "not-evaluated" : "fail";
+                double? lowerAreaRatio = null, upperAreaRatio = null;
+                if (threshold > 0 && thresholdStabilityDelta > 0)
+                {
+                    var lowerArea = ProbeArea(stabilitySource ?? gray, domain, Math.Max(0, threshold - thresholdStabilityDelta), item.Region, cancellationToken);
+                    var upperArea = ProbeArea(stabilitySource ?? gray, domain, Math.Min(255, threshold + thresholdStabilityDelta), item.Region, cancellationToken);
+                    lowerAreaRatio = detection.Area > 0 ? (double)lowerArea / detection.Area : 0;
+                    upperAreaRatio = detection.Area > 0 ? (double)upperArea / detection.Area : 0;
+                    stable = lowerArea > 0 && upperArea > 0
+                        && Math.Abs(lowerAreaRatio!.Value - 1) <= 0.05 && Math.Abs(upperAreaRatio!.Value - 1) <= 0.05;
+                    if (!stable) thresholdSensitiveCount++;
+                    stabilityState = stable ? "stable" : "threshold-sensitive";
+                }
+                stabilityDiagnostics.Add(new
+                {
+                    index = detectionIndex,
+                    touchesDomainBoundary = touchesBoundary,
+                    thresholdStability = stabilityState,
+                    lowerAreaRatio,
+                    upperAreaRatio
+                });
+            }
+            var stabilityJson = System.Text.Json.JsonSerializer.Serialize(stabilityDiagnostics);
             var outputs = new Dictionary<string, VisionValue>
             {
                 ["image"] = VisionValue.Image(sourceImage),
@@ -147,6 +189,11 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
                 ["perimeterDefinition"] = VisionValue.String("outer contour perimeter after hole filling"),
                 ["holeCountAvailable"] = VisionValue.Boolean(holesKnown),
                 ["eulerNumberAvailable"] = VisionValue.Boolean(holesKnown),
+                ["touchesDomainBoundary"] = VisionValue.Boolean(boundaryTouchingCount > 0),
+                ["boundaryTouchingCount"] = VisionValue.Integer(boundaryTouchingCount),
+                ["thresholdSensitiveCount"] = VisionValue.Integer(thresholdSensitiveCount),
+                ["thresholdStabilityJson"] = VisionValue.String(stabilityJson),
+                ["thresholdStabilityDefinition"] = VisionValue.String("matched blob exists at threshold +/- delta with area within 5%; diagnostic, not confidence"),
                 ["detections"] = VisionValue.Detections(detections)
             };
             // 孔洞数来自“填孔区域 − 原区域”的连通分量计数，与 circularity 口径同一套原生算子；
@@ -184,6 +231,11 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
                 ["componentCount"] = contours.Length,
                 ["emittedArea"] = emittedArea,
                 ["candidateArea"] = candidateArea,
+                ["touchesDomainBoundary"] = boundaryTouchingCount > 0,
+                ["boundaryTouchingCount"] = boundaryTouchingCount,
+                ["thresholdSensitiveCount"] = thresholdSensitiveCount,
+                ["thresholdStabilityJson"] = stabilityJson,
+                ["thresholdStabilityDelta"] = thresholdStabilityDelta,
                 ["totalArea"] = emittedArea,
                 ["selectionRule"] = "largestArea",
                 ["selectedIndex"] = 0,
@@ -283,6 +335,57 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
     /// 分析域：domainImage 的域 ∩ region 输入 ∩ canvas ROI。全部为 null 时返回 null（整幅图）。
     /// 用 region 的 run 表达而不是整幅掩膜，避免每次运行都分配一张全尺寸图。
     /// </summary>
+    private static Dictionary<int, List<(int Start, int End)>> BuildDomainRows(VisionRegion domain)
+    {
+        var rows = new Dictionary<int, List<(int Start, int End)>>();
+        foreach (var component in domain.Components)
+        foreach (var run in component.Runs)
+        {
+            if (!rows.TryGetValue(run.Row, out var intervals)) rows[run.Row] = intervals = [];
+            intervals.Add((run.StartColumn, run.EndColumn));
+        }
+        foreach (var intervals in rows.Values) intervals.Sort((a, b) => a.Start.CompareTo(b.Start));
+        return rows;
+    }
+
+    private static bool DomainContains(Dictionary<int, List<(int Start, int End)>> rows, int x, int y)
+        => rows.TryGetValue(y, out var intervals) && intervals.Any(interval => x >= interval.Start && x <= interval.End);
+
+    private static bool TouchesDomainBoundary(VisionRegionComponent component,
+        Dictionary<int, List<(int Start, int End)>> domainRows)
+    {
+        foreach (var run in component.Runs)
+        for (var x = run.StartColumn; x <= run.EndColumn; x++)
+        {
+            if (!DomainContains(domainRows, x - 1, run.Row) || !DomainContains(domainRows, x + 1, run.Row)
+                || !DomainContains(domainRows, x, run.Row - 1) || !DomainContains(domainRows, x, run.Row + 1)) return true;
+        }
+        return false;
+    }
+
+    private static double ProbeArea(Mat gray, VisionRegion? domain, double probeThreshold,
+        VisionRegionComponent sourceComponent, CancellationToken cancellationToken)
+    {
+        using var probe = new Mat();
+        OpenCvSharp.Cv2.Threshold(gray, probe, probeThreshold, 255, OpenCvSharp.ThresholdTypes.Binary);
+        JLVisionOperators.FindBlobContours(probe, domain, out var contours, out var areas,
+            out var regions, out _, cancellationToken);
+        if (contours.Length == 0) return 0;
+        var samples = new[]
+        {
+            new VisionPoint2D(sourceComponent.Runs[0].StartColumn, sourceComponent.Runs[0].Row),
+            new VisionPoint2D(sourceComponent.Runs[0].EndColumn, sourceComponent.Runs[0].Row),
+            new VisionPoint2D((sourceComponent.Runs[0].StartColumn + sourceComponent.Runs[0].EndColumn) / 2, sourceComponent.Runs[0].Row)
+        };
+        foreach (var (region, area) in regions.Zip(areas))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (samples.Any(sample => region.Runs.Any(run => sample.Y == run.Row && sample.X >= run.StartColumn && sample.X <= run.EndColumn)))
+                return area;
+        }
+        return 0;
+    }
+
     private static VisionRegion? AnalysisDomain(
         NodeExecutionContext context, VisionRegion? scoped, VisionRoi? roi, int width, int height, CancellationToken cancellationToken)
     {

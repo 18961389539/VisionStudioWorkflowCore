@@ -1,4 +1,5 @@
 using OpenCvSharp;
+using VisionStudio.Abstractions;
 using VisionStudio.Engine.Algorithms;
 
 namespace VisionStudio.Engine.Nodes;
@@ -63,6 +64,7 @@ internal static class ImageFileWriter
             var temporary = Path.Combine(directory, $".vision-image-{Guid.NewGuid():N}.tmp");
             try
             {
+                EnsurePublishSafe(archiveRoot, temporary);
                 await SaveImageNode.WriteDurableAsync(temporary, bytes, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 var candidate = path;
@@ -72,6 +74,7 @@ internal static class ImageFileWriter
                     try
                     {
                         // The move decides the winner even if another writer appeared after preflight.
+                        EnsurePublishSafe(archiveRoot, candidate);
                         SaveImageNode.Commit(temporary, candidate, plan.ConflictPolicy == "overwrite");
                         return Result(plan, candidate, true, bytes.LongLength, prepared.Width, prepared.Height, attempt, level, "saved", collisions);
                     }
@@ -116,9 +119,9 @@ internal static class ImageFileWriter
             if (relativePath.Length == 0 || Path.IsPathRooted(relativePath) || HasDrivePrefix(relativePath)
                 || relativePath.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || relativePath.Contains(':'))
                 throw new InvalidOperationException("动态保存路径必须是安全相对路径，不允许绝对路径、盘符或冒号。");
-            RejectParentSegments(relativePath, "path");
+            // 逃逸校验复用 WorkspacePathSecurity：.. 段与指向归档根外的 junction/symlink 在写入前被拒绝。
+            WorkspacePathSecurity.ResolveRelative(archiveRoot, relativePath, "path");
             var resolved = Path.GetFullPath(Path.Combine(archiveRoot, relativePath.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)));
-            EnsureWithinRoot(archiveRoot, resolved);
             // 词法相对路径检查挡不住 junction/symlink：解析后的目录仍必须是真实目录。
             RejectReparsePoint(Path.GetDirectoryName(resolved)!);
             var inputs = new Dictionary<string, VisionValue>(context.Inputs, StringComparer.OrdinalIgnoreCase)
@@ -185,6 +188,16 @@ internal static class ImageFileWriter
         if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
             || relative.StartsWith("../", StringComparison.Ordinal))
             throw new InvalidOperationException("保存路径逃逸出配置的输出目录，已拒绝写入。");
+    }
+
+    /// <summary>
+    /// 入参校验与发布之间目录可能被换成指向根外的 junction/symlink（换链竞态窗口），
+    /// 所以写入与 Commit 前都要再次确认目标未逃逸归档根目录、目录链上没有 reparse 点。
+    /// </summary>
+    private static void EnsurePublishSafe(string archiveRoot, string targetPath)
+    {
+        WorkspacePathSecurity.EnsureWithin(archiveRoot, targetPath, "output.saveImage");
+        RejectReparsePoint(Path.GetDirectoryName(targetPath)!);
     }
 
     private static Mat Prepare(Mat source, string colorMode, string pixelPolicy)

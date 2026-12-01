@@ -97,7 +97,7 @@ public sealed class DebugSessionService : IDisposable, IAsyncDisposable
                 if (!DeviceSideEffectClassifier.RequiresManualReconciliation(effectiveWorkflow, started.Result, _catalog))
                     guard.Complete();
                 else
-                    guard.MarkUnknown("the debug session reached its breakpoint but an accepted device action still awaits completion confirmation");
+                    guard.MarkUnknown("the debug session reached its breakpoint but an unconfirmed device action still awaits completion or manual reconciliation");
             }
             return started;
         }
@@ -178,7 +178,7 @@ public sealed class DebugSessionService : IDisposable, IAsyncDisposable
                 if (!DeviceSideEffectClassifier.RequiresManualReconciliation(effectiveWorkflow, result, _catalog))
                     guard.Complete();
                 else
-                    guard.MarkUnknown("the debug session continued successfully but an accepted device action still awaits completion confirmation");
+                    guard.MarkUnknown("the debug session continued successfully but an unconfirmed device action still awaits completion or manual reconciliation");
             }
             return result;
         }
@@ -215,7 +215,7 @@ public sealed class DebugSessionService : IDisposable, IAsyncDisposable
                 if (!DeviceSideEffectClassifier.RequiresManualReconciliation(effectiveWorkflow, result, _catalog))
                     guard.Complete();
                 else
-                    guard.MarkUnknown("the debug node run returned success but an accepted device action still awaits completion confirmation");
+                    guard.MarkUnknown("the debug node run returned success but an unconfirmed device action still awaits completion or manual reconciliation");
             }
             return result;
         }

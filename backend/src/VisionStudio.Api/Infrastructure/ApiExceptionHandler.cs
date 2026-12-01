@@ -38,6 +38,13 @@ public sealed class ApiExceptionHandler(
         };
         details.Extensions["code"] = classification.Code;
         details.Extensions["correlationId"] = correlationId;
+        // InvalidOperationException 在本系统同时承载两类语义（2026-12-01 复核）：
+        //   1) 业务冲突——配方发布门禁、资产被引用、工位硬件租约，前端确实按 409 分支处理；
+        //   2) 接线/状态缺陷——"Required input is not connected" 这类本应是 5xx 的编程错误。
+        // 直接把 (2) 改成 500 会破坏 (1) 的前后端契约，所以契约不动，只加一个可聚合的标记，
+        // 让日志与指标能把 (2) 从 409 流量里单独切出来看。
+        if (exception is InvalidOperationException or NullReferenceException or InvalidCastException)
+            details.Extensions["serverStateError"] = true;
 
         return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
         {

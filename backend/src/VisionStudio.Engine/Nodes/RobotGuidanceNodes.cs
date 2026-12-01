@@ -474,6 +474,28 @@ var pose=CoordinateValidation.RequireFinitePose(context.Require<VisionCoordinate
         if (!string.Equals(poseSource,mode,StringComparison.OrdinalIgnoreCase)
             && !(poseSource.Equals("RobotFrame",StringComparison.OrdinalIgnoreCase) && mode.Equals("Manual",StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException($"robot.guidance2d pose source '{poseSource}' does not match guidanceMode '{mode}'; refusing coordinate-system mixing.");
+        // 标定/变换资产依据：相机来源的位姿进入 expectedFrame 依赖一次标定或帧变换，与
+        // robot.j4TcpCompensation 同一口径——依据必须能追溯到资产，否则生成前拒绝。
+        var calibrationAsset=node.GetString("calibrationAsset","").Trim();
+        var calibrationVersion=node.GetString("calibrationVersion","").Trim();
+        var transformAsset=node.GetString("transformAsset","").Trim();
+        var calibrationValidUntilText=node.GetString("calibrationValidUntil","").Trim();
+        var requiresEvidence=poseSource.Equals("EyeToHand",StringComparison.OrdinalIgnoreCase)||poseSource.Equals("EyeInHand",StringComparison.OrdinalIgnoreCase);
+        var hasEvidence=transformAsset.Length>0||(calibrationAsset.Length>0&&calibrationVersion.Length>0);
+        if (requiresEvidence&&!hasEvidence)
+            throw new InvalidOperationException(
+                $"robot.guidance2d.calibrationRequired: poseSource '{poseSource}' resolved the pose into '{expectedFrame}' through a calibration/transform; bind transformAsset or calibrationAsset+calibrationVersion so the guidance can be traced to it.");
+        DateTimeOffset? calibrationValidUntil=null;
+        if (calibrationValidUntilText.Length>0)
+        {
+            if (!DateTimeOffset.TryParse(calibrationValidUntilText,CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var parsed))
+                throw new InvalidOperationException("robot.guidance2d calibrationValidUntil must be an ISO-8601 timestamp.");
+            if (parsed<=DateTimeOffset.UtcNow)
+                throw new InvalidOperationException(
+                    $"robot.guidance2d.calibrationExpired: calibration asset '{calibrationAsset}' version '{calibrationVersion}' expired at {parsed:O}.");
+            calibrationValidUntil=parsed;
+        }
+        var calibrationStatus=!hasEvidence?"notRequired":calibrationValidUntil is null?"bound":"boundUntil";
         var rad=pose.ThetaDeg*Math.PI/180.0; var x=pose.X+Math.Cos(rad)*offsetX-Math.Sin(rad)*offsetY; var y=pose.Y+Math.Sin(rad)*offsetX+Math.Cos(rad)*offsetY;
         CoordinateValidation.RequireFinite(x,"guidance.x"); CoordinateValidation.RequireFinite(y,"guidance.y");
         var r=VisionTransform2D.NormalizeAngleDeg(pose.ThetaDeg+angleOffset); var offsetDistance=Math.Sqrt(offsetX*offsetX+offsetY*offsetY);
@@ -503,8 +525,8 @@ var pose=CoordinateValidation.RequireFinitePose(context.Require<VisionCoordinate
             workspaceChecked=true;
         }
         var target=new VisionRobotTarget2D(x,y,r,outputFrame,pose.Unit,robot,mode);
-        var diag=CoordinateValidation.Diagnostics(Type,("inputX",pose.X),("inputY",pose.Y),("inputRDeg",pose.ThetaDeg),("x",x),("y",y),("rDeg",r),("offsetDistance",offsetDistance),("maxOffsetDistance",maxOffsetDistance),("offsetUnit",effectiveOffsetUnit),("rotationOrder","rotate-local-offset-by-input-angle-then-add; angleOffsetDeg-is-CCW-add"),("frame",outputFrame),("frameDefault",configuredFrame.Length==0?"expectedFrame":"configured"),("expectedFrame",expectedFrame),("poseSource",poseSource),("unit",pose.Unit),("robot",robot),("requestedRobot",robotText),("robotId",robotSnapshot?.Id),("simulated",robotSnapshot?.Simulated),("driver",robotSnapshot?.Driver),("mode",mode),("enforceWorkspace",enforceWorkspace),("workspaceChecked",workspaceChecked),("maxOffsetDistance",maxOffsetDistance));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"target",VisionValue.RobotTarget(target)},{"inputPose",VisionValue.CoordinatePose(pose)},{"inputX",VisionValue.Double(pose.X)},{"inputY",VisionValue.Double(pose.Y)},{"inputR",VisionValue.Double(pose.ThetaDeg)},{"x",VisionValue.Double(x)},{"y",VisionValue.Double(y)},{"r",VisionValue.Double(r)},{"frame",VisionValue.String(outputFrame)},{"unit",VisionValue.String(pose.Unit)},{"offsetUnit",VisionValue.String(effectiveOffsetUnit)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"robot",robot},{"requestedRobot",robotText},{"robotId",robotSnapshot?.Id},{"mode",mode},{"poseSource",poseSource},{"inputPose",$"X={pose.X:0.###}, Y={pose.Y:0.###}, R={pose.ThetaDeg:0.###}"},{"target",$"X={x:0.###}, Y={y:0.###}, R={r:0.###}"},{"frame",outputFrame},{"unit",pose.Unit},{"offsetUnit",effectiveOffsetUnit},{"offsetDistance",offsetDistance},{"maxOffsetDistance",maxOffsetDistance},{"enforceWorkspace",enforceWorkspace},{"workspaceChecked",workspaceChecked},{"simulated",robotSnapshot?.Simulated},{"driver",robotSnapshot?.Driver},{"diagnostics",diag}}));
+        var diag=CoordinateValidation.Diagnostics(Type,("inputX",pose.X),("inputY",pose.Y),("inputRDeg",pose.ThetaDeg),("x",x),("y",y),("rDeg",r),("offsetDistance",offsetDistance),("maxOffsetDistance",maxOffsetDistance),("offsetUnit",effectiveOffsetUnit),("rotationOrder","rotate-local-offset-by-input-angle-then-add; angleOffsetDeg-is-CCW-add"),("frame",outputFrame),("frameDefault",configuredFrame.Length==0?"expectedFrame":"configured"),("expectedFrame",expectedFrame),("poseSource",poseSource),("calibrationAsset",calibrationAsset),("calibrationVersion",calibrationVersion),("transformAsset",transformAsset),("calibrationValidUntil",calibrationValidUntil?.ToString("O")),("calibrationStatus",calibrationStatus),("unit",pose.Unit),("robot",robot),("requestedRobot",robotText),("robotId",robotSnapshot?.Id),("simulated",robotSnapshot?.Simulated),("driver",robotSnapshot?.Driver),("mode",mode),("enforceWorkspace",enforceWorkspace),("workspaceChecked",workspaceChecked),("maxOffsetDistance",maxOffsetDistance));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"target",VisionValue.RobotTarget(target)},{"inputPose",VisionValue.CoordinatePose(pose)},{"inputX",VisionValue.Double(pose.X)},{"inputY",VisionValue.Double(pose.Y)},{"inputR",VisionValue.Double(pose.ThetaDeg)},{"x",VisionValue.Double(x)},{"y",VisionValue.Double(y)},{"r",VisionValue.Double(r)},{"frame",VisionValue.String(outputFrame)},{"unit",VisionValue.String(pose.Unit)},{"offsetUnit",VisionValue.String(effectiveOffsetUnit)},{"calibrationAsset",VisionValue.String(calibrationAsset)},{"calibrationVersion",VisionValue.String(calibrationVersion)},{"transformAsset",VisionValue.String(transformAsset)},{"calibrationStatus",VisionValue.String(calibrationStatus)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"robot",robot},{"requestedRobot",robotText},{"robotId",robotSnapshot?.Id},{"mode",mode},{"poseSource",poseSource},{"calibrationAsset",calibrationAsset},{"calibrationVersion",calibrationVersion},{"transformAsset",transformAsset},{"calibrationStatus",calibrationStatus},{"inputPose",$"X={pose.X:0.###}, Y={pose.Y:0.###}, R={pose.ThetaDeg:0.###}"},{"target",$"X={x:0.###}, Y={y:0.###}, R={r:0.###}"},{"frame",outputFrame},{"unit",pose.Unit},{"offsetUnit",effectiveOffsetUnit},{"offsetDistance",offsetDistance},{"maxOffsetDistance",maxOffsetDistance},{"enforceWorkspace",enforceWorkspace},{"workspaceChecked",workspaceChecked},{"simulated",robotSnapshot?.Simulated},{"driver",robotSnapshot?.Driver},{"diagnostics",diag}}));
     }
 
     private static double GuidanceBound(NodeDefinition node, string name)

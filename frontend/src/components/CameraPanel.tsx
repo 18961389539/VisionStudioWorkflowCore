@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Form, Space, Table, Tabs, Tag, message } from 'antd';
-import type { UploadFile } from 'antd/es/upload/interface';
-import type { CameraAdapterDescriptor, CameraDescriptor, CameraDiscoveredDevice, CameraSettings, CameraSynchronizationGroup, CameraSynchronizationGroupStatus, CameraSynchronizationCaptureResult, CameraSynchronizationRunRecord, CameraSynchronizationStatistics, CameraSynchronizationPtpDiagnostics, CameraSynchronizationCommissioningTest, GigENetworkDiagnostics, MediaCollectionDescriptor, MediaItemDescriptor, MediaLibraryStatus, MediaLinkedSourceDescriptor, MediaBulkResult, MediaIntegrityReport } from '../types';
+import type { CameraAdapterDescriptor, CameraDescriptor, CameraDiscoveredDevice, CameraSettings, CameraSynchronizationGroup, CameraSynchronizationGroupStatus, CameraSynchronizationCaptureResult, CameraSynchronizationRunRecord, CameraSynchronizationStatistics, CameraSynchronizationPtpDiagnostics, CameraSynchronizationCommissioningTest, GigENetworkDiagnostics } from '../types';
 import { localizeStatus } from '../i18n';
 import { responseErrorMessage } from '../apiErrors';
 import { apiFetch, cachedGet, invalidateCache, RequestToken } from '../apiClient';
-import { apiUrl, cameras as cameraEndpoints, cameraSync, media } from '../endpoints';
+import { apiUrl, cameras as cameraEndpoints, cameraSync } from '../endpoints';
 import { useMonitorSnapshot } from '../useMonitorStream';
 import CameraAcquisitionTab from './CameraAcquisitionTab';
 import CameraDiagnosticsTab from './CameraDiagnosticsTab';
@@ -14,12 +13,11 @@ import CameraParametersTab from './CameraParametersTab';
 import CameraRegistrationTab from './CameraRegistrationTab';
 import CameraSyncTab from './CameraSyncTab';
 import { useCameraCommissioning } from './useCameraCommissioning';
+import { useCameraMediaLibrary } from './useCameraMediaLibrary';
 import { acquisitionColor, stateColor, type SyncGroupFormValues } from './cameraPanelShared';
 
 // R04：轮询超时——请求挂起时必须暴露失败，而不是让旧数据静默伪装成最新。
 const CAMERA_POLL_TIMEOUT_MS = 5000;
-const MEDIA_IMPORT_BATCH_FILES = 200;
-const MEDIA_IMPORT_BATCH_BYTES = 512 * 1024 * 1024;
 
 type Props = { open: boolean; onClose: () => void; initialTab?: 'acquisition' | 'media' };
 
@@ -43,42 +41,6 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [previewTick, setPreviewTick] = useState(0);
   const [busy, setBusy] = useState<string>();
-  const [mediaStatus, setMediaStatus] = useState<MediaLibraryStatus>();
-  const [collections, setCollections] = useState<MediaCollectionDescriptor[]>([]);
-  const [mediaItems, setMediaItems] = useState<MediaItemDescriptor[]>([]);
-  const [mediaTotal, setMediaTotal] = useState(0);
-  const [mediaPage, setMediaPage] = useState(1);
-  const [mediaPageSize, setMediaPageSize] = useState(20);
-  const [mediaCollection, setMediaCollection] = useState<string>();
-  const [mediaLabel, setMediaLabel] = useState<string>();
-  const [mediaSearch, setMediaSearch] = useState('');
-  const [mediaMinWidth, setMediaMinWidth] = useState<number>();
-  const [mediaMaxWidth, setMediaMaxWidth] = useState<number>();
-  const [mediaModifiedAfter, setMediaModifiedAfter] = useState('');
-  const [mediaModifiedBefore, setMediaModifiedBefore] = useState('');
-  const [selectedMedia, setSelectedMedia] = useState<MediaItemDescriptor>();
-  const [uploadFiles, setUploadFiles] = useState<UploadFile[]>([]);
-  const [linkedSources, setLinkedSources] = useState<MediaLinkedSourceDescriptor[]>([]);
-  const [linkedDirectoryName, setLinkedDirectoryName] = useState('');
-  const [linkedDirectoryPath, setLinkedDirectoryPath] = useState('');
-  const [mediaLoading, setMediaLoading] = useState(false);
-  const [browsingLinkedName, setBrowsingLinkedName] = useState<string>();
-  const [linkedItems, setLinkedItems] = useState<MediaItemDescriptor[]>([]);
-  const [linkedItemsTotal, setLinkedItemsTotal] = useState(0);
-  const [linkedItemsPage, setLinkedItemsPage] = useState(1);
-  const [linkedItemsPageSize, setLinkedItemsPageSize] = useState(20);
-  const [linkedItemsSearch, setLinkedItemsSearch] = useState('');
-  const [linkedItemsLoading, setLinkedItemsLoading] = useState(false);
-  const [selectedLinkedItem, setSelectedLinkedItem] = useState<MediaItemDescriptor>();
-  const [mediaImportProgress, setMediaImportProgress] = useState<{ completed: number; total: number; batch: number; totalBatches: number }>();
-  const [mediaIntegrity, setMediaIntegrity] = useState<MediaIntegrityReport>();
-  const [uploadCollection, setUploadCollection] = useState('offline');
-  const [uploadLabel, setUploadLabel] = useState('Unlabeled');
-  const [newCollection, setNewCollection] = useState('');
-  const mediaRefreshGeneration = useRef(0);
-  const mediaRefreshToken = useRef<RequestToken | null>(null);
-  const linkedRefreshGeneration = useRef(0);
-  const linkedRefreshToken = useRef<RequestToken | null>(null);
   const [form] = Form.useForm();
   const [vendorForm] = Form.useForm();
   const [settingsForm] = Form.useForm<CameraSettings>();
@@ -96,6 +58,8 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const [syncTestScheduled, setSyncTestScheduled] = useState(false);
   const [syncForm] = Form.useForm();
   const [messageApi, contextHolder] = message.useMessage();
+  const media = useCameraMediaLibrary({ messageApi, setBusy });
+  const { refreshMedia, mediaPageSize, mediaCollection, mediaLabel, setMediaPage } = media;
   useEffect(() => { setActiveTab(initialTab); }, [initialTab]);
 
   const selected = useMemo(() => cameras.find((camera) => camera.id === selectedId), [cameras, selectedId]);
@@ -337,155 +301,6 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     finally { setBusy(undefined); }
   };
 
-  type MediaFilterOverrides = {
-    collection?: string;
-    label?: string;
-    search?: string;
-    minWidth?: number;
-    maxWidth?: number;
-    modifiedAfter?: string;
-    modifiedBefore?: string;
-  };
-
-  const refreshMedia = async (quiet = false, page = mediaPage, pageSize = mediaPageSize, overrides?: MediaFilterOverrides) => {
-    const generation = ++mediaRefreshGeneration.current;
-    mediaRefreshToken.current?.cancel();
-    const token = new RequestToken();
-    mediaRefreshToken.current = token;
-    setMediaLoading(true);
-    try {
-      const collection = overrides && 'collection' in overrides ? overrides.collection : mediaCollection;
-      const label = overrides && 'label' in overrides ? overrides.label : mediaLabel;
-      const search = overrides && 'search' in overrides ? (overrides.search ?? '') : mediaSearch;
-      const minWidth = overrides && 'minWidth' in overrides ? overrides.minWidth : mediaMinWidth;
-      const maxWidth = overrides && 'maxWidth' in overrides ? overrides.maxWidth : mediaMaxWidth;
-      const modifiedAfter = overrides && 'modifiedAfter' in overrides ? (overrides.modifiedAfter ?? '') : mediaModifiedAfter;
-      const modifiedBefore = overrides && 'modifiedBefore' in overrides ? (overrides.modifiedBefore ?? '') : mediaModifiedBefore;
-
-      const query = new URLSearchParams();
-      if (collection) query.set('collection', collection);
-      if (label) query.set('label', label);
-      if (search.trim()) query.set('search', search.trim());
-      if (minWidth) query.set('minWidth', String(minWidth));
-      if (maxWidth) query.set('maxWidth', String(maxWidth));
-      if (modifiedAfter) query.set('modifiedAfter', new Date(`${modifiedAfter}T00:00:00`).toISOString());
-      if (modifiedBefore) query.set('modifiedBefore', new Date(`${modifiedBefore}T23:59:59.999`).toISOString());
-      query.set('skip', String(Math.max(0, page - 1) * pageSize));
-      query.set('take', String(pageSize));
-
-      const [statusResponse, collectionsResponse, itemsResponse, linkedSourcesResponse] = await Promise.all([
-        apiFetch(media.status, { signal: token.signal }),
-        apiFetch(media.collections, { signal: token.signal }),
-        apiFetch(media.itemsQuery(query.toString()), { signal: token.signal }),
-        apiFetch(media.linkedSources, { signal: token.signal }).catch(() => undefined)
-      ]);
-      if (generation !== mediaRefreshGeneration.current || token.signal.aborted) return;
-      if (!statusResponse.ok || !collectionsResponse.ok || !itemsResponse.ok)
-        throw new Error('媒体库接口不可用');
-
-      const [nextStatus, nextCollections, items]: [MediaLibraryStatus, MediaCollectionDescriptor[], MediaItemDescriptor[]] = await Promise.all([
-        statusResponse.json(),
-        collectionsResponse.json(),
-        itemsResponse.json()
-      ]);
-      const nextLinkedSources: MediaLinkedSourceDescriptor[] = linkedSourcesResponse?.ok
-        ? await linkedSourcesResponse.json()
-        : [];
-      if (generation !== mediaRefreshGeneration.current || token.signal.aborted) return;
-
-      setMediaStatus(nextStatus);
-      setCollections(nextCollections);
-      setLinkedSources(nextLinkedSources);
-      if (browsingLinkedName && !nextLinkedSources.some((item) => item.name === browsingLinkedName)) {
-        setBrowsingLinkedName(undefined);
-        setLinkedItems([]);
-        setLinkedItemsTotal(0);
-        setSelectedLinkedItem(undefined);
-      }
-
-      const rawTotal = itemsResponse.headers.get('X-Total-Count');
-      const parsedTotal = rawTotal === null ? Number.NaN : Number(rawTotal);
-      const total = Number.isFinite(parsedTotal) ? parsedTotal : items.length;
-      const lastPage = Math.max(1, Math.ceil(total / pageSize));
-      if (page > lastPage) {
-        // 删除当前页最后一项后页码可能越界：收到总数后回退到最后一页重新取。
-        setMediaPage(lastPage);
-        await refreshMedia(quiet, lastPage, pageSize, overrides);
-        return;
-      }
-      setMediaTotal(total);
-      setMediaItems(items);
-      if (selectedMedia) {
-        const refreshedSelected = items.find((x) => x.relativePath === selectedMedia.relativePath);
-        setSelectedMedia(refreshedSelected);
-      }
-    } catch (error) {
-      if (generation !== mediaRefreshGeneration.current || token.signal.aborted) return;
-      if (!quiet) messageApi.error(error instanceof Error ? error.message : '媒体库接口不可用');
-    } finally {
-      if (generation === mediaRefreshGeneration.current) setMediaLoading(false);
-    }
-  };
-
-  const resetMediaFilters = () => {
-    setMediaSearch('');
-    setMediaCollection(undefined);
-    setMediaLabel(undefined);
-    setMediaMinWidth(undefined);
-    setMediaMaxWidth(undefined);
-    setMediaModifiedAfter('');
-    setMediaModifiedBefore('');
-    setMediaPage(1);
-    void refreshMedia(false, 1, mediaPageSize, {
-      collection: undefined,
-      label: undefined,
-      search: '',
-      minWidth: undefined,
-      maxWidth: undefined,
-      modifiedAfter: '',
-      modifiedBefore: ''
-    });
-  };
-
-  const browseLinkedSource = async (
-    name: string,
-    page = 1,
-    pageSize = linkedItemsPageSize,
-    search = linkedItemsSearch
-  ) => {
-    const generation = ++linkedRefreshGeneration.current;
-    linkedRefreshToken.current?.cancel();
-    const token = new RequestToken();
-    linkedRefreshToken.current = token;
-    setBrowsingLinkedName(name);
-    setLinkedItemsLoading(true);
-    try {
-      const query = new URLSearchParams({
-        name,
-        skip: String(Math.max(0, page - 1) * pageSize),
-        take: String(pageSize)
-      });
-      if (search.trim()) query.set('search', search.trim());
-      const response = await apiFetch(media.linkedSourceItems(query.toString()), { signal: token.signal });
-      if (generation !== linkedRefreshGeneration.current || token.signal.aborted) return;
-      if (!response.ok) throw new Error(await responseError(response, '读取服务端目录图片失败'));
-      const items: MediaItemDescriptor[] = await response.json();
-      if (generation !== linkedRefreshGeneration.current || token.signal.aborted) return;
-      const rawTotal = response.headers.get('X-Total-Count');
-      const parsedTotal = rawTotal === null ? Number.NaN : Number(rawTotal);
-      setLinkedItemsTotal(Number.isFinite(parsedTotal) ? parsedTotal : items.length);
-      setLinkedItems(items);
-      setLinkedItemsPage(page);
-      setLinkedItemsPageSize(pageSize);
-      setSelectedLinkedItem((prev) => (prev && items.some((x) => x.relativePath === prev.relativePath) ? prev : items[0]));
-    } catch (error) {
-      if (generation !== linkedRefreshGeneration.current || token.signal.aborted) return;
-      messageApi.error(error instanceof Error ? error.message : '读取服务端目录图片失败');
-    } finally {
-      if (generation === linkedRefreshGeneration.current) setLinkedItemsLoading(false);
-    }
-  };
-
   const monitorCapturedAt = monitorSnapshot?.capturedAt;
   const selectedCameraId = selected?.id;
   const selectedDriver = selected?.driver;
@@ -500,7 +315,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const effectActionsRef = useRef({
     refresh: () => undefined as unknown as Promise<void>,
     refreshAdapters: () => undefined as unknown as Promise<void>,
-    refreshMedia: (_quiet?: boolean, _page?: number, _pageSize?: number) => undefined as unknown as Promise<void>,
+    refreshMedia: (_quiet: boolean, _page: number, _pageSize: number) => undefined as unknown as void | Promise<void>,
     refreshSyncGroups: () => undefined as unknown as Promise<void>,
     refreshSyncStatus: (_quiet?: boolean) => undefined as unknown as Promise<void>,
     refreshSyncRuns: (_quiet?: boolean) => undefined as unknown as Promise<void>,
@@ -538,7 +353,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     if (!open) return;
     setMediaPage(1);
     void effectActionsRef.current.refreshMedia(true, 1, effectActionsRef.current.mediaPageSize);
-  }, [open, mediaCollection, mediaLabel]);
+  }, [open, mediaCollection, mediaLabel, setMediaPage]);
   useEffect(() => {
     if (!open) return;
     void effectActionsRef.current.refreshSyncStatus(true);
@@ -627,221 +442,10 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     finally { setBusy(undefined); }
   };
 
-  const createCollection = async () => {
-    if (!newCollection.trim()) return;
-    setBusy('create-collection');
-    try {
-      const response = await apiFetch(apiUrl('media/collections'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newCollection.trim() }) });
-      if (!response.ok) throw new Error(await responseError(response, '创建集合失败'));
-      setUploadCollection(newCollection.trim()); setNewCollection(''); await refreshMedia(true); messageApi.success('媒体集合已创建');
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '创建集合失败'); }
-    finally { setBusy(undefined); }
-  };
-
-  const importMedia = async (selectedDirectoryFiles?: File[]) => {
-    const nativeFiles = selectedDirectoryFiles
-      ?? uploadFiles
-        .map((item) => item.originFileObj as File | undefined)
-        .filter((file): file is File => file !== undefined);
-    if (!uploadCollection.trim() || nativeFiles.length === 0) return;
-    setBusy('media-import');
-    const batches: File[][] = [];
-    let currentBatch: File[] = [];
-    let currentBytes = 0;
-    for (const file of nativeFiles) {
-      if (currentBatch.length > 0
-        && (currentBatch.length >= MEDIA_IMPORT_BATCH_FILES || currentBytes + file.size > MEDIA_IMPORT_BATCH_BYTES)) {
-        batches.push(currentBatch);
-        currentBatch = [];
-        currentBytes = 0;
-      }
-      currentBatch.push(file);
-      currentBytes += file.size;
-    }
-    if (currentBatch.length) batches.push(currentBatch);
-    let completed = 0;
-    try {
-      for (let index = 0; index < batches.length; index++) {
-        setMediaImportProgress({ completed, total: nativeFiles.length, batch: index + 1, totalBatches: batches.length });
-        const body = new FormData();
-        body.append('collection', uploadCollection.trim());
-        body.append('label', uploadLabel);
-        for (const file of batches[index]) {
-          body.append('files', file, file.name);
-          body.append('relativePaths', file.webkitRelativePath || file.name);
-        }
-        const response = await apiFetch(media.import, { method: 'POST', body });
-        if (!response.ok) throw new Error(await responseError(response, `Media batch ${index + 1} failed`));
-        const imported: MediaItemDescriptor[] = await response.json();
-        completed += imported.length;
-      }
-      setUploadFiles([]);
-      setMediaCollection(uploadCollection.trim());
-      setMediaPage(1);
-      await refreshMedia(true, 1, mediaPageSize);
-      messageApi.success(`已导入 ${completed} 张图像（${batches.length} 个批次）`);
-      return true;
-    } catch (error) {
-      await refreshMedia(true, 1, mediaPageSize);
-      messageApi.error(`${completed}/${nativeFiles.length} 已导入：${error instanceof Error ? error.message : '媒体导入失败'}`);
-      return false;
-    }
-    finally {
-      setBusy(undefined);
-      setMediaImportProgress(undefined);
-    }
-  };
-
-  const linkDirectory = async () => {
-    if (!linkedDirectoryName.trim() || !linkedDirectoryPath.trim()) return;
-    setBusy('media-link');
-    try {
-      const response = await apiFetch(media.linkedSources, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: linkedDirectoryName.trim(), path: linkedDirectoryPath.trim() })
-      });
-      if (!response.ok) throw new Error(await responseError(response, '关联服务端目录失败'));
-      const saved: MediaLinkedSourceDescriptor = await response.json();
-      setLinkedDirectoryName('');
-      setLinkedDirectoryPath('');
-      await refreshMedia(true);
-      messageApi.success(`服务端目录「${saved.name}」已保存为只读引用`);
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '关联服务端目录失败');
-    } finally { setBusy(undefined); }
-  };
-
-  const unlinkDirectory = async (name: string) => {
-    setBusy(`media-unlink:${name}`);
-    try {
-      const response = await apiFetch(media.linkedSourceByName(name), { method: 'DELETE' });
-      if (!response.ok) throw new Error(await responseError(response, '移除目录引用失败'));
-      if (browsingLinkedName === name) {
-        setBrowsingLinkedName(undefined);
-        setLinkedItems([]);
-        setLinkedItemsTotal(0);
-        setSelectedLinkedItem(undefined);
-      }
-      await refreshMedia(true);
-      messageApi.success('只读目录引用已移除，原文件未删除');
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '移除目录引用失败');
-    } finally { setBusy(undefined); }
-  };
-
-  const bulkUpdateMedia = async (
-    paths: string[],
-    action: 'delete' | 'move' | 'relabel' | 'rename',
-    options: { targetCollection?: string; targetLabel?: string; targetName?: string }) => {
-    if (paths.length === 0) return undefined;
-    setBusy('media-bulk');
-    try {
-      const response = await apiFetch(media.bulk, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, paths, ...options })
-      });
-      if (!response.ok) throw new Error(await responseError(response, '批量更新媒体失败'));
-      const result: MediaBulkResult = await response.json();
-      await refreshMedia(true);
-      if (action === 'rename' && result.items.length === 1) setSelectedMedia(result.items[0] as MediaItemDescriptor);
-      if (result.failures.length)
-        messageApi.warning(`${result.succeeded} 项成功，${result.failures.length} 项失败：${result.failures[0].error}`);
-      else
-        messageApi.success(action === 'rename' ? '文件已重命名' : `已更新 ${result.succeeded} 个媒体项`);
-      return result;
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '批量更新媒体失败');
-      return undefined;
-    } finally { setBusy(undefined); }
-  };
-
-  const activeMediaCollection = () => mediaCollection ?? uploadCollection;
-
-  const downloadMediaManifest = async () => {
-    const collection = activeMediaCollection();
-    if (!collection.trim()) return;
-    setBusy('media-manifest');
-    try {
-      const response = await apiFetch(media.manifest(collection));
-      if (!response.ok) throw new Error(await responseError(response, '生成媒体清单失败'));
-      const manifest = await response.json();
-      const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `${collection}.media-manifest.json`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-      messageApi.success(`已生成 ${manifest.files?.length ?? 0} 项媒体清单`);
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '生成媒体清单失败');
-    } finally { setBusy(undefined); }
-  };
-
-  const verifyMediaManifest = async (file: File) => {
-    const collection = activeMediaCollection();
-    if (!collection.trim()) return;
-    setBusy('media-manifest-verify');
-    try {
-      const manifest = JSON.parse(await file.text());
-      const response = await apiFetch(media.verifyManifest(collection), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(manifest)
-      });
-      if (!response.ok) throw new Error(await responseError(response, '校验媒体清单失败'));
-      const result = await response.json();
-      if (result.valid) messageApi.success(`媒体清单校验通过（${result.checked} 项）`);
-      else messageApi.warning(`媒体清单发现 ${result.issues.length} 个问题`);
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '校验媒体清单失败');
-    } finally { setBusy(undefined); }
-  };
-
-  const scanMediaIntegrity = async () => {
-    setBusy('media-integrity');
-    try {
-      const response = await apiFetch(media.integrity);
-      if (!response.ok) throw new Error(await responseError(response, '媒体完整性扫描失败'));
-      const report: MediaIntegrityReport = await response.json();
-      setMediaIntegrity(report);
-      messageApi.info(`媒体完整性扫描完成：${report.fileCount} 项，${report.issues.length} 个问题`);
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '媒体完整性扫描失败');
-    } finally { setBusy(undefined); }
-  };
-
-  const repairMediaIndex = async () => {
-    setBusy('media-maintenance');
-    try {
-      const response = await apiFetch(media.maintenance, { method: 'POST' });
-      if (!response.ok) throw new Error(await responseError(response, '索引修复失败'));
-      const result = await response.json();
-      setMediaIntegrity(result.report);
-      await refreshMedia(true);
-      messageApi.success(`索引已修复，清理缩略图 ${result.removedThumbnails} 个`);
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '索引修复失败');
-    } finally { setBusy(undefined); }
-  };
-
-  const deleteMedia = async (item: MediaItemDescriptor) => {
-    setBusy(`delete:${item.relativePath}`);
-    try {
-      const response = await apiFetch(media.itemByPath(item.relativePath), { method: 'DELETE' });
-      if (!response.ok) throw new Error(await responseError(response, '删除媒体失败'));
-      if (selectedMedia?.relativePath === item.relativePath) setSelectedMedia(undefined);
-      await refreshMedia(true); messageApi.success('媒体项已删除');
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '删除媒体失败'); }
-    finally { setBusy(undefined); }
-  };
-
   const canTrigger = selected?.settings.triggerMode === 'Software' || (selected?.settings.triggerMode === 'External' && selected?.capabilities.hostSimulatedExternalTrigger);
   const sourceOptions = [
-    ...collections.map((x) => ({ value: x.source, label: `${x.name} (${x.itemCount} images)` })),
-    ...mediaItems.slice(0, 40).map((x) => ({ value: x.source, label: `${x.collection}/${x.label}/${x.name}` }))
+    ...media.collections.map((x) => ({ value: x.source, label: `${x.name} (${x.itemCount} images)` })),
+    ...media.mediaItems.slice(0, 40).map((x) => ({ value: x.source, label: `${x.collection}/${x.label}/${x.name}` }))
   ];
 
   return (
@@ -985,70 +589,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
               /> },
               { key: 'media', label: '媒体库', children: <CameraMediaTab
                 busy={busy}
-                mediaLoading={mediaLoading}
-                mediaStatus={mediaStatus}
-                newCollection={newCollection}
-                setNewCollection={setNewCollection}
-                createCollection={createCollection}
-                uploadCollection={uploadCollection}
-                setUploadCollection={setUploadCollection}
-                collections={collections}
-                uploadLabel={uploadLabel}
-                setUploadLabel={setUploadLabel}
-                uploadFiles={uploadFiles}
-                setUploadFiles={setUploadFiles}
-                importMedia={importMedia}
-                importProgress={mediaImportProgress}
-                linkedSources={linkedSources}
-                linkedDirectoryName={linkedDirectoryName}
-                setLinkedDirectoryName={setLinkedDirectoryName}
-                linkedDirectoryPath={linkedDirectoryPath}
-                setLinkedDirectoryPath={setLinkedDirectoryPath}
-                linkDirectory={linkDirectory}
-                unlinkDirectory={unlinkDirectory}
-                browsingLinkedName={browsingLinkedName}
-                setBrowsingLinkedName={setBrowsingLinkedName}
-                linkedItems={linkedItems}
-                linkedItemsTotal={linkedItemsTotal}
-                linkedItemsPage={linkedItemsPage}
-                linkedItemsPageSize={linkedItemsPageSize}
-                linkedItemsSearch={linkedItemsSearch}
-                setLinkedItemsSearch={setLinkedItemsSearch}
-                linkedItemsLoading={linkedItemsLoading}
-                selectedLinkedItem={selectedLinkedItem}
-                setSelectedLinkedItem={setSelectedLinkedItem}
-                browseLinkedSource={browseLinkedSource}
-                bulkUpdateMedia={bulkUpdateMedia}
-                mediaIntegrity={mediaIntegrity}
-                downloadManifest={downloadMediaManifest}
-                verifyManifest={verifyMediaManifest}
-                scanIntegrity={scanMediaIntegrity}
-                repairIndex={repairMediaIndex}
-                mediaSearch={mediaSearch}
-                setMediaSearch={setMediaSearch}
-                mediaMinWidth={mediaMinWidth}
-                setMediaMinWidth={setMediaMinWidth}
-                mediaMaxWidth={mediaMaxWidth}
-                setMediaMaxWidth={setMediaMaxWidth}
-                mediaModifiedAfter={mediaModifiedAfter}
-                setMediaModifiedAfter={setMediaModifiedAfter}
-                mediaModifiedBefore={mediaModifiedBefore}
-                setMediaModifiedBefore={setMediaModifiedBefore}
-                deleteMedia={deleteMedia}
-                mediaCollection={mediaCollection}
-                setMediaCollection={setMediaCollection}
-                mediaLabel={mediaLabel}
-                setMediaLabel={setMediaLabel}
-                mediaItems={mediaItems}
-                mediaPage={mediaPage}
-                setMediaPage={setMediaPage}
-                mediaPageSize={mediaPageSize}
-                setMediaPageSize={setMediaPageSize}
-                mediaTotal={mediaTotal}
-                refreshMedia={refreshMedia}
-                resetMediaFilters={resetMediaFilters}
-                setSelectedMedia={setSelectedMedia}
-                selectedMedia={selectedMedia}
+                {...media}
                 onCopyMessage={(text) => { messageApi.success(text); }}
                 applyMediaAsFileCameraSource={(source) => {
                   form.setFieldsValue({ source });

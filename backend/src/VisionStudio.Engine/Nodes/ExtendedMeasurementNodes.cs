@@ -62,6 +62,7 @@ var point = context.Require<VisionPoint2D>("point"); var line = context.Require<
         var reason = !segmentPassed ? "outside-segment" : !distancePassed ? "distance-exceeded" : gateEnabled ? "ok" : "not-evaluated";
         var evaluationState = !gateEnabled ? "not-evaluated" : withinTolerance ? "pass" : "fail";
         var referenceKind = segment ? "segment" : "infinite-line";
+        const string signedConvention = "StartToEndLeftNormalImageYDown";
         var diag = CoordinateValidation.Diagnostics(Type,
             ("distance", distance), ("referenceKind", referenceKind), ("distanceTo", segment ? "segment" : "line"), ("signedDistance", signed),
             ("signedDistanceTo", "infiniteLine"), ("endpointDistance", endpointDistance), ("rawProjectionT", rawT), ("projectionT", t),
@@ -69,12 +70,13 @@ var point = context.Require<VisionPoint2D>("point"); var line = context.Require<
             ("maxDistance", maxDistance), ("requireWithinSegment", requireWithinSegment),
             ("sourceFrame", sourceFrame), ("sourceUnit", sourceUnit), ("unitCalibrated", !string.Equals(sourceUnit, "px", StringComparison.OrdinalIgnoreCase)),
             ("pixelUnitPolicy", pixelUnitPolicy), ("pixelUnitUncalibrated", pixelUnitUncalibrated), ("warningCount", warningCount),
-            ("signedConvention", "signed = left normal of Start->End in image coordinates (y down)"),
+            ("signedConvention", signedConvention),
             ("withinTolerance", withinTolerance), ("reason", reason), ("evaluationState", evaluationState));
         var outputs = new Dictionary<string, VisionValue> {
             ["distance"] = VisionValue.Double(distance), ["closestPoint"] = VisionValue.Point(closest), ["projectedPoint"] = VisionValue.Point(projected),
             // signedDistance/lineDistance 始终是无限直线垂距；segment 只在投影落在线段内时才有定义。
             ["signedDistance"] = VisionValue.Double(signed), ["lineDistance"] = VisionValue.Double(Math.Abs(signed)),
+            ["signedConvention"] = VisionValue.String(signedConvention),
             ["referenceKind"] = VisionValue.String(referenceKind), ["endpointDistance"] = VisionValue.Double(endpointDistance),
             ["projectionT"] = VisionValue.Double(t),
             ["rawProjectionT"] = VisionValue.Double(rawT), ["projectionClamped"] = VisionValue.Boolean(clamped), ["clampReason"] = VisionValue.String(clampReason),
@@ -98,6 +100,7 @@ var point = context.Require<VisionPoint2D>("point"); var line = context.Require<
             overlays.Add(new VisionOverlay("point-line-projection", VisionOverlayType.Line, X: point.X, Y: point.Y, X2: projected.X, Y2: projected.Y, Stroke: "#8c8c8c", StrokeWidth: 1, Label: "projection"));
         return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?> {
             ["distance"] = distance, ["segment"] = segment, ["referenceKind"] = referenceKind,
+            ["signedConvention"] = signedConvention,
             ["signedDistanceMeaning"] = "到无限直线的有向垂距", ["endpointDistance"] = endpointDistance,
             ["clampReason"] = clampReason,
             ["withinTolerance"] = withinTolerance, ["reason"] = reason, ["evaluationState"] = evaluationState,
@@ -132,6 +135,11 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
         if (!double.IsFinite(centerUncertainty) || centerUncertainty < 0
             || !double.IsFinite(radiusUncertainty) || radiusUncertainty < 0)
             throw new InvalidOperationException("measure.circleSpacing centerUncertaintyPx/radiusUncertaintyPx must be finite and >= 0.");
+        var zeroRadiusPolicy = (node.GetString("zeroRadiusPolicy", "reject") ?? "reject").Trim().ToLowerInvariant();
+        if (zeroRadiusPolicy is not ("allowpointcircle" or "reject"))
+            throw new InvalidOperationException("measure.circleSpacing zeroRadiusPolicy must be allowPointCircle or reject.");
+        var hasPointCircle = a.Radius == 0 || b.Radius == 0;
+        var pointCircleAllowed = !hasPointCircle || zeroRadiusPolicy == "allowpointcircle";
         var gapUncertainty = Math.Sqrt(2) * centerUncertainty + Math.Sqrt(2) * radiusUncertainty;
         var effectiveTolerance = tolerance + gapUncertainty;
         var externalGap = Math.Abs(centers - (a.Radius + b.Radius));
@@ -140,8 +148,9 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
         var boundariesIntersect = externalGap <= effectiveTolerance || internalTangent;
         var contained = !boundariesIntersect && centers < radiusDifference;
         var disksIntersect = centers <= a.Radius + b.Radius;
-        // A signed negative gap is not a physical clearance for contained disks.
-        var gapValid = !contained && !boundariesIntersect;
+        // Point-to-circumference gap equals centre distance when the allowed zero-radius
+        // circle is external. Contained/tangent point circles still have no clearance gap.
+        var gapValid = pointCircleAllowed && !contained && !boundariesIntersect;
         var gap = gapValid ? centers - a.Radius - b.Radius : double.NaN;
         var gapConfidenceLower = gapValid ? gap - gapUncertainty : double.NaN;
         var gapConfidenceUpper = gapValid ? gap + gapUncertainty : double.NaN;
@@ -195,10 +204,17 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
             ("externalGap", externalGap), ("internalGap", internalGap), ("radiusA", a.Radius), ("radiusB", b.Radius),
             ("minGap", minGap), ("maxGap", maxGap), ("maxCenterDistance", maxCenterDistance),
             ("toleranceEnabled", toleranceEnabled), ("withinTolerance", withinTolerance),
+            ("hasPointCircle", hasPointCircle), ("zeroRadiusPolicy", zeroRadiusPolicy),
+            ("pointCircleAllowed", pointCircleAllowed),
+            ("gapDefinition", "centerDistance - radiusA - radiusB; only for non-contained, non-intersecting circles (allowed point circles included)"),
             ("reason", toleranceReason), ("evaluationState", evaluationState));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue> {
             ["centerDistance"] = VisionValue.Double(centers), ["gap"] = VisionValue.Double(gap),
             ["gapValid"] = VisionValue.Boolean(gapValid),
+            ["hasPointCircle"] = VisionValue.Boolean(hasPointCircle),
+            ["zeroRadiusPolicy"] = VisionValue.String(zeroRadiusPolicy == "allowpointcircle" ? "allowPointCircle" : "reject"),
+            ["pointCircleAllowed"] = VisionValue.Boolean(pointCircleAllowed),
+            ["gapDefinition"] = VisionValue.String("centerDistance - radiusA - radiusB; only for non-contained, non-intersecting circles (allowed point circles included)"),
             ["measurement"] = VisionValue.Measurement(new VisionMeasurement(gap, "px", "minimumCircumferenceGap")),
             ["relation"] = VisionValue.String(relation), ["overlapping"] = VisionValue.Boolean(disksIntersect && !boundariesIntersect),
             ["disksIntersect"] = VisionValue.Boolean(disksIntersect), ["boundariesIntersect"] = VisionValue.Boolean(boundariesIntersect),
@@ -216,6 +232,7 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
             ["denseResampleRequired"] = VisionValue.Boolean(denseResampleRequired),
             ["diagnostics"] = VisionValue.String(diag) },
             new Dictionary<string, object?> { ["centerDistance"] = centers, ["gap"] = gap, ["gapValid"] = gapValid,
+                ["hasPointCircle"] = hasPointCircle, ["zeroRadiusPolicy"] = zeroRadiusPolicy, ["pointCircleAllowed"] = pointCircleAllowed,
                 ["overlapping"] = disksIntersect && !boundariesIntersect, ["disksIntersect"] = disksIntersect,
                 ["boundariesIntersect"] = boundariesIntersect, ["contained"] = contained, ["relation"] = relation,
                 ["minGap"] = minGap, ["maxGap"] = maxGap, ["maxCenterDistance"] = maxCenterDistance,
@@ -231,7 +248,10 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
 
 internal static class MultiPointFit
 {
-    public static VisionPoint2D[] Read(NodeExecutionContext context, CancellationToken cancellationToken, int minimumCount = 2)
+    public static (int SourceIndex, VisionPoint2D Point)[] ReadEntries(
+        NodeExecutionContext context,
+        CancellationToken cancellationToken,
+        int minimumCount = 2)
     {
         var inputs = new SortedDictionary<int, VisionPoint2D>();
         foreach (var (name, value) in context.Inputs)
@@ -246,11 +266,13 @@ internal static class MultiPointFit
                 throw new InvalidOperationException("Fit points must have finite coordinates.");
             if (!inputs.TryAdd(index, point)) throw new InvalidOperationException($"Fit input point{index} was supplied more than once.");
         }
-        var points = inputs.Values.ToArray();
-        if (points.Length < minimumCount)
+        if (inputs.Count < minimumCount)
             throw new InvalidOperationException($"Connect at least {minimumCount} point inputs (point1 through point12).");
-        return points;
+        return inputs.Select(pair => (pair.Key, pair.Value)).ToArray();
     }
+
+    public static VisionPoint2D[] Read(NodeExecutionContext context, CancellationToken cancellationToken, int minimumCount = 2)
+        => ReadEntries(context, cancellationToken, minimumCount).Select(entry => entry.Point).ToArray();
 
     // Production path: JLVision FitLineContourXld / FitCircleContourXld, then MAD residual
     // metrics (inlier count / RMS / max) in managed code. GeometryFitting remains available
@@ -523,11 +545,15 @@ public sealed class FitLineNode : IVisionNodeExecutor
         // 固定 2px 种子门限在不同分辨率/亚像素噪声下不可解释：显式参数优先，其次从 maxRmsError 推导。
         var seedThreshold = seedThresholdParameter > 0 ? seedThresholdParameter : maxRms > 0 ? Math.Max(maxRms, 0.75) : 2;
         var seedThresholdSource = seedThresholdParameter > 0 ? "parameter" : maxRms > 0 ? "maxRmsError" : "default";
-        var points = MultiPointFit.Read(context, cancellationToken);
+        var pointEntries = MultiPointFit.ReadEntries(context, cancellationToken);
+        var points = pointEntries.Select(entry => entry.Point).ToArray();
         // 重复点会隐式增加权重：默认只报告，选择 dedupe 时按坐标去重后再拟合。
         var duplicatePointPolicy = (node.GetString("duplicatePointPolicy", "report") ?? "report").Trim().ToLowerInvariant();
         if (duplicatePointPolicy is not ("report" or "dedupe"))
             throw new InvalidOperationException("measure.fitLine duplicatePointPolicy must be report or dedupe.");
+        var maxEvidencePoints = node.GetInt("maxEvidencePoints", 256);
+        if (maxEvidencePoints is < 1 or > 512)
+            throw new InvalidOperationException("measure.fitLine maxEvidencePoints must be within 1..512.");
         var distinctPoints = points.Distinct().ToArray();
         var duplicatePointCount = points.Length - distinctPoints.Length;
         var fitPoints = duplicatePointPolicy == "dedupe" ? distinctPoints : points;
@@ -549,6 +575,24 @@ public sealed class FitLineNode : IVisionNodeExecutor
         var axial = length < 1e-12 ? 0 : ((points[^1].X - points[0].X) * dx + (points[^1].Y - points[0].Y) * dy) / length;
         var directionSign = axial >= 0 ? 1 : -1;
         var evaluationState = !gatesEnabled ? "not-evaluated" : found ? "pass" : "fail";
+        // Source indices are one-based input slot numbers (point1..point12). Every residual
+        // is perpendicular to the final fitted line; dedupe still reports every source slot.
+        var evidence = new List<object>(pointEntries.Length);
+        var inlierSources = new List<int>();
+        var outlierSources = new List<int>();
+        foreach (var entry in pointEntries)
+        {
+            var sourceIndex = entry.SourceIndex;
+            var point = entry.Point;
+            var residual = Math.Abs((point.X - line.Start.X) * dy - (point.Y - line.Start.Y) * dx) / length;
+            var isInlier = residual <= seedThreshold;
+            (isInlier ? inlierSources : outlierSources).Add(sourceIndex);
+            evidence.Add(new { sourceIndex, sourcePort = $"point{sourceIndex}", residual, isInlier });
+        }
+        var inlierSourcesJson = System.Text.Json.JsonSerializer.Serialize(inlierSources.Take(maxEvidencePoints).ToArray());
+        var outlierSourcesJson = System.Text.Json.JsonSerializer.Serialize(outlierSources.Take(maxEvidencePoints).ToArray());
+        var pointResidualsJson = System.Text.Json.JsonSerializer.Serialize(evidence.Take(maxEvidencePoints).ToArray());
+        var evidenceTruncated = points.Length > maxEvidencePoints;
         var diag = CoordinateValidation.Diagnostics(Type,
             ("pointCount", points.Length), ("inlierCount", fit.InlierCount), ("outlierCount", outliers), ("inlierRatio", inlierRatio),
             ("rmsError", fit.RmsError), ("maxError", fit.MaxError), ("allPointRmsError", allPointRms),
@@ -557,6 +601,10 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ("seedInlierThresholdPx", seedThreshold), ("seedThresholdSource", seedThresholdSource),
             ("duplicatePointPolicy", duplicatePointPolicy), ("duplicatePointCount", duplicatePointCount),
             ("fitPointCount", fitPoints.Length),
+            ("evidenceClassificationThresholdPx", seedThreshold), ("sourceIndexBase", 1),
+            ("maxEvidencePoints", maxEvidencePoints), ("evidenceTruncated", evidenceTruncated),
+            ("inlierSourceIndicesTruncated", inlierSources.Count > maxEvidencePoints),
+            ("outlierSourceIndicesTruncated", outlierSources.Count > maxEvidencePoints),
             ("length", line.Length), ("angleDeg", line.AngleDeg), ("angleMod180", angleMod180), ("directionSign", directionSign),
             ("polarityKnown", true));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
@@ -568,6 +616,12 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ["inlierRatio"] = VisionValue.Double(inlierRatio), ["found"] = VisionValue.Boolean(found), ["reason"] = VisionValue.String(reason),
             ["duplicatePointCount"] = VisionValue.Integer(duplicatePointCount), ["fitPointCount"] = VisionValue.Integer(fitPoints.Length),
             ["duplicatePointPolicy"] = VisionValue.String(duplicatePointPolicy),
+            ["inlierSourceIndicesJson"] = VisionValue.String(inlierSourcesJson),
+            ["outlierSourceIndicesJson"] = VisionValue.String(outlierSourcesJson),
+            ["pointResidualsJson"] = VisionValue.String(pointResidualsJson),
+            ["evidenceTruncated"] = VisionValue.Boolean(evidenceTruncated),
+            ["evidenceClassificationThresholdPx"] = VisionValue.Double(seedThreshold),
+            ["maxEvidencePoints"] = VisionValue.Integer(maxEvidencePoints),
             ["evaluationState"] = VisionValue.String(evaluationState), ["diagnostics"] = VisionValue.String(diag)
         }, new Dictionary<string, object?>
         {
@@ -575,6 +629,9 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ["angleMod180"] = Math.Round(angleMod180, 6), ["directionSign"] = directionSign,
             ["seedInlierThresholdPx"] = Math.Round(seedThreshold, 6), ["seedThresholdSource"] = seedThresholdSource,
             ["duplicatePointPolicy"] = duplicatePointPolicy, ["duplicatePointCount"] = duplicatePointCount, ["fitPointCount"] = fitPoints.Length,
+            ["inlierSourceIndicesJson"] = inlierSourcesJson, ["outlierSourceIndicesJson"] = outlierSourcesJson,
+            ["pointResidualsJson"] = pointResidualsJson, ["evidenceTruncated"] = evidenceTruncated,
+            ["maxEvidencePoints"] = maxEvidencePoints,
             ["rmsError"] = Math.Round(fit.RmsError, 4), ["maxError"] = Math.Round(fit.MaxError, 4), ["allPointRmsError"] = Math.Round(allPointRms, 4),
             ["inlierCount"] = fit.InlierCount, ["inlierRatio"] = Math.Round(inlierRatio, 6),
             ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState, ["diagnostics"] = diag
@@ -594,7 +651,7 @@ public sealed class FitCircleNode : IVisionNodeExecutor
         var maxRms = node.GetDouble("maxRmsError", 0); if (!double.IsFinite(maxRms) || maxRms < 0) throw new InvalidOperationException("measure.fitCircle maxRmsError must be finite and >= 0 (0 disables the gate).");
         var minInlierCount = node.GetInt("minInlierCount", 0); if (minInlierCount < 0) throw new InvalidOperationException("measure.fitCircle minInlierCount must be >= 0 (0 disables the gate).");
         var minInlierRatio = node.GetDouble("minInlierRatio", 0); if (!double.IsFinite(minInlierRatio) || minInlierRatio is < 0 or > 1) throw new InvalidOperationException("measure.fitCircle minInlierRatio must be within 0..1 (0 disables the gate).");
-        var seedToleranceParameter = node.GetDouble("seedInlierThresholdPx", 0);
+        var seedToleranceParameter = node.GetDouble("seedInlierThresholdPx", 2);
         if (!double.IsFinite(seedToleranceParameter) || seedToleranceParameter is < 0 or > 100)
             throw new InvalidOperationException("measure.fitCircle seedInlierThresholdPx must be within 0..100 (0 uses the 2 px default).");
         var seedAttemptsParameter = node.GetInt("seedAttempts", 0);

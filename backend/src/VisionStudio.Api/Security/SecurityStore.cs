@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -11,6 +12,19 @@ namespace VisionStudio.Api.Security;
 public sealed class SecurityStore(IVisionStudioDbFactory dbFactory, IOptions<SecurityOptions> options)
 {
     private readonly SecurityOptions _options = options.Value;
+
+    /// <summary>
+    /// 会话解析缓存（2026-12-01）。此前每个 API 请求都要做一次 sessions⋈users 的 join 查询：
+    /// HMI 的多面板轮询 + WebSocket 重连会把它放大成持续的 SQLite 压力。
+    ///
+    /// 权衡：TTL 只有 5 秒，且登出、禁用用户、改密、重置口令四条路径都会显式失效，
+    /// 所以"已撤销的会话仍可用"的窗口不超过一次 TTL，且仅对未被显式失效的路径存在。
+    /// 键是 token 的 SHA-256（与数据库列一致），缓存不持有明文 token。
+    /// </summary>
+    private readonly ConcurrentDictionary<string, CachedSession> _sessionCache = new(StringComparer.Ordinal);
+    private const int SessionCacheTtlMs = 5_000;
+
+    private sealed record CachedSession(SecurityUserDto User, long ExpiresAtMs);
 
     public SecurityStore(SqliteMetadataDatabase database, IOptions<SecurityOptions> options)
         : this(new VisionStudioDbFactory(database), options)
@@ -154,6 +168,9 @@ public sealed class SecurityStore(IVisionStudioDbFactory dbFactory, IOptions<Sec
     {
         var now = DateTimeOffset.UtcNow;
         var tokenHash = HashToken(token);
+        if (_sessionCache.TryGetValue(tokenHash, out var cached) && Environment.TickCount64 < cached.ExpiresAtMs)
+            return cached.User;
+
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var user = await (
             from s in db.SecuritySessions
@@ -161,13 +178,21 @@ public sealed class SecurityStore(IVisionStudioDbFactory dbFactory, IOptions<Sec
             where s.TokenHash == tokenHash && s.RevokedAt == null && s.ExpiresAt > now && u.Enabled
             select u)
             .FirstOrDefaultAsync(ct);
-        return user is null ? null : ToUserDto(user);
+        if (user is null)
+        {
+            _sessionCache.TryRemove(tokenHash, out _);
+            return null;
+        }
+        var dto = ToUserDto(user);
+        _sessionCache[tokenHash] = new CachedSession(dto, Environment.TickCount64 + SessionCacheTtlMs);
+        return dto;
     }
 
     public async Task LogoutAsync(string token, CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;
         var tokenHash = HashToken(token);
+        _sessionCache.TryRemove(tokenHash, out _);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await db.SecuritySessions
             .Where(x => x.TokenHash == tokenHash && x.RevokedAt == null)
@@ -293,12 +318,23 @@ public sealed class SecurityStore(IVisionStudioDbFactory dbFactory, IOptions<Sec
         return ToUserDto(entity);
     }
 
-    private static async Task RevokeUserSessionsAsync(VisionStudioDbContext db, string id, CancellationToken ct)
+    private async Task RevokeUserSessionsAsync(VisionStudioDbContext db, string id, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
         await db.SecuritySessions
             .Where(x => x.UserId == id && x.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
+        // 撤销必须同步失效内存缓存，否则被禁用/改密的账号仍能用旧 cookie 走完一个 TTL。
+        // 这里在事务提交前清空：提交失败只会多一次回查，方向是安全的。
+        InvalidateUserSessionCache(id);
+    }
+
+    /// <summary>清除某个用户全部会话的缓存条目（登出走单 token 重载）。</summary>
+    private void InvalidateUserSessionCache(string userId)
+    {
+        foreach (var entry in _sessionCache)
+            if (string.Equals(entry.Value.User.Id, userId, StringComparison.Ordinal))
+                _sessionCache.TryRemove(entry.Key, out _);
     }
 
     private static SecurityUserDto ToUserDto(SecurityUserEntity e)

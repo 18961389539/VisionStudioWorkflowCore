@@ -391,7 +391,8 @@ public static class MeasurementGapCatalog
              new("outsideDiameter", VisionDataType.Double), new("rootDiameter", VisionDataType.Double),
              new("circularPitch", VisionDataType.Double), new("spanTeeth", VisionDataType.Integer),
              new("spanLength", VisionDataType.Double), new("pinDiameter", VisionDataType.Double),
-             new("measurementOverPins", VisionDataType.Double), new("baseToothThickness", VisionDataType.Double),
+             new("calculatedMeasurementOverPins", VisionDataType.Double, Required: false), new("overPinsIsMeasured", VisionDataType.Boolean, Required: false),
+             new("baseToothThickness", VisionDataType.Double),
              new("autoPinDiameter", VisionDataType.Double, Required: false), new("pinDiameterSource", VisionDataType.String, Required: false),
              new("formulaStandard", VisionDataType.String), new("formulaVersion", VisionDataType.String),
              new("spanTeethSelection", VisionDataType.String), new("profileShiftApplied", VisionDataType.Boolean),
@@ -427,7 +428,7 @@ public static class MeasurementGapCatalog
                 new("unit", "Unit Label", "text", "mm", Group: "Reporting",
                     Description: "One unit contract for module and pinDiameter; no conversion is applied. unit=px sets dimensionalUseAllowed=false."),
             ],
-            "Closed-form spur-gear geometry from module, tooth count and pressure angle: pitch/base/outside/root diameters, circular pitch, span length W_k with its k, and measurement over pins. Combinations are validated before evaluation (tip/root relation, span teeth, involute domain and derived pin diameter); unusable combinations return found=false / reason=invalid-gear-combination with the offending values. module and pinDiameter share the unit label echoed on the result. This is arithmetic, not vision — no input ports, deterministic output. formulaStandard/formulaVersion (ISO 21771 simplified involute, gear-math-v1), spanTeethSelection, profileShiftApplied, helixAngleDeg=0/helixAssumedZero and formulaAuditJson record the formula assumptions and every intermediate term so two recipes can be audited. Helical gears are out of scope (helix angle assumed 0).", "builtin",
+            "Closed-form spur-gear geometry from module, tooth count and pressure angle: pitch/base/outside/root diameters, circular pitch, span length W_k with its k, and calculated measurement over pins (theoretical, never a measured value; overPinsIsMeasured=false). Combinations are validated before evaluation (tip/root relation, span teeth, involute domain and derived pin diameter); unusable combinations return found=false / reason=invalid-gear-combination with the offending values. module and pinDiameter share the unit label echoed on the result. This is arithmetic, not vision — no input ports, deterministic output. formulaStandard/formulaVersion (ISO 21771 simplified involute, gear-math-v1), spanTeethSelection, profileShiftApplied, helixAngleDeg=0/helixAssumedZero and formulaAuditJson record the formula assumptions and every intermediate term so two recipes can be audited. Helical gears are out of scope (helix angle assumed 0).", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
 
         // ── P1：公差叠加 ─────────────────────────────────────────────
@@ -444,7 +445,8 @@ public static class MeasurementGapCatalog
              new("assumptionsDeclared", VisionDataType.Boolean), new("nominalSource", VisionDataType.String),
              new("connectionMask", VisionDataType.String), new("contributorSigmasJson", VisionDataType.String),
              new("evaluationState", VisionDataType.String), new("reason", VisionDataType.String),
-             new("contributionsJson", VisionDataType.String), new("withinTolerance", VisionDataType.Boolean), Diagnostics, Next
+             new("contributionsJson", VisionDataType.String), new("contributionSchemaVersion", VisionDataType.Integer),
+             new("withinTolerance", VisionDataType.Boolean), Diagnostics, Next
                 ,new("rssMean", VisionDataType.Double, Required: false),],
             [
                 new("contributionsJson", "Contributions JSON", "textarea",
@@ -455,7 +457,7 @@ public static class MeasurementGapCatalog
                 [
                     new("Worst case (arithmetic)", "worstCase"),
                     new("Statistical (RSS)", "rss")
-                ], Description: "Worst case combines all signed tolerance bounds. RSS estimates symmetric limits around nominal assuming independent contributors with each full tolerance width treated as six sigma."),
+                ], Description: "Worst case combines all signed tolerance bounds. RSS treats each full tolerance width as six sigma and requires independent contributors; asymmetric plus/minus values shift the RSS center, and the reported limits surround that shifted mean."),
                 new("gateMode", "Acceptance Basis", "select", "nominal", Group: "Limits",
                     Options: [new("Nominal Only", "nominal"), new("Full Calculated Interval", "interval")],
                     Description: "Check either the chain nominal or both calculated bounds against the target tolerance."),
@@ -464,13 +466,13 @@ public static class MeasurementGapCatalog
                 new("tolerance", "Tolerance", "number", 0, 0, 1000000, .001, Group: "Limits",
                     Description: "Allowed absolute deviation from the target in the chain's unit. 0 disables the gate."),
                 new("unit", "Unit Label", "text", "mm", Group: "Reporting",
-                    Description: "Report the unit used by the inputs. Up to 16 characters. Values are used as supplied."),
+                    Description: "Required non-empty unit used by the inputs (1..16 characters). Values are used as supplied; blank units are rejected."),
                 new("assumeIndependent", "Assume Independent (RSS)", "boolean", false, Group: "Statistical",
                     Description: "Declares that the contributors are statistically independent. Required for an RSS result to be usable for release."),
                 new("assumeSixSigma", "Assume Six Sigma (RSS)", "boolean", false, Group: "Statistical",
                     Description: "Declares that each full tolerance width equals six sigma (three per side). Required for an RSS result to be usable for release."),
             ],
-            "Combines a one-dimensional tolerance chain using worst-case or RSS limits. Reports the limit model, which values were checked against the target, the resulting margin and the input unit. Optional inputs a through f replace the first six nominal values; nominalSource (json|ports|mixed) and connectionMask record where each nominal came from, and contributorSigmasJson publishes the per-contributor sigma conversion. RSS treats every full width as six sigma and assumes independent contributors: unless assumeIndependent and assumeSixSigma are both declared, withinTolerance stays false with evaluationState=not-evaluated and reason=assumptions-undeclared, so the numbers are reported but never silently released.", "builtin",
+            "Combines a one-dimensional tolerance chain using worst-case or RSS limits. Reports the limit model, which values were checked against the target, the resulting margin and the input unit. Optional inputs a through f replace the first six nominal values; nominalSource (json|ports|mixed) and connectionMask record where each nominal came from, and contributorSigmasJson publishes the per-contributor sigma conversion. contributionsJson entries carry schemaVersion=1 and unit; contributionSchemaVersion publishes the same version on the node result. RSS treats every full width as six sigma and assumes independent contributors; asymmetric plus/minus values shift the RSS center before limits are calculated. Unless assumeIndependent and assumeSixSigma are both declared, withinTolerance stays false with evaluationState=not-evaluated and reason=assumptions-undeclared, so the numbers are reported but never silently released.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
 
         // ── P2：多基准基准系 ─────────────────────────────────────────

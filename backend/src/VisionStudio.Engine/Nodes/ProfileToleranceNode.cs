@@ -56,8 +56,9 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
             throw new InvalidOperationException(
                 "tolerance.profile requires exactly one nominal: nominalLine or nominalCircle.");
 
-        var gateEnabled = tolerance > 0;
         var measurementOnly = node.GetBool("measurementOnly", false);
+        // measurementOnly 是"只报告不判定"：即使 tolerance>0 也不得产出 pass/fail 判定。
+        var gateEnabled = tolerance > 0 && !measurementOnly;
         // tolerance=0 不再静默算合格：报告场景必须显式声明 measurementOnly，避免配方漏配公差被当成 PASS。
         if (!gateEnabled && !measurementOnly)
             throw new InvalidOperationException(
@@ -65,10 +66,26 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
         var unit = node.GetString("unit", "px").Trim();
         if (unit.Length is < 1 or > 16)
             throw new InvalidOperationException("tolerance.profile unit must be 1..16 characters (label only, no conversion).");
-        // 非 px 标签本身不构成标定证据；没有真实尺度来源时只允许量测报告。
-        if (!string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase) && !measurementOnly)
+        // 标定来源必须是真实标定/变换溯源（px→物理的 VisionTransform2D，携带来源/尺度/坐标系）；
+        // unit 标签本身不构成标定证据，没有真实尺度来源时只允许量测报告。
+        var calibrationConnected = context.TryGetValue("calibration", out var calibrationValue);
+        var calibrationSource = string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase) ? "pixel-uncalibrated" : "declared-unit";
+        if (calibrationConnected)
+        {
+            var calibration = calibrationValue.Require<VisionTransform2D>("calibration");
+            CoordinateValidation.ValidateTransform(calibration, "tolerance.profile.calibration");
+            if (!string.Equals(calibration.SourceUnit, "px", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(calibration.TargetUnit, "px", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    "tolerance.profile.calibration must map pixel coordinates to a physical unit (sourceUnit=px, targetUnit=physical).");
+            if (!string.Equals(calibration.TargetUnit, unit, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"tolerance.profile unit '{unit}' does not match calibration target unit '{calibration.TargetUnit}'. Align the unit label with the calibration provenance.");
+            calibrationSource = $"transform:{calibration.SourceFrame}->{calibration.TargetFrame}";
+        }
+        if (!string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase) && !measurementOnly && !calibrationConnected)
             throw new InvalidOperationException(
-                $"tolerance.profile.unit-not-calibrated: unit '{unit}' is a label only. Connect calibrated samples in the same unit and keep px here, or set measurementOnly=true to report without a judgement.");
+                $"tolerance.profile.unit-not-calibrated: unit '{unit}' is a label only. Wire a calibration transform (px -> {unit}) carrying real scale/frame provenance, keep px here, or set measurementOnly=true to report without a judgement.");
 
         var deviations = new double[samples.Count];
         var parameters = new double[samples.Count];
@@ -235,7 +252,6 @@ public sealed class ProfileToleranceNode : IVisionNodeExecutor
             : denseResampleRequired ? "dense-resample-required"
             : "ok";
         var evaluationState = !gateEnabled ? "not-evaluated" : within ? "pass" : "fail";
-        var calibrationSource = unit.Equals("px", StringComparison.OrdinalIgnoreCase) ? "pixel-uncalibrated" : "declared-unit";
         var worstPoint = samples[worstPointIndex];
 
         var diagnostics = CoordinateValidation.Diagnostics(

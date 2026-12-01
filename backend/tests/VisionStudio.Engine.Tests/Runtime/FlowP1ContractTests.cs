@@ -40,6 +40,58 @@ public sealed class FlowP1ContractTests
     }
 
     [Fact]
+    public async Task IfBoolean_StrictLabelsControlsBlankLabels()
+    {
+        var node = new BooleanIfConditionNode();
+        var strict = Definition("flow.ifBoolean", new { trueLabel = "   ", falseLabel = "no", strictLabels = true });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            node.ExecuteAsync(Context(("condition", VisionValue.Boolean(true))), strict, CancellationToken.None).AsTask());
+
+        var relaxed = Definition("flow.ifBoolean", new { trueLabel = "   ", falseLabel = "no", strictLabels = false });
+        var result = await node.ExecuteAsync(Context(("condition", VisionValue.Boolean(true))), relaxed, CancellationToken.None);
+        Assert.Equal(string.Empty, result.Outputs["branch"].Require<string>("branch"));
+    }
+
+    [Theory]
+    [InlineData("trueLabel", "accepted\n", false)]
+    [InlineData("falseLabel", "accepted\n", true)]
+    [InlineData("trueLabel", "accepted\u001b", true)]
+    [InlineData("falseLabel", "accepted\u001b", false)]
+    public void IfBoolean_CompileRejectsControlCharactersRegardlessOfStrictLabels(string parameter, string label, bool strictLabels)
+    {
+        var parameters = new Dictionary<string, object>
+        {
+            ["trueLabel"] = "yes", ["falseLabel"] = "no", ["strictLabels"] = strictLabels, [parameter] = label
+        };
+        var workflow = new WorkflowDefinition("if-control", "If control",
+            [Node("source", "test.boolSource"), Node("if", "flow.ifBoolean", JsonSerializer.Serialize(parameters))],
+            [C("source-if", "source", "next", "if"), D("condition", "source", "condition", "if", "condition")]);
+        var compiler = new VisionWorkflowCompiler(Registry());
+
+        var error = Assert.Throws<InvalidOperationException>(() => compiler.Compile(workflow));
+
+        Assert.Contains(parameter, error.Message);
+        Assert.Contains("C0 control characters or DEL", error.Message);
+    }
+
+    [Fact]
+    public async Task IfBoolean_BranchIdIsStableWhenDisplayLabelsChange()
+    {
+        var node = new BooleanIfConditionNode();
+        var definition = Definition("flow.ifBoolean", new Dictionary<string, object>
+        {
+            ["trueLabel"] = "ACCEPT", ["falseLabel"] = "REJECT", ["strictLabels"] = true
+        });
+        var accepted = await node.ExecuteAsync(Context(("condition", VisionValue.Boolean(true))), definition, CancellationToken.None);
+        var rejected = await node.ExecuteAsync(Context(("condition", VisionValue.Boolean(false))), definition, CancellationToken.None);
+        Assert.Equal("ACCEPT", accepted.Outputs["branch"].Require<string>("branch"));
+        Assert.Equal("true", accepted.Outputs["branchId"].Require<string>("branchId"));
+        Assert.Equal("REJECT", rejected.Outputs["branch"].Require<string>("branch"));
+        Assert.Equal("false", rejected.Outputs["branchId"].Require<string>("branchId"));
+    }
+
+    [Fact]
     public async Task Switch_RejectsComplexValuesAndFormatsScalarsInvariantly()
     {
         var node = new SwitchNode();

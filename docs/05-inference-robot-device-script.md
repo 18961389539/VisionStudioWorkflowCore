@@ -4,6 +4,7 @@
 > **P1 收口状态（2026-11-30 复核）**：
 > P1 34 条 → ✅ 已复核 33 · 🟡 未闭环 1。
 > 逐条状态与证据见 [07-p1-status-matrix.md](07-p1-status-matrix.md)。
+> **P2 收口状态（2026-11-30）**：P2 3 条 → ✅ 已闭环 3；证据见 [08-p2-status-matrix.md](08-p2-status-matrix.md)。
 
 
 
@@ -29,7 +30,7 @@
 ### `inference.classification` — 图像分类
 - **P1｜建议**：创建视图/输入张量前校验单一输入、float32、NCHW、3 通道和固定 H/W 与参数一致。
 - **P1｜建议**：batch 输出不符合 [N,C] 或 [N,C,1,1] 时判定模型违约，不静默逐视图回退。
-- **P2｜建议**：模型缓存键加入内容哈希或资产版本，避免同路径/长度/时间戳替换仍命中旧会话。
+- **P2｜已闭环**：模型缓存键加入内容哈希或资产版本，避免同路径/长度/时间戳替换仍命中旧会话。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/OnnxRuntimeInferenceCore.cs:13,61,110`；`backend/src/VisionStudio.Engine/Nodes/InferenceNodes.cs:74-102`；`backend/tests/VisionStudio.Engine.Tests/Batch/Batch3RecognitionNodeTests.cs:236-257`。
 - **验收**：NHWC、非 float32、固定尺寸冲突在分配前失败；错误 batch 输出不隐式回退；替换模型重新加载。
 
@@ -42,7 +43,7 @@
 ### `inference.instanceSegmentation` — 实例分割
 - **P1｜建议**：增加稳定实例 ID 和逐实例 mask/runs 输出。composite mask 同类实例按最高分覆盖是已定义策略，但消费者需要逐实例证据。
 - **P1｜建议**：mask 合成前检查框中心/宽高、系数和中间值有限正尺寸；取消检查下沉到全分辨率循环。
-- **P2｜建议**：输出名无法按形状区分时要求显式命名，不仅依赖“前两个输出”。
+- **P2｜已闭环**：输出名无法按形状区分时要求显式命名，不仅依赖“前两个输出”。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/InferenceNodes.Segmentation.cs:246,264,306,347,369-419`；`backend/tests/VisionStudio.Engine.Tests/Vision/InferenceNodeOnnxTests.cs:59`。
 - **验收**：两个同类实例可分别取得 mask/ID；NaN、负宽高和超限系数提前失败；4K 合成可取消。
 
@@ -136,7 +137,7 @@
 ### `device.writeTag` — 写入设备标签
 - **P1｜建议**：写后读回放入同一设备命令临界区，避免竞争写插入验证窗口。
 - **P1｜建议**：增加 writeOutcome，并允许“必须确认否则失败”；当前 confirmed=false 仍可能作为正常节点成功。节点已 retryAllowed=false，不应误报为自动重试。
-- **P2｜建议**：为需要恢复的非幂等写入提供显式幂等键或人工核对，不进入自动重试。
+- **P2｜已闭环**：为需要恢复的非幂等写入提供显式幂等键或人工核对，不进入自动重试。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/DeviceNodes.cs:164-208`；`backend/src/VisionStudio.Engine/Device/DeviceManager.cs:250-282`；`backend/tests/VisionStudio.Engine.Tests/Devices/DeviceRobotP0SafetyTests.cs:65`。
 - **验收**：竞争写不插入验证；未确认有显式分支/失败；手动重放有审计身份。
 

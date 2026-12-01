@@ -4,7 +4,8 @@ import json
 import re
 from .context import AuditContext
 
-EXPECTED_ROUTE_COUNT = 358
+# 随端点增长同步（2026-12-01）：Endpoints 模块真实映射均为唯一路由，无重复/临时路由。
+EXPECTED_ROUTE_COUNT = 377
 
 
 def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
@@ -98,7 +99,9 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
             ctx.fail(f"Duplicate API contract entry: {pair}")
         seen_contract.add(pair)
         method = pair[0].capitalize()
-        if f'app.Map{method}("{pair[1]}"' not in endpoint_sources_normalized:
+        # 端点模块既可能直接在 app 上映射，也可能先 MapGroup 再用 group/api 变量映射；
+        # 契约检查只关心"这个路由在端点模块里真实映射过"，不约束接收者变量名。
+        if f'.Map{method}("{pair[1]}"' not in endpoint_sources_normalized:
             ctx.fail(f"Contract endpoint is not mapped in endpoint modules: {pair[0].upper()} {pair[1]}")
     ctx.ok(f"API contract endpoints: {len(seen_contract)}")
 

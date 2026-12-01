@@ -217,6 +217,29 @@ public sealed class MetrologyResultNodeTests
         Assert.Equal(cancellation.Token, error.CancellationToken);
     }
 
+    [Fact]
+    public async Task VersionedManifest_PreservesFailureReasonsAndUnknownQuality()
+    {
+        VisionMetrologyResult[] results =
+        [
+            new(0, "add", "line", false, QualityStatus: "add-failure", QualityKnown: false),
+            new(1, "ellipse", "ellipse", true, Center: new(10, 20),
+                Rectangle: new VisionRectangle2D(10, 20, 8, 4, 15), QualityStatus: "unknown", QualityKnown: false),
+            new(2, "bad-fit", "circle", true, Center: new(0, 0), Circle: new(0, 0, 2),
+                ResidualPx: 1.2, QualityStatus: "residual-exceeded", QualityKnown: true)
+        ];
+        var result = await new MetrologyResultNode().ExecuteAsync(Ctx(results), Def("""{"index":1}"""), default);
+        using var manifest = JsonDocument.Parse(result.Outputs["resultsJson"].Require<string>("resultsJson"));
+        Assert.Equal(1, manifest.RootElement.GetProperty("schemaVersion").GetInt32());
+        var items = manifest.RootElement.GetProperty("results").EnumerateArray().ToArray();
+        Assert.Contains("add-failure", items[0].GetProperty("failureReasons").EnumerateArray().Select(value => value.GetString()));
+        Assert.Contains("quality-unknown", items[1].GetProperty("failureReasons").EnumerateArray().Select(value => value.GetString()));
+        Assert.Contains("residual-exceeded", items[2].GetProperty("failureReasons").EnumerateArray().Select(value => value.GetString()));
+        Assert.True(result.Outputs["found"].Require<bool>("found"));
+        Assert.True(result.Outputs["geometryValid"].Require<bool>("found"));
+        Assert.False(result.Outputs["qualityKnown"].Require<bool>("qualityKnown"));
+    }
+
     private sealed class CancelDuringRead(CancellationTokenSource cancellation) : IReadOnlyList<VisionMetrologyResult>
     {
         public int Count => 2;

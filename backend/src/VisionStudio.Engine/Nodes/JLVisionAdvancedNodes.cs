@@ -109,6 +109,9 @@ public sealed class JLVisionFeatureExtractNode : IVisionNodeExecutor
         if(!allowed.Contains("completeJunctions")&&!node.GetBool("completeJunctions",true)) irrelevant=[..irrelevant,"completeJunctions"];
         if(!allowed.Contains("polarity")&&node.GetString("polarity","light")!="light") irrelevant=[..irrelevant,"polarity"];
         if(!allowed.Contains("lineModel")&&node.GetString("lineModel","bar-shaped")!="bar-shaped") irrelevant=[..irrelevant,"lineModel"];
+        // Only the two corner operators consume selectedIndex. Elsewhere zero is an
+        // explicitly ignored default; any non-default selection is a contract error.
+        if(!allowed.Contains("selectedIndex")&&AdvancedJl.Integer(node,"selectedIndex",0)!=0) irrelevant=[..irrelevant,"selectedIndex"];
         if(irrelevant.Length>0) throw new InvalidOperationException($"jlvision.featureExtract operator='{operation}' rejects irrelevant non-default parameters: {string.Join(",",irrelevant)}; effective: {string.Join(",",allowed)}.");
     }
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
@@ -153,7 +156,15 @@ public sealed class JLVisionFeatureExtractNode : IVisionNodeExecutor
                     using (rj) using (cj) using (rrj) using (rcj) using (ccj) using (ra) using (ca) using (rra) using (rca) using (cca)
                     {
                         points.AddRange(AdvancedJl.Points(rj, cj)); points.AddRange(AdvancedJl.Points(ra, ca));
-                        details = new { junctionCount = rj.Length, areaCount = ra.Length, covarianceJunctions = new[] { AdvancedJl.TupleNumbers(rrj), AdvancedJl.TupleNumbers(rcj), AdvancedJl.TupleNumbers(ccj) }, covarianceAreas = new[] { AdvancedJl.TupleNumbers(rra), AdvancedJl.TupleNumbers(rca), AdvancedJl.TupleNumbers(cca) } };
+                        details = new
+                        {
+                            schemaVersion = 1, operatorName = "pointsFoerstner",
+                            coordinateSystem = "image-pixels", unit = "px", covarianceOrder = new[] { "rr", "rc", "cc" },
+                            covarianceLayout = "parallel-arrays", indexBase = 0,
+                            pointOrder = "junctions-then-areas", junctionCount = rj.Length, areaCount = ra.Length,
+                            covarianceJunctions = new[] { AdvancedJl.TupleNumbers(rrj), AdvancedJl.TupleNumbers(rcj), AdvancedJl.TupleNumbers(ccj) },
+                            covarianceAreas = new[] { AdvancedJl.TupleNumbers(rra), AdvancedJl.TupleNumbers(rca), AdvancedJl.TupleNumbers(cca) }
+                        };
                     }
                     break;
                 case "detectEdgeSegments":
@@ -173,9 +184,10 @@ public sealed class JLVisionFeatureExtractNode : IVisionNodeExecutor
             var outputs = new Dictionary<string, VisionValue> { ["contours"] = VisionValue.Contours(contours),
                 ["points"] = VisionValue.String(AdvancedJl.Json(new { schemaVersion=1, coordinateSystem="image-pixels", unit="px", precision="subpixel", points })),
                 ["details"] = VisionValue.String(AdvancedJl.Json(details ?? new { })), ["count"] = VisionValue.Integer(count), ["found"] = VisionValue.Boolean(count > 0) };
-            var selected = curves is null ? AdvancedJl.Integer(node, "selectedIndex", 0) : 0;
+            var selected = AdvancedJl.Integer(node, "selectedIndex", 0);
+            var selectedIndexPolicy = curves is null ? "corner-selection" : selected == 0 ? "ignored-default" : "rejected-non-default";
             if (curves is null && selected >= points.Count)
-                throw new InvalidOperationException($"jlvision.featureExtract operator='{operation}' selectedIndex={selected} is out of range; candidateCount={points.Count}. No point was emitted.");
+                throw new InvalidOperationException($"jlvision.featureExtract.emptyCorners: operator='{operation}' selectedIndex={selected} is out of range; candidateCount={points.Count}. No point was emitted.");
             if (curves is null && points.Count > 0) outputs["point"] = VisionValue.Point(points[selected]);
             var detections = curves is null
                 ? points.Select((p, i) => new VisionDetection(i, p.X, p.Y, 0, 0, 0, 0, 0, new(p.X, p.Y, 0), new(p.X, p.Y, 0, 0))).ToArray()
@@ -183,7 +195,7 @@ public sealed class JLVisionFeatureExtractNode : IVisionNodeExecutor
             outputs["detections"] = VisionValue.Detections(detections);
             var parameterNames=new[]{"sigma","low","high","maskSize","sobelSize","polarity","extractWidth","completeJunctions","lineModel","filter","sigmaSmooth","sigmaPoints","threshold","alpha","shapeThreshold","maxDistance","minLength","selectedIndex"};
             var effective=parameterNames.Where(name => FeatureParameters[operation]?.Contains(name) == true).ToDictionary(name=>name,name=>node.Parameters is not null && node.Parameters.TryGetValue(name,out var value)?(object?)value:null);
-            outputs["diagnostics"]=VisionValue.String(CoordinateValidation.Diagnostics(Type,("operator",operation),("effectiveParameters",effective),("channels",sourceImage.Mat.Channels()),("count",count),("pointsSchema","schemaVersion=1; image-pixels; px; subpixel")));
+            outputs["diagnostics"]=VisionValue.String(CoordinateValidation.Diagnostics(Type,("operator",operation),("effectiveParameters",effective),("channels",sourceImage.Mat.Channels()),("count",count),("pointsSchema","schemaVersion=1; image-pixels; px; subpixel"),("selectedIndexPolicy",selectedIndexPolicy),("selectedIndex",selected),("detailsSchema",operation=="pointsFoerstner"?"schemaVersion=1; covarianceOrder=[rr,rc,cc]; parallel-arrays; junctions-then-areas":null)));
             return ValueTask.FromResult(AdvancedJl.Result(node, operation, outputs));
         }
         finally { curves?.Dispose(); }

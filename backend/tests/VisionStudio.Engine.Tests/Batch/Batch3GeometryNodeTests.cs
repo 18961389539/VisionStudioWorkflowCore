@@ -190,6 +190,84 @@ public sealed class Batch3GeometryNodeTests
         await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new DetectionCountNode().ExecuteAsync(context,Node("collection.detections.count","{}"),default));
     }
 
+    [Theory]
+    [InlineData("zero")]
+    [InlineData("fail")]
+    public async Task DetectionCountEmptyBoundaryFollowsPolicy(string policy)
+    {
+        var context=new NodeExecutionContext(new Dictionary<string,VisionValue>{{"detections",VisionValue.Detections(Array.Empty<VisionDetection>())}});
+        if(policy=="fail")
+        {
+            var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>new DetectionCountNode().ExecuteAsync(context,Node("collection.detections.count","""{"emptyPolicy":"fail"}"""),default).AsTask());
+            Assert.Contains("emptyPolicy=fail",error.Message);
+            return;
+        }
+        var result=await new DetectionCountNode().ExecuteAsync(context,Node("collection.detections.count","""{"emptyPolicy":"zero"}"""),default);
+        Assert.Equal(0L,result.Outputs["count"].Require<long>("count"));
+        Assert.True(result.Outputs["isEmpty"].Require<bool>("isEmpty"));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(10001)]
+    public async Task DetectionCountSingletonAndLargeListsReturnLength(int count)
+    {
+        IReadOnlyList<VisionDetection> source=Enumerable.Range(0,count).Select(i=>Detection(i, i, .5)).ToArray();
+        var result=await new DetectionCountNode().ExecuteAsync(new(new Dictionary<string,VisionValue>{{"detections",VisionValue.Detections(source)}}),Node("collection.detections.count","{}"),default);
+        Assert.Equal((long)count,result.Outputs["count"].Require<long>("count"));
+        Assert.False(result.Outputs["isEmpty"].Require<bool>("isEmpty"));
+    }
+
+    [Theory]
+    [InlineData("X")]
+    [InlineData("Y")]
+    [InlineData("Width")]
+    [InlineData("Height")]
+    [InlineData("Area")]
+    [InlineData("Perimeter")]
+    [InlineData("Circularity")]
+    [InlineData("Circle.X")]
+    [InlineData("Circle.Y")]
+    [InlineData("Circle.Radius")]
+    [InlineData("BoundingBox.X")]
+    [InlineData("BoundingBox.Y")]
+    [InlineData("BoundingBox.Width")]
+    [InlineData("BoundingBox.Height")]
+    [InlineData("BoundingBox.AngleDeg")]
+    [InlineData("Confidence")]
+    public async Task DetectionCountRejectsNonFiniteValueInEveryValidatedLocation(string location)
+    {
+        foreach(var invalid in new[]{double.NaN,double.PositiveInfinity,double.NegativeInfinity})
+        {
+            var detection=Detection(10,1,.5,.5,3);
+            detection=location switch
+            {
+                "X"=>detection with{X=invalid}, "Y"=>detection with{Y=invalid},
+                "Width"=>detection with{Width=invalid}, "Height"=>detection with{Height=invalid},
+                "Area"=>detection with{Area=invalid}, "Perimeter"=>detection with{Perimeter=invalid},
+                "Circularity"=>detection with{Circularity=invalid},
+                "Circle.X"=>detection with{Circle=detection.Circle with{X=invalid}},
+                "Circle.Y"=>detection with{Circle=detection.Circle with{Y=invalid}},
+                "Circle.Radius"=>detection with{Circle=detection.Circle with{Radius=invalid}},
+                "BoundingBox.X"=>detection with{BoundingBox=detection.BoundingBox with{X=invalid}},
+                "BoundingBox.Y"=>detection with{BoundingBox=detection.BoundingBox with{Y=invalid}},
+                "BoundingBox.Width"=>detection with{BoundingBox=detection.BoundingBox with{Width=invalid}},
+                "BoundingBox.Height"=>detection with{BoundingBox=detection.BoundingBox with{Height=invalid}},
+                "BoundingBox.AngleDeg"=>detection with{BoundingBox=detection.BoundingBox with{AngleDeg=invalid}},
+                "Confidence"=>detection with{Confidence=invalid}, _=>throw new ArgumentOutOfRangeException(nameof(location))
+            };
+            var context=new NodeExecutionContext(new Dictionary<string,VisionValue>{{"detections",VisionValue.Detections(new[]{Detection(1,0,.5),detection})}});
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>new DetectionCountNode().ExecuteAsync(context,Node("collection.detections.count","{}"),default).AsTask());
+        }
+    }
+
+    [Fact]
+    public void DetectionCountCatalogDocumentsFullLinearValidation()
+    {
+        var description=BuiltInNodeCatalog.Require("collection.detections.count").Description;
+        Assert.Contains("O(n) full-list validation",description);
+    }
+
     [Fact]
     public void CatalogListsEveryExecutorInThisBatch()
     {

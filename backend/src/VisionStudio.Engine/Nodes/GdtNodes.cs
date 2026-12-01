@@ -426,10 +426,27 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
         if (context.TryGetValue("datumValid", out var datumValidValue) && !datumValidValue.Require<bool>("datumValid"))
             return ValueTask.FromResult(Fail("invalid-datum",
                 "The upstream datum reports datumValid=false (out of tolerance or unreliable origin)."));
-        var datumCalibrated = !string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase);
+        // 标定证据必须来自真实标定/变换溯源（px→物理的 VisionTransform2D，携带来源/尺度/坐标系），
+        // 与 geometry.distance 的 physicalUnitRequiresProvenance 同一口径：仅把 unit 标签 px→mm 不算标定、不得发布。
+        var calibrationConnected = context.TryGetValue("calibration", out var calibrationValue);
+        var calibrationSource = string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase) ? "pixel-uncalibrated" : "declared-unit";
+        if (calibrationConnected)
+        {
+            var calibration = calibrationValue.Require<VisionTransform2D>("calibration");
+            CoordinateValidation.ValidateTransform(calibration, "tolerance.position.calibration");
+            if (!string.Equals(calibration.SourceUnit, "px", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(calibration.TargetUnit, "px", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    "tolerance.position.calibration must map pixel coordinates to a physical unit (sourceUnit=px, targetUnit=physical).");
+            if (!string.Equals(calibration.TargetUnit, unit, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"tolerance.position unit '{unit}' does not match calibration target unit '{calibration.TargetUnit}'. Align the unit label with the calibration provenance.");
+            calibrationSource = $"transform:{calibration.SourceFrame}->{calibration.TargetFrame}";
+        }
+        var datumCalibrated = calibrationConnected;
         if (requireCalibratedUnit && !datumCalibrated)
             return ValueTask.FromResult(Fail("unit-not-calibrated",
-                "requireCalibratedUnit=true but unit is 'px'; calibrate the coordinate source or set unit to a physical unit."));
+                "requireCalibratedUnit=true but no real calibration provenance is wired (calibration px->physical transform); a unit label alone is not calibration."));
 
         var measured = GdtMath.ToDatum(datum, feature);
         var deviationX = measured.X - basicX;
@@ -458,7 +475,8 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
             effectiveTolerance = diameterTolerance <= 0 ? 0 : diameterTolerance + bonus;
             positionDeviation = diametralDeviation;
             utilization = effectiveTolerance <= 0 ? 0 : positionDeviation / effectiveTolerance;
-            within = gateEnabled && positionDeviation <= effectiveTolerance + 1e-9;
+            // 未接 datum 只有 identity 参考，不能判 pass（验收：identity datum 不能发布）。
+            within = gateEnabled && datumConnected && positionDeviation <= effectiveTolerance + 1e-9;
         }
         else
         {
@@ -471,6 +489,7 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
                 ? 0
                 : Math.Max(useX ? Math.Abs(deviationX) / effectiveX : 0, useY ? Math.Abs(deviationY) / effectiveY : 0);
             within = gateEnabled
+                     && datumConnected
                      && (!useX || Math.Abs(deviationX) <= effectiveX + 1e-9)
                      && (!useY || Math.Abs(deviationY) <= effectiveY + 1e-9);
             effectiveTolerance = useX && useY ? Math.Min(effectiveX, effectiveY) : Math.Max(effectiveX, effectiveY);
@@ -490,6 +509,7 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
             ("positionDeviation", positionDeviation), ("effectiveTolerance", effectiveTolerance),
             ("bonus", bonus), ("utilization", utilization), ("measuredSize", measuredSize),
             ("withinTolerance", within), ("datumApplied", datumConnected), ("datumSource", datumSource),
+            ("calibrationSource", calibrationSource),
             ("datumAngleDeg", datum.ThetaDeg), ("zoneRotationSource", datumConnected ? "datum-axis" : "identity"),
             ("releaseAllowed", releaseAllowed), ("evaluationState", evaluationState),
             ("gateEnabled", gateEnabled), ("activeAxes", activeAxes), ("gateDisabledReason", gateDisabledReason));
@@ -510,6 +530,7 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
             ["activeAxes"] = VisionValue.String(activeAxes),
             ["datumSource"] = VisionValue.String(datumSource),
             ["datumCalibrated"] = VisionValue.Boolean(datumCalibrated),
+            ["calibrationSource"] = VisionValue.String(calibrationSource),
             ["releaseAllowed"] = VisionValue.Boolean(releaseAllowed),
             ["evaluationState"] = VisionValue.String(evaluationState),
             ["diagnostics"] = VisionValue.String(diagnostics)
@@ -550,6 +571,7 @@ public sealed class PositionToleranceNode : IVisionNodeExecutor
                 ["positionDeviation"] = positionDeviation, ["effectiveTolerance"] = effectiveTolerance,
                 ["bonus"] = bonus, ["utilization"] = utilization, ["measuredSize"] = measuredSize,
                 ["withinTolerance"] = within, ["datumApplied"] = datumConnected, ["datumSource"] = datumSource,
+                ["calibrationSource"] = calibrationSource,
                 ["releaseAllowed"] = releaseAllowed, ["evaluationState"] = evaluationState,
                 ["datumCalibrated"] = datumCalibrated, ["gateEnabled"] = gateEnabled, ["activeAxes"] = activeAxes,
                 ["gateDisabledReason"] = gateDisabledReason, ["diagnostics"] = diagnostics

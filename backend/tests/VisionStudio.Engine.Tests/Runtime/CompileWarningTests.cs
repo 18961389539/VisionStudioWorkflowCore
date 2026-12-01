@@ -80,6 +80,47 @@ public sealed class CompileWarningTests
     }
 
     [Fact]
+    public void SequentialParallelDegrade_WithBranchTimeoutMs_FailsAtCompileTime()
+    {
+        // 顺序退化没有分支级取消句柄，branchTimeoutMs 无法生效：编译期失败，而不是静默忽略预算。
+        var nonFusible = new WorkflowDefinition("parallel-timeout-non-fusible", "Parallel timeout non-fusible",
+        [
+            Node("p", "flow.parallel", """{"branchTimeoutMs":150}"""),
+            Node("n1", "value.number"), Node("rng1", "value.range"), Node("r1", "flow.result"),
+            Node("n2", "value.number"), Node("rng2", "value.range"), Node("r2", "flow.result"), Node("join", "flow.join")
+        ],
+        [
+            C("p1", "p", "branch1", "n1"), C("n1-rng1", "n1", "next", "rng1"),
+            C("rng1-r1", "rng1", "next", "r1"), C("r1-j", "r1", "next", "join", "branch1"),
+            C("p2", "p", "branch2", "n2"), C("n2-rng2", "n2", "next", "rng2"),
+            C("rng2-r2", "rng2", "next", "r2"), C("r2-j", "r2", "next", "join", "branch2"),
+            D("d1", "n1", "value", "rng1", "value"), D("d2", "rng1", "pass", "r1", "pass"),
+            D("d3", "n2", "value", "rng2", "value"), D("d4", "rng2", "pass", "r2", "pass")
+        ]);
+        var nonFusibleError = Assert.Throws<InvalidOperationException>(() => CreateCompiler().Compile(nonFusible));
+        Assert.Contains("timeout-requires-concurrency", nonFusibleError.Message);
+        Assert.Contains("branchTimeoutMs", nonFusibleError.Message);
+        Assert.Contains("'p'", nonFusibleError.Message);
+
+        var inLoop = new WorkflowDefinition("parallel-timeout-in-loop", "Parallel timeout in loop",
+        [
+            Node("start", "value.number"), Node("loop", "flow.repeat", """{"count":1}"""),
+            Node("p", "flow.parallel", """{"branchTimeoutMs":150}"""),
+            Node("n1", "value.number"), Node("n2", "value.number"),
+            Node("join", "flow.join"), Node("loopEnd", "flow.loopEnd"), Node("after", "value.number")
+        ],
+        [
+            C("start-loop", "start", "next", "loop", "exec"), C("loop-p", "loop", "body", "p", "exec"),
+            C("p1", "p", "branch1", "n1"), C("n1-j", "n1", "next", "join", "branch1"),
+            C("p2", "p", "branch2", "n2"), C("n2-j", "n2", "next", "join", "branch2"),
+            C("join-end", "join", "next", "loopEnd", "exec"), C("end-loop", "loopEnd", "repeat", "loop", "repeat"),
+            C("loop-after", "loop", "done", "after", "exec")
+        ]);
+        var inLoopError = Assert.Throws<InvalidOperationException>(() => CreateCompiler().Compile(inLoop));
+        Assert.Contains("timeout-requires-concurrency", inLoopError.Message);
+    }
+
+    [Fact]
     public void NumberListExpectedCountMismatch_WarnsAtCompileTime()
     {
         var workflow = new WorkflowDefinition("number-list", "Number list",

@@ -348,6 +348,73 @@ public sealed class P0CompletionNodeTests
     }
 
     [Fact]
+    public async Task ReadTable_ConcurrentAutoReadsReserveDistinctRows()
+    {
+        // 自动游标必须在临界区内“读—算—写回”：100 次并发取行恰好 100 个不同索引，不重复也不跳行。
+        var file = WriteTable("sn\n" + string.Join("\n", Enumerable.Range(0, 100).Select(index => $"R{index:D3}")) + "\n");
+        try
+        {
+            var resolver = new StubResolver(file);
+            var reads = Enumerable.Range(0, 100).Select(_ => Task.Run(async () =>
+                await Run(new TableReadNode(resolver), "device.readTable",
+                    new Dictionary<string, VisionValue> { ["path"] = VisionValue.String(file) },
+                    """{"path":"x","wrapMode":"singlePass"}"""))).ToArray();
+            var results = await Task.WhenAll(reads);
+
+            Assert.All(results, result => Assert.True(result.Outputs["found"].Require<bool>("found")));
+            var indices = results.Select(result => result.Outputs["index"].Require<long>("index")).ToArray();
+            Assert.Equal(100, indices.Distinct().Count());
+            Assert.Equal(Enumerable.Range(0, 100), indices.OrderBy(index => index).Select(index => (int)index));
+            foreach (var result in results)
+            {
+                var index = result.Outputs["index"].Require<long>("index");
+                Assert.Equal($"R{index:D3}", result.Outputs["rowValues"].Require<IReadOnlyList<string>>("rowValues")[0]);
+            }
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task ReadTable_RejectsCorruptCsvWithPositionedErrors()
+    {
+        // 非法 UTF-8 字节必须带字节位置失败；替换解码会悄悄改写 SN。
+        var invalidBytes = Path.Combine(Path.GetTempPath(), $"vs-table-{Guid.NewGuid():N}.csv");
+        File.WriteAllBytes(invalidBytes, [0x73, 0x6E, 0x0A, 0xFF, 0x78, 0x0A]);
+        try
+        {
+            var decoding = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Run(new TableReadNode(new StubResolver(invalidBytes)), "device.readTable",
+                    new Dictionary<string, VisionValue> { ["path"] = VisionValue.String(invalidBytes) }, """{"path":"x"}"""));
+            Assert.Contains("device.readTable.decoding-error", decoding.Message);
+            Assert.Contains("at byte", decoding.Message);
+        }
+        finally { File.Delete(invalidBytes); }
+
+        var unclosed = WriteTable("sn,note\n\"abc\n");
+        try
+        {
+            var quote = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Run(new TableReadNode(new StubResolver(unclosed)), "device.readTable",
+                    new Dictionary<string, VisionValue> { ["path"] = VisionValue.String(unclosed) }, """{"path":"x"}"""));
+            Assert.Contains("device.readTable.unclosedQuote", quote.Message);
+            Assert.Contains("physical line 2", quote.Message);
+        }
+        finally { File.Delete(unclosed); }
+
+        var duplicate = WriteTable("sn,sn\nA,B\n");
+        try
+        {
+            var header = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Run(new TableReadNode(new StubResolver(duplicate)), "device.readTable",
+                    new Dictionary<string, VisionValue> { ["path"] = VisionValue.String(duplicate) }, """{"path":"x"}"""));
+            Assert.Contains("device.readTable.duplicateHeader", header.Message);
+            Assert.Contains("'sn'", header.Message);
+            Assert.Contains("physical line 1", header.Message);
+        }
+        finally { File.Delete(duplicate); }
+    }
+
+    [Fact]
     public async Task ReadTable_RequiresHostAuthorization()
     {
         var file = WriteTable("sn\nA\n");

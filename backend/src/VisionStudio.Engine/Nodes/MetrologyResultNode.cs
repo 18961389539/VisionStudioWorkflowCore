@@ -147,6 +147,7 @@ public sealed class MetrologyResultNode : IVisionNodeExecutor
                 if (item.Pose is { } pose) geometry["pose"] = new { x = Finite(pose.X), y = Finite(pose.Y), thetaDeg = Finite(pose.ThetaDeg) };
                 if (item.ResidualPx is { } residual) geometry["residualPx"] = Finite(residual);
             }
+            var failureReasons = FailureReasons(item);
             var manifestItem = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["index"] = item.Index,
@@ -155,14 +156,35 @@ public sealed class MetrologyResultNode : IVisionNodeExecutor
                 ["found"] = item.Found,
                 ["status"] = item.Found ? "found" : "not-measured",
                 ["selected"] = ReferenceEquals(item, selected),
-                ["geometry"] = geometry.Count == 0 ? null : geometry
+                ["geometry"] = geometry.Count == 0 ? null : geometry,
+                ["failureReasons"] = failureReasons
             };
-            // 只有上游实际携带质量证据时才扩展清单字段，保持旧清单形状稳定。
+            // Quality fields are emitted whenever supplied; absence means no evidence, not pass.
             if (item.QualityStatus is not null) manifestItem["qualityStatus"] = item.QualityStatus;
             if (item.QualityKnown is not null) manifestItem["qualityKnown"] = item.QualityKnown;
             items.Add(manifestItem);
         }
-        return System.Text.Json.JsonSerializer.Serialize(items);
+        return System.Text.Json.JsonSerializer.Serialize(new { schemaVersion = 1, results = items });
+    }
+
+    private static string[] FailureReasons(VisionMetrologyResult item)
+    {
+        var reasons = new List<string>();
+        if (!item.Found)
+        {
+            reasons.Add("measurement-failed");
+            var status = item.QualityStatus?.Trim().ToLowerInvariant();
+            if (status is "add-failure" or "add-failed" or "addfailed") reasons.Add("add-failure");
+        }
+        if (item.QualityKnown == false || string.Equals(item.QualityStatus, "unknown", StringComparison.OrdinalIgnoreCase))
+            reasons.Add("quality-unknown");
+        if (string.Equals(item.QualityStatus, "residual-exceeded", StringComparison.OrdinalIgnoreCase))
+            reasons.Add("residual-exceeded");
+        if (item.QualityStatus is { Length: > 0 } qualityStatus
+            && reasons.All(reason => reason != qualityStatus)
+            && qualityStatus is not ("ok" or "passed" or "pass"))
+            reasons.Add(qualityStatus);
+        return reasons.Distinct(StringComparer.Ordinal).ToArray();
     }
 
     private static double? Finite(double value) => double.IsFinite(value) ? value : null;

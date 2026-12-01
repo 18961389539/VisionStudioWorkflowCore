@@ -312,6 +312,17 @@ public sealed partial class VisionWorkflowCompiler
     {
         if (attempt.Body.Items.Any(item => item is not StructuredNodeIr))
             throw new InvalidOperationException($"Try '{attempt.Node.Id}' body must be a linear sequence of pure compute nodes; nested control regions are not supported.");
+        // Try body 由运行时手工遍历执行（不经 CompileSequence），因此拿不到循环上下文，
+        // 也不会生成 flow.break 的置位步。这两个节点放在 body 里只会静默失效，必须在编译期拒绝，
+        // 而不是等到现场运行才表现为"break 不生效"或"loopEnd 报不在循环内"。
+        foreach (var bodyNode in attempt.Body.Items.Cast<StructuredNodeIr>().Select(x => x.Node))
+        {
+            if (FlowSemantics.IsLoopEnd(bodyNode.Type) || FlowSemantics.IsBreak(bodyNode.Type))
+                throw new InvalidOperationException(
+                    $"Try '{attempt.Node.Id}' body node '{bodyNode.Id}' ({bodyNode.Type}) is not allowed: " +
+                    "flow.loopEnd and flow.break bind to the enclosing loop at compile time and are executed outside the try body's " +
+                    "runtime sequence. Place them in the surrounding loop body instead.");
+        }
         var bodyIds = attempt.Body.NodeIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var validConsumers = bodyIds.Concat(attempt.Success.NodeIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var invalidEdge = edges.FirstOrDefault(edge => !WorkflowGraph.IsControlEdge(edge) &&

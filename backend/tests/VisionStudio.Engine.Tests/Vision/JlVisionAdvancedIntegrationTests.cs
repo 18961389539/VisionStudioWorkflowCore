@@ -189,6 +189,176 @@ public sealed class JlVisionAdvancedIntegrationTests
     }
 
     [Fact]
+    public async Task Dxf_ReadAppliesScaleFlipAndOffsetsWithSeparateSummary()
+    {
+        var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
+        try
+        {
+            await Run(new JLVisionDxfNode(),new{@operator="write",path},new(){["contours"]=VisionValue.Contours([Rectangle()])});
+            var result=await Run(new JLVisionDxfNode(),new{@operator="read",path,scale=2,flipY=true,offsetX=3,offsetY=-4,unit="mm"});
+            try
+            {
+                var points=result.Outputs["contours"].Require<IReadOnlyList<VisionContour>>("contours").SelectMany(c=>c.Points).ToArray();
+                Assert.Contains(points,p=>Math.Abs(p.X-33.5)<.001&&Math.Abs(p.Y+45.5)<.001);
+                using var summary=JsonDocument.Parse(result.Outputs["importSummary"].Require<string>("importSummary"));
+                Assert.Equal(1,summary.RootElement.GetProperty("schemaVersion").GetInt32());
+                Assert.Equal("imported",summary.RootElement.GetProperty("result").GetString());
+                Assert.Equal("mm",summary.RootElement.GetProperty("unit").GetString());
+                Assert.Equal(result.Outputs["status"].Require<string>("status"),summary.RootElement.GetProperty("nativeStatus").GetString());
+                Assert.False(summary.RootElement.GetProperty("nativeUnitHeaderUsed").GetBoolean());
+            }
+            finally{Release(result);}
+        }
+        finally{if(File.Exists(path))File.Delete(path);}
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  \n\t")]
+    public async Task Dxf_EmptyFileReturnsStableEmptySummary(string contents)
+    {
+        var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
+        try
+        {
+            await File.WriteAllTextAsync(path,contents);
+            var result=await Run(new JLVisionDxfNode(),new{@operator="read",path});
+            Assert.Equal(0L,result.Outputs["count"].Require<long>("count"));
+            Assert.False(result.Outputs["found"].Require<bool>("found"));
+            Assert.Equal("empty-file",result.Outputs["status"].Require<string>("status"));
+            using var summary=JsonDocument.Parse(result.Outputs["importSummary"].Require<string>("importSummary"));
+            Assert.Equal("empty",summary.RootElement.GetProperty("result").GetString());
+        }
+        finally{File.Delete(path);}
+    }
+
+    [Theory]
+    [InlineData("not-a-dxf")]
+    [InlineData("0\nSECTION\n2\nENTITIES\n")]
+    public async Task Dxf_CorruptFileFailsBeforeNativeReader(string contents)
+    {
+        var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
+        try
+        {
+            await File.WriteAllTextAsync(path,contents);
+            var error=await Assert.ThrowsAsync<InvalidDataException>(()=>Run(new JLVisionDxfNode(),new{@operator="read",path}));
+            Assert.StartsWith("jlvision.dxf.corruptFile:",error.Message);
+        }
+        finally{File.Delete(path);}
+    }
+
+    [Theory]
+    [InlineData("unspecified")]
+    [InlineData("furlongs")]
+    public async Task Dxf_UnknownExportUnitIsRejectedDeterministically(string unit)
+    {
+        var contour=Rectangle() with{Unit=unit};
+        var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionDxfNode(),new{@operator="write",path},new(){["contours"]=VisionValue.Contours([contour])}));
+        Assert.Contains("jlvision.dxf.unknownUnit",error.Message);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task Dxf_UnknownUnitOnLaterContourIsRejectedBeforeMixedUnitCheck()
+    {
+        var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionDxfNode(),new{@operator="write",path},new(){["contours"]=VisionValue.Contours([Rectangle() with{Unit="mm"},Rectangle() with{Unit="furlongs"}])}));
+        Assert.Contains("jlvision.dxf.unknownUnit",error.Message); Assert.Contains("contour[1]",error.Message);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task Dxf_MixedExportUnitsAreRejectedBeforeWriting()
+    {
+        var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionDxfNode(),new{@operator="write",path},new(){["contours"]=VisionValue.Contours([Rectangle() with{Unit="mm"},Rectangle() with{Unit="cm"}])}));
+        Assert.Contains("jlvision.dxf.mixedUnits",error.Message);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task FoerstnerDetailsHaveMachineParseableCovarianceOrder()
+    {
+        using var mat=new Mat(96,96,MatType.CV_8UC1,Scalar.All(10)); Cv2.Rectangle(mat,new(20,20,50,40),Scalar.All(230),-1);
+        using var image=VisionImage.Own(mat.Clone());
+        var result=await Run(new JLVisionFeatureExtractNode(),new{@operator="pointsFoerstner",threshold=1},new(){["image"]=VisionValue.Image(image)});
+        try
+        {
+            using var details=JsonDocument.Parse(result.Outputs["details"].Require<string>("details"));
+            Assert.Equal(1,details.RootElement.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(new[]{"rr","rc","cc"},details.RootElement.GetProperty("covarianceOrder").EnumerateArray().Select(v=>v.GetString()));
+            Assert.Equal("parallel-arrays",details.RootElement.GetProperty("covarianceLayout").GetString());
+            Assert.Equal(3,details.RootElement.GetProperty("covarianceJunctions").GetArrayLength());
+            Assert.Equal(3,details.RootElement.GetProperty("covarianceAreas").GetArrayLength());
+        }
+        finally{Release(result);}
+    }
+
+    [Fact]
+    public void FeatureExtract_CatalogAdvertisesExactSupportedOperatorSet()
+    {
+        var catalog = BuiltInNodeCatalog.Items.Single(item => item.Type == "jlvision.featureExtract");
+        var advertised = catalog.Parameters.Single(parameter => parameter.Name == "operator").Options!
+            .Select(option => option.Value).ToArray();
+        Assert.Equal(new[]
+        {
+            "linesGauss", "linesFacet", "linesColor", "edgesSubPix", "edgesColorSubPix",
+            "pointsHarris", "pointsFoerstner", "detectEdgeSegments"
+        }, advertised);
+    }
+
+    [Theory]
+    [InlineData("linesGauss")]
+    [InlineData("linesFacet")]
+    [InlineData("linesColor")]
+    [InlineData("edgesSubPix")]
+    [InlineData("edgesColorSubPix")]
+    [InlineData("detectEdgeSegments")]
+    public async Task NonCornerOperatorsIgnoreOnlyDefaultSelectedIndex(string operation)
+    {
+        using var mat=new Mat(96,96,operation.Contains("Color")?MatType.CV_8UC3:MatType.CV_8UC1,Scalar.All(10)); Cv2.Rectangle(mat,new(20,20,50,40),Scalar.All(230),-1);
+        using var image=VisionImage.Own(mat.Clone());
+        var parameters=new Dictionary<string,object>{["operator"]=operation,["selectedIndex"]=0,["low"]=2};
+        if(operation!="detectEdgeSegments")parameters["high"]=5;
+        var result=await Run(new JLVisionFeatureExtractNode(),parameters,new(){["image"]=VisionValue.Image(image)});
+        try{using var json=JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));Assert.Equal("ignored-default",json.RootElement.GetProperty("selectedIndexPolicy").GetString());}
+        finally{Release(result);}
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionFeatureExtractNode(),new{@operator=operation,selectedIndex=1},new(){["image"]=VisionValue.Image(image)}));
+        Assert.Contains("rejects irrelevant",error.Message); Assert.Contains("selectedIndex",error.Message);
+    }
+
+    [Theory]
+    [InlineData("pointsHarris")]
+    [InlineData("pointsFoerstner")]
+    public async Task CornerOperatorsConsumeSelectedIndex(string operation)
+    {
+        using var mat=new Mat(96,96,MatType.CV_8UC1,Scalar.All(10)); Cv2.Rectangle(mat,new(20,20,50,40),Scalar.All(230),-1);
+        using var image=VisionImage.Own(mat.Clone());
+        var result=await Run(new JLVisionFeatureExtractNode(),new{@operator=operation,threshold=1,selectedIndex=1},new(){["image"]=VisionValue.Image(image)});
+        try
+        {
+            using var points=JsonDocument.Parse(result.Outputs["points"].Require<string>("points"));
+            var candidates=points.RootElement.GetProperty("points").EnumerateArray().ToArray();
+            Assert.True(candidates.Length>1);
+            Assert.Equal(candidates[1].GetProperty("X").GetDouble(),result.Outputs["point"].Require<VisionPoint2D>("point").X,6);
+            using var diagnostics=JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+            Assert.Equal("corner-selection",diagnostics.RootElement.GetProperty("selectedIndexPolicy").GetString());
+        }
+        finally{Release(result);}
+    }
+
+    [Theory]
+    [InlineData("pointsHarris")]
+    [InlineData("pointsFoerstner")]
+    public async Task EmptyCornersFailExplicitlyForBothCornerOperators(string operation)
+    {
+        using var image=VisionImage.Own(new Mat(32,32,MatType.CV_8UC1,Scalar.All(10)));
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionFeatureExtractNode(),new{@operator=operation,threshold=operation=="pointsFoerstner"?100000:1e9},new(){["image"]=VisionValue.Image(image)}));
+        Assert.Contains("jlvision.featureExtract.emptyCorners",error.Message);
+        Assert.Contains("candidateCount=0",error.Message);
+    }
+
+    [Fact]
     public async Task ContourOperator_PreservesSubpixelCoordinates()
     {
         var result = await Run(new JLVisionContourOpNode(), new { @operator = "closeContours" }, new() { ["contour"] = VisionValue.Contours([Rectangle()]) });

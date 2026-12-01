@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
@@ -243,6 +244,49 @@ public sealed class Batch3RecognitionNodeTests
     }
 
     [Fact]
+    public async Task ClassificationReloadsWhenSamePathLengthAndTimestampHasDifferentContent()
+    {
+        // The two valid models differ only in pooling behavior. Their average/max channel values
+        // select different classes, while equal protobuf lengths preserve every old cache-key input.
+        var averageModel = BuildClassificationCacheModel(useAveragePool: true);
+        var maxModel = BuildClassificationCacheModel(useAveragePool: false);
+        Assert.Equal(averageModel.Length, maxModel.Length);
+        Assert.NotEqual(averageModel, maxModel);
+        Assert.EndsWith("42040A00100D", Convert.ToHexString(averageModel));
+
+        var directory = Path.Combine(Path.GetTempPath(), "visionstudio-onnx-cache", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "model.onnx");
+        try
+        {
+            await File.WriteAllBytesAsync(path, averageModel);
+            var originalTimestamp = File.GetLastWriteTimeUtc(path);
+            using var source = new Mat(2, 2, MatType.CV_8UC3);
+            source.Set(0, 0, new Vec3b(0, 80, 0));
+            source.Set(0, 1, new Vec3b(100, 80, 0));
+            source.Set(1, 0, new Vec3b(0, 80, 0));
+            source.Set(1, 1, new Vec3b(100, 80, 0));
+            string Parameters() => JsonSerializer.Serialize(new
+            {
+                modelPath = path, inputWidth = 2, inputHeight = 2,
+                layout = "scores", applySoftmax = false, aggregation = "logits"
+            });
+
+            var first = await Run(new OnnxClassificationNode(), "inference.classification", Inputs(source), Parameters());
+            Assert.Equal(1L, first.Outputs["classIndex"].Require<long>("classIndex")); // average: [50,80,0]
+
+            await File.WriteAllBytesAsync(path, maxModel);
+            File.SetLastWriteTimeUtc(path, originalTimestamp);
+            Assert.Equal(averageModel.Length, new FileInfo(path).Length);
+            Assert.Equal(originalTimestamp, File.GetLastWriteTimeUtc(path));
+
+            var replacement = await Run(new OnnxClassificationNode(), "inference.classification", Inputs(source), Parameters());
+            Assert.Equal(0L, replacement.Outputs["classIndex"].Require<long>("classIndex")); // max: [100,80,0]
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public async Task ClassificationRejectsProbabilityAggregationWithoutSoftmax()
     {
         using var source = new Mat(40, 60, MatType.CV_8UC3, new Scalar(20, 90, 220));
@@ -409,6 +453,56 @@ public sealed class Batch3RecognitionNodeTests
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
+
+    private static byte[] BuildClassificationCacheModel(bool useAveragePool)
+    {
+        var input = ProtobufValueInfo("input", [1, 3, 2, 2]);
+        var output = ProtobufValueInfo("scores", [1, 3]);
+        var pool = ProtobufNode("pool", useAveragePool ? "GlobalAveragePool" : "GlobalMaxPool", "input", "pooled");
+        var axis = Concat(ProtobufStringField(1, "axis"), ProtobufVarintField(3, 1), ProtobufVarintField(20, 2));
+        var flatten = Concat(
+            ProtobufStringField(1, "pooled"), ProtobufStringField(2, "scores"),
+            ProtobufStringField(3, "flatten"), ProtobufStringField(4, "Flatten"),
+            ProtobufBytesField(5, axis));
+        var graph = Concat(
+            ProtobufBytesField(1, pool), ProtobufBytesField(1, flatten), ProtobufStringField(2, "cache-test"),
+            ProtobufBytesField(11, input), ProtobufBytesField(12, output));
+        var model = Concat(
+            ProtobufVarintField(1, 8), ProtobufStringField(2, "VisionStudio tests"),
+            ProtobufBytesField(7, graph),
+            ProtobufBytesField(8, Concat(ProtobufStringField(1, ""), ProtobufVarintField(2, 13))));
+        // GlobalMaxPool is four bytes shorter; a valid doc_string equalizes the file lengths.
+        return useAveragePool ? model : Concat(model, ProtobufStringField(6, "mx"));
+    }
+
+    private static byte[] ProtobufNode(string name, string opType, string input, string output)
+        => Concat(ProtobufStringField(1, input), ProtobufStringField(2, output),
+            ProtobufStringField(3, name), ProtobufStringField(4, opType));
+
+    private static byte[] ProtobufValueInfo(string name, int[] shape)
+    {
+        var tensorType = Concat(ProtobufVarintField(1, 1), ProtobufBytesField(2,
+            Concat(shape.Select(dimension => ProtobufBytesField(1, ProtobufVarintField(1, (ulong)dimension))).ToArray())));
+        return Concat(ProtobufStringField(1, name), ProtobufBytesField(2, ProtobufBytesField(1, tensorType)));
+    }
+
+    private static byte[] ProtobufStringField(int field, string value) => ProtobufBytesField(field, Encoding.ASCII.GetBytes(value));
+    private static byte[] ProtobufVarintField(int field, ulong value) => Concat(ProtobufVarint((ulong)(field << 3)), ProtobufVarint(value));
+    private static byte[] ProtobufBytesField(int field, byte[] value)
+        => Concat(ProtobufVarint((ulong)((field << 3) | 2)), ProtobufVarint((ulong)value.Length), value);
+    private static byte[] ProtobufVarint(ulong value)
+    {
+        var buffer = new byte[10];
+        var index = 0;
+        while (value >= 0x80)
+        {
+            buffer[index++] = (byte)((value & 0x7f) | 0x80);
+            value >>= 7;
+        }
+        buffer[index++] = (byte)value;
+        return buffer[..index];
+    }
+    private static byte[] Concat(params byte[][] values) => values.SelectMany(value => value).ToArray();
 
     private static class TinyModels
     {

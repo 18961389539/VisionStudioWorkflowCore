@@ -67,7 +67,8 @@ public sealed class ExportResultNode : IVisionNodeExecutor
 /// <summary>HTTP request with linked timeout, optional retries, and status diagnostics; non-2xx fails after retries.</summary>
 public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNodeExecutor
 {
-    private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
+    // ConnectCallback 只连接 egress 校验解析出的 IP（HttpConnectionPinning），不做第二次 DNS 解析。
+    private static readonly HttpClient SharedClient = new(HttpConnectionPinning.CreateHandler())
     {
         Timeout = Timeout.InfiniteTimeSpan
     };
@@ -82,8 +83,6 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
         if (!Uri.TryCreate(uriText, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new InvalidOperationException("HTTP request URL must be an absolute http or https URL.");
         var allowPrivateNetwork = node.GetBool("allowPrivateNetwork", false);
-        if (_validateEgress)
-            await EnsureEgressAllowedAsync(uri, allowPrivateNetwork, cancellationToken).ConfigureAwait(false);
         var timeoutMs = Integer(node, "timeoutMs", 10000, 1, 120000);
         // 单次尝试预算之外的总 deadline：重试不会把一次请求的整体耗时放大到 N×timeout。
         var totalTimeoutMs = Integer(node, "totalTimeoutMs", 0, 0, 600000);
@@ -265,13 +264,22 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
         var currentUri = uri;
         for (var redirect = 0; redirect <= 5; redirect++)
         {
-            if (_validateEgress)
-                await EnsureEgressAllowedAsync(currentUri, allowPrivateNetwork, cancellationToken).ConfigureAwait(false);
             using var request = new HttpRequestMessage(currentMethod, currentUri);
             if (idempotencyKey.Length > 0) request.Headers.Add("Idempotency-Key", idempotencyKey);
             if (currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head && body.Length > 0)
                 request.Content = new StringContent(body, Encoding.UTF8, contentType);
-            var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            HttpResponseMessage response;
+            if (_validateEgress)
+            {
+                // 每跳解析一次并把结果固定给本跳连接：建连只连这些 IP，校验与连接之间不再有 rebinding 窗口。
+                var addresses = await NetworkEgressPolicy.ResolveAllowedAddressesAsync(currentUri, allowPrivateNetwork, Type, cancellationToken).ConfigureAwait(false);
+                using var pin = HttpConnectionPinning.Begin(currentUri.DnsSafeHost, addresses);
+                response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            }
             if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found
                 or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect))
                 return response;
@@ -310,10 +318,6 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
         }
         throw new HttpRequestException("HTTP redirect chain exceeded 5 hops.");
     }
-
-    /// <summary>Default-deny egress guard against SSRF: loopback, link-local, private, CGNAT and metadata ranges.</summary>
-    private static Task EnsureEgressAllowedAsync(Uri uri, bool allowPrivateNetwork, CancellationToken cancellationToken)
-        => NetworkEgressPolicy.EnsureAllowedAsync(uri, allowPrivateNetwork, "output.httpRequest", cancellationToken);
 
     private static int Integer(NodeDefinition node, string name, int fallback, int min, int max)
     {

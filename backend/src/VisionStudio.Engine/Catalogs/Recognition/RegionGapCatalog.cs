@@ -96,6 +96,8 @@ public static class RegionGapCatalog
                     Description: "Dilates the filled polygon by an elliptical kernel of this radius, which compensates half-pixel contour sampling and hairline gaps."),
                 new("invert", "Invert", "boolean", false, Group: "Raster",
                     Description: "Fill everything outside the polygon instead of inside. Useful to build a background region for region.boolean."),
+                new("maxPointsPerContour", "Max Points Per Contour", "number", 100000, 3, 200000, 1, Group: "Advanced",
+                    Description: "Per-contour point budget checked before rasterization. A single contour above the limit fails with region.fromContour.contourPointBudgetExceeded before the self-intersection sweep and the fill; the 200000-point total budget still applies on top.") { Integer = true },
             ],
             "Rasterizes one contour (or all of them) into a pixel region. jlvision.regionOp only accepts 11 scalar parameters, so genRegionPolygon can never receive a fitted contour; region.fromMask needs a mask image and contour.fromMask goes the other way. This closes contour -> area / IoU / morphology / convexity. Wire: contours (+ optional image for the canvas size) -> region + mask image. Components are split by 8-connectivity, so region.properties and region.filter see real objects.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
@@ -115,7 +117,7 @@ public static class RegionGapCatalog
                 new("emitLabels", "Emit Object Label Image", "boolean", false, Group: "Output",
                     Description: "Also emit an int32 labelImage where 0 is background and label N maps to zero-based object index N-1."),
             
-                new("maxPixels", "Max Pixels", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },],
+                new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000, Group: "Advanced", Description: "Hard pixel budget for the rendered mask. Exceeding it fails with pixelBudgetExceeded instead of allocating a full-size image; the default covers a 64000000-pixel mask.") { Integer = true },],
             "Renders a pixel region into an 8-bit mask image. Every mask consumer in the catalog (region.fromMask, contour.fromMask, image.reduceDomain, inference) had no producer, so a region could not be fed back as a mask, exported, or handed to a model. Wire: region -> image. Region dimensions are carried by the region itself, so no canvas image is needed. algorithmBackend=managed.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: false), Actions: []),
 
@@ -137,7 +139,7 @@ public static class RegionGapCatalog
                 new("maxDefectDepth", "Max Defect Depth (0=off)", "number", 0, 0, 1000000, .1, Unit: "px", Group: "Limits",
                     Description: "Optional gate: 0 disables it and diagnostics report an infinite effective threshold; when enabled it must be >= minDefectDepth."),
             
-                new("maxDistanceEvaluations", "Max Distance Evaluations", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },],
+                new("maxDistanceEvaluations", "Max Distance Evaluations", "number", 4000000, 10000, 100000000, 1000, Group: "Advanced", Description: "Hard budget for the point × hull-edge distance sweep. Exceeding it fails with a distance-budget reason instead of stalling on dense contours.") { Integer = true },],
             "Convexity of one closed contour: area / hullArea, the deepest dent and how many dents there are. A dent (chipped edge, notch, burr pocket) is a stretch of contour that sits inside the convex hull; the node measures each sample's distance to the hull boundary and groups consecutive samples above minDefectDepth into one defect. jlvision.contourOp has no convexity operator, and building the same result from regions required region.fromContour first. Units: pixels.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: [])
     ];

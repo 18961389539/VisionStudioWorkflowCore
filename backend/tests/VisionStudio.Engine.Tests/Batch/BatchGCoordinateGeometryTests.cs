@@ -71,6 +71,31 @@ public sealed class BatchGCoordinateGeometryTests
         await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new FrameTreeNode().ExecuteAsync(Ctx(new()),Def("coordinate.frameTree","{\"transformsJson\":\"[]\"}"),CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new ResolveFrameTransformNode().ExecuteAsync(Ctx(new(){{"tree",VisionValue.FrameTree(tree)}}),Def("coordinate.frameResolve","{\"sourceFrame\":\"Workpiece\",\"targetFrame\":\"Nowhere\"}"),CancellationToken.None));
     }
+    [Fact] public async Task FrameTree_ConflictingReverseEdges_AreRejectedWithEdgeIndices()
+    {
+        // A→B 与 B→A 不互逆（平移不一致）：正反向合成非单位阵，解析结果会依赖路径选择，必须拒绝并给出边索引与残差。
+        var translateConflict = "{\"transformsJson\":\"[{\\\"sourceFrame\\\":\\\"A\\\",\\\"targetFrame\\\":\\\"B\\\",\\\"unit\\\":\\\"mm\\\",\\\"x\\\":100,\\\"y\\\":0,\\\"angleDeg\\\":0},{\\\"sourceFrame\\\":\\\"B\\\",\\\"targetFrame\\\":\\\"A\\\",\\\"unit\\\":\\\"mm\\\",\\\"x\\\":50,\\\"y\\\":0,\\\"angleDeg\\\":0}]\"}";
+        var translateError = await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new FrameTreeNode().ExecuteAsync(Ctx(new()),Def("coordinate.frameTree",translateConflict),CancellationToken.None));
+        Assert.Contains("conflicting reverse edges", translateError.Message);
+        Assert.Contains("edge 0", translateError.Message);
+        Assert.Contains("edge 1", translateError.Message);
+        Assert.Contains("residual translation", translateError.Message);
+
+        // 旋转不一致的反向边同样拒绝。
+        var rotateConflict = "{\"transformsJson\":\"[{\\\"sourceFrame\\\":\\\"A\\\",\\\"targetFrame\\\":\\\"B\\\",\\\"unit\\\":\\\"mm\\\",\\\"x\\\":0,\\\"y\\\":0,\\\"angleDeg\\\":30},{\\\"sourceFrame\\\":\\\"B\\\",\\\"targetFrame\\\":\\\"A\\\",\\\"unit\\\":\\\"mm\\\",\\\"x\\\":0,\\\"y\\\":0,\\\"angleDeg\\\":0}]\"}";
+        var rotateError = await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new FrameTreeNode().ExecuteAsync(Ctx(new()),Def("coordinate.frameTree",rotateConflict),CancellationToken.None));
+        Assert.Contains("conflicting reverse edges", rotateError.Message);
+
+        // 单位不一致的反向边也要拒绝，而不是悄悄选一条路径。
+        var unitConflict = "{\"transformsJson\":\"[{\\\"sourceFrame\\\":\\\"A\\\",\\\"targetFrame\\\":\\\"B\\\",\\\"unit\\\":\\\"mm\\\",\\\"x\\\":100,\\\"y\\\":0,\\\"angleDeg\\\":0},{\\\"sourceFrame\\\":\\\"B\\\",\\\"targetFrame\\\":\\\"A\\\",\\\"unit\\\":\\\"cm\\\",\\\"x\\\":-10,\\\"y\\\":0,\\\"angleDeg\\\":0}]\"}";
+        var unitError = await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new FrameTreeNode().ExecuteAsync(Ctx(new()),Def("coordinate.frameTree",unitConflict),CancellationToken.None));
+        Assert.Contains("share a unit", unitError.Message);
+
+        // 互逆边（相差 360° 的角度）合法接受。
+        var inversePair = "{\"transformsJson\":\"[{\\\"sourceFrame\\\":\\\"A\\\",\\\"targetFrame\\\":\\\"B\\\",\\\"unit\\\":\\\"mm\\\",\\\"x\\\":100,\\\"y\\\":0,\\\"angleDeg\\\":0},{\\\"sourceFrame\\\":\\\"B\\\",\\\"targetFrame\\\":\\\"A\\\",\\\"unit\\\":\\\"mm\\\",\\\"x\\\":-100,\\\"y\\\":0,\\\"angleDeg\\\":360}]\"}";
+        var accepted = await new FrameTreeNode().ExecuteAsync(Ctx(new()),Def("coordinate.frameTree",inversePair),CancellationToken.None);
+        Assert.Equal(2L,(long)accepted.Outputs["transformCount"].Value!);
+    }
     [Fact] public async Task GeometryNodes_IntersectDistanceAngle()
     {
         var h=new VisionLine2D(new(0,0),new(10,0)); var v=new VisionLine2D(new(5,-5),new(5,5));
@@ -89,7 +114,7 @@ public sealed class BatchGCoordinateGeometryTests
     [Fact] public async Task RobotGuidanceAndJ4_Validate()
     {
         var pose=new VisionCoordinatePose2D(100,200,90,"RobotBase","mm");
-        var g=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"poseSource\":\"EyeToHand\",\"offsetX\":10,\"offsetY\":0}"),CancellationToken.None);
+        var g=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"poseSource\":\"EyeToHand\",\"calibrationAsset\":\"test\",\"calibrationVersion\":\"1\",\"offsetX\":10,\"offsetY\":0}"),CancellationToken.None);
         Assert.Equal(100d,(double)g.Outputs["x"].Value!,6); Assert.Equal(210d,(double)g.Outputs["y"].Value!,6);
         await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose with {Frame="Camera"})}}),Def("robot.guidance2d","{\"poseSource\":\"EyeToHand\"}"),CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"poseSource\":\"EyeToHand\",\"guidanceMode\":\"Teleport\"}"),CancellationToken.None));
@@ -104,12 +129,12 @@ public sealed class BatchGCoordinateGeometryTests
         var pose = new VisionCoordinatePose2D(100, 200, 0, "RobotBase", "mm");
         var tooFar = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await new RobotGuidance2DNode().ExecuteAsync(Ctx(new() { ["pose"] = VisionValue.CoordinatePose(pose) }),
-                Def("robot.guidance2d", "{\"poseSource\":\"EyeToHand\",\"offsetX\":50,\"maxOffsetDistance\":10}"), CancellationToken.None));
+                Def("robot.guidance2d", "{\"poseSource\":\"EyeToHand\",\"calibrationAsset\":\"test\",\"calibrationVersion\":\"1\",\"offsetX\":50,\"maxOffsetDistance\":10}"), CancellationToken.None));
         Assert.Contains("maxOffsetDistance", tooFar.Message);
 
         var outside = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await new RobotGuidance2DNode().ExecuteAsync(Ctx(new() { ["pose"] = VisionValue.CoordinatePose(pose) }),
-                Def("robot.guidance2d", "{\"poseSource\":\"EyeToHand\",\"enforceWorkspace\":true,\"workspaceMinX\":0,\"workspaceMaxX\":50,\"workspaceMinY\":0,\"workspaceMaxY\":50}"),
+                Def("robot.guidance2d", "{\"poseSource\":\"EyeToHand\",\"calibrationAsset\":\"test\",\"calibrationVersion\":\"1\",\"enforceWorkspace\":true,\"workspaceMinX\":0,\"workspaceMaxX\":50,\"workspaceMinY\":0,\"workspaceMaxY\":50}"),
                 CancellationToken.None));
         Assert.Contains("workspaceOutOfBounds", outside.Message);
 
@@ -117,7 +142,7 @@ public sealed class BatchGCoordinateGeometryTests
         robots.Register(new VirtualAbbRobotAdapter());
         var resolved = await new RobotGuidance2DNode(robots).ExecuteAsync(
             Ctx(new() { ["pose"] = VisionValue.CoordinatePose(pose) }),
-            Def("robot.guidance2d", "{\"robot\":\"ABB\",\"poseSource\":\"EyeToHand\"}"), CancellationToken.None);
+            Def("robot.guidance2d", "{\"robot\":\"ABB\",\"poseSource\":\"EyeToHand\",\"calibrationAsset\":\"test\",\"calibrationVersion\":\"1\"}"), CancellationToken.None);
         var target = resolved.Outputs["target"].Require<VisionRobotTarget2D>("target");
         Assert.Equal("virtual-abb-1", target.Robot);
 

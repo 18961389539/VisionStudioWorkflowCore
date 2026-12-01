@@ -361,11 +361,35 @@ public sealed class MeasurementGapNodeTests
         Assert.Equal(35d, result.Outputs["rootDiameter"].Require<double>("rootDiameter"), 6);
         Assert.Equal(3L, result.Outputs["spanTeeth"].Require<long>("spanTeeth"));
         Assert.Equal(3.456, result.Outputs["pinDiameter"].Require<double>("pinDiameter"), 3);
-        Assert.True(result.Outputs["measurementOverPins"].Require<double>("measurementOverPins") > 43);
+        Assert.True(result.Outputs["calculatedMeasurementOverPins"].Require<double>("calculatedMeasurementOverPins") > 43);
+        Assert.False(result.Outputs["overPinsIsMeasured"].Require<bool>("overPinsIsMeasured"));
+        Assert.False(result.Outputs.ContainsKey("measurementOverPins"));
         Assert.True(result.Outputs["spanLength"].Require<double>("spanLength") > 0);
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await new SpurGearNode().ExecuteAsync(Ctx(new()), Def("measure.gear", """{"teeth":1}"""), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Gear_InverseInvoluteNonconvergenceIsReportedWithoutMeasurement()
+    {
+        var result = await new SpurGearNode().ExecuteAsync(Ctx(new()),
+            Def("measure.gear", """{"module":1,"teeth":3,"pressureAngleDeg":20,"pinDiameter":1000}"""), CancellationToken.None);
+
+        Assert.False(result.Outputs["found"].Require<bool>("found"));
+        Assert.Equal("pin-angle-out-of-domain", result.Outputs["reason"].Require<string>("reason"));
+        Assert.False(result.Outputs["converged"].Require<bool>("converged"));
+        Assert.False(result.Outputs.ContainsKey("calculatedMeasurementOverPins"));
+        Assert.False(result.Outputs.ContainsKey("overPinsIsMeasured"));
+    }
+
+    [Fact]
+    public void Gear_CatalogMarksTheoreticalOverPinsOutputsOptional()
+    {
+        var item = BuiltInNodeCatalog.Items.Single(x => x.Type == "measure.gear");
+
+        Assert.False(item.Outputs.Single(x => x.Name == "calculatedMeasurementOverPins").Required);
+        Assert.False(item.Outputs.Single(x => x.Name == "overPinsIsMeasured").Required);
     }
 
     // ── 公差叠加 / 基准系 ───────────────────────────────────────────
@@ -395,6 +419,26 @@ public sealed class MeasurementGapNodeTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await new ToleranceStackupNode().ExecuteAsync(Ctx(new()), Def("tolerance.stackup", """{"contributionsJson":"[]"}"""), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Stackup_RejectsBlankUnitAndVersionsContributions()
+    {
+        var blank = JsonSerializer.Serialize(new { contributionsJson = Chain, unit = "   " });
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ToleranceStackupNode().ExecuteAsync(Ctx(new()), Def("tolerance.stackup", blank), CancellationToken.None));
+        Assert.Contains("unit", error.Message);
+
+        var result = await new ToleranceStackupNode().ExecuteAsync(Ctx(new()), Def("tolerance.stackup", StackupJson()), CancellationToken.None);
+        Assert.Equal(1L, result.Outputs["contributionSchemaVersion"].Require<long>("contributionSchemaVersion"));
+        using var contributions = JsonDocument.Parse(result.Outputs["contributionsJson"].Require<string>("contributionsJson"));
+        Assert.All(contributions.RootElement.EnumerateArray(), item =>
+        {
+            Assert.Equal(1, item.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal("mm", item.GetProperty("unit").GetString());
+        });
+        using var summary = JsonDocument.Parse((string)result.Summary["contributionsJson"]!);
+        Assert.Equal(2, summary.RootElement.GetArrayLength());
     }
 
     [Fact]

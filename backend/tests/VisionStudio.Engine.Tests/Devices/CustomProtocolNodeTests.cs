@@ -111,6 +111,71 @@ public sealed class CustomProtocolNodeTests
             Def(new() { ["port"] = 5000, ["readMode"] = "fixedLength", ["readLength"] = 0, ["payload"] = "X" })));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new TcpRequestNode(),
             Def(new() { ["port"] = 5000, ["payload"] = "0D0", ["payloadEncoding"] = "hex" })));
+        // 固定序号字段必须搭配相关号格式；在触网之前拒绝。
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new TcpRequestNode(),
+            Def(new() { ["port"] = 5000, ["payload"] = "X", ["responseSequenceOffset"] = 0 })));
+    }
+
+    [Fact]
+    public async Task Tcp_ResponseSequenceOffsetLocatesTheExactSequenceField()
+    {
+        // 序号使用精确相关字段定位，而非整包子串：正确序号出现在别的字段也要拒绝。
+        await using var exact = new LoopbackTcpServer(request =>
+        {
+            var sequence = Encoding.ASCII.GetString(request)[4..]; // 请求为 "PING" + ascii 序号
+            return Encoding.ASCII.GetBytes("R" + sequence + "\r\n");
+        });
+        var ok = await Run(new TcpRequestNode(),
+            Def(new()
+            {
+                ["host"] = "127.0.0.1", ["port"] = exact.Port, ["payload"] = "PING{sequence}",
+                ["sequenceFormat"] = "ascii", ["responseSequenceOffset"] = 1
+            }));
+        Assert.Equal("R" + ok.Outputs["sequence"].Require<long>("sequence"), ok.Outputs["response"].Require<string>("response"));
+
+        await using var wrongField = new LoopbackTcpServer(request =>
+        {
+            var sequence = Encoding.ASCII.GetString(request)[4..];
+            return Encoding.ASCII.GetBytes(sequence + "X0000\r\n"); // 序号在字段 0，配置却指向字段 5
+        });
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new TcpRequestNode(),
+            Def(new()
+            {
+                ["host"] = "127.0.0.1", ["port"] = wrongField.Port, ["payload"] = "PING{sequence}",
+                ["sequenceFormat"] = "ascii", ["responseSequenceOffset"] = 5
+            })));
+        Assert.Contains("does not echo", error.Message);
+    }
+
+    [Fact]
+    public async Task Tcp_ResponseSequenceOffsetRejectsWrongBinaryField()
+    {
+        // binary2 序号同样按固定偏移定位，而不是整包 IndexOf。
+        await using var exact = new LoopbackTcpServer(request =>
+        {
+            var echo = request[^2..]; // 请求尾部即 binary2 序号
+            return new byte[] { 0xAA, echo[0], echo[1], 0x0D, 0x0A };
+        });
+        var ok = await Run(new TcpRequestNode(),
+            Def(new()
+            {
+                ["host"] = "127.0.0.1", ["port"] = exact.Port, ["payload"] = "PING",
+                ["sequenceFormat"] = "binary2", ["responseSequenceOffset"] = 1
+            }));
+        Assert.Equal(3L, ok.Outputs["bytesRead"].Require<long>("bytesRead"));
+
+        await using var wrongField = new LoopbackTcpServer(request =>
+        {
+            var echo = request[^2..];
+            return new byte[] { 0xAA, (byte)(echo[0] + 1), echo[1], echo[0], echo[1], 0x0D, 0x0A }; // 真序号在偏移 3
+        });
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new TcpRequestNode(),
+            Def(new()
+            {
+                ["host"] = "127.0.0.1", ["port"] = wrongField.Port, ["payload"] = "PING",
+                ["sequenceFormat"] = "binary2", ["responseSequenceOffset"] = 1
+            })));
+        Assert.Contains("does not echo", error.Message);
     }
 
     [Fact]
@@ -124,12 +189,57 @@ public sealed class CustomProtocolNodeTests
             await responder.SendAsync(Encoding.UTF8.GetBytes("ACK"), received.RemoteEndPoint);
         });
 
+        // 未关联应答只在显式旧协议模式（sequenceFormat=none + allowUncorrelatedReply）下放行。
         var result = await Run(new UdpMessageNode(),
-            Def(new() { ["host"] = "127.0.0.1", ["port"] = port, ["payload"] = "HELLO", ["allowUncorrelatedReply"] = true }));
+            Def(new() { ["host"] = "127.0.0.1", ["port"] = port, ["payload"] = "HELLO", ["sequenceFormat"] = "none", ["allowUncorrelatedReply"] = true }));
         await responderTask;
 
         Assert.Equal("ACK", result.Outputs["response"].Require<string>("response"));
         Assert.True(result.Outputs["matched"].Require<bool>("matched"));
+    }
+
+    [Fact]
+    public async Task Udp_DefaultsToCorrelatedSequenceAndConfirmsOnlyEchoedReplies()
+    {
+        // 默认关联号：请求携带序号，应答必须回显才算已关联；未关联数据报持续丢弃。
+        using var responder = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = ((IPEndPoint)responder.Client.LocalEndPoint!).Port;
+        var responderTask = Task.Run(async () =>
+        {
+            var received = await responder.ReceiveAsync();
+            var sequence = Encoding.ASCII.GetString(received.Buffer)[5..]; // "HELLO" + ascii 序号
+            await responder.SendAsync(Encoding.ASCII.GetBytes("OLD"), received.RemoteEndPoint);
+            await responder.SendAsync(Encoding.ASCII.GetBytes("ACK" + sequence), received.RemoteEndPoint);
+        });
+
+        var result = await Run(new UdpMessageNode(),
+            Def(new() { ["host"] = "127.0.0.1", ["port"] = port, ["payload"] = "HELLO", ["timeoutMs"] = 2000 }));
+        await responderTask;
+
+        Assert.Equal("ACK" + result.Outputs["sequence"].Require<long>("sequence"), result.Outputs["response"].Require<string>("response"));
+        Assert.Equal("responseConfirmed", result.Outputs["requestState"].Require<string>("requestState"));
+        Assert.Equal(0L, result.Outputs["warningCount"].Require<long>("warningCount"));
+    }
+
+    [Fact]
+    public async Task Udp_ExplicitNoneModeIsMarkedUncorrelatedWithWarning()
+    {
+        // sequenceFormat=none 不应声称响应已关联：放行时标 responseUncorrelated 并输出警告。
+        using var responder = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = ((IPEndPoint)responder.Client.LocalEndPoint!).Port;
+        var responderTask = Task.Run(async () =>
+        {
+            var received = await responder.ReceiveAsync();
+            await responder.SendAsync(Encoding.UTF8.GetBytes("ACK"), received.RemoteEndPoint);
+        });
+
+        var result = await Run(new UdpMessageNode(),
+            Def(new() { ["host"] = "127.0.0.1", ["port"] = port, ["payload"] = "HELLO", ["sequenceFormat"] = "none", ["allowUncorrelatedReply"] = true }));
+        await responderTask;
+
+        Assert.Equal("responseUncorrelated", result.Outputs["requestState"].Require<string>("requestState"));
+        Assert.True(result.Outputs["warningCount"].Require<long>("warningCount") > 0);
+        Assert.Contains("legacy", result.Outputs["warnings"].Require<string>("warnings"));
     }
 
     [Fact]
@@ -139,7 +249,7 @@ public sealed class CustomProtocolNodeTests
         var port = ((IPEndPoint)sink.Client.LocalEndPoint!).Port;
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new UdpMessageNode(),
-            Def(new() { ["host"] = "127.0.0.1", ["port"] = port, ["payload"] = "HELLO" })));
+            Def(new() { ["host"] = "127.0.0.1", ["port"] = port, ["payload"] = "HELLO", ["sequenceFormat"] = "none" })));
         Assert.Contains("uncorrelatedReplyRefused", error.Message);
     }
 
@@ -154,7 +264,7 @@ public sealed class CustomProtocolNodeTests
 
         Assert.Equal(0L, result.Outputs["bytesRead"].Require<long>("bytesRead"));
         var received = await sink.ReceiveAsync();
-        Assert.Equal("FIRE", Encoding.UTF8.GetString(received.Buffer));
+        Assert.Equal("FIRE" + result.Outputs["sequence"].Require<long>("sequence"), Encoding.UTF8.GetString(received.Buffer));
     }
 
     [Fact]
@@ -242,12 +352,19 @@ public sealed class CustomProtocolNodeTests
         private readonly CancellationTokenSource _stop = new();
         private readonly Task _loop;
         private readonly byte[]? _reply;
+        private readonly Func<byte[], byte[]>? _replyBuilder;
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
         public byte[]? LastRequest { get; private set; }
 
-        public LoopbackTcpServer(byte[]? reply)
+        public LoopbackTcpServer(byte[]? reply) : this(reply, null) { }
+
+        /// <summary>应答内容依赖请求（例如按请求回显序号字段）时用构造器动态生成。</summary>
+        public LoopbackTcpServer(Func<byte[], byte[]> replyBuilder) : this(null, replyBuilder) { }
+
+        private LoopbackTcpServer(byte[]? reply, Func<byte[], byte[]>? replyBuilder)
         {
             _reply = reply;
+            _replyBuilder = replyBuilder;
             _listener.Start();
             _loop = Task.Run(async () =>
             {
@@ -258,8 +375,9 @@ public sealed class CustomProtocolNodeTests
                     var buffer = new byte[1024];
                     var read = await stream.ReadAsync(buffer);
                     LastRequest = buffer[..read];
-                    if (_reply is null) { await Task.Delay(Timeout.Infinite, _stop.Token); }
-                    await stream.WriteAsync(_reply);
+                    var payload = _replyBuilder?.Invoke(LastRequest) ?? _reply;
+                    if (payload is null) { await Task.Delay(Timeout.Infinite, _stop.Token); }
+                    await stream.WriteAsync(payload);
                     await stream.FlushAsync();
                     await Task.Delay(200);
                 }

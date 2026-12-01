@@ -81,6 +81,11 @@ public static class JlHomMatOperations
             var m = Identity();
             return From(m.HomMat2dReflectLocal(a.Px, a.Py));
         }),
+        ["transpose"] = new("transpose", "Transpose", "无参数", a =>
+        {
+            var m = Identity();
+            return From(m.HomMat2dTranspose());
+        }),
         ["invert"] = new("invert", "Invert transform", "tx, ty, phi（先旋转再平移）", a =>
         {
             var m = Identity();
@@ -134,14 +139,6 @@ public static class JlHomMatOperations
         }),
 
         // ── 矩阵组合与由点对估计的变换 ───────────────────────────────
-        ["compose"] = new("compose", "Compose (right multiply)", "tx, ty, phi", a =>
-        {
-            var m = Identity();
-            var t = m.HomMat2dTranslate(a.Tx, a.Ty);
-            var r = t.HomMat2dRotateLocal(a.Phi);
-            var right = Identity();
-            return From(right.HomMat2dCompose(r));
-        }),
         ["vectorToRigid"] = new("vectorToRigid", "Rigid transform from point pairs", "px,py → qx,qy（由点对估计）", a =>
             FromPointPairs(a, (m, px, py, qx, qy) => m.VectorToRigid(px, py, qx, qy))),
         ["vectorToSimilarity"] = new("vectorToSimilarity", "Similarity transform from point pairs", "px,py → qx,qy（由点对估计）", a =>

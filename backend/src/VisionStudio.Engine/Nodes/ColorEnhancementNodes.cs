@@ -196,17 +196,36 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 var frameMismatch = !string.IsNullOrWhiteSpace(image.CoordinateFrame)
                     && !string.IsNullOrWhiteSpace(source.CoordinateFrame)
                     && !string.Equals(image.CoordinateFrame, source.CoordinateFrame, StringComparison.OrdinalIgnoreCase);
-                registrationEvidence = frameMismatch ? "frame-mismatch"
-                    : !string.IsNullOrWhiteSpace(image.CoordinateFrame) && string.Equals(image.CoordinateFrame, source.CoordinateFrame, StringComparison.OrdinalIgnoreCase)
-                        ? "same-coordinate-frame"
-                        : "declared-registration";
-                if (frameMismatch || !registered || residual > maxResidual)
+                // 真实变换证据：registrationTransform 是把参考图映射进当前帧的单应。
+                // referenceRegistered + 手填残差只是声明，不构成配准证据；声明帧冲突时，
+                // 只有帧段一致的变换（reference 帧 -> current 帧）才能消解冲突。
+                VisionTransform2D? registrationTransform = null;
+                if (context.TryGetValue("registrationTransform", out var transformValue))
                 {
-                    var reason = frameMismatch ? "reference-frame-mismatch"
+                    registrationTransform = transformValue.Require<VisionTransform2D>("registrationTransform");
+                    CoordinateValidation.ValidateTransform(registrationTransform, "measure.colorDifference.registrationTransform");
+                }
+                var sameFrame = !string.IsNullOrWhiteSpace(image.CoordinateFrame)
+                    && string.Equals(image.CoordinateFrame, source.CoordinateFrame, StringComparison.OrdinalIgnoreCase);
+                var transformBridgesFrames = registrationTransform is not null
+                    && (string.IsNullOrWhiteSpace(image.CoordinateFrame)
+                        || string.Equals(registrationTransform.SourceFrame, image.CoordinateFrame, StringComparison.OrdinalIgnoreCase))
+                    && (string.IsNullOrWhiteSpace(source.CoordinateFrame)
+                        || string.Equals(registrationTransform.TargetFrame, source.CoordinateFrame, StringComparison.OrdinalIgnoreCase));
+                var transformEvidence = registrationTransform is not null && (!frameMismatch || transformBridgesFrames);
+                registrationEvidence = transformEvidence ? "transform-evidence"
+                    : frameMismatch ? "frame-mismatch"
+                    : sameFrame ? "same-coordinate-frame"
+                    : "declared-registration";
+                if (frameMismatch && !transformEvidence || registrationEvidence == "declared-registration" || !registered || residual > maxResidual)
+                {
+                    var reason = frameMismatch && !transformEvidence ? "reference-frame-mismatch"
+                        : registrationEvidence == "declared-registration" ? "registration-evidence-required"
                         : !registered ? "reference-not-registered" : "registration-residual-exceeds-tolerance";
                     var failureDiag = CoordinateValidation.Diagnostics(Type, ("found", false), ("reason", reason),
                         ("referenceFrame", image.CoordinateFrame), ("currentFrame", source.CoordinateFrame),
                         ("registrationEvidence", registrationEvidence),
+                        ("registrationTransform", registrationTransform is null ? "none" : $"{registrationTransform.SourceFrame}->{registrationTransform.TargetFrame}"),
                         ("registrationResidualPx", residual), ("maxRegistrationResidualPx", maxResidual),
                         ("alignmentValid", false), ("metric", metricName),
                         ("whitePoint", "D65"), ("observer", "CIE 1931 2-degree"),
@@ -217,9 +236,19 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                         ["image"] = VisionValue.Image(source.CloneOwned()), ["diagnostics"] = VisionValue.String(failureDiag)
                     }, new Dictionary<string, object?> { ["found"] = false, ["reason"] = reason, ["alignmentValid"] = false,
                         ["referenceFrame"] = image.CoordinateFrame, ["currentFrame"] = source.CoordinateFrame,
+                        ["registrationEvidence"] = registrationEvidence,
                         ["registrationResidualPx"] = residual, ["diagnostics"] = failureDiag }));
                 }
-                reference = ColorChannels.Create(image, "lab");
+                if (transformEvidence)
+                {
+                    // 真实变换路径：用单应把参考图重采样进当前帧，配准不只是声明而是真正执行。
+                    using var homography = Mat.FromPixelData(3, 3, MatType.CV_64FC1, registrationTransform!.Matrix);
+                    using var warped = new Mat();
+                    Cv2.WarpPerspective(image.Mat, warped, homography, new Size(source.Width, source.Height));
+                    using var warpedImage = VisionImage.Borrow(warped);
+                    reference = ColorChannels.Create(warpedImage, "lab");
+                }
+                else reference = ColorChannels.Create(image, "lab");
             }
             else
             {
@@ -286,7 +315,8 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 ["evaluationState"] = evaluationState, ["reason"] = evaluationReason,
                 ["metric"] = metricName, ["whitePoint"] = "D65", ["observer"] = "CIE 1931 2-degree",
                 ["srgbConversion"] = "sRGB EOTF -> linear RGB -> XYZ(D65) -> CIELAB",
-                ["referenceSource"] = hasReference ? "image" : "srgb-constant", ["algorithmBackend"] = "jlvision"
+                ["referenceSource"] = hasReference ? "image" : "srgb-constant", ["algorithmBackend"] = "jlvision",
+                ["registrationEvidence"] = registrationEvidence
             };
             if (found)
             {
@@ -324,6 +354,7 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 ("whitePoint", "D65"), ("observer", "CIE 1931 2-degree"),
                 ("srgbConversion", "sRGB EOTF -> linear RGB -> XYZ(D65) -> CIELAB"),
                 ("referenceSource", hasReference ? "image" : "srgb-constant"), ("registrationEvidence", registrationEvidence), ("alignmentValid", true),
+                ("registrationTransformApplied", registrationEvidence == "transform-evidence"),
                 ("referenceFrame", hasReference ? referenceValue!.Require<VisionImage>("reference").CoordinateFrame : "constant"),
                 ("currentFrame", source.CoordinateFrame),
                 ("registrationResidualPx", hasReference ? node.GetDouble("registrationResidualPx", 0) : 0), ("width", source.Width), ("height", source.Height),

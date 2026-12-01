@@ -4,6 +4,7 @@
 > **P1 收口状态（2026-11-30 复核）**：
 > P1 40 条 → ✅ 已复核 39 · 🟡 未闭环 1。
 > 逐条状态与证据见 [07-p1-status-matrix.md](07-p1-status-matrix.md)。
+> **P2 收口状态（2026-11-30）**：P2 2 条 → ✅ 已闭环 2；证据见 [08-p2-status-matrix.md](08-p2-status-matrix.md)。
 
 
 
@@ -244,7 +245,7 @@
 - **验收**：距离、角度、交点、椭圆覆盖退化输入；无几何点 found=false。
 
 ### `jlvision.homMat` — 齐次变换
-- **P2｜建议**：删除重复 compose 字典项并增加静态构造/全算子枚举测试。集合初始化器的重复键是后者覆盖前者，不会抛异常，但会造成不可见覆盖和维护歧义。
+- **P2｜已闭环**：删除重复 compose 字典项并增加静态构造/全算子枚举测试。集合初始化器的重复键是后者覆盖前者，不会抛异常，但会造成不可见覆盖和维护歧义。
 - **依据**：`backend/src/VisionStudio.Algorithms/JlHomMatOperations.cs:91-97,137-144`；`backend/tests/VisionStudio.Engine.Tests/Vision/JlVisionOperatorSurfaceHomMatTests.cs:14`。
 - **验收**：类型初始化不抛异常；compose 与 translate+rotateLocal 的右乘语义一致。
 
@@ -254,7 +255,7 @@
 - **验收**：反转 embraced 端点时有向角变号、锐角不变；近平行/近垂直分类一致。
 
 ### `geometry.intersection` — 直线交点
-- **P2｜建议**：将已有 tA/tB、端点到交点距离和线段 Membership 提升为可选端口，区分延伸交点、端点接触和线段内交点。
+- **P2｜已闭环**：将已有 tA/tB、端点到交点距离和线段 Membership 提升为可选端口，区分延伸交点、端点接触和线段内交点。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/GeometryNodes.cs:786-800`；`backend/tests/VisionStudio.Engine.Tests/Vision/GeometryNumericStabilityTests.cs:75`。
 - **验收**：新增端口与诊断一致；大坐标和角度容差回归通过。
 

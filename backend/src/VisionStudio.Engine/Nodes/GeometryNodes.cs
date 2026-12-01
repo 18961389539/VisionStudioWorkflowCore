@@ -939,17 +939,34 @@ var a = context.Require<VisionLine2D>("lineA"); var b = context.Require<VisionLi
         var y = CoordinateValidation.RequireFinite(double.FusedMultiplyAdd(alongA, uy, a.Start.Y), "intersection.y");
         var tA = CoordinateValidation.RequireFinite(alongA / lenA, "intersection.tA");
         var tB = CoordinateValidation.RequireFinite(alongB / lenB, "intersection.tB");
-        var endpointDistance = Math.Min(
-            Math.Min(double.Hypot(x - a.Start.X, y - a.Start.Y), double.Hypot(x - a.End.X, y - a.End.Y)),
-            Math.Min(double.Hypot(x - b.Start.X, y - b.Start.Y), double.Hypot(x - b.End.X, y - b.End.Y)));
-        var within = tA >= -endpointTolerance / lenA && tA <= 1 + endpointTolerance / lenA &&
-                     tB >= -endpointTolerance / lenB && tB <= 1 + endpointTolerance / lenB;
+        var endpointDistanceA = Math.Min(
+            double.Hypot(x - a.Start.X, y - a.Start.Y), double.Hypot(x - a.End.X, y - a.End.Y));
+        var endpointDistanceB = Math.Min(
+            double.Hypot(x - b.Start.X, y - b.Start.Y), double.Hypot(x - b.End.X, y - b.End.Y));
+        var endpointDistance = Math.Min(endpointDistanceA, endpointDistanceB);
+        var withinA = tA >= -endpointTolerance / lenA && tA <= 1 + endpointTolerance / lenA;
+        var withinB = tB >= -endpointTolerance / lenB && tB <= 1 + endpointTolerance / lenB;
+        var within = withinA && withinB;
         if (requireWithin && !within) throw new InvalidOperationException($"geometry.intersection.outsideSegments: intersection lies outside the finite segments (tA={tA:0.###}, tB={tB:0.###}, endpointTolerance={endpointTolerance:0.######}); disable requireWithinSegments for infinite lines.");
         var angle = VisionGeometryHelpers.NormalizeAngleDifference(a.AngleDeg, b.AngleDeg);
         var point=new VisionPoint2D(x,y);
         var intersectionType = endpointDistance <= endpointTolerance ? "endpoint" : within ? "withinSegments" : "infiniteLines";
-        var diag=CoordinateValidation.Diagnostics(Type,("x",x),("y",y),("tA",tA),("tB",tB),("withinSegments",within),("intersectionType",intersectionType),("endpointDistance",endpointDistance),("endpointTolerance",endpointTolerance),("parallelToleranceDeg",tolerance),("angleDeg",angle),("lineALength",lenA),("lineBLength",lenB));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"point",VisionValue.Point(point)},{"x",VisionValue.Double(x)},{"y",VisionValue.Double(y)},{"withinSegments",VisionValue.Boolean(within)},{"intersectionType",VisionValue.String(intersectionType)},{"endpointDistance",VisionValue.Double(endpointDistance)},{"angleDeg",VisionValue.Double(angle)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"x",Math.Round(x,3)},{"y",Math.Round(y,3)},{"withinSegments",within},{"intersectionType",intersectionType},{"endpointDistance",endpointDistance},{"diagnostics",diag}},[new VisionOverlay("intersection",VisionOverlayType.Point,X:x,Y:y,Stroke:"#eb2f96",StrokeWidth:3)]));
+        var diag=CoordinateValidation.Diagnostics(Type,("x",x),("y",y),("tA",tA),("tB",tB),("withinSegments",within),("intersectionType",intersectionType),("endpointDistanceA",endpointDistanceA),("endpointDistanceB",endpointDistanceB),("endpointDistance",endpointDistance),("endpointTolerance",endpointTolerance),("parallelToleranceDeg",tolerance),("angleDeg",angle),("lineALength",lenA),("lineBLength",lenB));
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>
+        {
+            {"point",VisionValue.Point(point)}, {"x",VisionValue.Double(x)}, {"y",VisionValue.Double(y)},
+            {"tA",VisionValue.Double(tA)}, {"tB",VisionValue.Double(tB)},
+            {"withinSegments",VisionValue.Boolean(within)}, {"intersectionType",VisionValue.String(intersectionType)},
+            {"endpointDistanceA",VisionValue.Double(endpointDistanceA)}, {"endpointDistanceB",VisionValue.Double(endpointDistanceB)},
+            {"endpointDistance",VisionValue.Double(endpointDistance)}, {"angleDeg",VisionValue.Double(angle)},
+            {"diagnostics",VisionValue.String(diag)}
+        }, new Dictionary<string,object?>
+        {
+            ["x"] = Math.Round(x,3), ["y"] = Math.Round(y,3), ["tA"] = tA, ["tB"] = tB,
+            ["withinSegments"] = within, ["intersectionType"] = intersectionType,
+            ["endpointDistanceA"] = endpointDistanceA, ["endpointDistanceB"] = endpointDistanceB,
+            ["endpointDistance"] = endpointDistance, ["diagnostics"] = diag
+        }, [new VisionOverlay("intersection",VisionOverlayType.Point,X:x,Y:y,Stroke:"#eb2f96",StrokeWidth:3)]));
     }
 }
 public sealed class DistanceNode : IVisionNodeExecutor

@@ -128,10 +128,36 @@ public static class VisionStudioServiceRegistration
 
     private static void ValidateStartupSecurityBoundaries(IConfiguration configuration, IWebHostEnvironment environment)
     {
+        var securityOptions = configuration.GetSection("Security").Get<SecurityOptions>() ?? new SecurityOptions();
+
+        // 关闭认证是 fail-open 的最高级形态（2026-12-01）：Enabled=false 时认证处理器会给每个请求
+        // 发 Administrator 票据，等于整站无认证。此前只有 AutoLoginAdmin 被拦截，形成不对称的缺口——
+        // 把 Security:Enabled 改成 false 比 AutoLoginAdmin 更"安静"，却更彻底。
+        if (environment.IsProduction() && !securityOptions.Enabled && !securityOptions.AllowDisabledInProduction)
+        {
+            throw new InvalidOperationException(
+                "Refusing to start: Security:Enabled=false disables authentication entirely in the Production environment " +
+                "(every request would be treated as Administrator). " +
+                "Enable security, or set Security:AllowDisabledInProduction=true if this host is intentionally unauthenticated " +
+                "(for example an isolated commissioning bench).");
+        }
+
+        // CSRF 同源基准（2026-12-01）：配置值必须可以直接用作比较基准。非法值（相对 URL、带路径、
+        // 带用户信息）会让每一次带 Origin 的变更请求都被拒——必须在启动期暴露，而不是等现场点按钮。
+        if (!string.IsNullOrWhiteSpace(securityOptions.PublicOrigin) &&
+            (!Uri.TryCreate(securityOptions.PublicOrigin, UriKind.Absolute, out var publicOrigin) ||
+             (publicOrigin.Scheme != Uri.UriSchemeHttp && publicOrigin.Scheme != Uri.UriSchemeHttps) ||
+             publicOrigin.UserInfo.Length != 0 ||
+             publicOrigin.AbsolutePath != "/" || publicOrigin.Query.Length != 0 || publicOrigin.Fragment.Length != 0))
+        {
+            throw new InvalidOperationException(
+                $"Security:PublicOrigin='{securityOptions.PublicOrigin}' is not a valid origin. " +
+                "Expected scheme://host[:port] with no path, query, user info or fragment (for example https://hmi.factory.local).");
+        }
+
         // 生产环境禁止免密码管理员自动登录：开发便利开关（appsettings.json 默认 true）不得
         // 随配置继承进入现场。Production（含未显式设置 ASPNETCORE_ENVIRONMENT 的默认情形）
         // 下 AutoLoginAdmin=true 直接拒绝启动；本地开发请使用 Development 环境（run-dev.ps1）。
-        var securityOptions = configuration.GetSection("Security").Get<SecurityOptions>() ?? new SecurityOptions();
         if (environment.IsProduction() && securityOptions.Enabled && securityOptions.AutoLoginAdmin)
         {
             throw new InvalidOperationException(

@@ -67,7 +67,8 @@ test.describe('手眼标定向导（真实浏览器）', () => {
     const node = page.locator('.react-flow__node').filter({ hasText: '二维手眼标定' });
     await expect(node).toBeVisible({ timeout: 20_000 });
 
-    await page.getByRole('button', { name: /^设备/ }).click();
+    // 上手引导卡片里也有一个“设备”按钮；限定顶栏 banner，避免严格模式命中两个元素。
+    await page.getByRole('banner').getByRole('button', { name: /^设备/ }).click();
     await page.getByRole('menuitem', { name: '标定', exact: true }).click();
 
     const dialog = page.getByRole('dialog');

@@ -94,6 +94,70 @@ public sealed class GeometryNumericStabilityTests
     }
 
     [Fact]
+    public async Task Intersection_InfiniteLineExtensionExposesParametersAndDistances()
+    {
+        var result = await Intersect(
+            new(new(0, 0), new(10, 0)),
+            new(new(20, -5), new(20, 5)));
+
+        Assert.Equal(new VisionPoint2D(20, 0), result.Outputs["point"].Require<VisionPoint2D>("point"));
+        Assert.Equal(2d, result.Outputs["tA"].Require<double>("tA"), 9);
+        Assert.Equal(0.5d, result.Outputs["tB"].Require<double>("tB"), 9);
+        Assert.Equal(10d, result.Outputs["endpointDistanceA"].Require<double>("endpointDistanceA"), 9);
+        Assert.Equal(5d, result.Outputs["endpointDistanceB"].Require<double>("endpointDistanceB"), 9);
+        Assert.Equal(5d, result.Outputs["endpointDistance"].Require<double>("endpointDistance"), 9);
+        Assert.False(result.Outputs["withinSegments"].Require<bool>("withinSegments"));
+        Assert.Equal("infiniteLines", result.Outputs["intersectionType"].Require<string>("intersectionType"));
+    }
+
+    [Fact]
+    public async Task Intersection_EndpointTouchExposesZeroDistances()
+    {
+        var result = await Intersect(
+            new(new(0, 0), new(10, 0)),
+            new(new(10, 0), new(10, 10)));
+
+        Assert.Equal(new VisionPoint2D(10, 0), result.Outputs["point"].Require<VisionPoint2D>("point"));
+        Assert.Equal(1d, result.Outputs["tA"].Require<double>("tA"), 9);
+        Assert.Equal(0d, result.Outputs["tB"].Require<double>("tB"), 9);
+        Assert.Equal(0d, result.Outputs["endpointDistanceA"].Require<double>("endpointDistanceA"), 9);
+        Assert.Equal(0d, result.Outputs["endpointDistanceB"].Require<double>("endpointDistanceB"), 9);
+        Assert.Equal(0d, result.Outputs["endpointDistance"].Require<double>("endpointDistance"), 9);
+        Assert.True(result.Outputs["withinSegments"].Require<bool>("withinSegments"));
+        Assert.Equal("endpoint", result.Outputs["intersectionType"].Require<string>("intersectionType"));
+    }
+
+    [Fact]
+    public async Task Intersection_WithinSegmentsExposesMidpointParametersAndDistances()
+    {
+        var result = await Intersect(
+            new(new(0, 0), new(10, 0)),
+            new(new(5, -5), new(5, 5)));
+
+        Assert.Equal(new VisionPoint2D(5, 0), result.Outputs["point"].Require<VisionPoint2D>("point"));
+        Assert.Equal(0.5d, result.Outputs["tA"].Require<double>("tA"), 9);
+        Assert.Equal(0.5d, result.Outputs["tB"].Require<double>("tB"), 9);
+        Assert.Equal(5d, result.Outputs["endpointDistanceA"].Require<double>("endpointDistanceA"), 9);
+        Assert.Equal(5d, result.Outputs["endpointDistanceB"].Require<double>("endpointDistanceB"), 9);
+        Assert.Equal(5d, result.Outputs["endpointDistance"].Require<double>("endpointDistance"), 9);
+        Assert.True(result.Outputs["withinSegments"].Require<bool>("withinSegments"));
+        Assert.Equal("withinSegments", result.Outputs["intersectionType"].Require<string>("intersectionType"));
+    }
+
+    [Fact]
+    public void Intersection_DiagnosticPortsAreOptionalInCatalog()
+    {
+        var item = BuiltInNodeCatalog.Items.Single(candidate => candidate.Type == "geometry.intersection");
+        string[] optionalPorts = ["tA", "tB", "endpointDistanceA", "endpointDistanceB", "withinSegments"];
+        foreach (var name in optionalPorts)
+        {
+            var port = item.Outputs.Single(candidate => candidate.Name == name);
+            Assert.False(port.Required, $"{name} must remain optional for workflow compatibility.");
+        }
+        Assert.True(item.Outputs.Single(port => port.Name == "endpointDistance").Required);
+    }
+
+    [Fact]
     public async Task Intersection_HandlesLongLinesWithoutOverflowingTheirDeterminant()
     {
         var result = await new IntersectionNode().ExecuteAsync(Inputs(
@@ -122,6 +186,11 @@ public sealed class GeometryNumericStabilityTests
         Assert.Equal(new VisionPoint2D(0, 0), result.Outputs["point"].Require<VisionPoint2D>("point"));
         Assert.True(result.Outputs["withinSegments"].Require<bool>("withinSegments"));
     }
+
+    private static Task<NodeExecutorResult> Intersect(VisionLine2D lineA, VisionLine2D lineB)
+        => new IntersectionNode().ExecuteAsync(Inputs(
+            ("lineA", VisionValue.Line(lineA)), ("lineB", VisionValue.Line(lineB))),
+            Node("geometry.intersection"), default).AsTask();
 
     [Fact]
     public async Task Angle_AcceptsRepresentableLongLines()

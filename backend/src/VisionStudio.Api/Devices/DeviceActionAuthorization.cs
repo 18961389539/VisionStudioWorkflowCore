@@ -520,9 +520,35 @@ public static class DeviceSideEffectClassifier
     {
         var nodes = workflow.Nodes.ToDictionary(node => node.Id, StringComparer.OrdinalIgnoreCase);
         var runReports = result.NodeReports.Where(report => report.Phase == NodeExecutionPhase.Run).ToArray();
+        // device.writeTag is synchronous at the API level, but its physical outcome is confirmed
+        // only by the read-back evidence carried on the node report. Unknown/unconfirmed writes must
+        // enter the same audited manual-intent recovery path, including when flow.try routes a failure.
+        var writeReports = runReports.Where(report => BuiltInNodeTypes.Is(report.NodeType, BuiltInNodeTypes.DeviceWriteTag)).ToArray();
+        // 写从未执行（断点停在写节点之前）≠ 未确认写入：空报告集只有在无法证明"未执行"时才保守要求核对。
+        if (writeReports.Length == 0 && runReports.Length == 0 && !HaltedBeforeNodeExecution(result) &&
+            workflow.Nodes.Any(node => BuiltInNodeTypes.Is(node.Type, BuiltInNodeTypes.DeviceWriteTag)))
+            return true;
+        foreach (var report in writeReports)
+        {
+            var outcome = TryGetOutputOrSummary(report, "writeOutcome", out var value) ? value as string : null;
+            if (report.Success)
+            {
+                var confirmed = TryGetOutputOrSummary(report, "confirmed", out var evidence) && evidence is true;
+                if (!confirmed || !string.Equals(outcome, "confirmed", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            else if (!string.Equals(outcome, "notSent", StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(outcome, "confirmed", StringComparison.OrdinalIgnoreCase))
+            {
+                // Missing evidence is conservative: a failed write may already have reached the device.
+                return true;
+            }
+        }
+
         var robotReports = runReports.Where(report => IsRobotCommandType(report.NodeType, registry)).ToArray();
-        // 空/不完整报告集无法证明异步命令被跳过（测试替身与中断的 runner 常见）——保守要求核对。
-        if (robotReports.Length == 0 && runReports.Length == 0 && workflow.Nodes.Any(node => IsRobotCommandType(node.Type, registry)))
+        // 空/不完整报告集无法证明异步命令被跳过（测试替身与中断的 runner 常见）——保守要求核对
+        // （断点停在节点执行前时无报告 = 从未执行，见 HaltedBeforeNodeExecution）。
+        if (robotReports.Length == 0 && runReports.Length == 0 && !HaltedBeforeNodeExecution(result) &&
+            workflow.Nodes.Any(node => IsRobotCommandType(node.Type, registry)))
             return true;
         foreach (var report in robotReports.Where(report => report.Success))
         {
@@ -553,6 +579,15 @@ public static class DeviceSideEffectClassifier
         return false;
     }
 
+    /// <summary>
+    /// 断点暂停发生在节点执行**之前**（DebugState=Breakpoint + HaltNodeId）——引擎对每个已执行节点
+    /// 都会产出报告，此时无报告 = 动作从未执行，不得当成"未确认设备动作"；空报告集的保守回退
+    /// 只适用于无法证明未执行的结果（测试替身、中断的 runner）。
+    /// </summary>
+    private static bool HaltedBeforeNodeExecution(WorkflowRunResult result)
+        => string.Equals(result.DebugState, "Breakpoint", StringComparison.OrdinalIgnoreCase) &&
+           result.HaltNodeId is not null;
+
     /// <summary>N02：节点报告的手势快照是否已确认（Ack）——Ack 后协议复位为 Ready，不能用 Ready 反推完成。</summary>
     private static bool HandshakeAcknowledged(NodeRunReport report)
         => TryGetHandshake(report) is { Ack: true, Error: false };
@@ -572,6 +607,16 @@ public static class DeviceSideEffectClassifier
         var pair = report.Outputs.FirstOrDefault(item => item.Key.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (pair.Key is null) return false;
         value = pair.Value.Value;
+        return true;
+    }
+
+    private static bool TryGetOutputOrSummary(NodeRunReport report, string name, out object? value)
+    {
+        if (TryGetOutput(report, name, out value)) return true;
+        if (report.Summary is null) return false;
+        var pair = report.Summary.FirstOrDefault(item => item.Key.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (pair.Key is null) return false;
+        value = pair.Value;
         return true;
     }
 }

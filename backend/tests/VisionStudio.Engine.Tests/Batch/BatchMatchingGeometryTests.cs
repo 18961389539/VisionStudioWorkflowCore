@@ -270,4 +270,78 @@ public sealed class BatchMatchingGeometryTests
                 distortionJson
             })), CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Pose3D_CheiralityRejectsPoseBehindCamera()
+    {
+        // 相机背后位姿：重投影 RMS 可以是 0，但负深度解不能发布。
+        var objects = new[]
+        {
+            new Point3f(0, 0, 0), new Point3f(100, 0, 0), new Point3f(100, 60, 0),
+            new Point3f(0, 60, 0), new Point3f(50, 30, 25), new Point3f(20, 10, -15)
+        };
+        double[] rvec = [0, 0, 0];
+        double[] tvec = [12, -18, -520];
+        var camera = new double[,] { { 800, 0, 320 }, { 0, 800, 240 }, { 0, 0, 1 } };
+        Cv2.ProjectPoints(objects, rvec, tvec, camera, [], out var projected, out _, 0);
+
+        var result = await new PnpPoseNode().ExecuteAsync(
+            Ctx(new() { ["imagePoints"] = Points(projected.Select(point => new VisionPoint2D(point.X, point.Y))) }),
+            Def("match.pose3d", JsonSerializer.Serialize(new
+            {
+                objectPointsJson = JsonSerializer.Serialize(objects.Select(point => new[] { point.X, point.Y, point.Z })),
+                cameraMatrixJson = "[800,0,320,0,800,240,0,0,1]",
+                distortionJson = "[]",
+                solver = "iterative",
+                unit = "mm",
+                coordinateSystemConfirmed = true,
+                useExtrinsicGuess = true,
+                guessRvecJson = "[0,0,0]",
+                guessTvecJson = "[12,-18,-520]"
+            })), CancellationToken.None);
+
+        Assert.False((bool)result.Outputs["found"].Value!);
+        Assert.False(result.Outputs.ContainsKey("pose"));
+        var reason = (string)result.Summary["reason"]!;
+        Assert.Contains("cheirality", reason);
+        Assert.Contains("minCameraDepth", reason);
+        Assert.Contains("rotationDeterminant", reason);
+    }
+
+    [Fact]
+    public async Task Pose3D_CheiralityRejectsPlanarDualSolutionBehindCamera()
+    {
+        // 平面双解：与正面解重投影完全一致的“相机背后”对偶解不发布。
+        var objects = new[]
+        {
+            new Point3f(0, 0, 0), new Point3f(100, 0, 0), new Point3f(100, 60, 0),
+            new Point3f(0, 60, 0), new Point3f(50, 30, 0), new Point3f(20, 10, 0)
+        };
+        double[] frontRvec = [0, 0, 0];
+        double[] frontTvec = [0, 0, 500];
+        var camera = new double[,] { { 800, 0, 320 }, { 0, 800, 240 }, { 0, 0, 1 } };
+        Cv2.ProjectPoints(objects, frontRvec, frontTvec, camera, [], out var projected, out _, 0);
+
+        // 对偶解 (Rz(180°), -t) 与正面解产生完全相同的图像点，但所有点深度为负。
+        var result = await new PnpPoseNode().ExecuteAsync(
+            Ctx(new() { ["imagePoints"] = Points(projected.Select(point => new VisionPoint2D(point.X, point.Y))) }),
+            Def("match.pose3d", JsonSerializer.Serialize(new
+            {
+                objectPointsJson = JsonSerializer.Serialize(objects.Select(point => new[] { point.X, point.Y, point.Z })),
+                cameraMatrixJson = "[800,0,320,0,800,240,0,0,1]",
+                distortionJson = "[]",
+                solver = "iterative",
+                unit = "mm",
+                coordinateSystemConfirmed = true,
+                useExtrinsicGuess = true,
+                guessRvecJson = "[0,0,3.14159265358979]",
+                guessTvecJson = "[0,0,-500]"
+            })), CancellationToken.None);
+
+        Assert.False((bool)result.Outputs["found"].Value!);
+        Assert.False(result.Outputs.ContainsKey("pose"));
+        var reason = (string)result.Summary["reason"]!;
+        Assert.Contains("cheirality", reason);
+        Assert.Contains("minCameraDepth", reason);
+    }
 }

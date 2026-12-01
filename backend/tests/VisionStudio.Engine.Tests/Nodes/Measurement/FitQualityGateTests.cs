@@ -79,6 +79,39 @@ public sealed class FitQualityGateTests
     }
 
     [Fact]
+    public async Task FitCircle_ShuffledPointSetGivesTheSameCircle()
+    {
+        // 含离群点的点集乱序后结果不变：稳健种子按坐标排序采样同一组三元组，
+        // 重排不得改变圆心/半径（在声明容差内）。
+        var points = new List<VisionPoint2D>();
+        for (var i = 0; i < 9; i++)
+        {
+            var angle = i * 2 * Math.PI / 9;
+            points.Add(new(100 + 40 * Math.Cos(angle), 100 + 40 * Math.Sin(angle)));
+        }
+        points.Add(new(10, 10)); points.Add(new(200, 30)); points.Add(new(15, 190));
+        var order = new[] { 5, 11, 0, 8, 3, 10, 1, 7, 4, 2, 9, 6 };
+
+        var forward = new Dictionary<string, VisionValue>();
+        var shuffled = new Dictionary<string, VisionValue>();
+        for (var i = 0; i < points.Count; i++)
+        {
+            forward[$"point{i + 1}"] = VisionValue.Point(points[i]);
+            shuffled[$"point{i + 1}"] = VisionValue.Point(points[order[i]]);
+        }
+
+        var a = await new FitCircleNode().ExecuteAsync(
+            Context(forward), Definition("measure.fitCircle", "{}"), CancellationToken.None);
+        var b = await new FitCircleNode().ExecuteAsync(
+            Context(shuffled), Definition("measure.fitCircle", "{}"), CancellationToken.None);
+        var circleA = a.Outputs["circle"].Require<VisionCircle>("circle");
+        var circleB = b.Outputs["circle"].Require<VisionCircle>("circle");
+        Assert.Equal(circleA.X, circleB.X, 6);
+        Assert.Equal(circleA.Y, circleB.Y, 6);
+        Assert.Equal(circleA.Radius, circleB.Radius, 6);
+    }
+
+    [Fact]
     public async Task FitLine_ReversedInputKeepsGeometryAndExposesPolarity()
     {
         var forward = new Dictionary<string, VisionValue>();

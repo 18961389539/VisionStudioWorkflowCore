@@ -1,36 +1,11 @@
 import type { components } from './generated/api-types';
+import type { ContractSchema, NormalizeContractNumber, RelaxContractNullables } from './types/contractHelpers';
 
 /**
  * 契约类型约定（2026-11-13）：与后端同名、且没有 UI 收窄的 DTO 一律用 `ContractDto<'X'>`
  * 从生成 schema 派生；本文件只保留目录 UI 视图（`NodeCatalogItem` / `ParameterDescriptor` 等）、
  * 前端刻意收窄的封闭联合与复合视图。新增手写 DTO 前先确认能否直接派生。
  */
-
-/** 后端 OpenAPI schema 别名：枚举与 DTO 以生成类型为准，手写侧只保留 UI 需要的收窄。 */
-type ContractSchema<K extends keyof components['schemas']> = components['schemas'][K];
-
-/**
- * 响应 DTO 别名：在生成 schema 上应用两条前端消费约定。
- *  - number|string → number：.NET 10 OpenAPI 为数值字段生成字符串兼容分支，实际 JSON 是数字；
- *  - required-but-nullable → optional：后端必发 null，前端沿用历史上"可省略"的消费方式。
- * 仅用于与后端 schema 完全一致、没有前端收窄/额外 UI 字段的 DTO；需要收窄时用 Omit 包装。
- */
-type NormalizeContractNumber<T> = [NonNullable<T>] extends [string] ? T
-  : [NonNullable<T>] extends [number] ? T
-  : [NonNullable<T>] extends [string | number] ? Exclude<T, string>
-  : T extends readonly (infer U)[] ? NormalizeContractNumber<U>[]
-  : T extends object ? { [K in keyof T]: NormalizeContractNumber<T[K]> }
-  : T;
-
-type OptionalContractKeys<T> = {
-  [K in keyof T]-?: [null] extends [T[K]] ? K : [undefined] extends [T[K]] ? K : never;
-}[keyof T];
-
-type RelaxContractNullables<T> = T extends readonly (infer U)[] ? RelaxContractNullables<U>[]
-  : T extends object
-    ? { [K in Exclude<keyof T, OptionalContractKeys<T>>]: RelaxContractNullables<T[K]> }
-      & { [K in OptionalContractKeys<T>]?: RelaxContractNullables<T[K]> }
-    : T;
 
 export type ContractDto<K extends keyof components['schemas']> = RelaxContractNullables<NormalizeContractNumber<components['schemas'][K]>>;
 

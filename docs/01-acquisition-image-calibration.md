@@ -4,6 +4,7 @@
 > **P1 收口状态（2026-11-30 复核）**：
 > P1 51 条 → ✅ 已复核 48 · 🟡 未闭环 3。
 > 逐条状态与证据见 [07-p1-status-matrix.md](07-p1-status-matrix.md)。
+> **P2 收口状态（2026-11-30）**：P2 1 条 → ✅ 已闭环 1；证据见 [08-p2-status-matrix.md](08-p2-status-matrix.md)。
 
 
 
@@ -143,7 +144,7 @@
 - **验收**：梯度不闭合或原生异常结果返回稳定错误；正常输出保持 relativeHeight/relative 契约。
 
 ### `image.flip` — 镜像翻转
-- **P2｜建议**：统一空图策略：`passthrough` 当前生成保留源类型的 1×1 哨兵图，而目录承诺 1×1 8 位图；应明确 sentinel 或返回真正空图。
+- **P2｜已闭环**：统一空图策略：`passthrough` 当前生成保留源类型的 1×1 哨兵图，而目录承诺 1×1 8 位图；应明确 sentinel 或返回真正空图。
 - **依据**：`backend/src/VisionStudio.Engine/Nodes/ImageGeometryNodes.cs:89-113`；`backend/src/VisionStudio.Engine/Catalogs/ImageProcessing/ImageGeometryCatalog.cs:45-48`；`backend/tests/VisionStudio.Engine.Tests/Batch/BatchImageGeometryTests.cs:59-70`。
 - **验收**：16 位空输入的类型与目录一致；输出宽高与 Mat 一致。
 

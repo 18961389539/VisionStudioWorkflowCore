@@ -139,6 +139,75 @@ public sealed class WorkflowModuleTests
         Assert.Contains("global node budget", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task V052Expansion_InstanceAndInnerIdsWithSeparators_NeverCollideAfterPrefixing()
+    {
+        using var env = new TempWebHostEnvironment();
+        var runtime = CreateRuntime(env);
+        await runtime.Authoring.ExtractAsync(new(
+            SeparatorSource(), ["x::y", "y"], "sep-module", "Sep Module", null, null), default);
+
+        // 朴素拼接 "m::x::y" 会撞车：调用实例 'm' 的内层节点 'x::y' 与实例 'm::x' 的内层节点 'y'。
+        // 长度前缀必须让展开 ID 保持单射，含分隔符的 instanceId/innerId 也不得产生重复 ID。
+        var host = new WorkflowDefinition("sep-host", "Sep Host",
+            [Call("m", "sep-module"), Call("m::x", "sep-module")], []);
+        var expanded = await runtime.Expander.ExpandAsync(host, default);
+
+        var nodeIds = expanded.Workflow.Nodes.Select(node => node.Id).ToArray();
+        Assert.Equal(4, nodeIds.Length);
+        Assert.Equal(4, nodeIds.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Contains("1:m::x::y", nodeIds);
+        Assert.Contains("4:m::x::y", nodeIds);
+        Assert.Equal(2, expanded.Workflow.Edges.Count);
+        Assert.Equal(2, expanded.Workflow.Edges.Select(edge => edge.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
+
+    [Fact]
+    public async Task V052Expansion_RejectsDuplicateNodeAndEdgeIdsAfterExpansion()
+    {
+        using var env = new TempWebHostEnvironment();
+        var runtime = CreateRuntime(env);
+        await runtime.Authoring.ExtractAsync(new(
+            SeparatorSource(), ["x::y", "y"], "sep-module", "Sep Module", null, null), default);
+
+        // 宿主节点伪装成展开后的 ID 也会被检出：展开不允许任何重复节点 ID。
+        var nodeCollision = new WorkflowDefinition("dup-node", "Dup node",
+            [Call("m", "sep-module"), new NodeDefinition("1:m::y", "image.threshold", "Spoof", null, null)], []);
+        var nodeError = await Assert.ThrowsAsync<ApiConflictException>(() => runtime.Expander.ExpandAsync(nodeCollision, default));
+        Assert.Contains("duplicate node ids", nodeError.Message);
+        Assert.Contains("1:m::y", nodeError.Message);
+
+        // 宿主边与模块内边的展开 ID 碰撞同样必须报错。
+        var edgeCollision = new WorkflowDefinition("dup-edge", "Dup edge",
+            [Call("m", "sep-module"), new NodeDefinition("q", "image.threshold", "Q", null, null),
+             new NodeDefinition("r", "image.threshold", "R", null, null)],
+            [new EdgeDefinition("1:m::edge::ie1", "q", "image", "r", "image")]);
+        var edgeError = await Assert.ThrowsAsync<ApiConflictException>(() => runtime.Expander.ExpandAsync(edgeCollision, default));
+        Assert.Contains("duplicate edge ids", edgeError.Message);
+        Assert.Contains("1:m::edge::ie1", edgeError.Message);
+    }
+
+    private static WorkflowDefinition SeparatorSource()
+        => new(
+            "sep-source",
+            "Separator Source",
+            [
+                new NodeDefinition("src", "image.synthetic", "Source", new NodePosition(0, 0), new Dictionary<string, JsonElement>()),
+                new NodeDefinition("x::y", "image.threshold", "Inner", new NodePosition(220, 0), new Dictionary<string, JsonElement> { ["threshold"] = JsonSerializer.SerializeToElement(128d) }),
+                new NodeDefinition("y", "image.threshold", "Tail", new NodePosition(440, 0), new Dictionary<string, JsonElement> { ["threshold"] = JsonSerializer.SerializeToElement(64d) })
+            ],
+            [
+                new EdgeDefinition("e0", "src", "image", "x::y", "image"),
+                new EdgeDefinition("ie1", "x::y", "image", "y", "image")
+            ]);
+
+    private static NodeDefinition Call(string id, string moduleId)
+        => new(id, "module.call", id, null, new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["moduleId"] = JsonSerializer.SerializeToElement(moduleId),
+            ["moduleVersion"] = JsonSerializer.SerializeToElement(1)
+        });
+
     private static RuntimeBundle CreateRuntime(TempWebHostEnvironment env)
     {
         var db = new SqliteMetadataDatabase(env);

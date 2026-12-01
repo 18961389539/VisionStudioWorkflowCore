@@ -216,6 +216,71 @@ public sealed class Doc04P1ContractTests
     }
 
     [Fact]
+    public async Task ColorDifference_DeclaredRegistrationWithoutEvidenceIsRejected()
+    {
+        // 两图 CoordinateFrame 空白时只剩 referenceRegistered + 手填残差：没有任何真实配准证据，
+        // 不得按"已配准"放行。
+        using var current = new Mat(16, 16, MatType.CV_8UC3, new Scalar(30, 20, 10));
+        using var reference = new Mat(16, 16, MatType.CV_8UC3, new Scalar(40, 30, 20));
+        var currentImage = VisionImage.Own(current.Clone());
+        var referenceImage = VisionImage.Own(reference.Clone());
+        ClearCoordinateFrame(currentImage);
+        ClearCoordinateFrame(referenceImage);
+        try
+        {
+            var result = await Run(new ColorDifferenceNode(),
+                new() { ["image"] = VisionValue.Image(currentImage), ["reference"] = VisionValue.Image(referenceImage) },
+                new { referenceRegistered = true, registrationResidualPx = 0, metric = "CIE76", deltaEThreshold = 1 });
+            Assert.False(result.Outputs["found"].Require<bool>("found"));
+            Assert.False(result.Outputs["alignmentValid"].Require<bool>("alignmentValid"));
+            Assert.Equal("registration-evidence-required", result.Summary["reason"]);
+            Assert.Equal("declared-registration", result.Summary["registrationEvidence"]);
+        }
+        finally { currentImage.Dispose(); referenceImage.Dispose(); }
+    }
+
+    [Fact]
+    public async Task ColorDifference_RegistrationTransformIsAppliedAsRealEvidence()
+    {
+        // 参考图内容相对当前图右移 2px；真实单应 registrationTransform（x' = x - 2）把参考拉回当前帧。
+        // 变换本身才是配准证据，且必须真正作用到参考图上（否则差异不为零）。
+        using var current = new Mat(32, 32, MatType.CV_8UC3);
+        using var reference = new Mat(32, 32, MatType.CV_8UC3);
+        Cv2.Rectangle(current, new Rect(0, 0, 16, 32), new Scalar(200, 50, 30), -1);
+        Cv2.Rectangle(current, new Rect(16, 0, 16, 32), new Scalar(40, 180, 60), -1);
+        Cv2.Rectangle(reference, new Rect(0, 0, 18, 32), new Scalar(200, 50, 30), -1);
+        Cv2.Rectangle(reference, new Rect(18, 0, 14, 32), new Scalar(40, 180, 60), -1);
+        var transform = new VisionTransform2D("ref-cam", "cur-cam", "px",
+            1, 0, -2, 0, 1, 0, 0, 0, 1, "px");
+        var runs = new List<VisionRegionRun>();
+        for (var row = 4; row <= 27; row++) runs.Add(new VisionRegionRun(row, 4, 27));   // 避开单应重采样的边界填充
+        var inner = new VisionRegion(32, 32, [new VisionRegionComponent(runs)]);
+        var currentImage = VisionImage.Own(current.Clone());
+        var referenceImage = VisionImage.Own(reference.Clone());
+        try
+        {
+            var result = await Run(new ColorDifferenceNode(),
+                new()
+                {
+                    ["image"] = VisionValue.Image(currentImage), ["reference"] = VisionValue.Image(referenceImage),
+                    ["registrationTransform"] = VisionValue.Transform(transform),
+                    ["region"] = VisionValue.Region(inner)
+                },
+                new { referenceRegistered = true, metric = "CIE76", deltaEThreshold = 1 });
+            Assert.True(result.Outputs["found"].Require<bool>("found"));
+            Assert.Equal("transform-evidence", result.Summary["registrationEvidence"]);
+            Assert.True(result.Outputs["allZeroDifference"].Require<bool>("allZeroDifference"),
+                "the homography must actually warp the reference into the current frame");
+        }
+        finally { currentImage.Dispose(); referenceImage.Dispose(); }
+    }
+
+    /// <summary>清掉默认坐标帧，构造"坐标帧空白"的参考/当前图（工厂默认都是 CurrentImage）。</summary>
+    private static void ClearCoordinateFrame(VisionImage image)
+        => typeof(VisionImage).GetProperty(nameof(VisionImage.CoordinateFrame),
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(image, "");
+
+    [Fact]
     public async Task RoiTransform_ZeroCoverageInvalidatesThePose()
     {
         using var debug = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(0));
@@ -248,8 +313,11 @@ public sealed class Doc04P1ContractTests
         Assert.Equal("unknown", result.Outputs["qualityStatus"].Require<string>("qualityStatus"));
         Assert.False(result.Outputs["qualityKnown"].Require<bool>("qualityKnown"));
         using var manifest = JsonDocument.Parse(result.Outputs["resultsJson"].Require<string>("resultsJson"));
-        Assert.Equal("unknown", manifest.RootElement[0].GetProperty("qualityStatus").GetString());
-        Assert.False(manifest.RootElement[0].GetProperty("qualityKnown").GetBoolean());
+        Assert.Equal(1, manifest.RootElement.GetProperty("schemaVersion").GetInt32());
+        var selectedManifestItem = manifest.RootElement.GetProperty("results")[0];
+        Assert.Equal("unknown", selectedManifestItem.GetProperty("qualityStatus").GetString());
+        Assert.False(selectedManifestItem.GetProperty("qualityKnown").GetBoolean());
+        Assert.Contains("quality-unknown", selectedManifestItem.GetProperty("failureReasons").EnumerateArray().Select(value => value.GetString()));
     }
 
     [Fact]

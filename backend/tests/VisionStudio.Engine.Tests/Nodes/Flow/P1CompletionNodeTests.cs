@@ -406,6 +406,49 @@ public sealed class P1CompletionNodeTests
     }
 
     [Fact]
+    public async Task Profile_MeasurementOnlyNeverPublishesAPass()
+    {
+        // measurementOnly=true 是"只报告不判定"：即使 tolerance>0 且样本合格，也不得输出 pass。
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["samples"] = VisionValue.PointList([new VisionPoint2D(0, 0), new VisionPoint2D(10, 0), new VisionPoint2D(20, 0)]),
+            ["nominalLine"] = VisionValue.Line(new VisionLine2D(new VisionPoint2D(0, 0), new VisionPoint2D(20, 0)))
+        };
+        var result = await Run(new ProfileToleranceNode(), "tolerance.profile", inputs,
+            """{"tolerance":5,"measurementOnly":true}""");
+        Assert.False(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
+        Assert.Equal("not-evaluated", result.Outputs["evaluationState"].Require<string>("evaluationState"));
+        Assert.Equal("measurement-only", result.Outputs["reason"].Require<string>("reason"));
+    }
+
+    [Fact]
+    public async Task Profile_CalibrationTransformIsRealCalibrationEvidence()
+    {
+        // mm 判定必须接真实 px→mm 标定变换（来源/尺度/坐标系）；标定来源不再是 unit 标签的同义词。
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["samples"] = VisionValue.PointList([new VisionPoint2D(0, 0), new VisionPoint2D(10, 0), new VisionPoint2D(20, 0)]),
+            ["nominalLine"] = VisionValue.Line(new VisionLine2D(new VisionPoint2D(0, 0), new VisionPoint2D(20, 0))),
+            ["calibration"] = VisionValue.Transform(new VisionTransform2D("camera-px", "part-mm", "mm",
+                0.1, 0, 0, 0, 0.1, 0, 0, 0, 1, "px"))
+        };
+        var result = await Run(new ProfileToleranceNode(), "tolerance.profile", inputs,
+            """{"tolerance":0.5,"unit":"mm"}""");
+        Assert.True(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
+        Assert.Equal("ok", result.Outputs["reason"].Require<string>("reason"));
+        Assert.Equal("transform:camera-px->part-mm", result.Outputs["calibrationSource"].Require<string>("calibrationSource"));
+
+        // 标定目标单位与 unit 标签不一致：标定证据对不上声明单位，直接拒绝。
+        var mismatch = new Dictionary<string, VisionValue>(inputs)
+        {
+            ["calibration"] = VisionValue.Transform(new VisionTransform2D("camera-px", "part-mil", "mil",
+                0.1, 0, 0, 0, 0.1, 0, 0, 0, 1, "px"))
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ProfileToleranceNode(), "tolerance.profile", mismatch, """{"tolerance":0.5,"unit":"mm"}"""));
+    }
+
+    [Fact]
     public async Task Profile_UnilateralFlagsCrossedSamples()
     {
         var samples = new List<VisionPoint2D>

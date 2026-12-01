@@ -30,17 +30,15 @@ public sealed record TryRetryEligibility(bool Retryable, string Reason)
 /// Per-run in-memory state. Workflow Core owns scheduling; this object owns native vision data.
 /// persistState=false is required because OpenCV Mat must never cross a persistence boundary.
 /// </summary>
-public sealed class VisionWorkflowData : IDisposable
+public sealed partial class VisionWorkflowData : IDisposable
 {
     private VisionNodeFault? _fault;
     private string? _lastFaultedNodeId;
-    private readonly object _resourceGate = new();
+    /// <summary>资源所有权（2026-12-01 拆出为 <see cref="RunResourceOwner"/>）：本类只保留委托。</summary>
+    private readonly RunResourceOwner _resources = new();
     private readonly object _debugGate = new();
     /// <summary>序列化节点图像捕获的预算检查与记账：并行分支会并发捕获，读-判-写必须原子。</summary>
     private readonly object _imageGate = new();
-    private readonly List<IDisposable> _ownedResources = [];
-    private readonly Dictionary<string, List<IDisposable>> _resourcesByNode = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<IDisposable, int> _resourceRefCounts = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentQueue<NodeRunReport> _nodeReports = new();
     private readonly ConcurrentQueue<VisionOverlay> _overlays = new();
     private readonly ConcurrentDictionary<string, bool> _branchConditions = new(StringComparer.OrdinalIgnoreCase);
@@ -549,11 +547,16 @@ public sealed class VisionWorkflowData : IDisposable
         _loopBreakReasons[nodeId] = (LoopGeneration(nodeId), code, reason);
     }
 
-    public void RecordNodeExecution(string nodeId)
-    {
-        if (_nodeExecutionCounts.ContainsKey(nodeId))
-            _nodeExecutionCounts.AddOrUpdate(nodeId, 1, (_, value) => value + 1);
-    }
+    /// <summary>
+    /// 累加节点的执行次数（2026-12-01 修正）。
+    ///
+    /// 旧实现是 <c>if (ContainsKey) AddOrUpdate(...)</c>：键不存在时什么都不做。它只在
+    /// <see cref="BeginLoopConditionSample"/> 已把 key 预置为 0 后才开始计数，也就是"碰巧"只对
+    /// 被 flow.while 采样过的节点生效。任何新的消费方（执行次数统计、重放检测）都会静默读到 0。
+    /// 计数本身是纯粹的观测量，没有"是否登记过"的语义，必须无条件累加。
+    /// </summary>
+    public void RecordNodeExecution(string nodeId) =>
+        _nodeExecutionCounts.AddOrUpdate(nodeId, 1, (_, value) => value + 1);
 
     public void BeginLoopConditionSample(string loopNodeId, string sourceNodeId) =>
         _loopConditionStartCounts[loopNodeId] = _nodeExecutionCounts.GetOrAdd(sourceNodeId, 0);
@@ -911,228 +914,6 @@ public sealed class VisionWorkflowData : IDisposable
             ParallelBranchStatus.Completed, reported.Max(report => report.EndOffsetMs) - reported.Min(report => report.StartOffsetMs));
     }
 
-    public DebugRunMode DebugMode { get; private set; } = DebugRunMode.Full;
-    public string? TargetNodeId { get; private set; }
-    public bool Halted { get; private set; }
-    public string? HaltNodeId { get; private set; }
-    public string? HaltReason { get; private set; }
-    public bool ReportStartReached { get; private set; }
-
-    public void Configure(VisionRunOptions? options)
-    {
-        options ??= new VisionRunOptions();
-        DebugMode = options.Mode;
-        TargetNodeId = options.TargetNodeId;
-        _breakpoints = new HashSet<string>(options.Breakpoints ?? [], StringComparer.OrdinalIgnoreCase);
-        ReportStartReached = DebugMode is not (DebugRunMode.RunFromNode or DebugRunMode.RunNode);
-        CaptureNodeImages = options.CaptureNodeImages;
-        _progressObserver = options.ProgressObserver;
-        _completedNodeCount = 0;
-    }
-
-    public StepDebugDecision BeforeNode(string nodeId)
-    {
-        lock (_debugGate)
-        {
-            if (_forceExecuteNodeId is { } forced && forced.Equals(nodeId, StringComparison.OrdinalIgnoreCase))
-            {
-                // Debug-session "run node with cached inputs": execute exactly this node even while halted.
-                _forceExecuteNodeId = null;
-                return StepDebugDecision.Execute;
-            }
-
-            if (Halted) return StepDebugDecision.Skip;
-
-            if (_resumeSkipCompleted && _executedNodes.ContainsKey(nodeId))
-            {
-                // Session resume: nodes already executed in earlier segments stay skipped. Their cached
-                // outputs feed newly executed nodes and their side effects are never re-fired.
-                return StepDebugDecision.Skip;
-            }
-
-            if (DebugMode == DebugRunMode.Breakpoints && _breakpoints.Contains(nodeId))
-            {
-                Halted = true;
-                HaltNodeId = nodeId;
-                HaltReason = "Breakpoint reached before node execution.";
-                return StepDebugDecision.HaltBefore;
-            }
-
-            if ((DebugMode is DebugRunMode.RunFromNode or DebugRunMode.RunNode) && !ReportStartReached &&
-                nodeId.Equals(TargetNodeId, StringComparison.OrdinalIgnoreCase))
-            {
-                ReportStartReached = true;
-            }
-
-            return StepDebugDecision.Execute;
-        }
-    }
-
-    public NodeExecutionPhase CurrentPhase =>
-        (DebugMode is DebugRunMode.RunFromNode or DebugRunMode.RunNode) && !ReportStartReached
-            ? NodeExecutionPhase.Warmup
-            : NodeExecutionPhase.Run;
-
-    public void AfterNode(string nodeId)
-    {
-        lock (_debugGate)
-        {
-            if (DebugMode == DebugRunMode.RunNode && nodeId.Equals(TargetNodeId, StringComparison.OrdinalIgnoreCase))
-            {
-                Halted = true;
-                HaltNodeId = nodeId;
-                HaltReason = "Run Node target completed.";
-            }
-        }
-    }
-
-    /// <summary>
-    /// Debug-session resume: clears the halt that stopped the previous segment (the hit breakpoint is
-    /// consumed so the next segment steps past it) and switches into skip-completed mode so already
-    /// executed nodes are not re-run and their cached outputs keep feeding downstream inputs.
-    /// </summary>
-    public void ResumeFromHalt()
-    {
-        lock (_debugGate)
-        {
-            if (HaltNodeId is { } haltedNode) _breakpoints.Remove(haltedNode);
-            Halted = false;
-            HaltNodeId = null;
-            HaltReason = null;
-            _resumeSkipCompleted = true;
-        }
-    }
-
-    /// <summary>Forces the next observation of <paramref name="nodeId"/> to execute (debug-session run-node).</summary>
-    public void ForceExecuteNode(string nodeId)
-    {
-        lock (_debugGate) _forceExecuteNodeId = nodeId;
-    }
-
-    public bool HasExecuted(string nodeId) => _executedNodes.ContainsKey(nodeId);
-
-    public IReadOnlyList<string> ExecutedNodeIds =>
-        _executedNodes.Keys.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
-
-    /// <summary>Clears a captured execution error without touching reports/outputs (used by interactive node runs).</summary>
-    public void ClearError()
-    {
-        Interlocked.Exchange(ref _fault, null);
-        Volatile.Write(ref _lastFaultedNodeId, null);
-    }
-
-    /// <summary>When true, each node's image output is captured for interactive inspection.</summary>
-    public bool CaptureNodeImages { get; private set; }
-
-    /// <summary>
-    /// Captures every image-typed output of a node. Mask ports use lossless PNG; other images use JPEG.
-    /// Live Mats are disposed with the run data, so re-executions replace the previous captures for that node.
-    /// Bounded by <see cref="MaxNodeImages"/> and a total encoded-byte budget
-    /// (<see cref="MaxNodeImagesTotalBytes"/>) and never allowed to fail the run.
-    /// </summary>
-    public void CaptureNodeImage(string nodeId, IReadOnlyDictionary<string, VisionValue> outputs)
-    {
-        if (!CaptureNodeImages) return;
-        var captures = new List<RunNodeImage>();
-        foreach (var (portName, value) in outputs)
-        {
-            if (value.Type is not (VisionDataType.Image or VisionDataType.DomainImage) || value.Value is not IVisionImage image || image.NativeImage is not Mat mat) continue;
-            try
-            {
-                var maskPort = portName.Contains("mask", StringComparison.OrdinalIgnoreCase);
-                var extension = maskPort ? ".png" : ".jpg";
-                if (!Cv2.ImEncode(extension, mat, out var bytes)) continue;
-                captures.Add(new RunNodeImage(nodeId, portName, bytes, image.Width, image.Height,
-                    maskPort ? "image/png" : "image/jpeg"));
-            }
-            catch { /* 图像捕获失败不应影响运行 */ }
-        }
-
-        // 更新、移除旧输出以及预算记账作为一个整体串行化。若节点重执行时输出端口集合发生变化，
-        // 不应让上一次执行留下的端口图像继续冒充本次结果。
-        lock (_imageGate)
-        {
-            foreach (var key in _nodeImages.Keys.Where(key => StringComparer.OrdinalIgnoreCase.Equals(key.NodeId, nodeId)).ToArray())
-            {
-                if (_nodeImages.TryRemove(key, out var previous)) _nodeImageBytes -= previous.Bytes.Length;
-            }
-
-            foreach (var capture in captures)
-            {
-                if (_nodeImages.Count >= MaxNodeImages) continue;
-                var nextBytes = _nodeImageBytes + capture.Bytes.LongLength;
-                if (nextBytes > MaxNodeImagesTotalBytes) continue;
-                _nodeImages[new NodeImageKey(nodeId, capture.PortName)] = capture;
-                _nodeImageBytes = nextBytes;
-            }
-        }
-    }
-
-    public IReadOnlyList<RunNodeImage> SnapshotNodeImages() => _nodeImages.Values
-        .OrderBy(image => image.NodeId, StringComparer.OrdinalIgnoreCase)
-        .ThenBy(image => image.PortName, StringComparer.OrdinalIgnoreCase)
-        .ToArray();
-
-    public void ClearCaliperDiagnostic(string nodeId)
-    {
-        lock (_imageGate)
-        {
-            if (_caliperDiagnostics.Remove(nodeId, out var previous)) _caliperDiagnosticBytes -= previous.Data.EstimatedBytes;
-            if (_caliperEdgeDiagnostics.Remove(nodeId, out var previousEdge)) _caliperDiagnosticBytes -= previousEdge.Data.EstimatedBytes;
-        }
-    }
-
-    public bool CaptureCaliperDiagnostic(string nodeId, long sequence, CaliperCircleDiagnostic diagnostic)
-    {
-        if (!CaptureNodeImages) return false;
-        lock (_imageGate)
-        {
-            if (_caliperDiagnostics.Remove(nodeId, out var previous)) _caliperDiagnosticBytes -= previous.Data.EstimatedBytes;
-            if (_caliperDiagnosticBytes + diagnostic.EstimatedBytes > MaxCaliperDiagnosticBytes) return false;
-            _caliperDiagnostics[nodeId] = new(nodeId, sequence, diagnostic);
-            _caliperDiagnosticBytes += diagnostic.EstimatedBytes;
-            return true;
-        }
-    }
-
-    public IReadOnlyList<RunCaliperCircleDiagnostic> SnapshotCaliperDiagnostics()
-    {
-        lock (_imageGate) return _caliperDiagnostics.Values.ToArray();
-    }
-
-    public bool CaptureCaliperEdgeDiagnostic(string nodeId, long sequence, CaliperEdgeDiagnostic diagnostic)
-    {
-        if (!CaptureNodeImages) return false;
-        lock (_imageGate)
-        {
-            if (_caliperEdgeDiagnostics.Remove(nodeId, out var previous)) _caliperDiagnosticBytes -= previous.Data.EstimatedBytes;
-            if (_caliperDiagnosticBytes + diagnostic.EstimatedBytes > MaxCaliperDiagnosticBytes) return false;
-            _caliperEdgeDiagnostics[nodeId] = new(nodeId, sequence, diagnostic);
-            _caliperDiagnosticBytes += diagnostic.EstimatedBytes;
-            return true;
-        }
-    }
-
-    public IReadOnlyList<RunCaliperEdgeDiagnostic> SnapshotCaliperEdgeDiagnostics()
-    {
-        lock (_imageGate) return _caliperEdgeDiagnostics.Values.ToArray();
-    }
-
-    private readonly record struct NodeImageKey(string NodeId, string PortName);
-
-    private sealed class NodeImageKeyComparer : IEqualityComparer<NodeImageKey>
-    {
-        public static NodeImageKeyComparer Instance { get; } = new();
-
-        public bool Equals(NodeImageKey left, NodeImageKey right)
-            => StringComparer.OrdinalIgnoreCase.Equals(left.NodeId, right.NodeId)
-                && StringComparer.OrdinalIgnoreCase.Equals(left.PortName, right.PortName);
-
-        public int GetHashCode(NodeImageKey key)
-            => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(key.NodeId),
-                StringComparer.OrdinalIgnoreCase.GetHashCode(key.PortName));
-    }
-
     public void BeginExecutionTimeline()
     {
         Interlocked.Exchange(ref _executionSequence, 0);
@@ -1209,51 +990,18 @@ public sealed class VisionWorkflowData : IDisposable
     /// <summary>
     /// 记录节点输出持有的可释放资源。保存节点归属与引用计数，使并行分支被取消/失败时可以
     /// 只释放该分支的资源；仍被其他分支引用的对象保留到运行结束。
+    /// 所有权判定与释放语义见 <see cref="RunResourceOwner"/>。
     /// </summary>
     public void TrackOutputs(string nodeId, IReadOnlyDictionary<string, VisionValue> outputs)
-    {
-        lock (_resourceGate)
-        {
-            if (string.IsNullOrWhiteSpace(nodeId))
-            {
-                foreach (var resource in outputs.Values.Select(v => v.Value).OfType<IDisposable>())
-                    if (_ownedResources.All(x => !ReferenceEquals(x, resource))) _ownedResources.Add(resource);
-                return;
-            }
-
-            if (!_resourcesByNode.TryGetValue(nodeId, out var owned))
-                _resourcesByNode[nodeId] = owned = [];
-            foreach (var resource in outputs.Values.Select(v => v.Value).OfType<IDisposable>())
-            {
-                if (owned.Any(x => ReferenceEquals(x, resource))) continue;
-                owned.Add(resource);
-                _resourceRefCounts[resource] = _resourceRefCounts.TryGetValue(resource, out var count) ? count + 1 : 1;
-                if (_ownedResources.All(x => !ReferenceEquals(x, resource))) _ownedResources.Add(resource);
-            }
-        }
-    }
+        => _resources.Track(nodeId, outputs.Values.Select(v => v.Value).OfType<IDisposable>());
 
     /// <summary>释放一个节点持有的资源与输出；返回实际处置的资源数。</summary>
     public int ReleaseNodeResources(string nodeId)
     {
-        lock (_resourceGate)
-        {
-            if (!_resourcesByNode.Remove(nodeId, out var resources)) return 0;
-            var released = 0;
-            foreach (var resource in resources)
-            {
-                if (_resourceRefCounts.TryGetValue(resource, out var count) && count > 1)
-                {
-                    _resourceRefCounts[resource] = count - 1;
-                    continue;
-                }
-                _resourceRefCounts.Remove(resource);
-                _ownedResources.RemoveAll(candidate => ReferenceEquals(candidate, resource));
-                try { resource.Dispose(); released++; } catch { /* 释放失败不得掩盖原始分支错误 */ }
-            }
-            OutputsByNode.TryRemove(nodeId, out _);
-            return released;
-        }
+        var released = _resources.ReleaseNode(nodeId);
+        // 无归属可释放时也要清掉输出：下游不应再读到已被取消分支的图像引用。
+        OutputsByNode.TryRemove(nodeId, out _);
+        return released;
     }
 
     /// <summary>并行分支被取消/失败时释放该分支已产出的图像等资源；设备/连接仍由运行级租约收尾。</summary>
@@ -1327,18 +1075,7 @@ public sealed class VisionWorkflowData : IDisposable
         return null;
     }
 
-    public void Dispose()
-    {
-        lock (_resourceGate)
-        {
-            for (var i = _ownedResources.Count - 1; i >= 0; i--)
-            {
-                try { _ownedResources[i].Dispose(); }
-                catch { /* best-effort cleanup in MVP */ }
-            }
-            _ownedResources.Clear();
-        }
-    }
+    public void Dispose() => _resources.DisposeAll();
 }
 
 public enum StepDebugDecision

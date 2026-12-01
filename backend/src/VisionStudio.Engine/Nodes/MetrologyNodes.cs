@@ -329,6 +329,9 @@ public sealed class MetrologyNode : IVisionNodeExecutor
             case "ellipse":
             {
                 var (row, column) = alignment.Apply(spec.Row!.Value, spec.Column!.Value);
+                // phiDeg 与 roi.transform / 输出 phiDeg 同为 image-ccw（y 向下视觉逆时针）。
+                // 原生 phi（JLVision/HALCON，与 match.shape 同约定）就是这个方向，直接使用；
+                // 对齐角也是同约定，旋转叠加后一并传入。
                 var phi = (spec.PhiDeg ?? 0) * Math.PI / 180d + alignment.AngleRad;
                 return model.AddMetrologyObjectEllipseMeasure(row, column, phi, spec.Radius1!.Value, spec.Radius2!.Value, length1, length2, sigma, threshold, names, values);
             }
@@ -374,8 +377,9 @@ public sealed class MetrologyNode : IVisionNodeExecutor
                 entry["found"] = true;
                 entry["row"] = Round(values[0]);
                 entry["column"] = Round(values[1]);
-                // 原生 phi 在图像坐标（y 向下）中正角度为顺时针；统一成 roi.transform 的逆时针约定。
-                entry["phiDeg"] = Round(-values[2] * 180d / Math.PI);
+                // 原生 phi（JLVision/HALCON，与 match.shape 同约定）就是图像逆时针（y 向下视觉逆时针），
+                // 与 roi.transform 一致；实测值原样上报，phiConvention 一并声明口径。
+                entry["phiDeg"] = Round(values[2] * 180d / Math.PI);
                 entry["phiConvention"] = "image-ccw-deg";
                 entry["radius1"] = Round(values[3]);
                 entry["radius2"] = Round(values[4]);
@@ -386,7 +390,7 @@ public sealed class MetrologyNode : IVisionNodeExecutor
                 entry["found"] = true;
                 entry["row"] = Round(values[0]);
                 entry["column"] = Round(values[1]);
-                entry["phiDeg"] = Round(-values[2] * 180d / Math.PI);
+                entry["phiDeg"] = Round(values[2] * 180d / Math.PI);
                 entry["phiConvention"] = "image-ccw-deg";
                 entry["length1"] = Round(values[3]);
                 entry["length2"] = Round(values[4]);
@@ -495,7 +499,8 @@ public sealed class MetrologyNode : IVisionNodeExecutor
             var t = i * Math.PI * 2 / 72;
             var x = r1 * Math.Cos(t);
             var y = r2 * Math.Sin(t);
-            points.Add(new VisionOverlayPoint(cx + x * cos - y * sin, cy + x * sin + y * cos));
+            // phiDeg 是 image-ccw（y 向下逆时针）：局部 (x,y) → (x·cos + y·sin, −x·sin + y·cos)。
+            points.Add(new VisionOverlayPoint(cx + x * cos + y * sin, cy - x * sin + y * cos));
         }
         return points;
     }
@@ -531,7 +536,9 @@ public sealed class MetrologyNode : IVisionNodeExecutor
             var sin = Math.Sin(AngleRad);
             var x = column;
             var y = row;
-            return (sin * x + cos * y + Row, cos * x - sin * y + Column);
+            // 图像坐标（y 向下）中的逆时针旋转矩阵，与 roi.transform / match.shape 的 Pose2D 角度约定一致：
+            // 同一个 pose 直连不再反向（旧实现这里是顺时针）。
+            return (-sin * x + cos * y + Row, cos * x + sin * y + Column);
         }
     }
 

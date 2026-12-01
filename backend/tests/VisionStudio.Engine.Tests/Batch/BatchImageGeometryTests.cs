@@ -71,6 +71,32 @@ public sealed class BatchImageGeometryTests
     }
 
     [Fact]
+    public async Task Flip_EmptyPassthroughEmitsCatalogued8BitSingleChannelSentinel()
+    {
+        using var empty = new Mat(0, 0, MatType.CV_16UC1);
+
+        var result = await new ImageFlipNode().ExecuteAsync(
+            Ctx(new() { ["image"] = Img(empty) }),
+            Def("image.flip", """{"emptyPolicy":"passthrough"}"""), CancellationToken.None);
+
+        var image = (VisionImage)result.Outputs["image"].Value!;
+        Assert.Equal(MatType.CV_8UC1, image.Mat.Type());
+        Assert.Equal(1, image.Width);
+        Assert.Equal(1, image.Height);
+        Assert.Equal(1, image.Mat.Channels());
+        Assert.Equal(1L, (long)result.Outputs["width"].Value!);
+        Assert.Equal(1L, (long)result.Outputs["height"].Value!);
+        Assert.Equal(1L, (long)result.Outputs["channels"].Value!);
+        Assert.Equal((byte)0, image.Mat.At<byte>(0, 0));
+        var diagnostics = (string)result.Outputs["diagnostics"].Value!;
+        Assert.Contains("\"sourceWidth\":0", diagnostics);
+        Assert.Contains("\"sourceHeight\":0", diagnostics);
+        Assert.Contains("\"sourceChannels\":1", diagnostics);
+        Assert.Contains("CV_16UC1", diagnostics);
+        Assert.Contains("\"sentinelType\":\"CV_8UC1\"", diagnostics);
+    }
+
+    [Fact]
     public async Task Gradient_StepEdgeGivesPositiveMagnitudeAndZeroDirection()
     {
         // 左暗右亮的竖直阶跃：dx 为正、dy 为 0，梯度方向应为 0 度。

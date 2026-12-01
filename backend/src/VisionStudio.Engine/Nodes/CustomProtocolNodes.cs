@@ -455,6 +455,12 @@ public sealed class TcpRequestNode(IDeviceCommandOwnershipGate? ownershipGate = 
         var sequenceFormat = node.GetString("sequenceFormat", "none").Trim().ToLowerInvariant();
         if (sequenceFormat is not ("none" or "ascii" or "hex" or "binary2" or "binary4"))
             throw new InvalidOperationException("device.tcpRequest sequenceFormat must be none, ascii, hex, binary2 or binary4.");
+        // 序号使用精确相关字段定位，而非整包子串：固定偏移下 ascii/hex/binary2/binary4 都只比对该字段。
+        var sequenceOffset = node.GetInt("responseSequenceOffset", -1);
+        if (sequenceOffset is < -1 or > 65535)
+            throw new InvalidOperationException("device.tcpRequest responseSequenceOffset must be -1 (search anywhere) or 0..65535.");
+        if (sequenceOffset >= 0 && sequenceFormat == "none")
+            throw new InvalidOperationException("device.tcpRequest responseSequenceOffset requires sequenceFormat other than none.");
         var terminator = ProtocolFraming.Terminator(node.GetString("sendTerminator", "none"));
         var frame = ProtocolFraming.ApplySequence(payload, node.GetString("payloadEncoding", "text"), sequenceFormat, sequence, out _).Concat(terminator).ToArray();
         if (frame.Length > ProtocolFraming.MaxRequestBytes)
@@ -498,8 +504,15 @@ public sealed class TcpRequestNode(IDeviceCommandOwnershipGate? ownershipGate = 
             trailing = readResult.Trailing;
             readWatch.Stop(); readMs = readWatch.Elapsed.TotalMilliseconds;
             stage = "validate";
-            if (readMode != "none" && !ProtocolFraming.HasSequenceEcho(response, sequenceFormat, sequence))
-                throw new InvalidOperationException($"response did not echo sequence {sequence} in {sequenceFormat} format.");
+            if (readMode != "none")
+            {
+                if (sequenceOffset < 0 && !ProtocolFraming.HasSequenceEcho(response, sequenceFormat, sequence))
+                    throw new InvalidOperationException($"response did not echo sequence {sequence} in {sequenceFormat} format.");
+                var sequenceFieldError = ProtocolFraming.ValidateResponseProfile(
+                    response, new ProtocolFraming.ResponseProfile([], [], 0, "none", sequenceOffset), sequenceFormat, sequence);
+                if (sequenceFieldError is not null)
+                    throw new InvalidOperationException($"response sequence field rejected: {sequenceFieldError}");
+            }
             stopwatch.Stop();
             var text = Encoding.UTF8.GetString(response);
             matched = readMode == "none" ? false : ProtocolFraming.Matches(text, expectPattern, node.GetBool("ignoreCase", false), cancellationToken);
@@ -536,7 +549,7 @@ public sealed class TcpRequestNode(IDeviceCommandOwnershipGate? ownershipGate = 
                 $"{ex.Message} The request may already have reached the peer; verify device state before retrying.", ex);
         }
         return ProtocolFraming.Result(Type, deviceId, endpoint, "tcp", response, matched, stopwatch.Elapsed.TotalMilliseconds,
-            new Dictionary<string, object?> { ["requestBytes"] = frame.Length, ["readMode"] = readMode, ["interByteTimeoutMs"] = interByteTimeoutMs, ["trailingBytes"] = trailing.Length },
+            new Dictionary<string, object?> { ["requestBytes"] = frame.Length, ["readMode"] = readMode, ["interByteTimeoutMs"] = interByteTimeoutMs, ["trailingBytes"] = trailing.Length, ["responseSequenceOffset"] = sequenceOffset },
             requestId, readMode == "none" ? "sentNoReply" : "responseConfirmed", sequence, sequenceFormat,
             matchEvaluated: readMode != "none", connectMs: connectMs, sendMs: sendMs, readMs: readMs, trailing: trailing);
     }
@@ -580,7 +593,8 @@ public sealed class UdpMessageNode(IDeviceCommandOwnershipGate? ownershipGate = 
         var requestId = Guid.NewGuid().ToString("N");
         var sequence = ProtocolFraming.NextSequence();
         var terminator = ProtocolFraming.Terminator(node.GetString("sendTerminator", "none"));
-        var sequenceFormat = node.GetString("sequenceFormat", "none").Trim().ToLowerInvariant();
+        // 默认关联号：none 只能显式指定，作为旧协议模式并产生警告。
+        var sequenceFormat = node.GetString("sequenceFormat", "ascii").Trim().ToLowerInvariant();
         if (sequenceFormat is not ("none" or "ascii" or "hex" or "binary2" or "binary4"))
             throw new InvalidOperationException("device.udpMessage sequenceFormat must be none, ascii, hex, binary2 or binary4.");
         var datagram = ProtocolFraming.ApplySequence(payload, node.GetString("payloadEncoding", "text"), sequenceFormat, sequence, out _)
@@ -657,10 +671,23 @@ public sealed class UdpMessageNode(IDeviceCommandOwnershipGate? ownershipGate = 
             throw ProtocolFraming.Failure(Type, deviceId, endpoint, requestId, "validate", true,
                 $"reply from {endpoint} did not match expectPattern; got '{TcpRequestNode.Clip(text)}'.");
 
+        // sequenceFormat=none 是显式旧协议模式：应答无法关联，必须警告且不得声称已关联。
+        var uncorrelated = sequenceFormat == "none";
+        var warnings = !uncorrelated ? string.Empty
+            : expectsReply
+                ? "device.udpMessage: sequenceFormat=none is an explicit legacy protocol mode; the reply cannot be correlated to this request, requestState=responseUncorrelated."
+                : "device.udpMessage: sequenceFormat=none is an explicit legacy protocol mode; no reply correlation is available for this request.";
+        var requestState = !expectsReply ? "sentNoReply" : uncorrelated ? "responseUncorrelated" : "responseConfirmed";
         return ProtocolFraming.Result(Type, deviceId, endpoint, "udp", response, matched, stopwatch.Elapsed.TotalMilliseconds,
-            new Dictionary<string, object?> { ["sentBytes"] = datagram.Length, ["expectReply"] = expectsReply, ["maxResponseBytes"] = maxResponse },
-            requestId, expectsReply ? "responseConfirmed" : "sentNoReply", sequence, sequenceFormat,
-            matchEvaluated: expectsReply);
+            new Dictionary<string, object?> { ["sentBytes"] = datagram.Length, ["expectReply"] = expectsReply, ["maxResponseBytes"] = maxResponse, ["warnings"] = warnings },
+            requestId, requestState, sequence, sequenceFormat,
+            matchEvaluated: expectsReply,
+            extraOutputs: new Dictionary<string, VisionValue>
+            {
+                ["warningCount"] = VisionValue.Integer(uncorrelated ? 1 : 0),
+                ["warnings"] = VisionValue.String(warnings)
+            },
+            extraSummary: new Dictionary<string, object?> { ["warningCount"] = uncorrelated ? 1 : 0 });
     }
 
     private static async Task<string> ResolveAsync(string host, CancellationToken cancellationToken)

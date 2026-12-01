@@ -762,7 +762,29 @@ public sealed class RegionIntensityNode : IVisionNodeExecutor, IVisionNodeDefini
         var settings = ReadSettings(node);
         var (source, scoped) = RegionNodeHelpers.Source(context);
         if (source.Mat.Empty()) throw new InvalidOperationException("measure.regionIntensity requires a non-empty image.");
-        _ = context.Require<VisionRegion>("region");
+        var mat = source.Mat;
+        var channels = mat.Channels();
+        if (channels == 1 && mat.Depth() is not (MatType.CV_8U or MatType.CV_16U or MatType.CV_16S or MatType.CV_32F or MatType.CV_32S))
+            throw new InvalidOperationException($"measure.regionIntensity.unsupportedPixelType: single-channel depth {mat.Depth()} is unsupported; supported depths are 8U, 16U, 16S, 32F and 32S. No implicit conversion is performed.");
+        if (channels is 3 or 4 && mat.Depth() != MatType.CV_8U)
+            throw new InvalidOperationException($"measure.regionIntensity.unsupportedPixelType: color depth {mat.Depth()} is unsupported; only 8U BGR/BGRA is converted to gray.");
+        if (channels is < 1 or > 4 || channels == 2)
+            throw new InvalidOperationException($"measure.regionIntensity.unsupportedLayout: {channels} channels are unsupported.");
+        if (mat.Depth() == MatType.CV_32F && !AdvancedImageValidation.FiniteFloatImage(mat))
+            throw new InvalidOperationException("measure.regionIntensity requires finite real image pixels.");
+        var sourceRegion = context.Require<VisionRegion>("region");
+        if (sourceRegion.CoordinateSystem != VisionRegion.ImagePixelCenterContract || sourceRegion.SchemaVersion != 1)
+            throw new InvalidOperationException($"measure.regionIntensity.sourceCoordinateContract: region must use '{VisionRegion.ImagePixelCenterContract}' schemaVersion=1; actual='{sourceRegion.CoordinateSystem}' schemaVersion={sourceRegion.SchemaVersion}.");
+        if (scoped is not null && (scoped.CoordinateSystem != VisionRegion.ImagePixelCenterContract || scoped.SchemaVersion != 1))
+            throw new InvalidOperationException($"measure.regionIntensity.sourceCoordinateContract: domainImage.Domain must use '{VisionRegion.ImagePixelCenterContract}' schemaVersion=1; actual='{scoped.CoordinateSystem}' schemaVersion={scoped.SchemaVersion}.");
+        if (string.IsNullOrWhiteSpace(source.CoordinateFrame))
+            throw new InvalidOperationException("measure.regionIntensity.sourceCoordinateContract: the source image coordinate frame is required.");
+        var sourcePixelType = mat.Depth() switch
+        {
+            MatType.CV_8U => "byte", MatType.CV_16U => "uint2", MatType.CV_16S => "int2",
+            MatType.CV_32F => "real", MatType.CV_32S => "int4", _ => "unsupported"
+        };
+        var grayConversion = channels == 1 ? "none" : "Rgb1ToGray(byte BGR/BGRA)";
         using var image = DefectNodeHelpers.Gray(source, true);
         using var domain = DefectNodeHelpers.Domain(image, source.Width, source.Height, scoped, context);
         var region = JLVisionRegions.FromNative(domain, source.Width, source.Height, cancellationToken);
@@ -777,20 +799,50 @@ public sealed class RegionIntensityNode : IVisionNodeExecutor, IVisionNodeDefini
             : stats.Mean == 0 ? null : stats.Deviation / Math.Abs(stats.Mean);
         if (cv is { } coefficient && !double.IsFinite(coefficient)) cv = null;
         var failedGates = new List<string>();
-        if (!found) failedGates.Add("emptyRegion");
+        var gateReasons = new List<object>();
+        if (!found) { failedGates.Add("emptyRegion"); gateReasons.Add(new { gate = "emptyRegion", reason = "no-pixels-after-domain-intersection" }); }
         else
         {
-            if (settings.NominalEnabled && Math.Abs(stats.Mean - settings.Nominal) > settings.Tolerance) failedGates.Add("meanNominal");
-            if (settings.MinimumMean > 0 && stats.Mean < settings.MinimumMean) failedGates.Add("minMean");
-            if (settings.MaximumMean > 0 && stats.Mean > settings.MaximumMean) failedGates.Add("maxMean");
-            if (settings.MaximumStd > 0 && stats.Deviation > settings.MaximumStd) failedGates.Add("maxStd");
-            if (settings.MaximumCv > 0 && (cv is null || cv > settings.MaximumCv)) failedGates.Add("maxCv");
+            if (settings.NominalEnabled && Math.Abs(stats.Mean - settings.Nominal) > settings.Tolerance)
+            {
+                failedGates.Add("meanNominal");
+                gateReasons.Add(new { gate = "meanNominal", reason = "absolute-mean-error-exceeds-tolerance", actual = stats.Mean, nominal = settings.Nominal, limit = settings.Tolerance });
+            }
+            if (settings.MinimumMean > 0 && stats.Mean < settings.MinimumMean)
+            {
+                failedGates.Add("minMean");
+                gateReasons.Add(new { gate = "minMean", reason = "mean-below-minimum", actual = stats.Mean, limit = settings.MinimumMean });
+            }
+            if (settings.MaximumMean > 0 && stats.Mean > settings.MaximumMean)
+            {
+                failedGates.Add("maxMean");
+                gateReasons.Add(new { gate = "maxMean", reason = "mean-above-maximum", actual = stats.Mean, limit = settings.MaximumMean });
+            }
+            if (settings.MaximumStd > 0 && stats.Deviation > settings.MaximumStd)
+            {
+                failedGates.Add("maxStd");
+                gateReasons.Add(new { gate = "maxStd", reason = "stddev-above-maximum", actual = stats.Deviation, limit = settings.MaximumStd });
+            }
+            if (settings.MaximumCv > 0 && (cv is null || cv > settings.MaximumCv))
+            {
+                failedGates.Add("maxCv");
+                gateReasons.Add(new { gate = "maxCv", reason = cv is null ? "cv-undefined-zero-mean-nonzero-variance" : "cv-above-maximum", actual = (double?)cv, limit = settings.MaximumCv });
+            }
         }
-        if (settings.MinimumArea > 0 && pixelCount < settings.MinimumArea) failedGates.Add("minArea");
+        if (settings.MinimumArea > 0 && pixelCount < settings.MinimumArea)
+        {
+            failedGates.Add("minArea");
+            gateReasons.Add(new { gate = "minArea", reason = "pixel-count-below-minimum", actual = pixelCount, limit = settings.MinimumArea });
+        }
         var within = failedGates.Count == 0;
         var cvDefined = found && cv is not null;
         var diagnostics = NodeCompletionGuards.BuildDiagnostics(Type, settings.DiagnosticsLevel, found && !cvDefined ? 1 : 0, 1,
-            ("found", found), ("statsValid", found), ("empty", !found), ("withinTolerance", within), ("failedGates", failedGates), ("pixelCount", pixelCount),
+            ("found", found), ("statsValid", found), ("empty", !found), ("withinTolerance", within), ("failedGates", failedGates), ("gateReasons", gateReasons), ("pixelCount", pixelCount),
+            ("sourcePixelType", sourcePixelType), ("sourceDepth", mat.Depth()), ("sourceChannels", channels),
+            ("grayConversion", grayConversion), ("intensityScale", 1d), ("implicitIntensityScaling", false),
+            ("sourceCoordinateFrame", source.CoordinateFrame), ("regionCoordinateSystem", sourceRegion.CoordinateSystem),
+            ("coordinateContract", VisionRegion.ImagePixelCenterContract), ("regionSchemaVersion", sourceRegion.SchemaVersion),
+            ("domainCoordinateSystem", scoped?.CoordinateSystem), ("domainSchemaVersion", scoped?.SchemaVersion),
             ("samplingDomain", "region-intersect-image-domain"), ("emptyPolicy", settings.EmptyPolicy),
             ("mean", stats.Mean), ("stdDev", stats.Deviation), ("min", stats.Min), ("max", stats.Max),
             ("range", stats.Max - stats.Min), ("cv", cv), ("cvDefined", cvDefined),
@@ -818,8 +870,14 @@ public sealed class RegionIntensityNode : IVisionNodeExecutor, IVisionNodeDefini
             {
                 ["pixelCount"] = pixelCount, ["withinTolerance"] = within, ["cvDefined"] = cvDefined,
                 ["statsValid"] = found, ["empty"] = !found, ["enableMeanNominal"] = settings.NominalEnabled,
-                ["meanNominal"] = settings.Nominal, ["failedGates"] = failedGates, ["diagnostics"] = diagnostics,
-                ["samplingDomain"] = "region-intersect-image-domain", ["warningCount"] = found && !cvDefined ? 1 : 0
+                ["meanNominal"] = settings.Nominal, ["failedGates"] = failedGates, ["gateReasons"] = gateReasons, ["diagnostics"] = diagnostics,
+                ["samplingDomain"] = "region-intersect-image-domain", ["warningCount"] = found && !cvDefined ? 1 : 0,
+                ["sourcePixelType"] = sourcePixelType, ["sourceChannels"] = channels, ["grayConversion"] = grayConversion,
+                ["intensityScale"] = 1d, ["implicitIntensityScaling"] = false,
+                ["sourceCoordinateFrame"] = source.CoordinateFrame, ["regionCoordinateSystem"] = sourceRegion.CoordinateSystem,
+                ["coordinateContract"] = VisionRegion.ImagePixelCenterContract,
+                ["regionSchemaVersion"] = sourceRegion.SchemaVersion,
+                ["domainCoordinateSystem"] = scoped?.CoordinateSystem, ["domainSchemaVersion"] = scoped?.SchemaVersion
             };
             foreach (var (key, value) in values) { outputs[key] = VisionValue.Double(value); summary[key] = value; }
             return ValueTask.FromResult(result with { Outputs = outputs, Summary = summary });

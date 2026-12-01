@@ -365,7 +365,7 @@ public sealed class SpurGearNode : IVisionNodeExecutor
             {
                 pitchDiameter = d, baseDiameter = db, outsideDiameter = da, rootDiameter = df,
                 circularPitch, involuteAlpha = invAlpha, spanLength = span, baseToothThickness = baseTooth,
-                invPin, overPins
+                invPin, calculatedMeasurementOverPins = overPins
             }
         });
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("module", module), ("teeth", teeth),
@@ -386,7 +386,8 @@ public sealed class SpurGearNode : IVisionNodeExecutor
                 ["baseDiameter"] = VisionValue.Double(db), ["outsideDiameter"] = VisionValue.Double(da),
                 ["rootDiameter"] = VisionValue.Double(df), ["circularPitch"] = VisionValue.Double(circularPitch),
                 ["spanTeeth"] = VisionValue.Integer(k), ["spanLength"] = VisionValue.Double(span),
-                ["pinDiameter"] = VisionValue.Double(pin), ["measurementOverPins"] = VisionValue.Double(overPins),
+                ["pinDiameter"] = VisionValue.Double(pin), ["calculatedMeasurementOverPins"] = VisionValue.Double(overPins),
+                ["overPinsIsMeasured"] = VisionValue.Boolean(false),
                 ["baseToothThickness"] = VisionValue.Double(baseTooth),
                 ["autoPinDiameter"] = VisionValue.Double(1.728 * module),
                 ["pinDiameterSource"] = VisionValue.String(pinParam > 0 ? "parameter" : "auto"),
@@ -409,7 +410,8 @@ public sealed class SpurGearNode : IVisionNodeExecutor
             {
                 ["found"] = true, ["pitchDiameter"] = d, ["baseDiameter"] = db, ["outsideDiameter"] = da,
                 ["rootDiameter"] = df, ["circularPitch"] = circularPitch, ["spanTeeth"] = k, ["spanLength"] = span,
-                ["pinDiameter"] = pin, ["measurementOverPins"] = overPins, ["baseToothThickness"] = baseTooth,
+                ["pinDiameter"] = pin, ["calculatedMeasurementOverPins"] = overPins, ["overPinsIsMeasured"] = false,
+                ["baseToothThickness"] = baseTooth,
                 ["autoPinDiameter"] = 1.728 * module, ["pinDiameterSource"] = pinParam > 0 ? "parameter" : "auto",
                 ["formulaStandard"] = "ISO 21771 simplified involute (2D spur)", ["formulaVersion"] = "gear-math-v1",
                 ["spanTeethSelection"] = "k=round(z*alpha/pi+0.5)", ["profileShiftApplied"] = Math.Abs(shift) > 1e-12,
@@ -465,8 +467,8 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
         var gateMode = node.GetString("gateMode", "nominal").Trim().ToLowerInvariant();
         if (gateMode is not ("nominal" or "interval"))
             throw new InvalidOperationException("tolerance.stackup gateMode must be nominal or interval.");
-        var unit = node.GetString("unit", "mm").Trim();
-        if (unit.Length > 16) throw new InvalidOperationException("tolerance.stackup unit must be at most 16 characters.");
+        var unit = CoordinateValidation.RequireNonEmpty(node.GetString("unit", "mm"), "tolerance.stackup unit");
+        if (unit.Length > 16) throw new InvalidOperationException("tolerance.stackup unit must be 1..16 characters.");
         var target = node.GetDouble("targetNominal", 0);
         var tolerance = node.GetDouble("tolerance", 0);
         if (!double.IsFinite(target) || !double.IsFinite(tolerance) || tolerance < 0)
@@ -553,6 +555,7 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
             var lowerContribution = signedNominal - (c.Sign > 0 ? c.Minus : c.Plus);
             var item = new Dictionary<string, object?>
             {
+                ["schemaVersion"] = 1, ["unit"] = unit,
                 ["name"] = c.Name, ["sign"] = c.Sign, ["nominal"] = Math.Round(signedNominal, 6),
                 ["signedNominal"] = Math.Round(signedNominal, 6),
                 // 图纸口径的上下偏差与符号无关，单独保留，避免审查时从 sign 反推。
@@ -595,7 +598,7 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
                 ["margin"] = VisionValue.Double(margin), ["utilization"] = VisionValue.Double(utilization),
                 ["limitModel"] = VisionValue.String(limitModel), ["gateMode"] = VisionValue.String(gateMode),
                 ["gateEnabled"] = VisionValue.Boolean(gateEnabled), ["evaluatedDeviation"] = VisionValue.Double(gap),
-                ["unit"] = VisionValue.String(unit),
+                ["unit"] = VisionValue.String(unit), ["contributionSchemaVersion"] = VisionValue.Integer(1),
                 ["assumptionsDeclared"] = VisionValue.Boolean(assumptionsDeclared),
                 ["nominalSource"] = VisionValue.String(nominalSource),
                 ["connectionMask"] = VisionValue.String(string.Join(",", connectionMask)),
@@ -611,7 +614,8 @@ public sealed class ToleranceStackupNode : IVisionNodeExecutor
                 ["worstCaseMin"] = lower, ["rssMean"] = rssMean, ["rssTolerance"] = rssTolerance, ["margin"] = margin,
                 ["lowerLimit"] = reportedLower, ["upperLimit"] = reportedUpper,
                 ["limitModel"] = limitModel, ["gateMode"] = gateMode, ["gateEnabled"] = gateEnabled,
-                ["evaluatedDeviation"] = gap, ["unit"] = unit,
+                ["evaluatedDeviation"] = gap, ["unit"] = unit, ["contributionSchemaVersion"] = 1,
+                ["contributionsJson"] = JsonSerializer.Serialize(shares),
                 ["assumptionsDeclared"] = assumptionsDeclared, ["assumptionWarnings"] = assumptionWarnings,
                 ["nominalSource"] = nominalSource, ["connectionMask"] = string.Join(",", connectionMask),
                 ["evaluationState"] = evaluationState, ["reason"] = reason,

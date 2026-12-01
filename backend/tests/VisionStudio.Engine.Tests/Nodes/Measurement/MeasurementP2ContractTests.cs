@@ -782,9 +782,10 @@ public sealed class MeasurementP2ContractTests
         var result = await Run(new MetrologyResultNode(),
             new() { ["results"] = VisionValue.MetrologyResults(results) }, new { name = "hole" });
         using var manifest = JsonDocument.Parse(result.Outputs["resultsJson"].Require<string>("resultsJson"));
-        var items = manifest.RootElement.EnumerateArray().ToArray();
+        Assert.Equal(1, manifest.RootElement.GetProperty("schemaVersion").GetInt32());
+        var items = manifest.RootElement.GetProperty("results").EnumerateArray().ToArray();
         Assert.Equal(3, items.Length);
-        Assert.Equal(new[] { "index", "name", "kind", "found", "status", "selected", "geometry" },
+        Assert.Equal(new[] { "index", "name", "kind", "found", "status", "selected", "geometry", "failureReasons" },
             items[0].EnumerateObject().Select(property => property.Name).ToArray());
         Assert.True(items[0].GetProperty("selected").GetBoolean());
         Assert.Equal("hole", items[0].GetProperty("name").GetString());
@@ -795,6 +796,177 @@ public sealed class MeasurementP2ContractTests
         var diagnostics = result.Outputs["diagnostics"].Require<string>("diagnostics");
         Assert.Contains("\"selectedName\":\"hole\"", diagnostics);
         Assert.Contains("\"selectedIndex\":0", diagnostics);
+    }
+
+    [Fact]
+    public async Task FitLine_EmitsBoundedSourceIndicesResidualsAndTruncation()
+    {
+        VisionPoint2D[] points = [new(0, 0), new(1, 0), new(2, 0), new(3, 0), new(4, 20)];
+        var inputs = points.Select((point, index) => ($"point{index + 1}", VisionValue.Point(point)))
+            .ToDictionary(item => item.Item1, item => item.Item2);
+        var result = await Run(new FitLineNode(), inputs,
+            new { seedInlierThresholdPx = 0.5, maxEvidencePoints = 3 });
+        using var inliers = JsonDocument.Parse(result.Outputs["inlierSourceIndicesJson"].Require<string>("inlierSourceIndicesJson"));
+        using var outliers = JsonDocument.Parse(result.Outputs["outlierSourceIndicesJson"].Require<string>("outlierSourceIndicesJson"));
+        using var residuals = JsonDocument.Parse(result.Outputs["pointResidualsJson"].Require<string>("pointResidualsJson"));
+        Assert.Equal(new[] { 1, 2, 3 }, inliers.RootElement.EnumerateArray().Select(value => value.GetInt32()));
+        Assert.Equal(5, Assert.Single(outliers.RootElement.EnumerateArray()).GetInt32());
+        Assert.Equal(3, residuals.RootElement.GetArrayLength());
+        Assert.Equal("point3", residuals.RootElement[2].GetProperty("sourcePort").GetString());
+        Assert.Equal(0, residuals.RootElement[2].GetProperty("residual").GetDouble(), 9);
+        Assert.True(result.Outputs["evidenceTruncated"].Require<bool>("evidenceTruncated"));
+        Assert.Contains("\"inlierSourceIndicesTruncated\":true", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        Assert.Contains("\"outlierSourceIndicesTruncated\":false", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
+    [Fact]
+    public async Task FitLine_SparseInputsRetainOriginalPortSlotIndices()
+    {
+        var result = await Run(new FitLineNode(), new()
+        {
+            ["point2"] = VisionValue.Point(new(0, 0)),
+            ["point7"] = VisionValue.Point(new(1, 0)),
+            ["point12"] = VisionValue.Point(new(2, 20))
+        }, new { seedInlierThresholdPx = 0.5 });
+        using var inliers = JsonDocument.Parse(result.Outputs["inlierSourceIndicesJson"].Require<string>("inlierSourceIndicesJson"));
+        using var outliers = JsonDocument.Parse(result.Outputs["outlierSourceIndicesJson"].Require<string>("outlierSourceIndicesJson"));
+        using var residuals = JsonDocument.Parse(result.Outputs["pointResidualsJson"].Require<string>("pointResidualsJson"));
+        Assert.Equal(new[] { 2, 7 }, inliers.RootElement.EnumerateArray().Select(value => value.GetInt32()));
+        Assert.Equal(12, Assert.Single(outliers.RootElement.EnumerateArray()).GetInt32());
+        Assert.Equal(new[] { 2, 7, 12 }, residuals.RootElement.EnumerateArray().Select(item => item.GetProperty("sourceIndex").GetInt32()));
+        Assert.Equal(new[] { "point2", "point7", "point12" }, residuals.RootElement.EnumerateArray().Select(item => item.GetProperty("sourcePort").GetString()));
+    }
+
+    [Fact]
+    public async Task FitLine_DedupeEvidenceStillMapsEveryOriginalSourceSlot()
+    {
+        var result = await Run(new FitLineNode(), new()
+        {
+            ["point1"] = VisionValue.Point(new(0, 0)), ["point2"] = VisionValue.Point(new(0, 0)),
+            ["point3"] = VisionValue.Point(new(1, 0))
+        }, new { duplicatePointPolicy = "dedupe", seedInlierThresholdPx = 0.5 });
+        using var residuals = JsonDocument.Parse(result.Outputs["pointResidualsJson"].Require<string>("pointResidualsJson"));
+        Assert.Equal(new[] { 1, 2, 3 }, residuals.RootElement.EnumerateArray().Select(item => item.GetProperty("sourceIndex").GetInt32()));
+        Assert.Equal(2L, result.Outputs["fitPointCount"].Require<long>("fitPointCount"));
+    }
+
+    [Fact]
+    public async Task CircleSpacing_ExplicitPointCirclePolicyAndGapSemantics()
+    {
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["circleA"] = VisionValue.Circle(new VisionCircle(2, 0, 0)),
+            ["circleB"] = VisionValue.Circle(new VisionCircle(10, 0, 3))
+        };
+        var rejected = await Run(new CircleSpacingNode(), inputs, new { zeroRadiusPolicy = "reject", minGap = 1 });
+        Assert.False(rejected.Outputs["gapValid"].Require<bool>("gapValid"));
+        Assert.True(double.IsNaN(rejected.Outputs["gap"].Require<double>("gap")));
+        Assert.Equal("gap-undefined", rejected.Outputs["reason"].Require<string>("reason"));
+
+        var allowed = await Run(new CircleSpacingNode(), inputs, new { zeroRadiusPolicy = "allowPointCircle", minGap = 1 });
+        Assert.True(allowed.Outputs["gapValid"].Require<bool>("gapValid"));
+        Assert.Equal(5d, allowed.Outputs["gap"].Require<double>("gap"), 9);
+        Assert.Contains("centerDistance - radiusA - radiusB", allowed.Outputs["gapDefinition"].Require<string>("gapDefinition"));
+
+        inputs["circleA"] = VisionValue.Circle(new VisionCircle(8, 0, 0));
+        var contained = await Run(new CircleSpacingNode(), inputs, new { zeroRadiusPolicy = "allowPointCircle" });
+        Assert.False(contained.Outputs["gapValid"].Require<bool>("gapValid"));
+        Assert.True(contained.Outputs["contained"].Require<bool>("contained"));
+    }
+
+    [Fact]
+    public async Task CircleSpacing_UncertaintyBandExplainsTangencyClassificationFlip()
+    {
+        var parameters = new
+        {
+            relationTolerancePx = 0,
+            centerUncertaintyPx = 0.1,
+            radiusUncertaintyPx = 0.05
+        };
+        var near = await Run(new CircleSpacingNode(), new()
+        {
+            ["circleA"] = VisionValue.Circle(new VisionCircle(0, 0, 10)),
+            ["circleB"] = VisionValue.Circle(new VisionCircle(20.1, 0, 10))
+        }, parameters);
+        var outside = await Run(new CircleSpacingNode(), new()
+        {
+            ["circleA"] = VisionValue.Circle(new VisionCircle(0, 0, 10)),
+            ["circleB"] = VisionValue.Circle(new VisionCircle(20.3, 0, 10))
+        }, parameters);
+
+        Assert.Equal("tangent", near.Outputs["relation"].Require<string>("relation"));
+        Assert.Equal("separate", outside.Outputs["relation"].Require<string>("relation"));
+        using var nearDiagnostics = JsonDocument.Parse(near.Outputs["diagnostics"].Require<string>("diagnostics"));
+        using var outsideDiagnostics = JsonDocument.Parse(outside.Outputs["diagnostics"].Require<string>("diagnostics"));
+        var uncertainty = near.Outputs["gapUncertaintyPx"].Require<double>("gapUncertaintyPx");
+        Assert.Equal(uncertainty, outside.Outputs["gapUncertaintyPx"].Require<double>("gapUncertaintyPx"), 12);
+        Assert.True(nearDiagnostics.RootElement.GetProperty("externalGap").GetDouble() <= uncertainty);
+        Assert.True(outsideDiagnostics.RootElement.GetProperty("externalGap").GetDouble() > uncertainty);
+        Assert.Equal(0.1 - uncertainty, near.Outputs["tangentBandLow"].Require<double>("tangentBandLow"), 12);
+        Assert.Equal(0.1 + uncertainty, near.Outputs["tangentBandHigh"].Require<double>("tangentBandHigh"), 12);
+    }
+
+    [Fact]
+    public async Task GrayHistogram_ReportsEightBitScaleAndRejectsSixteenBit()
+    {
+        using var image8 = VerticalStepImage();
+        var result = await Run(new GrayHistogramNode(), new() { ["image"] = VisionValue.Image(image8) });
+        Assert.Equal(8L, result.Outputs["sourceBitDepth"].Require<long>("sourceBitDepth"));
+        Assert.Equal("identity-8bit", result.Outputs["scaleMode"].Require<string>("scaleMode"));
+
+        using var image16 = VerticalStepImage(sixteenBit: true);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await Run(new GrayHistogramNode(), new() { ["image"] = VisionValue.Image(image16) }));
+        Assert.Contains("16-bit input is rejected", error.Message);
+    }
+
+    [Theory]
+    [InlineData("nearestRank")]
+    [InlineData("linear")]
+    public async Task GrayHistogram_ConstantImageHasDegenerateQuantilesAndZeroVariation(string method)
+    {
+        using var image = VisionImage.Own(new Mat(4, 4, MatType.CV_8UC1, Scalar.All(37)));
+        var result = await Run(new GrayHistogramNode(), new() { ["image"] = VisionValue.Image(image) },
+            new { lowPercent = 0, highPercent = 100, percentileMethod = method });
+        Assert.Equal(37d, result.Outputs["minGray"].Require<double>("minGray"), 12);
+        Assert.Equal(37d, result.Outputs["maxGray"].Require<double>("maxGray"), 12);
+        Assert.Equal(37d, result.Outputs["median"].Require<double>("median"), 12);
+        Assert.Equal(37d, result.Outputs["percentileLow"].Require<double>("percentileLow"), 12);
+        Assert.Equal(37d, result.Outputs["percentileHigh"].Require<double>("percentileHigh"), 12);
+        Assert.Equal(37d, result.Outputs["mean"].Require<double>("mean"), 12);
+        Assert.Equal(0d, result.Outputs["stdDev"].Require<double>("stdDev"), 12);
+        Assert.Equal(0d, result.Outputs["entropy"].Require<double>("entropy"), 12);
+    }
+
+    [Fact]
+    public async Task GrayHistogram_LinearPercentilesInterpolateKnownOrderStatistics()
+    {
+        using var image = VisionImage.Own(new Mat(2, 2, MatType.CV_8UC1, Scalar.All(0)));
+        image.Mat.Set(0, 0, (byte)0); image.Mat.Set(0, 1, (byte)10);
+        image.Mat.Set(1, 0, (byte)20); image.Mat.Set(1, 1, (byte)30);
+        var result = await Run(new GrayHistogramNode(), new() { ["image"] = VisionValue.Image(image) },
+            new { lowPercent = 25, highPercent = 75, percentileMethod = "linear" });
+        Assert.Equal(15d, result.Outputs["median"].Require<double>("median"), 12);
+        Assert.Equal(7.5d, result.Outputs["percentileLow"].Require<double>("percentileLow"), 12);
+        Assert.Equal(22.5d, result.Outputs["percentileHigh"].Require<double>("percentileHigh"), 12);
+        Assert.Equal(15d, result.Outputs["mean"].Require<double>("mean"), 12);
+        Assert.Equal(Math.Sqrt(125), result.Outputs["stdDev"].Require<double>("stdDev"), 12);
+        Assert.Equal(2d, result.Outputs["entropy"].Require<double>("entropy"), 12);
+    }
+
+    [Fact]
+    public async Task PointLineDistance_ConventionPortFlipsSignWithEndpoints()
+    {
+        var inputs = new Dictionary<string, VisionValue> { ["point"] = VisionValue.Point(new(5, 5)) };
+        inputs["line"] = VisionValue.Line(new VisionLine2D(new(0, 0), new(10, 0)));
+        var forward = await Run(new PointLineDistanceNode(), inputs);
+        inputs["line"] = VisionValue.Line(new VisionLine2D(new(10, 0), new(0, 0)));
+        var reversed = await Run(new PointLineDistanceNode(), inputs);
+        Assert.Equal("StartToEndLeftNormalImageYDown", forward.Outputs["signedConvention"].Require<string>("signedConvention"));
+        Assert.Equal(reversed.Outputs["signedConvention"].Require<string>("signedConvention"), forward.Outputs["signedConvention"].Require<string>("signedConvention"));
+        Assert.Equal(-5d, forward.Outputs["signedDistance"].Require<double>("signedDistance"), 9);
+        Assert.Equal(5d, reversed.Outputs["signedDistance"].Require<double>("signedDistance"), 9);
+        Assert.Equal(forward.Outputs["distance"].Require<double>("distance"), reversed.Outputs["distance"].Require<double>("distance"), 9);
     }
 
     [Fact]

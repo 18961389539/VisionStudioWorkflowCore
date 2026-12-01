@@ -39,7 +39,7 @@ public sealed class BatchLThinNodeTests
         Assert.Equal(0d,(double)j2.Outputs["eccentricity"].Value!,6);
         await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new J4TcpCompensationNode().ExecuteAsync(Ctx(new(){{"target",VisionValue.RobotTarget(target)}}),Def("robot.j4TcpCompensation","{\"tcpOffsetX\":1e999}"),CancellationToken.None));
         var pose=new VisionCoordinatePose2D(0,0,0,"RobotBase","mm");
-        var g=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"guidanceMode\":\"EyeInHand\",\"poseSource\":\"EyeInHand\",\"angleOffsetDeg\":45}"),CancellationToken.None);
+        var g=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"guidanceMode\":\"EyeInHand\",\"poseSource\":\"EyeInHand\",\"calibrationAsset\":\"test\",\"calibrationVersion\":\"1\",\"angleOffsetDeg\":45}"),CancellationToken.None);
         Assert.Equal(45d,(double)g.Outputs["r"].Value!,6);
         var g2=await new RobotGuidance2DNode().ExecuteAsync(Ctx(new(){{"pose",VisionValue.CoordinatePose(pose)}}),Def("robot.guidance2d","{\"guidanceMode\":\"Manual\",\"poseSource\":\"Manual\"}"),CancellationToken.None);
         Assert.Equal("RobotBase",(string)g2.Outputs["frame"].Value!);

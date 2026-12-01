@@ -107,6 +107,9 @@ public sealed class DeviceRobotP0SafetyTests
 
         Assert.False(result.Outputs["confirmed"].Require<bool>("confirmed"));
         Assert.Equal("unconfirmed", result.Outputs["writeOutcome"].Require<string>("writeOutcome"));
+        Assert.False(result.Outputs["retryAllowed"].Require<bool>("retryAllowed"));
+        Assert.True(result.Outputs["reconciliationRequired"].Require<bool>("reconciliationRequired"));
+        Assert.Equal("manual-intent", result.Outputs["recoveryAction"].Require<string>("recoveryAction"));
         Assert.Equal("1", result.Outputs["expectedValue"].Require<string>("expectedValue"));
         Assert.Equal("2", result.Outputs["actualValue"].Require<string>("actualValue"));
 
@@ -118,6 +121,72 @@ public sealed class DeviceRobotP0SafetyTests
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new DeviceWriteTagNode(devices), required));
         Assert.Contains("device.writeTag.unconfirmed", failure.Message);
         Assert.Equal("unconfirmed", Assert.IsType<string>(failure.Data["writeOutcome"]));
+        Assert.Equal(false, failure.Data["retryAllowed"]);
+        Assert.Equal(true, failure.Data["reconciliationRequired"]);
+        Assert.Equal("manual-intent", failure.Data["recoveryAction"]);
+        Assert.False(string.IsNullOrWhiteSpace(Assert.IsType<string>(failure.Data["commandId"])));
+    }
+
+    [Fact]
+    public async Task WriteTag_ConfirmedReadbackDisablesRetryAndReconciliation()
+    {
+        var driver = new P0DeviceDriver([new("status", "Status", "0", DeviceTagDataType.Integer, true)]);
+        await using var devices = new DeviceManager();
+        devices.Register(driver);
+
+        var result = await Run(new DeviceWriteTagNode(devices), Def("device.writeTag", new()
+        {
+            ["deviceId"] = driver.Id, ["tagId"] = "status", ["fallbackValue"] = "1", ["valueType"] = "Integer"
+        }));
+
+        Assert.True(result.Outputs["confirmed"].Require<bool>("confirmed"));
+        Assert.Equal("confirmed", result.Outputs["writeOutcome"].Require<string>("writeOutcome"));
+        Assert.False(result.Outputs["retryAllowed"].Require<bool>("retryAllowed"));
+        Assert.False(result.Outputs["reconciliationRequired"].Require<bool>("reconciliationRequired"));
+        Assert.Equal("none", result.Outputs["recoveryAction"].Require<string>("recoveryAction"));
+        Assert.Single(driver.Writes);
+    }
+
+    [Fact]
+    public async Task WriteTag_ManagerFailureIsUnknownAndRequiresManualIntentWithoutRetry()
+    {
+        var driver = new P0DeviceDriver([new("status", "Status", "0", DeviceTagDataType.Integer, true)])
+        {
+            FailWrites = _ => true
+        };
+        await using var devices = new DeviceManager();
+        devices.Register(driver);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new DeviceWriteTagNode(devices), Def("device.writeTag", new()
+        {
+            ["deviceId"] = driver.Id, ["tagId"] = "status", ["fallbackValue"] = "1", ["valueType"] = "Integer"
+        })));
+
+        Assert.Contains("outcomeUnknown", failure.Message);
+        Assert.Equal("outcomeUnknown", failure.Data["writeOutcome"]);
+        Assert.Equal(false, failure.Data["retryAllowed"]);
+        Assert.Equal(true, failure.Data["reconciliationRequired"]);
+        Assert.Equal("manual-intent", failure.Data["recoveryAction"]);
+        Assert.False(string.IsNullOrWhiteSpace(Assert.IsType<string>(failure.Data["commandId"])));
+    }
+
+    [Fact]
+    public async Task WriteTag_PreflightFailureIsExplicitlyNotSent()
+    {
+        var driver = new P0DeviceDriver([new("status", "Status", "0", DeviceTagDataType.Integer, true)]);
+        await using var devices = new DeviceManager();
+        devices.Register(driver);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new DeviceWriteTagNode(devices), Def("device.writeTag", new()
+        {
+            ["deviceId"] = driver.Id, ["tagId"] = "status", ["fallbackValue"] = "not-an-integer", ["valueType"] = "Integer"
+        })));
+
+        Assert.Equal("notSent", failure.Data["writeOutcome"]);
+        Assert.Equal(false, failure.Data["retryAllowed"]);
+        Assert.Equal(false, failure.Data["reconciliationRequired"]);
+        Assert.Equal("none", failure.Data["recoveryAction"]);
+        Assert.Empty(driver.Writes);
     }
 
     [Fact]
@@ -295,6 +364,48 @@ public sealed class DeviceRobotP0SafetyTests
     }
 
     [Fact]
+    public async Task Guidance_CameraSourceRequiresCalibrationOrTransformAsset()
+    {
+        // 相机来源的位姿进入 expectedFrame 依赖标定/变换资产：无依据时生成前拒绝。
+        var pose = new VisionCoordinatePose2D(1, 2, 0, "RobotBase", "mm");
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new RobotGuidance2DNode(),
+            Def("robot.guidance2d", new() { ["poseSource"] = "EyeToHand" }), pose));
+        Assert.Contains("calibrationRequired", missing.Message);
+
+        var transformBound = await Run(new RobotGuidance2DNode(),
+            Def("robot.guidance2d", new() { ["poseSource"] = "EyeToHand", ["transformAsset"] = "frame-tree-t2" }), pose);
+        Assert.Equal("frame-tree-t2", transformBound.Outputs["transformAsset"].Require<string>("transformAsset"));
+        Assert.Equal("bound", transformBound.Outputs["calibrationStatus"].Require<string>("calibrationStatus"));
+
+        var calibrationBound = await Run(new RobotGuidance2DNode(),
+            Def("robot.guidance2d", new()
+            {
+                ["guidanceMode"] = "EyeInHand", ["poseSource"] = "EyeInHand",
+                ["calibrationAsset"] = "hand-eye-1", ["calibrationVersion"] = "v2"
+            }), pose);
+        Assert.Equal("hand-eye-1", calibrationBound.Outputs["calibrationAsset"].Require<string>("calibrationAsset"));
+        Assert.Equal("v2", calibrationBound.Outputs["calibrationVersion"].Require<string>("calibrationVersion"));
+    }
+
+    [Fact]
+    public async Task Guidance_ManualSourceAndExpiredCalibration()
+    {
+        var pose = new VisionCoordinatePose2D(1, 2, 0, "RobotBase", "mm");
+        // 位姿本就来自机器人坐标系/人工输入时没有帧变换依据要绑定。
+        var manual = await Run(new RobotGuidance2DNode(),
+            Def("robot.guidance2d", new() { ["guidanceMode"] = "Manual", ["poseSource"] = "RobotFrame" }), pose);
+        Assert.Equal("notRequired", manual.Outputs["calibrationStatus"].Require<string>("calibrationStatus"));
+
+        var expired = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new RobotGuidance2DNode(),
+            Def("robot.guidance2d", new()
+            {
+                ["poseSource"] = "EyeToHand", ["calibrationAsset"] = "cal-1", ["calibrationVersion"] = "1",
+                ["calibrationValidUntil"] = "2020-01-01T00:00:00Z"
+            }), pose));
+        Assert.Contains("calibrationExpired", expired.Message);
+    }
+
+    [Fact]
     public async Task J4Compensation_RejectsUnitFrameAndEccentricityViolations()
     {
         var target = new VisionRobotTarget2D(1, 2, 0, "RobotBase", "mm", "Test", "Manual");
@@ -319,8 +430,17 @@ public sealed class DeviceRobotP0SafetyTests
             Assert.Contains(item.Parameters, parameter => parameter.Name == "sequenceFormat");
         }
         Assert.Contains(BuiltInNodeCatalog.Require("device.writeTag").Outputs, output => output.Name == "confirmed");
+        foreach (var output in new[] { "writeOutcome", "retryAllowed", "reconciliationRequired", "recoveryAction", "commandId" })
+            Assert.Contains(BuiltInNodeCatalog.Require("device.writeTag").Outputs, item => item.Name == output);
+        Assert.Contains(BuiltInNodeCatalog.Require("device.writeTag").Actions ?? [], action => action.Kind == NodeActionKind.DeviceWrite);
         Assert.Contains(BuiltInNodeCatalog.Require("robot.guidance2d").Parameters, parameter => parameter.Name == "poseSource");
+        Assert.Contains(BuiltInNodeCatalog.Require("robot.guidance2d").Parameters, parameter => parameter.Name == "calibrationAsset");
+        Assert.Contains(BuiltInNodeCatalog.Require("robot.guidance2d").Parameters, parameter => parameter.Name == "transformAsset");
         Assert.Contains(BuiltInNodeCatalog.Require("robot.j4TcpCompensation").Parameters, parameter => parameter.Name == "offsetUnit");
+        // 序号必须能按固定相关字段定位；UDP 默认关联号，none 只能显式指定。
+        Assert.Contains(BuiltInNodeCatalog.Require("device.tcpRequest").Parameters, parameter => parameter.Name == "responseSequenceOffset");
+        Assert.NotEqual("none", Convert.ToString(
+            BuiltInNodeCatalog.Require("device.udpMessage").Parameters.Single(parameter => parameter.Name == "sequenceFormat").DefaultValue));
     }
 
     private static NodeDefinition VisionNode(string deviceId, params (string Key, string Value)[] overrides)

@@ -961,8 +961,11 @@ public sealed class ProductionRuntimeTests
         public async Task<WorkflowRunResult> RunAsync(WorkflowDefinition workflow, VisionRunOptions? options = null, string? runId = null, CancellationToken cancellationToken = default)
         {
             var node = workflow.Nodes.Single(n => n.Type == "device.writeTag");
-            await new DeviceWriteTagNode(devices).ExecuteAsync(new NodeExecutionContext(new Dictionary<string, VisionValue>()), node, cancellationToken);
-            return new WorkflowRunResult(runId ?? Guid.NewGuid().ToString("N"), true, 1, false, 0, 0, [], [], null, QualityDisposition: "OK");
+            var write = await new DeviceWriteTagNode(devices).ExecuteAsync(new NodeExecutionContext(new Dictionary<string, VisionValue>()), node, cancellationToken);
+            // R06：完成证据契约——写节点的 read-back 确认证据（confirmed/writeOutcome）必须随节点报告
+            // 带回宿主；丢弃证据的结果与"未确认写"不可区分，安全判定只能保守保留意图。
+            return new WorkflowRunResult(runId ?? Guid.NewGuid().ToString("N"), true, 1, false, 0, 0,
+                [new NodeRunReport(node.Id, node.Type, true, 1, write.Summary)], [], null, QualityDisposition: "OK");
         }
     }
 

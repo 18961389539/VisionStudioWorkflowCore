@@ -72,7 +72,8 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 result = await dispatcher.ExecuteAsync(node, inputs, data.WorkflowScope, cancellationToken, data.RunId, data.ModelAssets,
                     data.Definition.Id, data.DebugMode != DebugRunMode.Full, enclosingLoopId, loopIteration, loopTotal, loopElapsedMs);
             if (FlowSemantics.IsTry(node.Type))
-                result = await ExecuteTryBodyAsync(data, node, result, cancellationToken);
+                result = await ExecuteTryBodyAsync(data, node, result, cancellationToken,
+                    enclosingLoopId, loopIteration, loopTotal, loopElapsedMs);
             sw.Stop();
 
             data.OutputsByNode[node.Id] = result.Outputs;
@@ -101,204 +102,13 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                     [NodeSummaryKeys.CaliperEdgeDiagnosticsAvailable] = data.CaptureCaliperEdgeDiagnostic(node.Id, observation.Sequence, caliperEdgeDiagnostic)
                 };
 
-            if (FlowSemantics.IsConditional(node.Type) &&
-                result.Outputs.TryGetValue("condition", out var condition) &&
-                condition.Type == VisionDataType.Boolean && condition.Value is bool branchCondition)
-            {
-                data.SetBranchCondition(node.Id, branchCondition, node.Type);
-                // 条件来源节点必须可追溯：断线/陈旧值排查不能只看最终分支。
-                if (data.IncomingDataEdges(node.Id).FirstOrDefault(edge =>
-                        edge.TargetPort.Equals("condition", StringComparison.OrdinalIgnoreCase)) is { } conditionEdge)
-                    reportSummary = new Dictionary<string, object?>(reportSummary) { ["conditionSource"] = conditionEdge.SourceNodeId };
-            }
-
-            if (FlowSemantics.IsSwitch(node.Type) &&
-                result.Outputs.TryGetValue("selected", out var selected) &&
-                selected.Type == VisionDataType.String && selected.Value is string selectedBranch)
-                data.SetSwitchSelection(node.Id, selectedBranch);
-
-            if (FlowSemantics.IsParallel(node.Type))
-            {
-                var (branchLabels, branchTimeoutMs) = ParallelMarkerNode.ReadConfiguration(node);
-                data.ConfigureParallelBranches(node.Id, branchLabels, branchTimeoutMs);
-                data.MarkParallelBranches(node.Id);
-            }
-            else if (data.IsParallelRegionEntry(node.Id))
-            {
-                // 隐式并行没有 flow.parallel 标记节点：扇出节点自己开启新一轮区域运行。
-                data.BeginParallelRegion(node.Id);
-            }
-
-            // 通用循环：循环节点自身作为入口标记执行一次，在这里初始化跨迭代状态。
-            // while 的预算是参数；repeat 的总次数由执行器解析（端口优先）后随 total 输出回传。
-            if (FlowSemantics.IsWhile(node.Type))
-            {
-                data.BeginLoop(node.Id, "while", node.GetInt("maxIterations", 100));
-            }
-            else if (FlowSemantics.IsRepeat(node.Type))
-            {
-                if (!result.Outputs.TryGetValue("total", out var totalValue) || totalValue.Value is not long total || total is < 1)
-                    throw new InvalidOperationException($"flow.repeat '{node.Id}' did not publish a positive iteration total.");
-                data.BeginLoop(node.Id, "repeat", (int)total);
-            }
-            else if (FlowSemantics.IsForEach(node.Type))
-            {
-                var count = result.Outputs.TryGetValue("detections", out var detections) &&
-                            detections.Value is IReadOnlyList<VisionDetection> list ? list.Count : 0;
-                data.BeginLoop(node.Id, "forEach", count);
-            }
-
-            // loopEnd 的迭代 token 由运行时登记：同一 loop 代数 + 迭代号只能出现一次。
-            if (FlowSemantics.IsLoopEnd(node.Type))
-            {
-                if (string.IsNullOrWhiteSpace(enclosingLoopId))
-                    throw new InvalidOperationException($"flow.loopEnd '{node.Id}' must execute inside a loop body.");
-                var iteration = loopIteration ?? data.GetLoopCounter(enclosingLoopId);
-                var total = loopTotal ?? data.GetLoopTotal(enclosingLoopId);
-                var token = data.RegisterLoopEndToken(enclosingLoopId, iteration);
-                var loopOutputs = new Dictionary<string, VisionValue>(result.Outputs, StringComparer.OrdinalIgnoreCase)
-                {
-                    ["loopId"] = VisionValue.String(enclosingLoopId),
-                    ["loopIteration"] = VisionValue.Integer(iteration),
-                    ["loopTotal"] = VisionValue.Integer(total),
-                    ["loopElapsedMs"] = VisionValue.Double(Math.Round(data.LoopElapsedMs(enclosingLoopId), 3)),
-                    ["loopToken"] = VisionValue.String(token)
-                };
-                result = result with { Outputs = loopOutputs };
-                data.OutputsByNode[node.Id] = loopOutputs;
-            }
-
-            if (FlowSemantics.IsResult(node.Type))
-            {
-                var resetRequested = result.Outputs.TryGetValue("resetScope", out var resetValue) && resetValue.Value is true;
-                if (resetRequested) data.ResetDisposition(node.Id);
-                if (result.Outputs.TryGetValue("disposition", out var disposition) &&
-                    disposition.Type == VisionDataType.String && disposition.Value is string qualityDisposition)
-                {
-                    // Inside a Parallel branch the disposition is scoped to that branch and merged at the
-                    // paired Join (any-NG), so branch completion order can never mask an NG with a later OK.
-                    var sticky = result.Outputs.TryGetValue("sticky", out var stickyValue) && stickyValue.Value is true;
-                    var pass = result.Outputs.TryGetValue("pass", out var passValue) && passValue.Value is true;
-                    var review = result.Outputs.TryGetValue("review", out var reviewValue) && reviewValue.Value is true;
-                    var kind = review ? ParallelDispositionKind.Review
-                        : pass ? ParallelDispositionKind.Pass
-                        : ParallelDispositionKind.Fail;
-                    var contribution = data.RecordDisposition(node.Id, qualityDisposition, sticky, kind);
-                    var audit = new Dictionary<string, object?>(reportSummary)
-                    {
-                        [NodeSummaryKeys.DispositionScope] = contribution.ScopeId ?? "run",
-                        [NodeSummaryKeys.DispositionSetBy] = node.Id,
-                        [NodeSummaryKeys.DispositionPrevious] = contribution.PreviousDisposition
-                    };
-                    if (contribution.ScopedToBranch) audit[NodeSummaryKeys.BranchDisposition] = contribution.BranchDisposition;
-                    if (resetRequested) audit[NodeSummaryKeys.DispositionReset] = true;
-                    reportSummary = audit;
-                }
-            }
-
-            if (FlowSemantics.IsJoin(node.Type))
-            {
-                var mergePolicy = ResultFileWriter.Choice(node, "mergePolicy", ParallelMergePolicies.AnyNg, ParallelMergePolicies.All);
-                var quorum = node.GetInt("quorum", 0);
-                if (quorum is < 0 or > 64)
-                    throw new InvalidOperationException($"flow.join '{node.Id}' quorum must be within 0..64 (0 = all branches).");
-                var aggregation = data.ApplyParallelJoin(node.Id, mergePolicy, quorum);
-                if (aggregation is not null)
-                {
-                    var completed = aggregation.BranchNames(ParallelBranchStatus.Completed);
-                    var failed = aggregation.BranchNames(ParallelBranchStatus.Failed);
-                    var cancelled = aggregation.BranchNames(ParallelBranchStatus.Cancelled);
-                    var missing = aggregation.BranchNames(ParallelBranchStatus.Missing);
-                    var branchElapsed = aggregation.BranchExecutions.Values.Select(x => x.ElapsedMs).DefaultIfEmpty(0).Max();
-
-                    // 分支状态必须能被下游看到（不只是报告）：合并策略与缺失分支会改变流程走向。
-                    var merged = new Dictionary<string, VisionValue>(result.Outputs, StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["branchCount"] = VisionValue.Integer(aggregation.BranchExecutions.Count),
-                        ["completedBranches"] = VisionValue.StringList(completed),
-                        ["failedBranches"] = VisionValue.StringList(failed),
-                        ["cancelledBranches"] = VisionValue.StringList(cancelled),
-                        ["missingBranches"] = VisionValue.StringList(missing),
-                        ["completedCount"] = VisionValue.Integer(completed.Count),
-                        ["failedCount"] = VisionValue.Integer(failed.Count),
-                        ["cancelledCount"] = VisionValue.Integer(cancelled.Count),
-                        ["missingCount"] = VisionValue.Integer(missing.Count),
-                        ["mergePolicy"] = VisionValue.String(aggregation.Policy),
-                        ["policySatisfied"] = VisionValue.Boolean(aggregation.PolicySatisfied),
-                        ["duplicateToken"] = VisionValue.Boolean(aggregation.Duplicate),
-                        ["branchDispositionsJson"] = VisionValue.String(JsonSerializer.Serialize(aggregation.BranchDispositions)),
-                        ["branchStatesJson"] = VisionValue.String(JsonSerializer.Serialize(
-                            aggregation.BranchExecutions.Values
-                                .OrderBy(x => x.BranchName, StringComparer.OrdinalIgnoreCase)
-                                .Select(x => new
-                                {
-                                    branch = x.BranchName, x.Label, x.ExecutionId, status = x.Status.ToString().ToLowerInvariant(),
-                                    x.ElapsedMs, x.Error, cancellationReason = x.CancellationReason
-                                }))),
-                        ["parallelElapsedMs"] = VisionValue.Double(branchElapsed)
-                    };
-                    if (aggregation.Aggregate is { } parallelDisposition)
-                        merged["parallelDisposition"] = VisionValue.String(parallelDisposition);
-                    result = result with { Outputs = merged };
-                    data.OutputsByNode[node.Id] = merged;
-
-                    var joinSummary = new Dictionary<string, object?>(reportSummary)
-                    {
-                        [NodeSummaryKeys.BranchDispositions] = aggregation.BranchDispositions,
-                        [NodeSummaryKeys.BranchCompleted] = completed,
-                        [NodeSummaryKeys.BranchFailed] = failed,
-                        [NodeSummaryKeys.BranchCancelled] = cancelled,
-                        [NodeSummaryKeys.BranchMissing] = missing,
-                        [NodeSummaryKeys.MergePolicy] = aggregation.Policy,
-                        [NodeSummaryKeys.MergeSatisfied] = aggregation.PolicySatisfied,
-                        [NodeSummaryKeys.ParallelElapsedMs] = branchElapsed,
-                        [NodeSummaryKeys.JoinDuplicate] = aggregation.Duplicate
-                    };
-                    // 无分支处置时不要写 parallelDisposition：null 键与"没有处置"是两件事。
-                    if (aggregation.Aggregate is { } aggregate) joinSummary[NodeSummaryKeys.ParallelDisposition] = aggregate;
-                    reportSummary = joinSummary;
-                }
-            }
-
-            var mergeScope = enclosingLoopId is null
-                ? node.Id
-                : $"{node.Id}:{enclosingLoopId}:{data.LoopGeneration(enclosingLoopId)}:{loopIteration}";
-            if (FlowSemantics.IsMerge(node.Type))
-            {
-                var mergeArrival = data.DescribeMergeArrival(node.Id, mergeScope);
-                // 编译期守卫读取这个标志；本次不是结构化到达（旧版线性图）时也必须覆盖，
-                // 否则上一轮的 duplicate=true 会误跳过本轮正常路径。
-                data.SetMergeDuplicate(node.Id, mergeArrival?.Duplicate ?? false);
-                if (mergeArrival is not null)
-                {
-                var mergeOutputs = new Dictionary<string, VisionValue>(result.Outputs, StringComparer.OrdinalIgnoreCase)
-                {
-                    ["arrivedCases"] = VisionValue.StringList(mergeArrival.ArrivedCases),
-                    ["missingCases"] = VisionValue.StringList(mergeArrival.MissingCases),
-                    ["mergePolicy"] = VisionValue.String(mergeArrival.Policy),
-                    ["policySatisfied"] = VisionValue.Boolean(mergeArrival.PolicySatisfied),
-                    ["duplicateToken"] = VisionValue.Boolean(mergeArrival.Duplicate),
-                    ["arrivalOrder"] = VisionValue.StringList(mergeArrival.ArrivedCases),
-                    ["arrivalOrderJson"] = VisionValue.String(JsonSerializer.Serialize(
-                        mergeArrival.ArrivedCases.Select(caseName => new { caseName, elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 3) }))),
-                    ["mergeElapsedMs"] = VisionValue.Double(sw.Elapsed.TotalMilliseconds)
-                };
-                result = result with { Outputs = mergeOutputs };
-                data.OutputsByNode[node.Id] = mergeOutputs;
-                reportSummary = new Dictionary<string, object?>(reportSummary)
-                {
-                    [NodeSummaryKeys.MergePolicy] = mergeArrival.Policy,
-                    [NodeSummaryKeys.MergeSatisfied] = mergeArrival.PolicySatisfied,
-                    ["policySatisfied"] = mergeArrival.PolicySatisfied,
-                    [NodeSummaryKeys.JoinDuplicate] = mergeArrival.Duplicate,
-                    ["duplicateToken"] = mergeArrival.Duplicate,
-                    ["arrivedCases"] = mergeArrival.ArrivedCases,
-                    ["missingCases"] = mergeArrival.MissingCases,
-                    ["arrivalOrder"] = mergeArrival.ArrivedCases,
-                    ["mergeElapsedMs"] = sw.Elapsed.TotalMilliseconds
-                };
-                }
-            }
+            // flow 语义分支（2026-12-01 拆分）：条件/开关/并行/循环起止/结果/合并各自独立，
+            // 主流程只保留"执行 → 记账 → 分发语义"三段。每个分支的行为与原内联实现逐行等价。
+            var semantics = ApplyFlowSemantics(new FlowSemanticContext(
+                data, node, result, reportSummary, sw.Elapsed.TotalMilliseconds,
+                enclosingLoopId, loopIteration, loopTotal));
+            result = semantics.Result;
+            reportSummary = semantics.Summary;
 
             data.AddReport(new NodeRunReport(
                 node.Id,
@@ -404,11 +214,26 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
     private static string ForEachFailureText(string loopId, int index, int? sourceIndex, string nodeId, Exception exception)
         => $"[flow.forEach {loopId} index={index} sourceIndex={(sourceIndex?.ToString() ?? "unknown")} node={nodeId}] {exception.Message}";
 
+    /// <summary>
+    /// 执行 flow.try 的 body。
+    ///
+    /// 循环上下文必须由调用方透传（2026-12-01）：body 节点不经编译期绑定，而是这里手工遍历执行，
+    /// 若丢掉 <paramref name="enclosingLoopId"/> / <paramref name="loopIteration"/>，body 内的
+    /// flow.iteration、flow.loopEnd 等节点会读到 "不在循环内"（iteration=-1、loopBound=false），
+    /// 与同一循环体里的其他节点行为不一致。
+    ///
+    /// 注意：flow.break / flow.loopEnd 已由编译器在 <c>ValidateTryBody</c> 中拒绝——它们依赖
+    /// CompileBreak 生成的"置位步"，而 body 不经过该编译路径，放在这里只会静默失效。
+    /// </summary>
     private async ValueTask<NodeExecutorResult> ExecuteTryBodyAsync(
         VisionWorkflowData data,
         NodeDefinition node,
         NodeExecutorResult marker,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? enclosingLoopId = null,
+        int? loopIteration = null,
+        int? loopTotal = null,
+        double? loopElapsedMs = null)
     {
         var started = Stopwatch.GetTimestamp();
         var failurePolicy = Nodes.ResultFileWriter.Choice(node, "failurePolicy", "route", "route", "rethrow");
@@ -448,7 +273,8 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 {
                     attemptedNodeId = bodyNodeId;
                     cancellationToken.ThrowIfCancellationRequested();
-                    var outcome = await ExecuteAsync(data, bodyNodeId, cancellationToken).ConfigureAwait(false);
+                    var outcome = await ExecuteAsync(data, bodyNodeId, cancellationToken,
+                        enclosingLoopId, loopIteration, loopTotal, loopElapsedMs).ConfigureAwait(false);
                     if (outcome != VisionNodeRuntimeOutcome.Executed)
                     {
                         skippedNodeId = bodyNodeId;
@@ -542,6 +368,284 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         });
     }
 
+    /// <summary>
+    /// 单个节点的 flow 语义上下文。用 readonly record struct：按值传递、零额外分配，
+    /// 且 handler 之间用 <c>with</c> 传递"哪一项被改动了"比一长串 ref 参数更清楚。
+    /// </summary>
+    private readonly record struct FlowSemanticContext(
+        VisionWorkflowData Data,
+        NodeDefinition Node,
+        NodeExecutorResult Result,
+        IReadOnlyDictionary<string, object?> Summary,
+        double ElapsedMs,
+        string? EnclosingLoopId,
+        int? LoopIteration,
+        int? LoopTotal);
+
+    /// <summary>
+    /// 按节点类型分派 flow 语义。每个 handler 自带类型判定，不是自己那一种就原样返回，
+    /// 因此调用顺序不影响结果（各类型互斥，见 <see cref="FlowSemantics"/>）。
+    /// </summary>
+    private static FlowSemanticContext ApplyFlowSemantics(FlowSemanticContext context)
+    {
+        context = ApplyConditional(context);
+        context = ApplySwitch(context);
+        context = ApplyParallel(context);
+        context = ApplyLoopStart(context);
+        context = ApplyLoopEnd(context);
+        context = ApplyResult(context);
+        context = ApplyJoin(context);
+        context = ApplyMerge(context);
+        return context;
+    }
+
+    private static FlowSemanticContext ApplyConditional(FlowSemanticContext context)
+    {
+        var data = context.Data;
+        var node = context.Node;
+        if (!FlowSemantics.IsConditional(node.Type) ||
+            !context.Result.Outputs.TryGetValue("condition", out var condition) ||
+            condition.Type != VisionDataType.Boolean || condition.Value is not bool branchCondition)
+            return context;
+
+        data.SetBranchCondition(node.Id, branchCondition, node.Type);
+        // 条件来源节点必须可追溯：断线/陈旧值排查不能只看最终分支。
+        if (data.IncomingDataEdges(node.Id).FirstOrDefault(edge =>
+                edge.TargetPort.Equals("condition", StringComparison.OrdinalIgnoreCase)) is not { } conditionEdge)
+            return context;
+        return context with
+        {
+            Summary = new Dictionary<string, object?>(context.Summary) { ["conditionSource"] = conditionEdge.SourceNodeId }
+        };
+    }
+
+    private static FlowSemanticContext ApplySwitch(FlowSemanticContext context)
+    {
+        if (!FlowSemantics.IsSwitch(context.Node.Type) ||
+            !context.Result.Outputs.TryGetValue("selected", out var selected) ||
+            selected.Type != VisionDataType.String || selected.Value is not string selectedBranch)
+            return context;
+
+        context.Data.SetSwitchSelection(context.Node.Id, selectedBranch);
+        return context;
+    }
+
+    private static FlowSemanticContext ApplyParallel(FlowSemanticContext context)
+    {
+        var data = context.Data;
+        var node = context.Node;
+        if (FlowSemantics.IsParallel(node.Type))
+        {
+            var (branchLabels, branchTimeoutMs) = ParallelMarkerNode.ReadConfiguration(node);
+            data.ConfigureParallelBranches(node.Id, branchLabels, branchTimeoutMs);
+            data.MarkParallelBranches(node.Id);
+        }
+        else if (data.IsParallelRegionEntry(node.Id))
+        {
+            // 隐式并行没有 flow.parallel 标记节点：扇出节点自己开启新一轮区域运行。
+            data.BeginParallelRegion(node.Id);
+        }
+        return context;
+    }
+
+    /// <summary>
+    /// 循环入口：循环节点自身作为标记执行一次，在这里初始化跨迭代状态。
+    /// while 的预算是参数；repeat 的总次数由执行器解析（端口优先）后随 total 输出回传。
+    /// </summary>
+    private static FlowSemanticContext ApplyLoopStart(FlowSemanticContext context)
+    {
+        var data = context.Data;
+        var node = context.Node;
+        var result = context.Result;
+        if (FlowSemantics.IsWhile(node.Type))
+        {
+            data.BeginLoop(node.Id, "while", node.GetInt("maxIterations", 100));
+        }
+        else if (FlowSemantics.IsRepeat(node.Type))
+        {
+            if (!result.Outputs.TryGetValue("total", out var totalValue) || totalValue.Value is not long total || total is < 1)
+                throw new InvalidOperationException($"flow.repeat '{node.Id}' did not publish a positive iteration total.");
+            data.BeginLoop(node.Id, "repeat", (int)total);
+        }
+        else if (FlowSemantics.IsForEach(node.Type))
+        {
+            var count = result.Outputs.TryGetValue("detections", out var detections) &&
+                        detections.Value is IReadOnlyList<VisionDetection> list ? list.Count : 0;
+            data.BeginLoop(node.Id, "forEach", count);
+        }
+        return context;
+    }
+
+    /// <summary>loopEnd 的迭代 token 由运行时登记：同一 loop 代数 + 迭代号只能出现一次。</summary>
+    private static FlowSemanticContext ApplyLoopEnd(FlowSemanticContext context)
+    {
+        var data = context.Data;
+        var node = context.Node;
+        if (!FlowSemantics.IsLoopEnd(node.Type)) return context;
+
+        var enclosingLoopId = context.EnclosingLoopId;
+        if (string.IsNullOrWhiteSpace(enclosingLoopId))
+            throw new InvalidOperationException($"flow.loopEnd '{node.Id}' must execute inside a loop body.");
+
+        var iteration = context.LoopIteration ?? data.GetLoopCounter(enclosingLoopId);
+        var total = context.LoopTotal ?? data.GetLoopTotal(enclosingLoopId);
+        var token = data.RegisterLoopEndToken(enclosingLoopId, iteration);
+        var loopOutputs = new Dictionary<string, VisionValue>(context.Result.Outputs, StringComparer.OrdinalIgnoreCase)
+        {
+            ["loopId"] = VisionValue.String(enclosingLoopId),
+            ["loopIteration"] = VisionValue.Integer(iteration),
+            ["loopTotal"] = VisionValue.Integer(total),
+            ["loopElapsedMs"] = VisionValue.Double(Math.Round(data.LoopElapsedMs(enclosingLoopId), 3)),
+            ["loopToken"] = VisionValue.String(token)
+        };
+        data.OutputsByNode[node.Id] = loopOutputs;
+        return context with { Result = context.Result with { Outputs = loopOutputs } };
+    }
+
+    private static FlowSemanticContext ApplyResult(FlowSemanticContext context)
+    {
+        var data = context.Data;
+        var node = context.Node;
+        var result = context.Result;
+        if (!FlowSemantics.IsResult(node.Type)) return context;
+
+        var resetRequested = result.Outputs.TryGetValue("resetScope", out var resetValue) && resetValue.Value is true;
+        if (resetRequested) data.ResetDisposition(node.Id);
+        if (!result.Outputs.TryGetValue("disposition", out var disposition) ||
+            disposition.Type != VisionDataType.String || disposition.Value is not string qualityDisposition)
+            return context;
+
+        // Inside a Parallel branch the disposition is scoped to that branch and merged at the
+        // paired Join (any-NG), so branch completion order can never mask an NG with a later OK.
+        var sticky = result.Outputs.TryGetValue("sticky", out var stickyValue) && stickyValue.Value is true;
+        var pass = result.Outputs.TryGetValue("pass", out var passValue) && passValue.Value is true;
+        var review = result.Outputs.TryGetValue("review", out var reviewValue) && reviewValue.Value is true;
+        var kind = review ? ParallelDispositionKind.Review
+            : pass ? ParallelDispositionKind.Pass
+            : ParallelDispositionKind.Fail;
+        var contribution = data.RecordDisposition(node.Id, qualityDisposition, sticky, kind);
+        var audit = new Dictionary<string, object?>(context.Summary)
+        {
+            [NodeSummaryKeys.DispositionScope] = contribution.ScopeId ?? "run",
+            [NodeSummaryKeys.DispositionSetBy] = node.Id,
+            [NodeSummaryKeys.DispositionPrevious] = contribution.PreviousDisposition
+        };
+        if (contribution.ScopedToBranch) audit[NodeSummaryKeys.BranchDisposition] = contribution.BranchDisposition;
+        if (resetRequested) audit[NodeSummaryKeys.DispositionReset] = true;
+        return context with { Summary = audit };
+    }
+
+    private static FlowSemanticContext ApplyJoin(FlowSemanticContext context)
+    {
+        var data = context.Data;
+        var node = context.Node;
+        var result = context.Result;
+        if (!FlowSemantics.IsJoin(node.Type)) return context;
+
+        var mergePolicy = ResultFileWriter.Choice(node, "mergePolicy", ParallelMergePolicies.AnyNg, ParallelMergePolicies.All);
+        var quorum = node.GetInt("quorum", 0);
+        if (quorum is < 0 or > 64)
+            throw new InvalidOperationException($"flow.join '{node.Id}' quorum must be within 0..64 (0 = all branches).");
+        var aggregation = data.ApplyParallelJoin(node.Id, mergePolicy, quorum);
+        if (aggregation is null) return context;
+
+        var completed = aggregation.BranchNames(ParallelBranchStatus.Completed);
+        var failed = aggregation.BranchNames(ParallelBranchStatus.Failed);
+        var cancelled = aggregation.BranchNames(ParallelBranchStatus.Cancelled);
+        var missing = aggregation.BranchNames(ParallelBranchStatus.Missing);
+        var branchElapsed = aggregation.BranchExecutions.Values.Select(x => x.ElapsedMs).DefaultIfEmpty(0).Max();
+
+        // 分支状态必须能被下游看到（不只是报告）：合并策略与缺失分支会改变流程走向。
+        var merged = new Dictionary<string, VisionValue>(result.Outputs, StringComparer.OrdinalIgnoreCase)
+        {
+            ["branchCount"] = VisionValue.Integer(aggregation.BranchExecutions.Count),
+            ["completedBranches"] = VisionValue.StringList(completed),
+            ["failedBranches"] = VisionValue.StringList(failed),
+            ["cancelledBranches"] = VisionValue.StringList(cancelled),
+            ["missingBranches"] = VisionValue.StringList(missing),
+            ["completedCount"] = VisionValue.Integer(completed.Count),
+            ["failedCount"] = VisionValue.Integer(failed.Count),
+            ["cancelledCount"] = VisionValue.Integer(cancelled.Count),
+            ["missingCount"] = VisionValue.Integer(missing.Count),
+            ["mergePolicy"] = VisionValue.String(aggregation.Policy),
+            ["policySatisfied"] = VisionValue.Boolean(aggregation.PolicySatisfied),
+            ["duplicateToken"] = VisionValue.Boolean(aggregation.Duplicate),
+            ["branchDispositionsJson"] = VisionValue.String(JsonSerializer.Serialize(aggregation.BranchDispositions)),
+            ["branchStatesJson"] = VisionValue.String(JsonSerializer.Serialize(
+                aggregation.BranchExecutions.Values
+                    .OrderBy(x => x.BranchName, StringComparer.OrdinalIgnoreCase)
+                    .Select(x => new
+                    {
+                        branch = x.BranchName, x.Label, x.ExecutionId, status = x.Status.ToString().ToLowerInvariant(),
+                        x.ElapsedMs, x.Error, cancellationReason = x.CancellationReason
+                    }))),
+            ["parallelElapsedMs"] = VisionValue.Double(branchElapsed)
+        };
+        if (aggregation.Aggregate is { } parallelDisposition)
+            merged["parallelDisposition"] = VisionValue.String(parallelDisposition);
+        data.OutputsByNode[node.Id] = merged;
+
+        var joinSummary = new Dictionary<string, object?>(context.Summary)
+        {
+            [NodeSummaryKeys.BranchDispositions] = aggregation.BranchDispositions,
+            [NodeSummaryKeys.BranchCompleted] = completed,
+            [NodeSummaryKeys.BranchFailed] = failed,
+            [NodeSummaryKeys.BranchCancelled] = cancelled,
+            [NodeSummaryKeys.BranchMissing] = missing,
+            [NodeSummaryKeys.MergePolicy] = aggregation.Policy,
+            [NodeSummaryKeys.MergeSatisfied] = aggregation.PolicySatisfied,
+            [NodeSummaryKeys.ParallelElapsedMs] = branchElapsed,
+            [NodeSummaryKeys.JoinDuplicate] = aggregation.Duplicate
+        };
+        // 无分支处置时不要写 parallelDisposition：null 键与"没有处置"是两件事。
+        if (aggregation.Aggregate is { } aggregate) joinSummary[NodeSummaryKeys.ParallelDisposition] = aggregate;
+        return context with { Result = result with { Outputs = merged }, Summary = joinSummary };
+    }
+
+    private static FlowSemanticContext ApplyMerge(FlowSemanticContext context)
+    {
+        var data = context.Data;
+        var node = context.Node;
+        if (!FlowSemantics.IsMerge(node.Type)) return context;
+
+        var enclosingLoopId = context.EnclosingLoopId;
+        var mergeScope = enclosingLoopId is null
+            ? node.Id
+            : $"{node.Id}:{enclosingLoopId}:{data.LoopGeneration(enclosingLoopId)}:{context.LoopIteration}";
+        var mergeArrival = data.DescribeMergeArrival(node.Id, mergeScope);
+        // 编译期守卫读取这个标志；本次不是结构化到达（旧版线性图）时也必须覆盖，
+        // 否则上一轮的 duplicate=true 会误跳过本轮正常路径。
+        data.SetMergeDuplicate(node.Id, mergeArrival?.Duplicate ?? false);
+        if (mergeArrival is null) return context;
+
+        var mergeOutputs = new Dictionary<string, VisionValue>(context.Result.Outputs, StringComparer.OrdinalIgnoreCase)
+        {
+            ["arrivedCases"] = VisionValue.StringList(mergeArrival.ArrivedCases),
+            ["missingCases"] = VisionValue.StringList(mergeArrival.MissingCases),
+            ["mergePolicy"] = VisionValue.String(mergeArrival.Policy),
+            ["policySatisfied"] = VisionValue.Boolean(mergeArrival.PolicySatisfied),
+            ["duplicateToken"] = VisionValue.Boolean(mergeArrival.Duplicate),
+            ["arrivalOrder"] = VisionValue.StringList(mergeArrival.ArrivedCases),
+            ["arrivalOrderJson"] = VisionValue.String(JsonSerializer.Serialize(
+                mergeArrival.ArrivedCases.Select(caseName => new { caseName, elapsedMs = Math.Round(context.ElapsedMs, 3) }))),
+            ["mergeElapsedMs"] = VisionValue.Double(context.ElapsedMs)
+        };
+        data.OutputsByNode[node.Id] = mergeOutputs;
+        var mergeSummary = new Dictionary<string, object?>(context.Summary)
+        {
+            [NodeSummaryKeys.MergePolicy] = mergeArrival.Policy,
+            [NodeSummaryKeys.MergeSatisfied] = mergeArrival.PolicySatisfied,
+            ["policySatisfied"] = mergeArrival.PolicySatisfied,
+            [NodeSummaryKeys.JoinDuplicate] = mergeArrival.Duplicate,
+            ["duplicateToken"] = mergeArrival.Duplicate,
+            ["arrivedCases"] = mergeArrival.ArrivedCases,
+            ["missingCases"] = mergeArrival.MissingCases,
+            ["arrivalOrder"] = mergeArrival.ArrivedCases,
+            ["mergeElapsedMs"] = context.ElapsedMs
+        };
+        return context with { Result = context.Result with { Outputs = mergeOutputs }, Summary = mergeSummary };
+    }
+
     private static IReadOnlyDictionary<string, object?> FailureSummary(VisionWorkflowData data, Exception exception, CancellationToken cancellationToken)
     {
         var summary = new Dictionary<string, object?>();
@@ -551,6 +655,17 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             summary["intentional"] = true;
             summary["failureCode"] = intentional.Code;
             if (intentional.DetailsJson is { } details) summary["details"] = details;
+        }
+        // Device write recovery evidence must survive flow.try routing: the workflow can succeed
+        // while the failed node report is the only durable proof that a physical write needs review.
+        string[] recoveryKeys = ["writeOutcome", "retryAllowed", "reconciliationRequired", "recoveryAction", "commandId"];
+        for (var walked = exception; walked is not null; walked = walked.InnerException)
+        {
+            foreach (var key in recoveryKeys)
+            {
+                if (!summary.ContainsKey(key) && walked.Data.Contains(key))
+                    summary[key] = walked.Data[key];
+            }
         }
         if (data.CurrentTryAttempt is { } current)
         {

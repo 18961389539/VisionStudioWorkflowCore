@@ -11,13 +11,14 @@ public static partial class BuiltInNodeCatalog
             "Value",
             [ExecIn],
             [new("value", VisionDataType.Double), new("integer", VisionDataType.Integer), new("isInteger", VisionDataType.Boolean), new("diagnostics", VisionDataType.String), new("isFinite", VisionDataType.Boolean), new("isZero", VisionDataType.Boolean), new("sign", VisionDataType.Integer), Next],
-            [new("value", "Value", "number", 0, -1000000000, 1000000000, 1, Description: "Finite constant within the signed 64-bit integer range; non-finite values fail deterministically."),
-                new("min", "Minimum (optional)", "number", 0, VisibleWhen: new("enforceBounds", ["true"]), Description: "Optional lower bound; when set with enforceBounds, values below fail."),
-                new("max", "Maximum (optional)", "number", 0, VisibleWhen: new("enforceBounds", ["true"]), Description: "Optional upper bound; enforceBounds requires both min and max to be explicitly configured and min <= max."),
-                new("enforceBounds", "Enforce Min/Max", "boolean", false, Description: "When true, require explicit finite min/max with min <= max and reject values outside them."),
+            [new("value", "Value", "number", 0, -9223372036854775808d, 9223372036854774784d, 1, Description: "Finite constant within the signed 64-bit integer range [-9223372036854775808, 9223372036854775807]; non-finite values fail deterministically."),
+                new("enforceBounds", "Enforce Min/Max", "boolean", false, Description: "When true, require explicit finite min/max with min <= max and reject values outside them. Materialized UI defaults [0,0] are not accepted as confirmed bounds."),
+                new("boundsConfirmed", "Confirm Min/Max Bounds", "boolean", false, VisibleWhen: new("enforceBounds", ["true"]), Description: "Author confirmation required after reviewing min and max. Valid bounds are finite and within [-9223372036854775808, 9223372036854775807]; UI defaults are not confirmed bounds."),
+                new("min", "Minimum", "number", 0, -9223372036854775808d, 9223372036854774784d, 1, VisibleWhen: new("enforceBounds", ["true"]), Description: "Explicit inclusive lower bound. Required with enforceBounds; values below fail. Review and confirm this bound instead of relying on the materialized default."),
+                new("max", "Maximum", "number", 0, -9223372036854775808d, 9223372036854774784d, 1, VisibleWhen: new("enforceBounds", ["true"]), Description: "Explicit inclusive upper bound. Required with enforceBounds and must be >= min. Review and confirm this bound instead of relying on the materialized default."),
                 new("rounding", "Rounding Mode", "select", "away", Options: [new("Away from zero", "away"), new("To even", "even")], Description: "How the integer port is rounded from value."),
                 ],
-            "Emit a constant number (with an integer variant and an isInteger flag) for comparisons, arithmetic and thresholds. Non-finite or out-of-range values are rejected instead of silently propagating; includes JSON diagnostics.",
+            "Emit a constant number (with an integer variant and an isInteger flag) for comparisons, arithmetic and thresholds. Non-finite or out-of-range values are rejected instead of silently propagating. enforceBounds requires explicit min/max and boundsConfirmed=true so materialized UI defaults cannot silently enforce only [0,0]; the supported range is [-9223372036854775808, 9223372036854775807]. Includes JSON diagnostics.",
             "builtin"),
         new(
             "value.arithmetic",
@@ -51,9 +52,9 @@ public static partial class BuiltInNodeCatalog
             "Range Check",
             "Value",
             [ExecIn, new("value", VisionDataType.Double)],
-            [new("pass", VisionDataType.Boolean), new("inside", VisionDataType.Boolean), new("valid", VisionDataType.Boolean), new("margin", VisionDataType.Double), new("deviation", VisionDataType.Double), new("clamped", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next],
+            [new("pass", VisionDataType.Boolean, Required: false), new("inside", VisionDataType.Boolean, Required: false), new("valid", VisionDataType.Boolean), new("margin", VisionDataType.Double, Required: false), new("deviation", VisionDataType.Double, Required: false), new("clamped", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
-                new("min", "Min", "number", 0, -1000000000, 1000000000, 1, Description: "Inclusive lower bound; reversed bounds are swapped and reported in diagnostics."),
+                new("min", "Min", "number", 0, -1000000000, 1000000000, 1, Description: "Inclusive lower bound. Reversed bounds fail by default; only boundOrderPolicy=swap explicitly orders them and reports the original bounds."),
                 new("max", "Max", "number", 100, -1000000000, 1000000000, 1, Description: "Inclusive upper bound; must be finite."),
                 new("invert", "Invert", "boolean", false, Description: "When true, pass means the value lies outside the inclusive window.")
             ,
@@ -175,7 +176,7 @@ public static partial class BuiltInNodeCatalog
             "Boolean Logic",
             "Logic",
             [ExecIn, new("a", VisionDataType.Boolean), new("b", VisionDataType.Boolean, Required: false) { RequiredWhen = new("op", ["and", "or", "xor"]) }],
-            [new("result", VisionDataType.Boolean), new("diagnostics", VisionDataType.String), new("operationApplied", VisionDataType.String), Next],
+            [new("result", VisionDataType.Boolean), new("diagnostics", VisionDataType.String), new("operationApplied", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("warnings", VisionDataType.StringList), Next],
             [
                 new("op", "Operation", "select", "and", Description: "Strictly one of and/or/xor/not; NOT uses input a only, unknown operations fail.", Options:
                 [
@@ -186,10 +187,10 @@ public static partial class BuiltInNodeCatalog
                 ])
             ,
 
-                new("invertResult", "Invert Result", "boolean", false, Description: "When true, negate the boolean result after applying op."),
+                new("invertResult", "Invert Result", "boolean", false, Description: "When true, negate the boolean result after applying op. With op=not this is a double negation: result is preserved, operationApplied is identity(a), and warningCount=1 with a simplification warning."),
 
                 ],
-            "Combine boolean results with strict operation validation (NOT uses a only; unknown operations fail instead of defaulting to AND). Feeds flow.result / flow.if for the final OK/NG disposition; emits JSON diagnostics.",
+            "Combine boolean results with strict operation validation (NOT uses a only; unknown operations fail instead of defaulting to AND). op=not plus invertResult=true simplifies to identity(a), preserves the result, and emits warningCount/warnings plus a normalized operationApplied. Feeds flow.result / flow.if for the final OK/NG disposition; emits JSON diagnostics.",
             "builtin"),
         new(
             "flow.if",

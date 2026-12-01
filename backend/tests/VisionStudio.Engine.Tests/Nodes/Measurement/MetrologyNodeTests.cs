@@ -89,6 +89,56 @@ public sealed class MetrologyNodeTests
     }
 
     [Fact]
+    public async Task PoseAlignment_30DegPoseRotatesCounterclockwiseLikeRoiTransform()
+    {
+        // 30° pose 的几何链路方向验收：roi.transform（ShapeMatchNodes.Apply）的逆时针约定
+        // x' = cos·dx + sin·dy + X，y' = -sin·dx + cos·dy + Y（图像 y 向下，正角逆时针）。
+        // 模型圆心 (row=0, column=40) 绕 pose 原点转 30° 后应落在 (row≈80, column≈134.64)。
+        const double poseX = 100, poseY = 100, thetaDeg = 30, modelRow = 0, modelColumn = 40;
+        var radians = thetaDeg * Math.PI / 180;
+        var expectedColumn = Math.Cos(radians) * modelColumn + Math.Sin(radians) * modelRow + poseX;
+        var expectedRow = -Math.Sin(radians) * modelColumn + Math.Cos(radians) * modelRow + poseY;
+
+        using var mat = Disk(expectedRow, expectedColumn, 58, 260);
+        var result = await Run(mat, new()
+        {
+            ["objects"] = """[{"type":"circle","name":"bore","row":0,"column":40,"radius":58}]""",
+            ["alignMode"] = "pose",
+            ["measureLength1"] = 24, ["measureLength2"] = 6, ["measureThreshold"] = 20
+        }, new Dictionary<string, VisionValue> { ["pose"] = VisionValue.Pose(new VisionPose2D(poseX, poseY, thetaDeg)) });
+        using var _ = result.Outputs["image"].Require<VisionImage>("image");
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"), Convert.ToString(result.Summary["reason"]));
+        using var doc = JsonDocument.Parse(result.Outputs["measurements"].Require<string>("measurements"));
+        var item = doc.RootElement[0];
+        // 顺时针解读会把圆放到 row≈120；断言必须锚定 roi.transform 的物理落点（±1px 覆盖整数光栅化）。
+        Assert.InRange(item.GetProperty("row").GetDouble(), expectedRow - 1, expectedRow + 1);
+        Assert.InRange(item.GetProperty("column").GetDouble(), expectedColumn - 1, expectedColumn + 1);
+    }
+
+    [Fact]
+    public async Task ObjectPhiDeg_30DegUsesTheImageCcwConvention()
+    {
+        // 对象 phiDeg 输入必须和 roi.transform / 输出 phiDeg 同为 image-ccw：+30° 是屏幕上逆时针。
+        using var mat = RotatedRectangle(160, 160, halfLength: 70, halfWidth: 20, angleDeg: 30, size: 320);
+        var result = await Run(mat, new()
+        {
+            ["objects"] = """[{"type":"rectangle2","name":"slot","row":160,"column":160,"phiDeg":30,"length1":70,"length2":20,"qualityConfirmed":true}]""",
+            ["measureLength1"] = 10, ["measureLength2"] = 4, ["measureThreshold"] = 20
+        });
+        using var _ = result.Outputs["image"].Require<VisionImage>("image");
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"),
+            Convert.ToString(result.Summary["reason"]) + " " + JsonSerializer.Serialize(result.Summary["addFailures"]));
+        using var doc = JsonDocument.Parse(result.Outputs["measurements"].Require<string>("measurements"));
+        var item = doc.RootElement[0];
+        Assert.Equal("image-ccw-deg", item.GetProperty("phiConvention").GetString());
+        Assert.InRange(item.GetProperty("phiDeg").GetDouble(), 29, 31);
+        var results = result.Outputs["results"].Require<IReadOnlyList<VisionMetrologyResult>>("results");
+        Assert.InRange(results[0].Pose!.Value.ThetaDeg, 29, 31);
+    }
+
+    [Fact]
     public async Task RequireAllFound_ReportsPartialSuccessAsNotFound()
     {
         using var mat = Disk(125, 130, 58, 260);
@@ -224,6 +274,25 @@ public sealed class MetrologyNodeTests
     {
         var mat = new Mat(size, size, MatType.CV_8UC1, Scalar.All(25));
         Cv2.Rectangle(mat, new Rect(column1, row1, column2 - column1, row2 - row1), Scalar.All(210), -1);
+        return mat;
+    }
+
+    /// <summary>按 roi.transform 的逆时针约定绘制旋转矩形：局部 (u,v) → (u·cosφ + v·sinφ, −u·sinφ + v·cosφ)。</summary>
+    private static Mat RotatedRectangle(double row, double column, double halfLength, double halfWidth, double angleDeg, int size)
+    {
+        var mat = new Mat(size, size, MatType.CV_8UC1, Scalar.All(25));
+        var radians = angleDeg * Math.PI / 180;
+        var cos = Math.Cos(radians);
+        var sin = Math.Sin(radians);
+        Point Corner(double u, double v) => new(
+            (int)Math.Round(column + u * cos + v * sin),
+            (int)Math.Round(row - u * sin + v * cos));
+        var corners = new[]
+        {
+            Corner(-halfLength, -halfWidth), Corner(halfLength, -halfWidth),
+            Corner(halfLength, halfWidth), Corner(-halfLength, halfWidth)
+        };
+        Cv2.FillPoly(mat, new[] { corners }, Scalar.All(210));
         return mat;
     }
 }

@@ -52,6 +52,32 @@ public sealed class BlobAnalysisTests
         Assert.Contains("\"area\":300", blobs);
     }
 
+    [Fact]
+    public async Task SameBoundingBoxSolidAndRingAreDistinguishedByHoleTopology()
+    {
+        using var img = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(img, new Rect(8, 8, 12, 12), Scalar.All(255), -1);
+        Cv2.Rectangle(img, new Rect(28, 8, 12, 12), Scalar.All(255), -1);
+        Cv2.Rectangle(img, new Rect(31, 11, 6, 6), Scalar.All(0), -1);
+
+        var result = await new MultiBlobNode().ExecuteAsync(
+            Ctx(new() { ["image"] = Img(img) }),
+            Def("measure.blobs", """{"mode":"all","minArea":1,"sortBy":"x","descending":false,"maxCount":20}"""),
+            CancellationToken.None);
+
+        var detections = result.Outputs["detections"].Require<IReadOnlyList<VisionDetection>>("detections");
+        Assert.Equal(2, detections.Count);
+        Assert.Equal(144d, detections[0].Area, 9);
+        Assert.Equal(108d, detections[1].Area, 9);
+        Assert.All(detections, detection =>
+        {
+            Assert.Equal(12d, detection.Width, 9);
+            Assert.Equal(12d, detection.Height, 9);
+        });
+        Assert.Equal(new[] { 0, 1 }, JsonSerializer.Deserialize<int[]>(result.Outputs["holeCountsJson"].Require<string>("holeCountsJson")));
+        Assert.Equal(new[] { 1, 0 }, JsonSerializer.Deserialize<int[]>(result.Outputs["eulerNumbersJson"].Require<string>("eulerNumbersJson")));
+    }
+
     [Theory]
     [InlineData("all")]
     [InlineData("largest")]
@@ -116,6 +142,41 @@ public sealed class BlobAnalysisTests
         Assert.Equal(64d, Convert.ToDouble(result.Outputs["area"].Value), 9);
         Assert.Equal(8d, Convert.ToDouble(result.Outputs["width"].Value), 9);
         Assert.Equal(8d, Convert.ToDouble(result.Outputs["height"].Value), 9);
+    }
+
+    [Fact]
+    public async Task BoundaryTouchingDiagnostic_DistinguishesClippedBlobs()
+    {
+        using var interior = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(interior, new Rect(10, 10, 8, 8), Scalar.All(255), -1);
+        var clean = await new MultiBlobNode().ExecuteAsync(Ctx(new() { ["image"] = Img(interior) }),
+            Def("measure.blobs", """{"minArea":1}"""), CancellationToken.None);
+        Assert.False(clean.Outputs["touchesDomainBoundary"].Require<bool>("touchesDomainBoundary"));
+        Assert.Equal(0L, clean.Outputs["boundaryTouchingCount"].Require<long>("boundaryTouchingCount"));
+
+        using var clipped = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(clipped, new Rect(0, 10, 8, 8), Scalar.All(255), -1);
+        var touching = await new MultiBlobNode().ExecuteAsync(Ctx(new() { ["image"] = Img(clipped) }),
+            Def("measure.blobs", """{"minArea":1}"""), CancellationToken.None);
+        Assert.True(touching.Outputs["touchesDomainBoundary"].Require<bool>("touchesDomainBoundary"));
+        Assert.Equal(1L, touching.Outputs["boundaryTouchingCount"].Require<long>("boundaryTouchingCount"));
+        using var diagnostics = JsonDocument.Parse(touching.Outputs["thresholdStabilityJson"].Require<string>("thresholdStabilityJson"));
+        Assert.True(diagnostics.RootElement[0].GetProperty("touchesDomainBoundary").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ThresholdSensitivityDiagnostic_ReportsChangedAreaNotConfidence()
+    {
+        using var img = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(85));
+        Cv2.Rectangle(img, new Rect(8, 8, 8, 8), Scalar.All(100), -1);
+        var result = await new MultiBlobNode().ExecuteAsync(Ctx(new() { ["image"] = Img(img) }),
+            Def("measure.blobs", """{"minArea":1,"threshold":90,"thresholdStabilityDelta":10}"""), CancellationToken.None);
+        Assert.Equal(1L, result.Outputs["thresholdSensitiveCount"].Require<long>("thresholdSensitiveCount"));
+        Assert.False(result.Outputs["detections"].Require<IReadOnlyList<VisionDetection>>("detections")[0].Confidence.HasValue);
+        using var diagnostics = JsonDocument.Parse(result.Outputs["thresholdStabilityJson"].Require<string>("thresholdStabilityJson"));
+        Assert.Equal("threshold-sensitive", diagnostics.RootElement[0].GetProperty("thresholdStability").GetString());
+        Assert.True(diagnostics.RootElement[0].GetProperty("lowerAreaRatio").GetDouble() > 1.05);
+        Assert.Contains("not confidence", result.Outputs["thresholdStabilityDefinition"].Require<string>("thresholdStabilityDefinition"));
     }
 
     [Fact]

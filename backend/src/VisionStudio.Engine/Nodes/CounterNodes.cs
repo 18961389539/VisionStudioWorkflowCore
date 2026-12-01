@@ -70,8 +70,10 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
         var resetOnPass = node.GetBool("resetOnPass", false);
         var resetOnFail = node.GetBool("resetOnFail", false);
         // Missing resetScope identifies a legacy P0 definition: reset all statistics before counting.
-        // New definitions can retain the P1 streak-only contract by explicitly setting resetScope=streak.
-        var resetScope = node.GetString("resetScope", "all").Trim().ToLowerInvariant();
+        // New definitions carry the P1 streak-only catalog default and may set resetScope=all explicitly.
+        var resetScope = node.Parameters?.ContainsKey("resetScope") == true
+            ? node.GetString("resetScope", "streak").Trim().ToLowerInvariant()
+            : "all";
         if (resetScope is not ("streak" or "all"))
             throw new InvalidOperationException("value.counter resetScope must be streak or all.");
         var flushOnRunEnd = node.GetBool("flushOnRunEnd", false);

@@ -291,6 +291,24 @@ public sealed class Yolo26InferenceTests
         Assert.Throws<InvalidOperationException>(() => InferenceStats.DecodeYoloObbXywhr(row, [1, 1, 7]));
     }
 
+    [Theory]
+    [InlineData(-1f)]
+    [InlineData(1.5f)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public void DecodeYoloPoseXyxyValidatesClassIds(float rawClass)
+    {
+        // [1,1,12] = x1,y1,x2,y2,score,class + 2*(x,y,conf)；class 解码前必须拒绝负数/非有限/非整数，
+        // 不能像 MathF.Round(1.5)=2 那样静默取整。
+        float[] row = [10, 20, 50, 80, 0.9f, rawClass, 12, 22, 0.95f, 48, 78, 0.7f];
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            InferenceStats.DecodeYoloPoseXyxy(row, [1, 1, 12], numKeypoints: 2, keypointDims: 3));
+        Assert.Contains("class id at row 0", error.Message);
+
+        row[5] = 3f;
+        Assert.Equal(3, Assert.Single(InferenceStats.DecodeYoloPoseXyxy(row, [1, 1, 12], numKeypoints: 2, keypointDims: 3)).ClassId);
+    }
+
     [Fact]
     public void RotatedBoxIouIsOneForIdenticalAndZeroForDisjointBoxes()
     {

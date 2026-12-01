@@ -162,19 +162,20 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
             throw new InvalidOperationException("device.writeTag valueTolerance must be finite and >= 0.");
         var commandId = Guid.NewGuid().ToString("N");
         object? value;
-
-        var hasInput = context.TryGetValue("value", out var incoming);
-        if (hasInput)
-        {
-            value = incoming.Value is VisionDeviceTagValue tagged ? tagged.Value : incoming.Value;
-        }
-        else
-        {
-            value = ParseFallback(node.GetString("valueType", "String"), node.GetString("fallbackValue", "Vision OK"));
-        }
+        var writeCompleted = false;
 
         try
         {
+            var hasInput = context.TryGetValue("value", out var incoming);
+            if (hasInput)
+            {
+                value = incoming.Value is VisionDeviceTagValue tagged ? tagged.Value : incoming.Value;
+            }
+            else
+            {
+                value = ParseFallback(node.GetString("valueType", "String"), node.GetString("fallbackValue", "Vision OK"));
+            }
+
             if (value is null) throw new InvalidOperationException($"device.writeTag value is null for '{deviceId}/{tagId}'.");
             var definition = devices.Require(deviceId).Tags.FirstOrDefault(tag => tag.Id.Equals(tagId, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException($"device.writeTag tag '{tagId}' is not defined on '{deviceId}'.");
@@ -183,19 +184,33 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
             try
             {
                 // Write and read-back share one command gate in DeviceManager, so a competing write
-                // cannot land inside the verification window.
+                // cannot land inside the verification window. Any exception after entering this call
+                // is conservatively unknown: the manager may fail before or after the driver write.
                 sample = await devices.WriteTagAndReadBackAsync(deviceId, tagId, expectedValue, autoConnect, cancellationToken);
+                writeCompleted = true;
                 cancellationToken.ThrowIfCancellationRequested();
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                throw new InvalidOperationException($"device.writeTag wrote '{deviceId}/{tagId}' but read-back failed; the write may already be applied. {ex.Message}", ex);
+                var error = new OperationCanceledException(
+                    $"device.writeTag outcomeUnknown: the write/read-back for '{deviceId}/{tagId}' was cancelled and may already be applied (commandId={commandId}). {ex.Message}", ex, ex.CancellationToken);
+                AttachRecoveryData(error, "outcomeUnknown", true, commandId);
+                throw error;
+            }
+            catch (Exception ex)
+            {
+                var error = new InvalidOperationException(
+                    $"device.writeTag outcomeUnknown: wrote '{deviceId}/{tagId}' but write/read-back failed; the write may already be applied (commandId={commandId}). {ex.Message}", ex);
+                AttachRecoveryData(error, "outcomeUnknown", true, commandId);
+                throw error;
             }
             var result = DeviceReadTagNode.Result(sample, deviceId, fresh: true, autoConnect: autoConnect);
             var confirmed = sample.Quality == DeviceTagQuality.Good
                 && sample.DataType == definition.DataType
                 && ValuesMatch(sample.DataType, expectedValue, sample.Value, valueTolerance);
             var writeOutcome = confirmed ? "confirmed" : "unconfirmed";
+            var reconciliationRequired = !confirmed;
+            var recoveryAction = reconciliationRequired ? "manual-intent" : "none";
             var diag = CoordinateValidation.Diagnostics(Type,
                 ("deviceId", deviceId), ("tagId", tagId), ("operation", "WriteAndVerify"),
                 ("commandId", commandId), ("quality", sample.Quality.ToString()), ("autoConnect", autoConnect),
@@ -203,15 +218,14 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
                 ("valueType", hasInput ? definition.DataType.ToString() : node.GetString("valueType", "String")),
                 ("expectedValue", expectedValue), ("actualValue", sample.Value), ("valueTolerance", valueTolerance),
                 ("confirmed", confirmed), ("writeOutcome", writeOutcome), ("requireConfirmation", requireConfirmation),
-                ("retryAllowed", false),
+                ("retryAllowed", false), ("reconciliationRequired", reconciliationRequired), ("recoveryAction", recoveryAction),
                 ("boolValueValid", result.Summary["boolValueValid"]), ("numberValueValid", result.Summary["numberValueValid"]));
             if (requireConfirmation && !confirmed)
             {
                 var error = new InvalidOperationException(
-                    $"device.writeTag.unconfirmed: '{deviceId}/{tagId}' expected '{expectedValue}' but read back '{sample.Value}' (quality={sample.Quality}, commandId={commandId}); requireConfirmation=true rejects the run.");
+                    $"device.writeTag.unconfirmed: '{deviceId}/{tagId}' expected '{expectedValue}' but read back '{sample.Value}' (quality={sample.Quality}, commandId={commandId}); requireConfirmation=true rejects the run. retryAllowed=false; manual reconciliation is required.");
+                AttachRecoveryData(error, writeOutcome, true, commandId);
                 error.Data["diagnostics"] = diag;
-                error.Data["writeOutcome"] = writeOutcome;
-                error.Data["commandId"] = commandId;
                 throw error;
             }
             var outputs = new Dictionary<string, VisionValue>(result.Outputs)
@@ -219,6 +233,9 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
                 ["diagnostics"] = VisionValue.String(diag),
                 ["confirmed"] = VisionValue.Boolean(confirmed),
                 ["writeOutcome"] = VisionValue.String(writeOutcome),
+                ["retryAllowed"] = VisionValue.Boolean(false),
+                ["reconciliationRequired"] = VisionValue.Boolean(reconciliationRequired),
+                ["recoveryAction"] = VisionValue.String(recoveryAction),
                 ["commandId"] = VisionValue.String(commandId),
                 ["expectedValue"] = VisionValue.String(Convert.ToString(expectedValue, CultureInfo.InvariantCulture) ?? string.Empty),
                 ["actualValue"] = VisionValue.String(Convert.ToString(sample.Value, CultureInfo.InvariantCulture) ?? string.Empty),
@@ -239,6 +256,8 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
                     ["writeOutcome"] = writeOutcome,
                     ["requireConfirmation"] = requireConfirmation,
                     ["retryAllowed"] = false,
+                    ["reconciliationRequired"] = reconciliationRequired,
+                    ["recoveryAction"] = recoveryAction,
                     ["diagnostics"] = diag
                 }
             };
@@ -246,8 +265,20 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             if (ex.Data.Contains("writeOutcome")) throw;
-            throw new InvalidOperationException($"device.writeTag failed for '{deviceId}/{tagId}': {ex.Message}", ex);
+            var outcome = writeCompleted ? "outcomeUnknown" : "notSent";
+            var error = new InvalidOperationException($"device.writeTag failed for '{deviceId}/{tagId}': {ex.Message}", ex);
+            AttachRecoveryData(error, outcome, writeCompleted, commandId);
+            throw error;
         }
+    }
+
+    private static void AttachRecoveryData(Exception error, string writeOutcome, bool reconciliationRequired, string commandId)
+    {
+        error.Data["writeOutcome"] = writeOutcome;
+        error.Data["retryAllowed"] = false;
+        error.Data["reconciliationRequired"] = reconciliationRequired;
+        error.Data["recoveryAction"] = reconciliationRequired ? "manual-intent" : "none";
+        error.Data["commandId"] = commandId;
     }
 
     private static bool ValuesMatch(DeviceTagDataType type, object? expected, object? actual, double tolerance)

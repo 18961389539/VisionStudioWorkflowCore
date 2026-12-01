@@ -77,7 +77,8 @@ public sealed class GdtNodeTests
         var inputs = new Dictionary<string, VisionValue>
         {
             ["circle"] = VisionValue.Circle(new VisionCircle(103, 104, 5)),
-            ["datum"] = VisionValue.Pose(new VisionPose2D(100, 100, 0))
+            ["datum"] = VisionValue.Pose(new VisionPose2D(100, 100, 0)),
+            ["calibration"] = VisionValue.Transform(Calibration())
         };
         var result = await Run(new PositionToleranceNode(), "tolerance.position", inputs,
             """{"unit":"mm","diameterTolerance":12}""");
@@ -90,6 +91,7 @@ public sealed class GdtNodeTests
         Assert.True(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
         Assert.Equal(0d, result.Outputs["bonus"].Require<double>("bonus"), 6);
         Assert.True(result.Outputs["releaseAllowed"].Require<bool>("releaseAllowed"));
+        Assert.Equal("transform:camera-px->part-mm", result.Outputs["calibrationSource"].Require<string>("calibrationSource"));
     }
 
     [Fact]
@@ -97,12 +99,47 @@ public sealed class GdtNodeTests
     {
         var result = await Run(new PositionToleranceNode(), "tolerance.position", new Dictionary<string, VisionValue>
         {
-            ["point"] = VisionValue.Point(new VisionPoint2D(0, 0))
+            ["point"] = VisionValue.Point(new VisionPoint2D(0, 0)),
+            ["calibration"] = VisionValue.Transform(Calibration())
         }, """{"unit":"mm","diameterTolerance":1}""");
 
-        Assert.True(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
+        // 未接 datum 时没有真实基准，连判定都不成立（identity datum 不能判 pass），只剩测量值。
+        Assert.False(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
         Assert.False(result.Outputs["releaseAllowed"].Require<bool>("releaseAllowed"));
         Assert.Equal("not-evaluated-no-datum", result.Outputs["evaluationState"].Require<string>("evaluationState"));
+    }
+
+    [Fact]
+    public async Task Position_UnitLabelAloneIsNotCalibrationEvidence()
+    {
+        // 仅把单位标签 px→mm 不能证明已标定：无真实标定/变换溯源时 datumCalibrated=false，不得发布。
+        var result = await Run(new PositionToleranceNode(), "tolerance.position", new Dictionary<string, VisionValue>
+        {
+            ["circle"] = VisionValue.Circle(new VisionCircle(103, 104, 5)),
+            ["datum"] = VisionValue.Pose(new VisionPose2D(100, 100, 0))
+        }, """{"unit":"mm","diameterTolerance":12}""");
+
+        Assert.True(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
+        Assert.False(result.Outputs["datumCalibrated"].Require<bool>("datumCalibrated"));
+        Assert.False(result.Outputs["releaseAllowed"].Require<bool>("releaseAllowed"));
+        Assert.Equal("declared-unit", result.Outputs["calibrationSource"].Require<string>("calibrationSource"));
+    }
+
+    [Fact]
+    public async Task Position_CalibrationTransformProvidesReleaseEvidence()
+    {
+        // 真实标定/变换溯源（px→mm 的 VisionTransform2D）才是标定证据，接上后才允许 release。
+        var result = await Run(new PositionToleranceNode(), "tolerance.position", new Dictionary<string, VisionValue>
+        {
+            ["circle"] = VisionValue.Circle(new VisionCircle(103, 104, 5)),
+            ["datum"] = VisionValue.Pose(new VisionPose2D(100, 100, 0)),
+            ["calibration"] = VisionValue.Transform(Calibration())
+        }, """{"unit":"mm","diameterTolerance":12}""");
+
+        Assert.True(result.Outputs["withinTolerance"].Require<bool>("withinTolerance"));
+        Assert.True(result.Outputs["datumCalibrated"].Require<bool>("datumCalibrated"));
+        Assert.True(result.Outputs["releaseAllowed"].Require<bool>("releaseAllowed"));
+        Assert.Equal("transform:camera-px->part-mm", result.Outputs["calibrationSource"].Require<string>("calibrationSource"));
     }
 
     [Fact]
@@ -243,6 +280,10 @@ public sealed class GdtNodeTests
 
     private static Dictionary<string, VisionValue> Clone(Dictionary<string, VisionValue> inputs)
         => new(inputs, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>px→mm 的真实标定变换（来源/尺度/坐标系齐全），作为标定证据接进 tolerance.position。</summary>
+    private static VisionTransform2D Calibration()
+        => new("camera-px", "part-mm", "mm", 0.1, 0, 0, 0, 0.1, 0, 0, 0, 1, "px");
 
     private static async Task<NodeExecutorResult> Run(
         IVisionNodeExecutor executor, string type, Dictionary<string, VisionValue> inputs, string json)

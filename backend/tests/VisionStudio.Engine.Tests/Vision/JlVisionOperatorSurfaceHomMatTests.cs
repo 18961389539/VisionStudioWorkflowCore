@@ -14,6 +14,49 @@ public sealed class JlVisionOperatorSurfaceHomMatTests
     public static IEnumerable<object[]> Operators()
         => JlHomMatOperations.Keys.Select(key => new object[] { key });
 
+    [Fact]
+    public void HomMatOperations_StaticConstructionHasExactExpectedOperatorSet()
+    {
+        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(JlHomMatOperations).TypeHandle);
+        string[] expected =
+        [
+            "compose", "determinant", "identity", "invert", "projectiveTransPixel", "projectiveTransPoint2d",
+            "reflect", "reflectLocal", "rotate", "rotateLocal", "scale", "scaleLocal", "slant", "slantLocal",
+            "toAffinePar", "transPixel", "transPoint", "translate", "translateLocal", "transpose",
+            "vectorToAniso", "vectorToHomMat2d", "vectorToRigid", "vectorToSimilarity"
+        ];
+
+        Assert.Equal(expected, JlHomMatOperations.Keys.ToArray());
+        Assert.Equal(expected.Length, JlHomMatOperations.All.Count);
+        Assert.All(JlHomMatOperations.All.Values, op => Assert.Equal(op.Key, JlHomMatOperations.Resolve(op.Key).Key));
+        var catalog = BuiltInNodeCatalog.Items.Single(item => item.Type == "jlvision.homMat");
+        var advertised = catalog.Parameters.Single(parameter => parameter.Name == "operator").Options!
+            .Select(option => option.Value).OrderBy(key => key, StringComparer.Ordinal).ToArray();
+        Assert.Equal(expected, advertised);
+    }
+
+    [Fact]
+    public async Task HomMatOperator_ComposeMatchesTranslateThenRotateLocalRightMultiplication()
+    {
+        const double tx = 10;
+        const double ty = 20;
+        var translate = Matrix(await Run("translate", """{"operator":"translate","tx":10,"ty":20}"""));
+        var rotate = Matrix(await Run("rotateLocal", """{"operator":"rotateLocal","phi":1.5707963267948966}"""));
+        var compose = Matrix(await Run("compose", """{"operator":"compose","tx":10,"ty":20,"phi":1.5707963267948966}"""));
+
+        for (var row = 0; row < 3; row++)
+        for (var column = 0; column < 3; column++)
+        {
+            var expected = Enumerable.Range(0, 3).Sum(index => translate[row][index] * rotate[index][column]);
+            Assert.Equal(expected, compose[row][column], 9);
+        }
+
+        var mappedX = compose[0][0] + compose[0][2];
+        var mappedY = compose[1][0] + compose[1][2];
+        Assert.Equal(tx, mappedX, 9);
+        Assert.Equal(ty + 1, mappedY, 9);
+    }
+
     [Theory]
     [MemberData(nameof(Operators))]
     public async Task HomMatOperator_ProducesMatrix(string key)
@@ -63,6 +106,9 @@ public sealed class JlVisionOperatorSurfaceHomMatTests
         Assert.Equal(7d, transform.H12, 6);
         Assert.Equal(1d, transform.H00, 6);
     }
+
+    private static double[][] Matrix(NodeExecutorResult result)
+        => JsonSerializer.Deserialize<double[][]>(result.Outputs["matrix"].Require<string>("matrix"))!;
 
     private static async Task<NodeExecutorResult> Run(string key, string json)
     {

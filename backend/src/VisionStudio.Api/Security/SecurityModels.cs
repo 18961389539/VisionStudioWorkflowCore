@@ -73,10 +73,28 @@ public sealed class SecurityOptions
     public bool AutoLoginAdmin { get; set; }
 
     /// <summary>
-    /// R08：允许把明文 HTTP 绑定到非 loopback 地址。默认 false——把控制端口暴露到网络必须
+    /// CSRF 同源校验的受信任基准（形如 <c>https://hmi.factory.local</c>），默认未配置（2026-12-01）。
+    ///
+    /// 为什么需要它：同源校验原本把 Origin 与"请求自身的 scheme+host"比较，而 Kestrel 的
+    /// AllowedHosts 默认为 "*"——攻击者同时伪造 Host 与 Origin 即可同源通过，校验形同虚设。
+    /// 配置本值后基准不再由请求者控制。未配置时退回旧行为，并在 Production 启动期告警。
+    /// </summary>
+    public string? PublicOrigin { get; set; }
+
+    /// <summary>
+    /// Production 环境允许把明文 HTTP 绑定到非 loopback 地址。默认 false——把控制端口暴露到网络必须
     /// 使用 HTTPS（或可信反向代理终止 TLS）；仅为隔离测试网络保留逃生舱。
     /// </summary>
     public bool AllowInsecureRemoteTransport { get; set; }
+
+    /// <summary>
+    /// Production 环境允许关闭认证（<see cref="Enabled"/>=false）。默认 false（2026-12-01）。
+    ///
+    /// 为什么要这层确认：Enabled=false 时认证处理器给每个请求发 Administrator 票据——改一个 bool
+    /// 就整站无认证、全权限。它与 <see cref="AutoLoginAdmin"/> 属于同一量级的风险，但此前只有后者
+    /// 被启动校验拦截，形成 fail-open 的不对称。关闭认证必须是显式的、留痕的决策。
+    /// </summary>
+    public bool AllowDisabledInProduction { get; set; }
 
     /// <summary>自动登录使用的内置管理员账号名，账号不存在时自动创建（随机口令，不对外公开）。</summary>
     public string AutoLoginUsername { get; set; } = "admin";

@@ -168,6 +168,51 @@ public sealed class InferenceNodeOnnxTests
     }
 
     [Fact]
+    public void InstanceSegmentationOutputSelectionRejectsAmbiguousShapesWithoutNames()
+    {
+        Dictionary<string, int[]>[] ambiguous =
+        [
+            new() { ["detectionsA"] = [1, 10, 6], ["detectionsB"] = [1, 20, 6] },
+            new() { ["prototypesA"] = [1, 32, 8, 8], ["prototypesB"] = [1, 16, 8, 8] },
+            new() { ["instances"] = [1, 10, 6], ["otherRank4"] = [2, 32, 8, 8] },
+            new() { ["flatHead"] = [116], ["prototypes"] = [1, 32, 8, 8] },
+            new() { ["instances"] = [1, 10, 6], ["dynamicPrototype"] = [1, 32, -1, 8] }
+        ];
+
+        foreach (var shapes in ambiguous)
+        {
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                OnnxInstanceSegmentationNode.ResolveOutputNames(shapes, "", ""));
+            Assert.Contains("outputName and protoOutputName explicitly", error.Message);
+            var explicitNames = shapes.Keys.Take(2).ToArray();
+            Assert.Equal(explicitNames, OnnxInstanceSegmentationNode.ResolveOutputNames(shapes, explicitNames[0], explicitNames[1]));
+        }
+    }
+
+    [Fact]
+    public void InstanceSegmentationOutputSelectionAcceptsOnlyUnambiguousShapeOrder()
+    {
+        Dictionary<string, int[]> detectionFirst = new() { ["instances"] = [1, 10, 6], ["prototypes"] = [1, 32, 8, 8] };
+        Assert.Equal(["instances", "prototypes"], OnnxInstanceSegmentationNode.ResolveOutputNames(detectionFirst, "", ""));
+
+        Dictionary<string, int[]> prototypeFirst = new() { ["prototypes"] = [-1, 32, 8, 8], ["instances"] = [1, 10, 6] };
+        Assert.Equal(["prototypes", "instances"], OnnxInstanceSegmentationNode.ResolveOutputNames(prototypeFirst, "", ""));
+
+        Assert.Throws<InvalidOperationException>(() => OnnxInstanceSegmentationNode.ResolveOutputNames(detectionFirst, "instances", ""));
+        Assert.Throws<InvalidOperationException>(() => OnnxInstanceSegmentationNode.ResolveOutputNames(detectionFirst, "instances", "instances"));
+        Assert.Throws<InvalidOperationException>(() => OnnxInstanceSegmentationNode.ResolveOutputNames(detectionFirst, "missing", "prototypes"));
+    }
+
+    [Fact]
+    public void InstanceSegmentationCatalogRequiresExplicitNamesForAmbiguousOutputs()
+    {
+        var item = BuiltInNodeCatalog.Items.Single(x => x.Type == "inference.instanceSegmentation");
+
+        Assert.Contains("explicitly", item.Parameters.Single(x => x.Name == "outputName").Description);
+        Assert.Contains("unambiguous", item.Parameters.Single(x => x.Name == "protoOutputName").Description);
+    }
+
+    [Fact]
     public async Task InstanceSegmentationOmitsMaskRunsByDefault()
     {
         var result = await Run(new OnnxInstanceSegmentationNode(), "inference-instance-seg.onnx");

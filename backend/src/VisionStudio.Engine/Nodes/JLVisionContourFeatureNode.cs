@@ -57,7 +57,7 @@ public sealed class JLVisionContourFeatureNode : IVisionNodeExecutor
             });
 
         // 模式必须在原生调用前校验，非法自由文本不能透传；退化参考线也不能悄悄算距离。
-        var mode = node.GetString("mode", "").Trim();
+        var mode = node.GetString("mode", "point_to_point").Trim();
         if (key == "distanceCc" && mode.Length > 0 && mode is not ("point_to_point" or "point_to_segment"))
             return ValueTask.FromResult(FeatureFailure("invalid-distance-mode"));
         if (key is "distanceLc" or "distanceSc" && Math.Abs(row2 - row) + Math.Abs(column2 - column) < 1e-9)

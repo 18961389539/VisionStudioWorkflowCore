@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.ResponseCompression;
-using VisionStudio.Api;
-using VisionStudio.Api.Endpoints;
+using VisionStudio.Api; using VisionStudio.Api.Endpoints;
 using VisionStudio.Api.Hosting;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Security;
@@ -30,19 +29,8 @@ builder.Services.AddVisionStudioHost(builder.Configuration, builder.Environment)
 
 var app = builder.Build();
 
-// Startup banner: make the actual content root, data directory, environment and version visible,
-// so a wrong working directory (which would silently create another database) is immediately obvious.
-app.Logger.LogInformation(
-    "VisionStudio starting: env={Environment} contentRoot={ContentRoot} dataDir={DataDir} version={Version}",
-    app.Environment.EnvironmentName,
-    app.Environment.ContentRootPath,
-    VisionStudioDataRoot.Resolve(app.Environment.ContentRootPath, app.Configuration),
-    typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown");
-
-// 反向代理策略进启动横幅：部署在代理后面却没开 X-Forwarded-*，表现是"全厂共享登录配额"
-// 和"审计 IP 全是代理地址"，从日志必须一眼看出来。
-app.Logger.LogInformation("Reverse proxy forwarded headers: {ForwardedHeaders}",
-    ReverseProxyRegistration.Describe(app.Configuration));
+// 启动横幅、代理策略与 CSRF 基准告警统一由 HostStartupExtensions 输出，入口只留调用。
+app.LogVisionStudioStartup();
 
 // 必须是管线里第一个中间件：限流分区、Secure Cookie 判定、审计来源 IP 都依赖它改写后的
 // RemoteIpAddress / Scheme。放在后面等于没配。
@@ -52,11 +40,15 @@ app.UseMiddleware<SecurityHeadersMiddleware>();
 
 // 压缩必须早于静态文件与端点：越晚包住响应，能压到的正文越少。
 app.UseResponseCompression();
+// 异常处理只覆盖注册在它之后的中间件（2026-12-01）：此前位于 AuditMiddleware 之后，
+// 前面几层（CORS/审计/限流）抛出的异常会漏成裸 500——没有 problem+json、没有 correlation id。
+app.UseExceptionHandler();
 app.UseDefaultFiles(); app.UseStaticFiles();
 app.UseRouting();
 app.UseCors();
+// Audit 必须早于 UseAuthentication：它在 finally 里读已完成认证的 User（见 AuditMiddleware 注释），
+// 进入时只需要 endpoint metadata，因此必须位于 UseRouting 之后。
 app.UseMiddleware<AuditMiddleware>();
-app.UseExceptionHandler();
 app.UseRateLimiter();
 app.UseMiddleware<StorageMaintenanceMiddleware>();
 app.UseAuthentication();
@@ -64,18 +56,16 @@ app.UseMiddleware<CookieCsrfMiddleware>();
 app.UseMiddleware<RuntimeOnlyMiddleware>();
 app.UseAuthorization();
 
-// OpenAPI 文档是完整的攻击面清单（全部路由、DTO 字段、枚举取值），不该匿名挂在生产端口上。
-// Development 保留匿名：scripts/export-openapi.ps1 与前端契约对账都依赖它（脚本以
-// ASPNETCORE_ENVIRONMENT=Development 启动），否则快照导出必须先造一个管理员会话。
+// OpenAPI 是完整攻击面清单：Development 保留匿名（导出/契约对账依赖），生产要求管理员。
 var openApi = app.MapOpenApi();
-if (app.Environment.IsDevelopment()) openApi.AllowAnonymous();
-else openApi.RequireAuthorization(SecurityPolicies.Administrator);
+if (app.Environment.IsDevelopment()) openApi.AllowAnonymous(); else openApi.RequireAuthorization(SecurityPolicies.Administrator);
 
 app.MapVisionStudioApi();
 app.MapHub<DiagnosticsHub>("/hubs/diagnostics").RequireAuthorization();
 app.MapHub<RunsHub>("/hubs/runs").RequireAuthorization();
 // 设备监视推送（2026-11-12）：替代各面板的高频轮询，内容变化时才广播。
 app.MapHub<MonitorHub>("/hubs/monitor").RequireAuthorization();
+app.MapApiNotFoundFallback();
 app.MapFallbackToFile("index.html").AllowAnonymous();
 app.Run();
 public partial class Program { }

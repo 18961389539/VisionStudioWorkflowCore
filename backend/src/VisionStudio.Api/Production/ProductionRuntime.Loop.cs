@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using VisionStudio.Engine;
+using VisionStudio.Engine.Diagnostics;
 using VisionStudio.Api.Infrastructure;
 
 namespace VisionStudio.Api;
@@ -13,6 +14,14 @@ internal sealed partial class ProductionStationRuntime
         while (!ct.IsCancellationRequested)
         {
             writer.ThrowIfFaulted();
+
+            // 周期级 span（2026-12-01）：节点级 span 已经存在，但"这一件卡在哪一步"此前只能靠
+            // 时间戳日志拼。触发等待、执行槽排队、工作流执行、追溯提交、守卫评估从此同属一条 trace。
+            // 无监听者时 StartActivity 返回 null，开销只是几次静态判断，不改变任何控制流。
+            using var cycleActivity = EngineTelemetry.ActivitySource.StartActivity("production.cycle");
+            cycleActivity?.SetTag("production.station_id", _stationId);
+            cycleActivity?.SetTag("production.job_id", locked.JobId);
+
             WorkflowRunResult result;
             ProductionRuntimeConfig config;
             lock (_stateSync) config = _config;
@@ -38,6 +47,7 @@ internal sealed partial class ProductionStationRuntime
             // 能列出"已接受未完成"的周期，而不是整条记录缺失（内存队列只承载大图编码，关键
             // 元数据与恢复标记不再仅驻留内存）。起始记录不可写时不盲跑设备，本周期按失败处理。
             var runId = RunTraceRecorder.NewRunId();
+            cycleActivity?.SetTag("production.run_id", runId);
             var traceContext = new RunTraceContext(_traceSource, locked.JobId, locked.Version, locked.WorkflowHash,
                 DependencyManifestHash: locked.DependencyManifest.ManifestHash);
             string? startRecordError = null;
@@ -134,7 +144,7 @@ internal sealed partial class ProductionStationRuntime
             var clearIntentAfterTrace = sideEffects && result.Success && !needsManualReconciliation;
             if (needsManualReconciliation)
             {
-                const string message = "The workflow accepted an asynchronous robot command without confirming completion; administrator reconciliation is required before another cycle.";
+                const string message = "The workflow reported an unconfirmed device action; administrator reconciliation is required before another cycle.";
                 result = result with { Success = false, Error = message, ErrorCode = VisionRunErrorCodes.RuntimeError, QualityDisposition = "ERROR" };
             }
             if (sideEffects && !clearIntentAfterTrace)
@@ -185,6 +195,7 @@ internal sealed partial class ProductionStationRuntime
                 if (sideEffects && clearIntentAfterTrace)
                     result = result with { Success = false, Error = $"Trace evidence was not committed: {ex.Message}", ErrorCode = VisionRunErrorCodes.RuntimeError, QualityDisposition = "ERROR" };
             }
+            cycleActivity?.SetTag("production.trace_persisted", tracePersisted);
             if (clearIntentAfterTrace && tracePersisted)
             {
                 try { ClearDeviceActionUnknownState(); }
@@ -215,6 +226,9 @@ internal sealed partial class ProductionStationRuntime
             }
 
             var disposition = result.Success ? (result.QualityDisposition ?? "OK") : "ERROR";
+            cycleActivity?.SetTag("production.disposition", disposition);
+            cycleActivity?.SetTag("production.success", result.Success);
+            cycleActivity?.SetTag("production.duration_ms", result.TotalDurationMs);
             lock (_stateSync)
             {
                 _currentRunId = result.RunId;
@@ -224,16 +238,7 @@ internal sealed partial class ProductionStationRuntime
                 _lastError = result.Error;
                 _cycleCount++;
             }
-            _onCycleCompleted?.Invoke(new ProductionStationResultSnapshot(
-                _stationId,
-                result.RunId,
-                locked.JobId,
-                locked.Version,
-                result.Success,
-                disposition,
-                result.TotalDurationMs,
-                DateTimeOffset.UtcNow,
-                result.Error));
+            NotifyCycleCompleted(locked, result, disposition);
 
             if (result.Success)
             {
@@ -247,156 +252,227 @@ internal sealed partial class ProductionStationRuntime
                 await _alarms.RecoverAsync("PROD-RUN-FAILURE", _alarmSource, CancellationToken.None);
                 await _alarms.RecoverAsync("PROD-WATCHDOG", _alarmSource, CancellationToken.None);
             }
-            else
+            else if (!await HandleCycleFailureAsync(config, result, ct))
             {
-                var watchdog = result.ErrorCode == VisionRunErrorCodes.Timeout;
-                int failures;
-                bool hasDeviceSideEffects;
-                lock (_stateSync)
-                {
-                    _errorCount++;
-                    _consecutiveFailures++;
-                    failures = _consecutiveFailures;
-                    hasDeviceSideEffects = _hasDeviceSideEffects;
-                    if (watchdog) _watchdogTrips++;
-                }
-
-                if (watchdog)
-                    await _alarms.RaiseAsync("PROD-WATCHDOG", AlarmSeverity.Error, _alarmSource, result.Error ?? "Production cycle watchdog timeout.", result.RunId, CancellationToken.None);
-                await _alarms.RaiseAsync("PROD-RUN-FAILURE", AlarmSeverity.Error, _alarmSource, result.Error ?? "Production cycle failed.", result.RunId, CancellationToken.None);
-
-                // 含设备副作用（PLC 写入/机器人动作）的流程：失败一次即锁定。上一周期的真实设备
-                // 动作结果在核对前不可确定，任何重跑都会再次触发物理动作——阈值只适用于可以安全
-                // 重试的纯计算错误，绝不能用来给副作用流程"再多试两次"。锁定 Faulted，由人工核对
-                // 设备状态后经 /api/production/recover 恢复（该入口已有启动校验与租约路径）。
-                if (hasDeviceSideEffects)
-                {
-                    var reason = $"Faulted after {failures} consecutive failure(s); the workflow has device side effects - " +
-                                 "device actions from the failed cycle are indeterminate, so automatic replay is disabled. " +
-                                 "Verify actual device state before manual recovery.";
-                    lock (_stateSync)
-                    {
-                        _state = ProductionRuntimeState.Faulted;
-                        _lastError = reason;
-                    }
-                    // F01/Q01：未知动作标记已在上方（追溯落地之前）统一置位并持久化——此处不再重复写入，
-                    // 保证"副作用失败"与"置位"之间不存在任何可被队列故障插入的间隙。
-                    await _alarms.RaiseAsync("PROD-FAULTED", AlarmSeverity.Critical, _alarmSource, reason, result.RunId, CancellationToken.None);
-                    return;
-                }
-
-                if (failures >= config.MaxConsecutiveFailures)
-                {
-                    if (!config.AutoRecover)
-                    {
-                        var reason = $"Faulted after {failures} consecutive failures.";
-                        lock (_stateSync)
-                        {
-                            _state = ProductionRuntimeState.Faulted;
-                            _lastError = reason;
-                        }
-                        await _alarms.RaiseAsync("PROD-FAULTED", AlarmSeverity.Critical, _alarmSource, reason, result.RunId, CancellationToken.None);
-                        return;
-                    }
-
-                    // 纯计算流程允许自动恢复，但同一故障事件有恢复预算：耗尽后锁定 Faulted 等待人工
-                    // 介入，杜绝"恢复-立即再失败"的无限循环（成功运行会重置预算）。
-                    int attempts;
-                    lock (_stateSync)
-                    {
-                        _recoveryAttempts++;
-                        attempts = _recoveryAttempts;
-                    }
-                    if (attempts > config.MaxRecoveryAttempts)
-                    {
-                        var exhausted = $"Automatic recovery budget exhausted after {attempts - 1} attempts (MaxRecoveryAttempts={config.MaxRecoveryAttempts}); locked Faulted for manual recovery.";
-                        lock (_stateSync)
-                        {
-                            _state = ProductionRuntimeState.Faulted;
-                            _lastError = exhausted;
-                        }
-                        await _alarms.RaiseAsync("PROD-RECOVERY-BUDGET", AlarmSeverity.Critical, _alarmSource, exhausted, result.RunId, CancellationToken.None);
-                        return;
-                    }
-
-                    lock (_stateSync) _state = ProductionRuntimeState.Recovering;
-                    if (config.RecoveryDelayMs > 0) await Task.Delay(config.RecoveryDelayMs, ct);
-                    lock (_stateSync)
-                    {
-                        _consecutiveFailures = 0;
-                        _state = ProductionRuntimeState.Running;
-                    }
-                }
+                // 副作用流程失败即锁定、或恢复预算耗尽：安全状态已由上面的意图登记与
+                // 追溯落地顺序保证，这里只需要停止循环等待人工核对。
+                return;
             }
 
             long cycleCount;
             lock (_stateSync) cycleCount = _cycleCount;
-            if (config.PtpDriftGuardEnabled && cycleCount % config.PtpGuardCheckEveryCycles == 0)
+            var guardDecision = await EvaluateGuardsAsync(locked, config, result, cycleCount, ct);
+            if (guardDecision == GuardDecision.Stop) return;
+            if (guardDecision == GuardDecision.Restart) continue;
+
+            if (config.TriggerMode != ProductionTriggerMode.ExternalSignal && config.CycleDelayMs > 0)
+                await Task.Delay(config.CycleDelayMs, ct);
+        }
+    }
+
+    /// <summary>守卫评估的结果：继续、立刻重开一轮（跳过节拍延时）、停止循环。</summary>
+    private enum GuardDecision
+    {
+        Continue,
+        Restart,
+        Stop
+    }
+
+    /// <summary>
+    /// 通知周期观察者。观察者是被外部注册的回调，抛异常不能反过来终止生产循环——
+    /// 一个 UI 面板的 bug 不该让产线停机，更不能让状态机停在"执行中"。
+    /// </summary>
+    private void NotifyCycleCompleted(PublishedJobSnapshot locked, WorkflowRunResult result, string disposition)
+    {
+        var observer = _onCycleCompleted;
+        if (observer is null) return;
+        try
+        {
+            observer(new ProductionStationResultSnapshot(
+                _stationId,
+                result.RunId,
+                locked.JobId,
+                locked.Version,
+                result.Success,
+                disposition,
+                result.TotalDurationMs,
+                DateTimeOffset.UtcNow,
+                result.Error));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Production cycle observer threw for run {RunId}; the loop continues but the observer may have missed this result.",
+                result.RunId);
+        }
+    }
+
+    /// <summary>
+    /// 处理一次失败周期：累计失败、置位报警、按配置决定是否自动恢复。
+    /// 返回 false 表示循环必须停止（锁定 Faulted，等待人工核对设备状态）。
+    /// </summary>
+    private async Task<bool> HandleCycleFailureAsync(ProductionRuntimeConfig config, WorkflowRunResult result, CancellationToken ct)
+    {
+        var watchdog = result.ErrorCode == VisionRunErrorCodes.Timeout;
+        int failures;
+        bool hasDeviceSideEffects;
+        lock (_stateSync)
+        {
+            _errorCount++;
+            _consecutiveFailures++;
+            failures = _consecutiveFailures;
+            hasDeviceSideEffects = _hasDeviceSideEffects;
+            if (watchdog) _watchdogTrips++;
+        }
+
+        if (watchdog)
+            await _alarms.RaiseAsync("PROD-WATCHDOG", AlarmSeverity.Error, _alarmSource, result.Error ?? "Production cycle watchdog timeout.", result.RunId, CancellationToken.None);
+        await _alarms.RaiseAsync("PROD-RUN-FAILURE", AlarmSeverity.Error, _alarmSource, result.Error ?? "Production cycle failed.", result.RunId, CancellationToken.None);
+
+        // 含设备副作用（PLC 写入/机器人动作）的流程：失败一次即锁定。上一周期的真实设备
+        // 动作结果在核对前不可确定，任何重跑都会再次触发物理动作——阈值只适用于可以安全
+        // 重试的纯计算错误，绝不能用来给副作用流程"再多试两次"。锁定 Faulted，由人工核对
+        // 设备状态后经 /api/production/recover 恢复（该入口已有启动校验与租约路径）。
+        if (hasDeviceSideEffects)
+        {
+            var reason = $"Faulted after {failures} consecutive failure(s); the workflow has device side effects - " +
+                         "device actions from the failed cycle are indeterminate, so automatic replay is disabled. " +
+                         "Verify actual device state before manual recovery.";
+            lock (_stateSync)
             {
-                var guard = await _ptpGuard.EvaluateAsync(locked.Workflow, config, ct);
-                lock (_stateSync) _ptpGuardStatus = guard;
-                if (!guard.Healthy)
+                _state = ProductionRuntimeState.Faulted;
+                _lastError = reason;
+            }
+            // F01/Q01：未知动作标记已在上方（追溯落地之前）统一置位并持久化——此处不再重复写入，
+            // 保证"副作用失败"与"置位"之间不存在任何可被队列故障插入的间隙。
+            await _alarms.RaiseAsync("PROD-FAULTED", AlarmSeverity.Critical, _alarmSource, reason, result.RunId, CancellationToken.None);
+            return false;
+        }
+
+        if (failures >= config.MaxConsecutiveFailures)
+        {
+            if (!config.AutoRecover)
+            {
+                var reason = $"Faulted after {failures} consecutive failures.";
+                lock (_stateSync)
                 {
-                    var error = $"Production PTP drift guard faulted runtime: {guard.Summary}";
+                    _state = ProductionRuntimeState.Faulted;
+                    _lastError = reason;
+                }
+                await _alarms.RaiseAsync("PROD-FAULTED", AlarmSeverity.Critical, _alarmSource, reason, result.RunId, CancellationToken.None);
+                return false;
+            }
+
+            // 纯计算流程允许自动恢复，但同一故障事件有恢复预算：耗尽后锁定 Faulted 等待人工
+            // 介入，杜绝"恢复-立即再失败"的无限循环（成功运行会重置预算）。
+            int attempts;
+            lock (_stateSync)
+            {
+                _recoveryAttempts++;
+                attempts = _recoveryAttempts;
+            }
+            if (attempts > config.MaxRecoveryAttempts)
+            {
+                var exhausted = $"Automatic recovery budget exhausted after {attempts - 1} attempts (MaxRecoveryAttempts={config.MaxRecoveryAttempts}); locked Faulted for manual recovery.";
+                lock (_stateSync)
+                {
+                    _state = ProductionRuntimeState.Faulted;
+                    _lastError = exhausted;
+                }
+                await _alarms.RaiseAsync("PROD-RECOVERY-BUDGET", AlarmSeverity.Critical, _alarmSource, exhausted, result.RunId, CancellationToken.None);
+                return false;
+            }
+
+            lock (_stateSync) _state = ProductionRuntimeState.Recovering;
+            if (config.RecoveryDelayMs > 0) await Task.Delay(config.RecoveryDelayMs, ct);
+            lock (_stateSync)
+            {
+                _consecutiveFailures = 0;
+                _state = ProductionRuntimeState.Running;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 周期性健康守卫（PTP 时钟漂移 / 相机同步）。返回 Stop 表示已锁定 Faulted，
+    /// Restart 表示同步链路已就地恢复、应立即重开一轮（不再等节拍延时）。
+    /// </summary>
+    private async Task<GuardDecision> EvaluateGuardsAsync(
+        PublishedJobSnapshot locked,
+        ProductionRuntimeConfig config,
+        WorkflowRunResult result,
+        long cycleCount,
+        CancellationToken ct)
+    {
+        // 分母保护：CheckEveryCycles 配成 0 时旧代码会在这里除零，把"每个周期都检查"变成崩溃。
+        if (config.PtpDriftGuardEnabled && config.PtpGuardCheckEveryCycles > 0 &&
+            cycleCount % config.PtpGuardCheckEveryCycles == 0)
+        {
+            var guard = await _ptpGuard.EvaluateAsync(locked.Workflow, config, ct);
+            lock (_stateSync) _ptpGuardStatus = guard;
+            if (!guard.Healthy)
+            {
+                var error = $"Production PTP drift guard faulted runtime: {guard.Summary}";
+                lock (_stateSync)
+                {
+                    _state = ProductionRuntimeState.Faulted;
+                    _lastError = error;
+                }
+                await RaisePtpGuardIssuesAsync(guard, result.RunId, CancellationToken.None);
+                await _alarms.RaiseAsync("PROD-FAULTED", AlarmSeverity.Critical, _alarmSource, error, result.RunId, CancellationToken.None);
+                return GuardDecision.Stop;
+            }
+            await RecoverPtpGuardAlarmsAsync(CancellationToken.None);
+        }
+
+        if (config.SynchronizationHealthGuardEnabled && config.SynchronizationGuardCheckEveryCycles > 0 &&
+            cycleCount % config.SynchronizationGuardCheckEveryCycles == 0)
+        {
+            var syncGuard = await _synchronizationGuard.EvaluateAsync(locked.Workflow, config, ct);
+            lock (_stateSync) _synchronizationGuardStatus = syncGuard;
+            if (syncGuard.Healthy)
+            {
+                int healthyChecks;
+                lock (_stateSync)
+                {
+                    _synchronizationGuardUnhealthyChecks = 0;
+                    _synchronizationGuardHealthyChecks++;
+                    healthyChecks = _synchronizationGuardHealthyChecks;
+                }
+                if (healthyChecks >= config.SynchronizationGuardHealthyChecksToRecover)
+                    await RecoverSynchronizationGuardAlarmsAsync(CancellationToken.None);
+            }
+            else
+            {
+                int unhealthyChecks;
+                lock (_stateSync)
+                {
+                    _synchronizationGuardHealthyChecks = 0;
+                    _synchronizationGuardUnhealthyChecks++;
+                    unhealthyChecks = _synchronizationGuardUnhealthyChecks;
+                }
+                var faultNow = unhealthyChecks >= config.SynchronizationGuardUnhealthyChecksToFault;
+                await RaiseSynchronizationGuardIssuesAsync(syncGuard, result.RunId, faultNow ? AlarmSeverity.Critical : AlarmSeverity.Warning, CancellationToken.None);
+                if (faultNow)
+                {
+                    if (config.AutoRecover && syncGuard.LiveRecoverableOnly &&
+                        await TryAutoRecoverSynchronizationGuardAsync(locked, config, result.RunId, ct))
+                        return GuardDecision.Restart;
+
+                    var error = $"Production synchronization health guard faulted runtime after {unhealthyChecks} unhealthy checks: {syncGuard.Summary}";
                     lock (_stateSync)
                     {
                         _state = ProductionRuntimeState.Faulted;
                         _lastError = error;
                     }
-                    await RaisePtpGuardIssuesAsync(guard, result.RunId, CancellationToken.None);
                     await _alarms.RaiseAsync("PROD-FAULTED", AlarmSeverity.Critical, _alarmSource, error, result.RunId, CancellationToken.None);
-                    return;
-                }
-                await RecoverPtpGuardAlarmsAsync(CancellationToken.None);
-            }
-
-            if (config.SynchronizationHealthGuardEnabled && cycleCount % config.SynchronizationGuardCheckEveryCycles == 0)
-            {
-                var syncGuard = await _synchronizationGuard.EvaluateAsync(locked.Workflow, config, ct);
-                lock (_stateSync) _synchronizationGuardStatus = syncGuard;
-                if (syncGuard.Healthy)
-                {
-                    int healthyChecks;
-                    lock (_stateSync)
-                    {
-                        _synchronizationGuardUnhealthyChecks = 0;
-                        _synchronizationGuardHealthyChecks++;
-                        healthyChecks = _synchronizationGuardHealthyChecks;
-                    }
-                    if (healthyChecks >= config.SynchronizationGuardHealthyChecksToRecover)
-                        await RecoverSynchronizationGuardAlarmsAsync(CancellationToken.None);
-                }
-                else
-                {
-                    int unhealthyChecks;
-                    lock (_stateSync)
-                    {
-                        _synchronizationGuardHealthyChecks = 0;
-                        _synchronizationGuardUnhealthyChecks++;
-                        unhealthyChecks = _synchronizationGuardUnhealthyChecks;
-                    }
-                    var faultNow = unhealthyChecks >= config.SynchronizationGuardUnhealthyChecksToFault;
-                    await RaiseSynchronizationGuardIssuesAsync(syncGuard, result.RunId, faultNow ? AlarmSeverity.Critical : AlarmSeverity.Warning, CancellationToken.None);
-                    if (faultNow)
-                    {
-                        if (config.AutoRecover && syncGuard.LiveRecoverableOnly && await TryAutoRecoverSynchronizationGuardAsync(locked, config, result.RunId, ct))
-                            continue;
-
-                        var error = $"Production synchronization health guard faulted runtime after {unhealthyChecks} unhealthy checks: {syncGuard.Summary}";
-                        lock (_stateSync)
-                        {
-                            _state = ProductionRuntimeState.Faulted;
-                            _lastError = error;
-                        }
-                        await _alarms.RaiseAsync("PROD-FAULTED", AlarmSeverity.Critical, _alarmSource, error, result.RunId, CancellationToken.None);
-                        return;
-                    }
+                    return GuardDecision.Stop;
                 }
             }
-
-            if (config.TriggerMode != ProductionTriggerMode.ExternalSignal && config.CycleDelayMs > 0)
-                await Task.Delay(config.CycleDelayMs, ct);
         }
+
+        return GuardDecision.Continue;
     }
 
     private async Task<bool> TryAutoRecoverSynchronizationGuardAsync(PublishedJobSnapshot locked, ProductionRuntimeConfig config, string? runId, CancellationToken ct)

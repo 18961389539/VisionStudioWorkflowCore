@@ -130,7 +130,7 @@ public static class WorkflowExecutionEndpoints
                 if (result.Success && !DeviceSideEffectClassifier.RequiresManualReconciliation(effectiveWorkflow, result, nodes))
                     actionIntent.Complete();
                 else if (result.Success)
-                    actionIntent.MarkUnknown("the run returned success but an accepted device action still awaits completion confirmation");
+                    actionIntent.MarkUnknown("the run returned success but an unconfirmed device action still awaits completion or manual reconciliation");
             }
             return EndpointResults.StoreAndMapRunResult(result, store);
         }).RequireRunTrigger("workflow.run.adhoc", "workflow").Produces<WorkflowRunResult>();
@@ -195,7 +195,7 @@ public static class WorkflowExecutionEndpoints
                 if (result.Success && !DeviceSideEffectClassifier.RequiresManualReconciliation(effectiveWorkflow, result, nodes))
                     actionIntent.Complete();
                 else if (result.Success)
-                    actionIntent.MarkUnknown("the debug run returned success but an accepted device action still awaits completion confirmation");
+                    actionIntent.MarkUnknown("the debug run returned success but an unconfirmed device action still awaits completion or manual reconciliation");
             }
             return EndpointResults.StoreAndMapRunResult(result, store);
         }).RequireEngineer("workflow.run.debug", "workflow").Produces<WorkflowRunResult>();
