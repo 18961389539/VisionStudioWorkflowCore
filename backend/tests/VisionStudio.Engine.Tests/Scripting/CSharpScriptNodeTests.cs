@@ -310,6 +310,9 @@ public sealed class CSharpScriptNodeTests
             foreach (var pair in JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(extra)!)
                 parameters[pair.Key] = pair.Value;
         }
+        // 门禁并行跑测试时，250ms 默认预算会让与超时无关的用例偶发 ScriptTimeoutException；
+        // 这里统一放宽到 5s，专门验证超时守卫的用例仍显式传自己的短预算。
+        parameters.TryAdd("timeoutMs", JsonSerializer.SerializeToElement(5000));
         var node = new NodeDefinition("n1", "script.csharp", null, null, parameters);
         try
         {

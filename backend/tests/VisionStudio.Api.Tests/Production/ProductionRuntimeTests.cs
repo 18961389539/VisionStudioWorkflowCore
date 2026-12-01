@@ -598,7 +598,8 @@ public sealed class ProductionRuntimeTests
 
         await service.StartAsync(null, default);
         await WaitUntilAsync(() => runner.Cycles >= 1, TimeSpan.FromSeconds(10));
-        await WaitUntilAsync(() => safety.Load() is null, TimeSpan.FromSeconds(5));
+        // 门禁并行执行时会与其它测试争抢线程池；3s 周期间隔下 5s 窗口偏紧，放宽到 15s。
+        await WaitUntilAsync(() => safety.Load() is null, TimeSpan.FromSeconds(15));
         Assert.Equal(ProductionRuntimeState.Running, service.Status.State);
         Assert.Null(safety.Load());
         await service.StopAsync(default);
