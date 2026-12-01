@@ -230,20 +230,8 @@ export function useNodeConfigurationDialogModel(props: Props) {
   const referenceMismatch = Boolean(referenceImage && draft.referenceBindings !== referenceBindings);
   const displayedResult = preview?.result ?? result;
   const resultFailed = Boolean(displayedResult && (!displayedResult.success || displayedResult.nodeReports?.filter((report) => report.nodeId === node.id).slice(-1).some((report) => !report.success)));
-  const [resultExpanded, setResultExpanded] = useState(() => initialTab === 'result' || resultFailed);
-  useEffect(() => { if (initialTab === 'result') setResultExpanded(true); }, [initialTab]);
-  // 新的失败报告自动展开；成功报告保留用户当前的展开状态。
-  useEffect(() => { if (resultFailed) setResultExpanded(true); }, [displayedResult, resultFailed]);
-  // P1（评审）：新的“运行此节点”结果落地后自动展开结果并滚入视口——此前值表格在首屏外
-  //（被页脚裁切，需滚动整个弹窗体），参数少时右列还有大片空白。
-  useEffect(() => {
-    // script.csharp 的结果已经内联在编辑器下方；再滚到页面底部的通用结果区会把
-    // 用户刚看的脚本和预览一起顶出视口。
-    if (!preview || preview.preserveTrainingWorkspace || catalogItem.type === 'script.csharp') return;
-    setResultExpanded(true);
-    const frame = requestAnimationFrame(() => resultRef.current?.scrollIntoView?.({ block: 'nearest' }));
-    return () => cancelAnimationFrame(frame);
-  }, [catalogItem.type, preview]);
+  // 本节点运行结果默认保持收起，仅在用户手动点击标题栏时展开/收起。
+  const [resultExpanded, setResultExpanded] = useState(false);
   const receivedAt = preview?.receivedAt ?? resultReceivedAt;
   const stale = Boolean(previewError) || (preview ? preview.fingerprint !== draftFingerprint : resultStale || dirty);
   const showCaliperDiagnostics = (isCaliperCircle || isCaliperEdge) && caliperDiagnosticMode;
@@ -320,7 +308,7 @@ export function useNodeConfigurationDialogModel(props: Props) {
     node, result, isShapeMatch, locked, issues, externalChange, previewBlockedReason,
     draft, setDraft, draftFingerprint, onPreview, catalogItem,
     templateSourceNodeId, trainingSourceKey,
-    setPreview, setPreviewBusy, setPreviewError, setResultExpanded,
+    setPreview, setPreviewBusy, setPreviewError,
     setPreviewNodeId, setImageSource, setRegionEditMode, setFocusTick
   });
   const connectedRoiInputSnapshot = connectedRoiInput

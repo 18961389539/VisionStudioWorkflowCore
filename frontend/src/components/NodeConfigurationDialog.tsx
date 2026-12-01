@@ -134,7 +134,6 @@ export default function NodeConfigurationDialog(props: Props) {
       if (isImageCrop) { setPreviewNodeId(node.id); setImageSource('output'); }
     } catch (error) {
       setPreviewError(error instanceof Error ? error.message : '节点测试失败。');
-      setResultExpanded(true);
     } finally { setPreviewBusy(false); }
   };
   const loadMetrologyImage = async () => {
@@ -162,7 +161,6 @@ export default function NodeConfigurationDialog(props: Props) {
       setDraft(current => ({ ...current, pathMode: 'manifest', manifestJson: manifest }));
     } catch (error) {
       setPreviewError(error instanceof Error ? error.message : '未生成回放清单。');
-      setResultExpanded(true);
     } finally { setPreviewBusy(false); }
   };
   const captureRoiReference = async () => {
@@ -180,7 +178,7 @@ export default function NodeConfigurationDialog(props: Props) {
         summary: Object.fromEntries(Object.entries(item.summary).filter(([key]) => key !== 'referenceImage')) })) };
       setPreview({ result: safeResult, fingerprint: parameterFingerprint(completed), receivedAt, preserveTrainingWorkspace: true });
     } catch (error) {
-      setPreviewError(error instanceof Error ? error.message : '基准建立失败。'); setResultExpanded(true);
+      setPreviewError(error instanceof Error ? error.message : '基准建立失败。');
     } finally { setPreviewBusy(false); }
   };
   const saveAsAsset = async () => {

@@ -38,7 +38,6 @@ export type ShapeMatchContext = {
   setPreview: (value: ShapePreviewState | undefined) => void;
   setPreviewBusy: (value: boolean) => void;
   setPreviewError: (value: string | undefined) => void;
-  setResultExpanded: (value: boolean) => void;
   setPreviewNodeId: (value: string) => void;
   setImageSource: (value: 'preview' | 'output' | 'input') => void;
   setRegionEditMode: (value: 'model' | 'search' | 'clutter') => void;
@@ -50,7 +49,7 @@ export function useShapeMatchWorkspace(context: ShapeMatchContext) {
     node, result, isShapeMatch, locked, issues, externalChange, previewBlockedReason,
     draft, setDraft, draftFingerprint, onPreview, catalogItem,
     templateSourceNodeId, trainingSourceKey,
-    setPreview, setPreviewBusy, setPreviewError, setResultExpanded,
+    setPreview, setPreviewBusy, setPreviewError,
     setPreviewNodeId, setImageSource, setRegionEditMode, setFocusTick
   } = context;
 
@@ -139,7 +138,7 @@ export function useShapeMatchWorkspace(context: ShapeMatchContext) {
       setShapeImageKind('training');
       setPreviewNodeId(node.id); setImageSource('output');
     } catch (error) {
-      setPreviewError(error instanceof Error ? error.message : '训练图像获取失败。'); setResultExpanded(true);
+      setPreviewError(error instanceof Error ? error.message : '训练图像获取失败。');
     } finally { setPreviewBusy(false); setTrainingImageBusy(false); }
   };
   const addCurrentTrainingSample = () => {
@@ -177,7 +176,7 @@ export function useShapeMatchWorkspace(context: ShapeMatchContext) {
       setShapeImageKind('search');
       setPreviewNodeId(node.id); setImageSource('output');
     } catch (error) {
-      setPreviewError(error instanceof Error ? error.message : '场景图像获取失败。'); setResultExpanded(true);
+      setPreviewError(error instanceof Error ? error.message : '场景图像获取失败。');
     } finally { setPreviewBusy(false); setSearchImageBusy(false); }
   };
   const trainShapeModel = async () => {
@@ -294,7 +293,7 @@ export function useShapeMatchWorkspace(context: ShapeMatchContext) {
       }) };
       setPreview({ result: safeResult, fingerprint: parameterFingerprint(completed), receivedAt: new Date().toISOString(), preserveTrainingWorkspace: true });
     } catch (error) {
-      setPreviewError(error instanceof Error ? error.message : '形状模型训练失败。'); setResultExpanded(true);
+      setPreviewError(error instanceof Error ? error.message : '形状模型训练失败。');
     } finally { setPreviewBusy(false); setTrainBusy(false); }
   };
   const locateSavedTrainingImage = () => {

@@ -384,8 +384,12 @@ describe('node configuration draft', () => {
     const onPreview = vi.fn(async () => { throw new Error('测试请求被拒绝'); });
     const { dialog } = mount({ onPreview });
     fireEvent.click(dialog.getByRole('button', { name: '运行此节点' }));
-    await waitFor(() => expect(dialog.getByText('测试请求被拒绝')).toBeTruthy());
-    expect(dialog.getByRole('button', { name: '本节点运行结果' }).getAttribute('aria-expanded')).toBe('true');
+    await waitFor(() => expect(dialog.getByText('本次测试未完成')).toBeTruthy());
+    const toggle = dialog.getByRole('button', { name: '本节点运行结果' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(dialog.getByText('测试请求被拒绝')).toBeTruthy();
   });
 
   it('blocks invalid parameter application and preview', () => {
@@ -406,9 +410,12 @@ describe('node configuration draft', () => {
     expect(dialog.getByRole('tab', { name: '配置' }).getAttribute('aria-selected')).toBe('true');
     expect(dialog.getAllByRole('region', { name: '本节点运行结果' })).toHaveLength(1);
     const results = dialog.getByRole('region', { name: '本节点运行结果' });
-    expect(dialog.getByRole('button', { name: '本节点运行结果' }).getAttribute('aria-expanded')).toBe('true');
-    expect(within(results).getByText('true')).toBeTruthy();
+    const toggle = dialog.getByRole('button', { name: '本节点运行结果' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     await waitFor(() => expect(document.activeElement).toBe(results.parentElement));
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(within(results).getByText('true')).toBeTruthy();
     expect((dialog.getByRole('textbox', { name: '预期内容' }) as HTMLInputElement).disabled).toBe(true);
     expect((dialog.getByRole('button', { name: '运行此节点' }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -429,7 +436,7 @@ describe('node configuration draft', () => {
     expect(results.getByText(/"pass": true/)).toBeTruthy();
   });
 
-  it('defaults to a collapsed status row and auto-expands the result on a new preview', async () => {
+  it('defaults to a collapsed status row and keeps it collapsed until manually expanded', async () => {
     const { dialog, props } = mount({ result: report, resultStale: true });
     const toggle = dialog.getByRole('button', { name: '本节点运行结果' });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -439,25 +446,33 @@ describe('node configuration draft', () => {
     expect(dialog.queryByRole('table')).toBeNull();
     fireEvent.click(dialog.getByRole('button', { name: '运行此节点' }));
     await waitFor(() => expect(props.onPreview).toHaveBeenCalledOnce());
-    // P1（评审）：新结果落地即自动展开（此前值表格被页脚裁在首屏外，需滚动整个弹窗体）
-    await waitFor(() => expect(toggle.getAttribute('aria-expanded')).toBe('true'));
+    await waitFor(() => expect(within(toggle).queryByText('已过期 · 当前参数待运行')).toBeNull());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(dialog.queryByRole('table')).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(dialog.getAllByRole('table').length).toBeGreaterThan(0);
-    // 用户手动收起后保持收起（下一次运行前不再弹开）
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('automatically expands a failed run, allows collapsing it, and reopens on the next failure', async () => {
+  it('keeps a failed run collapsed by default and reveals details only when clicked', async () => {
     const failure: RunResult = { ...report, success: false, nodeReports: [{ ...report.nodeReports[0], success: false, error: '输入图像无效' }] };
     const onPreview = vi.fn(async () => ({ ...failure, runId: 'next-failure' }));
     const { dialog } = mount({ result: failure, onPreview });
     const toggle = dialog.getByRole('button', { name: '本节点运行结果' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(within(toggle).getByText('执行失败')).toBeTruthy();
+    expect(dialog.queryByRole('alert')).toBeNull();
+    fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(dialog.getByRole('alert')).toBeTruthy();
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(dialog.getByRole('button', { name: '运行此节点' }));
-    await waitFor(() => expect(toggle.getAttribute('aria-expanded')).toBe('true'));
+    await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
     expect(dialog.getByText('输入图像无效')).toBeTruthy();
   });
 
@@ -503,10 +518,12 @@ describe('node configuration draft', () => {
     const { dialog, props } = mount();
     fireEvent.click(dialog.getByRole('button', { name: '运行此节点' }));
     await waitFor(() => expect(props.onPreview).toHaveBeenCalledOnce());
-    // P1（评审）：新结果落地自动展开（值表格不再被页脚裁在首屏外）
-    await waitFor(() => expect(dialog.getByRole('button', { name: '本节点运行结果' }).getAttribute('aria-expanded')).toBe('true'));
+    const toggle = dialog.getByRole('button', { name: '本节点运行结果' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     // P0（评审）：焦点回到弹窗内（真实浏览器里运行按钮会短暂 disabled 导致焦点落回 body，Esc 随之失效）
     await waitFor(() => expect(document.activeElement?.closest('.node-configuration-workspace')).toBeTruthy());
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('applies staged parameters with Ctrl+S', () => {
