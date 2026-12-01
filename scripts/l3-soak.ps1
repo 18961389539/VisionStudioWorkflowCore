@@ -92,6 +92,9 @@ if ($labMode) {
     New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
     $env:VISIONSTUDIO_DATA_ROOT = $dataRoot
     $env:Security__Enabled = 'false'
+    # 2026-12-01：Production 下 Security:Enabled=false 默认拒绝启动（免密不得进入现场）。
+    # 浸煮是工程活动，用显式逃生舱声明这个实例有意免密。
+    $env:Security__AllowDisabledInProduction = 'true'
     $env:RobotTcpSimulator__Enabled = 'false'
     # The workload drives /api/run - RuntimeOnly mode rejects it; lab mode turns it off explicitly.
     $env:VisionStudio__RuntimeOnly = 'false'

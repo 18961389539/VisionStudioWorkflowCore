@@ -58,6 +58,8 @@ PowerShell 的 LF 规则不改变静态审计要求的编码契约：含非 ASCI
 | `check-metric-floor.py` | 节点目录条数与测试数量下限（`scripts/metric-floor.json`） | 覆盖率挡不住"删测试"——被删的往往是难覆盖的分支，删完覆盖率反而更高。数量下限是唯一能发现"测试悄悄消失"的信号 |
 | `check-size-budget.py` | 单文件行数预算（`scripts/size-budget.json`，默认 1200，目标 800；覆盖前后端源码及 `scripts/` / `frontend/scripts/` 治理脚本） | 拆文件，或**下调**预算记录值。2026-11-13 起后端第二梯队五条大文件已按语义拆分并登记显式预算，`backend/src` 无超过默认上限的文件 |
 | `test-publish-data-separation.ps1` / `test-data-migration.ps1` | 发布包与数据根分离；迁移是"暂存→校验→标记→原子切换" | 修实现，不要放宽断言：这两条对应的是现场数据丢失风险 |
+| `test-upgrade-rollback.ps1`（2026-12-01） | 升级回滚动作链：宿主运行中取检查点 → 升级后写入新数据 → 强杀停机 → `SqliteSnapshot restore` → 重启。三层断言：主库与检查点字节一致、宿主能重新启动、快照后的业务数据必须消失 | 修回滚实现，不要放宽断言：这是现场升级失败后唯一可用的恢复动作，此前零覆盖 |
+| `static-audit.py` 免密启动配置断言（2026-12-01） | Production 下 `Security:Enabled=false` 默认拒绝启动；`publish-runtime.ps1/.sh`、`l3-fault-drills.ps1`、`l3-soak.ps1` 若停用安全，必须同时声明 `Security__AllowDisabledInProduction` | 补上逃生舱。这条守的是"改一处忘一处"：守卫上线当天发布链的冒烟步就会静默失败，而失败点离改动点很远 |
 | `test-publish-runtime.sh` | Bash 发布路径与 Windows 路径同一安全契约 | 同上；无 bash 的主机会跳过并打印说明 |
 | `dotnet test`（Release，排除 Soak，收集覆盖率） | 宿主 + 引擎行为 | 修代码；确实需要改期望时在 CHANGELOG 里写清理由 |
 | `check-warning-baseline.ps1` | 编译器/分析器告警不新增（全方案 `VisionStudio.slnx` 按 `(相对路径, 告警码)` 多重集比对 `scripts/warning-baseline.txt`，重构移位不再误报；`-Update` 保留头部注释） | 修掉告警；确属误报则显式加入基线，让下一次 review 看得到 |

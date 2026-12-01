@@ -259,8 +259,9 @@ public sealed class ProductionRuntimeTests
 
         Assert.Contains("recovery budget", service.Status.LastError ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         var cyclesAtFault = service.Status.CycleCount;
-        await Task.Delay(200);
-        Assert.Equal(cyclesAtFault, service.Status.CycleCount); // 锁定后不再执行新周期
+        // 锁定后不再执行新周期
+        await AssertStableAsync(() => service.Status.CycleCount, TimeSpan.FromMilliseconds(200), "cycles must stay frozen after recovery budget exhaustion");
+        Assert.Equal(cyclesAtFault, service.Status.CycleCount);
         await service.StopAsync(default);
     }
 
@@ -292,7 +293,10 @@ public sealed class ProductionRuntimeTests
         // 锁定后即使再等待也绝不再增长——设备物理动作未被自动重放。
         var writesAtFault = counting.WriteCount;
         Assert.Equal(1, writesAtFault);
-        await Task.Delay(250);
+        await AssertStableAsync(
+            () => (service.Status.CycleCount, counting.WriteCount),
+            TimeSpan.FromMilliseconds(250),
+            "device actions must not be replayed after the fault lock");
         Assert.Equal(1, service.Status.CycleCount);
         Assert.Equal(writesAtFault, counting.WriteCount);
 
@@ -870,6 +874,28 @@ public sealed class ProductionRuntimeTests
             if (DateTime.UtcNow >= deadline) throw new TimeoutException("Condition was not reached in time.");
             await Task.Delay(10);
         }
+    }
+
+    /// <summary>
+    /// 断言探针在观察窗口内保持不变（2026-12-01）。
+    ///
+    /// 原先用 <c>await Task.Delay(200); Assert.Equal(x, probe())</c> 表达"锁定后不应再跑"这类否定命题。
+    /// 固定延迟有两个问题：它无法证明"确实没变化"（只能证明某个时刻相等），而且一旦真的变了，
+    /// 失败信息只有 "expected 1, actual 2"——分不清是逻辑坏了还是等得不够久。
+    /// 这里改成窗口内持续采样：一旦变化立即失败并带出首末值，窗口结束仍未变才算通过。
+    /// </summary>
+    private static async Task AssertStableAsync<T>(Func<T> probe, TimeSpan window, string because)
+    {
+        var initial = probe();
+        var deadline = DateTime.UtcNow + window;
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+            var current = probe();
+            if (!EqualityComparer<T>.Default.Equals(current, initial))
+                Assert.Fail($"{because}: {initial} -> {current} within {window.TotalMilliseconds:0} ms.");
+        }
+        Assert.Equal(initial, probe());
     }
 
     private sealed class RecordingRunner(

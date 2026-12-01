@@ -195,6 +195,20 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     if not security_settings.get("Security", {}).get("Enabled", False):
         ctx.fail("Security is not enabled by default")
 
+    # 2026-12-01：Production 下 Security:Enabled=false 默认拒绝启动（免密不得进入现场）。
+    # 发布冒烟、L3 故障演练、浸煮这三个工程脚本都是「Production + 免密」组合，必须显式带
+    # 逃生舱，否则启动即失败——发布链会在冒烟步红掉，而失败点离改动点很远，排查成本极高。
+    if "AllowDisabledInProduction" not in security_models:
+        ctx.fail("SecurityOptions.AllowDisabledInProduction is missing (Production cannot intentionally run without auth)")
+    if "AllowDisabledInProduction" not in host_registration:
+        ctx.fail("Production refuses Security:Enabled=false but no AllowDisabledInProduction escape hatch is wired")
+    for lab_script in ("scripts/publish-runtime.ps1", "scripts/publish-runtime.sh",
+                       "scripts/l3-fault-drills.ps1", "scripts/l3-soak.ps1"):
+        script_body = ctx.read_safe(lab_script)
+        disables_security = "Security__Enabled=false" in script_body or "Security__Enabled = 'false'" in script_body
+        if disables_security and "AllowDisabledInProduction" not in script_body:
+            ctx.fail(f"{lab_script} runs with security disabled but omits Security__AllowDisabledInProduction")
+
     reverse_proxy_source = ctx.read_safe("backend/src/VisionStudio.Api/Hosting/ReverseProxyRegistration.cs")
     if "app.UseForwardedHeaders();" not in program:
         ctx.fail("Program.cs does not call app.UseForwardedHeaders() (reverse proxy boundary missing)")

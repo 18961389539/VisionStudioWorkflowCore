@@ -12,6 +12,28 @@
 
 ## 未发布
 
+### 变更
+
+- **启动守卫收紧（升级前必须确认）**：`Security:Enabled=false` 在 Production 环境**拒绝启动**。
+  免密实例只允许 Development，或显式设置 `Security:AllowDisabledInProduction=true`
+  （仅供隔离测试网与工程验证）。沿用开发期免密配置的现场升级后服务起不来——
+  这是有意为之：免密实例不该出现在产线。
+- **标定与相机端点收紧到 Engineer**：Operator 账号访问标定/相机配置端点会得到 403。
+  需要操作员继续调参的现场，先调整角色分配。
+- **配方编译期校验**：`flow.try` body 内含 `flow.loopEnd` / `flow.break` 现在编译失败。
+  这两个节点依赖循环的置位步，写在 try body 里此前是运行时静默失效或报错；
+  受影响配方需把跳转移出 try body，或改用 `flow.try` 自身的重试语义。
+
+### 新增
+
+- **升级回滚演练**：`scripts/test-upgrade-rollback.ps1`（Backend 门禁内）覆盖
+  「宿主运行中取检查点 → 升级后写入新数据 → 强杀停机 → `SqliteSnapshot restore` → 重启」完整链路，
+  断言主库与检查点**字节一致**、旧版本能重新启动、快照之后的业务数据被回滚。
+  此前回滚是纯手工操作且从未被机器验证过一次。
+- **schema 降级守卫测试**：`SchemaDowngradeGuardTests` 锁住三条——schema_info 更高版本拒绝启动、
+  history 更高版本同样拒绝、以及**拒绝时库必须零改动**（旧版本若顺手把版本降回去，
+  再升级会重复执行 DDL，比启动失败严重得多）。
+
 ### 移除
 
 - **WPF 桌面客户端**：仓库不再包含 `wpf/`、`third_party/ImageViewer`、WPF 启动/发布/测试脚本

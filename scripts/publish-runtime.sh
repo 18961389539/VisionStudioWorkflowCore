@@ -108,6 +108,7 @@ trap 'smoke_stop; rm -rf "$SMOKE_DATA"; cleanup_staging' EXIT
   VISIONSTUDIO_DATA_ROOT="$SMOKE_DATA" \
   ASPNETCORE_ENVIRONMENT=Production \
   Security__Enabled=false \
+  Security__AllowDisabledInProduction=true \
   RobotTcpSimulator__Enabled=false \
   exec dotnet "$STAGING/VisionStudio.Api.dll" --urls "http://127.0.0.1:$SMOKE_PORT" >"$SMOKE_DATA/host.out.log" 2>&1
 ) &

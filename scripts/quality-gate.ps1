@@ -37,44 +37,6 @@ function Assert-LastExitCode([string]$step) {
     Assert-StepExitCode $step
 }
 
-function Normalize-EnvironmentForStartProcess {
-    if ($PSVersionTable.PSVersion.Major -ge 6) { return }
-    $snapshot = [System.Environment]::GetEnvironmentVariables()
-    $groups = @{}
-    foreach ($key in @($snapshot.Keys)) {
-        $name = [string]$key
-        $canonical = $name.ToUpperInvariant()
-        if (-not $groups.ContainsKey($canonical)) {
-            $groups[$canonical] = New-Object System.Collections.ArrayList
-        }
-        [void]$groups[$canonical].Add($name)
-    }
-
-    $normalized = 0
-    foreach ($canonical in @($groups.Keys)) {
-        $variants = $groups[$canonical]
-        if ($variants.Count -lt 2) { continue }
-        $value = $snapshot[$canonical]
-        if ($null -eq $value) { $value = $snapshot[$variants[0]] }
-        foreach ($variant in $variants) {
-            [System.Environment]::SetEnvironmentVariable($variant, $null, 'Process')
-        }
-        if ($null -ne $value) {
-            [System.Environment]::SetEnvironmentVariable($canonical, [string]$value, 'Process')
-        }
-        $normalized++
-    }
-    if ($normalized -gt 0) {
-        Write-Host "E2E: normalized $normalized duplicate environment variable group(s) for Start-Process."
-    }
-
-    $after = @([System.Environment]::GetEnvironmentVariables().Keys |
-        ForEach-Object { ([string]$_).ToUpperInvariant() })
-    if (@($after | Group-Object | Where-Object { $_.Count -gt 1 }).Count -gt 0) {
-        throw 'Environment still contains case-insensitive duplicate variable names; Start-Process cannot inherit it.'
-    }
-}
-
 function Clear-ChildDirectories([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return }
 
@@ -136,6 +98,11 @@ if ($runBackend) {
 
     & "$root/scripts/test-data-migration.ps1"
     Assert-LastExitCode 'data migration staging'
+
+    # 2026-12-01：回滚路径此前零覆盖。docs/windows-service.md 声称"回滚需用 SqliteSnapshot
+    # 检查点恢复"，这条断言把它变成机器可验证的动作链（快照 → 新增数据 → 停机 → 恢复 → 重启）。
+    & "$root/scripts/test-upgrade-rollback.ps1"
+    Assert-LastExitCode 'upgrade rollback drill'
 
     $bash = Get-Command bash -ErrorAction SilentlyContinue
     if ($bash) {
@@ -226,7 +193,7 @@ if ($runFrontend) {
 }
 
 if ($runE2E) {
-    Normalize-EnvironmentForStartProcess
+    Normalize-EnvironmentForStartProcess -Context 'E2E'
     Invoke-E2ESmokeGate -Root $root -ResultsDir $results
 }
 

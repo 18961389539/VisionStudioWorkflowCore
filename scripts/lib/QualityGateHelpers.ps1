@@ -14,6 +14,49 @@ function Assert-StepExitCode([string]$step) {
     }
 }
 
+# Windows PowerShell 5.1 的 Start-Process 用大小写不敏感字典复制环境，遇到
+# HTTP_PROXY/http_proxy 这类仅大小写不同的重复键会抛 ArgumentException，宿主根本起不来，
+# 中文控制台下错误还是乱码。2026-12-01 从 quality-gate.ps1 提取到此处，供门禁与
+# test-upgrade-rollback.ps1 共用（那条演练同样要 Start-Process 起宿主）。
+function Normalize-EnvironmentForStartProcess {
+    param([string]$Context = 'Start-Process')
+    if ($PSVersionTable.PSVersion.Major -ge 6) { return }
+    $snapshot = [System.Environment]::GetEnvironmentVariables()
+    $groups = @{}
+    foreach ($key in @($snapshot.Keys)) {
+        $name = [string]$key
+        $canonical = $name.ToUpperInvariant()
+        if (-not $groups.ContainsKey($canonical)) {
+            $groups[$canonical] = New-Object System.Collections.ArrayList
+        }
+        [void]$groups[$canonical].Add($name)
+    }
+
+    $normalized = 0
+    foreach ($canonical in @($groups.Keys)) {
+        $variants = $groups[$canonical]
+        if ($variants.Count -lt 2) { continue }
+        $value = $snapshot[$canonical]
+        if ($null -eq $value) { $value = $snapshot[$variants[0]] }
+        foreach ($variant in $variants) {
+            [System.Environment]::SetEnvironmentVariable($variant, $null, 'Process')
+        }
+        if ($null -ne $value) {
+            [System.Environment]::SetEnvironmentVariable($canonical, [string]$value, 'Process')
+        }
+        $normalized++
+    }
+    if ($normalized -gt 0) {
+        Write-Host "$Context`: normalized $normalized duplicate environment variable group(s) for Start-Process."
+    }
+
+    $after = @([System.Environment]::GetEnvironmentVariables().Keys |
+        ForEach-Object { ([string]$_).ToUpperInvariant() })
+    if (@($after | Group-Object | Where-Object { $_.Count -gt 1 }).Count -gt 0) {
+        throw 'Environment still contains case-insensitive duplicate variable names; Start-Process cannot inherit it.'
+    }
+}
+
 function Invoke-NuGetVulnerabilityGate([string]$SolutionPath) {
     # 已知漏洞扫描（2026-11-12 接入）。CPM 把"用哪个版本"收敛到一处，但"这个版本有没有已知漏洞"
     # 只能靠通告库回答；只拦 high/critical，避免内网工业环境 moderate/low 噪音。

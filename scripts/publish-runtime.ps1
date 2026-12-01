@@ -169,6 +169,7 @@ try {
     $previousDataRoot = $env:VISIONSTUDIO_DATA_ROOT
     $previousAspNetEnv = $env:ASPNETCORE_ENVIRONMENT
     $previousSecurity = $env:Security__Enabled
+    $previousAllowDisabled = $env:Security__AllowDisabledInProduction
     $previousRobotSim = $env:RobotTcpSimulator__Enabled
     try {
         $env:VISIONSTUDIO_DATA_ROOT = $smokeData
@@ -177,6 +178,10 @@ try {
         # simulators off; AutoStart stays off because the isolated data root has no config file).
         $env:ASPNETCORE_ENVIRONMENT = 'Production'
         $env:Security__Enabled = 'false'
+        # 2026-12-01：Production 下 Security:Enabled=false 现在默认拒绝启动（免密不得进入现场）。
+        # 冒烟是工程验证而不是现场部署，用显式逃生舱声明"这个实例是有意免密的"。
+        # 漏掉这一行会让发布链在冒烟步直接失败——详见 docs/quality-gates.md 的脚本配置断言。
+        $env:Security__AllowDisabledInProduction = 'true'
         $env:RobotTcpSimulator__Enabled = 'false'
         $smokeProcess = Start-Process -FilePath 'dotnet' `
             -ArgumentList @("`"$(Join-Path $staging 'VisionStudio.Api.dll')`"", '--urls', "http://127.0.0.1:$smokePort") `
@@ -187,6 +192,7 @@ try {
         $env:VISIONSTUDIO_DATA_ROOT = $previousDataRoot
         $env:ASPNETCORE_ENVIRONMENT = $previousAspNetEnv
         $env:Security__Enabled = $previousSecurity
+        $env:Security__AllowDisabledInProduction = $previousAllowDisabled
         $env:RobotTcpSimulator__Enabled = $previousRobotSim
     }
 

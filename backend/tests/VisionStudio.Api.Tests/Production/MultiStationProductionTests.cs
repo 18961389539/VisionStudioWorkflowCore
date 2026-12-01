@@ -347,7 +347,8 @@ public sealed class MultiStationProductionTests
             TriggerTimeoutMs: 500), default);
 
         await service.StartAsync("trig-1", null, default);
-        await Task.Delay(120);
+        // 外触发模式下宿主不得自行开跑
+        await AssertStableAsync(() => service.GetStatus("trig-1").CycleCount, TimeSpan.FromMilliseconds(120), "external-trigger stations must not run cycles before a signal");
         Assert.Equal(0, service.GetStatus("trig-1").CycleCount);
 
         var accepted = service.Trigger("trig-1", "signal-1");
@@ -356,7 +357,7 @@ public sealed class MultiStationProductionTests
         await WaitUntilAsync(() => service.GetStatus("trig-1").CycleCount == 1, TimeSpan.FromSeconds(3));
         Assert.Equal(ProductionTriggerState.Completed,
             Assert.Single(service.ListTriggers("trig-1"), item => item.EventId == "signal-1").State);
-        await Task.Delay(80);
+        await AssertStableAsync(() => service.GetStatus("trig-1").CycleCount, TimeSpan.FromMilliseconds(80), "one signal must yield exactly one cycle");
         Assert.Equal(1, service.GetStatus("trig-1").CycleCount);
 
         service.Trigger("trig-1");
@@ -520,6 +521,25 @@ public sealed class MultiStationProductionTests
             if (DateTime.UtcNow >= deadline) throw new TimeoutException("Condition was not reached in time.");
             await Task.Delay(10);
         }
+    }
+
+    /// <summary>
+    /// 断言探针在观察窗口内保持不变（2026-12-01）。固定 <c>Task.Delay</c> 只能证明"某一刻相等"，
+    /// 真的发生变化时也只剩一句 "expected N, actual M"，分不清逻辑坏了还是等得不够久。
+    /// 这里改为窗口内持续采样：变化即失败并带出首末值。
+    /// </summary>
+    private static async Task AssertStableAsync<T>(Func<T> probe, TimeSpan window, string because)
+    {
+        var initial = probe();
+        var deadline = DateTime.UtcNow + window;
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+            var current = probe();
+            if (!EqualityComparer<T>.Default.Equals(current, initial))
+                Assert.Fail($"{because}: {initial} -> {current} within {window.TotalMilliseconds:0} ms.");
+        }
+        Assert.Equal(initial, probe());
     }
 
     private sealed class ParallelRecordingRunner(string? failWorkflowName = null) : IVisionWorkflowRunner

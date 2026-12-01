@@ -67,6 +67,9 @@ function Start-LabHost {
     New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
     $env:VISIONSTUDIO_DATA_ROOT = $DataRoot
     $env:Security__Enabled = 'false'
+    # 2026-12-01：Production 下 Security:Enabled=false 默认拒绝启动（免密不得进入现场）。
+    # 演练是工程活动，用显式逃生舱声明这个实例有意免密。
+    $env:Security__AllowDisabledInProduction = 'true'
     $env:RobotTcpSimulator__Enabled = 'false'
     # 演练会驱动 /api/run 与设备写入——运行模式（RuntimeOnly）会拒绝这些变更端点；
     # 演练属工程活动，实验室/现场维护窗口都应在非 RuntimeOnly 实例上执行。

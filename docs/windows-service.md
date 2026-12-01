@@ -70,6 +70,16 @@ Get-Content D:\VisionStudioData\logs\*.log -Tail 50
 回滚数据库需使用 `VisionStudio.SqliteSnapshot` 的检查点恢复（新版本迁移过的库会被旧版本拒绝），
 步骤印在 `publish-runtime.ps1` 末尾。
 
+这条回滚动作链自 2026-12-01 起由 `scripts/test-upgrade-rollback.ps1` 守住（Backend 门禁内）：
+宿主运行中取检查点 → 升级后写入新数据 → 强杀停机 → `restore --force` → 重启。
+断言分三层——主库与检查点**字节一致**、旧版本宿主能启动、快照之后的业务数据必须消失。
+演练用强杀而不是优雅停机，因为现场回滚时运维不会等宿主排空；代价是留下非空 WAL，
+所以脚本带上 `--force`（它只跳过"宿主可能还在跑"的启发式，清单校验与保护副本核对照常）。
+
+更高版本 schema 被拒绝启动这条守卫由 `SchemaDowngradeGuardTests` 覆盖（三个用例：schema_info、
+history、以及"拒绝时库必须零改动"——旧版本如果顺手把版本降回去，再升级会重复执行 DDL，
+比启动失败严重得多）。
+
 ## 卸载
 
 ```powershell
