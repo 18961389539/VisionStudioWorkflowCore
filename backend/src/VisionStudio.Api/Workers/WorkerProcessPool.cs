@@ -162,6 +162,8 @@ internal sealed class WorkerClient : IDisposable
     private readonly PluginWorkerOptions _options;
     private readonly ILogger _logger;
     private readonly Queue<DateTimeOffset> _restartWindow = new();
+    /// <summary>释放幂等标志（2026-12-01）：并发 Dispose 只执行一次清理。</summary>
+    private int _disposed;
     private Process? _process;
     private WindowsJobObject? _job;
     private NamedPipeServerStream? _pipe;
@@ -387,8 +389,19 @@ internal sealed class WorkerClient : IDisposable
 
     public void Dispose()
     {
-        _gate.Wait();
+        // 幂等（2026-12-01）：并发 Dispose（DI 容器与测试同时释放）时，第二个调用者
+        // 不该撞上已释放的信号量再抛 ObjectDisposedException。
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        // 有界等待：持锁请求本身有 timeoutMs 上限，但宿主停机不该被单次 IPC 拖满整个超时窗口。
+        // 拿不到锁说明有请求正在收尾——此时直接终止工作进程，不去抢锁。
+        if (!_gate.Wait(TimeSpan.FromSeconds(5)))
+        {
+            StopWorker();
+            return;
+        }
         try { StopWorker(); }
-        finally { _gate.Release(); _gate.Dispose(); }
+        finally { _gate.Release(); }
+        // 刻意不 Dispose _gate：可能仍有线程在 Wait/Release 上，释放它会把一次正常停机
+        // 变成 ObjectDisposedException。信号量的内核句柄随进程回收，泄漏窗口为零。
     }
 }

@@ -1469,7 +1469,7 @@ DELETE FROM schema_migration_history WHERE version>19;
         // 放在打包目录其它位置则不参与核算。
         using var env = new TempWebHostEnvironment();
         var db = new SqliteMetadataDatabase(env);
-        var capacities = Options.Create(new StorageMaintenanceOptions
+        var capacities = new FixedOptionsMonitor<StorageMaintenanceOptions>(new StorageMaintenanceOptions
         {
             WarningFreeBytes = 0,
             CriticalFreeBytes = 0,
@@ -1495,7 +1495,7 @@ DELETE FROM schema_migration_history WHERE version>19;
     {
         using var env = new TempWebHostEnvironment();
         var db = new SqliteMetadataDatabase(env);
-        var options = Options.Create(new StorageMaintenanceOptions
+        var options = new FixedOptionsMonitor<StorageMaintenanceOptions>(new StorageMaintenanceOptions
         {
             WarningFreeBytes = 0,
             CriticalFreeBytes = 0,
@@ -1518,7 +1518,7 @@ DELETE FROM schema_migration_history WHERE version>19;
     {
         using var env = new TempWebHostEnvironment();
         var db = new SqliteMetadataDatabase(env);
-        var options = Options.Create(new StorageMaintenanceOptions
+        var options = new FixedOptionsMonitor<StorageMaintenanceOptions>(new StorageMaintenanceOptions
         {
             WarningFreeBytes = long.MaxValue,
             CriticalFreeBytes = long.MaxValue - 1,

@@ -12,17 +12,18 @@ public sealed class StorageCapacityHostedService(
     TraceabilityStore traces,
     AlarmStore alarms,
     StorageMaintenanceCoordinator maintenance,
-    IOptions<StorageMaintenanceOptions> options,
+    IOptionsMonitor<StorageMaintenanceOptions> options,
     ILogger<StorageCapacityHostedService> logger) : BackgroundService
 {
-    private readonly StorageMaintenanceOptions _options = options.Value;
+    // 每次访问取当前值（2026-12-01）：现场改监控周期或自动清理开关后，下一轮即生效，不必重启。
+    private StorageMaintenanceOptions Options => options.CurrentValue;
     private StorageCapacityLevel? _lastLevel;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var interval = TimeSpan.FromSeconds(Math.Clamp(_options.MonitorIntervalSeconds, 5, 3600));
         while (!stoppingToken.IsCancellationRequested)
         {
+            var interval = TimeSpan.FromSeconds(Math.Clamp(Options.MonitorIntervalSeconds, 5, 3600));
             try
             {
                 using (var maintenanceLease = maintenance.TryEnterRequest())
@@ -35,7 +36,7 @@ public sealed class StorageCapacityHostedService(
                             await PublishAlarmTransitionAsync(status, stoppingToken);
                             _lastLevel = status.Level;
                         }
-                        if (status.Level == StorageCapacityLevel.Critical && _options.AutoCleanupOnCritical)
+                        if (status.Level == StorageCapacityLevel.Critical && Options.AutoCleanupOnCritical)
                         {
                             var changed = await traces.CleanupAsync(stoppingToken);
                             if (changed > 0)

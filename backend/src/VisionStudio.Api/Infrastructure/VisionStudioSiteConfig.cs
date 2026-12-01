@@ -44,6 +44,14 @@ public static class VisionStudioSiteConfig
             FileProvider = new PhysicalFileProvider(directory),
             Path = Path.GetFileName(path),
             Optional = true,
+            // 保持 false（2026-12-01 复核后回退）。曾尝试改成 true 以获得热重载，但该文件是现场
+            // 手工编辑的 JSON：语法写错时解析异常发生在文件监视线程上，不是请求线程，
+            // 没有中间件能把它转成 4xx，最坏情况是整个宿主终止。为了"改保留天数不用重启"
+            // 而引入"手滑一个逗号就停线"的失败模式，不划算。
+            //
+            // 热更新仍然可用：appsettings.json 本身默认 reloadOnChange=true，且 TraceRetention /
+            // StorageMaintenance 已改用 IOptionsMonitor —— 改 appsettings.json 里的同名键即时生效；
+            // 只有被 site-config 覆盖的键才需要重启（这是有意的：站点级覆盖应该稳定）。
             ReloadOnChange = false
         };
 

@@ -509,7 +509,7 @@ public static class VisionStudioServiceRegistration
         services.AddSingleton<TraceabilityStore>(sp => new TraceabilityStore(
             sp.GetRequiredService<IVisionStudioDbFactory>(),
             sp.GetRequiredService<IWebHostEnvironment>(),
-            sp.GetRequiredService<IOptions<TraceRetentionOptions>>(),
+            sp.GetRequiredService<IOptionsMonitor<TraceRetentionOptions>>(),
             sp.GetRequiredService<StorageCapacityService>(),
             sp.GetRequiredService<StorageMaintenanceCoordinator>()));
         services.AddSingleton<RunTraceRecorder>();

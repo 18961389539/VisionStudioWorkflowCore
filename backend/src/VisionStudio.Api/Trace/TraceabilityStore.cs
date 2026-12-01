@@ -16,7 +16,12 @@ public sealed partial class TraceabilityStore
     private readonly IVisionStudioDbFactory _dbFactory;
     private readonly SqliteMetadataDatabase _db;
     private readonly string _artifactRoot;
-    private readonly TraceRetentionOptions _retention;
+    /// <summary>
+    /// 保留策略来源（2026-12-01 改为 monitor）：现场调整保留天数后，下一轮清理即生效，不必重启。
+    /// 通过属性读取 CurrentValue，避免把启动时的快照缓存进实例。
+    /// </summary>
+    private readonly IOptionsMonitor<TraceRetentionOptions> _retentionMonitor;
+    private TraceRetentionOptions _retention => _retentionMonitor.CurrentValue;
     private readonly StorageCapacityService? _capacity;
     private readonly StorageMaintenanceCoordinator? _maintenance;
     private readonly SemaphoreSlim _cleanupGate = new(1, 1);
@@ -32,39 +37,39 @@ public sealed partial class TraceabilityStore
     public long SnapshotSkippedPreviews => Interlocked.Read(ref _snapshotSkippedPreviews);
     public long SnapshotSkippedReplays => Interlocked.Read(ref _snapshotSkippedReplays);
 
-    public TraceabilityStore(SqliteMetadataDatabase db, IWebHostEnvironment env, IOptions<TraceRetentionOptions> retention, StorageCapacityService capacity)
+    public TraceabilityStore(SqliteMetadataDatabase db, IWebHostEnvironment env, IOptionsMonitor<TraceRetentionOptions> retention, StorageCapacityService capacity)
         : this(new VisionStudioDbFactory(db), env, retention, capacity) { }
 
-    public TraceabilityStore(IVisionStudioDbFactory dbFactory, IWebHostEnvironment env, IOptions<TraceRetentionOptions> retention, StorageCapacityService capacity)
+    public TraceabilityStore(IVisionStudioDbFactory dbFactory, IWebHostEnvironment env, IOptionsMonitor<TraceRetentionOptions> retention, StorageCapacityService capacity)
         : this(dbFactory, env, retention)
     {
         _capacity = capacity;
     }
 
-    public TraceabilityStore(SqliteMetadataDatabase db, IWebHostEnvironment env, IOptions<TraceRetentionOptions> retention, StorageCapacityService capacity, StorageMaintenanceCoordinator maintenance)
+    public TraceabilityStore(SqliteMetadataDatabase db, IWebHostEnvironment env, IOptionsMonitor<TraceRetentionOptions> retention, StorageCapacityService capacity, StorageMaintenanceCoordinator maintenance)
         : this(new VisionStudioDbFactory(db), env, retention, capacity, maintenance) { }
 
-    public TraceabilityStore(IVisionStudioDbFactory dbFactory, IWebHostEnvironment env, IOptions<TraceRetentionOptions> retention, StorageCapacityService capacity, StorageMaintenanceCoordinator maintenance)
+    public TraceabilityStore(IVisionStudioDbFactory dbFactory, IWebHostEnvironment env, IOptionsMonitor<TraceRetentionOptions> retention, StorageCapacityService capacity, StorageMaintenanceCoordinator maintenance)
         : this(dbFactory, env, retention)
     {
         _capacity = capacity;
         _maintenance = maintenance;
     }
 
-    public TraceabilityStore(SqliteMetadataDatabase db, IWebHostEnvironment env, IOptions<TraceRetentionOptions> retention)
+    public TraceabilityStore(SqliteMetadataDatabase db, IWebHostEnvironment env, IOptionsMonitor<TraceRetentionOptions> retention)
         : this(new VisionStudioDbFactory(db), env, retention) { }
 
-    public TraceabilityStore(IVisionStudioDbFactory dbFactory, IWebHostEnvironment env, IOptions<TraceRetentionOptions> retention)
+    public TraceabilityStore(IVisionStudioDbFactory dbFactory, IWebHostEnvironment env, IOptionsMonitor<TraceRetentionOptions> retention)
     {
         _dbFactory = dbFactory;
         _db = dbFactory.Database;
         _artifactRoot = Path.Combine(_db.DataRoot, "artifacts");
         Directory.CreateDirectory(_artifactRoot);
-        _retention = retention.Value;
+        _retentionMonitor = retention;
     }
 
     public TraceabilityStore(IWebHostEnvironment env)
-        : this(new SqliteMetadataDatabase(env), env, Options.Create(new TraceRetentionOptions())) { }
+        : this(new SqliteMetadataDatabase(env), env, new Infrastructure.FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions())) { }
 
     public async Task BeginAsync(string runId, DateTimeOffset startedAt, WorkflowDefinition workflow, RunTraceContext context, CancellationToken ct, bool strongDurability = false)
     {
@@ -279,6 +284,8 @@ public sealed partial class TraceabilityStore
     public async Task<IReadOnlyList<RunTraceRecord>> ListAsync(int take, string? jobId, string? disposition, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        // 跟踪行为由 VisionStudioDbFactory.SharedOptions 统一设为 NoTracking；
+        // 写路径（RecordAsync 等）显式 AsTracking()。这里不需要逐查询重复声明。
         IQueryable<RunTraceEntity> query = db.RunTraces;
         if (!string.IsNullOrWhiteSpace(jobId)) query = query.Where(x => x.JobId == jobId);
         if (!string.IsNullOrWhiteSpace(disposition))

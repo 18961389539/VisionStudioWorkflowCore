@@ -1,3 +1,4 @@
+using VisionStudio.Api.Infrastructure;
 using Microsoft.Extensions.Options;
 using VisionStudio.Api;
 using VisionStudio.Engine;
@@ -65,7 +66,7 @@ public sealed class TraceAnalysisTests
     }
 
     private static TraceabilityStore NewTraceStore(SqliteMetadataDatabase db, TempWebHostEnvironment env)
-        => new(db, env, Options.Create(new TraceRetentionOptions { OkPreviewSampleEvery = 1000, OkReplaySampleEvery = 1000 }));
+        => new(db, env, new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions { OkPreviewSampleEvery = 1000, OkReplaySampleEvery = 1000 }));
 
     private static WorkflowDefinition Workflow() => new(
         "trace-analysis-workflow",

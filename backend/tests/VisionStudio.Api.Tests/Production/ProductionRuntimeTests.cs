@@ -226,7 +226,7 @@ public sealed class ProductionRuntimeTests
             new ProductionRuntimeConfigStore(env),
             alarms ?? new AlarmStore(env),
             dependencies,
-            new StorageCapacityService(env, db, Options.Create(new StorageMaintenanceOptions())),
+            new StorageCapacityService(env, db, new FixedOptionsMonitor<StorageMaintenanceOptions>(new StorageMaintenanceOptions())),
             new ProductionPtpDriftGuardService(sync),
             new ProductionSynchronizationHealthGuardService(sync),
             new DeviceLeaseRegistry(),
@@ -597,7 +597,9 @@ public sealed class ProductionRuntimeTests
         await service.UpdateConfigAsync(new ProductionRuntimeConfig("prod-skipped-async", false, 3000, 100, 3, true, 1), default);
 
         await service.StartAsync(null, default);
-        await WaitUntilAsync(() => runner.Cycles >= 1, TimeSpan.FromSeconds(10));
+        // 30s（原 10s）：首周期含设备连接与工作流首次编译，全量并行时这两步都会排队，
+        // 10s 在 CI 满载下会偶发超时。等待本身不改变断言，只是给调度留余量。
+        await WaitUntilAsync(() => runner.Cycles >= 1, TimeSpan.FromSeconds(30));
         // 门禁并行执行时会与其它测试争抢线程池；3s 周期间隔下 5s 窗口偏紧，放宽到 15s。
         await WaitUntilAsync(() => safety.Load() is null, TimeSpan.FromSeconds(15));
         Assert.Equal(ProductionRuntimeState.Running, service.Status.State);

@@ -1,3 +1,4 @@
+using VisionStudio.Api.Infrastructure;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using VisionStudio.Api;
@@ -114,7 +115,7 @@ public sealed class RunTraceLifecycleTests
     }
 
     private static TraceabilityStore Store(SqliteMetadataDatabase db, TempWebHostEnvironment env)
-        => new(db, env, Options.Create(new TraceRetentionOptions()));
+        => new(db, env, new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions()));
 
     private static WorkflowDefinition Workflow(int revision)
         => new("trace-lifecycle", "Trace Lifecycle",

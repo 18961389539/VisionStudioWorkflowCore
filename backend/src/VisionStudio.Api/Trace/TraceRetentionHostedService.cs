@@ -14,14 +14,14 @@ public sealed class TraceRetentionHostedService : BackgroundService
     private static readonly TimeSpan OrphanedRunAge = TimeSpan.FromHours(1);
 
     private readonly TraceabilityStore _traces;
-    private readonly TraceRetentionOptions _options;
+    private readonly IOptionsMonitor<TraceRetentionOptions> _optionsSource;
     private readonly ILogger<TraceRetentionHostedService> _logger;
     private readonly StorageMaintenanceCoordinator _maintenance;
 
-    public TraceRetentionHostedService(TraceabilityStore traces, IOptions<TraceRetentionOptions> options, ILogger<TraceRetentionHostedService> logger, StorageMaintenanceCoordinator maintenance)
+    public TraceRetentionHostedService(TraceabilityStore traces, IOptionsMonitor<TraceRetentionOptions> options, ILogger<TraceRetentionHostedService> logger, StorageMaintenanceCoordinator maintenance)
     {
         _traces = traces;
-        _options = options.Value;
+        _optionsSource = options;
         _logger = logger;
         _maintenance = maintenance;
     }
@@ -40,9 +40,10 @@ public sealed class TraceRetentionHostedService : BackgroundService
             _logger.LogWarning(ex, "Startup reconciliation of running trace records failed.");
         }
 
-        var interval = TimeSpan.FromMinutes(Math.Max(1, _options.CleanupIntervalMinutes));
         while (!stoppingToken.IsCancellationRequested)
         {
+            // 每轮重新读取清理周期（2026-12-01）：现场改 TraceRetention 后下一轮即生效，不必重启。
+            var interval = TimeSpan.FromMinutes(Math.Max(1, _optionsSource.CurrentValue.CleanupIntervalMinutes));
             try
             {
                 await Task.Delay(interval, stoppingToken);

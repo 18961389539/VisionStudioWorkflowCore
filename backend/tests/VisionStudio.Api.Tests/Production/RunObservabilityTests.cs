@@ -1,3 +1,4 @@
+using VisionStudio.Api.Infrastructure;
 using Microsoft.Extensions.Options;
 using VisionStudio.Api;
 using VisionStudio.Engine;
@@ -11,7 +12,7 @@ public sealed class RunObservabilityTests
     {
         using var env = new TempWebHostEnvironment();
         var db = new SqliteMetadataDatabase(env);
-        var traces = new TraceabilityStore(db, env, Options.Create(new TraceRetentionOptions { OkPreviewSampleEvery = 1000, OkReplaySampleEvery = 1000 }));
+        var traces = new TraceabilityStore(db, env, new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions { OkPreviewSampleEvery = 1000, OkReplaySampleEvery = 1000 }));
         var workflow = Workflow();
         var report = new NodeRunReport("n1", "test.observe", true, 4.0, new Dictionary<string, object?>(), ExecutionSequence: 1, StartOffsetMs: 1.5, EndOffsetMs: 5.5);
         await traces.RecordAsync(Result("timeline-run", 6.0, report), workflow, new RunTraceContext("Test", WorkflowHash: WorkflowFingerprint.Compute(workflow)), default);
@@ -34,7 +35,7 @@ public sealed class RunObservabilityTests
     {
         using var env = new TempWebHostEnvironment();
         var db = new SqliteMetadataDatabase(env);
-        var traces = new TraceabilityStore(db, env, Options.Create(new TraceRetentionOptions { OkPreviewSampleEvery = 1000, OkReplaySampleEvery = 1000 }));
+        var traces = new TraceabilityStore(db, env, new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions { OkPreviewSampleEvery = 1000, OkReplaySampleEvery = 1000 }));
         var workflow = Workflow();
         var hash = WorkflowFingerprint.Compute(workflow);
         var baselineDurations = new[] { 9d, 10d, 10d, 10.5d, 11d, 12d };

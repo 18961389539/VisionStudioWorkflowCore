@@ -159,7 +159,10 @@ public sealed class NodeCapabilityGapTests
             Sample("gap-quality", index == 2, index == 1 ? DeviceTagQuality.Bad : DeviceTagQuality.Good)));
         var result = await new DeviceWaitTagNode(manager).ExecuteAsync(
             new NodeExecutionContext(new Dictionary<string, VisionValue>()),
-            Node("device.waitTag", """{"deviceId":"gap-quality","tagId":"trigger","triggerMode":"Rising","qualityMode":"Good","onTimeout":"Continue","timeoutMs":150,"pollMs":10}"""),
+            // timeoutMs 600（原 150）：断言依赖"至少 2 次轮询 + 一次质量间隙"。
+            // 150ms/10ms 只有 15 个理论轮次，全量并行时线程池饥饿会让实际轮次掉到 1-2，
+            // 测试随机红。放宽窗口不改变被测语义（仍是超时退出 + 边基重置），只消除调度敏感性。
+            Node("device.waitTag", """{"deviceId":"gap-quality","tagId":"trigger","triggerMode":"Rising","qualityMode":"Good","onTimeout":"Continue","timeoutMs":600,"pollMs":10}"""),
             CancellationToken.None);
         Assert.False(result.Outputs["matched"].Require<bool>("matched"));
         Assert.True(result.Outputs["edgeBaselineResets"].Require<long>("edgeBaselineResets") >= 1);

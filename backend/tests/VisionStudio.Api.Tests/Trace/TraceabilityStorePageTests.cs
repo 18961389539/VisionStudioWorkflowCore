@@ -1,3 +1,4 @@
+using VisionStudio.Api.Infrastructure;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.DependencyInjection;
 using System.Net.Http.Json;
@@ -49,7 +50,7 @@ VALUES('run-with-reports', $started, 'job', 'job-1', 2, 'wf-1', '流程', 'Compl
         var env = new TempWebHostEnvironment();
         var db = new SqliteMetadataDatabase(env);
         await db.EnsureInitializedAsync();
-        var store = new TraceabilityStore(db, env, Options.Create(new TraceRetentionOptions()));
+        var store = new TraceabilityStore(db, env, new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions()));
         return (store, db);
     }
 

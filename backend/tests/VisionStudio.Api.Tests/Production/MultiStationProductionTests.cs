@@ -420,7 +420,7 @@ public sealed class MultiStationProductionTests
         var alarms = new AlarmStore(env);
         var configStore = new ProductionRuntimeConfigStore(env, config);
         var safetyStore = new DeviceActionSafetyStore(env, config, NullLogger<DeviceActionSafetyStore>.Instance);
-        var storage = new StorageCapacityService(env, db, Options.Create(new StorageMaintenanceOptions()));
+        var storage = new StorageCapacityService(env, db, new FixedOptionsMonitor<StorageMaintenanceOptions>(new StorageMaintenanceOptions()));
         var sync = new CameraSynchronizationService(
             new CameraSynchronizationGroupStore(db),
             new CameraSynchronizationRunStore(db),

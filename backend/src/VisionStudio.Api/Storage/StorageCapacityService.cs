@@ -14,11 +14,13 @@ public sealed class StorageCapacityService
     private readonly string _artifactRoot;
     private readonly string _backupRoot;
     private readonly SqliteMetadataDatabase _database;
-    private readonly StorageMaintenanceOptions _options;
+    private readonly IOptionsMonitor<StorageMaintenanceOptions> _optionsSource;
+    /// <summary>每次访问都取当前值（2026-12-01）：现场调容量阈值后无需重启即可生效。</summary>
+    private StorageMaintenanceOptions _options => _optionsSource.CurrentValue;
     private StorageCapacityStatus? _last;
     private long _artifactReservations;
 
-    public StorageCapacityService(IWebHostEnvironment env, SqliteMetadataDatabase database, IOptions<StorageMaintenanceOptions> options)
+    public StorageCapacityService(IWebHostEnvironment env, SqliteMetadataDatabase database, IOptionsMonitor<StorageMaintenanceOptions> options)
     {
         // R05：容量核算必须跟随实际数据根（VISIONSTUDIO_DATA_ROOT），否则发布后数据目录在包外时
         // 会量错卷、量错占用（甚至把整个打包目录算进来）。与 StorageBackupService/媒体服务同源。
@@ -27,7 +29,7 @@ public sealed class StorageCapacityService
         _artifactRoot = Path.Combine(_dataRoot, "artifacts");
         _backupRoot = Path.Combine(_dataRoot, "backups");
         _database = database;
-        _options = options.Value;
+        _optionsSource = options;
         Directory.CreateDirectory(_artifactRoot);
         Directory.CreateDirectory(_backupRoot);
     }

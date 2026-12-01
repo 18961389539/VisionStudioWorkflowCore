@@ -160,7 +160,7 @@ VALUES('validation-candidate','item-1','TRACE','case-lifecycle-one','NG','NG','T
     }
 
     private static TraceabilityStore NewTraceStore(SqliteMetadataDatabase db, TempWebHostEnvironment env)
-        => new(db, env, Options.Create(new TraceRetentionOptions { OkPreviewSampleEvery = 1000, OkReplaySampleEvery = 1000 }));
+        => new(db, env, new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions { OkPreviewSampleEvery = 1000, OkReplaySampleEvery = 1000 }));
 
     private static WorkflowDefinition Workflow() => new(
         "investigation-workflow",

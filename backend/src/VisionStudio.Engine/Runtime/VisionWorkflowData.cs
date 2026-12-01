@@ -54,8 +54,15 @@ public sealed partial class VisionWorkflowData : IDisposable
     private readonly ConcurrentDictionary<string, long> _nodeExecutionCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _loopConditionStartCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _loopGenerations = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, string> _loopEndTokens = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, bool> _loopBodyStarted = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>迭代 token 唯一性守卫（2026-12-01 拆出）：见 <see cref="LoopIterationGuard"/>。</summary>
+    private readonly LoopIterationGuard _loopTokens;
+
+    /// <summary>
+    /// <see cref="RunId"/> 是运行期才赋值的可变属性，<see cref="LoopGeneration"/> 依赖运行期台账，
+    /// 所以守卫用委托按需读取，而不是构造时快照。
+    /// </summary>
+    public VisionWorkflowData()
+        => _loopTokens = new LoopIterationGuard(() => RunId, LoopGeneration);
     private readonly ConcurrentDictionary<string, int> _forEachIterationIndices = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, bool> _forEachIterationFailed = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ConcurrentQueue<ForEachIterationFailure>> _forEachFailures = new(StringComparer.OrdinalIgnoreCase);
@@ -271,21 +278,16 @@ public sealed partial class VisionWorkflowData : IDisposable
     /// <summary>当前循环调用的代数（BeginLoop 递增）；用于构造不会被嵌套循环误撞的迭代 token。</summary>
     public int LoopGeneration(string nodeId) => _loopGenerations.TryGetValue(nodeId, out var value) ? value : 0;
 
-    /// <summary>一次迭代的稳定 token：运行 + 循环 + 代数 + 迭代号。</summary>
+    /// <summary>一次迭代的稳定 token：运行 + 循环 + 代数 + 迭代号。语义见 <see cref="LoopIterationGuard.Token"/>。</summary>
     public string LoopIterationToken(string loopNodeId, int iteration)
-        => $"{RunId ?? "run"}:{loopNodeId}:{LoopGeneration(loopNodeId)}:{iteration}";
+        => _loopTokens.Token(loopNodeId, iteration);
 
     /// <summary>
     /// 循环体首节点在产生任何副作用前登记本轮 token。LoopEnd 之后只核验这条登记：
     /// 重放的同一次迭代会在体首就被拒绝，不会先执行副作用再在 loopEnd 报重复。
     /// </summary>
     public void EnterLoopBodyIteration(string loopNodeId, int iteration)
-    {
-        var token = LoopIterationToken(loopNodeId, iteration);
-        if (!_loopBodyStarted.TryAdd(token, true))
-            throw new InvalidOperationException(
-                $"Loop '{loopNodeId}' iteration {iteration} was replayed: the body-start token '{token}' was already consumed; no body node was executed.");
-    }
+        => _loopTokens.EnterBody(loopNodeId, iteration);
 
     /// <summary>节点是否直接由指定循环的 body 端口进入（循环体首节点）。</summary>
     public bool IsLoopBodyEntry(string nodeId, string loopNodeId)
@@ -311,16 +313,7 @@ public sealed partial class VisionWorkflowData : IDisposable
     /// 说明旧迭代被重放，必须拒绝而不是再次进入循环体。
     /// </summary>
     public string RegisterLoopEndToken(string loopNodeId, int iteration)
-    {
-        var token = LoopIterationToken(loopNodeId, iteration);
-        if (!_loopBodyStarted.ContainsKey(token))
-            throw new InvalidOperationException(
-                $"flow.loopEnd '{loopNodeId}' iteration {iteration} has no body-start token; the loop body entry did not execute this iteration.");
-        if (!_loopEndTokens.TryAdd(token, loopNodeId))
-            throw new InvalidOperationException(
-                $"flow.loopEnd '{loopNodeId}' received a replayed iteration token '{token}'; the loop body must not re-enter a completed iteration.");
-        return token;
-    }
+        => _loopTokens.RegisterEnd(loopNodeId, iteration);
 
     /// <summary>forEach 失败台账上限：报告不能随 maxItems 线性增长。</summary>
     public const int MaxForEachFailureEntries = 100;

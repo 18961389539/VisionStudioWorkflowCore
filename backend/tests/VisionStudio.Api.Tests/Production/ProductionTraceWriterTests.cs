@@ -1,3 +1,4 @@
+using VisionStudio.Api.Infrastructure;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -106,7 +107,7 @@ public sealed class ProductionTraceWriterTests
     {
         using var env = new TempWebHostEnvironment();
         var db = new SqliteMetadataDatabase(env);
-        var traces = new TraceabilityStore(db, env, Options.Create(new TraceRetentionOptions { OkPreviewSampleEvery = 1, OkReplaySampleEvery = 1 }));
+        var traces = new TraceabilityStore(db, env, new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions { OkPreviewSampleEvery = 1, OkReplaySampleEvery = 1 }));
         var runs = new RunStore();
         using var source = new Mat(12, 16, MatType.CV_8UC1, Scalar.All(100));
         var images = RunImageArtifacts.Capture(source, source, "n", 1024);

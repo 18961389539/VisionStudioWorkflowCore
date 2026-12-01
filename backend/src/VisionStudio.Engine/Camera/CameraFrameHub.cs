@@ -119,6 +119,7 @@ public sealed class CameraFrameHub : IDisposable
 
     public void Clear()
     {
+        TaskCompletionSource<long>? signal;
         lock (_gate)
         {
             for (var i = 0; i < _ring.Length; i++)
@@ -128,7 +129,13 @@ public sealed class CameraFrameHub : IDisposable
             }
             _count = 0;
             _writeIndex = 0;
+            // 唤醒等待者（2026-12-01）：清空后旧序列号已作废，不会再有大千它的帧，
+            // 等待方不该白等满整个超时。用"取消"而不是伪造一个序列号——
+            // 调用方需要知道"没有拿到新帧"，而不是"来了一帧"。
+            signal = _nextPublished;
+            _nextPublished = NewSignal();
         }
+        signal.TrySetCanceled();
     }
 
     public void Dispose()

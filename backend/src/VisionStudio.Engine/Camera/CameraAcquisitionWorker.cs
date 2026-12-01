@@ -224,11 +224,16 @@ public sealed class CameraAcquisitionWorker : IAsyncDisposable
         bool enqueued = false;
         lock (_permitGate)
         {
-            if (_trigger.CurrentCount > 0)
+            // 判据是"是否已有未完成的下发"，不是信号计数（2026-12-01 修正）。
+            // 旧实现只在 _trigger.CurrentCount > 0 时并入，而在"信号已被采集循环取走、下发尚未返回"
+            // 的窗口里 CurrentCount 已归零 —— 此时会新建并覆盖 _pendingDispatch：前一个调用方的
+            // 完成任务从此无人置位，而本方法没有 CancellationToken，调用方将永久挂起
+            //（DrainTrigger 也只取消当前那一个）。这也与本方法注释声明的"并入同一次下发"不符。
+            if (_pendingDispatch is not null)
             {
                 // 已有待处理触发：并入同一次下发；本许可立即释放（与 Signal 合并语义一致）。
                 dispatchPermit?.Dispose();
-                dispatch = _pendingDispatch?.Task ?? Task.CompletedTask;
+                dispatch = _pendingDispatch.Task;
             }
             else
             {
