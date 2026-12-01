@@ -285,6 +285,35 @@ public sealed class AlarmStore
     }
 
     /// <summary>
+    /// 撤销确认（2026-12-01）：误点确认后把报警放回“待确认”，不改变活动/恢复状态。
+    /// 只清确认标记与时间；撤销本身由接口层写入审计（操作者、时间与目标报警）。
+    /// </summary>
+    public async Task<AlarmRecord> UnacknowledgeAsync(string id, CancellationToken ct)
+    {
+        await EnsureLegacyImportedAsync(ct);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await _dbFactory.BeginImmediateTransactionAsync(db, ct);
+        try
+        {
+            var entity = await db.Alarms
+                .AsTracking()
+                .FirstOrDefaultAsync(x => x.Id == id, ct)
+                ?? throw new ApiNotFoundException($"Alarm '{id}' does not exist.");
+
+            entity.Acknowledged = false;
+            entity.AcknowledgedAt = null;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return ToRecord(entity);
+        }
+        catch
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// 保留策略的事务内版本：活动报警全留，已恢复报警只留最新到上限。
     /// 与 <see cref="TrimToRetention"/> 同口径，避免把上限条记录读进内存。
     /// </summary>

@@ -4,6 +4,9 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace VisionStudio.Api.Endpoints;
 
+/// <summary>操作员呼叫工程师 / 交接班备注的请求体。</summary>
+public sealed record OperatorCallRequest(string? Message = null, string? StationId = null);
+
 public static class ProductionEndpoints
 {
     public static IEndpointRouteBuilder MapProductionEndpoints(this IEndpointRouteBuilder app)
@@ -133,6 +136,29 @@ public static class ProductionEndpoints
 
         app.MapPost("/api/alarms/{id}/ack", async (string id, AlarmStore alarms, CancellationToken ct) =>
             Results.Ok(await alarms.AcknowledgeAsync(id, ct))).Produces<AlarmRecord>().RequireOperator("alarm.ack", "alarm");
+
+        // 误确认撤销：只回退确认标记，不改活动状态；审计动作单独记为 alarm.unack。
+        app.MapPost("/api/alarms/{id}/unack", async (string id, AlarmStore alarms, CancellationToken ct) =>
+            Results.Ok(await alarms.UnacknowledgeAsync(id, ct))).Produces<AlarmRecord>().RequireOperator("alarm.unack", "alarm");
+
+        // 操作员呼叫工程师：创建一条 Error 报警，工程师在告警列表/大屏可见；处理完后可标记恢复。
+        app.MapPost("/api/alarms/operator-call", async (OperatorCallRequest request, HttpContext http, AlarmStore alarms, CancellationToken ct) =>
+        {
+            var message = (request.Message ?? string.Empty).Trim();
+            if (message.Length == 0) message = "Operator requested engineering support.";
+            if (message.Length > 500) message = message[..500];
+            var source = AlarmSourceForStation(request.StationId) ?? "ProductionRuntime";
+            AuditContext.SetTarget(http, message);
+            return Results.Ok(await alarms.RaiseAsync("OPERATOR-CALL", AlarmSeverity.Error, source, message, null, ct));
+        }).Produces<AlarmRecord>().RequireOperator("alarm.operator-call", "alarm");
+
+        app.MapPost("/api/alarms/operator-call/resolve", async (OperatorCallRequest request, HttpContext http, AlarmStore alarms, CancellationToken ct) =>
+        {
+            var source = AlarmSourceForStation(request.StationId) ?? "ProductionRuntime";
+            AuditContext.SetTarget(http, source);
+            await alarms.RecoverAsync("OPERATOR-CALL", source, ct);
+            return Results.NoContent();
+        }).RequireOperator("alarm.operator-call.resolve", "alarm");
 
         // --- 本机多工位并行生产端点 ---
 

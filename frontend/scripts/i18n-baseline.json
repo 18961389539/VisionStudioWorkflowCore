@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-11-26",
-  "messageKeys": 636,
-  "inlineBilingual": 151,
-  "hardcoded": 4163,
+  "generatedAt": "2026-12-01",
+  "messageKeys": 663,
+  "inlineBilingual": 357,
+  "hardcoded": 4056,
   "files": [
     {
       "file": "src/components/NodeConfigurationDialogView.tsx",
@@ -50,24 +50,19 @@
       "inlineBilingual": 0
     },
     {
-      "file": "src/components/CameraPanel.tsx",
-      "hardcoded": 98,
-      "inlineBilingual": 0
-    },
-    {
       "file": "src/components/CalibrationHandEyeWizard.tsx",
       "hardcoded": 97,
       "inlineBilingual": 0
     },
     {
       "file": "src/appEditorMenus.tsx",
-      "hardcoded": 92,
-      "inlineBilingual": 0
+      "hardcoded": 91,
+      "inlineBilingual": 2
     },
     {
       "file": "src/components/DatasetValidationPanel.tsx",
       "hardcoded": 91,
-      "inlineBilingual": 0
+      "inlineBilingual": 5
     },
     {
       "file": "src/components/CameraDiagnosticsTab.tsx",
@@ -102,6 +97,11 @@
     {
       "file": "src/components/RobotPanel.tsx",
       "hardcoded": 64,
+      "inlineBilingual": 0
+    },
+    {
+      "file": "src/components/CameraPanel.tsx",
+      "hardcoded": 63,
       "inlineBilingual": 0
     },
     {
@@ -232,7 +232,7 @@
     {
       "file": "src/components/NodeConfigurationDialog.tsx",
       "hardcoded": 28,
-      "inlineBilingual": 0
+      "inlineBilingual": 3
     },
     {
       "file": "src/components/StoragePanel.tsx",
@@ -257,15 +257,10 @@
     {
       "file": "src/components/ShortcutHelpModal.tsx",
       "hardcoded": 25,
-      "inlineBilingual": 0
+      "inlineBilingual": 3
     },
     {
       "file": "src/components/MatchingAutoTunePanel.tsx",
-      "hardcoded": 24,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/OperatorDashboard.tsx",
       "hardcoded": 24,
       "inlineBilingual": 0
     },
@@ -282,7 +277,7 @@
     {
       "file": "src/EditorShell.tsx",
       "hardcoded": 23,
-      "inlineBilingual": 0
+      "inlineBilingual": 6
     },
     {
       "file": "src/components/TemplateAssetTable.tsx",
@@ -375,11 +370,6 @@
       "inlineBilingual": 0
     },
     {
-      "file": "src/components/OperatorLayoutDialog.tsx",
-      "hardcoded": 15,
-      "inlineBilingual": 0
-    },
-    {
       "file": "src/metrologyObjects.ts",
       "hardcoded": 15,
       "inlineBilingual": 0
@@ -391,11 +381,6 @@
     },
     {
       "file": "src/components/CameraRegistrationTab.tsx",
-      "hardcoded": 14,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/OperatorInspectionPreview.tsx",
       "hardcoded": 14,
       "inlineBilingual": 0
     },
@@ -432,7 +417,7 @@
     {
       "file": "src/components/ErrorBoundary.tsx",
       "hardcoded": 11,
-      "inlineBilingual": 0
+      "inlineBilingual": 1
     },
     {
       "file": "src/caliperEdgeDiagnostics.ts",
@@ -461,16 +446,6 @@
     },
     {
       "file": "src/components/ExecutionStatus.tsx",
-      "hardcoded": 9,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/OnboardingCard.tsx",
-      "hardcoded": 9,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/OperatorAlarmQueue.tsx",
       "hardcoded": 9,
       "inlineBilingual": 0
     },
@@ -535,14 +510,14 @@
       "inlineBilingual": 22
     },
     {
-      "file": "src/components/EditorBottomDock.tsx",
-      "hardcoded": 6,
-      "inlineBilingual": 8
-    },
-    {
       "file": "src/components/InstanceSegmentationPackagePicker.tsx",
       "hardcoded": 6,
       "inlineBilingual": 0
+    },
+    {
+      "file": "src/components/OperatorDashboard.tsx",
+      "hardcoded": 6,
+      "inlineBilingual": 21
     },
     {
       "file": "src/switchPorts.ts",
@@ -595,6 +570,11 @@
       "inlineBilingual": 0
     },
     {
+      "file": "src/components/EditorBottomDock.tsx",
+      "hardcoded": 3,
+      "inlineBilingual": 18
+    },
+    {
       "file": "src/components/ImageViewerStage.tsx",
       "hardcoded": 3,
       "inlineBilingual": 0
@@ -627,11 +607,6 @@
     {
       "file": "src/useCatalogState.ts",
       "hardcoded": 3,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/DataErrorAlert.tsx",
-      "hardcoded": 2,
       "inlineBilingual": 0
     },
     {
@@ -680,11 +655,6 @@
       "inlineBilingual": 0
     },
     {
-      "file": "src/apiErrors.ts",
-      "hardcoded": 1,
-      "inlineBilingual": 0
-    },
-    {
       "file": "src/App.tsx",
       "hardcoded": 1,
       "inlineBilingual": 0
@@ -725,6 +695,21 @@
       "inlineBilingual": 0
     },
     {
+      "file": "src/alarmGuidance.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 33
+    },
+    {
+      "file": "src/alarmText.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 26
+    },
+    {
+      "file": "src/apiErrors.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 11
+    },
+    {
       "file": "src/components/CanvasDraftRecovery.tsx",
       "hardcoded": 0,
       "inlineBilingual": 4
@@ -733,6 +718,41 @@
       "file": "src/components/CanvasLayoutToolbar.tsx",
       "hardcoded": 0,
       "inlineBilingual": 7
+    },
+    {
+      "file": "src/components/DataErrorAlert.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 1
+    },
+    {
+      "file": "src/components/OnboardingCard.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 13
+    },
+    {
+      "file": "src/components/OperatorHandoffBar.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 24
+    },
+    {
+      "file": "src/components/OperatorInspectionPreview.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 15
+    },
+    {
+      "file": "src/components/OperatorLayoutDialog.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 15
+    },
+    {
+      "file": "src/components/ParameterReuseDialog.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 11
+    },
+    {
+      "file": "src/components/ProblemAlert.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 6
     },
     {
       "file": "src/components/SwitchCaseEditor.tsx",

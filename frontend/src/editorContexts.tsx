@@ -90,6 +90,8 @@ export type EditorLayoutValue = {
   locale: string;
 };
 
+import type { OnboardingProgress } from './useOnboardingProgress';
+
 export type EditorRunValue = {
   result: RunResult | undefined;
   resultStale: boolean;
@@ -110,6 +112,7 @@ export type EditorRunValue = {
   /** 首次上手引导：仅在画布已有节点时显示——空画布已经有更聚焦的空态引导。 */
   onboarding?: {
     open: boolean;
+    progress?: OnboardingProgress;
     onClose: () => void;
     onOpenTemplates: () => void;
     onOpenCameras: () => void;

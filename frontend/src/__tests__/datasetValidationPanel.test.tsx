@@ -151,4 +151,30 @@ describe('dataset validation panel', () => {
     expect(startBody).toEqual({ sourceWorkflowRunId: 'designer-current', workflow: tuningWorkflow });
     expect(await screen.findByText('V2 验证通过并已自动关联')).toBeInTheDocument();
   });
+
+  it('批量验证从运行中变为完成时弹出完成提醒', async () => {
+    let runListCalls = 0;
+    const running = tuningRun('A', 'batch-1', 'Running');
+    const completed = tuningRun('A', 'batch-1', 'Completed');
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/validation/datasets') return Promise.resolve(jsonResponse([tuningDataset('A').dataset]));
+      if (url === '/api/traces?take=500' || url === '/api/media/items?take=500') return Promise.resolve(jsonResponse([]));
+      if (url === '/api/validation/datasets/A') return Promise.resolve(jsonResponse(tuningDataset('A')));
+      if (url === '/api/validation/datasets/A/runs') {
+        runListCalls += 1;
+        return Promise.resolve(jsonResponse([runListCalls === 1 ? running : completed]));
+      }
+      if (url === '/api/validation/runs/batch-1?includeResults=true') {
+        return Promise.resolve(jsonResponse(runListCalls === 1 ? running : completed));
+      }
+      return Promise.resolve(jsonResponse({}));
+    }));
+
+    render(<DatasetValidationPanel open onClose={() => undefined} />);
+    await flush();
+
+    expect(await screen.findByText('批量验证完成', {}, { timeout: 3500 })).toBeInTheDocument();
+    expect(screen.getByText(/准确率 100.0%/)).toBeInTheDocument();
+  });
 });

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AutoComplete, Button, Empty, Input, InputNumber, Select, Switch, Tag, Tooltip } from 'antd';
 import type { Node } from '@xyflow/react';
 import type { CameraDescriptor, DeviceDescriptor, MediaSourceDescriptor, NodeCatalogItem, ParameterDescriptor, RobotDescriptor, VisionRoi } from '../types';
@@ -33,6 +33,8 @@ type Props = {
   previewBusy?: boolean;
   scriptPreview?: ScriptPreviewReport;
   scriptPreviewBlockedReason?: string;
+  /** 从校验问题跳转过来时，滚动并短暂高亮指定参数；tick 用于重复定位同一参数。 */
+  focusParameter?: { name: string; tick: number };
 };
 
 /** 参数表格超过这个数量才提供筛选框，短表单直接浏览更快。 */
@@ -179,7 +181,9 @@ function buildSections(catalogItem?: NodeCatalogItem): Section[] {
 }
 
 export default function PropertyPanel({ node, catalogItem, onChange, disabled = false, onLocateRoi, roiFields, hiddenParameterNames, connectedInputPorts,
-  onRunPreview, onOpenResourcePanel, previewBusy, scriptPreview, scriptPreviewBlockedReason }: Props) {
+  onRunPreview, onOpenResourcePanel, previewBusy, scriptPreview, scriptPreviewBlockedReason, focusParameter }: Props) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [focusedParameter, setFocusedParameter] = useState<string>();
   const sections = useMemo(() => buildSections(catalogItem ? { ...catalogItem,
     parameters: catalogItem.parameters.map(parameter => parameterPresentation(parameter, catalogItem.parameters,
       (node?.data.parameters ?? {}) as Record<string, unknown>)) } : undefined), [catalogItem, node?.data.parameters]);
@@ -193,7 +197,19 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
   const [resourceLoading, setResourceLoading] = useState<Partial<Record<'camera' | 'device' | 'robot' | 'media', boolean>>>({});
   const [deviceDescriptors, setDeviceDescriptors] = useState<DeviceDescriptor[]>([]);
   const [resourceRetry, setResourceRetry] = useState(0);
-  useEffect(() => { setParameterFilter(''); setShowAdvanced(false); setResetUndoSnapshot(undefined); }, [node?.id, catalogItem?.type]);
+  useEffect(() => { setParameterFilter(''); setShowAdvanced(false); setResetUndoSnapshot(undefined); setFocusedParameter(undefined); }, [node?.id, catalogItem?.type]);
+  useEffect(() => {
+    if (!focusParameter) return;
+    setShowAdvanced(true);
+    setFocusedParameter(focusParameter.name);
+    const highlightTimer = window.setTimeout(() => setFocusedParameter(undefined), 2_600);
+    const scrollTimer = window.setTimeout(() => {
+      const target = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('[data-parameter]') ?? [])
+        .find((element) => element.dataset.parameter === focusParameter.name);
+      target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    }, 0);
+    return () => { window.clearTimeout(highlightTimer); window.clearTimeout(scrollTimer); };
+  }, [focusParameter]);
   useEffect(() => {
     if (!catalogItem) return;
     const names = new Set(catalogItem.parameters.map((parameter) => parameter.name));
@@ -440,8 +456,10 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
       && parameter.defaultValue !== undefined
       && !sameValue(parameters[parameter.name], parameter.defaultValue);
     const issue = paramIssues.get(parameter.name);
+    const focused = focusedParameter === parameter.name;
     return (
-      <div className={`property-row${wide ? ' wide' : ''}`} key={parameter.name}>
+      <div className={`property-row${wide ? ' wide' : ''}`} key={parameter.name} data-parameter={parameter.name}
+        style={focused ? { outline: '2px solid var(--vs-accent)', outlineOffset: -2, borderRadius: 4, background: 'var(--vs-accent-soft)' } : undefined}>
         <label>
           <span className="property-label-text">
             <span className="property-label-name">
@@ -485,7 +503,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
   };
 
   return (
-    <div className="property-panel">
+    <div className="property-panel" ref={panelRef}>
       {disabled && (
         <div className="property-frozen-note">运行/调试进行中：参数编辑已冻结，结果对应提交时的流程；结束后可继续编辑。</div>
       )}
@@ -524,7 +542,9 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
           if (value === undefined && !field.showEmpty) return null;
           const roi = isVisionRoi(value) ? value : undefined;
           const roiIssue = value === undefined ? undefined : roiConfigurationIssue(value, field.label, 1024);
-          return <div className="roi-property" key={field.key}>
+          const roiFocused = focusedParameter === field.key;
+          return <div className="roi-property" key={field.key} data-parameter={field.key}
+            style={roiFocused ? { outline: '2px solid var(--vs-accent)', outlineOffset: -2, borderRadius: 4, background: 'var(--vs-accent-soft)' } : undefined}>
             <div className="roi-property-title">
               <span>{field.label}</span>
               {onLocateRoi && <button type="button" className="text-button" disabled={disabled}

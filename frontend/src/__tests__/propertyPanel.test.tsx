@@ -184,6 +184,17 @@ describe('PropertyPanel parameter tiers', () => {
     expect(screen.getByRole('spinbutton', { name: '参数 10' })).toBeTruthy();
     expect(screen.getByText('1/12 个参数')).toBeTruthy();
   });
+
+  it('reveals and highlights a parameter requested by a validation issue', async () => {
+    const node: Node = { id: 'tiered', position: { x: 0, y: 0 }, data: { parameters: {} } };
+    const { container } = render(<PropertyPanel node={node} catalogItem={tieredCatalog} onChange={vi.fn()}
+      focusParameter={{ name: 'field10', tick: 1 }} />);
+
+    expect(await screen.findByRole('spinbutton', { name: '参数 10' })).toBeTruthy();
+    const row = container.querySelector('[data-parameter="field10"]');
+    expect(row).toBeTruthy();
+    expect(row?.getAttribute('style') ?? '').toContain('--vs-accent');
+  });
 });
 
 

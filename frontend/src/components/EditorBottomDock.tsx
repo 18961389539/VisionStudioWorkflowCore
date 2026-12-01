@@ -3,7 +3,8 @@
  * （运行结果 / 校验问题 / 运行观测，折叠态标签条保留为展开入口）。
  * 从 App.tsx 拆出（巨型组件拆分，2026-10-23）；纯展示组件，JSX 与原实现逐行一致。
  */
-import { Button, Empty, Segmented, Tag } from 'antd';
+import { Button, Checkbox, Empty, Segmented, Tag } from 'antd';
+import { useMemo, useState } from 'react';
 import SplitHandle from './SplitHandle';
 import RunPanel from './RunPanel';
 import RunObservabilityPanel from './RunObservabilityPanel';
@@ -42,6 +43,71 @@ export default function EditorBottomDock({
 }: EditorBottomDockProps) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const [issueFilter, setIssueFilter] = useState<'all' | 'errors'>('all');
+  const [groupByNode, setGroupByNode] = useState(false);
+  const [activeIssueId, setActiveIssueId] = useState<string>();
+  const errorCount = validationIssues.filter((issue) => issue.severity === 'error').length;
+  const filteredIssues = useMemo(
+    () => issueFilter === 'errors' ? validationIssues.filter((issue) => issue.severity === 'error') : validationIssues,
+    [validationIssues, issueFilter]
+  );
+  const locatableIssues = useMemo(
+    () => filteredIssues.filter((issue) => Boolean(issue.nodeId || issue.edgeId)),
+    [filteredIssues]
+  );
+  const activeIndex = activeIssueId ? locatableIssues.findIndex((issue) => issue.id === activeIssueId) : -1;
+  const focusIssue = (issue: WorkflowIssue) => {
+    setActiveIssueId(issue.id);
+    locateIssue(issue);
+  };
+  const nextIssue = () => {
+    if (locatableIssues.length === 0) return;
+    focusIssue(locatableIssues[(activeIndex + 1) % locatableIssues.length]);
+  };
+  const groupedIssues = useMemo(() => {
+    if (!groupByNode) return [];
+    const groups = new Map<string, WorkflowIssue[]>();
+    for (const issue of filteredIssues) {
+      const key = issue.nodeId ?? '__unlinked__';
+      const list = groups.get(key);
+      if (list) list.push(issue); else groups.set(key, [issue]);
+    }
+    return [...groups.entries()];
+  }, [filteredIssues, groupByNode]);
+
+  const renderIssue = (issue: WorkflowIssue) => {
+    const locatable = Boolean(issue.nodeId || issue.edgeId);
+    const warning = issue.severity === 'warning';
+    const active = activeIssueId === issue.id;
+    const location = issue.edgeId
+      ? `${text('连线', 'Edge')} ${issue.edgeId}`
+      : issue.nodeId ? `${text('节点', 'Node')} ${nodeLabels[issue.nodeId] ?? issue.nodeId}` : '';
+    return <div
+      key={issue.id}
+      role={locatable ? 'button' : undefined}
+      tabIndex={locatable ? 0 : undefined}
+      aria-current={active ? 'true' : undefined}
+      onClick={() => { if (locatable) focusIssue(issue); }}
+      onKeyDown={(event) => {
+        if (locatable && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); focusIssue(issue); }
+      }}
+      title={locatable ? text('点击定位到节点/连线', 'Click to locate the node or edge') : text('该问题无法自动定位，请根据描述排查', 'This issue cannot be located automatically; use the description')}
+      style={{
+        display: 'flex', gap: 6, alignItems: 'flex-start', padding: '4px 6px', borderRadius: 6,
+        cursor: locatable ? 'pointer' : 'default', fontSize: 12, lineHeight: 1.55,
+        background: active ? 'var(--vs-accent-soft)' : undefined,
+        boxShadow: active ? 'inset 2px 0 0 var(--vs-accent)' : undefined
+      }}
+    >
+      <Tag color={warning ? 'gold' : issue.source === 'server' ? 'red' : 'orange'} style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+        {warning ? text('提示', 'Warning') : issue.source === 'server' ? text('编译器', 'Compiler') : text('预检', 'Precheck')}
+      </Tag>
+      <span>
+        {issue.message}
+        {locatable && <small style={{ color: 'var(--vs-text-4)' }}>（{location}）</small>}
+      </span>
+    </div>;
+  };
   return (
     <>
       <SplitHandle
@@ -104,26 +170,31 @@ export default function EditorBottomDock({
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('点击顶部“校验”检查流程；发现的问题将显示在这里，点击可定位到画布', 'Click "Validate" above to check the workflow; issues will appear here')} />
           ) : (
             <div className="bottom-issues">
-              {validationIssues.map((issue) => {
-                const locatable = Boolean(issue.nodeId || issue.edgeId);
-                const warning = issue.severity === 'warning';
-                return (
-                  <div
-                    key={issue.id}
-                    onClick={() => locateIssue(issue)}
-                    title={locatable ? '点击定位到节点/连线' : '该问题无法自动定位，请根据描述排查'}
-                    style={{ display: 'flex', gap: 6, alignItems: 'flex-start', padding: '4px 6px', borderRadius: 6, cursor: locatable ? 'pointer' : 'default', fontSize: 12, lineHeight: 1.55 }}
-                  >
-                    <Tag color={warning ? 'gold' : issue.source === 'server' ? 'red' : 'orange'} style={{ marginInlineEnd: 0, flexShrink: 0 }}>
-                      {warning ? '提示' : issue.source === 'server' ? '编译器' : '预检'}
-                    </Tag>
-                    <span>
-                      {issue.message}
-                      {locatable && <small style={{ color: 'var(--vs-text-4)' }}>{issue.edgeId ? `（连线 ${issue.edgeId}）` : `（节点 ${issue.nodeId}）`}</small>}
-                    </span>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '4px 6px', marginBottom: 4, borderBottom: '1px solid var(--vs-border-subtle)' }}>
+                <Segmented size="small" value={issueFilter} onChange={(value) => setIssueFilter(value as 'all' | 'errors')}
+                  options={[
+                    { label: text('全部', 'All'), value: 'all' },
+                    { label: `${text('仅错误', 'Errors')}${errorCount > 0 ? ` · ${errorCount}` : ''}`, value: 'errors' }
+                  ]} />
+                <Checkbox checked={groupByNode} onChange={(event) => setGroupByNode(event.target.checked)}>
+                  {text('按节点分组', 'Group by node')}
+                </Checkbox>
+                <Button size="small" disabled={locatableIssues.length === 0} onClick={nextIssue}>
+                  {text('下一条问题', 'Next issue')}
+                </Button>
+                {activeIndex >= 0 && <span style={{ fontSize: 11, color: 'var(--vs-text-4)' }}>{activeIndex + 1}/{locatableIssues.length}</span>}
+              </div>
+              {filteredIssues.length === 0 ? (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('当前筛选下没有问题', 'No issues match this filter')} />
+              ) : groupByNode ? (
+                groupedIssues.map(([key, issues]) => <div key={key}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 6px 2px', fontSize: 11, fontWeight: 600, color: 'var(--vs-text-3)' }}>
+                    {key === '__unlinked__' ? text('未关联节点', 'Unlinked') : `${text('节点', 'Node')} · ${nodeLabels[key] ?? key}`}
+                    <span style={{ fontWeight: 400, color: 'var(--vs-text-4)' }}>{issues.length}</span>
                   </div>
-                );
-              })}
+                  {issues.map(renderIssue)}
+                </div>)
+              ) : filteredIssues.map(renderIssue)}
             </div>
           )
         )}

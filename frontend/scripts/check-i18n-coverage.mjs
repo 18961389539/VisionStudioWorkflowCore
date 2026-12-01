@@ -31,8 +31,9 @@ const baselinePath = path.join(root, 'scripts/i18n-baseline.json');
 const CJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
 const SKIP_DIRS = new Set(['__tests__', 'generated', 'demos']);
 // 词表文件本身就是「已翻译」的载体，不能被算成缺口；
+// pinyinInitials.ts 是按汉字生成的首字母数据表，不是 UI 文案。
 // 其余 i18n 运行时文件（provider / index / lang / catalog）仍参与统计。
-const SKIP_FILES = new Set(['testSetup.ts', 'vite-env.d.ts', 'messages.ts', 'catalog.zh.ts', 'catalogLabels.ts']);
+const SKIP_FILES = new Set(['testSetup.ts', 'vite-env.d.ts', 'messages.ts', 'catalog.zh.ts', 'catalogLabels.ts', 'pinyinInitials.ts']);
 
 function* walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

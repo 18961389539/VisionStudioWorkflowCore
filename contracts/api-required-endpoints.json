@@ -130,6 +130,14 @@
       "method": "post"
     },
     {
+      "path": "/api/alarms/operator-call",
+      "method": "post"
+    },
+    {
+      "path": "/api/alarms/operator-call/resolve",
+      "method": "post"
+    },
+    {
       "path": "/api/host-mode",
       "method": "get"
     },

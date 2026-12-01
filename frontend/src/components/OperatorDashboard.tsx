@@ -1,10 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Alert, Button } from 'antd';
 import type { ContractDto, ProductionRuntimeStatus } from '../types';
 import { apiFetch } from '../apiClient';
 import { responseErrorMessage } from '../apiErrors';
 import { production } from '../endpoints';
-import { localizeStatus } from '../i18n';
+import type { Lang } from '../i18n';
+import { useI18n } from '../i18n/provider';
+import { alarmText } from '../alarmText';
+import { useCriticalAlarmSound } from '../useCriticalAlarmSound';
 import { productionDemoEnabled } from '../productionDemoData';
 const OperatorInspectionPreview = lazy(() => import('./OperatorInspectionPreview'));
 
@@ -12,10 +15,16 @@ export type Layout = ContractDto<'OperatorLayout'>;
 export type Widget = ContractDto<'OperatorWidget'>;
 // 与后端 OperatorLayout.Default 保持一致（后端才是默认值的真相源，这里只做读取失败时的兜底）
 const defaultLayout: Layout = { title: null, widgets: ['Result', 'Counts', 'Timing', 'Alarms'] };
-const demoLayout: Layout = { title: '操作员工作台 · 仿真', widgets: ['Result', 'Counts', 'Timing', 'Alarms', 'Preview'] };
-export const widgetLabels: Record<Widget, string> = {
-  Result: '最近判定', Counts: '产量与良率', Timing: '检测节拍', Alarms: '活动告警', Preview: '最近检验留图',
+const demoLayout: Layout = { title: null, widgets: ['Result', 'Counts', 'Timing', 'Alarms', 'Preview'] };
+const textOf = (zh: string, en: string): { zh: string; en: string } => ({ zh, en });
+export const widgetLabels: Record<Widget, { zh: string; en: string }> = {
+  Result: textOf('最近判定', 'Latest result'),
+  Counts: textOf('产量与良率', 'Counts and yield'),
+  Timing: textOf('检测节拍', 'Cycle time'),
+  Alarms: textOf('活动告警', 'Active alarms'),
+  Preview: textOf('最近检验留图', 'Latest inspection image')
 };
+export const widgetLabel = (widget: Widget, lang: Lang) => widgetLabels[widget][lang];
 
 export function isLayout(value: unknown): value is Layout {
   if (typeof value !== 'object' || value === null) return false;
@@ -26,7 +35,8 @@ export function isLayout(value: unknown): value is Layout {
     && new Set(layout.widgets).size === layout.widgets.length;
 }
 
-export function useOperatorLayout(jobId?: string) {
+export function useOperatorLayout(jobId?: string, lang: Lang = 'zh') {
+  const text = useCallback((zh: string, en: string) => (lang === 'en' ? en : zh), [lang]);
   const [snapshot, setSnapshot] = useState<{ layout: Layout; revision: string }>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -34,7 +44,7 @@ export function useOperatorLayout(jobId?: string) {
     if (!jobId) return;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
-      setError('操作员布局读取超时');
+      setError(text('操作员布局读取超时', 'Operator layout read timed out'));
       controller.abort();
     }, 5_000);
     setSnapshot(undefined);
@@ -42,17 +52,17 @@ export function useOperatorLayout(jobId?: string) {
     void (async () => {
       try {
         const response = await apiFetch(production.operatorLayout(jobId), { signal: controller.signal });
-        if (!response.ok) throw new Error(await responseErrorMessage(response, '操作员布局读取失败'));
+        if (!response.ok) throw new Error(await responseErrorMessage(response, text('操作员布局读取失败', 'Failed to read operator layout'), lang));
         const layout: unknown = await response.json();
         const revision = response.headers.get('ETag');
-        if (!revision || !isLayout(layout)) throw new Error('操作员布局响应无效');
+        if (!revision || !isLayout(layout)) throw new Error(text('操作员布局响应无效', 'Invalid operator layout response'));
         if (!controller.signal.aborted) setSnapshot({ layout, revision });
       } catch (reason) {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '操作员布局读取失败');
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : text('操作员布局读取失败', 'Failed to read operator layout'));
       } finally { window.clearTimeout(timeout); }
     })();
     return () => { window.clearTimeout(timeout); controller.abort(); };
-  }, [jobId, attempt]);
+  }, [jobId, attempt, lang, text]);
   return { snapshot, error, reload: () => setAttempt((value) => value + 1) };
 }
 
@@ -71,7 +81,12 @@ type DashboardProps = {
 };
 
 export function OperatorDashboard({ jobId, stationId, status, statusFresh, alarmSummary, alarmFresh, onEdit, kiosk = false, lastUpdatedAt }: DashboardProps) {
-  const { snapshot, error, reload } = useOperatorLayout(jobId);
+  const { lang, dateLocale, localizeStatus } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const copy = alarmText(lang);
+  const { snapshot, error, reload } = useOperatorLayout(jobId, lang);
+  // 只在告警统计新鲜时跟踪严重告警数量：过期数据不补响，也不因重新连上而误响。
+  const alarmSound = useCriticalAlarmSound(alarmFresh ? alarmSummary?.criticalCount : undefined);
   const simulation = productionDemoEnabled && !jobId;
   const layout = snapshot?.layout ?? (simulation ? demoLayout : defaultLayout);
   // status 是最后一次成功读取的值（失败不会清空它）。过期时保留数字并明示"这是几点钟的数据"，
@@ -88,44 +103,57 @@ export function OperatorDashboard({ jobId, stationId, status, statusFresh, alarm
   const alarmPending = alarmFresh ? alarmSummary?.pendingCount ?? 0 : 0;
   const alarmSeverity = alarmActive === undefined ? undefined
     : alarmCritical > 0 ? 'critical' : alarmActive > 0 ? 'warning' : undefined;
-  return <section className="operator-dashboard" aria-label="操作员工作台" data-kiosk={kiosk || undefined}
+  const title = layout.title ?? (simulation
+    ? text('操作员工作台 · 仿真', 'Operator workstation · demo')
+    : text('操作员工作台', 'Operator workstation'));
+  return <section className="operator-dashboard" aria-label={title} data-kiosk={kiosk || undefined}
     data-stale={stale || undefined}>
     <div className="workstation-heading">
-      <h2>{layout.title ?? '操作员工作台'}</h2>
-      {onEdit && <Button onClick={onEdit}>配置操作员界面</Button>}
+      <h2>{title}</h2>
+      {onEdit && <Button onClick={onEdit}>{text('配置操作员界面', 'Configure operator screen')}</Button>}
     </div>
     {stale && <Alert type="error" showIcon
-      title={<span style={kiosk ? { fontSize: 'clamp(16px, 2vmin, 34px)' } : undefined}>数据已过期</span>}
+      title={<span style={kiosk ? { fontSize: 'clamp(16px, 2vmin, 34px)' } : undefined}>{text('数据已过期', 'Data is stale')}</span>}
       description={<span style={kiosk ? { fontSize: 'clamp(14px, 1.7vmin, 28px)' } : undefined}>
-        数字为 {lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString('zh-CN') : '未知时间'} 的最后一次读取值，不是实时值
+        {text(
+          `数字为 ${lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString(dateLocale) : '未知时间'} 的最后一次读取值，不是实时值`,
+          `Values are the last reading at ${lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString(dateLocale) : 'an unknown time'}, not live data.`
+        )}
       </span>} />}
     {/* kiosk 是车间大屏：布局读取失败时静默回落默认布局，不把技术性错误挂到操作员面前。 */}
-    {error && !kiosk && <Alert type="warning" showIcon title="当前使用默认布局" description={error}
-      action={<Button size="small" onClick={reload}>重新加载</Button>} />}
-    {previousSession && <div className="station-secondary">判定、产量和节拍来自上次生产会话。</div>}
+    {error && !kiosk && <Alert type="warning" showIcon title={text('当前使用默认布局', 'Using the default layout')} description={error}
+      action={<Button size="small" onClick={reload}>{text('重新加载', 'Reload')}</Button>} />}
+    {previousSession && <div className="station-secondary">{text('判定、产量和节拍来自上次生产会话。', 'Result, counts, and cycle time are from the previous production session.')}</div>}
     {/* 过期时整体降饱和：数字仍是"最后一次读数"，不是当前值 */}
     <div className="operator-widgets" style={stale ? { opacity: .6 } : undefined}>
       {layout.widgets.map((widget) => <section className={widget === 'Preview' ? 'operator-widget operator-preview-widget' : 'operator-widget'} key={widget}
-        data-widget={widget} data-severity={widget === 'Alarms' ? alarmSeverity : undefined} aria-label={widgetLabels[widget]}>
-        <h3>{widgetLabels[widget]}</h3>
+        data-widget={widget} data-severity={widget === 'Alarms' ? alarmSeverity : undefined} aria-label={widgetLabel(widget, lang)}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <h3>{widgetLabel(widget, lang)}</h3>
+          {widget === 'Alarms' && <Button size="small" type="text" aria-pressed={alarmSound.enabled}
+            title={copy.soundHint} onClick={alarmSound.toggle}
+            style={{ flex: 'none', paddingInline: 4, fontSize: 12, color: 'var(--vs-text-3)' }}>
+            {alarmSound.enabled ? copy.soundOn : copy.soundOff}
+          </Button>}
+        </div>
         {widget === 'Result' && <strong data-result={live?.lastDisposition}>{lastDisposition ?? '—'}</strong>}
         {widget === 'Counts' && <>
-          <strong>{live ? live.cycleCount.toLocaleString('zh-CN') : '—'} <small>周期</small></strong>
-          <span>合格 {live?.okCount ?? '—'}　不合格 {live?.ngCount ?? '—'}</span>
-          <span title="合格数 ÷（合格数 + 不合格数）">判定良率 {live && counts > 0 ? new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 }).format(live.okCount / counts) : '—'}</span>
+          <strong>{live ? live.cycleCount.toLocaleString(dateLocale) : '—'} <small>{text('周期', 'cycles')}</small></strong>
+          <span>{text('合格', 'Pass')} {live?.okCount ?? '—'}　{text('不合格', 'Fail')} {live?.ngCount ?? '—'}</span>
+          <span title={text('合格数 ÷（合格数 + 不合格数）', 'Pass count ÷ (pass + fail)')}>{text('判定良率', 'Yield')} {live && counts > 0 ? new Intl.NumberFormat(dateLocale, { style: 'percent', maximumFractionDigits: 1 }).format(live.okCount / counts) : '—'}</span>
         </>}
         {widget === 'Timing' && <>
-          <strong>{live?.lastCycleAt ? live.lastDurationMs.toFixed(1) : '—'} <small>毫秒</small></strong>
-          <span>{live?.lastCycleAt ? new Date(live.lastCycleAt).toLocaleTimeString('zh-CN') : '暂无已完成周期'}</span>
+          <strong>{live?.lastCycleAt ? live.lastDurationMs.toFixed(1) : '—'} <small>{text('毫秒', 'ms')}</small></strong>
+          <span>{live?.lastCycleAt ? new Date(live.lastCycleAt).toLocaleTimeString(dateLocale) : text('暂无已完成周期', 'No completed cycle yet')}</span>
         </>}
-        {widget === 'Preview' && <Suspense fallback={<span role="status">正在加载检验留图…</span>}>
+        {widget === 'Preview' && <Suspense fallback={<span role="status">{text('正在加载检验留图…', 'Loading inspection image…')}</span>}>
           <OperatorInspectionPreview status={live} simulation={simulation} stationId={stationId} />
         </Suspense>}
         {widget === 'Alarms' && <>
-          <strong>{alarmActive ?? '—'} <small>条活动告警</small></strong>
-          <span>{alarmActive === undefined ? '告警统计未确认'
-            : alarmActive === 0 ? '无活动告警'
-              : `待确认 ${alarmPending}${alarmCritical > 0 ? ` · 严重 ${alarmCritical}` : ''}`}</span>
+          <strong>{alarmActive ?? '—'} <small>{text('条活动告警', 'active alarms')}</small></strong>
+          <span>{alarmActive === undefined ? text('告警统计未确认', 'Alarm counts unconfirmed')
+            : alarmActive === 0 ? text('无活动告警', 'No active alarms')
+              : `${text('待确认', 'Pending')} ${alarmPending}${alarmCritical > 0 ? ` · ${text('严重', 'critical')} ${alarmCritical}` : ''}`}</span>
           {/* 车间里“3 条活动告警”没有意义：要知道是哪一条才谈得上处置 */}
           {alarmSummary?.latestActiveMessage && <span className="operator-alarm-latest" title={alarmSummary.latestActiveMessage}>
             {alarmSummary.latestActiveMessage}

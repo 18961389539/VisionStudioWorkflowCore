@@ -3,7 +3,8 @@ import { Alert, Button, Checkbox, Input, message, Modal, Select, Space } from 'a
 import type { ProductionJobItem } from '../useProductionMonitor';
 import { useProductionActions } from '../useProductionActions';
 import { production } from '../endpoints';
-import { isLayout, useOperatorLayout, widgetLabels, type Layout, type Widget } from './OperatorDashboard';
+import { useI18n } from '../i18n/provider';
+import { isLayout, useOperatorLayout, widgetLabel, widgetLabels, type Layout, type Widget } from './OperatorDashboard';
 
 export default function OperatorLayoutDialog({ jobs, initialJobId, onClose, onSaved }: {
   jobs: ProductionJobItem[];
@@ -11,13 +12,15 @@ export default function OperatorLayoutDialog({ jobs, initialJobId, onClose, onSa
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [jobId, setJobId] = useState(initialJobId ?? jobs[0]?.id);
   const [saving, setSaving] = useState(false);
-  return <Modal open title="配置操作员界面" footer={null} onCancel={onClose} closable={!saving}
+  return <Modal open title={text('配置操作员界面', 'Configure operator screen')} footer={null} onCancel={onClose} closable={!saving}
     keyboard={!saving} mask={{ closable: !saving }} width={570}>
     <Space orientation="vertical" size="middle" className="operator-layout-form">
-      <label htmlFor="operator-layout-job">配方</label>
-      <Select id="operator-layout-job" aria-label="布局配方" value={jobId} disabled={saving} onChange={setJobId}
+      <label htmlFor="operator-layout-job">{text('配方', 'Recipe')}</label>
+      <Select id="operator-layout-job" aria-label={text('布局配方', 'Layout recipe')} value={jobId} disabled={saving} onChange={setJobId}
         options={jobs.map((job) => ({ value: job.id, label: job.name }))} />
       {jobId && <OperatorLayoutEditor key={jobId} jobId={jobId} onBusy={setSaving} onSaved={() => { onSaved(); onClose(); }} />}
     </Space>
@@ -25,9 +28,11 @@ export default function OperatorLayoutDialog({ jobs, initialJobId, onClose, onSa
 }
 
 function OperatorLayoutEditor({ jobId, onBusy, onSaved }: { jobId: string; onBusy: (busy: boolean) => void; onSaved: () => void }) {
-  const { snapshot, error, reload } = useOperatorLayout(jobId);
-  if (error) return <Alert type="error" showIcon title={error} action={<Button onClick={reload}>重新加载</Button>} />;
-  if (!snapshot) return <span role="status">正在读取布局…</span>;
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const { snapshot, error, reload } = useOperatorLayout(jobId, lang);
+  if (error) return <Alert type="error" showIcon title={error} action={<Button onClick={reload}>{text('重新加载', 'Reload')}</Button>} />;
+  if (!snapshot) return <span role="status">{text('正在读取布局…', 'Loading layout…')}</span>;
   return <OperatorLayoutFields key={snapshot.revision} jobId={jobId} snapshot={snapshot} reload={reload} onBusy={onBusy} onSaved={onSaved} />;
 }
 
@@ -38,6 +43,8 @@ function OperatorLayoutFields({ jobId, snapshot, reload, onBusy, onSaved }: {
   onBusy: (busy: boolean) => void;
   onSaved: () => void;
 }) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [draft, setDraft] = useState(snapshot.layout);
   const [messages, holder] = message.useMessage();
   const { busy, error, call } = useProductionActions(true, messages, () => undefined);
@@ -55,9 +62,9 @@ function OperatorLayoutFields({ jobId, snapshot, reload, onBusy, onSaved }: {
     try {
       const result = await call({
         url: production.operatorLayout(jobId), action: 'save-layout', method: 'PUT', body: draft,
-        headers: { 'If-Match': snapshot.revision }, successMessage: '操作员布局已保存',
+        headers: { 'If-Match': snapshot.revision }, successMessage: text('操作员布局已保存', 'Operator layout saved'),
         onSuccess: (data, response) => {
-          if (!isLayout(data) || !response.headers.get('ETag')) throw new Error('布局保存响应无效');
+          if (!isLayout(data) || !response.headers.get('ETag')) throw new Error(text('布局保存响应无效', 'Invalid layout save response'));
         },
       });
       if (result.ok) onSaved();
@@ -65,26 +72,26 @@ function OperatorLayoutFields({ jobId, snapshot, reload, onBusy, onSaved }: {
   };
   return <>
     {holder}
-    <label htmlFor="operator-layout-title">面板标题</label>
+    <label htmlFor="operator-layout-title">{text('面板标题', 'Panel title')}</label>
     <Input id="operator-layout-title" maxLength={60} disabled={saving} value={draft.title ?? ''}
-      placeholder="操作员工作台" onChange={(event) => setDraft({ ...draft, title: event.target.value || null })} />
+      placeholder={text('操作员工作台', 'Operator workstation')} onChange={(event) => setDraft({ ...draft, title: event.target.value || null })} />
     <fieldset className="operator-layout-widgets" disabled={saving}>
-      <legend>显示组件</legend>
+      <legend>{text('显示组件', 'Visible widgets')}</legend>
       <Checkbox.Group<Widget> value={draft.widgets}
-        options={Object.entries(widgetLabels).map(([value, label]) => ({ value: value as Widget, label }))}
+        options={(Object.keys(widgetLabels) as Widget[]).map((value) => ({ value, label: widgetLabel(value, lang) }))}
         onChange={(next) => setDraft({ ...draft, widgets: [...draft.widgets.filter((widget) => next.includes(widget)), ...next.filter((widget) => !draft.widgets.includes(widget))] })} />
     </fieldset>
-    <ol className="operator-layout-order" aria-label="显示顺序">
+    <ol className="operator-layout-order" aria-label={text('显示顺序', 'Display order')}>
       {draft.widgets.map((widget, index) => <li key={widget}>
-        <span>{widgetLabels[widget]}</span>
+        <span>{widgetLabel(widget, lang)}</span>
         <Space>
-          <Button size="small" aria-label={'上移' + widgetLabels[widget]} disabled={saving || index === 0} onClick={() => move(index, -1)}>上移</Button>
-          <Button size="small" aria-label={'下移' + widgetLabels[widget]} disabled={saving || index === draft.widgets.length - 1} onClick={() => move(index, 1)}>下移</Button>
+          <Button size="small" aria-label={`${text('上移', 'Move up')} ${widgetLabel(widget, lang)}`} disabled={saving || index === 0} onClick={() => move(index, -1)}>{text('上移', 'Up')}</Button>
+          <Button size="small" aria-label={`${text('下移', 'Move down')} ${widgetLabel(widget, lang)}`} disabled={saving || index === draft.widgets.length - 1} onClick={() => move(index, 1)}>{text('下移', 'Down')}</Button>
         </Space>
       </li>)}
     </ol>
     {error && <Alert type="error" showIcon title={error}
-      action={<Button size="small" onClick={reload} disabled={saving}>放弃草稿并重载</Button>} />}
-    <Button type="primary" disabled={!changed || draft.widgets.length === 0} loading={saving} onClick={() => void save()}>保存布局</Button>
+      action={<Button size="small" onClick={reload} disabled={saving}>{text('放弃草稿并重载', 'Discard draft and reload')}</Button>} />}
+    <Button type="primary" disabled={!changed || draft.widgets.length === 0} loading={saving} onClick={() => void save()}>{text('保存布局', 'Save layout')}</Button>
   </>;
 }

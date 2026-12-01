@@ -1,5 +1,6 @@
 import type { NodeCatalogItem, PortDescriptor } from './types';
 import { portsCompatible } from './validation';
+import { pinyinInitials } from './pinyinSearch';
 
 export type NodeCategory = 'acquisition' | 'preprocess' | 'feature' | 'measurement' | 'geometry' | 'calibration' | 'coordinate' | 'flow' | 'device' | 'robot' | 'script' | 'plugin';
 export type PortRecommendation = { dataType: string; direction: 'source' | 'target' };
@@ -91,11 +92,18 @@ const mergedLegacyTypes = new Set([
 function score(item: NodeCatalogItem, keyword: string): number {
   const name = item.displayName.toLowerCase();
   const type = item.type.toLowerCase();
+  const initials = pinyinInitials(item.displayName);
   if (name === keyword) return 100;
   if (name.startsWith(keyword)) return 90;
+  if (initials === keyword) return 88;
+  if (initials.startsWith(keyword)) return 85;
   if (name.includes(keyword)) return 80;
+  if (initials.includes(keyword)) return 76;
   if ((aliases[item.type] ?? []).some((alias) => alias === keyword)) return 70;
+  if ((aliases[item.type] ?? []).some((alias) => pinyinInitials(alias) === keyword)) return 68;
+  if ((aliases[item.type] ?? []).some((alias) => pinyinInitials(alias).startsWith(keyword))) return 64;
   if ((aliases[item.type] ?? []).some((alias) => alias.includes(keyword))) return 60;
+  if ((aliases[item.type] ?? []).some((alias) => pinyinInitials(alias).includes(keyword))) return 58;
   if (type === keyword) return 55;
   if (type.includes(keyword)) return 50;
   if (item.category.toLowerCase().includes(keyword)) return 30;

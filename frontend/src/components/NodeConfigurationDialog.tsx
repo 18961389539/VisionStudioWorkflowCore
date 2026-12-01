@@ -4,13 +4,15 @@
  * 状态与派生模型见 ./useNodeConfigurationDialogModel，渲染见 ./NodeConfigurationDialogView；
  * 本文件只保留提交 / 关闭 / 测试运行等动作与弹窗外壳。行为、文案与 ARIA 名称保持不变。
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import { Alert, Button, Modal, Tabs, Tooltip } from 'antd';
 import type { NodeCatalogItem, RunResult, VisionRoi } from '../types';
 import NodeCategoryIcon from './NodeCategoryIcon';
 import NodeExecutionResult from './NodeExecutionResult';
 import TemplateAssetPicker from './TemplateAssetPicker';
+import ParameterReuseDialog from './ParameterReuseDialog';
+import { useI18n } from '../i18n/provider';
 import {
   cloneParameters, parameterFingerprint, stripInlineModelWhenAssetBound, withParameter, type NodeParameters
 } from '../nodeConfigurationState';
@@ -42,10 +44,17 @@ export type Props = {
   result?: RunResult;
   resultReceivedAt?: string;
   resultStale?: boolean;
+  /** 从校验问题跳转时定位到指定参数（tick 保证重复点击同一问题也会重新高亮）。 */
+  focusParameter?: { name: string; tick: number };
+  /** 把当前暂存参数批量应用到同类型节点；返回 false 表示未应用。 */
+  onApplyToNodes?: (parameters: NodeParameters, nodeIds: string[]) => boolean | void;
 };
 
 export default function NodeConfigurationDialog(props: Props) {
   const { onClose, onApply } = props;
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const [reuseOpen, setReuseOpen] = useState(false);
   const model = useNodeConfigurationDialogModel(props);
   const {
     node, catalogItem, open, onPreview, previewBlockedReason,
@@ -63,6 +72,10 @@ export default function NodeConfigurationDialog(props: Props) {
     referenceBindings, referenceMismatch, displayedResult, resultExpanded, setResultExpanded,
     receivedAt, stale, matchStale, issues,
   } = model;
+  const similarNodeCount = props.onApplyToNodes && !['flow.switch', 'module.call'].includes(catalogItem.type.toLowerCase())
+    ? props.nodes.filter((candidate) => candidate.id !== node.id && candidate.type !== 'canvasGroup'
+      && String(candidate.data.typeKey ?? '').toLowerCase() === catalogItem.type.toLowerCase()).length
+    : 0;
   const changeParameter = (key: string, value: unknown) => {
     if (locked) return;
     setDraft((current) => withParameter(current, key, value));
@@ -299,6 +312,11 @@ export default function NodeConfigurationDialog(props: Props) {
           {/* 关闭语义（2026-10-25 复核）：✕/Esc 是"手滑也会碰到"的路径，因此二次确认；
               "取消"是明确点选的动作，保持一次点击关闭——差异是刻意的，不强行统一。
               仅补 title 说明后果，避免用户以为"取消"会保留暂存修改。 */}
+          <Button onClick={() => setReuseOpen(true)} disabled={locked || similarNodeCount === 0 || !props.onApplyToNodes}
+            title={similarNodeCount === 0 ? text('流程中没有其它同类型节点', 'No other nodes of this type in the workflow')
+              : text('把当前暂存参数应用到同类型节点；应用前可核对差异', 'Apply the current draft parameters to similar nodes; review differences first')}>
+            {text(`复制到同类节点（${similarNodeCount}）`, `Copy to similar nodes (${similarNodeCount})`)}
+          </Button>
           <Button onClick={onClose} title={dirty ? '丢弃本次未应用的参数修改并关闭' : '关闭'}>取消</Button><Button type="primary" onClick={apply} disabled={locked || !dirty || issues.length > 0 || externalChange || referenceMismatch || isShapeMatch && !legacyWorkflow && trainingStale} title="应用暂存参数到流程（Ctrl+S）">应用</Button>
         </div>
       </div>}>
@@ -315,10 +333,10 @@ export default function NodeConfigurationDialog(props: Props) {
         { key: 'workspace', label: '配置', forceRender: true, children: <>
           {isShapeMatch
             ? <Tabs className="shape-match-workspace-tabs" activeKey={shapeWorkspaceTab} onChange={changeShapeWorkspaceTab} items={[
-              { key: 'training', label: '模型训练', disabled: locked, children: shapeWorkspaceTab === 'training' ? <NodeConfigurationWorkspace model={view} shapeMode="training" onOpenResourcePanel={props.onOpenResourcePanel} /> : null },
-              { key: 'search', label: '搜索推理', disabled: locked, children: shapeWorkspaceTab === 'search' ? <NodeConfigurationWorkspace model={view} shapeMode="search" onOpenResourcePanel={props.onOpenResourcePanel} /> : null }
+              { key: 'training', label: '模型训练', disabled: locked, children: shapeWorkspaceTab === 'training' ? <NodeConfigurationWorkspace model={view} shapeMode="training" onOpenResourcePanel={props.onOpenResourcePanel} focusParameter={props.focusParameter} /> : null },
+              { key: 'search', label: '搜索推理', disabled: locked, children: shapeWorkspaceTab === 'search' ? <NodeConfigurationWorkspace model={view} shapeMode="search" onOpenResourcePanel={props.onOpenResourcePanel} focusParameter={props.focusParameter} /> : null }
             ]} />
-            : <NodeConfigurationWorkspace model={view} onOpenResourcePanel={props.onOpenResourcePanel} />}
+            : <NodeConfigurationWorkspace model={view} onOpenResourcePanel={props.onOpenResourcePanel} focusParameter={props.focusParameter} />}
           <div ref={resultRef} tabIndex={-1} className="node-result-anchor">
             <NodeExecutionResult nodeId={node.id} catalog={catalogItem} result={isShapeMatch ? searchPreview?.result ?? result : displayedResult}
               receivedAt={isShapeMatch ? searchPreview?.receivedAt ?? resultReceivedAt : receivedAt}
@@ -338,5 +356,14 @@ export default function NodeConfigurationDialog(props: Props) {
       ]}>
       <p className="node-discard-hint">当前有 {changedCount} 项参数修改尚未“应用”，关闭弹窗后将被丢弃。若要保留，请返回并点击“应用”。</p>
     </Modal>
+    {reuseOpen && props.onApplyToNodes && <ParameterReuseDialog
+      open
+      sourceNode={node}
+      catalogItem={catalogItem}
+      nodes={props.nodes}
+      parameters={draft}
+      disabled={locked}
+      onClose={() => setReuseOpen(false)}
+      onApply={(nodeIds, parameters) => props.onApplyToNodes?.(parameters, nodeIds)} />}
   </>;
 }

@@ -387,7 +387,10 @@ export const alarms = {
     return apiUrl(`alarms?skip=${skip}&take=${take}${alarmFilterQuery[filter]}${station}`);
   },
   summary: (stationId?: string) => apiUrl(`alarms/summary${stationId ? `?stationId=${encodeURIComponent(stationId)}` : ''}`),
-  ack: (id: string) => apiUrl(`alarms/${encodeURIComponent(id)}/ack`)
+  ack: (id: string) => apiUrl(`alarms/${encodeURIComponent(id)}/ack`),
+  unack: (id: string) => apiUrl(`alarms/${encodeURIComponent(id)}/unack`),
+  operatorCall: apiUrl('alarms/operator-call'),
+  operatorCallResolve: apiUrl('alarms/operator-call/resolve')
 } as const;
 
 // ── model-packages ────────────────────────────────────────────────────────────

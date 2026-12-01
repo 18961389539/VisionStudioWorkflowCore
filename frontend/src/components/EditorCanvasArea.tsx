@@ -3,7 +3,7 @@
  * React Flow 画布、草稿恢复提示、端口连接选点与节点右键菜单、图像预览。
  * 纯展示：状态与回调由 4 个域 Context 注入（见 ../editorContexts），行为与拆分前一致。
  */
-import { lazy, memo, Suspense, useCallback, useEffect } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, type KeyboardEvent } from 'react';
 import { Button, Dropdown, Tag } from 'antd';
 import { Background, Controls, ReactFlow, useReactFlow } from '@xyflow/react';
 import Toolbox from './Toolbox';
@@ -59,6 +59,23 @@ function EditorCanvasArea() {
     syncZoomLevel(getViewport());
   }, [getViewport, syncZoomLevel]);
 
+  // 键盘可达性：React Flow 已支持 Tab 聚焦节点和方向键移动；这里补 Enter 打开配置。
+  // 焦点在节点内按钮/输入控件时让位给控件自身，避免 Enter 既触发按钮又打开弹窗。
+  const handleCanvasKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('button, a, input, textarea, select, [contenteditable="true"], [role="button"], [role="slider"]')) return;
+    const nodeElement = target?.closest('.react-flow__node') as HTMLElement | null;
+    const nodeId = nodeElement?.getAttribute('data-id');
+    if (!nodeId) return;
+    const node = nodes.find((candidate) => candidate.id === nodeId);
+    if (!node || isCanvasAnnotation(node)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedId(nodeId);
+    openNodeConfiguration(nodeId);
+  };
+
   return (
     <section className="center-panel">
       <div className="workspace-toolbar">
@@ -76,6 +93,7 @@ function EditorCanvasArea() {
         {/* 触屏长按等价右键（2026-10-25）：React Flow 没有 onNodePointerDown，
             用容器上的指针事件做委托；移动超过 10px 或抬起即取消，避免与拖拽/平移打架。 */}
         <div className={`flow-area${compactNodes ? ' compact-nodes' : ''}`} style={{ position: 'relative' }} ref={flowAreaRef}
+          onKeyDown={handleCanvasKeyDown}
           onDrop={(event) => {
             flowAreaRef.current?.querySelectorAll('.edge-drop-target').forEach((edge) => edge.classList.remove('edge-drop-target'));
             onDrop(event);
@@ -196,6 +214,7 @@ function EditorCanvasArea() {
           {/* 首次上手：画布已有节点时给一条五步主线；空画布交给更聚焦的空态引导 */}
           {onboarding?.open && nodes.length > 0 && <Suspense fallback={null}>
             <OnboardingCard
+              progress={onboarding.progress}
               onClose={onboarding.onClose}
               onOpenTemplates={onboarding.onOpenTemplates}
               onOpenCameras={onboarding.onOpenCameras}

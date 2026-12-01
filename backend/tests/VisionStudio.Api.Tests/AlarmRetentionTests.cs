@@ -153,6 +153,27 @@ public sealed class AlarmRetentionTests
     }
 
     [Fact]
+    public async Task Unacknowledge_RestoresPendingStateAndRevisionStamp()
+    {
+        using var env = new TempWebHostEnvironment();
+        var store = new AlarmStore(env);
+        var alarm = await store.RaiseAsync("UNACK-1", AlarmSeverity.Critical, "src", "message", null, default);
+
+        var acknowledged = await store.AcknowledgeAsync(alarm.Id, default);
+        Assert.True(acknowledged.Acknowledged);
+        Assert.NotNull(acknowledged.AcknowledgedAt);
+        var afterAcknowledge = store.RevisionStamp();
+
+        var reverted = await store.UnacknowledgeAsync(alarm.Id, default);
+        Assert.False(reverted.Acknowledged);
+        Assert.Null(reverted.AcknowledgedAt);
+        Assert.NotEqual(afterAcknowledge, store.RevisionStamp());
+
+        var pending = await store.ListAsync(false, 0, 10, default, pendingOnly: true);
+        Assert.Contains(pending.Items, x => x.Id == alarm.Id);
+    }
+
+    [Fact]
     public async Task LegacyJson_IsImportedAndArchivedOnFirstUse()
     {
         using var env = new TempWebHostEnvironment();

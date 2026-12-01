@@ -4,6 +4,9 @@ import {
   Tabs, Tag, Typography
 } from 'antd';
 import type { AlarmRecord, ProductionRuntimeStatus } from '../types';
+import { parseProblemMessage } from '../apiErrors';
+import { alarmGuidance, canUndoAck, localizeAlarmGuidance } from '../alarmGuidance';
+import { alarmText } from '../alarmText';
 import { localizeStatus, type MessageKey, type MessageParams } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import { isProductionConfig, isProductionStatus } from '../productionConfig';
@@ -13,11 +16,14 @@ import { useProductionActions } from '../useProductionActions';
 import { alarms as alarmEndpoints, production } from '../endpoints';
 import { useSecurityAccount } from '../security';
 import { OperatorDashboard } from './OperatorDashboard';
+
+import ProblemAlert from './ProblemAlert';
 import './ProductionWorkstation.css';
 
 const ProductionStations = lazy(() => import('./ProductionStations'));
 const LocalParallelRuntimes = lazy(() => import('./LocalParallelRuntimes'));
 const OperatorAlarmQueue = lazy(() => import('./OperatorAlarmQueue'));
+const OperatorHandoffBar = lazy(() => import('./OperatorHandoffBar'));
 const OperatorLayoutDialog = lazy(() => import('./OperatorLayoutDialog'));
 const RecipeDeliveryInbox = lazy(() => import('./ProductionRecipeRollouts').then((module) => ({ default: module.RecipeDeliveryInbox })));
 
@@ -105,7 +111,8 @@ function ProductionConfigConflict({ merge, disabled, onStale }: {
 
 export default function ProductionPanel({ open, onClose, embedded = false, runtimeOnly = false, initialView, initialJobId, kiosk = false, stationId, headerActions }: Props) {
   const [messageApi, contextHolder] = message.useMessage();
-  const { t, dateLocale: locale } = useI18n();
+  const { t, lang, dateLocale: locale } = useI18n();
+  const alarmCopy = alarmText(lang);
   // 列表分隔符随语言切换：中文用顿号，英文用逗号加空格。
   const listSeparator = locale.startsWith('zh') ? '、' : ', ';
   const { enabled: securityEnabled, user } = useSecurityAccount();
@@ -122,6 +129,7 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
   const [tabGroup, setTabGroup] = useState<'run' | 'configure'>('run');
   const [layoutEditorOpen, setLayoutEditorOpen] = useState(false);
   const [layoutRevision, setLayoutRevision] = useState(0);
+  const [expandedAlarmIds, setExpandedAlarmIds] = useState<string[]>([]);
   const [resolveOpen, setResolveOpen] = useState(false);
   const [resolveTarget, setResolveTarget] = useState<{ kind: 'production'; pending: DeviceActionPendingState } | { kind: 'manual'; runId: string; action: string }>({ kind: 'production', pending: {} });
   const [resolveSubmitting, setResolveSubmitting] = useState(false);
@@ -138,7 +146,7 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
     resolve: stationScoped ? production.runtimeResolveAction(actionStationId) : production.resolveAction,
   };
   useEffect(() => {
-    if (!open) { setResolveOpen(false); setResolveSubmitting(false); setLayoutEditorOpen(false); }
+    if (!open) { setResolveOpen(false); setResolveSubmitting(false); setLayoutEditorOpen(false); setExpandedAlarmIds([]); }
     return () => { resolveRequest.current = undefined; };
   }, [open]);
 
@@ -192,6 +200,11 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
   const criticalAlarmCount = alarmSummary?.criticalCount ?? 0;
   const pendingAlarmCount = alarmSummary?.pendingCount ?? 0;
   const latestActiveMessage = alarmSummary?.latestActiveMessage;
+  // 常驻横幅要能直接回答"现在做什么"：取当前页最新一条活动严重告警的处置建议。
+  const latestCriticalAlarm = alarms.find((alarm) => alarm.active && alarm.severity === 'Critical');
+  const criticalGuidance = latestCriticalAlarm
+    ? localizeAlarmGuidance(alarmGuidance(latestCriticalAlarm.code), lang)
+    : undefined;
   const jobLabel = activeJob
     ? activeJob.name
     : selectedJobId ?? t('production.hero.noJob');
@@ -371,6 +384,18 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
     },
   });
 
+  const undoAcknowledgeAlarm = (id: string) => call({
+    url: alarmEndpoints.unack(id), successMessage: alarmCopy.alarmUnacked, action: `unack:${id}`,
+    onSuccess: (data) => {
+      const alarm = data as Partial<AlarmRecord> | undefined;
+      if (alarm?.id !== id || alarm.acknowledged !== false) throw new Error(alarmCopy.invalidUnackReceipt);
+      monitor.invalidateAlarmReads();
+    },
+  });
+
+  const toggleAlarmGuidance = (id: string) => setExpandedAlarmIds((previous) =>
+    previous.includes(id) ? previous.filter((value) => value !== id) : [...previous, id]);
+
   const alarmsTab = (
     <>
       <Radio.Group aria-label={t('production.alarms.filter')} value={alarmFilter} onChange={(event) => setAlarmFilter(event.target.value)}>
@@ -390,15 +415,45 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
           : alarmFilter === 'active' ? t('production.alarms.emptyActive') : t('production.alarms.empty') }}
       pagination={{ current: alarmPage, pageSize: ALARM_PAGE_SIZE, total: alarmTotal, showSizeChanger: false, onChange: setAlarmPage }}
       dataSource={alarms}
+      expandable={{
+        expandedRowKeys: expandedAlarmIds,
+        onExpandedRowsChange: (keys) => setExpandedAlarmIds(keys.map(String)),
+        expandedRowRender: (alarm: AlarmRecord) => {
+          const guidance = localizeAlarmGuidance(alarmGuidance(alarm.code), lang);
+          return <div style={{ display: 'grid', gap: 4 }}>
+            <div><strong>{alarmCopy.guidanceTitle}</strong>{guidance.action}</div>
+            <div><strong>{alarmCopy.guidanceRole}</strong>{guidance.role}</div>
+            {alarm.acknowledgedAt && <div className="station-secondary">
+              {alarmCopy.ackedAt(new Date(alarm.acknowledgedAt).toLocaleString(locale))}
+            </div>}
+          </div>;
+        }
+      }}
       columns={[
         { title: t('production.alarms.col.status'), width: 90, render: (_: unknown, a: AlarmRecord) => <Tag color={a.active ? 'red' : 'green'}>{a.active ? t('production.alarms.active') : t('production.alarms.recovered')}</Tag> },
         { title: t('production.alarms.col.severity'), dataIndex: 'severity', width: 90, render: (v: string) => (severityLabelKeys as Record<string, MessageKey | undefined>)[v] ? t((severityLabelKeys as Record<string, MessageKey>)[v]) : v },
         { title: t('production.alarms.col.code'), dataIndex: 'code', width: 150 },
         { title: t('production.alarms.col.message'), dataIndex: 'message' },
+        { title: alarmCopy.colGuidance, width: 104, render: (_: unknown, a: AlarmRecord) => (
+          <Button size="small" type="link" aria-expanded={expandedAlarmIds.includes(a.id)} onClick={() => toggleAlarmGuidance(a.id)}>
+            {alarmCopy.viewGuidance}
+          </Button>
+        ) },
         { title: t('production.alarms.col.lastRaised'), width: 180, render: (_: unknown, a: AlarmRecord) => new Date(a.lastRaisedAt ?? a.raisedAt).toLocaleString(locale) },
         { title: t('production.alarms.col.count'), dataIndex: 'occurrenceCount', width: 72, render: (value: AlarmRecord['occurrenceCount']) => value ?? 1 },
-        { title: t('production.alarms.col.ack'), width: 90, render: (_: unknown, a: AlarmRecord) => a.acknowledged ? <Tag>{t('production.alarms.acked')}</Tag> :
-          <Button size="small" loading={busy.has(`ack:${a.id}`)} onClick={() => void acknowledgeAlarm(a.id)}>{t('production.alarms.ack')}</Button> }
+        { title: t('production.alarms.col.ack'), width: 190, render: (_: unknown, a: AlarmRecord) => a.acknowledged ? (
+          <Space size={4} wrap>
+            <Tag>{a.acknowledgedAt
+              ? alarmCopy.ackedAt(new Date(a.acknowledgedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }))
+              : t('production.alarms.acked')}</Tag>
+            {canUndoAck(a) && <Popconfirm title={alarmCopy.undoAckTitle} description={alarmCopy.undoAckBody}
+              okText={alarmCopy.undoAckConfirm} cancelText={t('production.action.cancel')}
+              onConfirm={() => void undoAcknowledgeAlarm(a.id)}>
+              <Button size="small" type="link" loading={busy.has(`unack:${a.id}`)}>{alarmCopy.undoAck}</Button>
+            </Popconfirm>}
+          </Space>
+        ) : <Button size="small" title={alarmCopy.ackHint} loading={busy.has(`ack:${a.id}`)}
+          onClick={() => void acknowledgeAlarm(a.id)}>{t('production.alarms.ack')}</Button> }
       ]}
       />
     </>
@@ -660,11 +715,11 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
           </>}
         />
       )}
-      {operationError && <Alert type="error" showIcon title={t('production.alert.operationFailed')} description={operationError} />}
-      {errors.config && <Alert type="warning" showIcon title={t('production.alert.configUnavailable')} description={errors.config} action={<Button onClick={monitor.refresh}>{t('production.alert.retry')}</Button>} />}
-      {errors.jobs && <Alert type="warning" showIcon title={t('production.alert.jobsStale')} description={errors.jobs} />}
-      {errors.alarms && <Alert type="warning" showIcon title={t('production.alert.alarmsStale')} description={errors.alarms} />}
-      {errors.alarmSummary && <Alert type="warning" showIcon title={t('production.alert.alarmSummaryStale')} description={errors.alarmSummary} />}
+      {operationError && <ProblemAlert title={t('production.alert.operationFailed')} problem={parseProblemMessage(operationError)} />}
+      {errors.config && <ProblemAlert type="warning" title={t('production.alert.configUnavailable')} problem={parseProblemMessage(errors.config)} onRetry={monitor.refresh} />}
+      {errors.jobs && <ProblemAlert type="warning" title={t('production.alert.jobsStale')} problem={parseProblemMessage(errors.jobs)} />}
+      {errors.alarms && <ProblemAlert type="warning" title={t('production.alert.alarmsStale')} problem={parseProblemMessage(errors.alarms)} />}
+      {errors.alarmSummary && <ProblemAlert type="warning" title={t('production.alert.alarmSummaryStale')} problem={parseProblemMessage(errors.alarmSummary)} />}
       {merge && <ProductionConfigConflict key={JSON.stringify(merge.fields)} merge={merge} disabled={configLocked || busy.size > 0}
         onStale={() => { void messageApi.warning(t('production.merge.stale')); }} />}
       {dirty && !conflict && <Alert type="info" showIcon title={t('production.alert.dirtyTitle')} description={t('production.alert.dirtyBody')} />}
@@ -686,7 +741,10 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
           title={criticalAlarmCount
             ? t('production.alert.activeAlarmsWithCritical', { count: activeAlarmCount, critical: criticalAlarmCount })
             : t('production.alert.activeAlarms', { count: activeAlarmCount })}
-          description={latestActiveMessage ? t('production.alert.latest', { message: latestActiveMessage }) : undefined}
+          description={<>
+            {latestActiveMessage && <div>{t('production.alert.latest', { message: latestActiveMessage })}</div>}
+            {criticalGuidance && <div>{alarmCopy.guidanceTitle}{criticalGuidance.action}</div>}
+          </>}
           action={!kiosk && pendingAlarmCount > 0 && <Button size="small" onClick={() => { setAlarmFilter('pending'); setActiveTab('alarms'); }}>
             {t('production.alert.viewPending', { count: pendingAlarmCount })}
           </Button>}
@@ -696,6 +754,9 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
   );
 
   const operatorTab = open && <div className="operator-workspace-content">
+    <Suspense fallback={<span role="status">{t('production.loading.handoff')}</span>}>
+      <OperatorHandoffBar stationId={stationScoped ? stationId : undefined} kiosk={kiosk} onCalled={monitor.refresh} />
+    </Suspense>
     {pendingAlarmCount > 0 && <Suspense fallback={<span role="status">{t('production.loading.alarmQueue')}</span>}>
       <OperatorAlarmQueue key={stationScoped ? stationId : 'default'} busy={busy} onAcknowledge={acknowledgeAlarm} stationId={stationScoped ? stationId : undefined} />
     </Suspense>}

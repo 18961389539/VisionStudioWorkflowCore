@@ -30,4 +30,11 @@ describe('快捷键帮助', () => {
       expect(screen.getAllByText(new RegExp(label)).length).toBeGreaterThan(0);
     });
   });
+
+  it('登记画布键盘可达性：Tab 聚焦、方向键移动、Enter 打开配置', () => {
+    render(<ShortcutHelpModal open onClose={vi.fn()} />);
+    expect(screen.getByText(/聚焦下一个画布节点/)).toBeInTheDocument();
+    expect(screen.getByText(/移动当前聚焦的节点/)).toBeInTheDocument();
+    expect(screen.getByText(/打开当前聚焦节点的配置/)).toBeInTheDocument();
+  });
 });

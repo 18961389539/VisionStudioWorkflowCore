@@ -254,10 +254,12 @@ export type ToolMenuContext = {
   toggleTheme: () => void;
   openWorkflowPicker: () => void;
   reopenOnboarding: () => void;
+  onboardingProgress?: { completed: number; total: number };
 };
 
 export function buildToolMenuItems(context: ToolMenuContext, openers: PanelOpeners, lang: Lang = 'zh'): NonNullable<MenuProps['items']> {
   const t = (zh: string, en: string) => txt(lang, zh, en);
+  const text = t;
   return [
     // 目录/插件规模从顶栏收进菜单，降低顶栏视觉权重
     { type: 'group', label: `${t('节点目录', 'Catalog')} · ${context.catalogSource === 'runtime' ? t('运行时', 'runtime') : t('本地', 'local')} ${context.catalogCount}（schema ${context.catalogSchemaVersion}）` },
@@ -266,7 +268,9 @@ export function buildToolMenuItems(context: ToolMenuContext, openers: PanelOpene
     { key: 'undo', label: `${t('撤销', 'Undo')}${context.history.undoLabel ? ` · ${context.history.undoLabel}` : ''}（Ctrl+Z）`, disabled: !context.history.canUndo, onClick: context.undo },
     { key: 'redo', label: `${t('重做', 'Redo')}${context.history.redoLabel ? ` · ${context.history.redoLabel}` : ''}（Ctrl+Shift+Z）`, disabled: !context.history.canRedo, onClick: context.redo },
     { key: 'shortcuts', label: t('键盘快捷键…', 'Keyboard shortcuts…'), onClick: () => openers.setShortcutsOpen(true) },
-    { key: 'onboarding', label: t('重新打开上手引导', 'Reopen onboarding guide'), onClick: context.reopenOnboarding },
+    { key: 'onboarding', label: context.onboardingProgress
+      ? text(`重新打开上手引导（${context.onboardingProgress.completed}/${context.onboardingProgress.total}）`, `Reopen onboarding guide (${context.onboardingProgress.completed}/${context.onboardingProgress.total})`)
+      : text('重新打开上手引导', 'Reopen onboarding guide'), onClick: context.reopenOnboarding },
     { type: 'divider' },
     { key: 'plugins', label: t('插件', 'Plugins'), onClick: () => openers.setPluginsOpen(true) },
     { key: 'modules', label: t('可复用模块', 'Reusable modules'), onClick: () => openers.setModulesOpen(true) },

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { responseErrorMessage } from './apiErrors';
+import { formatProblemForToast, responseProblem } from './apiErrors';
+import { getInitialLang } from './i18n';
 import { apiFetch } from './apiClient';
 
 type Messages = { success: (text: string) => unknown; error: (text: string) => unknown };
@@ -9,6 +10,8 @@ type Action = {
   onSuccess?: (data: unknown, response: Response) => { error: string } | void;
 };
 type Result = { ok: true } | { ok: false; error: string; cancelled?: boolean };
+
+const text = (zh: string, en: string) => ({ zh, en });
 
 /** 重复动作同步互斥；停止可在其它动作等待期间发出。所有写请求有期限且不自动重放。 */
 export function useProductionActions(open: boolean, messages: Messages, refresh: () => void) {
@@ -51,13 +54,19 @@ export function useProductionActions(open: boolean, messages: Messages, refresh:
       });
       if (!owns() || superseded()) return { ok: false, cancelled: true, error: '操作已失效。' };
       if (!response.ok) {
-        const detail = await responseErrorMessage(response, `操作失败（HTTP ${response.status}）`);
+        const problem = await responseProblem(response, `操作失败（HTTP ${response.status}）`);
         if (!owns() || superseded()) return { ok: false, cancelled: true, error: '操作已失效。' };
-        const text = response.status >= 500 ? `${detail}；结果未确认，请核对生产状态或配置后再操作。` : detail;
-        setError(text);
-        messages.error(text);
+        if (response.status >= 500) {
+          problem.nextStep = text(
+            `${problem.nextStep.zh} 结果未确认，请核对生产状态或配置后再操作。`,
+            `${problem.nextStep.en} The result is unconfirmed; check the production state or configuration before retrying.`
+          );
+        }
+        const detail = formatProblemForToast(problem, getInitialLang());
+        setError(detail);
+        messages.error(detail);
         refresh();
-        return { ok: false, error: text };
+        return { ok: false, error: detail };
       }
       const data: unknown = response.status === 204 ? undefined : await response.json();
       if (!owns() || superseded()) return { ok: false, cancelled: true, error: '操作已失效。' };

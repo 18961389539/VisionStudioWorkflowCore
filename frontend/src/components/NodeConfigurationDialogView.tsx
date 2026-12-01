@@ -90,10 +90,11 @@ export function NodeConfigurationDetails({ model }: { model: NodeConfigurationVi
   </div>;
 }
 
-export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePanel }: {
+export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePanel, focusParameter }: {
   model: NodeConfigurationView;
   shapeMode?: 'training' | 'search';
   onOpenResourcePanel?: (kind: 'camera' | 'device' | 'robot' | 'media') => void;
+  focusParameter?: { name: string; tick: number };
 }) {
   const {
     node, catalogItem, nodes, edges, previewBlockedReason, circleSamplingNotice,
@@ -511,7 +512,7 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
         previewBusy={previewBusy} scriptPreview={scriptPreviewReport}
         scriptPreviewBlockedReason={scriptPreviewBlockedReason}
         hiddenParameterNames={[...portHiddenParameterNames, ...numericHiddenParameterNames, ...editorHiddenParameterNames, ...unsupportedCropParameterNames]}
-        roiFields={roiFields} onLocateRoi={canLocateRoiInImage ? locateRoi : undefined} />
+        roiFields={roiFields} onLocateRoi={canLocateRoiInImage ? locateRoi : undefined} focusParameter={focusParameter} />
     </section>
   </div>;
 }

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles.css';
 import App from './App';
@@ -8,6 +8,8 @@ import { I18nProvider } from './i18n/provider';
 import { getInitialLang } from './i18n/lang';
 import { hasCatalogData } from './i18n/catalog';
 import ErrorBoundary from './components/ErrorBoundary';
+
+const EnglishCoverageNotice = lazy(() => import('./components/EnglishCoverageNotice'));
 
 async function bootstrap() {
   // 中文词表按需加载：英文模式完全不下发；中文首屏先取回词表再挂载，
@@ -22,6 +24,7 @@ async function bootstrap() {
         {/* I18nProvider 在 ThemeProvider 外层：antd 的内置文案（分页、日期、空态）要跟随当前语言 */}
         <I18nProvider>
           <ThemeProvider>
+            <Suspense fallback={null}><EnglishCoverageNotice /></Suspense>
             <SecurityGate><App /></SecurityGate>
           </ThemeProvider>
         </I18nProvider>

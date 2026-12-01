@@ -6,6 +6,8 @@
 import { Button, Modal } from 'antd';
 import { useI18n } from '../i18n/provider';
 
+const text = (zh: string, en: string) => ({ desc: zh, en });
+
 const SHORTCUT_ROWS: { combos: string[][]; desc: string; en: string }[] = [
   { combos: [['Ctrl/Cmd', 'S']], desc: '保存工作流（节点配置弹窗内为“应用暂存参数”）', en: 'Save workflow (or apply staged parameters in node dialog)' },
   { combos: [['Ctrl/Cmd', 'Shift', 'Enter']], desc: '运行整个工作流（需处于非调试且空闲状态）', en: 'Run full workflow (when idle and not debugging)' },
@@ -27,6 +29,9 @@ const SHORTCUT_ROWS: { combos: string[][]; desc: string; en: string }[] = [
   { combos: [['Alt', 'Delete']], desc: '删除单个中间节点并桥接前后连线（仅端口兼容时）', en: 'Delete and bridge a single intermediate node when ports are compatible' },
   { combos: [['Shift', '拖拽']], desc: '框选多个节点（Ctrl/Cmd/Shift + 点击为追加选择）', en: 'Box-select nodes (Ctrl/Cmd/Shift + click to multi-select)' },
   { combos: [['双击节点']], desc: '打开节点配置弹窗（参数 / 图像 / 说明）', en: 'Open node configuration dialog (double-click node)' },
+  { combos: [['Tab']], ...text('聚焦下一个画布节点', 'Focus the next canvas node') },
+  { combos: [['方向键']], ...text('移动当前聚焦的节点（Shift 加速）', 'Move the focused node (Shift for larger steps)') },
+  { combos: [['Enter']], ...text('打开当前聚焦节点的配置', 'Open configuration for the focused node') },
   { combos: [['双击分隔条']], desc: '复位该面板尺寸（工具箱 / 结果区）', en: 'Reset panel size (double-click split handle)' },
   { combos: [['Esc']], desc: '关闭弹层；清空画布查找框；连线选择菜单中取消', en: 'Close overlay; clear search; cancel connection picker' }
 ];

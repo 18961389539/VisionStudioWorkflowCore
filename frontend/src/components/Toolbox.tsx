@@ -5,6 +5,7 @@ import { compatiblePorts, nodePresentation, searchTools, type PortRecommendation
 import { useI18n } from '../i18n/provider';
 import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../storage';
 import { portDisplayName } from '../i18n/catalog';
+import { pinyinMatchRange } from '../pinyinSearch';
 import { maturityLabel, maturityLevel, maturityTitle } from '../nodeMaturity';
 import NodeCategoryIcon from './NodeCategoryIcon';
 import NodeDescription from './NodeDescription';
@@ -28,7 +29,13 @@ const persistList = (key: typeof COLLAPSED_KEY | typeof FAVORITES_KEY, value: st
 function Highlight({ text, query }: { text: string; query: string }) {
   const keyword = query.trim().toLowerCase();
   const index = keyword ? text.toLowerCase().indexOf(keyword) : -1;
-  return index < 0 ? <>{text}</> : <>{text.slice(0, index)}<mark>{text.slice(index, index + keyword.length)}</mark>{text.slice(index + keyword.length)}</>;
+  if (index >= 0) {
+    return <>{text.slice(0, index)}<mark>{text.slice(index, index + keyword.length)}</mark>{text.slice(index + keyword.length)}</>;
+  }
+  const pinyin = pinyinMatchRange(text, query);
+  return pinyin
+    ? <>{text.slice(0, pinyin.start)}<mark>{text.slice(pinyin.start, pinyin.end)}</mark>{text.slice(pinyin.end)}</>
+    : <>{text}</>;
 }
 
 export default function Toolbox({ catalog, recentTypes, onAddNode, connection, onClose }: Props) {
@@ -187,7 +194,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
         {onClose && <button type="button" className="toolbox-close" aria-label={text('关闭节点推荐', 'Close node picker')} onClick={onClose}>×</button>}
       </div>
       <div className="toolbox-search"><Input ref={inputRef} size="small" allowClear value={query} aria-label={text('搜索节点', 'Search nodes')}
-        prefix={<span aria-hidden="true">⌕</span>} placeholder={text('搜索名称、别名或类型', 'Name, alias or type')}
+        prefix={<span aria-hidden="true">⌕</span>} placeholder={text('搜索名称、别名、类型或拼音首字母', 'Name, alias, type or pinyin initials')}
         onChange={(event) => { setQuery(event.target.value); setSelectedType(undefined); setSelectedPort(undefined); setFeedback(''); }} onKeyDown={onSearchKeyDown} /></div>
       {!connection && <div className="toolbox-tabs" role="group" aria-label={text('节点筛选', 'Filter nodes')}>
         <button type="button" aria-pressed={tab === 'all'} onClick={() => setTab('all')}>{text('全部', 'All')}</button>
@@ -203,7 +210,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
     <div className="toolbox-list" ref={listRef}>
       {results.length === 0 ? <div className="toolbox-empty">
         {keyword ? text(`未找到「${keyword}」`, `No results for “${keyword}”`) : text(tab === 'favorites' ? '还没有收藏的节点' : connection ? '暂无兼容节点' : '暂无可用节点', tab === 'favorites' ? 'No favorite nodes yet' : connection ? 'No compatible nodes' : 'No nodes available')}
-        <small>{text(tab === 'favorites' ? '在全部节点中点击 ☆ 收藏' : '尝试其他名称、别名或类型', tab === 'favorites' ? 'Use ☆ in All to save favorites' : 'Try another name, alias or type')}</small>
+        <small>{text(tab === 'favorites' ? '在全部节点中点击 ☆ 收藏' : '尝试其他名称、别名、类型或拼音首字母', tab === 'favorites' ? 'Use ☆ in All to save favorites' : 'Try another name, alias, type or pinyin initials')}</small>
         {keyword && <button type="button" className="toolbox-link" onClick={() => setQuery('')}>{text('清空搜索', 'Clear search')}</button>}
       </div> : keyword || tab === 'favorites' || connection ? <>
         <div className="toolbox-hint">{text(`${results.length} 个结果 · ↑↓ 选择 · 回车添加`, `${results.length} results · ↑↓ select · Enter to add`)}</div>

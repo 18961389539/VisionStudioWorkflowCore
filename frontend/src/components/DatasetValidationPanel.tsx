@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Col, Input, Modal, Popconfirm, Progress, Row, Select, Space, Statistic, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Col, Input, Modal, Popconfirm, Progress, Row, Select, Space, Statistic, Table, Tag, Typography, message, notification } from 'antd';
 import type { MediaItemDescriptor, RunTraceRecord, ValidationDatasetDetail, ValidationDatasetSummary, ValidationResultRecord, ValidationRunRecord, WorkflowPayload } from '../types';
 import { localizeStatus } from '../i18n';
+import { useI18n } from '../i18n/provider';
+import { flashDocumentTitle, playBatchCompletionTone, useBatchCompletionNotice } from '../useBatchCompletionNotice';
 import { apiFetch } from '../apiClient';
 import { responseErrorMessage, apiErrorMessage } from '../apiErrors';
 import { jobs as jobEndpoints, validation, apiUrl } from '../endpoints';
@@ -38,6 +40,8 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   const [loadError, setLoadError] = useState<string>();
   const [autoLinkRunId, setAutoLinkRunId] = useState<string>();
   const [messageApi, holder] = message.useMessage();
+  const [notify, notificationHolder] = notification.useNotification();
+  const { lang } = useI18n();
   // 数据集/运行详情按选择变化并发加载：只有最后一次请求可以写状态，旧响应必须丢弃，
   // 否则慢响应会把新选择的数据集明细或运行结果覆盖成上一个对象。
   const detailRequest = useRef(0);
@@ -137,6 +141,29 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       setLoadError(error instanceof Error ? `读取验证运行详情失败：${error.message}` : '读取验证运行详情失败：网络请求未完成');
     }
   }, []);
+
+  // 批量验证在后台跑：结束时主动提醒，避免用户切去看画布后忘记回来看结果。
+  const announceRunFinished = useCallback((run: ValidationRunRecord) => {
+    const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+    const datasetName = detail?.dataset.id === run.datasetId ? detail.dataset.name : run.datasetId;
+    const summary = run.summary;
+    const title = run.status === 'Completed'
+      ? text('批量验证完成', 'Batch validation completed')
+      : run.status === 'Cancelled'
+        ? text('批量验证已取消', 'Batch validation cancelled')
+        : text('批量验证失败', 'Batch validation failed');
+    const description = summary
+      ? text(`${datasetName} · 准确率 ${(summary.accuracy * 100).toFixed(1)}% · 误判 OK ${summary.falseOk} · 误判 NG ${summary.falseNg} · 错误 ${summary.errors}`,
+        `${datasetName} · accuracy ${(summary.accuracy * 100).toFixed(1)}% · false OK ${summary.falseOk} · false NG ${summary.falseNg} · errors ${summary.errors}`)
+      : text(`${datasetName} · ${run.error ?? '未生成汇总'}`, `${datasetName} · ${run.error ?? 'No summary'}`);
+    const notice = { title, description, duration: 0, placement: 'topRight' as const, onClick: () => setSelectedRunId(run.runId) };
+    if (run.status === 'Completed') notify.success(notice); else notify.warning(notice);
+    if (document.hidden) {
+      playBatchCompletionTone();
+      flashDocumentTitle(title);
+    }
+  }, [detail, lang, notify]);
+  useBatchCompletionNotice(runs, announceRunFinished);
 
   useEffect(() => { if (open) { void loadDatasets(); void loadTraces(); void loadMedia(); } }, [open, loadDatasets, loadTraces, loadMedia]);
   useEffect(() => {
@@ -253,6 +280,7 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   // 非模态（2026-10-25）：对照画布挑失败样本时不需要反复开关面板。
   return <Modal open={open} width="min(1560px, calc(100vw - 32px))" mask={false} title="数据集 / 批量验证" footer={null} onCancel={onClose} destroyOnHidden>
     {holder}
+    {notificationHolder}
     <DataErrorAlert scope="验证数据" error={loadError} onRetry={retrySources} />
     <Alert type="info" showIcon style={{ marginBottom: 12 }} title="可在已保存的回放输入上运行同一候选工作流。数据集标签表示预期 OK/NG；批量结果会统计误判、失败节点和耗时分布。" />
     <Row gutter={12}>

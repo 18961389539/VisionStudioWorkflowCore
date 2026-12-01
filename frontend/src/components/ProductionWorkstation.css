@@ -54,6 +54,14 @@
 .operator-workspace-content { display: grid; gap: 14px; }
 .operator-alarm-queue { display: grid; gap: 8px; border: 1px solid var(--vs-border-frame); border-radius: 10px; padding: 12px 16px; background: var(--vs-bg-card); }
 .operator-alarm-queue h3 { margin: 0; font-size: 15px; }
+.operator-handoff-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 16px; border: 1px solid var(--vs-border-frame); border-radius: 10px; background: var(--vs-bg-card); }
+.operator-handoff-note { display: grid; gap: 3px; min-width: 0; color: var(--vs-text-3); font-size: 13px; }
+.operator-handoff-note strong { color: var(--vs-text-2); font-size: 14px; }
+.operator-handoff-note span { overflow-wrap: anywhere; }
+.operator-handoff-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* kiosk 是触摸屏：告警确认与呼叫按钮必须 ≥48px，避免戴手套/远距离误触 */
+.is-kiosk .operator-handoff-bar button, .is-kiosk .operator-alarm-queue button { min-height: 48px; min-width: 48px; font-size: 16px; padding-inline: 20px; }
+.is-kiosk .operator-widget button { min-height: 44px; font-size: 15px; padding-inline: 12px; }
 .operator-alarm-queue ul { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
 .operator-alarm-queue li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; border-top: 1px solid var(--vs-border-panel); padding-top: 8px; }
 .operator-alarm-message { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; overflow-wrap: anywhere; }

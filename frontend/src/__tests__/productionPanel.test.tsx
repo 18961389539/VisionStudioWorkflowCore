@@ -305,7 +305,7 @@ describe('生产配置编辑与运行入口', () => {
     await flush();
     expect(dialog).toBeInTheDocument();
     expect(cancel).toBeEnabled();
-    expect(screen.getAllByText('resolution target changed').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/resolution target changed/).length).toBeGreaterThan(0);
   });
 });
 

@@ -149,7 +149,7 @@ describe('SPC dashboard', () => {
     await flush();
 
     expect(await screen.findByText('SPC 数据集加载失败')).toBeInTheDocument();
-    expect(screen.getByText('结果库不可读')).toBeInTheDocument();
+    expect(screen.getByText(/结果库不可读/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /刷\s*新/ })).toBeInTheDocument();
   });
 });

@@ -54,6 +54,7 @@ import { isCanvasAnnotation, restoreCanvasAnnotations } from './canvasAnnotation
 import { useCanvasAnnotationsPersistence } from './useCanvasAnnotationsPersistence';
 import { useEditorProviderValues } from './useEditorProviderValues';
 import { useStableArray } from './useStableArray';
+import { useOnboardingProgress } from './useOnboardingProgress';
 
 const NodeConfigurationDialog = lazy(() => import('./components/NodeConfigurationDialog'));
 
@@ -61,6 +62,7 @@ function Editor() {
   // 语言（2026-10-25 接线）：catalog 保存后端英文原文，显示用的本地化目录按语言派生——
   // 切换语言不再需要重新请求，也不会改写画布上已有节点的名称（节点名属于文档内容）。
   const { lang, t, toggleLang, dateLocale: locale } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const langRef = useRef(lang);
   langRef.current = lang;
 
@@ -81,9 +83,12 @@ function Editor() {
   const [selectedId, setSelectedId] = useState<string>('threshold-1');
   const [nodeConfigurationId, setNodeConfigurationId] = useState<string>();
   const [configurationTab, setConfigurationTab] = useState<NodeConfigurationTab>('parameters');
-  const openNodeConfiguration = useCallback((nodeId: string, tab: NodeConfigurationTab = 'parameters') => {
+  const [configurationFocus, setConfigurationFocus] = useState<{ name: string; tick: number }>();
+  const configurationFocusTick = useRef(0);
+  const openNodeConfiguration = useCallback((nodeId: string, tab: NodeConfigurationTab = 'parameters', focusParameter?: string) => {
     setSelectedId(nodeId);
     setConfigurationTab(tab);
+    setConfigurationFocus(focusParameter ? { name: focusParameter, tick: ++configurationFocusTick.current } : undefined);
     setNodeConfigurationId(nodeId);
   }, []);
   const [recentNodeTypes, setRecentNodeTypes] = useState<string[]>(readRecentNodeTypes);
@@ -252,6 +257,15 @@ function Editor() {
       setHighlightedEdgeId(undefined);
     },
   });
+  const liveStatus = [
+    running ? text('流程开始运行', 'Workflow started')
+      : result ? (result.success ? text('运行成功', 'Run succeeded') : text('运行失败', 'Run failed')) : '',
+    validationState.status === 'ok' && !needsRevalidate
+      ? text('校验通过', 'Validation passed')
+      : validationState.status === 'issues'
+        ? text(`校验发现 ${validationIssues.length} 个问题`, `Validation found ${validationIssues.length} issues`)
+        : ''
+  ].filter(Boolean).join(' · ');
   // 节点右键菜单：记录锚点（相对画布区）与目标节点，菜单动作就地实现可达
   const [nodeContextMenu, setNodeContextMenu] = useState<{ x: number; y: number; nodeId: string }>();
   // 触屏没有右键：长按 500ms 等价于 contextmenu（2026-10-25）。手指移动/抬起即取消，避免与拖拽冲突。
@@ -383,6 +397,8 @@ function Editor() {
     if (issue.nodeId && nodes.some((node) => node.id === issue.nodeId)) {
       graph.focusNode(issue.nodeId);
       setHighlightedEdgeId(undefined);
+      // 参数类问题直接打开节点配置并定位到字段，不再要求用户双击节点后手工搜索参数。
+      if (issue.parameter) openNodeConfiguration(issue.nodeId, 'parameters', issue.parameter);
     }
   };
 
@@ -445,6 +461,16 @@ function Editor() {
     return true;
   };
 
+  const applyParametersToNodes = (parameters: NodeParameters, nodeIds: string[]) => {
+    if (anyBusy || nodeIds.length === 0) return false;
+    pushHistory(text('批量应用参数', 'Apply parameters to similar nodes'));
+    let next = nodesRef.current;
+    for (const id of nodeIds) next = applyReferenceParameters(next, edgesRef.current, id, cloneParameters(parameters));
+    setNodes(next);
+    void messageApi.success(text(`已应用到 ${nodeIds.length} 个同类节点`, `Applied to ${nodeIds.length} similar nodes`));
+    return true;
+  };
+
   // 已保存 / 未保存：用「当前负载快照 vs 上次保存/加载快照」比对，避免在每个改动入口手动打脏标记
   const [savedSnapshot, setSavedSnapshot] = useState<string>();
   // 最近一次保存到后端的时间（仅保存成功时记录；批量加载/恢复草稿会清空）
@@ -462,6 +488,24 @@ function Editor() {
       });
     }),
   });
+  // 上手引导进度：编辑器内部状态 + 设备/发布接口的轻量探测；关闭引导后仍可在「工具」菜单看到完成数。
+  const onboardingBackend = useOnboardingProgress(onboardingOpen);
+  const onboardingStepDone = [
+    nodes.length > 0,
+    onboardingBackend.devicesReady,
+    Boolean(lastSavedAt),
+    validationState.status === 'ok' && !needsRevalidate,
+    onboardingBackend.published
+  ];
+  const onboardingCompleted = onboardingStepDone.filter(Boolean).length;
+  const onboardingProgress = {
+    started: onboardingStepDone[0],
+    devicesReady: onboardingStepDone[1],
+    parametersTuned: onboardingStepDone[2],
+    validated: onboardingStepDone[3],
+    published: onboardingStepDone[4],
+    loading: onboardingBackend.loading
+  };
   // 节点详情打开配置弹窗并定位到统一结果区。
   useEffect(() => onShowNodeDetails((nodeId) => openNodeConfiguration(nodeId, 'result')), [openNodeConfiguration]);
   useEffect(() => onConfigureNode((nodeId) => openNodeConfiguration(nodeId)), [openNodeConfiguration]);
@@ -624,7 +668,8 @@ function Editor() {
   const productionMenuItems = buildProductionMenuItems(openers, lang);
   const toolMenuItems = buildToolMenuItems({
     catalogSource, catalogCount: catalog.length, catalogSchemaVersion, loadedPluginCount: plugins.filter((p) => p?.loaded).length,
-    history, themeMode, undo, redo, toggleTheme, openWorkflowPicker, reopenOnboarding
+    history, themeMode, undo, redo, toggleTheme, openWorkflowPicker, reopenOnboarding,
+    onboardingProgress: { completed: onboardingCompleted, total: 5 }
   }, openers, lang);
   const moreMenu = buildMoreMenu(
     {
@@ -747,6 +792,7 @@ function Editor() {
     draftNotice, restoreDraft, discardDraft, showTemplates, openWorkflowPicker, importWorkflowJson: triggerImportJson, designerWorkflowId,
     onboarding: {
       open: onboardingOpen,
+      progress: onboardingProgress,
       onClose: closeOnboarding,
       onOpenTemplates: showTemplates,
       onOpenCameras: () => setCamerasOpen(true),
@@ -793,6 +839,11 @@ function Editor() {
       } as CSSProperties}
     >
       {contextHolder}{modalContextHolder}
+      {/* 画布键盘/运行状态播报：React Flow 自带节点移动播报，这里补运行与校验结论。 */}
+      <div role="status" aria-live="polite" aria-atomic="true" style={{
+        position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden',
+        clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0
+      }}>{liveStatus}</div>
       <input
         ref={importInputRef}
         type="file"
@@ -839,10 +890,11 @@ function Editor() {
 
       {nodeConfigurationId && configurationNode && configurationCatalog && (
         <Suspense fallback={null}>
-          <NodeConfigurationDialog key={nodeConfigurationId} initialTab={configurationTab} open
+          <NodeConfigurationDialog key={nodeConfigurationId} initialTab={configurationTab} open focusParameter={configurationFocus}
             node={configurationNode} catalogItem={configurationCatalog} catalogItems={catalog} nodes={nodes} edges={edges} disabled={anyBusy}
             result={result} resultReceivedAt={resultReceivedAt} resultStale={resultStale}
             onClose={() => setNodeConfigurationId(undefined)} onRequestRename={requestRenameNode} onApply={applyNodeParameters}
+            onApplyToNodes={applyParametersToNodes}
             onOpenResourcePanel={(kind) => {
               if (kind === 'camera' || kind === 'media') {
                 setCameraInitialTab(kind === 'media' ? 'media' : 'acquisition');

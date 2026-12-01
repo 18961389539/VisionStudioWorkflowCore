@@ -49,4 +49,17 @@ describe('上手引导卡片', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭上手引导' }));
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it('按现有数据标出完成步骤，只高亮下一步', () => {
+    mount({ progress: { started: true, devicesReady: true, parametersTuned: false, validated: false, published: false, loading: false } });
+    expect(screen.getByText('已完成 2/5')).toBeInTheDocument();
+    expect(screen.getAllByText('✓')).toHaveLength(2);
+    expect(screen.getByText('下一步')).toBeInTheDocument();
+  });
+
+  it('五步完成后给出完成提示', () => {
+    mount({ progress: { started: true, devicesReady: true, parametersTuned: true, validated: true, published: true } });
+    expect(screen.getByText('已完成 5/5')).toBeInTheDocument();
+    expect(screen.getByText(/五步都已完成/)).toBeInTheDocument();
+  });
 });

@@ -793,6 +793,7 @@ export const messages = {
 
   // ── 生产运行 · 外壳与标签页 / shell and tabs ─────────────────────────────
   'production.loading.alarmQueue': { zh: '正在读取待确认告警…', en: 'Loading pending alarms…' },
+  'production.loading.handoff': { zh: '正在加载交接班…', en: 'Loading handoff…' },
   'production.loading.parallel': { zh: '正在加载本机多工位…', en: 'Loading local parallel stations…' },
   'production.loading.stations': { zh: '正在加载工位总览…', en: 'Loading station overview…' },
   'production.loading.deliveries': { zh: '正在加载配方收件箱…', en: 'Loading recipe inbox…' },

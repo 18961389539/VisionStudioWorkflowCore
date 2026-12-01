@@ -15,10 +15,12 @@ describe('DataErrorAlert', () => {
     expect(container.childElementCount).toBe(0);
   });
 
-  it('展示作用域与具体原因', () => {
+  it('展示作用域，并把技术元数据收进折叠区', () => {
     render(<DataErrorAlert scope="标定资产" error="读取标定资产失败（HTTP 503）" />);
     expect(screen.getByText('标定资产加载失败')).toBeTruthy();
-    expect(screen.getByText('读取标定资产失败（HTTP 503）')).toBeTruthy();
+    expect(screen.getByText('读取标定资产失败')).toBeTruthy();
+    expect(screen.getByText('技术详情')).toBeTruthy();
+    expect(screen.getByText(/HTTP 状态/)).toBeTruthy();
   });
 
   it('提供重试入口并回传点击', () => {
