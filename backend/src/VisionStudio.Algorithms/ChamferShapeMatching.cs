@@ -531,18 +531,30 @@ public static class ChamferShapeMatching
         int modelPoints, bool nativeOnly)
         => new(x, y, angle, scale, s.Score, s.Coverage, s.MeanDistance, modelPoints, s.PolarityMatchFraction, 0, s.CoverageScore, s.DistanceScore, s.Score);
 
+    /// <summary>精修邻域步长；用 readonly struct 而非元组数组，是为了能放进 stackalloc 且元素为 unmanaged。</summary>
+    private readonly record struct StepOffset(double Dx, double Dy, double Da, double Ds);
+
     private static Hit Refine(float[,] dist, IReadOnlyList<ModelPoint> model, Hit seed, Options o, float[,]? gradX, float[,]? gradY)
     {
         var best = seed; var stepT = Math.Max(1d, o.CoarseStride / 2d); var stepA = Math.Max(0.5, o.AngleStepDeg / 2); var stepS = Math.Max(0.02, (o.ScaleStep <= 0 ? 0.1 : o.ScaleStep) / 2);
         for (var iter = 0; iter < 60; iter++)
         {
             var improved = false;
-            foreach (var (dx, dy, da, ds) in new[] { (stepT, 0d, 0d, 0d), (-stepT, 0d, 0d, 0d), (0d, stepT, 0d, 0d), (0d, -stepT, 0d, 0d), (0d, 0d, stepA, 0d), (0d, 0d, -stepA, 0d), (0d, 0d, 0d, stepS), (0d, 0d, 0d, -stepS) })
+            // 8 个邻域偏移此前每轮 new[]{...} 分配一次（40 候选 × 60 轮 ≈ 2400 次/帧）。
+            // 元素含运行时步长，用 Span 目标的集合表达式让编译器走 stackalloc，零 GC 压力。
+            ReadOnlySpan<StepOffset> steps =
+            [
+                new(stepT, 0d, 0d, 0d), new(-stepT, 0d, 0d, 0d),
+                new(0d, stepT, 0d, 0d), new(0d, -stepT, 0d, 0d),
+                new(0d, 0d, stepA, 0d), new(0d, 0d, -stepA, 0d),
+                new(0d, 0d, 0d, stepS), new(0d, 0d, 0d, -stepS)
+            ];
+            foreach (var step in steps)
             {
-                var scored = ScoreAt(dist, model, best.X + dx, best.Y + dy, best.AngleDeg + da, Math.Max(0.05, best.Scale + ds), o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
+                var scored = ScoreAt(dist, model, best.X + step.Dx, best.Y + step.Dy, best.AngleDeg + step.Da, Math.Max(0.05, best.Scale + step.Ds), o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
                 if (scored.Score > best.Score + 1e-9)
                 {
-                    best = ToHit(best.X + dx, best.Y + dy, best.AngleDeg + da, Math.Max(0.05, best.Scale + ds), scored, model.Count, nativeOnly: true);
+                    best = ToHit(best.X + step.Dx, best.Y + step.Dy, best.AngleDeg + step.Da, Math.Max(0.05, best.Scale + step.Ds), scored, model.Count, nativeOnly: true);
                     improved = true;
                 }
             }

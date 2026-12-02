@@ -901,15 +901,18 @@ public sealed partial class VisionWorkflowData : IDisposable
         _nodeReports.Enqueue(report);
         if (report.Success) _executedNodes[report.NodeId] = true;
         var completed = Interlocked.Increment(ref _completedNodeCount);
-        TryEmitProgress(new NodeRunProgressEvent(
-            RunId ?? string.Empty,
-            Definition.Id,
-            report.NodeId,
-            report.Success ? "ok" : "error",
-            completed,
-            Definition.Nodes.Count,
-            report.Success,
-            report.DurationMs));
+        // 生产执行通常没有进度观察者（它只服务于调试 UI），此前仍对每个节点每帧构造一次
+        // NodeRunProgressEvent（含读 Definition.Nodes.Count），纯属可消除的短命垃圾。
+        if (_progressObserver is not null)
+            TryEmitProgress(new NodeRunProgressEvent(
+                RunId ?? string.Empty,
+                Definition.Id,
+                report.NodeId,
+                report.Success ? "ok" : "error",
+                completed,
+                Definition.Nodes.Count,
+                report.Success,
+                report.DurationMs));
     }
 
     private void TryEmitProgress(NodeRunProgressEvent evt)

@@ -122,7 +122,9 @@ public sealed class WorkflowDebugSession : IDisposable
         _disposed = true;
         try { _activeExecution?.Cancel(); }
         catch (ObjectDisposedException) { /* 与执行收尾的登记释放竞争：等待其退出即可 */ }
-        await Gate.WaitAsync();
+        // ConfigureAwait(false) 是 Dispose() 同步桥的前提：那里用 GetAwaiter().GetResult() 阻塞，
+        // 若续体被捕获回调用方的 SynchronizationContext（WPF/测试宿主），阻塞的正是它要恢复的线程 → 死锁。
+        await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
             PlanLease.Dispose();
