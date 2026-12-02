@@ -2,7 +2,7 @@
  * 编辑器弹层装配（巨型组件拆分，2026-11-13）：DSL 查看、未保存修改守卫、命令面板、
  * 模板库、工作流选择与快捷键说明。开关与回调由 App 注入。
  */
-import { lazy, Suspense } from 'react';
+import { lazy, memo, Suspense } from 'react';
 import { Button, Input, Modal } from 'antd';
 import type { PaletteCommand } from './CommandPalette';
 import type { DemoKey } from '../demos';
@@ -67,7 +67,11 @@ export type EditorOverlaysProps = {
   onCancelRenameNode: () => void;
 };
 
-export default function EditorOverlays({
+/**
+ * 弹层装配。memo 的前提在外壳侧：overlays 对象整体 memo、回调稳定，
+ * 且 nodes 传的是拖拽期冻结的副本（否则拖拽时每帧变化的节点数组会让它恒失效）。
+ */
+export default memo(function EditorOverlays({
   compiledDsl, closeDsl, workflowChanges, pendingGuard, guardingSave,
   commandOpen, setCommandOpen, catalog, nodes, onLocateNode, paletteTargets, runPaletteCommand, addNode,
   templateOpen, setTemplateOpen, demoKey, guardUnsaved, applyDemo, newBlankWorkflow, importWorkflowJson, openWorkflowPicker,
@@ -169,4 +173,4 @@ export default function EditorOverlays({
       )}
     </>
   );
-}
+});

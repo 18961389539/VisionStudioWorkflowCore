@@ -242,6 +242,12 @@ function Editor() {
     if (!dragging) setSnapshotSource(workflowPayload);
   }, [workflowPayload, dragging]);
   const workflowSnapshot = useMemo(() => JSON.stringify(snapshotSource), [snapshotSource]);
+  // 浮层用的节点数组同样在拖拽期间冻结（与 snapshotSource 同思路）：EditorOverlays 的 memo
+  // 依赖它恒定，否则拖拽期每帧变化的 nodes 会让整块浮层装配重渲染。
+  const [overlayNodes, setOverlayNodes] = useState<Node[]>(nodes);
+  useEffect(() => {
+    if (!dragging) setOverlayNodes(nodes);
+  }, [nodes, dragging]);
   // 拖拽时节点名不会变，从冻结快照派生可避免每帧重建 + 让 RunPanel 的 memo 生效
   const nodeLabels = useMemo(
     () => Object.fromEntries(snapshotSource.nodes.map((node) => [node.id, String(node.name ?? node.id)])),
@@ -613,7 +619,7 @@ function Editor() {
   // 文件菜单的四个动作：内部要读工作流快照、忙碌标志等每帧都会变的值，用 ref 取最新，
   // 让回调保持恒定引用（否则 EditorHeader 的 menus 每次都换，顶栏 memo 恒失效）。
   // guardUnsaved 提前到这里定义：下面的 ref 包装在渲染期立即求值，留在原处会命中 TDZ。
-  const guardUnsaved = (label: string, run: () => void) => { void workflowChanges.request(label, run); };
+  const guardUnsaved = useCallback((label: string, run: () => void) => { void workflowChanges.request(label, run); }, [workflowChanges]);
   const guardUnsavedRef = useRef(guardUnsaved);
   guardUnsavedRef.current = guardUnsaved;
   const createBlankWorkflowRef = useRef(createBlankWorkflow);
@@ -662,7 +668,7 @@ function Editor() {
     if (savingRef.current || anyBusyRef.current) return;
     setSaveAsOpen(true);
   }, []);
-  const confirmSaveAs = (nextId: string, nextName: string) => {
+  const confirmSaveAs = useCallback((nextId: string, nextName: string) => {
     setSaveAsOpen(false);
     if (nextId === designerWorkflowId && nextName === designerWorkflowName) {
       void save();
@@ -674,18 +680,19 @@ function Editor() {
     setDesignerWorkflowId(nextId);
     setDesignerWorkflowName(nextName);
     pendingSaveAsRef.current = nextId;
-  };
+  }, [designerWorkflowId, designerWorkflowName, save, setDesignerWorkflowId, setDesignerWorkflowName, setLastSavedAt, setSaveAsOpen]);
 
   // 命令面板（Ctrl/Cmd+K，2026-10-25）：把散在顶栏菜单、工具箱和按钮上的入口收成一个键盘入口。
   const paletteTargets = useMemo<PaletteCommand[]>(() => buildPaletteTargets(focusMode, lang), [focusMode, lang]);
-  const runCommand = (key: string) => runPaletteCommand(key, {
+  const runCommand = useCallback((key: string) => runPaletteCommand(key, {
     ...openers, run, validate, save,
     newBlank: newBlankWorkflow, saveAs: openSaveAs, importJson: triggerImportJson, exportJson: exportWorkflowJson,
     autoLayout: graph.autoLayout,
     focusMode,
     fitView: () => void fitView({ padding: CANVAS_FIT_PADDING, duration: 180 }),
     toggleFocusMode, toggleTheme, toggleLang
-  });
+  }), [openers, run, validate, save, newBlankWorkflow, openSaveAs, triggerImportJson, exportWorkflowJson,
+    graph.autoLayout, focusMode, fitView, toggleFocusMode, toggleTheme, toggleLang]);
   // 顶栏二级入口：高频动作（校验 / 保存 / 运行）常驻，其余按领域归入四个下拉菜单。
   // 动作名带上目标节点，让用户始终清楚“当前操作作用于谁”。
   const selectedLabel = selectedId ? (nodeLabels[selectedId] ?? selectedId) : '';
@@ -855,9 +862,11 @@ function Editor() {
   };
   const providerValues = useEditorProviderValues({ graph: editorGraph, selection: editorSelection, layout: editorLayout, run: editorRun });
 
-  const overlays: EditorOverlaysProps = {
+  // 浮层装配对象 memo 化：EditorOverlays 的 memo 依赖它整体恒定。
+  // nodes 用 snapshotSource.nodes（拖拽期间冻结）：否则每帧变化的节点数组会让这块 memo 恒失效。
+  const overlays: EditorOverlaysProps = useMemo(() => ({
     compiledDsl, closeDsl, workflowChanges, pendingGuard, guardingSave, commandOpen, setCommandOpen, catalog,
-    nodes, onLocateNode: graph.focusNode,
+    nodes: overlayNodes, onLocateNode: graph.focusNode,
     paletteTargets, runPaletteCommand: runCommand, addNode: graph.addNode, templateOpen, setTemplateOpen,
     demoKey, guardUnsaved, applyDemo, newBlankWorkflow, importWorkflowJson: triggerImportJson, openWorkflowPicker, workflowPickerOpen, setWorkflowPickerOpen,
     savedWorkflows, workflowListLoading, workflowListError, workflowToLoad, setWorkflowToLoad,
@@ -865,7 +874,14 @@ function Editor() {
     saveAsOpen, setSaveAsOpen, designerWorkflowId, designerWorkflowName, saveBusy: saving, onConfirmSaveAs: confirmSaveAs,
     shortcutsOpen, setShortcutsOpen, renameTarget, renameDraft, setRenameDraft,
     onConfirmRenameNode: confirmRenameNode, onCancelRenameNode: cancelRenameNode
-  };
+  }), [compiledDsl, closeDsl, workflowChanges, pendingGuard, guardingSave, commandOpen, setCommandOpen, catalog,
+    overlayNodes, graph.focusNode, paletteTargets, runCommand, graph.addNode, templateOpen, setTemplateOpen,
+    demoKey, guardUnsaved, applyDemo, newBlankWorkflow, triggerImportJson, openWorkflowPicker, workflowPickerOpen, setWorkflowPickerOpen,
+    savedWorkflows, workflowListLoading, workflowListError, workflowToLoad, setWorkflowToLoad,
+    loadSelectedSavedWorkflow, loadSavedWorkflowById, deleteSavedWorkflow, workflowDeletingId, workflowImport,
+    saveAsOpen, setSaveAsOpen, designerWorkflowId, designerWorkflowName, saving, confirmSaveAs,
+    shortcutsOpen, setShortcutsOpen, renameTarget, renameDraft, setRenameDraft,
+    confirmRenameNode, cancelRenameNode]);
 
   // 底部停靠区的两个内联回调提到外面：它们是 EditorBottomDock 的 prop，
   // 每次渲染新建箭头函数会让 memo 恒定失效（拖拽期整块结果区重渲染）。

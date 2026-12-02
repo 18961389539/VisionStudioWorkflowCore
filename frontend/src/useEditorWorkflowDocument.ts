@@ -51,7 +51,7 @@ export function useEditorWorkflowDocument(options: EditorWorkflowDocumentOptions
     setDemoKey, setLastSavedAt, setHighlightedEdgeId, restoreAnnotations, pushHistory, resetInspection, clearResult,
     fitView, screenToFlowPosition, messageApi
   } = options;
-  const applyDemo = (key: DemoKey) => {
+  const applyDemo = useCallback((key: DemoKey) => {
     // A03/A04：整块替换文档即新代次——在途旧响应作废；并发基线失效（下次保存显式重建）。
     documentGenerationRef.current += 1;
     workflowRevisionRef.current = undefined;
@@ -72,7 +72,9 @@ export function useEditorWorkflowDocument(options: EditorWorkflowDocumentOptions
     resetInspection();
     setHighlightedEdgeId(undefined);
     setTimeout(() => fitView({ padding: CANVAS_FIT_PADDING, duration: 250 }), 0);
-  };
+  }, [catalog, clearResult, documentGenerationRef, fitView, history, markCleanOnNextChange, resetInspection,
+    restoreAnnotations, setDemoKey, setDesignerWorkflowId, setDesignerWorkflowName, setEdges,
+    setHighlightedEdgeId, setHistoryVersion, setLastSavedAt, setNodes, setSelectedId, workflowRevisionRef]);
   const createBlankWorkflow = () => {
     documentGenerationRef.current += 1;
     workflowRevisionRef.current = undefined;

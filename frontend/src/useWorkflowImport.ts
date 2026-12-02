@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkflowPayload } from './types';
 import type { PrepareWorkflowChange, PreparedWorkflowChange, WorkflowApplyOptions } from './useWorkflowChanges';
 import { responseErrorMessage } from './apiErrors';
@@ -31,7 +31,9 @@ export function useWorkflowImport(params: Params) {
     setLoading(false);
     return () => { active.current = false; cancel(); };
   }, [params.active, params.contextKey]);
-  const load = async ({ url, workflow: preparedWorkflow, label, select, options, onApplied }: ImportRequest): Promise<boolean> => {
+  // load 只读 latest/active/operation 等 ref 与 setLoading，可恒定引用；
+  // 返回值一并 memo，避免调用方（EditorOverlays）的 memo 因这个对象每次新建而失效。
+  const load = useCallback(async ({ url, workflow: preparedWorkflow, label, select, options, onApplied }: ImportRequest): Promise<boolean> => {
     if (!active.current || operation.current) return false;
     const controller = new AbortController();
     const value: Operation = { controller, change: latest.current.prepare(label) };
@@ -63,6 +65,6 @@ export function useWorkflowImport(params: Params) {
       value.change.cancel();
       if (operation.current === value) { operation.current = undefined; if (active.current) setLoading(false); }
     }
-  };
-  return { load, loading };
+  }, []);
+  return useMemo(() => ({ load, loading }), [load, loading]);
 }

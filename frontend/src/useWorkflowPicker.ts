@@ -2,7 +2,7 @@
  * “打开已有流程”选择器（巨型组件拆分，2026-11-13）：列表加载、选中与加载应用。
  * 逐行搬运自 App 的 Editor 组件；请求超时、错误文案与文档结构校验保持不变。
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { message } from 'antd';
 import { apiFetch } from './apiClient';
 import { responseErrorMessage } from './apiErrors';
@@ -30,7 +30,7 @@ export function useWorkflowPicker(options: {
 
   const workflowImport = useWorkflowImport({ active: workflowPickerOpen, contextKey: workflowToLoad,
     prepare, error: (text) => { void messageApi.error(text); } });
-  const load = (requestedId: string) => workflowImport.load({
+  const load = useCallback((requestedId: string) => workflowImport.load({
     label: '加载已保存的工作流', url: workflows.byId(requestedId),
     select: (data) => {
       if (!isWorkflowDocument(data) || data.id !== requestedId) throw new Error('响应工作流与选中的文档不匹配');
@@ -38,7 +38,7 @@ export function useWorkflowPicker(options: {
     },
     options: (response) => ({ markClean: true, revision: response.headers.get('X-Workflow-Revision') ?? '' }),
     onApplied: () => { setWorkflowPickerOpen(false); void messageApi.success('工作流已加载'); },
-  });
+  }), [messageApi, setWorkflowPickerOpen, workflowImport]);
 
   // 恒定引用：它是 EditorHeader 的 templates.openSaved，不稳定会让顶栏 memo 恒失效。
   const openWorkflowPicker = useCallback(async () => {
@@ -60,10 +60,17 @@ export function useWorkflowPicker(options: {
     } finally { setWorkflowListLoading(false); }
   }, [designerWorkflowId]);
 
-  const loadSelectedSavedWorkflow = () => { if (workflowToLoad) void load(workflowToLoad); };
+  const loadSelectedSavedWorkflow = useCallback(() => { if (workflowToLoad) void load(workflowToLoad); }, [load, workflowToLoad]);
 
-  const deleteSavedWorkflow = async (id: string): Promise<boolean> => {
-    if (workflowDeletingId || workflowImport.loading) return false;
+  // 并发保护要读最新的删除中/导入中标志，用 ref 取，让 deleteSavedWorkflow 保持恒定引用
+  // （它是 EditorOverlays 的 prop）。
+  const deletingRef = useRef<string | undefined>(undefined);
+  deletingRef.current = workflowDeletingId;
+  const importingRef = useRef(false);
+  importingRef.current = workflowImport.loading;
+
+  const deleteSavedWorkflow = useCallback(async (id: string): Promise<boolean> => {
+    if (deletingRef.current || importingRef.current) return false;
     setWorkflowDeletingId(id);
     try {
       const response = await apiFetch(workflows.byId(id), {
@@ -88,7 +95,7 @@ export function useWorkflowPicker(options: {
     } finally {
       setWorkflowDeletingId(undefined);
     }
-  };
+  }, [messageApi, onDeleted, setSavedWorkflows, setWorkflowDeletingId, setWorkflowToLoad]);
 
   return {
     workflowPickerOpen, setWorkflowPickerOpen, savedWorkflows, workflowToLoad, setWorkflowToLoad,

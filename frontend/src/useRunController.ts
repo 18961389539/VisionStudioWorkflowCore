@@ -577,15 +577,19 @@ export function useRunController({
   const resultStale = Boolean(result) && (!resultWorkflowRef.current
     || resultWorkflowRef.current !== currentWorkflowRef.current);
 
-  const clearResult = () => {
+  // endDebugSessionSilently 自身还依赖 updateSession/endDebugSession，用 ref 转一层，
+  // 让 clearResult 保持恒定引用（它是 EditorOverlays/applyDemo 链上的节点）。
+  const endDebugSessionSilentlyRef = useRef(endDebugSessionSilently);
+  endDebugSessionSilentlyRef.current = endDebugSessionSilently;
+  const clearResult = useCallback(() => {
     epochRef.current += 1;
     const operation = operationRef.current;
     if (operation?.kind === 'run' || operation?.kind === 'preview') operation.controller.abort();
-    endDebugSessionSilently();
+    endDebugSessionSilentlyRef.current();
     resultWorkflowRef.current = '';
     setResult(undefined);
     setResultReceivedAt(undefined);
-  };
+  }, []);
 
   return {
     running,
