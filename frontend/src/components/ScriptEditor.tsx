@@ -607,7 +607,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
             {inputEntries.length > 0 && <div>
               <div className="script-editor-preview-title">本次输入</div>
               <table>
-                <thead><tr><th>端口</th><th>类型</th><th>值</th></tr></thead>
+                <thead><tr><th scope="col">端口</th><th scope="col">类型</th><th scope="col">值</th></tr></thead>
                 <tbody>{inputEntries.map(([name, item]) => <tr key={name}>
                   <td>{name}</td><td>{item.type}</td><td title={previewValueText(item)}>{previewValueText(item)}</td>
                 </tr>)}</tbody>
@@ -616,7 +616,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
             {outputEntries.length > 0 && <div>
               <div className="script-editor-preview-title">脚本输出</div>
               <table>
-                <thead><tr><th>端口</th><th>类型</th><th>值</th></tr></thead>
+                <thead><tr><th scope="col">端口</th><th scope="col">类型</th><th scope="col">值</th></tr></thead>
                 <tbody>{outputEntries.map(([name, item]) => <tr key={name}>
                   <td>{name}</td><td>{item.type}</td><td title={previewValueText(item)}>{previewValueText(item)}</td>
                 </tr>)}</tbody>

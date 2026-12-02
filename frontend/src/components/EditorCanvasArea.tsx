@@ -225,7 +225,7 @@ function EditorCanvasArea() {
 
           {/* 节点右键菜单：锚点为不可见占位，Dropdown 受控打开；点击菜单项或菜单外自动关闭 */}
           {connectionPicker && (
-            <div className="connection-node-picker" ref={connectionPickerRef} style={{ left: connectionPicker.x, top: connectionPicker.y }} role="dialog" aria-label="添加兼容节点">
+            <div className="connection-node-picker" ref={connectionPickerRef} style={{ left: connectionPicker.x, top: connectionPicker.y }} role="dialog" aria-modal="true" aria-label="添加兼容节点">
               <Toolbox catalog={catalog} recentTypes={recentNodeTypes} connection={connectionPicker}
                 onClose={() => setConnectionPicker(undefined)}
                 onAddNode={(type, port) => { if (port) addNode(type, connectionPicker.position, { ...connectionPicker, newPort: port }); }} />

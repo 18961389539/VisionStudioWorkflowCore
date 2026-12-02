@@ -45,7 +45,7 @@ export type NodeConfigurationView = ReturnType<typeof useNodeConfigurationDialog
 function PortTable({ ports, input, switchOutputs }: { ports: PortDescriptor[]; input?: boolean; switchOutputs?: boolean }) {
   if (!ports.length) return <p className="node-info-muted">无{input ? '输入' : '输出'}端口</p>;
   return <div className="node-info-table-wrap"><table className="node-info-table">
-    <thead><tr><th>端口</th><th>数据类型</th>{input && <th>连接要求</th>}</tr></thead>
+    <thead><tr><th scope="col">端口</th><th scope="col">数据类型</th>{input && <th scope="col">连接要求</th>}</tr></thead>
     <tbody>{ports.map((port) => <tr key={port.name}>
       <td title={port.label && port.label !== port.name ? port.name : undefined}>
         {switchOutputs && SWITCH_CASE_PORTS.includes(port.name) && port.label ? port.label : portDisplayName(port.name, port.label)}

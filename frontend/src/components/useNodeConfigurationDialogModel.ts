@@ -131,8 +131,8 @@ export function useNodeConfigurationDialogModel(props: Props) {
   const externalChange = parameterFingerprint(configurationParameters((node.data.parameters ?? {}) as NodeParameters, catalogItem)) !== parameterFingerprint(baseline);
   const locked = disabled || previewBusy;
   // 节点类型分流集中到 classifyMeasurementNode：此前 isShapeMatch/isImageCrop/... 七处散落定义，
-  // 加一种节点类型要翻整个文件。
-  const kind = classifyMeasurementNode(catalogItem.type);
+  // 加一种节点类型要翻整个文件。返回值每次都是新对象，必须 memo，否则下游 useMemo 的依赖永远失效。
+  const kind = useMemo(() => classifyMeasurementNode(catalogItem.type), [catalogItem.type]);
   const { isShapeMatch, isImageCrop, isPerspective, isRoiTransform, isCaliperCircle, isCaliperEdge, isMetrology } = kind;
   const roiInputEdge = inputEdge(edges, node.id, 'roi');
   // 保持 string[] 而不是 readonly：它经 return 暴露给渲染层，下游按可变数组消费。
@@ -190,6 +190,7 @@ export function useNodeConfigurationDialogModel(props: Props) {
     && cropClearUndo.afterFingerprint === draftFingerprint);
   // 测量连接与坐标系一致性：判定顺序、提示文案的选择优先级都在 nodeConfigurationMeasurementConflicts。
   // 这些判定此前只能靠整页渲染验证，提成纯函数后可单独覆盖「错配但不报错、结果静默偏移」这类情形。
+  // 整块图遍历（含递归帧谱系判定）必须 memo：draft 变化（每次按键）与它无关，不该重算。
   const {
     roiImageInputPort, roiImageInputEdge, roiSourceImageFrameNodeIds, roiImageInputSourceNode,
     connectedRoiImageFrameMismatch, connectedRoiImageFrameMismatchMessage,
@@ -206,18 +207,23 @@ export function useNodeConfigurationDialogModel(props: Props) {
     circleTransformSourceMismatchMessage, searchLineTransformSourceMismatchMessage,
     referenceTransformNode, referenceTransformParameters, savedMeasurementReference,
     cropTransformNode, cropMeasurementReferenceEdge, cropMeasurementReferenceNodeId, cropMeasurementReferencePortName
-  } = resolveMeasurementConnections({
+  } = useMemo(() => resolveMeasurementConnections({
     nodeId: node.id, nodes, edges, catalogItems, nodeType: catalogItem.type, kind,
     framePreservingNodeTypes: cropMaskFramePreservingNodeTypes, roiInputEdge, measurementImageInputEdge
-  });
+  }), [node.id, nodes, edges, catalogItems, catalogItem.type, kind, cropMaskFramePreservingNodeTypes, roiInputEdge, measurementImageInputEdge]);
   const debugImageSourceId = isRoiTransform
     ? inputEdge(edges, node.id, 'debugImage')?.source
     : undefined;
   const debugImageConnected = isRoiTransform && hasInputEdge(edges, node.id, 'debugImage');
   const poseEdge = inputEdge(edges, node.id, 'currentPose');
   const poseSource = nodes.find(item => item.id === poseEdge?.source);
-  const poseSourceParameters = (poseSource?.data.parameters ?? {}) as NodeParameters;
-  const referenceBindings = parameterFingerprint({
+  // 无参数时 `?? {}` 每次都是新对象，会让 referenceBindings 的 memo 失效。
+  const poseSourceParameters = useMemo(
+    () => (poseSource?.data.parameters ?? {}) as NodeParameters,
+    [poseSource]);
+  // 参考帧绑定指纹：整图遍历 + 两次谱系判定，必须只在输入连线或姿态源真的变化时重算，
+  // 否则调参时每敲一个字符都要重跑一遍（大流程里是几百次图搜索）。
+  const referenceBindings = useMemo(() => parameterFingerprint({
     inputs: edges.filter(edge => edge.target === node.id && ['currentpose', 'debugimage'].includes((edge.targetHandle ?? '').toLowerCase()))
       .map(edge => ({ port: edge.targetHandle?.toLowerCase(), source: edge.source, sourcePort: edge.sourceHandle?.toLowerCase() }))
       .sort((a, b) => `${a.port}:${a.source}:${a.sourcePort}`.localeCompare(`${b.port}:${b.source}:${b.sourcePort}`)),
@@ -225,7 +231,7 @@ export function useNodeConfigurationDialogModel(props: Props) {
     poseSource: poseSourceFingerprint(poseEdge?.source, nodes, edges),
     modelOrigin: ['trainedModelHash', 'trainedOriginX', 'trainedOriginY', 'trainedPoseOffsetX', 'trainedPoseOffsetY', 'trainingOriginMode', 'trainingOriginX', 'trainingOriginY']
       .map(key => poseSourceParameters[key] ?? null)
-  });
+  }), [edges, node.id, debugImageSourceId, nodes, poseEdge?.source, poseSourceParameters]);
   const referenceImage = isRoiTransform && typeof draft.referenceImage === 'string' ? draft.referenceImage : '';
   const referenceMismatch = Boolean(referenceImage && draft.referenceBindings !== referenceBindings);
   const displayedResult = preview?.result ?? result;
@@ -254,7 +260,10 @@ export function useNodeConfigurationDialogModel(props: Props) {
     const value = matchReport?.outputs?.[port]?.value ?? matchReport?.summary[summaryKey];
     return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '—';
   };
-  const nodeLabels = Object.fromEntries(nodes.map((item) => [item.id, String(item.data.label ?? item.id)]));
+  // 节点名映射在每次渲染都重建会让 useRunImages 内部所有派生（含图像目录匹配）全部失效。
+  const nodeLabels = useMemo(
+    () => Object.fromEntries(nodes.map((item) => [item.id, String(item.data.label ?? item.id)])),
+    [nodes]);
   const { imageSource, setImageSource, imageViewerSource, comparisonImageSource, viewerOverlays, selectedOutputAvailable, selectedInputAvailable,
     runImageCatalog, imageCatalogLoading, imageCatalogError, retryImageCatalog,
     imageOutputPorts, imageOutputPortName, setImageOutputPortName } =

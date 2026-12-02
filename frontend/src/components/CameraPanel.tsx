@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Form, Space, Table, Tabs, Tag, message } from 'antd';
 import type { CameraAdapterDescriptor, CameraDescriptor, CameraDiscoveredDevice, CameraSettings, CameraSynchronizationGroup, CameraSynchronizationGroupStatus, CameraSynchronizationCaptureResult, CameraSynchronizationRunRecord, CameraSynchronizationStatistics, CameraSynchronizationPtpDiagnostics, CameraSynchronizationCommissioningTest, GigENetworkDiagnostics } from '../types';
 import { localizeStatus } from '../i18n';
+import { useI18n } from '../i18n/provider';
 import { responseErrorMessage } from '../apiErrors';
 import { apiFetch, cachedGet, invalidateCache, RequestToken } from '../apiClient';
 import { apiUrl, cameras as cameraEndpoints, cameraSync } from '../endpoints';
@@ -30,8 +31,30 @@ async function responseError(response: Response, fallback: string) {
   } catch { return fallback; }
 }
 
-export default function CameraPanel({ open, onClose, initialTab = 'acquisition' }: Props) {
-  const monitorSnapshot = useMonitorSnapshot(open);
+/**
+ * 实时预览缩略图：自己持有 500 ms tick。
+ * 此前 tick 是 CameraPanel 的 state，一次 setState 就让整个面板（含媒体库表格与 6 个标签页的
+ * items 数组）每 500 ms 重建一次；抽出来后只有 <img> 自己重渲染。
+ */
+function CameraPreviewThumb({ cameraId }: { cameraId: string }) {
+  const { t } = useI18n();
+  // 初值取时间戳：重新开始采集时组件会重新挂载，递增序号会从 0 重来而命中浏览器缓存，
+  // 结果就是"刚启动却显示上一轮的旧帧"。
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((value) => value + 1), 500);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <img
+    key={`${cameraId}-${tick}`}
+    src={cameraEndpoints.preview(cameraId, `maxWidth=960&quality=78&t=${tick}`)}
+    alt={t('camera.previewAlt', { id: cameraId })}
+    onError={(event) => { event.currentTarget.style.opacity = '0.25'; }}
+    onLoad={(event) => { event.currentTarget.style.opacity = '1'; }}
+  />;
+}
+
+export default function CameraPanel({ open, onClose, initialTab = 'acquisition' }: Props) {  const monitorSnapshot = useMonitorSnapshot(open);
   const [cameras, setCameras] = useState<CameraDescriptor[]>([]);
   const [adapters, setAdapters] = useState<CameraAdapterDescriptor[]>([]);
   const [discovered, setDiscovered] = useState<CameraDiscoveredDevice[]>([]);
@@ -39,7 +62,6 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const [selectedDiscovered, setSelectedDiscovered] = useState<CameraDiscoveredDevice>();
   const [selectedId, setSelectedId] = useState('virtual-1');
   const [activeTab, setActiveTab] = useState<string>(initialTab);
-  const [previewTick, setPreviewTick] = useState(0);
   const [busy, setBusy] = useState<string>();
   const [form] = Form.useForm();
   const [vendorForm] = Form.useForm();
@@ -364,10 +386,12 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     void effectActionsRef.current.refreshSyncTests(true);
   }, [open, selectedSyncId]);
   useEffect(() => {
-    if (!open || !selectedSyncId) return;
+    if (!open || !selectedSyncId || activeTab !== 'sync') return;
+    // 同步测试的 1 s 轮询只在"同步"标签可见时需要：此前只要选中了同步分组就一直在拉，
+    // 用户停在媒体库或诊断页时也在每秒发请求、每秒重渲染整个面板。
     const timer = window.setInterval(() => { void effectActionsRef.current.refreshSyncTests(true); }, 1000);
     return () => window.clearInterval(timer);
-  }, [open, selectedSyncId]);
+  }, [open, selectedSyncId, activeTab]);
   useEffect(() => {
     const group = syncGroups.find((x) => x.id === selectedSyncId);
     if (group) effectActionsRef.current.syncForm.setFieldsValue(group);
@@ -384,8 +408,6 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   }, [open, selectedCameraId, selectedDriver, selectedState]);
   useEffect(() => {
     if (!open || !selectedId) return;
-    const timer = window.setInterval(() => setPreviewTick((x) => x + 1), 500);
-    return () => window.clearInterval(timer);
   }, [open, selectedId]);
 
   const command = async (id: string, action: 'open' | 'close' | 'start' | 'stop' | 'trigger') => {
@@ -393,7 +415,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     try {
       const response = await apiFetch(cameraEndpoints.action(id, action), { method: 'POST' });
       if (!response.ok) throw new Error(await responseError(response, `${action} failed`));
-      await refresh(true); setPreviewTick((x) => x + 1);
+      await refresh(true);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : `${action} failed`); }
     finally { setBusy(undefined); }
   };
@@ -490,7 +512,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
         <section className="camera-main-section">
           <div className="camera-preview-panel">
             <div className="camera-preview-title"><strong>{selected?.name ?? '未选择相机'}</strong><span>{selected?.id}</span></div>
-            {selected && selected.acquisition.acquisitionState !== 'Stopped' && selected.acquisition.acquisitionState !== 'Faulted' ? <img key={`${selectedId}-${previewTick}`} src={cameraEndpoints.preview(selectedId, `maxWidth=960&quality=78&t=${previewTick}`)} alt={`${selectedId} 预览`} onError={(event) => { event.currentTarget.style.opacity = '0.25'; }} onLoad={(event) => { event.currentTarget.style.opacity = '1'; }} /> : <div className="camera-preview-empty">开始采集后即可预览</div>}
+            {selected && selected.acquisition.acquisitionState !== 'Stopped' && selected.acquisition.acquisitionState !== 'Faulted' ? <CameraPreviewThumb cameraId={selectedId} /> : <div className="camera-preview-empty">开始采集后即可预览</div>}
             <Alert type="info" showIcon title="预览和工作流共用同一采集流" description="CameraAcquisitionWorker 只采集一次；网页预览和“采集图像”节点分别从有界 CameraFrameHub 获取独立帧租约。" />
           </div>
           <Tabs

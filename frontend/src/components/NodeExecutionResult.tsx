@@ -222,7 +222,7 @@ function Values({ values, catalog, input = false }: { values: Record<string, Vis
     return port ? portDisplayName(port.name, port.label) : portDisplayName(name);
   };
   return <div className="node-result-table-wrap"><table className="node-info-table node-result-table">
-    <thead><tr><th>名称</th><th>类型</th><th>值</th></tr></thead>
+    <thead><tr><th scope="col">名称</th><th scope="col">类型</th><th scope="col">值</th></tr></thead>
     <tbody>{Object.entries(values).map(([name, value]) => <tr key={name}>
       <td>{labelForPort(name)}</td>
       <td>{value.type}</td><td><span>{value.display || valueText(value.value)}</span></td>

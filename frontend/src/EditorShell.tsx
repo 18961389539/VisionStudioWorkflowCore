@@ -185,13 +185,32 @@ function Editor() {
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as Element).closest('.ant-select-dropdown')) setConnectionPicker(undefined);
     };
+    // 浮层声明了 role="dialog"，就必须把焦点收进来并困在里面：否则键盘用户按 Tab
+    // 会一路走到画布背后的节点上，按 Delete 还会删掉画布上选中的节点（快捷键此时并未让位）。
+    const trapTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || !connectionPickerRef.current) return;
+      const focusable = [...connectionPickerRef.current.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+        .filter((element) => !element.hasAttribute('disabled') && element.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
+      else if (event.shiftKey && (active === first || !connectionPickerRef.current.contains(active))) { event.preventDefault(); last.focus(); }
+    };
+    const focusFrame = requestAnimationFrame(() => {
+      connectionPickerRef.current?.querySelector<HTMLElement>('button, input, [tabindex]:not([tabindex="-1"])')?.focus();
+    });
     const resize = () => setConnectionPicker(undefined);
     document.addEventListener('pointerdown', dismiss);
     document.addEventListener('keydown', escape);
+    document.addEventListener('keydown', trapTab);
     window.addEventListener('resize', resize);
     return () => {
+      cancelAnimationFrame(focusFrame);
       document.removeEventListener('pointerdown', dismiss);
       document.removeEventListener('keydown', escape);
+      document.removeEventListener('keydown', trapTab);
       window.removeEventListener('resize', resize);
     };
   }, [connectionPicker]);
@@ -710,7 +729,9 @@ function Editor() {
   // 2026-10-25：任一功能面板/弹窗打开时，画布快捷键整体让位——此前在追溯/配方面板里按 Delete
   // 会删掉画布上选中的节点。打开状态在这里显式汇总：antd 关闭弹窗后 DOM 仍残留，
   // 用 document.querySelector 判断会让快捷键在第一次打开过面板之后永久失效。
-  const overlayOpen = Boolean(pendingGuard || templateOpen || saveAsOpen || imagePreviewOpen || workflowPickerOpen || renameTarget || anyOpen);
+  // 连线后弹出的"添加兼容节点"浮层也算遮罩：它是手写 dialog，没有 antd Modal 的焦点管理，
+  // 若不算进 overlayOpen，画布快捷键（Delete/方向键）会穿透到背后的节点。
+  const overlayOpen = Boolean(pendingGuard || templateOpen || saveAsOpen || imagePreviewOpen || workflowPickerOpen || renameTarget || anyOpen || connectionPicker);
   useEditorShortcuts({
     nodeConfigurationId, overlayOpen, save, undo, redo, copySelection: graph.copySelection,
     requestRenameNode, debugSessionActive: Boolean(debugSession), debugBusy,
