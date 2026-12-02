@@ -4,7 +4,7 @@ import CodeMirror from '@uiw/react-codemirror';
 import { autocompletion, startCompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { StreamLanguage } from '@codemirror/language';
 import { csharp } from '@codemirror/legacy-modes/mode/clike';
-import { linter, type Diagnostic } from '@codemirror/lint';
+import { forceLinting, linter, type Diagnostic } from '@codemirror/lint';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, hoverTooltip, keymap } from '@codemirror/view';
 import { apiJson, isAbortError } from '../apiClient';
@@ -433,9 +433,13 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
     };
   }, [ports]);
 
+  // 诊断结果放进 ref 而不是依赖数组：linter 扩展一旦依赖 diagnostics，每次校验返回（500ms 防抖后）
+  // 都会重建整个 extensions 数组，连带 StreamLanguage 语言定义与自动补全一起 reconfigure，
+  // 长脚本下等于每敲一次就整编辑器重建一次。
+  const diagnosticsRef = useRef<ScriptDiagnostic[]>([]);
   const lintExtension = useMemo(() => linter((view): Diagnostic[] => {
     const doc = view.state.doc;
-    return diagnostics.map(item => {
+    return diagnosticsRef.current.map(item => {
       const lineNumber = Math.max(1, Math.min(item.line, doc.lines));
       const line = doc.line(lineNumber);
       const from = Math.min(line.to, line.from + Math.max(0, item.column - 1));
@@ -447,7 +451,13 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
         message: `${item.code}: ${item.message}`
       };
     });
-  }), [diagnostics]);
+  }, { delay: 0 }), []);
+
+  useEffect(() => {
+    diagnosticsRef.current = diagnostics;
+    // 诊断是服务端异步返回的：doc 没变也要让编辑器重新取一次。
+    if (viewRef.current) forceLinting(viewRef.current);
+  }, [diagnostics]);
 
   const signatureListener = useMemo(() => EditorView.updateListener.of((update) => {
     if (!update.selectionSet && !update.docChanged) return;
