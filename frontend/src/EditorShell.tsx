@@ -393,33 +393,8 @@ function Editor() {
   // 性能（2026-10-26）：focusNode 原来依赖 nodes，拖拽每个 pointermove 都换引用，
   // 导致下游 memo 化组件（RunPanel）每帧失效。改用 nodesRef，引用保持稳定。
 
-  // 校验问题定位：节点直接选中并居中；连线高亮并居中到两端中点
-  const locateIssue = (issue: WorkflowIssue) => {
-    if (issue.edgeId) {
-      const edge = edges.find((item) => item.id === issue.edgeId);
-      const source = edge && nodes.find((node) => node.id === edge.source);
-      const target = edge && nodes.find((node) => node.id === edge.target);
-      if (edge && source && target) {
-        setHighlightedEdgeId(edge.id);
-        const sourceWidth = source.measured?.width ?? 200;
-        const sourceHeight = source.measured?.height ?? 120;
-        const targetWidth = target.measured?.width ?? 200;
-        const targetHeight = target.measured?.height ?? 120;
-        setCenter(
-          (source.position.x + sourceWidth / 2 + target.position.x + targetWidth / 2) / 2,
-          (source.position.y + sourceHeight / 2 + target.position.y + targetHeight / 2) / 2,
-          { zoom: 1.1, duration: 300 }
-        );
-        return;
-      }
-    }
-    if (issue.nodeId && nodes.some((node) => node.id === issue.nodeId)) {
-      graph.focusNode(issue.nodeId);
-      setHighlightedEdgeId(undefined);
-      // 参数类问题直接打开节点配置并定位到字段，不再要求用户双击节点后手工搜索参数。
-      if (issue.parameter) openNodeConfiguration(issue.nodeId, 'parameters', issue.parameter);
-    }
-  };
+  // 校验问题定位的实现放在 graph 定义之后：它依赖 graph.focusNode，而 useCallback 的依赖数组
+  // 在渲染期立即求值，写在 graph 之前会命中 const 的 TDZ。
 
   // 当前选中集合：优先取 React Flow 维护的 selected 标记（框选 / Ctrl 加选），兼容仅设置 selectedId 的情况
   const selectedNodeIds = useStableArray(useMemo(() => {
@@ -436,6 +411,38 @@ function Editor() {
     messageApi, pushHistory, onNodesChange, onEdgesChange, flowAreaRef, getZoom,
     screenToFlowPosition, setCenter, fitView, clipboardRef, pasteIndexRef
   });
+
+  // 校验问题定位：节点直接选中并居中；连线高亮并居中到两端中点。
+  // 用 nodesRef/edgesRef 而不是 nodes/edges：它是 EditorBottomDock 的 prop，
+  // 若依赖每帧都变的 nodes，底部停靠区的 memo 会恒定失效（拖拽时整块重渲染）。
+  const locateIssue = useCallback((issue: WorkflowIssue) => {
+    const currentEdges = edgesRef.current;
+    const currentNodes = nodesRef.current;
+    if (issue.edgeId) {
+      const edge = currentEdges.find((item) => item.id === issue.edgeId);
+      const source = edge && currentNodes.find((node) => node.id === edge.source);
+      const target = edge && currentNodes.find((node) => node.id === edge.target);
+      if (edge && source && target) {
+        setHighlightedEdgeId(edge.id);
+        const sourceWidth = source.measured?.width ?? 200;
+        const sourceHeight = source.measured?.height ?? 120;
+        const targetWidth = target.measured?.width ?? 200;
+        const targetHeight = target.measured?.height ?? 120;
+        setCenter(
+          (source.position.x + sourceWidth / 2 + target.position.x + targetWidth / 2) / 2,
+          (source.position.y + sourceHeight / 2 + target.position.y + targetHeight / 2) / 2,
+          { zoom: 1.1, duration: 300 }
+        );
+        return;
+      }
+    }
+    if (issue.nodeId && currentNodes.some((node) => node.id === issue.nodeId)) {
+      graph.focusNode(issue.nodeId);
+      setHighlightedEdgeId(undefined);
+      // 参数类问题直接打开节点配置并定位到字段，不再要求用户双击节点后手工搜索参数。
+      if (issue.parameter) openNodeConfiguration(issue.nodeId, 'parameters', issue.parameter);
+    }
+  }, [graph, openNodeConfiguration, setCenter]);
 
   // 节点查找：按显示名 / 类型 / id 匹配；高亮直接切 DOM 类名，避免大流程里每次输入都重建节点状态
   const searchMatches = useStableArray(useMemo(() => {
@@ -836,6 +843,11 @@ function Editor() {
     onConfirmRenameNode: confirmRenameNode, onCancelRenameNode: cancelRenameNode
   };
 
+  // 底部停靠区的两个内联回调提到外面：它们是 EditorBottomDock 的 prop，
+  // 每次渲染新建箭头函数会让 memo 恒定失效（拖拽期整块结果区重渲染）。
+  const onPreviewBottomHeight = useCallback((value: number) => previewVar('--vs-bottom-height', `${value}px`), [previewVar]);
+  const onOpenTrace = useCallback((runId: string) => { setTraceRunId(runId); setTracesOpen(true); }, [setTraceRunId, setTracesOpen]);
+
   const panels: EditorPanelsProps = {
     camerasOpen, setCamerasOpen, cameraInitialTab, robotsOpen, setRobotsOpen, devicesOpen, setDevicesOpen,
     framesOpen, setFramesOpen, calibrationOpen, setCalibrationOpen, selectedNode, applyCalibrationParameters: graph.applyCalibrationParameters,
@@ -936,13 +948,13 @@ function Editor() {
         shownBottomBase={shownBottomBase}
         bottomTab={bottomTab}
         onBottomTabChange={setBottomTab}
-        onPreviewHeight={(value) => previewVar('--vs-bottom-height', `${value}px`)}
+        onPreviewHeight={onPreviewBottomHeight}
         validationIssues={validationIssues}
         locateIssue={locateIssue}
         result={result}
         resultStale={resultStale}
         focusNode={graph.focusNode}
-        onOpenTrace={(runId) => { setTraceRunId(runId); setTracesOpen(true); }}
+        onOpenTrace={onOpenTrace}
         nodeLabels={nodeLabels}
         nodeTypeLabels={nodeTypeLabels}
       />

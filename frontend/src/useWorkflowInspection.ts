@@ -8,6 +8,11 @@ import { apiFetch } from './apiClient';
 import { workflows } from './endpoints';
 
 type ValidationState = { status: 'unvalidated' | 'ok' | 'issues'; summary?: string };
+/**
+ * 没有校验结果时的稳定空数组。调用方会把它放进 memo 依赖（例如底部停靠区的校验问题列表），
+ * `?? []` 每次渲染都新建一个数组，会让那些 memo 恒定失效。
+ */
+const NO_ISSUES: WorkflowIssue[] = [];
 type Params = {
   workflow: WorkflowPayload; nodes: Node[]; edges: Edge[]; catalog: NodeCatalogItem[]; generationRef: RefObject<number>;
   onValidated: () => void;
@@ -168,7 +173,7 @@ export function useWorkflowInspection(params: Params) {
     return busy.has(action) && Boolean(operation && matches(operation));
   };
   return {
-    validationIssues: currentValidation?.issues ?? [], validationState: currentValidation?.state ?? unvalidated,
+    validationIssues: currentValidation?.issues ?? NO_ISSUES, validationState: currentValidation?.state ?? unvalidated,
     needsRevalidate: Boolean(currentValidation && !matches(currentValidation)), compiledDsl: compiled && matches(compiled.context) ? compiled.value : undefined,
     validationBusy: isBusy('validate'), compileBusy: isBusy('compile'),
     validate: () => run('validate'), inspectDsl: () => run('compile'), resetInspection, closeDsl,

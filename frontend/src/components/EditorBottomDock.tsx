@@ -4,7 +4,7 @@
  * 从 App.tsx 拆出（巨型组件拆分，2026-10-23）；纯展示组件，JSX 与原实现逐行一致。
  */
 import { Button, Checkbox, Empty, Segmented, Tag } from 'antd';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import SplitHandle from './SplitHandle';
 import RunPanel from './RunPanel';
 import RunObservabilityPanel from './RunObservabilityPanel';
@@ -36,7 +36,11 @@ type EditorBottomDockProps = {
   nodeTypeLabels: Record<string, string>;
 };
 
-export default function EditorBottomDock({
+/**
+ * 纯展示：props 全部来自编辑器外壳且已稳定化（布局字段、graph 回调、memo 过的标签映射、
+ * 稳定的空校验问题数组）。加 memo 后拖拽画布时不再跟着重建整块结果区。
+ */
+export default memo(function EditorBottomDock({
   layout, updateLayout, bottomMax, presetBottom, shownBottomBase,
   bottomTab, onBottomTabChange, onPreviewHeight, validationIssues, locateIssue,
   result, resultStale, focusNode, onOpenTrace, nodeLabels, nodeTypeLabels
@@ -202,4 +206,4 @@ export default function EditorBottomDock({
       </footer>
     </>
   );
-}
+});
