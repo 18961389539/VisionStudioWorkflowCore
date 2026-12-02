@@ -80,6 +80,10 @@
 - **脚本编辑器诊断刷新不再重建整条扩展链**：`ScriptEditor` 的 linter 扩展此前依赖 `diagnostics`，
   每次服务端校验返回（500ms 防抖后）都会重建整个 `extensions` 数组，连带 `StreamLanguage`
   语言定义与自动补全一起 reconfigure。现在扩展只建一次，诊断走 ref + `forceLinting`。
+- **形状模型资产 GC 改流式扫描**：`ShapeModelAssetGc.PlanAsync` 此前把整表 `job_versions.workflow_json`
+  与 `runtime_dependency_manifests.manifest_json` 一次性读进内存再逐个反序列化——两者都是完整
+  工作流快照，版本数上百时是几十到上百 MB 的峰值。改为 `AsAsyncEnumerable` 逐行读取，
+  峰值降到单条，判定逻辑与结果完全不变。
 
 ### 新增
 

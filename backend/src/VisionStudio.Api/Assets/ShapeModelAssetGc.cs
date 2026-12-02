@@ -58,7 +58,9 @@ public sealed class ShapeModelAssetGc(IVisionStudioDbFactory dbFactory, Workflow
         }
 
         // 配方每个版本都可以被回滚重新发布：它们的引用同样受保护。
-        foreach (var workflowJson in await db.JobVersions.Select(x => x.WorkflowJson).ToListAsync(ct))
+        // 流式读取（2026-12-02）：WorkflowJson 是完整工作流快照，此前 ToListAsync 把整表读进内存
+        // 再逐个反序列化——版本数上百时是几十到上百 MB 的峰值。逐行读取后峰值降到单条。
+        await foreach (var workflowJson in db.JobVersions.Select(x => x.WorkflowJson).AsAsyncEnumerable().WithCancellation(ct))
         {
             WorkflowDefinition? workflow = null;
             try { workflow = JsonSerializer.Deserialize<WorkflowDefinition>(workflowJson, Json); }
@@ -66,8 +68,8 @@ public sealed class ShapeModelAssetGc(IVisionStudioDbFactory dbFactory, Workflow
             if (workflow is not null) Collect(workflow, references);
         }
 
-        // 历史发布清单锁定的具体版本（含发布时由 0 解析出的 latest）必须保留。
-        foreach (var manifestJson in await db.RuntimeDependencyManifests.Select(x => x.ManifestJson).ToListAsync(ct))
+        // 历史发布清单锁定的具体版本（含发布时由 0 解析出的 latest）必须保留。同样走流式。
+        await foreach (var manifestJson in db.RuntimeDependencyManifests.Select(x => x.ManifestJson).AsAsyncEnumerable().WithCancellation(ct))
         {
             RuntimeDependencyManifest? manifest = null;
             try { manifest = JsonSerializer.Deserialize<RuntimeDependencyManifest>(manifestJson, Json); }
