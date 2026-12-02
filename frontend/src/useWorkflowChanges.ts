@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { WorkflowPayload } from './types';
 import { isWorkflowDocument } from './workflowDocument';
 
@@ -47,7 +47,9 @@ export function useWorkflowChanges(params: Params) {
       return false;
     }
   };
-  const request = (label: string, run: () => void, stillValid: () => boolean = () => true): Promise<boolean> => {
+  // 这五个动作全部只读 latest/mounted/*Ref 与 setState，可以恒定引用：
+  // prepare 是 EditorPanels 的 prop，不稳定会让整个面板装配的 memo 失效。
+  const request = useCallback((label: string, run: () => void, stillValid: () => boolean = () => true): Promise<boolean> => {
     if (!mounted.current || savingRef.current) return Promise.resolve(false);
     const { snapshot, generationRef } = latest.current;
     const generation = generationRef.current;
@@ -61,8 +63,9 @@ export function useWorkflowChanges(params: Params) {
       pendingRef.current = value;
       setPending(value);
     });
-  };
-  const prepare: PrepareWorkflowChange = (label, mode = 'replace') => {
+  }, [setPending]);
+
+  const prepare = useCallback<PrepareWorkflowChange>((label, mode = 'replace') => {
     const snapshot = latest.current.snapshot;
     const generation = latest.current.generationRef.current;
     let active = true;
@@ -96,14 +99,15 @@ export function useWorkflowChanges(params: Params) {
         return result;
       },
     };
-  };
-  const cancel = () => { if (!savingRef.current && pendingRef.current) finish(pendingRef.current, false); };
-  const discard = () => {
+  }, [request]);
+
+  const cancel = useCallback(() => { if (!savingRef.current && pendingRef.current) finish(pendingRef.current, false); }, []);
+  const discard = useCallback(() => {
     const value = pendingRef.current;
     if (savingRef.current || !value) return;
     finish(value, execute(value));
-  };
-  const saveAndContinue = async () => {
+  }, []);
+  const saveAndContinue = useCallback(async () => {
     const value = pendingRef.current;
     if (!value || savingRef.current) return;
     if (!value.valid()) { finish(value, execute(value)); return; }
@@ -120,6 +124,8 @@ export function useWorkflowChanges(params: Params) {
       savingRef.current = false;
       if (mounted.current) setBusy(false);
     }
-  };
-  return { pending, busy, prepare, request, cancel, discard, saveAndContinue };
+  }, [setBusy]);
+  // 返回值也 memo：EditorOverlays 直接消费整个对象，字面量每次新建会让那块 memo 恒失效。
+  return useMemo(() => ({ pending, busy, prepare, request, cancel, discard, saveAndContinue }),
+    [pending, busy, prepare, request, cancel, discard, saveAndContinue]);
 }

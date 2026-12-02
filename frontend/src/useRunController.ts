@@ -215,7 +215,8 @@ export function useRunController({
   // 不能在提交时就改写判定用的值——否则“运行 B 被拒绝”会让仍在展示的旧结果 A 被错标为不过期。
   const resultWorkflowRef = useRef('');
 
-  const applyResult = (data: RunResult, workflowFingerprint?: string) => {
+  // 只依赖 ref 与 setState，可以恒定引用（EditorPanels 的 applyResult prop）。
+  const applyResult = useCallback((data: RunResult, workflowFingerprint?: string) => {
     if (!mounted.current || !isRunResult(data)) return;
     // 结果与来源快照成对落地；来源未知时不得借用最近一次运行的指纹冒充当前流程验证。
     resultWorkflowRef.current = workflowFingerprint ?? '';
@@ -265,7 +266,7 @@ export function useRunController({
       };
     }));
     setBottomTab('result');
-  };
+  }, [setBottomTab, setEdges, setNodes]);
 
   const execute = async (url: string, body: unknown) => {
     if (debugSessionRef.current) { messageApi.warning('请先结束当前调试会话，再运行流程。'); return; }

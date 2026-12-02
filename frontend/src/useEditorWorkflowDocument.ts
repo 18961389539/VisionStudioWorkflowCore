@@ -2,7 +2,7 @@
  * 编辑器文档动作（巨型组件拆分，2026-11-13）：应用示例、整篇恢复、插入/升级模块。
  * 逐行搬运自 App 的 Editor 组件；代次、修订基线与撤销时间线的处理保持不变。
  */
-import { type Dispatch, type SetStateAction } from 'react';
+import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import type { Edge, FitViewOptions, Node } from '@xyflow/react';
 import { message } from 'antd';
 import { demos, type DemoKey } from './demos';
@@ -149,7 +149,8 @@ export function useEditorWorkflowDocument(options: EditorWorkflowDocumentOptions
     setHighlightedEdgeId(undefined);
     if (!options?.preserveDocument) setTimeout(() => fitView({ padding: CANVAS_FIT_PADDING, duration: 250 }), 0);
   };
-  const insertModule = (version: WorkflowModuleVersion) => {
+  // 恒定引用：这两个是 EditorPanels 的 prop，且依赖的 pushHistory/屏幕坐标换算都是稳定函数。
+  const insertModule = useCallback((version: WorkflowModuleVersion) => {
     const position = screenToFlowPosition({ x: window.innerWidth * 0.48, y: window.innerHeight * 0.38 });
     const parameters: Record<string, unknown> = {
       moduleId: version.moduleId, moduleVersion: version.version, moduleHash: version.moduleHash,
@@ -164,9 +165,9 @@ export function useEditorWorkflowDocument(options: EditorWorkflowDocumentOptions
     };
     pushHistory('插入模块');
     setNodes((current) => [...current, newNode]); setSelectedId(newNode.id); messageApi.success(`已插入模块 ${version.moduleId} V${version.version}`);
-  };
+  }, [messageApi, pushHistory, screenToFlowPosition, setNodes, setSelectedId]);
 
-  const upgradeSelectedModule = (version: WorkflowModuleVersion) => {
+  const upgradeSelectedModule = useCallback((version: WorkflowModuleVersion) => {
     if (!selectedId) return;
     pushHistory('升级模块版本');
     setNodes((current) => current.map((node) => {
@@ -182,6 +183,6 @@ export function useEditorWorkflowDocument(options: EditorWorkflowDocumentOptions
       return { ...node, data: { ...node.data, label: version.moduleId, parameters, inputs: parameters.__moduleInputs, outputs: parameters.__moduleOutputs, moduleParameters: version.parameters, moduleVersion: version.version } };
     }));
     messageApi.success(`已将选中的模块调用升级到 ${version.moduleId} V${version.version}`);
-  };
+  }, [messageApi, pushHistory, selectedId, setNodes]);
   return { applyDemo, createBlankWorkflow, restoreWorkflow, insertModule, upgradeSelectedModule };
 }

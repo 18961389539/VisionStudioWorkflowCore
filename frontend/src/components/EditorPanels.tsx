@@ -2,11 +2,11 @@
  * 编辑器低频面板装配（巨型组件拆分，2026-11-13）：按需加载的面板常量与 LazyPanel 挂载点。
  * 面板开关与业务回调由 App 注入；挂载条件与错误边界范围与拆分前一致。
  */
-import { lazy } from 'react';
+import { lazy, memo } from 'react';
 import { message } from 'antd';
 import { LazyPanel } from '../appEditorShared';
 import type { NodeCatalogItem, RunResult, WorkflowModuleVersion, WorkflowPayload } from '../types';
-import type { useWorkflowChanges } from '../useWorkflowChanges';
+import type { PrepareWorkflowChange } from '../useWorkflowChanges';
 
 type MessageApi = ReturnType<typeof message.useMessage>[0];
 
@@ -43,12 +43,14 @@ export type EditorPanelsProps = {
   setFramesOpen: (value: boolean) => void;
   calibrationOpen: boolean;
   setCalibrationOpen: (value: boolean) => void;
-  selectedNode: { data: { typeKey?: unknown } } | undefined;
+  /** 选中节点的类型标识（原为整个 Node：拖拽时 position 变化会让这个 prop 每帧换引用，memo 恒失效）。 */
+  selectedTypeKey: string;
   applyCalibrationParameters: (parameters: Record<string, unknown>) => void;
   jobsOpen: boolean;
   setJobsOpen: (value: boolean) => void;
   workflowPayload: WorkflowPayload;
-  workflowChanges: ReturnType<typeof useWorkflowChanges>;
+  /** 只要 prepare 一个方法，而不是整个 hook 返回值（后者每次渲染都是新对象）。 */
+  prepareWorkflowChange: PrepareWorkflowChange;
   applyResult: (result: RunResult) => void;
   tracesOpen: boolean;
   setTracesOpen: (value: boolean) => void;
@@ -97,10 +99,10 @@ export type EditorPanelsProps = {
   refreshCatalog: () => Promise<void>;
 };
 
-export default function EditorPanels({
+export default memo(function EditorPanels({
   camerasOpen, setCamerasOpen, cameraInitialTab, robotsOpen, setRobotsOpen, devicesOpen, setDevicesOpen,
-  framesOpen, setFramesOpen, calibrationOpen, setCalibrationOpen, selectedNode, applyCalibrationParameters,
-  jobsOpen, setJobsOpen, workflowPayload, workflowChanges, applyResult,
+  framesOpen, setFramesOpen, calibrationOpen, setCalibrationOpen, selectedTypeKey, applyCalibrationParameters,
+  jobsOpen, setJobsOpen, workflowPayload, prepareWorkflowChange, applyResult,
   tracesOpen, setTracesOpen, traceRunId, setTraceRunId, onSelectNode,
   modelPackagesOpen, setModelPackagesOpen, modelAssetsOpen, setModelAssetsOpen,
   validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget, onOpenValidation, onCloseValidation,
@@ -120,11 +122,11 @@ export default function EditorPanels({
       <LazyPanel open={calibrationOpen} label="标定" onClose={() => setCalibrationOpen(false)}><CalibrationPanel
         open
         onClose={() => setCalibrationOpen(false)}
-        canApplyToSelectedNode={['calibration.planar', 'calibration.cameraIntrinsics', 'image.undistort', 'calibration.handEye2D', 'calibration.handEye3D'].includes(String(selectedNode?.data.typeKey ?? ''))}
-        selectedNodeType={selectedNode ? String(selectedNode.data.typeKey) : undefined}
+        canApplyToSelectedNode={['calibration.planar', 'calibration.cameraIntrinsics', 'image.undistort', 'calibration.handEye2D', 'calibration.handEye3D'].includes(selectedTypeKey)}
+        selectedNodeType={selectedTypeKey || undefined}
         onApplyToSelectedNode={applyCalibrationParameters}
       /></LazyPanel>
-      <LazyPanel open={jobsOpen} label="作业" onClose={() => setJobsOpen(false)}><JobPanel open onClose={() => setJobsOpen(false)} workflow={workflowPayload} catalog={catalog} prepareWorkflowChange={workflowChanges.prepare} onRunResult={applyResult}
+      <LazyPanel open={jobsOpen} label="作业" onClose={() => setJobsOpen(false)}><JobPanel open onClose={() => setJobsOpen(false)} workflow={workflowPayload} catalog={catalog} prepareWorkflowChange={prepareWorkflowChange} onRunResult={applyResult}
         onOpenValidation={(candidate, target) => onOpenValidation?.(candidate, target)}
         onOpenProduction={onOpenProduction} /></LazyPanel>
       <LazyPanel open={tracesOpen} label="追溯" onClose={() => { setTracesOpen(false); setTraceRunId(undefined); }}>
@@ -134,8 +136,8 @@ export default function EditorPanels({
       <LazyPanel open={modelAssetsOpen} label="模型资产" onClose={() => setModelAssetsOpen(false)}><ModelAssetPanel open onClose={() => setModelAssetsOpen(false)} /></LazyPanel>
       <LazyPanel open={validationOpen} label="数据集验证" onClose={onCloseValidation ?? (() => setValidationOpen(false))}><DatasetValidationPanel open onClose={onCloseValidation ?? (() => setValidationOpen(false))} currentWorkflow={workflowPayload}
         initialWorkflow={validationWorkflow} autoLinkRecipe={validationRecipeTarget} /></LazyPanel>
-      <LazyPanel open={tuningOpen} label="参数调优" onClose={() => setTuningOpen(false)}><ParameterTuningPanel open onClose={() => setTuningOpen(false)} currentWorkflow={workflowPayload} catalog={catalog} initialNodeId={selectedId} prepareWorkflowChange={workflowChanges.prepare} onApplied={() => { setTuningOpen(false); messageApi.success('已将调优后的候选方案应用到设计器'); }} /></LazyPanel>
-      <LazyPanel open={modulesOpen} label="流程模块" onClose={() => setModulesOpen(false)}><WorkflowModulePanel open onClose={() => setModulesOpen(false)} currentWorkflow={workflowPayload} selectedNodeId={selectedId} selectedNodeType={String(selectedNode?.data.typeKey ?? '')} prepareWorkflowChange={workflowChanges.prepare} onInsertModule={insertModule} onUpgradeSelected={upgradeSelectedModule} /></LazyPanel>
+      <LazyPanel open={tuningOpen} label="参数调优" onClose={() => setTuningOpen(false)}><ParameterTuningPanel open onClose={() => setTuningOpen(false)} currentWorkflow={workflowPayload} catalog={catalog} initialNodeId={selectedId} prepareWorkflowChange={prepareWorkflowChange} onApplied={() => { setTuningOpen(false); messageApi.success('已将调优后的候选方案应用到设计器'); }} /></LazyPanel>
+      <LazyPanel open={modulesOpen} label="流程模块" onClose={() => setModulesOpen(false)}><WorkflowModulePanel open onClose={() => setModulesOpen(false)} currentWorkflow={workflowPayload} selectedNodeId={selectedId} selectedNodeType={selectedTypeKey} prepareWorkflowChange={prepareWorkflowChange} onInsertModule={insertModule} onUpgradeSelected={upgradeSelectedModule} /></LazyPanel>
       <LazyPanel open={productionOpen} label="生产运行" onClose={onCloseProduction ?? (() => setProductionOpen(false))}><ProductionPanel open
         onClose={onCloseProduction ?? (() => setProductionOpen(false))} initialView={productionInitialView} initialJobId={productionInitialJobId} /></LazyPanel>
       <LazyPanel open={spcOpen} label="SPC 看板" onClose={() => setSpcOpen(false)}><SpcDashboard open onClose={() => setSpcOpen(false)} /></LazyPanel>
@@ -147,4 +149,4 @@ export default function EditorPanels({
       <LazyPanel open={pluginsOpen} label="插件包" onClose={() => setPluginsOpen(false)}><PluginPackagePanel open onClose={() => setPluginsOpen(false)} onCatalogRefresh={refreshCatalog} /></LazyPanel>
     </>
   );
-}
+});

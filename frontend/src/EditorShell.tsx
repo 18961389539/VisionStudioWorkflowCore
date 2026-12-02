@@ -132,28 +132,29 @@ function Editor() {
   const [validationRecipeTarget, setValidationRecipeTarget] = useState<{ jobId: string; version: number }>();
   const [productionInitialJobId, setProductionInitialJobId] = useState<string>();
   const [productionInitialView, setProductionInitialView] = useState<'operator' | 'stations' | 'deliveries'>();
-  const openValidation = (candidate?: WorkflowPayload, target?: { jobId: string; version: number }) => {
+  // 这四个开关只碰 setState，用 useCallback 恒定引用（它们是 EditorPanels 的 prop）。
+  const openValidation = useCallback((candidate?: WorkflowPayload, target?: { jobId: string; version: number }) => {
     setValidationWorkflow(candidate);
     setValidationRecipeTarget(target);
     setJobsOpen(false);
     setValidationOpen(true);
-  };
-  const closeValidation = () => {
+  }, [setJobsOpen, setValidationOpen]);
+  const closeValidation = useCallback(() => {
     setValidationOpen(false);
     setValidationWorkflow(undefined);
     setValidationRecipeTarget(undefined);
-  };
-  const openProductionForRecipe = (jobId: string, view: 'operator' | 'stations' | 'deliveries') => {
+  }, [setValidationOpen]);
+  const openProductionForRecipe = useCallback((jobId: string, view: 'operator' | 'stations' | 'deliveries') => {
     setJobsOpen(false);
     setProductionInitialJobId(view === 'operator' ? jobId : undefined);
     setProductionInitialView(view);
     setProductionOpen(true);
-  };
-  const closeProduction = () => {
+  }, [setJobsOpen, setProductionInitialJobId, setProductionInitialView, setProductionOpen]);
+  const closeProduction = useCallback(() => {
     setProductionOpen(false);
     setProductionInitialJobId(undefined);
     setProductionInitialView(undefined);
-  };
+  }, [setProductionInitialJobId, setProductionInitialView, setProductionOpen]);
   const [cameraInitialTab, setCameraInitialTab] = useState<'acquisition' | 'media'>('acquisition');
   const { mode: themeMode, toggle: toggleTheme } = useThemeMode();
   const { screenToFlowPosition, getZoom, setCenter, fitView } = useReactFlow();
@@ -890,10 +891,13 @@ function Editor() {
     [validationState.status, validationState.summary, needsRevalidate, validationIssues.length, validationBusy, validate]);
   const headerSave = useMemo(() => ({ busy: saving, onSave: save }), [saving, save]);
 
-  const panels: EditorPanelsProps = {
+  // 面板装配对象 memo 化：EditorPanels 的 memo 依赖它整体恒定。
+  // workflowPayload 用 snapshotSource（拖拽期间冻结的文档快照）——面板不需要拖拽中的实时坐标，
+  // 否则每帧变化的 payload 会让这块 memo 恒失效。
+  const panels: EditorPanelsProps = useMemo(() => ({
     camerasOpen, setCamerasOpen, cameraInitialTab, robotsOpen, setRobotsOpen, devicesOpen, setDevicesOpen,
-    framesOpen, setFramesOpen, calibrationOpen, setCalibrationOpen, selectedNode, applyCalibrationParameters: graph.applyCalibrationParameters,
-    jobsOpen, setJobsOpen, workflowPayload, workflowChanges, applyResult,
+    framesOpen, setFramesOpen, calibrationOpen, setCalibrationOpen, selectedTypeKey, applyCalibrationParameters: graph.applyCalibrationParameters,
+    jobsOpen, setJobsOpen, workflowPayload: snapshotSource, prepareWorkflowChange: workflowChanges.prepare, applyResult,
     tracesOpen, setTracesOpen, traceRunId, setTraceRunId, onSelectNode: graph.focusNode, modelPackagesOpen, setModelPackagesOpen,
     modelAssetsOpen, setModelAssetsOpen, validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget,
     onOpenValidation: openValidation, onCloseValidation: closeValidation, tuningOpen, setTuningOpen,
@@ -901,7 +905,18 @@ function Editor() {
     productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, onOpenProduction: openProductionForRecipe,
     onCloseProduction: closeProduction, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, aboutOpen, setAboutOpen,
     hardwareProvenanceOpen, setHardwareProvenanceOpen, pluginsOpen, setPluginsOpen, refreshCatalog
-  };
+  }), [
+    camerasOpen, setCamerasOpen, cameraInitialTab, robotsOpen, setRobotsOpen, devicesOpen, setDevicesOpen,
+    framesOpen, setFramesOpen, calibrationOpen, setCalibrationOpen, selectedTypeKey, graph.applyCalibrationParameters,
+    jobsOpen, setJobsOpen, snapshotSource, workflowChanges.prepare, applyResult,
+    tracesOpen, setTracesOpen, traceRunId, setTraceRunId, graph.focusNode, modelPackagesOpen, setModelPackagesOpen,
+    modelAssetsOpen, setModelAssetsOpen, validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget,
+    openValidation, closeValidation, tuningOpen, setTuningOpen,
+    catalog, selectedId, messageApi, modulesOpen, setModulesOpen, insertModule, upgradeSelectedModule,
+    productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, openProductionForRecipe,
+    closeProduction, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, aboutOpen, setAboutOpen,
+    hardwareProvenanceOpen, setHardwareProvenanceOpen, pluginsOpen, setPluginsOpen, refreshCatalog
+  ]);
 
   return (
     <div
