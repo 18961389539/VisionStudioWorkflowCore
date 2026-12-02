@@ -72,6 +72,14 @@
 - **生产页轮询跟随页面可见性**：`useProductionPoll`（5 个使用点，4–10 s 各一档）与
   `useProductionMonitor` 的 10 s 兜底轮询此前在页面隐藏后继续空转。现在切换到后台即挂起，
   恢复可见立刻补一次并清掉加载态。生产大屏常驻可见，行为不变；工程师切走标签页时才生效。
+- **CodeMirror 版本统一（依赖变更）**：顶层 `@codemirror/view` 由 6.38.6 升到 6.43.15。
+  原因是 `@codemirror/lint@6.9.7` 要求 `view@^6.42.0`，而 package.json 钉死了 6.38.6，
+  npm 只能在 lint 下再嵌一份 6.43.15 —— 同一页面存在两个 `EditorView` 实例时，
+  跨包传 view 的 API（`forceLinting` / `setDiagnostics`）类型不兼容、运行时也不安全。
+  升级后全部 dedupe 到 6.43.15；其余 CodeMirror 包对该版本均兼容。
+- **脚本编辑器诊断刷新不再重建整条扩展链**：`ScriptEditor` 的 linter 扩展此前依赖 `diagnostics`，
+  每次服务端校验返回（500ms 防抖后）都会重建整个 `extensions` 数组，连带 `StreamLanguage`
+  语言定义与自动补全一起 reconfigure。现在扩展只建一次，诊断走 ref + `forceLinting`。
 
 ### 新增
 
