@@ -3,7 +3,7 @@ import { Alert, Button, Modal, Popconfirm, Space, Statistic, Switch, Table, Tag,
 import type { SchemaMigrationStatus, StorageBackupDescriptor, StorageCapacityStatus, StorageRestoreResult } from '../types';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
-import { apiFetch } from '../apiClient';
+import { apiFetch, NO_TIMEOUT } from '../apiClient';
 import { apiUrl, storage } from '../endpoints';
 
 type Props = { open: boolean; onClose: () => void };
@@ -52,7 +52,9 @@ export default function StoragePanel({ open, onClose }: Props) {
     setBusy('create');
     try {
       const response = await apiFetch(apiUrl('storage/backups'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ includeArtifacts })
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ includeArtifacts }),
+        // 备份要拷贝整库（可含产物），耗时由数据量决定。
+        timeoutMs: NO_TIMEOUT
       });
       if (!response.ok) throw new Error(await readProblem(response));
       const data: StorageBackupDescriptor = await response.json();

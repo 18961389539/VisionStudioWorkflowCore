@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, InputNumber, Select, Space, Steps, Table, Tag, Typography, Upload, message } from 'antd';
 import type { CameraIntrinsicAssetDescriptor, CameraIntrinsicVersionSnapshot, CalibrationWizardHint, CalibrationWizardSession } from '../types';
-import { apiFetch } from '../apiClient';
+import { apiFetch, NO_TIMEOUT } from '../apiClient';
 import { responseErrorMessage, apiErrorMessage } from '../apiErrors';
 import DataErrorAlert from './DataErrorAlert';
 import { calibration, cameraIntrinsics, cameras as cameraEndpoints } from '../endpoints';
@@ -217,7 +217,9 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     try {
       const response = await apiFetch(calibration.wizardSessionImport, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ documentJson })
+        body: JSON.stringify({ documentJson }),
+        // 会话文档带全部视图的图像数据，可能几十 MB。
+        timeoutMs: NO_TIMEOUT
       });
       const data = await response.json();
       if (!response.ok) throw new Error(apiErrorMessage(data, '会话文档导入失败'));
@@ -338,7 +340,8 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (!session) return;
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardSessionExport(session.sessionId));
+      // 导出要回传全部视图图像（可能几十 MB）。
+      const response = await apiFetch(calibration.wizardSessionExport(session.sessionId), { timeoutMs: NO_TIMEOUT });
       const data = await response.json();
       if (!response.ok) throw new Error(apiErrorMessage(data, '导出失败'));
       const sourceDocument = data.document && typeof data.document === 'object' ? data.document as Record<string, unknown> : {};
@@ -431,7 +434,8 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (!session) return;
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardSessionExport(session.sessionId));
+      // 导出要回传全部视图图像（可能几十 MB）。
+      const response = await apiFetch(calibration.wizardSessionExport(session.sessionId), { timeoutMs: NO_TIMEOUT });
       const data = await response.json();
       if (!response.ok) throw new Error(apiErrorMessage(data, '导出失败'));
       if (selectedNodeType === 'calibration.cameraIntrinsics') {

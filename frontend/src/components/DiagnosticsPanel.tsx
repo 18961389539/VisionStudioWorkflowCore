@@ -3,7 +3,7 @@ import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/s
 import { Alert, Button, Modal, Segmented, Space, Statistic, Table, Tag, Typography } from 'antd';
 import type { AssetEventEnvelope, AssetHealthLevel, AssetHealthSnapshot, AssetKind, DiagnosticsSummary, NodeSpanRecord, NodeSpanSnapshot, RunCounterPersistenceStatus } from '../types';
 import { localizeStatus } from '../i18n';
-import { apiFetch } from '../apiClient';
+import { apiFetch, NO_TIMEOUT } from '../apiClient';
 import { responseErrorMessage } from '../apiErrors';
 import { apiUrl, diagnostics } from '../endpoints';
 import { useSecurityAccount } from '../security';
@@ -108,7 +108,8 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
     setBundleBusy(true);
     setBundleError(undefined);
     try {
-      const response = await apiFetch(diagnostics.bundle);
+      // 诊断包要打包全部日志与快照，时长由数据量决定。
+      const response = await apiFetch(diagnostics.bundle, { timeoutMs: NO_TIMEOUT });
       if (!response.ok) throw new Error(await responseErrorMessage(response, `诊断包导出失败（HTTP ${response.status}）`));
       const blob = await response.blob();
       const disposition = response.headers.get('Content-Disposition') ?? '';

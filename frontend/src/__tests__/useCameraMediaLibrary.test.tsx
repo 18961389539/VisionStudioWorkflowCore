@@ -126,7 +126,7 @@ describe('媒体库刷新与分页', () => {
   it('接口失败在非静默刷新时报错，静默刷新只结束加载态', async () => {
     const { result, messageApi } = setup((url) => url === '/api/media/status' ? errorJson({}, 503) : undefined);
     await act(async () => { await result.current.refreshMedia(false, 1, 20); });
-    expect(messageApi.error).toHaveBeenCalledWith('媒体库接口不可用');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('媒体库接口不可用'));
     expect(result.current.mediaLoading).toBe(false);
 
     messageApi.error.mockClear();
@@ -199,7 +199,7 @@ describe('服务端只读目录浏览', () => {
       ? errorJson({ detail: '目录不存在' }, 404)
       : undefined);
     await act(async () => { await result.current.browseLinkedSource?.('missing'); });
-    expect(messageApi.error).toHaveBeenCalledWith('目录不存在');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('目录不存在'));
     expect(result.current.linkedItemsLoading).toBe(false);
   });
 
@@ -242,7 +242,7 @@ describe('集合、导入与目录关联', () => {
       : undefined);
     await act(async () => { result.current.setNewCollection('NG'); });
     await act(async () => { await result.current.createCollection(); });
-    expect(messageApi.error).toHaveBeenCalledWith('集合已存在');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('集合已存在'));
   });
 
   it('批量导入按 200 个文件分批并汇总成功数量', async () => {
@@ -288,7 +288,7 @@ describe('集合、导入与目录关联', () => {
 
     expect(outcome).toBe(false);
     expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/media/import')).toHaveLength(2);
-    expect(messageApi.error).toHaveBeenCalledWith('1/250 已导入：磁盘已满');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('1/250 已导入：磁盘已满'));
   });
 
   it('关联服务端目录：空值不提交，成功后清空输入并提示', async () => {
@@ -319,7 +319,7 @@ describe('集合、导入与目录关联', () => {
       result.current.setLinkedDirectoryPath('Z:/missing');
     });
     await act(async () => { await result.current.linkDirectory(); });
-    expect(messageApi.error).toHaveBeenCalledWith('路径不可访问');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('路径不可访问'));
   });
 
   it('移除当前正在浏览的目录引用时清空浏览状态；失败显示原因', async () => {
@@ -338,7 +338,7 @@ describe('集合、导入与目录关联', () => {
 
     failing = true;
     await act(async () => { await result.current.unlinkDirectory('shots'); });
-    expect(messageApi.error).toHaveBeenCalledWith('引用仍被占用');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('引用仍被占用'));
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(2);
   });
 });
@@ -372,7 +372,7 @@ describe('批量更新与媒体维护', () => {
       ? errorJson({ detail: '批量操作被拒绝' }, 400)
       : undefined);
     await act(async () => { await result.current.bulkUpdateMedia(['a'], 'delete', {}); });
-    expect(messageApi.error).toHaveBeenCalledWith('批量操作被拒绝');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('批量操作被拒绝'));
   });
 
   it('生成媒体清单：没有集合时不发请求，成功时触发下载并提示项数', async () => {
@@ -395,7 +395,7 @@ describe('批量更新与媒体维护', () => {
       ? errorJson({ detail: '清单生成失败' }, 500)
       : undefined);
     await act(async () => { await result.current.downloadManifest(); });
-    expect(messageApi.error).toHaveBeenCalledWith('清单生成失败');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('清单生成失败'));
   });
 
   it('校验媒体清单：通过提示项数，发现问题给出警告，非法文件报错', async () => {
@@ -432,7 +432,7 @@ describe('批量更新与媒体维护', () => {
 
     failing = true;
     await act(async () => { await result.current.scanIntegrity(); });
-    expect(messageApi.error).toHaveBeenCalledWith('扫描失败');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('扫描失败'));
   });
 
   it('索引修复写入报告、刷新列表并提示清理的缩略图数量', async () => {
@@ -450,7 +450,7 @@ describe('批量更新与媒体维护', () => {
 
     failing = true;
     await act(async () => { await result.current.repairIndex(); });
-    expect(messageApi.error).toHaveBeenCalledWith('索引修复失败');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('索引修复失败'));
   });
 
   it('删除媒体：删除选中项时清空选择并刷新；失败显示原因', async () => {
@@ -471,6 +471,6 @@ describe('批量更新与媒体维护', () => {
 
     failing = true;
     await act(async () => { await result.current.deleteMedia(selected); });
-    expect(messageApi.error).toHaveBeenCalledWith('文件被占用');
+    expect(messageApi.error).toHaveBeenCalledWith(expect.stringContaining('文件被占用'));
   });
 });

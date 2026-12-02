@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Modal, Space, Spin, Tag, Typography } from 'antd';
 import type { JobDescriptor, JobVersionDiff } from '../types';
 import { apiErrorMessage, readErrorPayload, responseErrorMessage } from '../apiErrors';
-import { apiFetch } from '../apiClient';
+import { apiFetch, isTimeoutError } from '../apiClient';
 import { jobs } from '../endpoints';
 
 export type PublicationTarget = { jobId: string; name: string; version: number; rollback: boolean };
@@ -15,7 +15,9 @@ type Props = { target: PublicationTarget; onCancel: () => void; onPublished: (jo
 const REQUEST_TIMEOUT_MS = 20_000;
 
 async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
-  const response = await apiFetch(url, { signal });
+  // 期限交给 apiFetch（单一超时源）：这里再挂一个 setTimeout 会和默认读期限抢先后，
+  // 15s 时 apiFetch 先 abort 而本组件的 signal 仍未 abort，超时就被判成普通读取失败。
+  const response = await apiFetch(url, { signal, timeoutMs: REQUEST_TIMEOUT_MS });
   if (!response.ok) throw new Error(await responseErrorMessage(response, `读取发布信息失败（HTTP ${response.status}）`));
   return response.json();
 }
@@ -66,7 +68,6 @@ export default function RecipePublicationDialog({ target, onCancel, onPublished 
   useEffect(() => {
     const generation = ++generationRef.current;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     let active = true;
     setLoading(true);
     setReview(undefined);
@@ -96,13 +97,12 @@ export default function RecipePublicationDialog({ target, onCancel, onPublished 
         }
         if (active && !controller.signal.aborted && generation === generationRef.current) setReview({ job, diff, blockedReason });
       } catch (reason) {
-        if (active) setError(controller.signal.aborted ? '发布信息读取超时（20 秒），请重试。' : reason instanceof Error ? reason.message : '发布信息读取失败');
+        if (active) setError(isTimeoutError(reason) || controller.signal.aborted ? '发布信息读取超时（20 秒），请重试。' : reason instanceof Error ? reason.message : '发布信息读取失败');
       } finally {
-        clearTimeout(timeout);
         if (active) setLoading(false);
       }
     })();
-    return () => { active = false; generationRef.current += 1; controller.abort(); clearTimeout(timeout); };
+    return () => { active = false; generationRef.current += 1; controller.abort(); };
   }, [target.jobId, target.version, target.rollback, attempt]);
 
   const confirm = async () => {

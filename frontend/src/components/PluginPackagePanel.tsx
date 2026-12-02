@@ -4,7 +4,7 @@ import type { UploadFile } from 'antd/es/upload/interface';
 import type { ContractDto, PluginBenchmarkRun, PluginLoadInfo, PluginPackagePreflightResult, PluginPackageVersionInfo, PluginWorkerPerformanceProfile, PluginWorkerStatus, TrustedPluginPublisher, ValidationDatasetSummary, ValidationRunRecord } from '../types';
 import { localizeStatus } from '../i18n';
 import { APP_VERSION } from '../version';
-import { apiFetch } from '../apiClient';
+import { apiFetch, NO_TIMEOUT } from '../apiClient';
 import { responseErrorMessage } from '../apiErrors';
 import { plugins, validation } from '../endpoints';
 import { useSecurityAccount } from '../security';
@@ -92,7 +92,8 @@ export default function PluginPackagePanel({ open, onClose, onCatalogRefresh }: 
     setBusy(true);
     try {
       const form = new FormData(); form.append('file', native, native.name);
-      const response = await apiFetch(plugins.install(mode), { method: 'POST', body: form });
+      // 安装要上传并解压整个 .vspkg，时长由包体积决定。
+      const response = await apiFetch(plugins.install(mode), { method: 'POST', body: form, timeoutMs: NO_TIMEOUT });
       if (!response.ok) throw new Error(await responseErrorMessage(response, mode === 'preflight' ? '插件包预检失败' : '插件包安装失败'));
       const body = await response.json();
       if (mode === 'preflight') {

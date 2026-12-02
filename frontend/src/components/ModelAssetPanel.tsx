@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Empty, Input, Modal, Popconfirm, Space, Table, Tag, Typography, message } from 'antd';
-import { apiFetch } from '../apiClient';
+import { apiFetch, NO_TIMEOUT } from '../apiClient';
 import { responseErrorMessage } from '../apiErrors';
 import { modelAssets } from '../endpoints';
 import DataErrorAlert from './DataErrorAlert';
@@ -100,7 +100,9 @@ export default function ModelAssetPanel({ open, onClose }: Props) {
       try { payload = JSON.parse(text); }
       catch { throw new Error(`${file.name} 不是合法的 .vsasset（JSON 解析失败）`); }
       const response = await apiFetch(modelAssets.importPackage, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+        // .vsasset 可能内含大块模型数据，服务端要落盘分片。
+        timeoutMs: NO_TIMEOUT
       });
       if (!response.ok) throw new Error(await responseErrorMessage(response, `导入失败（HTTP ${response.status}）`));
       const imported: AssetDescriptor = await response.json();

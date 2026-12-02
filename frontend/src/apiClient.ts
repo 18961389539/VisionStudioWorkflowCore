@@ -1,11 +1,27 @@
 import { responseErrorMessage } from './apiErrors';
 
-/** 默认请求期限；调用方需要更短/更长时显式传入 timeoutMs。 */
+/**
+ * 读请求的默认期限。列表/详情/状态必须在 15s 内返回——超出这个量级基本可以判定链路已经断了，
+ * 操作员该看到明确的"超时"而不是一个永远转圈的按钮。
+ */
 export const DEFAULT_TIMEOUT_MS = 15_000;
+
+/**
+ * 写请求的默认期限。运行、发布、保存这类操作本身可能真的要几十秒（大流程单次运行、
+ * 配方发布要连带上传模型资产），用 15s 会误杀正常操作；60s 既留足余量，又能在
+ * 连接被半开丢包（工业网段代理/主机挂起）时给出明确失败，而不是永久 loading。
+ */
+export const DEFAULT_WRITE_TIMEOUT_MS = 60_000;
+
+/**
+ * `timeoutMs` 取此值表示不设期限：仅用于时长由文件大小决定的请求
+ * （媒体批量导入、插件包安装、诊断包导出、备份创建、回放执行等）。
+ */
+export const NO_TIMEOUT = 0;
 
 export type ApiFetchOptions = Omit<RequestInit, 'signal'> & {
   signal?: AbortSignal;
-  /** 超过该毫秒数后中止请求（AbortSignal.timeout 的兼容实现）。 */
+  /** 超过该毫秒数后中止请求（AbortSignal.timeout 的兼容实现）；0 表示不限期。 */
   timeoutMs?: number;
 };
 
@@ -34,16 +50,21 @@ export function isTimeoutError(error: unknown): boolean {
 
 /**
  * 统一请求入口：
- * - 调用方 signal 与 timeoutMs 组合成一个信号，任一触发都会中止 fetch；
+ * - **默认带期限**：未显式传 `timeoutMs` 时按方法分档（GET/HEAD 15s，其余 60s）。
+ *   此前未传即裸 fetch，全仓两百多个调用点里绝大多数没有任何上限——连接被半开丢包时
+ *   `finally { setBusy(false) }` 永远不会执行，操作员只能刷新页面并丢掉未保存的改动；
+ * - 需要不限期的调用方显式传 `timeoutMs: NO_TIMEOUT`（上传/导出/备份/回放）；
+ * - 调用方 signal 与超时组合成一个信号，任一触发都会中止 fetch；
  * - 不在非 2xx 时抛错，保留调用方按状态码分别处理的既有逻辑；
- * - 超时以 TimeoutError 中止，调用方可用 isTimeoutError 区分“超时”与“主动取消”。
+ * - 超时以 TimeoutError 中止，调用方可用 isTimeoutError 区分"超时"与"主动取消"。
  *
  * 迁移约定：新代码与迁移中的面板统一使用本函数，不再直接调用全局 fetch。
  */
 export async function apiFetch(input: RequestInfo | URL, options: ApiFetchOptions = {}): Promise<Response> {
   const { timeoutMs, signal, ...init } = options;
-  if (timeoutMs === undefined) {
-    // 未提供 signal 时保持与原调用完全一致的参数（不额外写入 signal: undefined）。
+  const effectiveTimeout = timeoutMs ?? defaultTimeoutFor(init.method);
+  if (effectiveTimeout === NO_TIMEOUT) {
+    // 显式豁免：保持与原调用完全一致的参数（不额外写入 signal: undefined）。
     return signal ? fetch(input, { ...init, signal }) : fetch(input, init);
   }
 
@@ -58,9 +79,10 @@ export async function apiFetch(input: RequestInfo | URL, options: ApiFetchOption
   // 不依赖 AbortSignal.reason：部分 jsdom/浏览器实现会忽略自定义 reason，统一用标志位
   // 保证超时与主动取消可区分。
   let timedOut = false;
-  const timer = timeoutMs === undefined
-    ? undefined
-    : window.setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+  const timer = window.setTimeout(() => { timedOut = true; controller.abort(); }, effectiveTimeout);
+  // 中止后立刻摘掉期限：不能只依赖 finally，因为 fetch 在部分环境（含不响应 abort 的
+  // 替身实现）永远不会 settle，那样定时器会一直挂着。
+  controller.signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
 
   try {
     return await fetch(input, { ...init, signal: controller.signal });
@@ -68,9 +90,18 @@ export async function apiFetch(input: RequestInfo | URL, options: ApiFetchOption
     if (timedOut) throw new DOMException('Request timed out.', 'TimeoutError');
     throw error;
   } finally {
-    if (timer !== undefined) window.clearTimeout(timer);
-    signal?.removeEventListener('abort', forwardAbort);
+    window.clearTimeout(timer);
+    // 这里刻意不移除 forwardAbort：fetch 只等到响应头返回，body 仍可能在流式读取中
+    // （trace 详情、诊断包、媒体元数据都是大响应）。请求返回后再取消必须继续作用到
+    // body 流上，否则"关掉面板就停止下载"会失效。listener 随调用方 signal 的生命周期
+    // 回收（once 触发即摘除；signal 不 abort 时它本身也会随控制器一起被 GC）。
   }
+}
+
+/** 未显式指定 timeoutMs 时按方法分档：读操作要快，写操作留出真实执行时间。 */
+function defaultTimeoutFor(method: RequestInit['method']): number {
+  const verb = (method ?? 'GET').toUpperCase();
+  return verb === 'GET' || verb === 'HEAD' ? DEFAULT_TIMEOUT_MS : DEFAULT_WRITE_TIMEOUT_MS;
 }
 
 /** 读取 JSON；非 2xx 抛出带 ProblemDetails 文案的 ApiError；传入 parse 时做运行时结构校验。 */

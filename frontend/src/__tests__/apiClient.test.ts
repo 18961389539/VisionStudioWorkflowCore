@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError, apiFetch, apiJson, isAbortError, isTimeoutError,
-  apiFetchDeduped, cancelDedupedRequest, cachedGet, invalidateCache, RequestToken, clearDedupedRequests
+  apiFetchDeduped, cancelDedupedRequest, cachedGet, invalidateCache, RequestToken, clearDedupedRequests,
+  DEFAULT_TIMEOUT_MS, DEFAULT_WRITE_TIMEOUT_MS, NO_TIMEOUT
 } from '../apiClient';
 
 function abortableFetch() {
@@ -80,7 +81,7 @@ describe('apiClient', () => {
     })).rejects.toThrow('Invalid response shape');
   });
 
-  it('passes the caller signal through unchanged when no timeout is requested', async () => {
+  it('combines the caller signal with the default deadline instead of passing it through', async () => {
     let captured: AbortSignal | undefined;
     vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       captured = init?.signal ?? undefined;
@@ -90,6 +91,53 @@ describe('apiClient', () => {
 
     await apiFetch('/api/identity', { signal: controller.signal });
 
+    // 默认期限生效时一定会包一层 controller，否则调用方 signal 才能原样透传（见 NO_TIMEOUT 用例）。
+    expect(captured).not.toBe(controller.signal);
+    expect(captured?.aborted).toBe(false);
+  });
+
+  it('applies the default read deadline to GET requests', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('fetch', abortableFetch());
+      const pending = apiFetch('/api/default-get').catch((reason) => reason);
+
+      await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS - 1);
+      const early = await Promise.race([pending, Promise.resolve('still-pending')]);
+      expect(early).toBe('still-pending');
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(isTimeoutError(await pending)).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('gives write requests the longer default deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('fetch', abortableFetch());
+      const pending = apiFetch('/api/default-write', { method: 'POST' }).catch((reason) => reason);
+
+      // 读请求的期限到了也不该中止写请求：运行/发布本身可能真的要几十秒。
+      await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS + 1);
+      const early = await Promise.race([pending, Promise.resolve('still-pending')]);
+      expect(early).toBe('still-pending');
+
+      await vi.advanceTimersByTimeAsync(DEFAULT_WRITE_TIMEOUT_MS - DEFAULT_TIMEOUT_MS);
+      expect(isTimeoutError(await pending)).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('imposes no deadline when the caller passes NO_TIMEOUT', async () => {
+    let captured: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      captured = init?.signal ?? undefined;
+      return new Response('{}', { status: 200 });
+    }));
+    const controller = new AbortController();
+
+    await apiFetch('/api/media/import', { method: 'POST', signal: controller.signal, timeoutMs: NO_TIMEOUT });
+
+    // 原样透传是豁免生效的证据：上传/导出这类请求不能有 60s 上限。
     expect(captured).toBe(controller.signal);
   });
 });

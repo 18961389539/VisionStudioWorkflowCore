@@ -5,7 +5,8 @@ import type {
   MediaBulkResult, MediaCollectionDescriptor, MediaIntegrityReport, MediaItemDescriptor,
   MediaLibraryStatus, MediaLinkedSourceDescriptor
 } from '../types';
-import { apiFetch, RequestToken } from '../apiClient';
+import { apiFetch, NO_TIMEOUT, RequestToken } from '../apiClient';
+import { formatProblemForToast, responseProblem } from '../apiErrors';
 import { apiUrl, media } from '../endpoints';
 import { useI18n } from '../i18n/provider';
 import type { CameraMediaTabProps } from './CameraMediaTab';
@@ -15,12 +16,9 @@ type MessageApi = ReturnType<typeof message.useMessage>[0];
 const MEDIA_IMPORT_BATCH_FILES = 200;
 const MEDIA_IMPORT_BATCH_BYTES = 512 * 1024 * 1024;
 
-async function readMediaError(response: Response, fallback: string) {
-  try {
-    const data = await response.json();
-    return data.detail ?? data.error ?? fallback;
-  } catch { return fallback; }
-}
+// 走统一错误链路（2026-12-02）：此前只取 detail/error 原文，既没有业务码也没有关联号，
+// 现场报障时无法定位；data.error 是对象时还会渲染成 [object Object]。
+// 定义在 hook 内是为了拿到当前语言，调用点签名保持不变。
 
 type MediaFilterOverrides = {
   collection?: string;
@@ -37,7 +35,9 @@ export type CameraMediaLibrary = Omit<CameraMediaTabProps, 'busy' | 'onCopyMessa
 /** 「媒体库」标签页的数据/操作集合：状态、轮询刷新、批量管理与服务端目录浏览。 */
 export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy: (busy?: string) => void }): CameraMediaLibrary {
   const { messageApi, setBusy } = options;
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const readMediaError = (response: Response, fallback: string) =>
+    responseProblem(response, fallback).then((problem) => formatProblemForToast(problem, lang));
   const [mediaStatus, setMediaStatus] = useState<MediaLibraryStatus>();
   const [collections, setCollections] = useState<MediaCollectionDescriptor[]>([]);
   const [mediaItems, setMediaItems] = useState<MediaItemDescriptor[]>([]);
@@ -108,8 +108,12 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
         apiFetch(media.linkedSources, { signal: token.signal }).catch(() => undefined)
       ]);
       if (generation !== mediaRefreshGeneration.current || token.signal.aborted) return;
-      if (!statusResponse.ok || !collectionsResponse.ok || !itemsResponse.ok)
-        throw new Error(t('cameraMedia.unavailable'));
+      if (!statusResponse.ok || !collectionsResponse.ok || !itemsResponse.ok) {
+        // 分开报是哪个接口挂了：压成一句"媒体库不可用"时，现场无法判断该查存储还是查索引。
+        const [failed, scope] = !statusResponse.ok ? [statusResponse, 'status']
+          : !collectionsResponse.ok ? [collectionsResponse, 'collections'] : [itemsResponse, 'items'];
+        throw new Error(`${await readMediaError(failed, t('cameraMedia.unavailable'))} [${scope}]`);
+      }
 
       const [nextStatus, nextCollections, items]: [MediaLibraryStatus, MediaCollectionDescriptor[], MediaItemDescriptor[]] = await Promise.all([
         statusResponse.json(),
@@ -257,7 +261,8 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
           body.append('files', file, file.name);
           body.append('relativePaths', file.webkitRelativePath || file.name);
         }
-        const response = await apiFetch(media.import, { method: 'POST', body });
+        // 批次时长由文件大小与磁盘速度决定（单批可达数百 MB），不能套默认 60s 写期限。
+        const response = await apiFetch(media.import, { method: 'POST', body, timeoutMs: NO_TIMEOUT });
         if (!response.ok) throw new Error(await readMediaError(response, `Media batch ${index + 1} failed`));
         const imported: MediaItemDescriptor[] = await response.json();
         completed += imported.length;
@@ -286,7 +291,9 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
       const response = await apiFetch(media.linkedSources, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: linkedDirectoryName.trim(), path: linkedDirectoryPath.trim() })
+        body: JSON.stringify({ name: linkedDirectoryName.trim(), path: linkedDirectoryPath.trim() }),
+        // 登记后服务端可能立即扫描目录，耗时随文件数增长。
+        timeoutMs: NO_TIMEOUT
       });
       if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.linkFailed')));
       const saved: MediaLinkedSourceDescriptor = await response.json();
@@ -327,7 +334,9 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
       const response = await apiFetch(media.bulk, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, paths, ...options })
+        body: JSON.stringify({ action, paths, ...options }),
+        // 批量删除/移动是逐文件磁盘操作，几百张图就可能超过默认写期限。
+        timeoutMs: NO_TIMEOUT
       });
       if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.bulkFailed')));
       const result: MediaBulkResult = await response.json();
@@ -376,7 +385,9 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
       const response = await apiFetch(media.verifyManifest(collection), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(manifest)
+        body: JSON.stringify(manifest),
+        // 清单校验要逐个文件比哈希，耗时随清单长度增长。
+        timeoutMs: NO_TIMEOUT
       });
       if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.verifyFailed')));
       const result = await response.json();
@@ -403,7 +414,7 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
   const repairMediaIndex = async () => {
     setBusy('media-maintenance');
     try {
-      const response = await apiFetch(media.maintenance, { method: 'POST' });
+      const response = await apiFetch(media.maintenance, { method: 'POST', timeoutMs: NO_TIMEOUT });
       if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.repairFailed')));
       const result = await response.json();
       setMediaIntegrity(result.report);

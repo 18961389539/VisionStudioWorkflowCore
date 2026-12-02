@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { TracePage, TraceStats, TraceStorageStatus } from './types';
 import { buildStatsParams, buildTraceParams, describeRange, validateTraceFilter, type TraceFilterState } from './traceQuery';
-import { apiFetch } from './apiClient';
+import { apiFetch, isTimeoutError } from './apiClient';
 import { apiUrl, traces } from './endpoints';
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -24,7 +24,10 @@ export type TraceQueryResult = {
 };
 
 async function responseData<T>(url: string, signal: AbortSignal): Promise<T> {
-  const response = await apiFetch(url, { signal });
+  // 期限交给 apiFetch 统一管理（此前这里另起一个 setTimeout，两层时钟会互相抢：
+  // apiFetch 的默认读期限先到时会先 abort，而本组件的 signal 仍未 abort，
+  // 于是"超时"被判成"失败：未知错误"）。
+  const response = await apiFetch(url, { signal, timeoutMs: REQUEST_TIMEOUT_MS });
   if (!response.ok) {
     let detail = '';
     try {
@@ -77,7 +80,6 @@ export function useTraceQuery(open: boolean, filter: TraceFilterState, page: Tra
 
     let active = true;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     // 同次查询共用时钟，避免滚动时间窗漂移或跨午夜时列表与统计日期不同。
     const queryTime = new Date();
     const description = describeRange(filter, queryTime);
@@ -90,7 +92,7 @@ export function useTraceQuery(open: boolean, filter: TraceFilterState, page: Tra
         if (active && !controller.signal.aborted) onSuccess(value);
       } catch (reason) {
         if (!active) return;
-        onError(controller.signal.aborted
+        onError(isTimeoutError(reason) || controller.signal.aborted
           ? `${label}超时（20 秒），请重试`
           : `${label}失败：${reason instanceof Error ? reason.message : '未知错误'}`);
       }
@@ -116,12 +118,11 @@ export function useTraceQuery(open: boolean, filter: TraceFilterState, page: Tra
       apiUrl('storage/status'), '存储状态查询', setStorage,
       (message) => setResourceErrors((current) => ({ ...current, storage: message })),
     );
-    void Promise.all([listRequest, statsRequest, storageRequest]).finally(() => clearTimeout(timeout));
+    void Promise.all([listRequest, statsRequest, storageRequest]);
 
     return () => {
       active = false;
       controller.abort();
-      clearTimeout(timeout);
     };
   }, [open, queryFilter, pageCurrent, pageSize, reloadTick]);
 

@@ -178,7 +178,8 @@ describe('useTraceQuery', () => {
     const { result, rerender, unmount } = renderHook(
       ({ open }) => useTraceQuery(open, FILTER, PAGE_STATE), { initialProps: { open: true } },
     );
-    expect(vi.getTimerCount()).toBe(1);
+    // 期限现在由 apiFetch 逐请求管理（列表/统计/存储各一个），不再是组件里单一的 setTimeout。
+    expect(vi.getTimerCount()).toBe(3);
     rerender({ open: false });
     expect(signals.every((signal) => signal.aborted)).toBe(true);
     expect(result.current.loading).toBe(false);

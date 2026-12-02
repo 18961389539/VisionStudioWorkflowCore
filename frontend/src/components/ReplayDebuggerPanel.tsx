@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiErrorMessage } from '../apiErrors';
 import { Alert, Button, Checkbox, Col, Input, Modal, Row, Space, Table, Tag, Typography, message } from 'antd';
 import type { NodeRunReport, OfflineReplayContext, OfflineReplayResult, WorkflowPayload } from '../types';
-import { apiFetch } from '../apiClient';
+import { apiFetch, NO_TIMEOUT } from '../apiClient';
 import { runs, traces } from '../endpoints';
 
 type Props = { open: boolean; runId?: string; initialNodeId?: string; onClose: () => void };
@@ -103,6 +103,8 @@ export default function ReplayDebuggerPanel({ open, runId, initialNodeId, onClos
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
+        // 回放要跑完整条流程（可能到断点），时长由配方决定；取消仍走上面的 signal。
+        timeoutMs: NO_TIMEOUT,
         body: JSON.stringify({
           workflow,
           options: {

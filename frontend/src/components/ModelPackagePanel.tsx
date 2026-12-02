@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd';
-import { apiFetch } from '../apiClient';
+import { apiFetch, NO_TIMEOUT } from '../apiClient';
 import { responseErrorMessage } from '../apiErrors';
 import { apiUrl, modelPackages } from '../endpoints';
 import DataErrorAlert from './DataErrorAlert';
@@ -45,6 +45,8 @@ export default function ModelPackagePanel({ open, onClose }: Props) {
       const response = await apiFetch(apiUrl('model-packages/preflight'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sourcePath, expectedKind: expectedKind || null }),
+        // 预检要逐文件比校验和，大模型包可能需要几十秒。
+        timeoutMs: NO_TIMEOUT,
       });
       const text = await response.text();
       if (!response.ok) throw new Error(text || response.statusText);
@@ -60,6 +62,8 @@ export default function ModelPackagePanel({ open, onClose }: Props) {
       const response = await apiFetch(apiUrl('model-packages/import'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sourcePath, packageId: packageId || null, expectedKind: expectedKind || null }),
+        // 导入要拷贝模型文件，耗时由包体积决定。
+        timeoutMs: NO_TIMEOUT,
       });
       const text = await response.text();
       if (!response.ok) throw new Error(text || response.statusText);
@@ -77,6 +81,8 @@ export default function ModelPackagePanel({ open, onClose }: Props) {
       const response = await apiFetch(modelPackages.smoke(id), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ openOnnxSession: false }),
+        // 冒烟测试要实际加载模型推理一次。
+        timeoutMs: NO_TIMEOUT,
       });
       const data = await response.json();
       if (!response.ok) throw new Error(JSON.stringify(data));
