@@ -80,7 +80,13 @@ public sealed partial class SqliteSchemaMigrationRunner
         new(40, "Durable counter operation fingerprints", "", ApplyDurableCounterOperationFingerprintAsync,
             "durable_counter_events.operation_fingerprint"),
         new(41, "Result record payload digests and key normalization version", "", ApplyResultRecordDigestAsync,
-            "result_records.payload_sha256 + result_records.record_key_normalization_version")
+            "result_records.payload_sha256 + result_records.record_key_normalization_version"),
+        // 2026-12-01：追溯查询此前写成 UPPER(disposition) = @p，列上套函数让
+        // ix_run_traces_disposition_started 完全用不上——每次分页与统计都是全表扫描。
+        // 写入端改为统一大写后，查询端可直接等值比较走索引；这里把历史行一次性归一，
+        // 否则旧的小写行会在改造后从此查不到（比慢更糟）。
+        new(42, "Normalize run trace disposition casing", NormalizeTraceDispositionSql,
+            checksumSeed: "run_traces.disposition upper-cased")
     ];
 
     private sealed class Migration

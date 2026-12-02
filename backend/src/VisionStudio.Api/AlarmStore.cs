@@ -102,29 +102,32 @@ public sealed class AlarmStore
         try
         {
             using var db = _dbFactory.CreateDbContext();
-            var rows = db.Alarms
-                .Select(x => new
+            // 聚合下推到 SQL（2026-12）：此处曾 ToList() 全表物化后再做 6 次内存 LINQ 聚合，
+            // 而 MonitorHub 的推送循环是 1 秒一跳——只要有监视面板在线就是每秒一次全表扫描。
+            // 报警时间戳统一以 DateTimeOffset.UtcNow 写入（RaiseAsync/AcknowledgeAsync），
+            // 库内没有非 UTC 偏移，SQLite 的 TEXT 字典序与时间序一致，MAX 可直接下推。
+            var aggregate = db.Alarms
+                .GroupBy(_ => 1)
+                .Select(g => new
                 {
-                    Last = x.LastRaisedAt ?? x.RaisedAt,
-                    x.RecoveredAt,
-                    x.AcknowledgedAt,
-                    Active = x.Active ? 1 : 0,
-                    Acknowledged = x.Acknowledged ? 1 : 0,
-                    x.OccurrenceCount
+                    Count = g.Count(),
+                    Last = g.Max(x => x.LastRaisedAt ?? x.RaisedAt),
+                    Recovered = g.Max(x => x.RecoveredAt),
+                    Acknowledged = g.Max(x => x.AcknowledgedAt),
+                    Active = g.Count(x => x.Active),
+                    AcknowledgedCount = g.Count(x => x.Acknowledged),
+                    Occurrence = g.Sum(x => (long)x.OccurrenceCount)
                 })
-                .ToList();
-            if (rows.Count == 0) return "0::::0:0:0";
-            var maxLast = rows.Max(x => x.Last);
-            var maxRecovered = rows.Where(x => x.RecoveredAt != null).Max(x => x.RecoveredAt);
-            var maxAcknowledged = rows.Where(x => x.AcknowledgedAt != null).Max(x => x.AcknowledgedAt);
+                .FirstOrDefault();
+            if (aggregate is null) return "0::::0:0:0";
             return string.Join(':',
-                rows.Count.ToString(CultureInfo.InvariantCulture),
-                FormatTimestamp(maxLast),
-                maxRecovered is { } r ? FormatTimestamp(r) : string.Empty,
-                maxAcknowledged is { } a ? FormatTimestamp(a) : string.Empty,
-                rows.Sum(x => x.Active).ToString(CultureInfo.InvariantCulture),
-                rows.Sum(x => x.Acknowledged).ToString(CultureInfo.InvariantCulture),
-                rows.Sum(x => (long)x.OccurrenceCount).ToString(CultureInfo.InvariantCulture));
+                aggregate.Count.ToString(CultureInfo.InvariantCulture),
+                FormatTimestamp(aggregate.Last),
+                aggregate.Recovered is { } r ? FormatTimestamp(r) : string.Empty,
+                aggregate.Acknowledged is { } a ? FormatTimestamp(a) : string.Empty,
+                aggregate.Active.ToString(CultureInfo.InvariantCulture),
+                aggregate.AcknowledgedCount.ToString(CultureInfo.InvariantCulture),
+                aggregate.Occurrence.ToString(CultureInfo.InvariantCulture));
         }
         catch
         {
@@ -169,16 +172,26 @@ public sealed class AlarmStore
         var query = db.Alarms.Where(x => x.Active);
         if (source is not null) query = query.Where(x => x.Source == source);
 
+        // 一次聚合取三个计数（2026-12-01）：此前是同一批条件上 3 条 Count + 1 条 FirstOrDefault
+        // 串行往返；工位页与 /api/alarms/summary 每次刷新都要付这 4 次数据库往返。
         var criticalName = nameof(AlarmSeverity.Critical);
-        var activeCount = await query.CountAsync(ct);
-        var criticalCount = await query.CountAsync(x => x.Severity == criticalName, ct);
-        var pendingCount = await query.CountAsync(x => !x.Acknowledged, ct);
+        var counts = await query
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Active = g.Count(),
+                Critical = g.Count(x => x.Severity == criticalName),
+                Pending = g.Count(x => !x.Acknowledged)
+            })
+            .FirstOrDefaultAsync(ct);
         var latestMessage = await query
             .OrderByDescending(x => x.LastRaisedAt ?? x.RaisedAt)
             .ThenByDescending(x => x.Id)
             .Select(x => x.Message)
             .FirstOrDefaultAsync(ct);
-        return new AlarmSummary(activeCount, criticalCount, latestMessage, pendingCount);
+        return counts is null
+            ? new AlarmSummary(0, 0, latestMessage, 0)
+            : new AlarmSummary(counts.Active, counts.Critical, latestMessage, counts.Pending);
     }
 
     /// <summary>
@@ -206,6 +219,7 @@ public sealed class AlarmStore
             var entity = await db.Alarms
                 .AsTracking()
                 .FirstOrDefaultAsync(x => x.Active && x.Code == code && x.Source == source, ct);
+            var created = false;
             if (entity is not null)
             {
                 entity.Severity = severity.ToString();
@@ -232,10 +246,13 @@ public sealed class AlarmStore
                     OccurrenceCount = 1
                 };
                 db.Alarms.Add(entity);
+                created = true;
             }
 
             await db.SaveChangesAsync(ct);
-            await TrimAsync(db, ct);
+            // 只有新增标签才会让"已恢复记录数"变化（重复报警走 OccurrenceCount 合并，行数不变），
+            // 因此把"全表统计 + 越界删除"从每条报警摊到每次新增——报警风暴时不再逐条拉长写事务。
+            if (created) await TrimAsync(db, ct);
             await tx.CommitAsync(ct);
             return ToRecord(entity);
         }

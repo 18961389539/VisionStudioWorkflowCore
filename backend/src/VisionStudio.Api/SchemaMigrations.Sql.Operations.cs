@@ -398,4 +398,15 @@ CREATE TABLE IF NOT EXISTS shape_model_blobs (
     created_at TEXT NOT NULL
 );
 """;
+
+    /// <summary>
+    /// 追溯行的处置态归一为大写（2026-12-01）。写入端已改为 <c>ToUpperInvariant</c>，
+    /// 查询端恢复成等值比较以命中 <c>ix_run_traces_disposition_started</c>；
+    /// 这条 UPDATE 只改历史行里非大写的那部分，重复执行是幂等的。
+    /// </summary>
+    private const string NormalizeTraceDispositionSql = """
+UPDATE run_traces
+SET disposition = UPPER(disposition)
+WHERE disposition <> UPPER(disposition);
+""";
 }

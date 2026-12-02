@@ -236,7 +236,7 @@ public sealed class TraceAnalysisService(
         var query = ApplyCohortFilter(db.RunTraces, current);
         return await query
             .Where(t => t.RunId != current.RunId && t.StartedAt < current.StartedAt &&
-                        t.ExecutionStatus == "Complete" && t.Disposition.ToUpper() == "OK")
+                        t.ExecutionStatus == "Complete" && t.Disposition == "OK")
             .OrderByDescending(t => t.StartedAt)
             .Select(t => t.RunId)
             .FirstOrDefaultAsync(ct);
@@ -255,8 +255,8 @@ public sealed class TraceAnalysisService(
         var query = ApplyCohortFilter(db.RunTraces, current)
             .Where(t => t.StartedAt >= cutoff && t.StartedAt <= until);
         query = descriptor.Category == "ExecutionFailure"
-            ? query.Where(t => t.ExecutionStatus != "Complete" || t.Disposition.ToUpper() == "ERROR")
-            : query.Where(t => t.Disposition.ToUpper() == "NG");
+            ? query.Where(t => t.ExecutionStatus != "Complete" || t.Disposition == "ERROR")
+            : query.Where(t => t.Disposition == "NG");
 
         var rows = await query
             .OrderByDescending(t => t.StartedAt)

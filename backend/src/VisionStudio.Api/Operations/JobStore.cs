@@ -107,8 +107,22 @@ public sealed partial class JobStore
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var rows = await db.Jobs.OrderByDescending(x => x.UpdatedAt).ToListAsync(ct);
+        if (rows.Count == 0) return [];
+
+        // 批量预取（2026-12）：此前是循环内 await BuildDescriptorAsync，每个配方再发 2 条查询，
+        // /api/jobs 在 N 个配方时产生 1+2N 条串行 SQL，列表页随配方数线性变慢。
+        // 现在固定 4 条查询（配方 / 版本 / 验收 / 发布历史），与配方数量无关。
+        var ids = rows.Select(x => x.Id).ToList();
+        var (versionRows, validationRows) = await LoadVersionRowsAsync(db, ids, ct);
+        var historyRows = await LoadPublicationHistoryAsync(db, ids, ct);
+
+        var validationByKey = validationRows.ToDictionary(x => (x.JobId, x.Version));
+        var versionsByJob = versionRows.GroupBy(x => x.JobId).ToDictionary(g => g.Key, g => g.ToList());
+        var historyByJob = historyRows.GroupBy(x => x.JobId).ToDictionary(g => g.Key, g => g.ToList());
+
         var result = new List<JobDescriptor>(rows.Count);
-        foreach (var row in rows) result.Add(await BuildDescriptorAsync(db, row, ct));
+        foreach (var row in rows)
+            result.Add(BuildDescriptor(row, versionsByJob.GetValueOrDefault(row.Id) ?? [], historyByJob.GetValueOrDefault(row.Id) ?? [], validationByKey));
         return result;
     }
 
@@ -285,28 +299,58 @@ public sealed partial class JobStore
 
     private async Task<JobDescriptor> BuildDescriptorAsync(VisionStudioDbContext db, JobEntity row, CancellationToken ct)
     {
-        var versionRows = await (
-            from v in db.JobVersions
-            where v.JobId == row.Id
-            join jv in db.JobVersionValidations on new { v.JobId, v.Version } equals new { jv.JobId, jv.Version } into jvg
-            from jv in jvg.DefaultIfEmpty()
-            orderby v.Version
-            select new
-            {
-                v.Version,
-                v.WorkflowHash,
-                v.CreatedAt,
-                v.Note,
-                v.ParameterBindingsJson,
-                Validation = jv
-            })
-            .ToListAsync(ct);
+        var (versionRows, validationRows) = await LoadVersionRowsAsync(db, [row.Id], ct);
+        var historyRows = await LoadPublicationHistoryAsync(db, [row.Id], ct);
+        return BuildDescriptor(row, versionRows, historyRows, validationRows.ToDictionary(x => (x.JobId, x.Version)));
+    }
 
+    /// <summary>版本行投影：不携带 WorkflowJson / ParameterSnapshotJson 等大字段。</summary>
+    private sealed record JobVersionRow(string JobId, int Version, string WorkflowHash, DateTimeOffset CreatedAt, string Note, string ParameterBindingsJson);
+
+    /// <summary>版本验收行投影。主键 (JobId, Version) 唯一，可作为字典键。</summary>
+    private sealed record JobVersionValidationRow(string JobId, int Version, string ValidationRunId, string DatasetId, bool Accepted, DateTimeOffset LinkedAt, string Reason, string SummaryJson, string PolicyJson);
+
+    /// <summary>发布历史行投影；带 JobId 才能在批量装配时分组。</summary>
+    private sealed record JobPublicationRow(string JobId, int Version, string Action, DateTimeOffset At, string? DependencyManifestHash);
+
+    private static async Task<(List<JobVersionRow> Versions, List<JobVersionValidationRow> Validations)> LoadVersionRowsAsync(
+        VisionStudioDbContext db, IReadOnlyList<string> jobIds, CancellationToken ct)
+    {
+        if (jobIds.Count == 0) return ([], []);
+        var versions = await db.JobVersions
+            .Where(v => jobIds.Contains(v.JobId))
+            .OrderBy(v => v.JobId).ThenBy(v => v.Version)
+            .Select(v => new JobVersionRow(v.JobId, v.Version, v.WorkflowHash, v.CreatedAt, v.Note, v.ParameterBindingsJson))
+            .ToListAsync(ct);
+        var validations = await db.JobVersionValidations
+            .Where(v => jobIds.Contains(v.JobId))
+            .Select(v => new JobVersionValidationRow(v.JobId, v.Version, v.ValidationRunId, v.DatasetId, v.Accepted, v.LinkedAt, v.Reason, v.SummaryJson, v.PolicyJson))
+            .ToListAsync(ct);
+        return (versions, validations);
+    }
+
+    private static async Task<List<JobPublicationRow>> LoadPublicationHistoryAsync(
+        VisionStudioDbContext db, IReadOnlyList<string> jobIds, CancellationToken ct)
+    {
+        if (jobIds.Count == 0) return [];
+        return await db.JobPublicationHistory
+            .Where(x => jobIds.Contains(x.JobId))
+            .OrderBy(x => x.JobId).ThenBy(x => x.Seq)
+            .Select(x => new JobPublicationRow(x.JobId, x.Version, x.Action, x.At, x.DependencyManifestHash))
+            .ToListAsync(ct);
+    }
+
+    private JobDescriptor BuildDescriptor(
+        JobEntity row,
+        IReadOnlyList<JobVersionRow> versionRows,
+        IReadOnlyList<JobPublicationRow> historyRows,
+        IReadOnlyDictionary<(string JobId, int Version), JobVersionValidationRow> validationByKey)
+    {
         var versions = new List<JobVersionInfo>(versionRows.Count);
         foreach (var item in versionRows)
         {
             JobVersionValidationInfo? validation = null;
-            if (item.Validation is { } jv)
+            if (validationByKey.TryGetValue((item.JobId, item.Version), out var jv))
             {
                 var summary = JsonSerializer.Deserialize<ValidationRunSummary>(jv.SummaryJson, _json);
                 var policy = JsonSerializer.Deserialize<ValidationAcceptancePolicy>(jv.PolicyJson, _json);
@@ -317,11 +361,9 @@ public sealed partial class JobStore
             versions.Add(new JobVersionInfo(item.Version, item.WorkflowHash, item.CreatedAt, item.Note, row.PublishedVersion == item.Version, validation, bindingCount));
         }
 
-        var history = await db.JobPublicationHistory
-            .Where(x => x.JobId == row.Id)
-            .OrderBy(x => x.Seq)
-            .Select(x => new PublicationEvent(x.Version, x.Action, x.At, x.DependencyManifestHash))
-            .ToListAsync(ct);
+        var history = new List<PublicationEvent>(historyRows.Count);
+        foreach (var item in historyRows)
+            history.Add(new PublicationEvent(item.Version, item.Action, item.At, item.DependencyManifestHash));
 
         return new JobDescriptor(row.Id, row.Name, row.Description, row.CreatedAt, row.UpdatedAt, row.LatestVersion, row.PublishedVersion, row.PublishedDependencyManifestHash, versions, history, row.ProductId, row.RecipeCode);
     }

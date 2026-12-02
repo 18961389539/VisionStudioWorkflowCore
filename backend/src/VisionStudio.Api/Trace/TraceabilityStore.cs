@@ -122,9 +122,12 @@ public sealed partial class TraceabilityStore
         bool strongDurability = false)
     {
         var startedAt = result.StartedAt ?? DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(result.TotalDurationMs);
-        var disposition = result.Success
+        // 处置态统一大写（2026-12-01）：值域是 OK/NG/REVIEW/ERROR/PENDING（展示也全大写，不影响文案），
+        // 但脚本可以通过 qualityDisposition 给出任意大小写。此前库内混存大小写，查询只能对列套
+        // UPPER() 比较，导致 ix_run_traces_disposition_started 完全用不上。
+        var disposition = (result.Success
             ? (result.QualityDisposition ?? (context.Source == "Debug" ? "REVIEW" : "OK"))
-            : "ERROR";
+            : "ERROR").ToUpperInvariant();
         var executionStatus = result.Success
             ? "Complete"
             : result.ErrorCode == VisionRunErrorCodes.Cancelled ? "Cancelled" : "Failed";
@@ -408,50 +411,6 @@ public sealed partial class TraceabilityStore
         return new TracePage(offset, limit, total, items);
     }
 
-    private static IQueryable<RunTraceEntity> ApplyTraceFilter(IQueryable<RunTraceEntity> source, TraceQuery query)
-    {
-        if (!string.IsNullOrWhiteSpace(query.JobId))
-        {
-            var jid = query.JobId.Trim();
-            source = source.Where(x => x.JobId == jid);
-        }
-        if (query.JobVersion is { } version)
-            source = source.Where(x => x.JobVersion == version);
-        if (!string.IsNullOrWhiteSpace(query.Disposition))
-        {
-            var d = query.Disposition.Trim().ToUpperInvariant();
-            source = source.Where(x => x.Disposition.ToUpper() == d);
-        }
-        if (!string.IsNullOrWhiteSpace(query.ExecutionStatus))
-        {
-            var es = query.ExecutionStatus.Trim().ToUpperInvariant();
-            source = source.Where(x => x.ExecutionStatus.ToUpper() == es);
-        }
-        if (!string.IsNullOrWhiteSpace(query.Source))
-        {
-            var src = query.Source.Trim();
-            source = source.Where(x => x.Source == src);
-        }
-        if (!string.IsNullOrWhiteSpace(query.RunIdPrefix))
-        {
-            var prefix = query.RunIdPrefix.Trim() + "%";
-            source = source.Where(x => EF.Functions.Like(x.RunId, prefix));
-        }
-        if (!string.IsNullOrWhiteSpace(query.WorkflowKeyword))
-        {
-            var kw = "%" + query.WorkflowKeyword.Trim() + "%";
-            source = source.Where(x => EF.Functions.Like(x.WorkflowName, kw) || EF.Functions.Like(x.WorkflowId, kw));
-        }
-        if (!string.IsNullOrWhiteSpace(query.ErrorCode))
-        {
-            var ec = query.ErrorCode.Trim().ToUpperInvariant();
-            source = source.Where(x => x.ErrorCode != null && x.ErrorCode.ToUpper() == ec);
-        }
-        if (query.From is { } from) source = source.Where(x => x.StartedAt >= from);
-        if (query.To is { } to) source = source.Where(x => x.StartedAt <= to);
-        return source;
-    }
-
     public async Task<RunTraceRecord?> GetAsync(string runId, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -488,23 +447,6 @@ public sealed partial class TraceabilityStore
         var cutoff = DateTimeOffset.UtcNow.AddDays(-Math.Clamp(days, 1, 3650));
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         return await ComputeStatsAsync(db.RunTraces.Where(x => x.StartedAt >= cutoff), ct);
-    }
-
-    private static async Task<TraceStats> ComputeStatsAsync(IQueryable<RunTraceEntity> query, CancellationToken ct)
-    {
-        var agg = await query
-            .GroupBy(_ => 1)
-            .Select(g => new
-            {
-                Total = g.Count(),
-                Ok = g.Sum(x => x.Disposition.ToUpper() == "OK" ? 1 : 0),
-                Ng = g.Sum(x => x.Disposition.ToUpper() == "NG" ? 1 : 0),
-                Review = g.Sum(x => x.Disposition.ToUpper() == "REVIEW" ? 1 : 0),
-                Error = g.Sum(x => x.Disposition.ToUpper() == "ERROR" ? 1 : 0),
-                Avg = g.Average(x => x.TotalDurationMs)
-            })
-            .FirstOrDefaultAsync(ct);
-        return agg is null ? new TraceStats(0, 0, 0, 0, 0, 0) : new TraceStats(agg.Total, agg.Ok, agg.Ng, agg.Review, agg.Error, agg.Avg);
     }
 
     public async Task<WorkflowDefinition?> GetWorkflowSnapshotAsync(string runId, CancellationToken ct)
