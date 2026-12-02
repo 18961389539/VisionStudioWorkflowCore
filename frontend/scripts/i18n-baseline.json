@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-01",
-  "messageKeys": 663,
+  "generatedAt": "2026-12-02",
+  "messageKeys": 666,
   "inlineBilingual": 357,
-  "hardcoded": 4056,
+  "hardcoded": 4054,
   "files": [
     {
       "file": "src/components/NodeConfigurationDialogView.tsx",
@@ -16,7 +16,7 @@
     },
     {
       "file": "src/components/JobPanel.tsx",
-      "hardcoded": 155,
+      "hardcoded": 153,
       "inlineBilingual": 0
     },
     {

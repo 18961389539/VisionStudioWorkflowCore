@@ -140,6 +140,7 @@ export const messages = {
 
   // ── 相机 · 媒体库 / camera media library ─────────────────────────────────
   'cameraMedia.unavailable': { zh: '媒体库接口不可用', en: 'Media library API unavailable' },
+  'camera.previewAlt': { zh: '{id} 预览', en: '{id} preview' },
   'cameraMedia.browseFailed': { zh: '读取服务端目录图片失败', en: 'Failed to read images from the server directory' },
   'cameraMedia.createCollectionFailed': { zh: '创建集合失败', en: 'Failed to create collection' },
   'cameraMedia.collectionCreated': { zh: '媒体集合已创建', en: 'Media collection created' },
@@ -220,6 +221,14 @@ export const messages = {
   'job.error.saveRecipeParameters': { zh: '保存配方参数失败', en: 'Failed to save recipe parameters' },
   'job.error.resolveBindings': { zh: '解析参数绑定失败', en: 'Failed to resolve parameter bindings' },
   'job.error.createProduct': { zh: '创建产品失败', en: 'Failed to create product' },
+  'job.error.actionTimeoutUnconfirmed': {
+    zh: '操作未在 60 秒内返回，结果未确认：请先刷新列表核对，确认没有生效再重试。',
+    en: 'The action did not return within 60 seconds and its result is unconfirmed. Refresh the list and verify before retrying.'
+  },
+  'job.warn.closeWhileBusy': {
+    zh: '操作仍在进行，关闭面板不会取消它；重新打开后请刷新列表核对结果。',
+    en: 'An action is still running; closing the panel does not cancel it. Refresh the list after reopening to verify the result.'
+  },
   'job.error.createRecipe': { zh: '创建配方失败', en: 'Failed to create recipe' },
   'job.error.saveVersion': { zh: '保存版本失败', en: 'Failed to save version' },
   'job.error.load': { zh: '加载失败', en: 'Load failed' },

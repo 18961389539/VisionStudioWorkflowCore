@@ -5,7 +5,8 @@ import re
 from .context import AuditContext
 
 # 随端点增长同步（2026-12-01）：Endpoints 模块真实映射均为唯一路由，无重复/临时路由。
-EXPECTED_ROUTE_COUNT = 377
+# 380 = 377 + 告警处置三端点（unack / operator-call / operator-call/resolve）。
+EXPECTED_ROUTE_COUNT = 380
 
 
 def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
