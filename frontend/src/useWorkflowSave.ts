@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { responseErrorMessage } from './apiErrors';
 import { decideSaveBaseline, pickExpectedRevision, shouldApplySaveResult, type DocumentBaseline, type RemoteBaselineProbe } from './documentSync';
 import { apiFetch } from './apiClient';
@@ -30,7 +30,9 @@ export function useWorkflowSave(params: Params) {
     return () => { mounted.current = false; };
   }, []);
 
-  const save = async (): Promise<boolean> => {
+  // 函数体只读 latest/mounted/inFlight/setSaving，全部是稳定引用，因此可以恒定引用——
+  // EditorHeader 的 save prop 依赖它，否则整个顶栏的 memo 会失效。
+  const save = useCallback(async (): Promise<boolean> => {
     if (!mounted.current) return false;
     if (inFlight.current) {
       latest.current.messages.info('保存进行中，请稍候…');
@@ -120,7 +122,7 @@ export function useWorkflowSave(params: Params) {
       inFlight.current = false;
       if (mounted.current) setSaving(false);
     }
-  };
+  }, []);
 
   return { save, saving };
 }

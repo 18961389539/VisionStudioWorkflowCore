@@ -3,7 +3,7 @@
  * 从 App.tsx 拆出（巨型组件拆分，2026-10-23）；纯展示组件，闭包状态经分组 props 注入，
  * JSX 与原实现逐行一致。
  */
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Badge, Button, Dropdown, Tag, Tooltip, Typography, type MenuProps } from 'antd';
 import { SecurityAccountBadge } from '../security';
 import { APP_VERSION } from '../version';
@@ -51,7 +51,12 @@ function RunClock({ startedAt, label, progress }: { startedAt?: number; label: s
   return <span className="run-elapsed" title={label}>{label} {text}{progressText}</span>;
 }
 
-export default function EditorHeader({ menus, layoutPreset, onApplyLayoutPreset, onOpenCommand, templates, debug, run, workflow, validation, catalogError, save }: EditorHeaderProps) {
+/**
+ * 纯展示顶栏。memo 的前提是外壳侧把七个分组 props 全部 memo 化、回调全部稳定引用
+ * （menus / templates / debug / run / workflow / validation / save），否则拖拽画布时
+ * 这里会连同 6 组菜单构造结果一起重建。
+ */
+export default memo(function EditorHeader({ menus, layoutPreset, onApplyLayoutPreset, onOpenCommand, templates, debug, run, workflow, validation, catalogError, save }: EditorHeaderProps) {
   // 语言切换入口此前不存在：词表与 Provider 都建好了，用户却只能靠改 localStorage 换语言（2026-10-25）。
   const { lang, toggleLang, dateLocale: locale } = useI18n();
   // 顶栏是英文界面里最显眼的一层：先把这一层的按钮/状态切过来，菜单项与面板内部文案仍按面板逐个迁移。
@@ -182,4 +187,4 @@ export default function EditorHeader({ menus, layoutPreset, onApplyLayoutPreset,
       </div>
     </header>
   );
-}
+});

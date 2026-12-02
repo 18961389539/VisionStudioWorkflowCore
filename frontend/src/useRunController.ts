@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { message } from 'antd';
 import type { Edge, Node } from '@xyflow/react';
 import type { NodeCatalogItem, RunResult, WorkflowPayload } from './types';
@@ -313,11 +313,17 @@ export function useRunController({
     }
   };
 
-  const run = () => execute(apiUrl('run'), workflowPayload);
-  const abortRun = () => {
+  // execute 与 workflowPayload 每帧都可能换引用（后者随画布编辑变化）。用 ref 取最新值，
+  // 让 run/abortRun 保持恒定引用——它们是 EditorHeader 的 prop，否则顶栏 memo 恒失效。
+  const executeRef = useRef(execute);
+  executeRef.current = execute;
+  const workflowPayloadRef = useRef(workflowPayload);
+  workflowPayloadRef.current = workflowPayload;
+  const run = useCallback(() => executeRef.current(apiUrl('run'), workflowPayloadRef.current), []);
+  const abortRun = useCallback(() => {
     const operation = operationRef.current;
     if (operation?.kind === 'run' || operation?.kind === 'preview') operation.controller.abort();
-  };
+  }, []);
 
   const previewNode = async (nodeId: string, parameters: NodeParameters): Promise<RunResult> => {
     if (operationRef.current) throw new Error('已有运行正在进行，请稍后再试。');

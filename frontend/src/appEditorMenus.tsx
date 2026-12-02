@@ -139,7 +139,8 @@ export type DebugMenuState = {
   statusText: string;
   anyBusy: boolean;
   selectedId: string;
-  selectedNode: Node | undefined;
+  /** 选中节点的类型标识（替代整个 Node 对象：菜单只判断 module.call，传对象会让菜单每帧重建）。 */
+  selectedTypeKey: string;
   targetSuffix: string;
   allowSideEffects: boolean;
   hasSideEffectNodes: boolean;
@@ -161,7 +162,7 @@ export type DebugMenuHandlers = {
 };
 
 export function buildDebugMenuItems(state: DebugMenuState, handlers: DebugMenuHandlers): NonNullable<MenuProps['items']> {
-  const { debugSession, statusText, anyBusy, selectedId, selectedNode, targetSuffix, allowSideEffects,
+  const { debugSession, statusText, anyBusy, selectedId, selectedTypeKey, targetSuffix, allowSideEffects,
     hasSideEffectNodes, hasModuleCalls, breakpointCount, compileBusy } = state;
   return [
     ...(debugSession ? [
@@ -172,8 +173,8 @@ export function buildDebugMenuItems(state: DebugMenuState, handlers: DebugMenuHa
       { type: 'divider' as const }
     ] : []),
     { key: 'breakpoint', label: `切换断点${targetSuffix}`, disabled: !selectedId, onClick: handlers.toggleBreakpoint },
-    { key: 'run-node', label: `运行节点${targetSuffix}`, disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedNode?.data.typeKey === 'module.call', onClick: handlers.runNode },
-    { key: 'run-from-here', label: `从此处运行${targetSuffix}`, disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedNode?.data.typeKey === 'module.call', onClick: handlers.runFromHere },
+    { key: 'run-node', label: `运行节点${targetSuffix}`, disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedTypeKey === 'module.call', onClick: handlers.runNode },
+    { key: 'run-from-here', label: `从此处运行${targetSuffix}`, disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedTypeKey === 'module.call', onClick: handlers.runFromHere },
     { type: 'divider' },
     ...(hasSideEffectNodes ? [{ key: 'debug-side-effects', label: <Checkbox checked={allowSideEffects} disabled={anyBusy || Boolean(debugSession)} onChange={(event) => handlers.setAllowSideEffects(event.target.checked)}>允许真实设备写入</Checkbox> }] : []),
     { key: 'debug-breakpoints', label: `开始断点调试${breakpointCount ? `（${breakpointCount}）` : ''}`, disabled: anyBusy || hasModuleCalls || Boolean(debugSession) || breakpointCount === 0, onClick: () => handlers.startDebugSession() },

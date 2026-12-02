@@ -172,10 +172,16 @@ export function useWorkflowInspection(params: Params) {
     const operation = operations.current.get(action);
     return busy.has(action) && Boolean(operation && matches(operation));
   };
+  // run 每帧重建（依赖 workflow/nodes/edges），但这两个入口要恒定引用：
+  // validate 是 EditorHeader 的 prop，不稳定会让顶栏 memo 恒失效。
+  const runRef = useRef(run);
+  runRef.current = run;
+  const validate = useCallback(() => runRef.current('validate'), []);
+  const inspectDsl = useCallback(() => runRef.current('compile'), []);
   return {
     validationIssues: currentValidation?.issues ?? NO_ISSUES, validationState: currentValidation?.state ?? unvalidated,
     needsRevalidate: Boolean(currentValidation && !matches(currentValidation)), compiledDsl: compiled && matches(compiled.context) ? compiled.value : undefined,
     validationBusy: isBusy('validate'), compileBusy: isBusy('compile'),
-    validate: () => run('validate'), inspectDsl: () => run('compile'), resetInspection, closeDsl,
+    validate, inspectDsl, resetInspection, closeDsl,
   };
 }

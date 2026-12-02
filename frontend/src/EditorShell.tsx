@@ -104,7 +104,7 @@ function Editor() {
   // 模板入口 P0：顶栏下拉改为“从模板新建”弹窗——替换当前流程属于破坏性动作，必须显式确认。
   // 查询/分类/选中状态内聚于 TemplateGalleryModal（打开时重置），此处只保留开关。
   const [templateOpen, setTemplateOpen] = useState(false);
-  const showTemplates = () => { setTemplateOpen(true); };
+  const showTemplates = useCallback(() => { setTemplateOpen(true); }, []);
   const {
     shellRef, layout, updateLayout, applyLayoutPreset, focusMode, toggleFocusMode, exitFocusMode,
     imagePreviewOpen, setImagePreviewOpen, onboardingOpen, closeOnboarding, reopenOnboarding,
@@ -609,14 +609,29 @@ function Editor() {
     setSavedSnapshot((current) => current ?? workflowSnapshot);
   }, [workflowSnapshot]);
 
-  const newBlankWorkflow = () => guardUnsaved('新建空白流程', () => {
-    createBlankWorkflow();
+  // 文件菜单的四个动作：内部要读工作流快照、忙碌标志等每帧都会变的值，用 ref 取最新，
+  // 让回调保持恒定引用（否则 EditorHeader 的 menus 每次都换，顶栏 memo 恒失效）。
+  // guardUnsaved 提前到这里定义：下面的 ref 包装在渲染期立即求值，留在原处会命中 TDZ。
+  const guardUnsaved = (label: string, run: () => void) => { void workflowChanges.request(label, run); };
+  const guardUnsavedRef = useRef(guardUnsaved);
+  guardUnsavedRef.current = guardUnsaved;
+  const createBlankWorkflowRef = useRef(createBlankWorkflow);
+  createBlankWorkflowRef.current = createBlankWorkflow;
+  const anyBusyRef = useRef(anyBusy);
+  anyBusyRef.current = anyBusy;
+  const savingRef = useRef(saving);
+  savingRef.current = saving;
+  const workflowPayloadRef = useRef(workflowPayload);
+  workflowPayloadRef.current = workflowPayload;
+
+  const newBlankWorkflow = useCallback(() => guardUnsavedRef.current('新建空白流程', () => {
+    createBlankWorkflowRef.current();
     void messageApi.success('已新建空白流程');
-  });
-  const triggerImportJson = () => {
-    if (anyBusy) return;
+  }), [messageApi]);
+  const triggerImportJson = useCallback(() => {
+    if (anyBusyRef.current) return;
     importInputRef.current?.click();
-  };
+  }, []);
   const handleImportJsonFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -637,14 +652,15 @@ function Editor() {
       void messageApi.error('读取工作流文件失败');
     }
   };
-  const exportWorkflowJson = () => {
-    downloadWorkflowJson(workflowPayload);
-    void messageApi.success(`已导出 ${workflowPayload.id}.json`);
-  };
-  const openSaveAs = () => {
-    if (saving || anyBusy) return;
+  const exportWorkflowJson = useCallback(() => {
+    const payload = workflowPayloadRef.current;
+    downloadWorkflowJson(payload);
+    void messageApi.success(`已导出 ${payload.id}.json`);
+  }, [messageApi]);
+  const openSaveAs = useCallback(() => {
+    if (savingRef.current || anyBusyRef.current) return;
     setSaveAsOpen(true);
-  };
+  }, []);
   const confirmSaveAs = (nextId: string, nextName: string) => {
     setSaveAsOpen(false);
     if (nextId === designerWorkflowId && nextName === designerWorkflowName) {
@@ -673,16 +689,21 @@ function Editor() {
   // 动作名带上目标节点，让用户始终清楚“当前操作作用于谁”。
   const selectedLabel = selectedId ? (nodeLabels[selectedId] ?? selectedId) : '';
   const targetSuffix = selectedLabel ? `：${selectedLabel}` : '';
-  const fileMenuItems = buildFileMenuItems({
+  const selectedTypeKey = String(selectedNode?.data.typeKey ?? '');
+  // 六组菜单全部 memo：它们既是 EditorHeader 的 menus prop，构造本身也是纯函数开销。
+  // 输入都取自稳定值（含 selectedTypeKey 这种标量替代整对象），拖拽画布时不再重建。
+  const fileMenuItems = useMemo(() => buildFileMenuItems({
     newBlank: newBlankWorkflow, saveAs: openSaveAs, importJson: triggerImportJson, exportJson: exportWorkflowJson
-  }, lang);
-  const debugMenuItems = buildDebugMenuItems({
-    debugSession, statusText: debugStatus.text, anyBusy, selectedId, selectedNode, targetSuffix,
+  }, lang), [newBlankWorkflow, openSaveAs, triggerImportJson, exportWorkflowJson, lang]);
+  const debugMenuItems = useMemo(() => buildDebugMenuItems({
+    debugSession, statusText: debugStatus.text, anyBusy, selectedId, selectedTypeKey, targetSuffix,
     allowSideEffects, hasSideEffectNodes, hasModuleCalls, breakpointCount: breakpoints.length, compileBusy
   }, {
     toggleBreakpoint: graph.toggleBreakpoint, continueDebugSession, runSelectedNodeInSession, endDebugSession,
     runNode, runFromHere, setAllowSideEffects, startDebugSession, inspectDsl
-  });
+  }), [debugSession, debugStatus.text, anyBusy, selectedId, selectedTypeKey, targetSuffix, allowSideEffects,
+    hasSideEffectNodes, hasModuleCalls, breakpoints.length, compileBusy, graph, continueDebugSession,
+    runSelectedNodeInSession, endDebugSession, runNode, runFromHere, setAllowSideEffects, startDebugSession, inspectDsl]);
   const contextNode = nodeContextMenu ? nodes.find((node) => node.id === nodeContextMenu.nodeId) : undefined;
   const contextNodeLabel = contextNode ? (nodeLabels[contextNode.id] ?? contextNode.id) : '';
   const contextTargetSuffix = contextNodeLabel ? `：${contextNodeLabel}` : '';
@@ -690,20 +711,23 @@ function Editor() {
     { contextNode, contextTargetSuffix, anyBusy, debugSession, nodeContextMenu, lang },
     { openNodeConfiguration, requestRenameNode, runNode, runFromHere, toggleBreakpoint: graph.toggleBreakpoint, copySelection: graph.copySelection, deleteElements: graph.deleteElements }
   );
-  const deviceMenuItems = buildDeviceMenuItems(openers, lang);
-  const productionMenuItems = buildProductionMenuItems(openers, lang);
-  const toolMenuItems = buildToolMenuItems({
-    catalogSource, catalogCount: catalog.length, catalogSchemaVersion, loadedPluginCount: plugins.filter((p) => p?.loaded).length,
+  const deviceMenuItems = useMemo(() => buildDeviceMenuItems(openers, lang), [openers, lang]);
+  const productionMenuItems = useMemo(() => buildProductionMenuItems(openers, lang), [openers, lang]);
+  const loadedPluginCount = plugins.filter((p) => p?.loaded).length;
+  const toolMenuItems = useMemo(() => buildToolMenuItems({
+    catalogSource, catalogCount: catalog.length, catalogSchemaVersion, loadedPluginCount,
     history, themeMode, undo, redo, toggleTheme, openWorkflowPicker, reopenOnboarding,
     onboardingProgress: { completed: onboardingCompleted, total: 5 }
-  }, openers, lang);
-  const moreMenu = buildMoreMenu(
+  }, openers, lang), [catalogSource, catalog.length, catalogSchemaVersion, loadedPluginCount,
+    history, themeMode, undo, redo, toggleTheme, openWorkflowPicker, reopenOnboarding, onboardingCompleted, openers, lang]);
+  const moreMenu = useMemo(() => buildMoreMenu(
     {
       showTemplates, openWorkflowPicker, newBlank: newBlankWorkflow, saveAs: openSaveAs,
       importJson: triggerImportJson, exportJson: exportWorkflowJson, applyLayoutPreset, layoutPreset: layout.preset
     },
     debugMenuItems, deviceMenuItems, productionMenuItems, toolMenuItems, lang
-  );
+  ), [showTemplates, openWorkflowPicker, newBlankWorkflow, openSaveAs, triggerImportJson, exportWorkflowJson,
+    applyLayoutPreset, layout.preset, debugMenuItems, deviceMenuItems, productionMenuItems, toolMenuItems, lang]);
 
 
   // Ctrl/Cmd+K 是全局入口：面板打开、输入框聚焦时也要能用，所以不放进画布快捷键（那里会被 overlayOpen 挡住）。
@@ -718,8 +742,7 @@ function Editor() {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [setCommandOpen]);
 
-  // 切换示例 / 加载会整块替换流程图，存在未保存修改时先让用户选择
-  const guardUnsaved = (label: string, run: () => void) => { void workflowChanges.request(label, run); };
+  // 切换示例 / 加载会整块替换流程图，存在未保存修改时先让用户选择（定义已上移到菜单回调之前）。
 
 
   // 结果应用（applyResult）、运行/调试执行（run / runNode / runFromHere / 调试会话）
@@ -847,6 +870,25 @@ function Editor() {
   // 每次渲染新建箭头函数会让 memo 恒定失效（拖拽期整块结果区重渲染）。
   const onPreviewBottomHeight = useCallback((value: number) => previewVar('--vs-bottom-height', `${value}px`), [previewVar]);
   const onOpenTrace = useCallback((runId: string) => { setTraceRunId(runId); setTracesOpen(true); }, [setTraceRunId, setTracesOpen]);
+  const openCommand = useCallback(() => setCommandOpen(true), [setCommandOpen]);
+
+  // 顶栏的分组 props 全部 memo 化：其中每一项都是 EditorHeader 的 memo 比较依据，
+  // 任何一个每次新建都会让整块顶栏（含 6 组菜单构造结果）跟着重渲染。
+  const headerMenus = useMemo(
+    () => ({ file: fileMenuItems, debug: debugMenuItems, device: deviceMenuItems, production: productionMenuItems, tools: toolMenuItems, more: moreMenu }),
+    [fileMenuItems, debugMenuItems, deviceMenuItems, productionMenuItems, toolMenuItems, moreMenu]);
+  const headerTemplates = useMemo(() => ({ show: showTemplates, openSaved: openWorkflowPicker }), [showTemplates, openWorkflowPicker]);
+  const headerDebug = useMemo(() => ({ inSession: Boolean(debugSession), statusText: debugStatus.text }), [debugSession, debugStatus.text]);
+  const headerRun = useMemo(
+    () => ({ running, debugBusy, onRun: run, onAbort: abortRun, startedAt: runStartedAt, progress: runProgress }),
+    [running, debugBusy, run, abortRun, runStartedAt, runProgress]);
+  const headerWorkflow = useMemo(
+    () => ({ name: designerWorkflowName, id: designerWorkflowId, onRename: setDesignerWorkflowName, dirty, lastSavedAt }),
+    [designerWorkflowName, designerWorkflowId, setDesignerWorkflowName, dirty, lastSavedAt]);
+  const headerValidation = useMemo(
+    () => ({ status: validationState.status, summary: validationState.summary, needsRevalidate, issueCount: validationIssues.length, busy: validationBusy, onValidate: validate }),
+    [validationState.status, validationState.summary, needsRevalidate, validationIssues.length, validationBusy, validate]);
+  const headerSave = useMemo(() => ({ busy: saving, onSave: save }), [saving, save]);
 
   const panels: EditorPanelsProps = {
     camerasOpen, setCamerasOpen, cameraInitialTab, robotsOpen, setRobotsOpen, devicesOpen, setDevicesOpen,
@@ -886,17 +928,17 @@ function Editor() {
         onChange={(event) => void handleImportJsonFile(event)}
       />
       <EditorHeader
-        menus={{ file: fileMenuItems, debug: debugMenuItems, device: deviceMenuItems, production: productionMenuItems, tools: toolMenuItems, more: moreMenu }}
+        menus={headerMenus}
         layoutPreset={layout.preset}
         onApplyLayoutPreset={applyLayoutPreset}
-        onOpenCommand={() => setCommandOpen(true)}
-        templates={{ show: showTemplates, openSaved: openWorkflowPicker }}
-        debug={{ inSession: Boolean(debugSession), statusText: debugStatus.text }}
-        run={{ running, debugBusy, onRun: run, onAbort: abortRun, startedAt: runStartedAt, progress: runProgress }}
-        workflow={{ name: designerWorkflowName, id: designerWorkflowId, onRename: setDesignerWorkflowName, dirty, lastSavedAt }}
-        validation={{ status: validationState.status, summary: validationState.summary, needsRevalidate, issueCount: validationIssues.length, busy: validationBusy, onValidate: validate }}
+        onOpenCommand={openCommand}
+        templates={headerTemplates}
+        debug={headerDebug}
+        run={headerRun}
+        workflow={headerWorkflow}
+        validation={headerValidation}
         catalogError={catalogError}
-        save={{ busy: saving, onSave: save }}
+        save={headerSave}
       />
 
       <main className="workspace">

@@ -2,7 +2,7 @@
  * “打开已有流程”选择器（巨型组件拆分，2026-11-13）：列表加载、选中与加载应用。
  * 逐行搬运自 App 的 Editor 组件；请求超时、错误文案与文档结构校验保持不变。
  */
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { message } from 'antd';
 import { apiFetch } from './apiClient';
 import { responseErrorMessage } from './apiErrors';
@@ -40,7 +40,8 @@ export function useWorkflowPicker(options: {
     onApplied: () => { setWorkflowPickerOpen(false); void messageApi.success('工作流已加载'); },
   });
 
-  const openWorkflowPicker = async () => {
+  // 恒定引用：它是 EditorHeader 的 templates.openSaved，不稳定会让顶栏 memo 恒失效。
+  const openWorkflowPicker = useCallback(async () => {
     setWorkflowPickerOpen(true);
     setWorkflowListLoading(true);
     setWorkflowListError(undefined);
@@ -57,7 +58,7 @@ export function useWorkflowPicker(options: {
       setSavedWorkflows([]);
       setWorkflowToLoad(undefined);
     } finally { setWorkflowListLoading(false); }
-  };
+  }, [designerWorkflowId]);
 
   const loadSelectedSavedWorkflow = () => { if (workflowToLoad) void load(workflowToLoad); };
 
