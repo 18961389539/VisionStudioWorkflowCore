@@ -3,7 +3,7 @@
  *
  * 逐行搬运自 App 的 Editor 组件；只把闭包依赖改成显式参数，行为与执行顺序不变。
  */
-import { useCallback, useLayoutEffect, useRef, type Dispatch, type MouseEvent as ReactMouseEvent, type SetStateAction, type TouchEvent as ReactTouchEvent } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, type Dispatch, type MouseEvent as ReactMouseEvent, type SetStateAction, type TouchEvent as ReactTouchEvent } from 'react';
 import { addEdge, reconnectEdge, type Connection, type Edge, type FitViewOptions, type Node, type OnConnectEnd, type OnEdgesChange, type OnNodesChange, type OnReconnect } from '@xyflow/react';
 import { message } from 'antd';
 import { catalogNodeData, makeDefaultParameters } from './catalog';
@@ -51,9 +51,9 @@ export type EditorGraphOptions = {
 
 export function useEditorGraphOperations(options: EditorGraphOptions) {
   const {
-    nodes, selectedId, selectedNode, catalog,
+    nodes, catalog,
     setNodes, setEdges, setSelectedId, setRecentNodeTypes, setConnectionPicker, setNodeContextMenu,
-    messageApi, pushHistory, onNodesChange, onEdgesChange, getZoom,
+    messageApi, pushHistory, onNodesChange, onEdgesChange,
     screenToFlowPosition, setCenter
   } = options;
   const refsRef = useRef(options);
@@ -145,14 +145,18 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
   // 在可见区内按网格找既不与已有节点相交、又完整可见的空位（优先从选中节点右侧开始扫描），
   // 确实没有空位时按已有节点数量斜向错位，保证新节点始终可见且不会被完全压住
   const freeNodeSpot = useCallback((): { x: number; y: number } => {
-    const area = refsRef.current.flowAreaRef.current?.getBoundingClientRect();
+    // 走 refsRef：nodes 与 selectedId 每帧都在变，作为依赖会让整个 hook 的返回值跟着变，
+    // 上游依赖 graph 的 memo 就全部失效（这是 EditorShell 拖拽期重建面板的根因之一）。
+    const { flowAreaRef, nodesRef, selectedId: currentSelectedId, getZoom: readZoom, screenToFlowPosition: toFlow } = refsRef.current;
+    const currentNodes = nodesRef.current;
+    const area = flowAreaRef.current?.getBoundingClientRect();
     if (!area) return { x: 120, y: 120 };
 
-    const zoom = getZoom();
+    const zoom = readZoom();
     const width = NEW_NODE_WIDTH * zoom;
     const height = NEW_NODE_HEIGHT * zoom;
     const gap = SPOT_GAP * zoom;
-    const occupied = nodes
+    const occupied = currentNodes
       .map((node) => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${node.id}"]`)?.getBoundingClientRect())
       .filter((box): box is DOMRect => Boolean(box));
     const free = (x: number, y: number) =>
@@ -160,7 +164,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     const fits = (x: number, y: number) => x >= area.left && x + width <= area.right && y >= area.top && y + height <= area.bottom;
 
     const origins: { x: number; y: number }[] = [];
-    const selected = nodes.find((node) => node.id === selectedId);
+    const selected = currentNodes.find((node) => node.id === currentSelectedId);
     if (selected) {
       const box = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${selected.id}"]`)?.getBoundingClientRect();
       if (box) origins.push({ x: box.right + gap + 16, y: box.top });
@@ -177,16 +181,16 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
         for (let column = 0; column < columns; column += 1) {
           const x = origin.x + column * stepX;
           const y = origin.y + row * stepY;
-          if (fits(x, y) && free(x, y)) return screenToFlowPosition({ x, y });
+          if (fits(x, y) && free(x, y)) return toFlow({ x, y });
         }
       }
     }
 
-    const cascade = nodes.length % 6;
+    const cascade = currentNodes.length % 6;
     const x = Math.max(area.left, Math.min(area.right - width, area.left + gap + cascade * 26));
     const y = Math.max(area.top, Math.min(area.bottom - height, area.top + gap + cascade * 20));
-    return screenToFlowPosition({ x, y });
-  }, [getZoom, nodes, screenToFlowPosition, selectedId]);
+    return toFlow({ x, y });
+  }, []);
   const addNode = useCallback((typeKey: string, position?: { x: number; y: number }, attachment?: NodeAttachment) => {
     const { nodesRef, edgesRef } = refsRef.current;
     const item = catalog.find((x) => x.type === typeKey);
@@ -382,14 +386,17 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       return { ...node, position };
     }));
   }, [pushHistory, setNodes]);
-  const toggleBreakpoint = () => {
+  // 走 refsRef 而不是闭包捕获 selectedId/messageApi：这两个函数此前是普通箭头函数，
+  // 每次渲染都换引用，导致整个 hook 的返回值无法 memo（上游 EditorShell 的菜单/面板全部跟着重建）。
+  const toggleBreakpoint = useCallback(() => {
+    const { selectedId, messageApi, setNodes } = refsRef.current;
     if (!selectedId) return messageApi.warning('先选择一个节点');
     setNodes((current) => current.map((node) =>
       node.id === selectedId
         ? { ...node, data: { ...node.data, breakpoint: !node.data.breakpoint } }
         : node
     ));
-  };
+  }, []);
   const updateNodeParameter = useCallback((nodeId: string, key: string, value: unknown) => {
     const node = refsRef.current.nodesRef.current.find((item) => item.id === nodeId);
     if (!node || isCanvasAnnotation(node) || Object.is((node.data.parameters as Record<string, unknown> | undefined)?.[key], value)) return;
@@ -590,7 +597,8 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
   }, [messageApi, pushHistory, setEdges, setNodes, setSelectedId]);
 
 
-  const applyCalibrationParameters = (parameters: Record<string, unknown>) => {
+  const applyCalibrationParameters = useCallback((parameters: Record<string, unknown>) => {
+    const { selectedId, selectedNode, messageApi, setNodes } = refsRef.current;
     const typeKey = String(selectedNode?.data.typeKey ?? '');
     const supported = ['calibration.planar', 'calibration.cameraIntrinsics', 'image.undistort', 'calibration.handEye2D', 'calibration.handEye3D'];
     if (!selectedId || !supported.includes(typeKey)) {
@@ -603,11 +611,18 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
         : node
     ));
     messageApi.success(`标定参数已写入节点（${typeKey}）`);
-  };
-  return {
+  }, []);
+  // 所有成员都是稳定的 useCallback（读最新值走 refsRef），所以整个返回值可以恒定引用：
+  // 上游 EditorShell 依赖 graph.xxx 的 memo（locateIssue / menus / panels）才可能命中。
+  return useMemo(() => ({
     onConnect, onReconnect, onReconnectStart, onReconnectEnd, handleNodesChange, handleEdgesChange, isValidConnection, rememberRecentNode, freeNodeSpot,
     addNode, onConnectEnd, onDrop, focusNode, alignSelection, autoLayout, toggleBreakpoint, copySelection,
     selectAllNodes, duplicateSelection, deleteElements, applyCalibrationParameters,
     updateNodeParameter, updateCanvasAnnotation, addCanvasNote, createGroup
-  };
+  }), [
+    onConnect, onReconnect, onReconnectStart, onReconnectEnd, handleNodesChange, handleEdgesChange, isValidConnection, rememberRecentNode, freeNodeSpot,
+    addNode, onConnectEnd, onDrop, focusNode, alignSelection, autoLayout, toggleBreakpoint, copySelection,
+    selectAllNodes, duplicateSelection, deleteElements, applyCalibrationParameters,
+    updateNodeParameter, updateCanvasAnnotation, addCanvasNote, createGroup
+  ]);
 }
