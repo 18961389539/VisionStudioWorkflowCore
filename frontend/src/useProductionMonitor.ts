@@ -82,6 +82,14 @@ export function useProductionMonitor(open: boolean, canReadPending = true, stati
   const [alarmQuery, setAlarmQuery] = useState(defaultAlarmQuery);
   const alarmQueryRef = useRef(defaultAlarmQuery);
   const [alarmsLoading, setAlarmsLoading] = useState(false);
+  // 页面可见性：隐藏时停 10s 兜底轮询，恢复时立刻补一次。
+  const [visible, setVisible] = useState(() => (typeof document === 'undefined' ? true : !document.hidden));
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => setVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
   const active = useRef(false);
   const requests = useRef(new Map<Resource, Request>());
   const statusClock = useRef<{ epoch: string; version: number } | undefined>(undefined);
@@ -224,18 +232,20 @@ export function useProductionMonitor(open: boolean, canReadPending = true, stati
     const activeRequests = requests.current;
     active.current = open;
     setConfirmed({});
-    if (open) {
+    // 页面不可见时停掉 10s 兜底轮询（2026-12-02）：数据仍可由推送更新（推送走另一条路径，
+    // 且 active 只跟 open 挂钩），但没必要在后台继续按秒拉。
+    if (open && visible) {
       setAlarmsLoading(true);
       refresh();
     }
-    const timer = open ? setInterval(refresh, 10_000) : undefined;
+    const timer = open && visible ? setInterval(refresh, 10_000) : undefined;
     return () => {
       active.current = false;
       clearInterval(timer);
       for (const request of activeRequests.values()) { request.controller.abort(); }
       activeRequests.clear();
     };
-  }, [open, refresh]);
+  }, [open, visible, refresh]);
 
   const acceptWrite = useCallback((resource: 'config' | 'status', value: ProductionRuntimeConfig | ProductionRuntimeStatus, revision?: string) => {
     if (!active.current || !accept(resource, value, revision)) return;
