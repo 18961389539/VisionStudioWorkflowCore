@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>VisionStudio 视觉工作流平台</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2E8BFF"/>
+      <stop offset="1" stop-color="#0A45C4"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="115" fill="url(#bg)"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M120 194 V120 H194"/>
+    <path d="M318 120 H392 V194"/>
+    <path d="M120 318 V392 H194"/>
+    <path d="M318 392 H392 V318"/>
+    <circle cx="256" cy="256" r="79"/>
+  </g>
+  <circle cx="256" cy="256" r="23" fill="#FFFFFF"/>
+</svg>

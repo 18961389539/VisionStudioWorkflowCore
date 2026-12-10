@@ -1,0 +1,46 @@
+{
+  "id": "ppocr-text-recognition",
+  "name": "PP-OCR Text Recognition (AI)",
+  "nodes": [
+    {
+      "id": "load-1",
+      "type": "image.load",
+      "name": "Load Label Image",
+      "position": { "x": 40, "y": 180 },
+      "parameters": {
+        "path": "samples/test_images/codes-and-ocr/Unlabeled/ocr-text-lines.png",
+        "pathMode": "auto",
+        "colorMode": "preserve"
+      }
+    },
+    {
+      "id": "ppocr-1",
+      "type": "recognition.ppocr",
+      "name": "PP-OCR Text",
+      "position": { "x": 400, "y": 180 },
+      "parameters": {
+        "modelDir": "",
+        "maxSideLen": 736,
+        "detThresh": 0.3,
+        "boxThresh": 0.5,
+        "unclipRatio": 1.6,
+        "maxCandidates": 1000,
+        "minScore": 0,
+        "threads": 4
+      }
+    },
+    {
+      "id": "result-1",
+      "type": "flow.result",
+      "name": "Result / Disposition",
+      "position": { "x": 760, "y": 180 },
+      "parameters": {}
+    }
+  ],
+  "edges": [
+    { "id": "e1", "sourceNodeId": "load-1", "sourcePort": "next", "targetNodeId": "ppocr-1", "targetPort": "exec" },
+    { "id": "e2", "sourceNodeId": "load-1", "sourcePort": "image", "targetNodeId": "ppocr-1", "targetPort": "image" },
+    { "id": "e3", "sourceNodeId": "ppocr-1", "sourcePort": "next", "targetNodeId": "result-1", "targetPort": "exec" },
+    { "id": "e4", "sourceNodeId": "ppocr-1", "sourcePort": "found", "targetNodeId": "result-1", "targetPort": "pass" }
+  ]
+}

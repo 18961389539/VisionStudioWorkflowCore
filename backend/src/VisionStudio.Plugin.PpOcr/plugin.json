@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "id": "visionstudio.ppocr",
+  "name": "PP-OCR Text Recognition",
+  "version": "1.0.0",
+  "entryAssembly": "VisionStudio.Plugin.PpOcr.dll",
+  "enabled": true,
+  "minimumSdkApiVersion": 2,
+  "maximumSdkApiVersion": 2,
+  "vendor": "VisionStudio",
+  "description": "PaddleOCR PP-OCRv3 mobile text detection (DB) and recognition (CTC) on ONNX Runtime, CPU only. Ships its own models and the recognition dictionary is read from the ONNX metadata.",
+  "isolationMode": "WorkerProcess",
+  "workerPoolSize": 1,
+  "workerSharedMemoryThresholdBytes": 262144
+}
