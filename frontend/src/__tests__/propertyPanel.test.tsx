@@ -198,6 +198,55 @@ describe('PropertyPanel parameter tiers', () => {
 });
 
 
+describe('PropertyPanel change review', () => {
+  const reviewParameters: NodeCatalogItem = {
+    ...catalog, type: 'test.review', parameters: Array.from({ length: 10 }, (_, index) => ({
+      name: `field${index}`, label: `参数 ${index}`, type: 'number' as const, defaultValue: 0,
+      advanced: index >= 8
+    }))
+  };
+
+  it('lists only this session changes relative to the dialog baseline, including advanced fields', () => {
+    const node: Node = { id: 'review', position: { x: 0, y: 0 }, data: { parameters: { field0: 7, field9: 3 } } };
+    render(<PropertyPanel node={node} catalogItem={reviewParameters} onChange={vi.fn()}
+      changedParameterNames={new Set(['field9'])} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '只看改动（1）' }));
+    expect(screen.queryByRole('spinbutton', { name: '参数 0' })).toBeNull();
+    expect(screen.getByRole('spinbutton', { name: '参数 9' })).toBeTruthy();
+    expect(screen.getByText('本次已改')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '退出核对' }));
+    expect(screen.getByRole('spinbutton', { name: '参数 0' })).toBeTruthy();
+  });
+
+  it('includes ROI fields in dialog change review only when they changed in this session', () => {
+    const roi: VisionRoi = { type: 'Rectangle', x: 1, y: 2, width: 30, height: 40 };
+    const node: Node = { id: 'review', position: { x: 0, y: 0 }, data: { parameters: { roi } } };
+    const view = render(<PropertyPanel node={node} catalogItem={reviewParameters} onChange={vi.fn()}
+      changedParameterNames={new Set(['field9'])} />);
+    fireEvent.click(screen.getByRole('button', { name: '只看改动（1）' }));
+    expect(screen.queryByText('感兴趣区域')).toBeNull();
+
+    view.rerender(<PropertyPanel node={node} catalogItem={reviewParameters} onChange={vi.fn()}
+      changedParameterNames={new Set(['field9', 'roi'])} />);
+    expect(screen.getByText('感兴趣区域')).toBeTruthy();
+  });
+
+  it('falls back to factory-default deviations outside a dialog and reports an empty review', () => {
+    const node: Node = { id: 'review', position: { x: 0, y: 0 }, data: { parameters: { field0: 7 } } };
+    const view = render(<PropertyPanel node={node} catalogItem={reviewParameters} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '只看改动（1）' }));
+    expect(screen.getByRole('spinbutton', { name: '参数 0' })).toBeTruthy();
+    expect(screen.queryByRole('spinbutton', { name: '参数 1' })).toBeNull();
+
+    view.rerender(<PropertyPanel node={{ ...node, data: { parameters: {} } }} catalogItem={reviewParameters} onChange={vi.fn()} />);
+    expect(screen.getByText('当前筛选下没有改动或异常参数。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '退出核对' }));
+    expect(screen.getByRole('button', { name: '只看改动' }).hasAttribute('disabled')).toBe(true);
+  });
+});
+
 describe('PropertyPanel polygon ROI editing', () => {
   it('inserts a midpoint on the selected edge, including the closing edge', () => {
     const roi: VisionRoi = { type: 'Polygon', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] };

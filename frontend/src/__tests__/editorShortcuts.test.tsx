@@ -21,6 +21,7 @@ function mount({ nodeConfigurationId, overlayOpen = false, nodes = [], selectedN
     nodeConfigurationId,
     overlayOpen,
     save: vi.fn(),
+    openShortcuts: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),
     copySelection: vi.fn(() => false),
@@ -150,6 +151,14 @@ describe('画布快捷键与面板上下文', () => {
     pressOn(input, { key: 'd', ctrlKey: true });
     expect(handlers.selectAllNodes).toHaveBeenCalledOnce();
     expect(handlers.duplicateSelection).toHaveBeenCalledOnce();
+  });
+
+  it('F1 在面板和节点配置弹窗打开时仍打开快捷键说明', () => {
+    const handlers = mount({ overlayOpen: true, nodeConfigurationId: 'n1' });
+    const event = new KeyboardEvent('keydown', { key: 'F1', bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(handlers.openShortcuts).toHaveBeenCalledOnce();
   });
 
   it('F2 重命名选中的单个节点', () => {

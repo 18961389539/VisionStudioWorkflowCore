@@ -83,7 +83,7 @@ public sealed class Batch3RecognitionNodeTests
         try
         {
             var result = await Run(new BarcodeDecodeNode(), "recognition.barcode", new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(vision) },
-                $"{{\"mode\":\"{(formatName == "QR_CODE" ? "qr" : "2d")}\",\"multiple\":true,\"preprocess\":\"none\",\"tryInverted\":false}}");
+                $"{{\"mode\":\"{(formatName == "QR_CODE" ? "qr" : "2d")}\",\"multiple\":true,\"preprocess\":\"none\",\"tryInverted\":false,\"engine\":\"zxingnet\"}}");
             Assert.Equal(2, checked((int)result.Outputs["count"].Require<long>("count")));
             Assert.Equal(Convert.ToInt32(result.Summary["rawCount"]) - 2, Convert.ToInt32(result.Summary["duplicatesMerged"]));
             Assert.Equal("SAME-SN-001", result.Outputs["text"].Require<string>("text"));
@@ -107,7 +107,7 @@ public sealed class Batch3RecognitionNodeTests
             // Position matters, not just content: one physical symbol re-read by the original,
             // Otsu and adaptive passes must collapse back to a single count.
             var result = await Run(new BarcodeDecodeNode(), "recognition.barcode", new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(vision) },
-                "{\"mode\":\"qr\",\"multiple\":true,\"preprocess\":\"auto\",\"tryInverted\":true}");
+                "{\"mode\":\"qr\",\"multiple\":true,\"preprocess\":\"auto\",\"tryInverted\":true,\"engine\":\"zxingnet\"}");
             Assert.Equal(1, checked((int)result.Outputs["count"].Require<long>("count")));
             Assert.True(Convert.ToInt32(result.Summary["duplicatesMerged"]) >= 1);
         }
@@ -158,7 +158,7 @@ public sealed class Batch3RecognitionNodeTests
         for (var x = 0; x < matrix.Width; x++) source.Set(y, x, matrix[x, y] ? (byte)255 : (byte)0);
 
         var result = await Run(new BarcodeDecodeNode(), "recognition.barcode", Inputs(source),
-            """{"mode":"2d","multiple":false,"preprocess":"auto","tryInverted":true}""");
+            """{"mode":"2d","multiple":false,"preprocess":"auto","tryInverted":true,"engine":"zxingnet"}""");
 
         Assert.Equal("INVERTED-DM", result.Outputs["text"].Require<string>("text"));
         Assert.Equal(true, result.Summary["inverted"]);

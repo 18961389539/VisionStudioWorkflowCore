@@ -19,7 +19,7 @@
 | `backend/src/VisionStudio.Imaging` | 图像基础类型：`VisionImage` / `VisionRoi` / `VisionDomainImage` / `VisionFrameSet`、执行上下文取图扩展 |
 | `backend/src/VisionStudio.Algorithms` | 算法内核：JLVision 算子封装、几何拟合、形状匹配评分、OCR、标定分析 |
 | `backend/src/VisionStudio.Camera.*` | 厂商相机适配（Basler pylon / 海康 MVS），只依赖 `Hardware.Abstractions`，按需装载 |
-| `backend/src/VisionStudio.Plugin.*` | 插件打包、Worker 与示例插件 |
+| `backend/src/VisionStudio.Plugin.*` | 插件打包、Worker、示例插件与 PP-OCR 文字识别插件（自带 ONNX 模型，WorkerProcess 隔离） |
 | `backend/src/VisionStudio.*Tool`/`SqliteSnapshot`/`Benchmark.Cli` | 目录导出、快照维护、基准 CLI |
 | `backend/tests` | xUnit：`VisionStudio.Api.Tests`（宿主/接口）、`VisionStudio.Engine.Tests`（算法/调度）；`Contracts/AssemblyBoundaryTests` 守护程序集依赖方向 |
 | `frontend/src` | 编辑器：画布、节点配置、调参工作区、配方与生产面板 |
@@ -98,6 +98,19 @@ cd frontend; npm install; npm run dev
 | `ReverseProxy:Enabled` | `false` | 部署在 TLS 终止代理后**必须**打开，否则限流按代理 IP 分区（全厂共享 10 次/分钟登录配额）、会话 Cookie 丢掉 Secure、审计来源 IP 全是代理地址。开启后按 `KnownProxies` / `KnownNetworks` 声明可信代理 |
 | `RobotTcpSimulator:Enabled` | 开发 `true` / 生产 `false` | 内置 TCP 模拟机器人；生产环境代码层面强制不启动（配了也跳过并告警），避免"以为在驱动真机" |
 | `VISIONSTUDIO_DATA_ROOT` | `artifacts/runtime-data` | 生产数据根，随系统备份往返 |
+
+### 安装为桌面应用（PWA）
+
+宿主已内置 manifest 与图标，浏览器地址栏会出现"安装应用"入口，装出来是独立窗口（无地址栏、
+任务栏有自己的图标）。现场需要提前知道两件事：
+
+- 入口只在**安全上下文**出现：`https://`，或本机 `localhost` / `127.0.0.1`。直接访问
+  `http://<内网IP>` 不会出现这个图标——这是浏览器策略，不是配置项；那种情况只能从浏览器菜单
+  "安装页面为应用"得到一个快捷方式。
+- 刻意**不注册 service worker**：没有离线启动、没有资源缓存。前端由 `wwwroot` 整包替换发布，
+  cache-first 会让现场长期跑旧版 JS，这类事故比"不能离线"严重得多。要离线能力另立议题。
+- 图标配色与形状改 `scripts/generate-app-icons.py` 顶部常量后重跑（依赖 Pillow），产物直接落在
+  `frontend/public/`，随构建进 `dist`、随发布进 `wwwroot`。
 
 ## 4. 质量门禁
 

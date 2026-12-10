@@ -124,9 +124,10 @@ export function useNodeConfigurationDialogModel(props: Props) {
     if (measurementFitUndo && measurementFitUndo.afterFingerprint !== draftFingerprint) setMeasurementFitUndo(undefined);
   }, [measurementFitUndo, draftFingerprint]);
   const dirty = draftFingerprint !== parameterFingerprint(effectiveBaseline);
-  // 与打开弹窗时的值不同的参数项数：用于参数区“已改 N 项”与关闭确认
-  const changedCount = [...new Set([...Object.keys(baseline), ...Object.keys(draft)])]
-    .filter((key) => parameterFingerprint(draft[key]) !== parameterFingerprint(baseline[key])).length;
+  // 与打开弹窗时的值不同的参数项：同时供“已改 N 项”、关闭确认与“只看改动”使用，避免参数面板再逐项序列化一遍。
+  const changedParameterNames = new Set([...new Set([...Object.keys(baseline), ...Object.keys(draft)])]
+    .filter((key) => parameterFingerprint(draft[key]) !== parameterFingerprint(baseline[key])));
+  const changedCount = changedParameterNames.size;
   const [discardOpen, setDiscardOpen] = useState(false);
   const externalChange = parameterFingerprint(configurationParameters((node.data.parameters ?? {}) as NodeParameters, catalogItem)) !== parameterFingerprint(baseline);
   const locked = disabled || previewBusy;
@@ -489,7 +490,7 @@ export function useNodeConfigurationDialogModel(props: Props) {
     setPreviewBusy, caliperDiagnosticMode, setCaliperDiagnosticMode, edgeInspection, setEdgeInspection, regionEditMode,
     setRegionEditMode, roiImageView, setRoiImageView, measurementImageView, setMeasurementImageView, previewError,
     setPreviewError, preview, setPreview, searchPreview, setSearchPreview, focusTick,
-    setFocusTick, draftFingerprint, dirty, changedCount, discardOpen, setDiscardOpen,
+    setFocusTick, draftFingerprint, dirty, changedCount, changedParameterNames, discardOpen, setDiscardOpen,
     externalChange, locked, roiInputEdge, measurementNodeTypes, measurementImageInputEdge, measurementImageSource,
     cropMaskSources, directCropMaskSource, croppedRoiConnected, croppedImageNeedsRoiWarning, connectedInputPorts, connectedRoiInput,
     isShapeMatch, modelAssetId, modelAssetVersion, hydratedAssetRef, isImageCrop, isPerspective,

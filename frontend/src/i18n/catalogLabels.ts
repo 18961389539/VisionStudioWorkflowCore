@@ -1416,6 +1416,8 @@ export const parameterLabels: Record<string, string> = {
   'recognition.barcode.adaptiveBlockSize': '自适应窗口大小',
   'recognition.barcode.adaptiveConstant': '自适应阈值偏移',
   'recognition.barcode.dedupRadiusPx': '重复合并半径（像素）',
+  'recognition.barcode.engine': '解码引擎',
+  'recognition.barcode.tryDenoise': '解码前降噪',
   'recognition.barcode.maxResults': '最大结果数',
   'recognition.barcode.mode': '识别码类型',
   'recognition.barcode.multiple': '识别多个码',
@@ -3704,6 +3706,11 @@ export const optionLabels: Record<string, Record<string, Record<string, string>>
     },
   },
   'recognition.barcode': {
+    'engine': {
+      'auto': '自动（原生优先，托管回退）',
+      'zxingcpp': 'zxing-cpp（原生，快）',
+      'zxingnet': 'ZXing.Net（托管，旧行为）',
+    },
     'mode': {
       '1d': '一维条码',
       '2d': '二维码（DataMatrix/PDF417/Aztec）',

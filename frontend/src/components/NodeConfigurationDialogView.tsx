@@ -108,7 +108,7 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
     bindWorkspace, nodeDuration, draft, setDraft, assetBusy, assetMessage,
     previewNodeId, setPreviewNodeId, previewBusy, caliperDiagnosticMode, setCaliperDiagnosticMode, regionEditMode,
     roiImageView, setRoiImageView, measurementImageView, setMeasurementImageView, focusTick,
-    dirty, changedCount, externalChange, locked, roiInputEdge, directCropMaskSource,
+    dirty, changedCount, changedParameterNames, externalChange, locked, roiInputEdge, directCropMaskSource,
     croppedImageNeedsRoiWarning, connectedInputPorts, modelAssetId, modelAssetVersion, isImageCrop, isPerspective,
     isRoiTransform, isCaliperCircle, isCaliperEdge, isMetrology, connectedRoiImageFrameMismatch, connectedRoiImageFrameMismatchMessage,
     templateSourceNodeId, roiInputConnected, roiMaskInputConnected, cropRoiSourceId, cropRoiInputConnected, legacyCropBoundsPresent,
@@ -512,7 +512,8 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
         previewBusy={previewBusy} scriptPreview={scriptPreviewReport}
         scriptPreviewBlockedReason={scriptPreviewBlockedReason}
         hiddenParameterNames={[...portHiddenParameterNames, ...numericHiddenParameterNames, ...editorHiddenParameterNames, ...unsupportedCropParameterNames]}
-        roiFields={roiFields} onLocateRoi={canLocateRoiInImage ? locateRoi : undefined} focusParameter={focusParameter} />
+        roiFields={roiFields} onLocateRoi={canLocateRoiInImage ? locateRoi : undefined} focusParameter={focusParameter}
+        changedParameterNames={changedParameterNames} />
     </section>
   </div>;
 }

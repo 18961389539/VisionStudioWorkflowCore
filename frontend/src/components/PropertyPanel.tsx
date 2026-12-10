@@ -11,6 +11,7 @@ import MatrixEditor from './MatrixEditor';
 import JsonTextarea from './JsonTextarea';
 import { isJsonParameter, jsonExampleFor } from '../jsonExamples';
 import type { ScriptPreviewReport } from './ScriptEditor';
+import { useI18n } from '../i18n/provider';
 
 const ScriptEditor = lazy(() => import('./ScriptEditor'));
 
@@ -35,6 +36,8 @@ type Props = {
   scriptPreviewBlockedReason?: string;
   /** 从校验问题跳转过来时，滚动并短暂高亮指定参数；tick 用于重复定位同一参数。 */
   focusParameter?: { name: string; tick: number };
+  /** 节点弹窗按打开时基线算出的本次修改参数；独立属性面板不传，改用出厂默认偏离项。 */
+  changedParameterNames?: ReadonlySet<string>;
 };
 
 /** 参数表格超过这个数量才提供筛选框，短表单直接浏览更快。 */
@@ -181,14 +184,18 @@ function buildSections(catalogItem?: NodeCatalogItem): Section[] {
 }
 
 export default function PropertyPanel({ node, catalogItem, onChange, disabled = false, onLocateRoi, roiFields, hiddenParameterNames, connectedInputPorts,
-  onRunPreview, onOpenResourcePanel, previewBusy, scriptPreview, scriptPreviewBlockedReason, focusParameter }: Props) {
+  onRunPreview, onOpenResourcePanel, previewBusy, scriptPreview, scriptPreviewBlockedReason, focusParameter,
+  changedParameterNames: sessionChangedNames }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => lang === 'en' ? en : zh;
   const [focusedParameter, setFocusedParameter] = useState<string>();
   const sections = useMemo(() => buildSections(catalogItem ? { ...catalogItem,
     parameters: catalogItem.parameters.map(parameter => parameterPresentation(parameter, catalogItem.parameters,
       (node?.data.parameters ?? {}) as Record<string, unknown>)) } : undefined), [catalogItem, node?.data.parameters]);
   const [parameterFilter, setParameterFilter] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [reviewMode, setReviewMode] = useState(false);
   const [resetUndoSnapshot, setResetUndoSnapshot] = useState<Record<string, unknown> | undefined>(undefined);
   const [resourceOptions, setResourceOptions] = useState<Record<'camera' | 'device' | 'robot' | 'media', { label: string; value: string }[]>>({
     camera: [], device: [], robot: [], media: []
@@ -197,10 +204,12 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
   const [resourceLoading, setResourceLoading] = useState<Partial<Record<'camera' | 'device' | 'robot' | 'media', boolean>>>({});
   const [deviceDescriptors, setDeviceDescriptors] = useState<DeviceDescriptor[]>([]);
   const [resourceRetry, setResourceRetry] = useState(0);
-  useEffect(() => { setParameterFilter(''); setShowAdvanced(false); setResetUndoSnapshot(undefined); setFocusedParameter(undefined); }, [node?.id, catalogItem?.type]);
+  useEffect(() => { setParameterFilter(''); setShowAdvanced(false); setReviewMode(false); setResetUndoSnapshot(undefined); setFocusedParameter(undefined); }, [node?.id, catalogItem?.type]);
   useEffect(() => {
     if (!focusParameter) return;
     setShowAdvanced(true);
+    setReviewMode(false);
+    setParameterFilter('');
     setFocusedParameter(focusParameter.name);
     const highlightTimer = window.setTimeout(() => setFocusedParameter(undefined), 2_600);
     const scrollTimer = window.setTimeout(() => {
@@ -302,6 +311,25 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     && parameter.defaultValue !== undefined
     && !sameValue(parameters[parameter.name], parameter.defaultValue));
   const modifiedNames = new Set(modified.map((parameter) => parameter.name));
+  const configuredRoiFields = roiFields ?? [{ key: 'roi', label: '感兴趣区域' }];
+  // 节点弹窗只看本次暂存修改；独立属性面板把已有 ROI 也视为非默认配置。
+  const changedNames = new Set(sessionChangedNames ?? modifiedNames);
+  if (!sessionChangedNames) {
+    configuredRoiFields.forEach((field) => {
+      if (parameters[field.key] !== undefined) changedNames.add(field.key);
+    });
+  }
+  const roiFieldIssue = (field: { key: string; label: string }) => {
+    const value = parameters[field.key];
+    return value === undefined ? undefined : roiConfigurationIssue(value, field.label, 1024);
+  };
+  const roiFieldPresent = (field: { key: string; showEmpty?: boolean }) =>
+    parameters[field.key] !== undefined || Boolean(field.showEmpty);
+  const visibleRoiFields = configuredRoiFields.filter((field) => {
+    if (!roiFieldPresent(field)) return false;
+    if (filterKeyword && !`${field.label} ${field.key}`.toLowerCase().includes(filterKeyword)) return false;
+    return !reviewMode || changedNames.has(field.key) || Boolean(roiFieldIssue(field));
+  });
 
   /** 高级参数默认折叠；上下文参数（由 visibleWhen 控制）保持原有“条件满足即出现”的行为，
    *  已修改、有错误或正在筛选时也始终露出，避免“改了却看不见”。 */
@@ -310,8 +338,10 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     || Boolean(parameter.visibleWhen)
     || Boolean(parameter.visibleWhenAll?.length)
     || Boolean(filterKeyword)
+    || reviewMode
     || paramIssues.has(parameter.name)
-    || modifiedNames.has(parameter.name);
+    || modifiedNames.has(parameter.name)
+    || Boolean(sessionChangedNames?.has(parameter.name));
 
   /** 可见且未被专用编辑器接管的参数；筛选计数与分组渲染共用这一口径。 */
   const eligibleParameters = sections.flatMap((section) => section.parameters.filter((parameter) =>
@@ -322,13 +352,18 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     parameters: section.parameters.filter((parameter) => !hiddenParameterNames?.includes(parameter.name)
       && isParameterVisible(parameter, catalogItem.parameters, parameters)
       && matchesParameterFilter(parameter)
-      && shouldShowParameter(parameter)),
+      && shouldShowParameter(parameter)
+      && (!reviewMode || changedNames.has(parameter.name) || paramIssues.has(parameter.name))),
   })).filter((section) => section.parameters.length > 0);
-  const visibleParameterCount = visibleSections.reduce((total, section) => total + section.parameters.length, 0);
-  const filterableParameterCount = eligibleParameters.length;
+  const presentRoiFields = configuredRoiFields.filter(roiFieldPresent);
+  const visibleParameterCount = visibleSections.reduce((total, section) => total + section.parameters.length, 0)
+    + visibleRoiFields.length;
+  const filterableParameterCount = eligibleParameters.length + presentRoiFields.length;
   const advancedParameterCount = eligibleParameters.filter((parameter) => parameter.advanced).length;
   const showParameterFilter = filterableParameterCount > PARAMETER_FILTER_THRESHOLD;
-  const configuredRoiFields = roiFields ?? [{ key: 'roi', label: '感兴趣区域' }];
+  const reviewCount = eligibleParameters
+    .filter((parameter) => changedNames.has(parameter.name) || paramIssues.has(parameter.name)).length
+    + presentRoiFields.filter((field) => changedNames.has(field.key) || roiFieldIssue(field)).length;
 
   const resetAll = () => {
     if (modified.length === 0) return;
@@ -456,6 +491,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
       && parameter.defaultValue !== undefined
       && !sameValue(parameters[parameter.name], parameter.defaultValue);
     const issue = paramIssues.get(parameter.name);
+    const changedInSession = changedNames.has(parameter.name);
     const focused = focusedParameter === parameter.name;
     return (
       <div className={`property-row${wide ? ' wide' : ''}`} key={parameter.name} data-parameter={parameter.name}
@@ -468,9 +504,9 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
             {parameter.description && <Tooltip title={parameter.description} trigger={['hover', 'focus']}>
               <button type="button" className="property-help" aria-label={`${parameter.label}说明`}>?</button>
             </Tooltip>}
-            {isModified && (
+            {(isModified || changedInSession) && (
               <span className="property-label-actions">
-                <em className="property-modified">已改</em>
+                <em className="property-modified">{changedInSession ? text('本次已改', 'Changed') : text('非默认', 'Non-default')}</em>
                 <button
                   type="button"
                   className="property-reset"
@@ -508,6 +544,17 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
         <div className="property-frozen-note">运行/调试进行中：参数编辑已冻结，结果对应提交时的流程；结束后可继续编辑。</div>
       )}
       {catalogItem.parameters.length > 0 && <div className="property-subtitle property-actions">
+        {filterableParameterCount > PARAMETER_FILTER_THRESHOLD && <Button size="small" type={reviewMode ? 'primary' : 'text'}
+          aria-pressed={reviewMode} disabled={reviewCount === 0 && !reviewMode}
+          title={sessionChangedNames
+            ? reviewCount === 0 ? text('本次没有修改参数，也没有校验问题', 'No staged parameter changes or validation issues')
+              : text('只列出本次修改和校验未通过的参数，便于应用前核对', 'Show only staged changes and invalid parameters for review before applying')
+            : reviewCount === 0 ? text('没有偏离出厂默认值的参数，也没有校验问题', 'No non-default parameters or validation issues')
+              : text('只列出偏离出厂默认值和校验未通过的参数', 'Show only parameters that differ from factory defaults or have validation issues')}
+          onClick={() => setReviewMode((value) => !value)}>
+          {reviewMode ? text('退出核对', 'Exit review')
+            : text(`只看改动${reviewCount > 0 ? `（${reviewCount}）` : ''}`, `Review changes${reviewCount > 0 ? ` (${reviewCount})` : ''}`)}
+        </Button>}
         {/* 单条操作不再藏在“更多参数操作 ···”菜单里：直接可见、一次点击（与“还原为打开时”互补：
             本按钮回到节点出厂默认值，弹窗标题栏的“还原为打开时”回到打开弹窗那一刻的值） */}
         {advancedParameterCount > 0 && <Button size="small" type="text" aria-pressed={showAdvanced}
@@ -537,11 +584,10 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
       </div>}
 
       <div className="property-list">
-        {configuredRoiFields.map((field) => {
+        {visibleRoiFields.map((field) => {
           const value = parameters[field.key];
-          if (value === undefined && !field.showEmpty) return null;
           const roi = isVisionRoi(value) ? value : undefined;
-          const roiIssue = value === undefined ? undefined : roiConfigurationIssue(value, field.label, 1024);
+          const roiIssue = roiFieldIssue(field);
           const roiFocused = focusedParameter === field.key;
           return <div className="roi-property" key={field.key} data-parameter={field.key}
             style={roiFocused ? { outline: '2px solid var(--vs-accent)', outlineOffset: -2, borderRadius: 4, background: 'var(--vs-accent-soft)' } : undefined}>
@@ -565,7 +611,13 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
             {section.parameters.map(renderRow)}
           </div>
         ))}
-        {showParameterFilter && filterKeyword && visibleSections.length === 0 && <div className="property-empty">
+        {reviewMode && visibleParameterCount === 0 && <div className="property-empty" role="status">
+          {text('当前筛选下没有改动或异常参数。', 'No changed or invalid parameters match the current filter.')}
+          <Button size="small" type="link" onClick={() => { setReviewMode(false); setParameterFilter(''); }}>
+            {text('显示全部参数', 'Show all parameters')}
+          </Button>
+        </div>}
+        {!reviewMode && showParameterFilter && filterKeyword && visibleSections.length === 0 && <div className="property-empty">
           没有匹配“{parameterFilter.trim()}”的参数
           <Button size="small" type="link" onClick={() => setParameterFilter('')}>清除筛选</Button>
         </div>}

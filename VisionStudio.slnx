@@ -11,6 +11,7 @@
     <Project Path="backend/src/VisionStudio.Hardware.Abstractions/VisionStudio.Hardware.Abstractions.csproj" />
     <Project Path="backend/src/VisionStudio.Imaging/VisionStudio.Imaging.csproj" />
     <Project Path="backend/src/VisionStudio.Plugin.Packager/VisionStudio.Plugin.Packager.csproj" />
+    <Project Path="backend/src/VisionStudio.Plugin.PpOcr/VisionStudio.Plugin.PpOcr.csproj" />
     <Project Path="backend/src/VisionStudio.Plugin.Sample/VisionStudio.Plugin.Sample.csproj" />
     <Project Path="backend/src/VisionStudio.Plugin.Worker/VisionStudio.Plugin.Worker.csproj" />
     <Project Path="backend/src/VisionStudio.Script.Worker/VisionStudio.Script.Worker.csproj" />

@@ -174,7 +174,13 @@ public sealed partial class PluginManager : IDisposable
             loader = PluginLoader.CreateFromAssemblyFile(
                 assemblyFile: candidate.AssemblyPath,
                 isUnloadable: false,
-                sharedTypes: [typeof(IVisionPlugin), typeof(IVisionPluginV2), typeof(IVisionNodeExecutor), typeof(NodeCatalogItem), typeof(VisionPluginNode)]);
+                // Same reason as the worker: IVisionImage.NativeImage carries an OpenCvSharp Mat, so
+                // the pixel type must keep one identity across the plugin boundary.
+                sharedTypes:
+                [
+                    typeof(IVisionPlugin), typeof(IVisionPluginV2), typeof(IVisionNodeExecutor), typeof(NodeCatalogItem),
+                    typeof(VisionPluginNode), typeof(OpenCvSharp.Mat)
+                ]);
 
             var pluginTypes = loader.LoadDefaultAssembly().GetTypes()
                 .Where(t => typeof(IVisionPlugin).IsAssignableFrom(t) && !t.IsAbstract && !t.IsInterface)

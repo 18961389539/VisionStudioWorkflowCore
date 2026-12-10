@@ -150,7 +150,7 @@ Write-BuildInfo $staging
 # the approved test configuration (security and simulators off), and the check verifies more than
 # an HTTP 200: required assets, health endpoint, the packaged frontend (wwwroot index) and a clean
 # plugin/dependency load in the host log.
-$smokeRequiredAssets = @('VisionStudio.Api.dll', 'appsettings.json', 'wwwroot/index.html', 'VisionStudio.Plugin.Worker.dll', 'VisionStudio.Script.Worker.dll', 'build-info.json')
+$smokeRequiredAssets = @('VisionStudio.Api.dll', 'appsettings.json', 'wwwroot/index.html', 'wwwroot/manifest.webmanifest', 'VisionStudio.Plugin.Worker.dll', 'VisionStudio.Script.Worker.dll', 'build-info.json')
 $missingAssets = @($smokeRequiredAssets | Where-Object { -not (Test-Path (Join-Path $staging $_)) })
 if ($missingAssets.Count -gt 0) {
     Write-Host "Candidate package is missing required assets: $($missingAssets -join ', '). Keeping the current package." -ForegroundColor Red

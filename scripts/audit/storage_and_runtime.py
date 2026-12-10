@@ -147,7 +147,9 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     else:
         forwarded_at = program.index("app.UseForwardedHeaders();")
         security_at = program.index("app.UseMiddleware<SecurityHeadersMiddleware>();")
-        static_at = program.index("app.UseStaticFiles();")
+        # 2026-12-03：静态文件中间件改为带 ContentTypeProvider 的写法（.webmanifest 需要显式 MIME），
+        # 不再有 `UseStaticFiles();` 这种零参调用，按调用前缀匹配。
+        static_at = program.index("app.UseStaticFiles(")
         exception_at = program.index("app.UseExceptionHandler();")
         if not (forwarded_at < security_at < static_at) or security_at > exception_at:
             ctx.fail("P1 SecurityHeadersMiddleware must run after forwarded headers and before static files/exception handling")

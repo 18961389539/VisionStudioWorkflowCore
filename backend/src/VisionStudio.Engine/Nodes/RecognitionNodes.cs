@@ -44,6 +44,7 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
         if (mode is not ("all" or "qr" or "1d" or "2d"))
             throw new InvalidOperationException($"Unsupported barcode mode '{mode}'. Supported modes are 'all', 'qr', '1d', and '2d'.");
         var tryHarder = node.GetBool("tryHarder", true);
+        var tryDenoise = node.GetBool("tryDenoise", false);
         var multiple = node.GetBool("multiple", true);
         var tryInverted = node.GetBool("tryInverted", true);
         var maxResults = node.GetInt("maxResults", 100);
@@ -80,57 +81,104 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
         var attempts = 0;
         var tileAttempts = 0;
         var recoveryTiles = new List<OpenCvSharp.Rect>();
+        var engineName = node.GetString("engine", "auto").Trim().ToLowerInvariant();
+        if (engineName is not ("auto" or "zxingcpp" or "zxingnet"))
+            throw new InvalidOperationException("Barcode engine must be auto, zxingcpp, or zxingnet.");
+        var usedBackend = "zxing";
         try
         {
-            foreach (var variant in variants)
+            // Primary path: one zxing-cpp call handles downscale, rotation and polarity retries
+            // internally, so no host-side variant loop is needed. Measured on the bundled samples:
+            // 3.5 ms median versus 321 ms for the managed multi-pass chain.
+            if (engineName is "auto" or "zxingcpp")
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 attempts++;
-                AddDecoded(Decode(variant.Image, formats, tryHarder, multiple, cancellationToken), variant.Name, false);
-                if (resultsFound.Count > maxResults || !multiple && resultsFound.Count > 0) break;
+                var projectFormats = formats.Select(format => format.ToString()).ToArray();
+                foreach (var barcode in BarcodeCppDecoder.Read(
+                             scanImage, projectFormats, tryHarder, multiple, tryInverted, preprocess, tryDenoise))
+                    AddCpp(barcode);
+                usedBackend = "zxingcpp";
             }
 
-            // Search opposite polarity only when it can add value. A first successful
-            // normal-polarity read is enough for single-result mode; multi mode still
-            // checks inverted pixels because a frame can contain mixed code polarity.
-            if (tryInverted && (multiple || resultsFound.Count == 0))
+            // Fallback (auto) or explicit legacy path. Kept because host-side adaptive thresholding
+            // can beat the native local binarizer on frames with heavy uneven lighting, and because
+            // this branch still carries the tiled DataMatrix recovery for pathological layouts.
+            if (resultsFound.Count == 0 && (engineName is "auto" or "zxingnet"))
             {
-                foreach (var variant in variants)
+                usedBackend = "zxing";
+                // In auto mode the native reader already tried the source frame with rotation,
+                // downscale and both polarities. The only thing it cannot do is host-side global or
+                // adaptive thresholding, so the fallback spends one extra pass on that instead of
+                // replaying the full 6-pass sweep (which cost ~860 ms on a frame where the format
+                // filter simply excluded the symbol). Explicit zxingnet keeps the complete chain.
+                var fallbackVariants = engineName == "zxingnet"
+                    ? variants
+                    : variants.Where(variant => variant.Name != "original").Take(1).ToList();
+                var fallbackInverted = engineName == "zxingnet" && tryInverted;
+
+                foreach (var variant in fallbackVariants)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    using var inverted = new Mat();
-                    JLVisionOperators.BitwiseNot(variant.Image, inverted);
                     attempts++;
-                    AddDecoded(Decode(inverted, formats, tryHarder, multiple, cancellationToken), variant.Name, true);
+                    AddDecoded(Decode(variant.Image, formats, tryHarder, multiple, cancellationToken), variant.Name, false);
                     if (resultsFound.Count > maxResults || !multiple && resultsFound.Count > 0) break;
                 }
-            }
 
-            // The DataMatrix multi-detector can return zero or only some symbols. Recover
-            // on overlapping 2D tiles even after partial success, keeping every enabled
-            // preprocessing/polarity pass and mapping tile coordinates back to the source.
-            if (multiple && tileSearch == "auto" && formats.Any(TwoDimensionalFormats.Contains)
-                && (resultsFound.Count == 0 || formats.Contains(BarcodeFormat.DATA_MATRIX)))
-            {
-                var recoveryFormats = resultsFound.Count == 0 ? formats : new[] { BarcodeFormat.DATA_MATRIX };
-                foreach (var tile in BuildRecoveryTiles(variants[0].Image.Width, variants[0].Image.Height))
+                // Search opposite polarity only when it can add value. A first successful
+                // normal-polarity read is enough for single-result mode; multi mode still
+                // checks inverted pixels because a frame can contain mixed code polarity.
+                if (tryInverted && fallbackInverted && (multiple || resultsFound.Count == 0))
                 {
-                    if (resultsFound.Count > maxResults) break;
                     foreach (var variant in variants)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        using var view = new Mat(variant.Image, tile);
-                        tileAttempts++;
-                        AddDecoded(Decode(view, recoveryFormats, tryHarder, false, cancellationToken), variant.Name, false, tile.X, tile.Y);
-                        if (resultsFound.Count > maxResults) break;
-                        if (!tryInverted) continue;
                         using var inverted = new Mat();
-                        JLVisionOperators.BitwiseNot(view, inverted);
-                        tileAttempts++;
-                        AddDecoded(Decode(inverted, recoveryFormats, tryHarder, false, cancellationToken), variant.Name, true, tile.X, tile.Y);
+                        JLVisionOperators.BitwiseNot(variant.Image, inverted);
+                        attempts++;
+                        AddDecoded(Decode(inverted, formats, tryHarder, multiple, cancellationToken), variant.Name, true);
+                        if (resultsFound.Count > maxResults || !multiple && resultsFound.Count > 0) break;
+                    }
+                }
+
+                // The DataMatrix multi-detector can return zero or only some symbols. Recover
+                // on overlapping 2D tiles even after partial success, keeping every enabled
+                // preprocessing/polarity pass and mapping tile coordinates back to the source.
+                //
+                // Do NOT narrow this to "stop once a DataMatrix was found": a 3x3 grid where the
+                // whole-frame pass returns 2 symbols looks successful and would silently drop the
+                // other 7 (BarcodeRecoveryTests pins that case). Partial success is indistinguishable
+                // from complete success without knowing the true count, so the managed chain always
+                // pays for the tile sweep — which is exactly why the native backend is the default
+                // path and returns every symbol in one pass without tiling.
+                //
+                // In auto mode the native reader has already reported "nothing here", so the sweep
+                // only burns ~800 ms re-searching what the stronger multi-symbol detector missed.
+                // Keep it for the explicitly requested managed backend.
+                var effectiveTileSearch = engineName == "zxingnet" ? tileSearch : "off";
+                if (multiple && effectiveTileSearch == "auto" && formats.Any(TwoDimensionalFormats.Contains)
+                    && (resultsFound.Count == 0 || formats.Contains(BarcodeFormat.DATA_MATRIX)))
+                {
+                    var recoveryFormats = resultsFound.Count == 0 ? formats : new[] { BarcodeFormat.DATA_MATRIX };
+                    foreach (var tile in BuildRecoveryTiles(variants[0].Image.Width, variants[0].Image.Height))
+                    {
+                        if (resultsFound.Count > maxResults) break;
+                        foreach (var variant in variants)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            using var view = new Mat(variant.Image, tile);
+                            tileAttempts++;
+                            AddDecoded(Decode(view, recoveryFormats, tryHarder, false, cancellationToken), variant.Name, false, tile.X, tile.Y);
+                            if (resultsFound.Count > maxResults) break;
+                            if (!tryInverted) continue;
+                            using var inverted = new Mat();
+                            JLVisionOperators.BitwiseNot(view, inverted);
+                            tileAttempts++;
+                            AddDecoded(Decode(inverted, recoveryFormats, tryHarder, false, cancellationToken), variant.Name, true, tile.X, tile.Y);
+                            if (resultsFound.Count > maxResults) break;
+                        }
                         if (resultsFound.Count > maxResults) break;
                     }
-                    if (resultsFound.Count > maxResults) break;
                 }
             }
         }
@@ -174,9 +222,11 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
                 Stroke: "#13c2c2", StrokeWidth: 3))).ToArray();
         timer.Stop();
         var barcodeDiag = CoordinateValidation.Diagnostics(Type,
-            ("mode", mode), ("count", results.Length), ("rawCount", rawCount), ("truncated", truncated),
+            ("mode", mode), ("engine", engineName), ("backend", usedBackend),
+            ("count", results.Length), ("rawCount", rawCount), ("truncated", truncated),
             ("unlocatedCount", unlocatedCount), ("locationAmbiguous", locationAmbiguous),
-            ("tryHarder", tryHarder), ("multiple", multiple), ("elapsedMs", timer.Elapsed.TotalMilliseconds));
+            ("tryHarder", tryHarder), ("multiple", multiple), ("attempts", attempts),
+            ("tileAttempts", tileAttempts), ("elapsedMs", timer.Elapsed.TotalMilliseconds));
         outputs["diagnostics"] = VisionValue.String(barcodeDiag);
         return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
         {
@@ -198,9 +248,36 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
             ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
             ["winningPass"] = results.FirstOrDefault()?.Preprocessing,
             ["inverted"] = results.FirstOrDefault()?.Inverted,
-            ["recognitionBackend"] = "zxing",
-            ["algorithmBackend"] = "zxing"
+            ["recognitionBackend"] = usedBackend,
+            ["algorithmBackend"] = usedBackend
         }, overlays));
+
+        void TryAdd(string text, string format, BarcodePoint[] points, string variant, bool inverted, string symbology = "")
+        {
+            rawCount++;
+            // Deduplicate by position, never by content alone: two physical symbols that carry
+            // the same payload (duplicate labels, repeated DPM marks) must still be counted
+            // twice, while the same symbol re-read from another preprocessing variant, from
+            // inverted pixels or by the native backend lands within a few pixels of the first hit.
+            if (points.Length > 0)
+            {
+                var centerX = points.Average(p => p.X);
+                var centerY = points.Average(p => p.Y);
+                var duplicate = resultsFound.Any(existing =>
+                    existing.Result.Format == format
+                    && existing.Result.Text == text
+                    && (!existing.HasGeometry
+                        || MeasurementMath.Hypot(existing.CenterX - centerX, existing.CenterY - centerY) <= dedupRadius));
+                if (!duplicate)
+                    resultsFound.Add(new BarcodeCandidate(new BarcodeResult(text, format, points, variant, inverted, symbology), centerX, centerY, true));
+            }
+            else if (!resultsFound.Any(existing => existing.Result.Format == format && existing.Result.Text == text))
+            {
+                // A decoder without result points cannot be located; fall back to content so
+                // repeated variant passes do not inflate the count.
+                resultsFound.Add(new BarcodeCandidate(new BarcodeResult(text, format, [], variant, inverted, symbology), double.NaN, double.NaN, false));
+            }
+        }
 
         void AddDecoded(IEnumerable<ZXing.Result> decoded, string variant, bool inverted, int offsetX = 0, int offsetY = 0)
         {
@@ -208,33 +285,17 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!formats.Contains(result.BarcodeFormat)) continue;
-                rawCount++;
                 var points = result.ResultPoints?.Select(p => new BarcodePoint(p.X + offsetX, p.Y + offsetY)).ToArray() ?? [];
-                var format = result.BarcodeFormat.ToString();
-                // Deduplicate by position, never by content alone: two physical symbols that carry
-                // the same payload (duplicate labels, repeated DPM marks) must still be counted
-                // twice, while the same symbol re-read from another preprocessing variant or from
-                // inverted pixels lands within a few pixels of the first hit.
-                if (points.Length > 0)
-                {
-                    var centerX = points.Average(p => p.X);
-                    var centerY = points.Average(p => p.Y);
-                    var duplicate = resultsFound.Any(existing =>
-                        existing.Result.Format == format
-                        && existing.Result.Text == result.Text
-                        && (!existing.HasGeometry
-                            || MeasurementMath.Hypot(existing.CenterX - centerX, existing.CenterY - centerY) <= dedupRadius));
-                    if (!duplicate)
-                        resultsFound.Add(new BarcodeCandidate(new BarcodeResult(result.Text, format, points, variant, inverted), centerX, centerY, true));
-                }
-                else if (!resultsFound.Any(existing => existing.Result.Format == format && existing.Result.Text == result.Text))
-                {
-                    // A decoder without result points cannot be located; fall back to content so
-                    // repeated variant passes do not inflate the count.
-                    resultsFound.Add(new BarcodeCandidate(new BarcodeResult(result.Text, format, [], variant, inverted), double.NaN, double.NaN, false));
-                }
+                TryAdd(result.Text, result.BarcodeFormat.ToString(), points, variant, inverted);
                 if (resultsFound.Count > maxResults) return;
             }
+        }
+
+        void AddCpp(BarcodeCppDecoder.CppBarcode barcode)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var points = barcode.Points.Select(point => new BarcodePoint((float)point.X, (float)point.Y)).ToArray();
+            TryAdd(barcode.Text, barcode.Format, points, "zxingcpp", barcode.Inverted, barcode.SymbologyIdentifier);
         }
     }
 
@@ -355,7 +416,8 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
     private sealed record BarcodePoint(
         [property: System.Text.Json.Serialization.JsonPropertyName("x")] float X,
         [property: System.Text.Json.Serialization.JsonPropertyName("y")] float Y);
-    private sealed record BarcodeResult(string Text, string Format, BarcodePoint[] Points, string Preprocessing, bool Inverted);
+    private sealed record BarcodeResult(string Text, string Format, BarcodePoint[] Points, string Preprocessing, bool Inverted,
+        string Symbology = "");
     private sealed record BarcodeCandidate(BarcodeResult Result, double CenterX, double CenterY, bool HasGeometry);
 }
 

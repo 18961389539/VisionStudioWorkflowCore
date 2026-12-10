@@ -43,7 +43,10 @@ app.UseResponseCompression();
 // 异常处理只覆盖注册在它之后的中间件（2026-12-01）：此前位于 AuditMiddleware 之后，
 // 前面几层（CORS/审计/限流）抛出的异常会漏成裸 500——没有 problem+json、没有 correlation id。
 app.UseExceptionHandler();
-app.UseDefaultFiles(); app.UseStaticFiles();
+// 静态资源：.webmanifest / .svg 要显式 MIME（默认表缺 .webmanifest，会按 octet-stream 发出，
+// 浏览器 DevTools 的 Manifest 面板因此报解析失败），映射表见 Hosting/StaticAssets.cs。
+app.UseDefaultFiles();
+app.UseStaticFiles(new StaticFileOptions { ContentTypeProvider = StaticAssets.ContentTypes() });
 app.UseRouting();
 app.UseCors();
 // Audit 必须早于 UseAuthentication：它在 finally 里读已完成认证的 User（见 AuditMiddleware 注释），

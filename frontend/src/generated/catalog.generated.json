@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "cac99dbea40ce5c1d6e483d05270936d57d18b429d462227126135fcfbe3e34f",
+  "hash": "a6b3997f46e2596f349b3d0af947305dfddb9eb7f4ba3655cf0957fc452af4cd",
   "items": [
     {
       "type": "image.acquire",
@@ -55324,6 +55324,28 @@
           "description": "Symbologies to decode. all scans every supported 1D/2D format and is slower; restrict it when the line carries a known symbology."
         },
         {
+          "name": "engine",
+          "label": "Decode Engine",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (native first, managed fallback)",
+              "value": "auto"
+            },
+            {
+              "label": "zxing-cpp (native)",
+              "value": "zxingcpp"
+            },
+            {
+              "label": "ZXing.Net (managed)",
+              "value": "zxingnet"
+            }
+          ],
+          "group": "Decoding",
+          "description": "Auto runs the native zxing-cpp reader first — one call already handles downscale, rotation and polarity retries — and falls back to the managed ZXing.Net chain with host-side Otsu/adaptive thresholding only when nothing decodes. Force zxingnet to reproduce the pre-native behaviour exactly, or zxingcpp to skip the fallback entirely."
+        },
+        {
           "name": "tryHarder",
           "label": "Try Harder",
           "type": "boolean",
@@ -55374,6 +55396,14 @@
           "description": "Retries with inverted pixels when no normal-polarity code is found; multi-code mode also searches inverted pixels."
         },
         {
+          "name": "tryDenoise",
+          "label": "Denoise Before Decode",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Preprocessing",
+          "description": "Native engine only: suppresses speckle and dot noise before binarization. Helps laser-etched (DPM) and dot-peen marks; costs roughly 2-4x decode time on clean prints, so leave it off for printed labels."
+        },
+        {
           "name": "adaptiveBlockSize",
           "label": "Adaptive Window Size",
           "type": "number",
@@ -55407,7 +55437,8 @@
               "auto",
               "adaptive"
             ]
-          }
+          },
+          "advanced": true
         },
         {
           "name": "maxResults",
@@ -55418,7 +55449,8 @@
           "max": 1000,
           "step": 1,
           "group": "Decoding",
-          "description": "Upper limit on decoded symbols returned for this image. Extra symbols are dropped after duplicate merging."
+          "description": "Upper limit on decoded symbols returned for this image. Extra symbols are dropped after duplicate merging.",
+          "advanced": true
         },
         {
           "name": "dedupRadiusPx",
@@ -55460,7 +55492,7 @@
           "internal": true
         }
       ],
-      "description": "Industrial barcode/QR decode (algorithmBackend=zxing): QR, DataMatrix, PDF417, Aztec and common 1D. Wire: image → text/format/count/points; optional ROI; preview draws locators. Key params: symbology filter, multi-symbol, preprocessing (gray/Otsu/adaptive/invert), polarity retries. Same symbol across passes merges; identical payloads at different places count separately. Failures: low contrast, blur, ROI clips quiet zone, disabled symbology, strong perspective.",
+      "description": "Industrial barcode/QR decode (algorithmBackend=zxing-cpp, managed ZXing.Net fallback): QR, DataMatrix, PDF417, Aztec and common 1D. Wire: image → text/format/count/points; optional ROI; preview draws locators. Key params: decode engine, symbology filter, multi-symbol, preprocessing (gray/Otsu/adaptive/invert), polarity retries. Same symbol across passes merges; identical payloads at different places count separately. Failures: low contrast, blur, ROI clips quiet zone, disabled symbology, strong perspective.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": true,

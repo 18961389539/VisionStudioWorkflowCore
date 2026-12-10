@@ -64,6 +64,34 @@ public sealed class BarcodeRecoveryTests
         Assert.Equal(true, result.Summary["truncated"]);
     }
 
+    [Fact]
+    public async Task NativeBackend_DecodesDenseGridWithoutTiling()
+    {
+        using var source = Grid(3, 3, inverted: false, identicalPayload: false);
+        var result = await Decode(source, "auto", engine: "zxingcpp");
+
+        // The native reader returns every symbol in one pass, so the tiled recovery chain must
+        // not run at all — that is the whole point of preferring it by default.
+        Assert.Equal(9L, result.Outputs["count"].Require<long>("count"));
+        Assert.Equal(0, Convert.ToInt32(result.Summary["tileAttempts"]));
+
+        using var diagnostics = JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        Assert.Equal("zxingcpp", diagnostics.RootElement.GetProperty("backend").GetString());
+        Assert.Equal("zxingcpp", result.Summary["algorithmBackend"]?.ToString());
+    }
+
+    [Fact]
+    public async Task DefaultEngine_UsesNativeBackendForCleanSymbols()
+    {
+        using var source = Grid(2, 2, inverted: false, identicalPayload: false);
+        var result = await Decode(source, "auto", engine: "auto");
+
+        Assert.Equal(4L, result.Outputs["count"].Require<long>("count"));
+        using var diagnostics = JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        Assert.Equal("zxingcpp", diagnostics.RootElement.GetProperty("backend").GetString());
+        Assert.Equal("zxingcpp", result.Summary["algorithmBackend"]?.ToString());
+    }
+
     private static Mat Grid(int rows, int columns, bool inverted, bool identicalPayload)
     {
         var source = new Mat(rows * 260, columns * 260, MatType.CV_8UC1, Scalar.All(inverted ? 0 : 255));
@@ -80,10 +108,13 @@ public sealed class BarcodeRecoveryTests
     }
 
     private static async Task<NodeExecutorResult> Decode(Mat source, string preprocess,
-        bool tryInverted = true, string tileSearch = "auto", int maxResults = 100)
+        bool tryInverted = true, string tileSearch = "auto", int maxResults = 100, string engine = "zxingnet")
     {
         using var image = VisionImage.Own(source.Clone());
-        var parameters = JsonSerializer.SerializeToElement(new { mode = "2d", multiple = true, preprocess, tryInverted, tileSearch, maxResults });
+        // engine=zxingnet on purpose: this class pins the managed tile-recovery chain (tileAttempts,
+        // disabled polarity, truncation). The native backend decodes these grids in one pass and
+        // never tiles, which NativeBackend_DecodesDenseGridWithoutTiling covers separately.
+        var parameters = JsonSerializer.SerializeToElement(new { mode = "2d", multiple = true, preprocess, tryInverted, tileSearch, maxResults, engine });
         var node = new NodeDefinition("barcode", "recognition.barcode", null, null,
             parameters.EnumerateObject().ToDictionary(property => property.Name, property => property.Value));
         return await new BarcodeDecodeNode().ExecuteAsync(

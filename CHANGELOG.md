@@ -12,8 +12,52 @@
 
 ## 未发布
 
+### 新增
+
+- **PP-OCR 文字识别插件（`recognition.ppocr`）**：以 WorkerProcess 隔离加载的插件包，内置
+  PaddleOCR PP-OCRv3 mobile 的检测（DB）与识别（CTC）两个 ONNX 模型，纯 CPU 推理，不依赖
+  Tesseract 语言包。节点输出 `text`（按阅读顺序换行拼接）、`found` / `count` / `confidence` /
+  `lines`（每行含源图四点坐标的 JSON）/ `diagnostics`（det/post/rec 分段耗时），并在结果图上
+  输出每行的四边形叠加。
+  安装：`./scripts/install-ppocr-plugin.ps1`，随后重启 API 或在 Plugins 页面重新扫描。
+  示例：`samples/plugins/ppocr-workflow.json`。
+  **实测**（i9-12900K / 4 线程 / 960×640）：算法耗时 det 85–116 ms、rec 38 ms，合计 128–157 ms；
+  端到端工作流 177–193 ms（含 Worker IPC 与节点框架）。首次执行含模型加载约 940 ms。
+  **限制**：字典从识别模型 metadata（`character`）读取，换用未内嵌字典的导出需另行提供词表；
+  不支持方向分类（0/180），竖排文本依赖裁剪阶段的旋转判断。
+- **插件共享图像类型**：宿主与插件 Worker 的 `sharedTypes` 增加 `OpenCvSharp.Mat`。
+  此前任何需要像素的插件都会拿到插件 ALC 自己那份 `Mat`，与宿主传入的图像类型身份不一致，
+  表现为 `NativeImage is not Mat`。示例插件不碰图像，所以这个问题一直没暴露。
+
 ### 变更
 
+- **条码解码默认改用 zxing-cpp 原生引擎（行为变更）**：`recognition.barcode` 新增 `engine` 参数
+  （`auto` / `zxingcpp` / `zxingnet`，默认 `auto`）。`auto` 先用 zxing-cpp 单次解码——降采样、旋转、
+  反色极性重试都在库内完成——只有整图解不出任何码时才回退到原来的 ZXing.Net 多变体 + tile 恢复链路。
+  实测 15 张随仓库分发的条码样图（QR / DataMatrix / PDF417 / Aztec / Code128，含低对比、旋转、反色、
+  小尺寸、多码）：**15/15 成功，中位 6.5 ms（原 486.8 ms），最慢 179.9 ms（原 2524.2 ms），中位快 74.7 倍**。
+  密集 DataMatrix 网格（3×3）一次调用即可全解，不再依赖 tile 补扫。
+  **行为变更**：`diagnostics` 与 summary 的 `algorithmBackend` 现在报告实际后端（`zxingcpp` / `zxing`），
+  并新增 `engine` / `backend` / `attempts` 字段。按 `algorithmBackend == "zxing"` 做断言的脚本需要放宽。
+  **顺带修正**：`pdf417-sample.png` 此前被计为 2 个符号，实际只有 1 个（旧链路同一符号在不同 pass 命中后
+  因位置差超出合并半径而重复计数），现在返回 1 个。
+  **不受影响**：需要完全复现旧行为的现场把 `engine` 设为 `zxingnet`；旧链路的 tile 恢复、极性、
+  预处理参数语义均未改动。
+- **两个识别节点的首轮性能收口**：
+  - `recognition.barcode` **回退收敛**：`engine=auto` 时原生引擎已用降采样/旋转/双极性扫过原图，
+    回退只再补一次 Otsu，不再重放 6 遍全变体 + 分块补扫。实测「只开 2D 但图里是 1D」的错配场景
+    **1067 ms → 37 ms（29 倍）**。`engine=zxingnet` 仍走完整旧链路，耗时与行为不变。
+  - `recognition.barcode` 新增 `tryDenoise`（DPM/点针打标用，默认关）；`preprocess` 现在真正映射到
+    原生引擎的 Binarizer（`otsu`→GlobalHistogram，其余→LocalAverage）——此前该参数在默认路径上是空操作。
+  - `recognition.barcode` 的 `results` 每项新增 `Symbology`（GS1 应用标识符前缀，如 `]d1`），仅原生引擎有值。
+  - `recognition.ppocr` 新增 `resizeMode`：默认 `short` 保持 PaddleOCR 参考行为；`long` 只缩不放，
+    960×640 标签实测 **129 ms → 70 ms（-45%）**，`long` + `maxSideLen=480` 为 **52 ms（-60%）**，识别文本一致。
+  - `recognition.ppocr` 的 ONNX 会话改为**插件进程内共享**（按模型目录 + 线程数复用，引用计数释放）：
+    多个节点或工位共用一份权重与线程配额，不再每个节点各加载 13 MB 并各自按满核超订 CPU。
+  - `recognition.ppocr` 预处理归一化改用 OpenCV 原生 `ConvertTo`（`dst = src·1/(255·σ) − μ/σ`），
+    检测前处理从托管逐像素循环（1088×736 约 5 ms）降到 **2.6 ms（-49%）**；识别侧同改。
+  - `recognition.ppocr` 的 `resizeMode=long` 增加**短边下限 480 px**：此前 960×1920 的高瘦标签会被压到
+    368×736，九行文字塌成三行；现在最低保持 480 短边，长图不再被压扁。
 - **启动守卫收紧（升级前必须确认）**：`Security:Enabled=false` 在 Production 环境**拒绝启动**。
   免密实例只允许 Development，或显式设置 `Security:AllowDisabledInProduction=true`
   （仅供隔离测试网与工程验证）。沿用开发期免密配置的现场升级后服务起不来——
@@ -87,6 +131,11 @@
 
 ### 新增
 
+- **图像缩放与参数核对效率改进**：所有图像查看器新增缩小/放大按钮，聚焦后可用 `+` / `-` / `0` / `1`
+  缩放、适应窗口或按原始像素显示；手动缩放不会被容器尺寸变化强行重置。节点参数超过 8 项时新增
+  「只看改动」：配置弹窗中只列本次相对打开时修改过的参数与校验异常，其他面板则列出偏离出厂默认值
+  的参数；字段同时区分「本次已改」与「非默认」。`F1` 与顶栏「?」可随时打开快捷键说明，
+  窄屏隐藏顶栏问号但仍可从「工具」菜单进入。
 - **升级回滚演练**：`scripts/test-upgrade-rollback.ps1`（Backend 门禁内）覆盖
   「宿主运行中取检查点 → 升级后写入新数据 → 强杀停机 → `SqliteSnapshot restore` → 重启」完整链路，
   断言主库与检查点**字节一致**、旧版本能重新启动、快照之后的业务数据被回滚。
@@ -94,6 +143,16 @@
 - **schema 降级守卫测试**：`SchemaDowngradeGuardTests` 锁住三条——schema_info 更高版本拒绝启动、
   history 更高版本同样拒绝、以及**拒绝时库必须零改动**（旧版本若顺手把版本降回去，
   再升级会重复执行 DDL，比启动失败严重得多）。
+
+- **可安装为桌面应用（PWA）**：补齐 `frontend/public/manifest.webmanifest` 与图标
+  （192/512/maskable 各一份，`scripts/generate-app-icons.py` 可重新生成），浏览器地址栏因此出现
+  "安装应用"入口，装出来是带图标与名称的独立窗口，而不是只有标题栏的通用快捷方式。
+  **刻意不注册 service worker**：前端由 `wwwroot` 整包替换发布，cache-first 会让现场长期跑旧版 JS；
+  代价是没有离线启动，离线能力要另立议题。宿主侧补了 `.webmanifest` / `.svg` 的显式 MIME
+  （Kestrel 默认表缺 `.webmanifest`，会按 `application/octet-stream` 发出，DevTools 的 Manifest 面板
+  报解析失败），发布冒烟把 `wwwroot/manifest.webmanifest` 列入必需资产。
+  **前置条件**：安装入口要求安全上下文（`https://` 或本机 `localhost`）；直接访问 `http://<内网IP>`
+  不会出现该图标——这是浏览器策略，不是配置项。
 
 ### 移除
 

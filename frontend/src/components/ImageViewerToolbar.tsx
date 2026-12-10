@@ -9,6 +9,7 @@ import { clamp, MAX_POLYGON_HANDLES } from './imageViewerUtils';
 import type { MeasurementGeometry } from './imageViewerUtils';
 import type { CircleDrawMode, ToolMode } from './imageViewerTypes';
 import type { VisionRoi } from '../types';
+import { useI18n } from '../i18n/provider';
 
 export function ImageViewerToolbar({
   showRoiTools,
@@ -34,6 +35,9 @@ export function ImageViewerToolbar({
   onFocusSearchLine,
   onFit,
   onOneToOne,
+  onZoomIn,
+  onZoomOut,
+  zoomDisabled,
   onClearRoi,
   pixelated,
   onPixelatedChange,
@@ -73,6 +77,10 @@ export function ImageViewerToolbar({
   onFocusSearchLine: () => void;
   onFit: () => void;
   onOneToOne: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  /** 没有可显示的图像时，缩放按钮只保留位置但不可用。 */
+  zoomDisabled: boolean;
   onClearRoi: () => void;
   pixelated: boolean;
   onPixelatedChange: (value: boolean) => void;
@@ -88,6 +96,8 @@ export function ImageViewerToolbar({
   onCompareStart: () => void;
   onCompareEnd: () => void;
 }) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => lang === 'en' ? en : zh;
   return (
     <div className="viewer-toolbar">
       <Space size={5} wrap>
@@ -145,8 +155,20 @@ export function ImageViewerToolbar({
         {measurementGeometry?.type === 'line' && <Button size="small" onClick={onFocusSearchLine}
           disabled={focusSearchLineDisabled}
           title="放大并居中显示图像内的搜索线与投影带，不改变测量参数">定位搜索线</Button>}
-        <Button size="small" onClick={onFit}>适应窗口</Button>
-        <Button size="small" onClick={onOneToOne}>原始比例</Button>
+        <span className="viewer-zoom-controls" role="group" aria-label={text('图像缩放', 'Image zoom')}>
+          <Button size="small" aria-label={text('缩小图像', 'Zoom out')} title={text('缩小（查看器聚焦时按 -）', 'Zoom out (press - when viewer is focused)')}
+            disabled={zoomDisabled} onClick={onZoomOut}>−</Button>
+          <Button size="small" aria-label={text('放大图像', 'Zoom in')} title={text('放大（查看器聚焦时按 +）', 'Zoom in (press + when viewer is focused)')}
+            disabled={zoomDisabled} onClick={onZoomIn}>＋</Button>
+        </span>
+        <Button size="small" onClick={onFit} disabled={zoomDisabled}
+          title={text('全图适应窗口（查看器聚焦时按 0）', 'Fit the whole image (press 0 when viewer is focused)')}>
+          {text('适应窗口', 'Fit')}
+        </Button>
+        <Button size="small" onClick={onOneToOne} disabled={zoomDisabled}
+          title={text('按图像原始像素 1:1 显示（查看器聚焦时按 1）', 'Show original pixels at 1:1 (press 1 when viewer is focused)')}>
+          {text('原始比例', '1:1')}
+        </Button>
         {showRoiTools && roiClearable && <Button size="small" danger disabled={!roi || !roiEnabled} onClick={onClearRoi}>清除选区</Button>}
         {comparisonAvailable && <Button size="small" type={comparing ? 'primary' : 'default'}
           aria-pressed={comparing} title={`按住查看${comparisonLabel ?? '另一来源'}`}

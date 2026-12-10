@@ -32,13 +32,17 @@ public sealed class AssemblyBoundaryTests
             ["OpenCvSharp5.Windows", "JLVisionLib", "Microsoft.ML.OnnxRuntime", "System.Numerics.Tensors",
              "WorkflowCore", "WorkflowCore.DSL", "NModbus", "S7netplus",
              "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions",
-             "System.IO.Ports", "ZXing.Net", "TesseractOCR"] },
+             "System.IO.Ports", "ZXing.Net", "ZXingCpp", "TesseractOCR"] },
         { "VisionStudio.Api",
             ["VisionStudio.Engine", "VisionStudio.Camera.Basler", "VisionStudio.Camera.Hikrobot",
              "VisionStudio.Plugin.Worker", "VisionStudio.Script.Worker"],
             ["McMaster.NETCore.Plugins", "Microsoft.AspNetCore.OpenApi", "Microsoft.Data.Sqlite",
              "Microsoft.EntityFrameworkCore.Sqlite", "Microsoft.Extensions.Hosting.WindowsServices"] },
         { "VisionStudio.Plugin.Sample", ["VisionStudio.Abstractions"], [] },
+        // PP-OCR 是插件：只允许依赖契约程序集，图像像素与 ONNX 会话都由第三方包提供，
+        // 不得引用 Engine/Algorithms（否则插件会随宿主内部实现一起漂移）。
+        { "VisionStudio.Plugin.PpOcr", ["VisionStudio.Abstractions"],
+            ["Microsoft.ML.OnnxRuntime", "OpenCvSharp5.Windows"] },
         { "VisionStudio.Plugin.Packager", [], [] },
         { "VisionStudio.Plugin.Worker", ["VisionStudio.Engine"], ["McMaster.NETCore.Plugins"] },
         { "VisionStudio.Script.Worker", ["VisionStudio.Engine", "VisionStudio.Scripting"], [] },

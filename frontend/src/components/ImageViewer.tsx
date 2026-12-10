@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type Konva from 'konva';
 import { roiConfigurationIssue } from '../nodeConfigurationState';
 import { useImagePixelSampler } from './useImagePixelSampler';
@@ -11,7 +11,7 @@ import { ImageViewerToolbar } from './ImageViewerToolbar';
 import { ImageViewerStage } from './ImageViewerStage';
 import { ImageViewerReadout } from './ImageViewerReadout';
 import { ImageViewerDrawingHint } from './ImageViewerDrawingHint';
-import { useEffect } from 'react';
+import { useI18n } from '../i18n/provider';
 export type { MeasurementGeometry } from './imageViewerUtils';
 export { buildCaliperCircleAngles } from '../caliperCircleSampling';
 
@@ -45,6 +45,8 @@ export default function ImageViewer({
   // Imported workflows can contain malformed legacy ROI JSON. Ignore it in the canvas so
   // the parameter editor can explain and clear it without crashing the whole configuration UI.
   const roi = useMemo(() => inputRoi && !roiConfigurationIssue(inputRoi, 'ROI', 1024) ? inputRoi : undefined, [inputRoi]);
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => lang === 'en' ? en : zh;
   const hostRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage | null>(null);
   const [showOverlay, setShowOverlay] = useState(true);
@@ -73,9 +75,24 @@ export default function ImageViewer({
   const actualHeight = (comparisonActive ? comparisonHeight : imageHeight) || image?.naturalHeight || 0;
   // 视口（缩放/平移/适配目标）由独立 hook 持有：它需要跨渲染保住"适配意图"，
   // 混在手势状态机里最容易在改交互时被无意重置。
-  const { size, view, setView, fit, oneToOne, focusSearchLine } = useViewerViewport({
+  const { size, view, setView, fit, oneToOne, zoomBy, focusSearchLine } = useViewerViewport({
     hostRef, actualWidth, actualHeight, roi, focusTick, measurementGeometry
   });
+  // + / - / 0 只在查看器自身聚焦时接管；输入框与下拉框仍保留原生编辑行为。
+  const onViewerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('input, textarea, select, [contenteditable="true"], .ant-select-dropdown')) return;
+    if (event.key === '+' || event.key === '=') {
+      event.preventDefault(); event.stopPropagation(); zoomBy(1.2);
+    } else if (event.key === '-' || event.key === '_') {
+      event.preventDefault(); event.stopPropagation(); zoomBy(1 / 1.2);
+    } else if (event.key === '0') {
+      event.preventDefault(); event.stopPropagation(); fit();
+    } else if (event.key === '1') {
+      event.preventDefault(); event.stopPropagation(); oneToOne();
+    }
+  };
   const canDrawMeasurementGeometry = Boolean(!comparisonActive && measurementGeometryEditable && measurementGeometry && (measurementGeometry.type === 'line'
     || measurementGeometry.centerEditable !== false && measurementGeometry.radiusEditable !== false));
   const {
@@ -137,7 +154,9 @@ export default function ImageViewer({
 
   const showDrawingHint = Boolean(geometryDrawMode && (measurementGeometry?.type === 'line' || measurementGeometry?.type === 'circle'));
   return (
-    <div className={'vision-viewer' + (showDrawingHint ? ' is-drawing' : '')}>
+    <div className={'vision-viewer' + (showDrawingHint ? ' is-drawing' : '')}
+      role="group" aria-label={text('图像查看器', 'Image viewer')} tabIndex={0}
+      aria-keyshortcuts="+ - 0 1" onKeyDown={onViewerKeyDown}>
       <ImageViewerToolbar
         showRoiTools={showRoiTools}
         roiEnabled={roiEnabled}
@@ -163,6 +182,9 @@ export default function ImageViewer({
         onFocusSearchLine={focusSearchLine}
         onFit={fit}
         onOneToOne={oneToOne}
+        onZoomIn={() => zoomBy(1.2)}
+        onZoomOut={() => zoomBy(1 / 1.2)}
+        zoomDisabled={!actualWidth || !actualHeight}
         onClearRoi={clearRoi}
         pixelated={pixelated}
         onPixelatedChange={setPixelated}

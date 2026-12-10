@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-02",
+  "generatedAt": "2026-12-04",
   "messageKeys": 666,
-  "inlineBilingual": 357,
-  "hardcoded": 4054,
+  "inlineBilingual": 381,
+  "hardcoded": 4051,
   "files": [
     {
       "file": "src/components/NodeConfigurationDialogView.tsx",
@@ -116,8 +116,8 @@
     },
     {
       "file": "src/components/PropertyPanel.tsx",
-      "hardcoded": 56,
-      "inlineBilingual": 0
+      "hardcoded": 55,
+      "inlineBilingual": 9
     },
     {
       "file": "src/components/ProductionRecipeRollouts.tsx",
@@ -201,8 +201,8 @@
     },
     {
       "file": "src/components/ImageViewerToolbar.tsx",
-      "hardcoded": 33,
-      "inlineBilingual": 0
+      "hardcoded": 31,
+      "inlineBilingual": 7
     },
     {
       "file": "src/components/ModelPackagePanel.tsx",
@@ -257,7 +257,7 @@
     {
       "file": "src/components/ShortcutHelpModal.tsx",
       "hardcoded": 25,
-      "inlineBilingual": 3
+      "inlineBilingual": 8
     },
     {
       "file": "src/components/MatchingAutoTunePanel.tsx",
@@ -667,7 +667,7 @@
     {
       "file": "src/components/EditorHeader.tsx",
       "hardcoded": 1,
-      "inlineBilingual": 28
+      "inlineBilingual": 30
     },
     {
       "file": "src/components/handEyeWizardShared.ts",
@@ -677,7 +677,7 @@
     {
       "file": "src/components/ImageViewer.tsx",
       "hardcoded": 1,
-      "inlineBilingual": 0
+      "inlineBilingual": 1
     },
     {
       "file": "src/components/SpcChart.tsx",

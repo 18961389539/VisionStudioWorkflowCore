@@ -17,6 +17,7 @@ function makeProps(overrides: Record<string, unknown> = {}) {
     layoutPreset: 'edit' as const,
     onApplyLayoutPreset: vi.fn(),
     onOpenCommand: vi.fn(),
+    onOpenShortcuts: vi.fn(),
     templates: { show: vi.fn(), openSaved: vi.fn() },
     debug: { inSession: false, statusText: '' },
     run: { running: false, debugBusy: false, onRun: vi.fn(), onAbort: vi.fn() },

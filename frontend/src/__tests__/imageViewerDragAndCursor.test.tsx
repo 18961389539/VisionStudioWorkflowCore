@@ -15,6 +15,38 @@ beforeEach(() => { stubResizeObserver(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('ImageViewer measurement geometry editing', () => {
+  it('zooms with toolbar buttons and viewer keys, and restores fit / 1:1 scale', () => {
+    render(<ImageViewer previewUrl="https://example.test/image.png" imageWidth={100} imageHeight={100}
+      overlays={overlays} roiEnabled={false} onRoiChange={emptyRoi} />);
+    const viewer = screen.getByRole('group', { name: '图像查看器' });
+    const zoom = () => screen.getByText(/%/).textContent;
+
+    expect(zoom()).toBe('236%');
+    fireEvent.click(screen.getByRole('button', { name: '原始比例' }));
+    expect(zoom()).toBe('100%');
+    fireEvent.click(screen.getByRole('button', { name: '放大图像' }));
+    expect(zoom()).toBe('120%');
+    fireEvent.click(screen.getByRole('button', { name: '缩小图像' }));
+    expect(zoom()).toBe('100%');
+
+    fireEvent.keyDown(viewer, { key: '+' });
+    expect(zoom()).toBe('120%');
+    fireEvent.keyDown(viewer, { key: '0' });
+    expect(zoom()).toBe('236%');
+    fireEvent.keyDown(viewer, { key: '1' });
+    expect(zoom()).toBe('100%');
+  });
+
+  it('does not hijack zoom keys while typing in a parameter field', () => {
+    render(<ImageViewer previewUrl="https://example.test/image.png" imageWidth={100} imageHeight={100}
+      overlays={overlays} roiEnabled={false} onRoiChange={emptyRoi} />);
+    const viewer = screen.getByRole('group', { name: '图像查看器' });
+    const input = document.createElement('input');
+    viewer.appendChild(input);
+    fireEvent.keyDown(input, { key: '+' });
+    expect(screen.getByText(/%/).textContent).toBe('236%');
+  });
+
   it('shows the alternate image while the comparison control is held', () => {
     render(<ImageViewer previewUrl="https://example.test/after.png" comparisonUrl="https://example.test/before.png"
       comparisonWidth={120} comparisonHeight={90} comparisonLabel="输入图像" imageWidth={100} imageHeight={80}

@@ -70,8 +70,29 @@ export function useViewerViewport({
 
   const oneToOne = () => {
     if (!actualWidth || !actualHeight) return;
-    fitTargetRef.current = { x: 0, y: 0, width: actualWidth, height: actualHeight };
+    // 与按钮缩放一致：1:1 是手动视图，容器尺寸变化时保持比例，不自动改回适应窗口。
+    fitTargetRef.current = undefined;
     setView({ scale: 1, x: (size.width - actualWidth) / 2, y: (size.height - actualHeight) / 2 });
+  };
+
+  /**
+   * 按钮/键盘缩放：以视口中心对应的图像点为锚点。
+   * 手动缩放后清除 fit 意图，否则容器尺寸变化会把视图重新拉回“适应窗口”。
+   */
+  const zoomBy = (factor: number) => {
+    if (!actualWidth || !actualHeight || !Number.isFinite(factor) || factor <= 0) return;
+    const scale = clamp(view.scale * factor, 0.02, 30);
+    if (scale === view.scale) return;
+    const anchor = {
+      x: (size.width / 2 - view.x) / view.scale,
+      y: (size.height / 2 - view.y) / view.scale
+    };
+    fitTargetRef.current = undefined;
+    setView({
+      scale,
+      x: size.width / 2 - anchor.x * scale,
+      y: size.height / 2 - anchor.y * scale
+    });
   };
 
   const focusSearchLine = () => {
@@ -109,5 +130,5 @@ export function useViewerViewport({
     setViewToTargetRef.current(fitTargetRef.current, 28);
   }, [focusTick, roi, size.width, size.height]);
 
-  return { size, view, setView, setViewToTarget, fit, oneToOne, focusSearchLine };
+  return { size, view, setView, setViewToTarget, fit, oneToOne, zoomBy, focusSearchLine };
 }

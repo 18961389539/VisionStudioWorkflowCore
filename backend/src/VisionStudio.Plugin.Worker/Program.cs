@@ -7,7 +7,15 @@ using var registry = new VisionNodeRegistry();
 using var loader = PluginLoader.CreateFromAssemblyFile(
     options.AssemblyPath,
     isUnloadable: false,
-    sharedTypes: [typeof(IVisionPlugin), typeof(IVisionPluginV2), typeof(IVisionNodeExecutor), typeof(NodeCatalogItem), typeof(VisionPluginNode)]);
+    // OpenCvSharp.Mat is part of the image contract: IVisionImage.NativeImage carries a Mat, so a
+    // plugin loaded into its own AssemblyLoadContext would otherwise see a second, incompatible Mat
+    // type and every image-handed plugin would fail with "not a Mat". Sharing it here keeps one
+    // type identity for pixels across the worker.
+    sharedTypes:
+    [
+        typeof(IVisionPlugin), typeof(IVisionPluginV2), typeof(IVisionNodeExecutor), typeof(NodeCatalogItem),
+        typeof(VisionPluginNode), typeof(OpenCvSharp.Mat)
+    ]);
 
 var assembly = loader.LoadDefaultAssembly();
 var pluginTypes = assembly.GetTypes().Where(t => typeof(IVisionPlugin).IsAssignableFrom(t) && !t.IsAbstract && !t.IsInterface).ToArray();

@@ -5,13 +5,14 @@
 ## 目录约定
 
 - `*-workflow.json`：工作流定义。`SampleWorkflowCompilationTests` 会自动编译所有此类文件，新增示例无需额外登记。
+- `plugins/`：依赖插件节点的示例。**不参与**内置目录编译测试——插件未安装时这些流程本就无法编译，放子目录可避免把"没装插件"误报成"内置目录漏节点"。
 - 其余 `*.json`：接口请求体、设备注册或运行时配置样例，不参与工作流编译测试。
 - `test_images/`：测试图片数据集，期望结果记录在 `test_images/manifest.json`。
 
 ## 运行前提
 
 - **相对路径**：使用 `image.load` 的示例以仓库根目录为工作目录（例如 `samples/test_images/...`）。从其他目录启动时，请在 UI 中改为绝对路径。
-- **插件**：`plugin-workflow.json` 需要先在仓库根目录运行 `install-sample-plugin.ps1`，安装 `sample.math` 示例插件。
+- **插件**：`plugin-workflow.json` 需要先在仓库根目录运行 `install-sample-plugin.ps1`，安装 `sample.math` 示例插件；`plugins/ppocr-workflow.json` 需要运行 `scripts/install-ppocr-plugin.ps1` 安装 PP-OCR 插件（自带模型，无需 Tesseract 语言包）。
 - **OCR**：`barcode-ocr-workflow.json` 需要可用的 Tesseract 语言包（环境变量 `VISIONSTUDIO_TESSDATA` 或节点参数 `dataPath`）。
 - **数据库**：`database-record-workflow.json` 需要为目标数据集配置 `output.database` 连接；未配置时只能验证图结构。
 - **C# 脚本**：`script-csharp-workflow.json` 受脚本执行策略、超时和输出上限约束。
@@ -113,6 +114,7 @@
 | `robot-runtime-workflow.json` | 机器人运行期引导 |
 | `robot-tcp-handshake-workflow.json` | 机器人 TCP 握手 |
 | `plugin-workflow.json` | 示例插件 `math.offset` |
+| `plugins/ppocr-workflow.json` | PP-OCR 插件 `recognition.ppocr`（AI 文字识别，自带模型） |
 
 ## 请求与配置样例
 

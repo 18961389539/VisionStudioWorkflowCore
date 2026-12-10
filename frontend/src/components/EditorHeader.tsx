@@ -21,6 +21,7 @@ type EditorHeaderProps = {
     more: MenuProps;
   };
   onOpenCommand: () => void;
+  onOpenShortcuts: () => void;
   /** 当前布局预设（工具菜单的选中态；custom 表示手动调整过） */
   layoutPreset: LayoutState['preset'];
   onApplyLayoutPreset: (preset: LayoutPreset) => void;
@@ -56,7 +57,7 @@ function RunClock({ startedAt, label, progress }: { startedAt?: number; label: s
  * （menus / templates / debug / run / workflow / validation / save），否则拖拽画布时
  * 这里会连同 6 组菜单构造结果一起重建。
  */
-export default memo(function EditorHeader({ menus, layoutPreset, onApplyLayoutPreset, onOpenCommand, templates, debug, run, workflow, validation, catalogError, save }: EditorHeaderProps) {
+export default memo(function EditorHeader({ menus, layoutPreset, onApplyLayoutPreset, onOpenCommand, onOpenShortcuts, templates, debug, run, workflow, validation, catalogError, save }: EditorHeaderProps) {
   // 语言切换入口此前不存在：词表与 Provider 都建好了，用户却只能靠改 localStorage 换语言（2026-10-25）。
   const { lang, toggleLang, dateLocale: locale } = useI18n();
   // 顶栏是英文界面里最显眼的一层：先把这一层的按钮/状态切过来，菜单项与面板内部文案仍按面板逐个迁移。
@@ -106,6 +107,10 @@ export default memo(function EditorHeader({ menus, layoutPreset, onApplyLayoutPr
         <Dropdown trigger={['click']} menu={menus.more}>
           <Button className="topbar-more">{text('更多', 'More')} <span className="menu-caret">▾</span></Button>
         </Dropdown>
+        <Tooltip title={text('查看键盘快捷键（F1）', 'View keyboard shortcuts (F1)')}>
+          <Button className="topbar-shortcuts" type="text" aria-label={text('键盘快捷键', 'Keyboard shortcuts')}
+            onClick={onOpenShortcuts}>?</Button>
+        </Tooltip>
         {/* 英文覆盖是增量的：生产运行与编辑器外壳已完整，其余面板按批次迁移
             （`npm run check:i18n` 给出实时缺口清单），tooltip 如实说明边界。 */}
         <Tooltip title={text('切换到英文界面（生产运行与编辑器外壳已完整，其余面板仍在迁移）', 'Switch to Chinese')}>

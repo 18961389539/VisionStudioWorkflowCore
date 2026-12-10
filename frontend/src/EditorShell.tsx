@@ -770,8 +770,9 @@ function Editor() {
   // 连线后弹出的"添加兼容节点"浮层也算遮罩：它是手写 dialog，没有 antd Modal 的焦点管理，
   // 若不算进 overlayOpen，画布快捷键（Delete/方向键）会穿透到背后的节点。
   const overlayOpen = Boolean(pendingGuard || templateOpen || saveAsOpen || imagePreviewOpen || workflowPickerOpen || renameTarget || anyOpen || connectionPicker);
+  const openShortcuts = useCallback(() => setShortcutsOpen(true), [setShortcutsOpen]);
   useEditorShortcuts({
-    nodeConfigurationId, overlayOpen, save, undo, redo, copySelection: graph.copySelection,
+    nodeConfigurationId, overlayOpen, save, openShortcuts, undo, redo, copySelection: graph.copySelection,
     requestRenameNode, debugSessionActive: Boolean(debugSession), debugBusy,
     continueDebugSession, runSelectedNodeInSession, endDebugSession,
     selectAllNodes: graph.selectAllNodes, duplicateSelection: graph.duplicateSelection,
@@ -963,6 +964,7 @@ function Editor() {
         layoutPreset={layout.preset}
         onApplyLayoutPreset={applyLayoutPreset}
         onOpenCommand={openCommand}
+        onOpenShortcuts={openShortcuts}
         templates={headerTemplates}
         debug={headerDebug}
         run={headerRun}

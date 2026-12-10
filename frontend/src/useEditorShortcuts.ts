@@ -40,6 +40,8 @@ type EditorShortcutHandlers = {
   /** 是否有面板/弹窗（抽屉、配方、追溯、设置…）打开。焦点落在蒙层或 body 时 target 判断不出来，必须显式传入。 */
   overlayOpen?: boolean;
   save: () => void;
+  /** F1：打开快捷键说明；优先级高于画布/弹窗上下文。 */
+  openShortcuts?: () => void;
   undo: () => void;
   redo: () => void;
   /** 复制当前选中集合；返回是否真的复制了内容（决定是否 preventDefault） */
@@ -77,7 +79,7 @@ type EditorShortcutHandlers = {
 
 export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
   const {
-    nodeConfigurationId, overlayOpen, save, undo, redo, copySelection, selectAllNodes, duplicateSelection, fitView, runWorkflow,
+    nodeConfigurationId, overlayOpen, save, openShortcuts, undo, redo, copySelection, selectAllNodes, duplicateSelection, fitView, runWorkflow,
     requestRenameNode, debugSessionActive, debugBusy, continueDebugSession, runSelectedNodeInSession, endDebugSession,
     deleteElements, pushHistory, setNodes, setEdges, setSelectedId, messageApi, nodes, selectedNodeIds, selectedEdgeIds,
     searchInputRef, clipboardRef, pasteIndexRef
@@ -87,6 +89,11 @@ export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
     const onKeyDown = (event: KeyboardEvent) => {
       const comboKey = event.key.toLowerCase();
       const mod = event.ctrlKey || event.metaKey;
+      if (event.key === 'F1' && !mod && !event.altKey && openShortcuts) {
+        event.preventDefault();
+        openShortcuts();
+        return;
+      }
       // 弹窗内的参数尚未应用，保存/查找/删除等画布快捷键不能穿透。
       if (nodeConfigurationId) {
         if (mod && (comboKey === 's' || comboKey === 'f')) event.preventDefault();
@@ -213,5 +220,5 @@ export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
     // 捕获阶段监听：避免画布内部对按键的 stopPropagation 把删除快捷键吃掉
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [copySelection, continueDebugSession, debugBusy, debugSessionActive, deleteElements, duplicateSelection, endDebugSession, fitView, messageApi, nodeConfigurationId, overlayOpen, nodes, pushHistory, redo, requestRenameNode, runSelectedNodeInSession, runWorkflow, save, selectAllNodes, selectedEdgeIds, selectedNodeIds, setEdges, setNodes, setSelectedId, undo, searchInputRef, clipboardRef, pasteIndexRef]);
+  }, [copySelection, continueDebugSession, debugBusy, debugSessionActive, deleteElements, duplicateSelection, endDebugSession, fitView, messageApi, nodeConfigurationId, overlayOpen, nodes, openShortcuts, pushHistory, redo, requestRenameNode, runSelectedNodeInSession, runWorkflow, save, selectAllNodes, selectedEdgeIds, selectedNodeIds, setEdges, setNodes, setSelectedId, undo, searchInputRef, clipboardRef, pasteIndexRef]);
 }
