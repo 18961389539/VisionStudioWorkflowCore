@@ -1,4 +1,4 @@
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>
 /// Pure-managed edge/chamfer shape matching (HALCON find_shape_model / Cognex PatMax

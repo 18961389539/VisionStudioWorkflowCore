@@ -1,15 +1,14 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AutoComplete, Button, Empty, Input, InputNumber, Select, Switch, Tag, Tooltip } from 'antd';
 import type { Node } from '@xyflow/react';
-import type { CameraDescriptor, DeviceDescriptor, MediaSourceDescriptor, NodeCatalogItem, ParameterDescriptor, RobotDescriptor, VisionRoi } from '../types';
-import { isParameterVisible, parameterPresentation, validateParameterValues } from '../validation';
-import { MAX_ROI_POLYGON_POINTS, roiConfigurationIssue } from '../nodeConfigurationState';
-import { responseErrorMessage } from '../apiErrors';
-import { apiFetch } from '../apiClient';
-import { apiUrl } from '../endpoints';
+import type { CameraDescriptor, DeviceDescriptor, MediaSourceDescriptor, NodeCatalogItem, ParameterDescriptor, RobotDescriptor, VisionRoi } from '../domain/types';
+import { isParameterVisible, parameterPresentation, validateParameterValues } from '../domain/validation';
+import { MAX_ROI_POLYGON_POINTS, roiConfigurationIssue } from '../editor/nodeConfigurationState';
+import { apiFetch, readJsonResponse } from '../services/apiClient';
+import { apiUrl } from '../services/endpoints';
 import MatrixEditor from './MatrixEditor';
 import JsonTextarea from './JsonTextarea';
-import { isJsonParameter, jsonExampleFor } from '../jsonExamples';
+import { isJsonParameter, jsonExampleFor } from '../domain/jsonExamples';
 import type { ScriptPreviewReport } from './ScriptEditor';
 import { useI18n } from '../i18n/provider';
 
@@ -238,20 +237,20 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     const load = async (kind: 'camera' | 'device' | 'robot' | 'media', url: string) => {
       try {
         const response = await apiFetch(url, { signal: controller.signal });
-        if (!response.ok) throw new Error(await responseErrorMessage(response, `资源列表不可用 (HTTP ${response.status})`));
+        const errorLabel = '资源列表不可用';
         let options: { label: string; value: string }[];
         if (kind === 'camera') {
-          const items: CameraDescriptor[] = await response.json();
+          const items: CameraDescriptor[] = await readJsonResponse(response, { errorLabel });
           options = items.map((item) => ({ label: `${item.name} · ${item.id}`, value: item.id }));
         } else if (kind === 'device') {
-          const items: DeviceDescriptor[] = await response.json();
+          const items: DeviceDescriptor[] = await readJsonResponse(response, { errorLabel });
           if (!controller.signal.aborted) setDeviceDescriptors(items);
           options = items.map((item) => ({ label: `${item.name} · ${item.id}`, value: item.id }));
         } else if (kind === 'robot') {
-          const items: RobotDescriptor[] = await response.json();
+          const items: RobotDescriptor[] = await readJsonResponse(response, { errorLabel });
           options = items.map((item) => ({ label: `${item.name} · ${item.id}`, value: item.id }));
         } else {
-          const items: MediaSourceDescriptor[] = await response.json();
+          const items: MediaSourceDescriptor[] = await readJsonResponse(response, { errorLabel });
           options = items.map((item) => ({
             label: `${item.name} · ${item.kind === 'linked' ? '服务端目录' : '媒体库'} · ${item.itemCount} 张`,
             value: item.source

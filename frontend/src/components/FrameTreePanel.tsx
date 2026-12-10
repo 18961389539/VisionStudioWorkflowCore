@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
-import { apiErrorMessage } from '../apiErrors';
 import { Button, Drawer, Input, InputNumber, Select, Space, Table, Tag, message } from 'antd';
-import { apiFetch } from '../apiClient';
-import { apiUrl } from '../endpoints';
+import { apiJson } from '../services/apiClient';
+import { apiUrl } from '../services/endpoints';
 
 type FrameTransform = {
   key: string;
@@ -47,13 +46,12 @@ export default function FrameTreePanel({ open, onClose }: { open: boolean; onClo
   const resolve = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(apiUrl('frames/resolve'), {
+      const data = await apiJson<ResolveResult>(apiUrl('frames/resolve'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transforms: rows.map(({ key: _key, ...r }) => r), sourceFrame: source, targetFrame: target })
+        body: JSON.stringify({ transforms: rows.map(({ key: _key, ...r }) => r), sourceFrame: source, targetFrame: target }),
+        errorLabel: '坐标路径解析失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '坐标路径解析失败'));
       setResult(data);
     } catch (error) {
       messageApi.error(error instanceof Error ? error.message : '坐标路径解析失败');

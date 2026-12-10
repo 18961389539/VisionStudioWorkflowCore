@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { NodeCatalogItem } from '../types';
-import { catalogNodeData, editableParameters, makeDefaultParameters, validateCatalog } from '../catalog';
-import { fallbackCatalogRaw } from '../catalog';
+import type { NodeCatalogItem } from '../domain/types';
+import { catalogNodeData, editableParameters, makeDefaultParameters, validateCatalog } from '../domain/catalog';
+import { fallbackCatalogRaw } from '../domain/catalog';
 
 /**
  * 离线目录校验（2026-11-12）。

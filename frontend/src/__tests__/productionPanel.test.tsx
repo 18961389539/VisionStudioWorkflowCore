@@ -3,10 +3,10 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ProductionPanel from '../components/ProductionPanel';
-import { defaultProductionConfig as defaults } from '../productionConfig';
+import { defaultProductionConfig as defaults } from '../domain/productionConfig';
 
 // 推送通道单独测试；这里只覆盖轮询兜底（2026-11-13 起为 10 s）。
-vi.mock('../useMonitorStream', () => ({ useMonitorSnapshot: () => undefined }));
+vi.mock('../hooks/useMonitorStream', () => ({ useMonitorSnapshot: () => undefined }));
 
 const ok = (data: unknown, etag = '"config-test"') => ({ ok: true, status: 200, headers: new Headers({ ETag: etag }), json: async () => data }) as Response;
 const empty = () => ({ ok: true, status: 204 }) as Response;

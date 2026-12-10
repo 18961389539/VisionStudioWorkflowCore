@@ -1,12 +1,11 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Form, Input, message, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
-import { responseErrorMessage } from '../apiErrors';
-import type { PrepareWorkflowChange, PreparedWorkflowChange } from '../useWorkflowChanges';
+import type { PrepareWorkflowChange, PreparedWorkflowChange } from '../hooks/useWorkflowChanges';
 import type {
   ExtractWorkflowModuleResult, WorkflowModuleDescriptor, WorkflowModuleVersion, WorkflowPayload
-} from '../types';
-import { apiFetch } from '../apiClient';
-import { apiUrl, modules as moduleEndpoints } from '../endpoints';
+} from '../domain/types';
+import { apiJson, apiJsonResult } from '../services/apiClient';
+import { apiUrl, modules as moduleEndpoints } from '../services/endpoints';
 
 type Props = {
   open: boolean;
@@ -55,9 +54,7 @@ export default function WorkflowModulePanel(props: Props) {
     const controller = new AbortController(); catalogAbort.current = controller;
     const timeout = setTimeout(() => controller.abort(), 15_000);
     try {
-      const response = await apiFetch(apiUrl('modules'), { signal: controller.signal });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '模块列表加载失败'));
-      const data: WorkflowModuleDescriptor[] = await response.json();
+      const data = await apiJson<WorkflowModuleDescriptor[]>(apiUrl('modules'), { signal: controller.signal, errorLabel: '模块列表加载失败' });
       if (!active.current || generation !== catalogGeneration.current || controller.signal.aborted) return;
       if (!Array.isArray(data)) throw new Error('模块列表响应无效');
       setModules(data); setDetailCache({});
@@ -83,9 +80,7 @@ export default function WorkflowModulePanel(props: Props) {
     const timeout = setTimeout(() => controller.abort(), 15_000);
     void (async () => {
       try {
-        const response = await apiFetch(moduleEndpoints.byId(activeModuleId), { signal: controller.signal });
-        if (!response.ok) return;
-        const detail: WorkflowModuleDescriptor = await response.json();
+        const detail = await apiJson<WorkflowModuleDescriptor>(moduleEndpoints.byId(activeModuleId), { signal: controller.signal, errorLabel: '模块详情加载失败' });
         if (!cancelled && !controller.signal.aborted && detail?.id === activeModuleId && Array.isArray(detail.versions)) setDetailCache((current) => ({ ...current, [activeModuleId]: detail }));
       } catch { /* 详情加载失败：退回摘要（仅最新版本），下次打开/切换重试 */ }
       finally { clearTimeout(timeout); }
@@ -129,13 +124,14 @@ export default function WorkflowModulePanel(props: Props) {
     let rejected = false;
     const timeout = setTimeout(() => action.controller.abort(), 20_000);
     try {
-      const response = await apiFetch(apiUrl('modules/extract'), {
+      const outcome = await apiJsonResult<ExtractWorkflowModuleResult>(apiUrl('modules/extract'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: action.controller.signal,
-        body: JSON.stringify({ workflow: props.currentWorkflow, selectedNodeIds: selectedNodes, id: moduleId, name, description, note })
+        body: JSON.stringify({ workflow: props.currentWorkflow, selectedNodeIds: selectedNodes, id: moduleId, name, description, note }),
+        errorLabel: '提取模块失败'
       });
       if (!active.current || operation.current !== action) return;
-      if (!response.ok) { rejected = response.status < 500; throw new Error(await responseErrorMessage(response, '提取模块失败')); }
-      const result = await response.json() as ExtractWorkflowModuleResult;
+      if (!outcome.ok) { rejected = outcome.status < 500; throw new Error(outcome.message); }
+      const result = outcome.data;
       if (!active.current || operation.current !== action || action.controller.signal.aborted) return;
       if (result?.module?.id !== moduleId || result.version?.moduleId !== moduleId || !Number.isInteger(result.version.version)) throw new Error('模块提取响应与提交对象不匹配');
       const applied = await action.change!.apply(result.replacementWorkflow);
@@ -156,13 +152,14 @@ export default function WorkflowModulePanel(props: Props) {
     let rejected = false;
     const timeout = setTimeout(() => action.controller.abort(), 20_000);
     try {
-      const response = await apiFetch(moduleEndpoints.versions(editingModuleId), {
+      const outcome = await apiJsonResult<WorkflowModuleVersion>(moduleEndpoints.versions(editingModuleId), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: action.controller.signal,
-        body: JSON.stringify({ workflow: props.currentWorkflow, note })
+        body: JSON.stringify({ workflow: props.currentWorkflow, note }),
+        errorLabel: '保存模块版本失败'
       });
       if (!active.current || operation.current !== action) return;
-      if (!response.ok) { rejected = response.status < 500; throw new Error(await responseErrorMessage(response, '保存模块版本失败')); }
-      const data = await response.json() as WorkflowModuleVersion;
+      if (!outcome.ok) { rejected = outcome.status < 500; throw new Error(outcome.message); }
+      const data = outcome.data;
       if (!active.current || operation.current !== action || action.controller.signal.aborted) return;
       if (data?.moduleId !== editingModuleId || !Number.isInteger(data.version)) throw new Error('模块保存响应与提交对象不匹配');
       await refresh();

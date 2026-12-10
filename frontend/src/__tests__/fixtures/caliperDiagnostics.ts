@@ -1,5 +1,5 @@
-import type { CaliperDiagnosticManifest, CaliperSpokeProfile } from '../../caliperCircleDiagnostics';
-import type { NodeRunReport } from '../../types';
+import type { CaliperDiagnosticManifest, CaliperSpokeProfile } from '../../domain/caliperCircleDiagnostics';
+import type { NodeRunReport } from '../../domain/types';
 
 export const diagnosticReport = (sequence = 7): NodeRunReport => ({ nodeId: 'circle', nodeType: 'measure.caliperCircle',
   success: true, durationMs: 5, executionSequence: sequence, summary: { found: true, caliperDiagnosticsAvailable: true } });

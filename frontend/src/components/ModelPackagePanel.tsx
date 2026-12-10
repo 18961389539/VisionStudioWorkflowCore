@@ -1,8 +1,7 @@
 ﻿import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd';
-import { apiFetch, NO_TIMEOUT } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { apiUrl, modelPackages } from '../endpoints';
+import { apiFetch, apiJson, NO_TIMEOUT } from '../services/apiClient';
+import { apiUrl, modelPackages } from '../services/endpoints';
 import DataErrorAlert from './DataErrorAlert';
 
 type PackageSummary = {
@@ -24,13 +23,7 @@ export default function ModelPackagePanel({ open, onClose }: Props) {
 
   const load = async () => {
     try {
-      const response = await apiFetch(apiUrl('model-packages'));
-      if (!response.ok) {
-        // 非 2xx 此前被静默忽略，界面保持空表——现场会读成"没有训练包"。
-        setLoadError(await responseErrorMessage(response, `读取训练包列表失败（HTTP ${response.status}）`));
-        return;
-      }
-      setPackages(await response.json());
+      setPackages(await apiJson<PackageSummary[]>(apiUrl('model-packages'), { errorLabel: '读取训练包列表失败' }));
       setLoadError(undefined);
     } catch (error) {
       setLoadError(error instanceof Error ? `读取训练包列表失败：${error.message}` : '读取训练包列表失败：网络请求未完成');
@@ -78,14 +71,13 @@ export default function ModelPackagePanel({ open, onClose }: Props) {
   const runSmoke = async (id: string) => {
     setBusy(true);
     try {
-      const response = await apiFetch(modelPackages.smoke(id), {
+      const data = await apiJson<SmokeResult>(modelPackages.smoke(id), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ openOnnxSession: false }),
         // 冒烟测试要实际加载模型推理一次。
         timeoutMs: NO_TIMEOUT,
+        errorLabel: '冒烟评估失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(JSON.stringify(data));
       setSmoke(data);
       if (data.passed) messageApi.success('冒烟评估通过');
       else messageApi.warning('冒烟评估未通过');

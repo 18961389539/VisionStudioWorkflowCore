@@ -1,12 +1,12 @@
 import { lazy, Suspense, useState } from 'react';
 import { Alert, Button, Checkbox, Empty, Input, Modal, Select, Space, Spin, Table, Tag } from 'antd';
-import type { ContractDto } from '../types';
-import { apiJson } from '../apiClient';
-import { production } from '../endpoints';
+import type { ContractDto } from '../domain/types';
+import { apiJson } from '../services/apiClient';
+import { production } from '../services/endpoints';
 import { localizeStatus } from '../i18n';
-import { stationRolloutState, type StationRollout, type StationRolloutState } from '../stationRolloutStatus';
-import { useProductionPoll } from '../useProductionPoll';
-import { demoStationRollouts, demoStations, isDemoStation, productionDemoEnabled } from '../productionDemoData';
+import { stationRolloutState, type StationRollout, type StationRolloutState } from '../domain/stationRolloutStatus';
+import { useProductionPoll } from '../hooks/useProductionPoll';
+import { demoStationRollouts, demoStations, isDemoStation, productionDemoEnabled } from '../domain/productionDemoData';
 import { RecipeRolloutDialog } from './ProductionRecipeRollouts';
 
 const StationSetupWizard = lazy(() => import('./StationSetupWizard'));

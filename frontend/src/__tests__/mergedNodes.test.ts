@@ -1,8 +1,8 @@
 ﻿import { describe, expect, it } from 'vitest';
-import { fallbackCatalogRaw } from '../catalog';
+import { fallbackCatalogRaw } from '../domain/catalog';
 import { localizeCatalog } from '../i18n/catalog';
-import { searchTools } from '../toolboxModel';
-import { isParameterVisible, validateParameterValues } from '../validation';
+import { searchTools } from '../editor/toolboxModel';
+import { isParameterVisible, validateParameterValues } from '../domain/validation';
 
 const catalog = localizeCatalog(fallbackCatalogRaw, 'zh');
 

@@ -2,8 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
 import NodeConfigurationDialog from '../components/NodeConfigurationDialog';
-import { fallbackCatalog } from '../catalog';
-import type { RunResult } from '../types';
+import { fallbackCatalog } from '../domain/catalog';
+import type { RunResult } from '../domain/types';
 import { diagnosticManifest, diagnosticProfile, diagnosticReport, jsonResponse } from './fixtures/caliperDiagnostics';
 
 vi.mock('../components/ImageViewer', async importOriginal => {

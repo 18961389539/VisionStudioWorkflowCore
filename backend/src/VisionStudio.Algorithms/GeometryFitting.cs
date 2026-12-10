@@ -1,4 +1,4 @@
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>
 /// Deterministic total-least-squares line and geometric circle fitting with robust

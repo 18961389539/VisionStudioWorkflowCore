@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatScalar, pickSummaryKeys, summarizeScalars } from '../summaryText';
+import { formatScalar, pickSummaryKeys, summarizeScalars } from '../domain/summaryText';
 
 // 摘要主键表：footer 只显示前 3 个标量，所以"哪些字段优先"决定了用户能不能看见截断。
 describe('summary primary keys', () => {

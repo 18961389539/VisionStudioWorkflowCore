@@ -8,8 +8,8 @@
 import { useMemo, useState } from 'react';
 import { Alert, Button, Checkbox, Empty, Modal, Tag } from 'antd';
 import type { Node } from '@xyflow/react';
-import type { NodeCatalogItem } from '../types';
-import type { NodeParameters } from '../nodeConfigurationState';
+import type { NodeCatalogItem } from '../domain/types';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
 import { useI18n } from '../i18n/provider';
 
 type Props = {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Connection, Edge, Node } from '@xyflow/react';
-import { planControlFanout } from '../smartBranching';
+import { planControlFanout } from '../domain/smartBranching';
 
 const node = (id: string, typeKey: string, x: number, controls: string[] = ['next']): Node => ({
   id,

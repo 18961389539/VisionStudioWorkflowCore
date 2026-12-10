@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACK_UNDO_WINDOW_MS, alarmGuidance, canUndoAck, localizeAlarmGuidance } from '../alarmGuidance';
+import { ACK_UNDO_WINDOW_MS, alarmGuidance, canUndoAck, localizeAlarmGuidance } from '../domain/alarmGuidance';
 
 describe('告警处置建议', () => {
   it('已知代码返回专属建议与责任角色', () => {

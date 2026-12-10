@@ -1,7 +1,7 @@
 using JLVisionLib;
 using VisionStudio.Abstractions;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 public sealed class JlHomMatArgs
 {

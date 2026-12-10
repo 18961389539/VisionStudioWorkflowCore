@@ -7,7 +7,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { vi } from 'vitest';
 import ImageViewer, { type MeasurementGeometry } from '../../components/ImageViewer';
-import type { VisionOverlay } from '../../types';
+import type { VisionOverlay } from '../../domain/types';
 
 /** 视口固定 400×260：ImageViewer 的缩放/适配全部按这个尺寸计算。 */
 export const VIEWER_WIDTH = 400;

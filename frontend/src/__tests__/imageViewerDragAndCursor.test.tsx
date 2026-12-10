@@ -6,7 +6,7 @@
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ImageViewer, { type MeasurementGeometry } from '../components/ImageViewer';
-import type { VisionRoi } from '../types';
+import type { VisionRoi } from '../domain/types';
 import { imageView, overlays, emptyRoi, stubResizeObserver } from './helpers/imageViewerHarness';
 
 vi.mock('react-konva', async () => await import('./helpers/konvaMock'));

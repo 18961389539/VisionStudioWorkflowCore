@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, Select, Space, Spin, Statistic, Table, Tag, Typography, message } from 'antd';
-import type { InvestigationCaseDetail, InvestigationTrendDashboard, InvestigationVerificationEvidence, ValidationDatasetSummary, ValidationRunRecord } from '../types';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { apiUrl, investigations, validation } from '../endpoints';
+import type { InvestigationCaseDetail, InvestigationTrendDashboard, InvestigationVerificationEvidence, ValidationDatasetSummary, ValidationRunRecord } from '../domain/types';
+import { apiJson, apiJsonResult } from '../services/apiClient';
+import { apiUrl, investigations, validation } from '../services/endpoints';
 import DataErrorAlert from './DataErrorAlert';
 
 type Props = { runId?: string; onReplay?: (nodeId?: string) => void };
@@ -34,32 +33,31 @@ export default function InvestigationPanel({ runId, onReplay }: Props) {
     if (!runId) return;
     setLoading(true); setError(undefined);
     try {
-      const [caseResponse, trendResponse] = await Promise.all([
-        apiFetch(investigations.forTrace(runId)),
-        apiFetch(apiUrl('investigations/trends?days=30&top=8'))
+      const [caseResult, trendResult] = await Promise.all([
+        apiJsonResult<InvestigationCaseDetail>(investigations.forTrace(runId), { errorLabel: 'Investigation lookup failed' }),
+        apiJsonResult<InvestigationTrendDashboard>(apiUrl('investigations/trends?days=30&top=8'), { errorLabel: 'Investigation trends failed' })
       ]);
-      if (caseResponse.ok) {
-        const payload = await caseResponse.json() as InvestigationCaseDetail;
+      if (caseResult.ok) {
+        const payload = caseResult.data;
         setDetail(payload); setRootCause(payload.case.rootCause ?? '');
-      } else if (caseResponse.status === 404) setDetail(undefined);
+      } else if (caseResult.status === 404) setDetail(undefined);
       else {
-        const payload = await caseResponse.json();
-        throw new Error(payload.detail ?? payload.error ?? 'Investigation lookup failed');
+        throw new Error(caseResult.message);
       }
-      if (trendResponse.ok) setTrends(await trendResponse.json());
+      if (trendResult.ok) setTrends(trendResult.data);
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setLoading(false); }
   };
 
   const loadDatasets = async () => {
     try {
-      const response = await apiFetch(validation.datasets);
-      if (!response.ok) {
+      const result = await apiJsonResult<ValidationDatasetSummary[]>(validation.datasets, { errorLabel: '读取验证数据集失败' });
+      if (!result.ok) {
         // 失败不能落成“没有数据集”：保留上一次已知列表，同时给出可重试的原因。
-        setDatasetError(await responseErrorMessage(response, `读取验证数据集失败（HTTP ${response.status}）`));
+        setDatasetError(result.message);
         return;
       }
-      setDatasets(await response.json());
+      setDatasets(result.data);
       setDatasetError(undefined);
     } catch (error) {
       setDatasetError(error instanceof Error ? `读取验证数据集失败：${error.message}` : '读取验证数据集失败：网络请求未完成');
@@ -68,13 +66,13 @@ export default function InvestigationPanel({ runId, onReplay }: Props) {
 
   const loadValidationRuns = async (selectedDatasetId: string) => {
     try {
-      const response = await apiFetch(validation.datasetRuns(selectedDatasetId));
-      if (!response.ok) {
+      const result = await apiJsonResult<ValidationRunRecord[]>(validation.datasetRuns(selectedDatasetId), { errorLabel: '读取验证运行失败' });
+      if (!result.ok) {
         setValidationRuns([]);
-        setValidationRunsError(await responseErrorMessage(response, `读取验证运行失败（HTTP ${response.status}）`));
+        setValidationRunsError(result.message);
         return;
       }
-      const runs = (await response.json() as ValidationRunRecord[]).filter(x => x.status === 'Completed' && x.summary);
+      const runs = result.data.filter(x => x.status === 'Completed' && x.summary);
       setValidationRuns(runs);
       setValidationRunsError(undefined);
       setBaselineRunId(runs[1]?.runId ?? runs[0]?.runId);
@@ -98,9 +96,7 @@ export default function InvestigationPanel({ runId, onReplay }: Props) {
     if (!runId) return;
     setSaving(true);
     try {
-      const response = await apiFetch(investigations.fromTrace(runId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.detail ?? payload.error ?? 'Unable to create investigation');
+      const payload = await apiJson<InvestigationCaseDetail>(investigations.fromTrace(runId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', errorLabel: 'Unable to create investigation' });
       setDetail(payload); setRootCause(payload.case.rootCause ?? '');
       messageApi.success(payload.case.reopenCount > 0 ? 'Existing investigation reopened with new evidence' : 'Investigation case is tracking this signature');
       await load();
@@ -112,13 +108,11 @@ export default function InvestigationPanel({ runId, onReplay }: Props) {
     if (!detail) return;
     setSaving(true);
     try {
-      const response = await apiFetch(investigations.byId(detail.case.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.detail ?? payload.error ?? 'Case update failed');
+      const payload = await apiJson<InvestigationCaseDetail>(investigations.byId(detail.case.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch), errorLabel: 'Case update failed' });
       setDetail(payload); setRootCause(payload.case.rootCause ?? ''); setNote('');
       messageApi.success(`Case → ${payload.case.status}`);
-      const trendResponse = await apiFetch(apiUrl('investigations/trends?days=30&top=8'));
-      if (trendResponse.ok) setTrends(await trendResponse.json());
+      const trendResult = await apiJsonResult<InvestigationTrendDashboard>(apiUrl('investigations/trends?days=30&top=8'), { errorLabel: 'Investigation trends failed' });
+      if (trendResult.ok) setTrends(trendResult.data);
     } catch (err) { messageApi.error(err instanceof Error ? err.message : String(err)); }
     finally { setSaving(false); }
   };
@@ -127,12 +121,11 @@ export default function InvestigationPanel({ runId, onReplay }: Props) {
     if (!detail || !datasetId || !baselineRunId || !candidateRunId) return;
     setSaving(true);
     try {
-      const response = await apiFetch(investigations.verificationEvidence(detail.case.id), {
+      const payload = await apiJson<InvestigationVerificationEvidence & { detail?: string; error?: string }>(investigations.verificationEvidence(detail.case.id), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ datasetId, baselineValidationRunId: baselineRunId, candidateValidationRunId: candidateRunId, note: gateNote || null })
+        body: JSON.stringify({ datasetId, baselineValidationRunId: baselineRunId, candidateValidationRunId: candidateRunId, note: gateNote || null }),
+        errorLabel: 'Verification gate evaluation failed'
       });
-      const payload = await response.json() as InvestigationVerificationEvidence & { detail?: string; error?: string };
-      if (!response.ok) throw new Error(payload.detail ?? payload.error ?? 'Verification gate evaluation failed');
       if (payload.gateStatus === 'Passed') messageApi.success(`Verification gate → ${payload.gateStatus}`);
       else messageApi.warning(`Verification gate → ${payload.gateStatus}`);
       setGateNote('');

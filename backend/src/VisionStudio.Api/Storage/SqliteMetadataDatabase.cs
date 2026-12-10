@@ -49,7 +49,8 @@ public sealed class SqliteMetadataDatabase
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
         using var pragma = connection.CreateCommand();
-        pragma.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
+        // foreign_keys 已由连接串（Foreign Keys=True）在每个物理连接上应用，这里只保留必须的会话级设置。
+        pragma.CommandText = "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
         pragma.ExecuteNonQuery();
         return connection;
     }
@@ -190,8 +191,8 @@ public sealed class SqliteMetadataDatabase
         // 保证"追溯已提交 ⇒ 断电后仍存在"这一前置条件，使设备动作意图的闭合与可恢复证据绑定。
         // 其余路径保持 NORMAL（WAL 下一致性不受影响，仅耐久性弱化，换取现场节拍）。
         pragma.CommandText = strongDurability
-            ? "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;"
-            : "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
+            ? "PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;"
+            : "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
         await pragma.ExecuteNonQueryAsync(ct);
     }
 
@@ -210,6 +211,8 @@ public sealed class SqliteMetadataDatabase
             DataSource = path,
             Mode = mode,
             Pooling = pooling,
-            DefaultTimeout = 5
+            DefaultTimeout = 5,
+            // 外键开关交给连接串：每次 Open（含池化复用）由提供程序统一应用，无需再手写 PRAGMA。
+            ForeignKeys = true
         }.ToString();
 }

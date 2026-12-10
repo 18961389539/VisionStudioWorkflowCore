@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Edge, Node, NodeConnection, NodeProps } from '@xyflow/react';
 import type { CSSProperties } from 'react';
 import VisionNode from '../components/VisionNode';
-import { catalogNodeData, fallbackCatalogRaw } from '../catalog';
+import { catalogNodeData, fallbackCatalogRaw } from '../domain/catalog';
 
 const state = vi.hoisted(() => ({
   connection: { inProgress: false } as Record<string, unknown>, outputConnections: [] as Record<string, unknown>[],

@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import SpcChart from '../components/SpcChart';
-import type { SpcControlChart } from '../types';
+import type { SpcControlChart } from '../domain/types';
 
 const chart: SpcControlChart = {
   kind: 'xbar',

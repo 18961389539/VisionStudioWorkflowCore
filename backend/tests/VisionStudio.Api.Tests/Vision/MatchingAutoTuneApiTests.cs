@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using OpenCvSharp;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Api.Tests;
 

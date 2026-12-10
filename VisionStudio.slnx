@@ -19,5 +19,6 @@
     <Project Path="backend/src/VisionStudio.SqliteSnapshot/VisionStudio.SqliteSnapshot.csproj" />
     <Project Path="backend/tests/VisionStudio.Api.Tests/VisionStudio.Api.Tests.csproj" />
     <Project Path="backend/tests/VisionStudio.Engine.Tests/VisionStudio.Engine.Tests.csproj" />
+    <Project Path="backend/tools/VisionStudio.AlgorithmBenchmark/VisionStudio.AlgorithmBenchmark.csproj" />
   </Folder>
 </Solution>

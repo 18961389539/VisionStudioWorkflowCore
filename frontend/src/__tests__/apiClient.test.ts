@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ApiError, apiFetch, apiJson, isAbortError, isTimeoutError,
+  ApiError, apiFetch, apiJson, apiJsonResult, isAbortError, isTimeoutError,
   apiFetchDeduped, cancelDedupedRequest, cachedGet, invalidateCache, RequestToken, clearDedupedRequests,
   DEFAULT_TIMEOUT_MS, DEFAULT_WRITE_TIMEOUT_MS, NO_TIMEOUT
-} from '../apiClient';
+} from '../services/apiClient';
 
 function abortableFetch() {
   return vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
@@ -139,6 +139,56 @@ describe('apiClient', () => {
 
     // 原样透传是豁免生效的证据：上传/导出这类请求不能有 60s 上限。
     expect(captured).toBe(controller.signal);
+  });
+
+  it('apiJsonResult returns data on success', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ value: 7 }), { status: 200 })));
+
+    const result = await apiJsonResult<{ value: number }>('/api/value');
+
+    expect(result).toEqual({ ok: true, data: { value: 7 } });
+  });
+
+  it('apiJsonResult keeps status and ProblemDetails on failure', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ detail: '版本冲突', code: 'conflict', correlationId: 'corr-2' }),
+      { status: 409 })));
+
+    const result = await apiJsonResult('/api/workflows/a', { errorLabel: '保存失败' });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.status).toBe(409);
+    expect(result.message).toContain('版本冲突');
+    expect(result.problem.code).toBe('conflict');
+    expect(result.problem.correlationId).toBe('corr-2');
+  });
+
+  it('apiJsonResult reports a gateway HTML page as a readable failure', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Bad Gateway</html>', { status: 502 })));
+
+    const result = await apiJsonResult('/api/value', { errorLabel: '读取失败' });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.status).toBe(502);
+    expect(result.message).toContain('502');
+    expect(result.message).not.toContain('Unexpected token');
+  });
+
+  it('apiJson turns a non-JSON 200 body into ApiError instead of SyntaxError', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>proxy error</html>', { status: 200 })));
+
+    const error = await apiJson('/api/value', { errorLabel: '读取失败' }).catch((reason) => reason);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).message).toContain('非 JSON');
+  });
+
+  it('apiJson returns undefined for 204 responses', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+
+    await expect(apiJson('/api/delete')).resolves.toBeUndefined();
   });
 });
 

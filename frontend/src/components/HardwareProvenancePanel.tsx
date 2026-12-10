@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Descriptions, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd';
-import type { HardwareProvenanceDeclaration, HardwareProvenanceSnapshot } from '../types';
+import type { HardwareProvenanceDeclaration, HardwareProvenanceSnapshot } from '../domain/types';
 import { localizeStatus } from '../i18n';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage, apiErrorMessage } from '../apiErrors';
+import { apiJsonResult } from '../services/apiClient';
 import DataErrorAlert from './DataErrorAlert';
-import { apiUrl, hardwareProvenance } from '../endpoints';
+import { apiUrl, hardwareProvenance } from '../services/endpoints';
 
 type Props = { open: boolean; onClose: () => void };
 
@@ -34,13 +33,13 @@ export default function HardwareProvenancePanel({ open, onClose }: Props) {
   const [messageApi, contextHolder] = message.useMessage();
 
   const refresh = async () => {
-    const response = await apiFetch(apiUrl('hardware-provenance'));
-    if (!response.ok) {
+    const result = await apiJsonResult<HardwareProvenanceSnapshot[]>(apiUrl('hardware-provenance'), { errorLabel: '读取硬件溯源信息失败' });
+    if (!result.ok) {
       // 失败不能落成"没有资产"：保留已知列表并给出可重试原因。
-      setLoadError(await responseErrorMessage(response, `读取硬件溯源信息失败（HTTP ${response.status}）`));
+      setLoadError(result.message);
       return;
     }
-    const data: HardwareProvenanceSnapshot[] = await response.json();
+    const data = result.data;
     setItems(data);
     setLoadError(undefined);
     if (selected) setSelected(data.find((x) => x.kind === selected.kind && x.id === selected.id));
@@ -80,12 +79,11 @@ export default function HardwareProvenancePanel({ open, onClose }: Props) {
     };
     setBusy(true);
     try {
-      const response = await apiFetch(hardwareProvenance.byKindAndId(selected.kind, selected.id), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      const result = await apiJsonResult<HardwareProvenanceSnapshot>(hardwareProvenance.byKindAndId(selected.kind, selected.id), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), errorLabel: '保存失败'
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, '保存失败'));
-      setSelected(data);
+      if (!result.ok) throw new Error(result.message);
+      setSelected(result.data);
       setEditing(false);
       await refresh();
       messageApi.success('硬件来源声明已保存');
@@ -97,11 +95,8 @@ export default function HardwareProvenancePanel({ open, onClose }: Props) {
     if (!selected) return;
     setBusy(true);
     try {
-      const response = await apiFetch(hardwareProvenance.byKindAndId(selected.kind, selected.id), { method: 'DELETE' });
-      if (!response.ok && response.status !== 404) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(apiErrorMessage(data, '删除失败'));
-      }
+      const result = await apiJsonResult<unknown>(hardwareProvenance.byKindAndId(selected.kind, selected.id), { method: 'DELETE', errorLabel: '删除失败' });
+      if (!result.ok && result.status !== 404) throw new Error(result.message);
       setEditing(false);
       await refresh();
       messageApi.success('已删除手动声明；适配器和设备描述信息仍会保留');

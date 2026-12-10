@@ -6,30 +6,30 @@
  * ./nodeConfigurationUtils。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { RunResult, VisionOverlay, VisionRoi } from '../types';
+import type { RunResult, VisionOverlay, VisionRoi } from '../domain/types';
 import type { ScriptPreviewReport } from './ScriptEditor';
-import { runImageEntryForPort, useRunImages } from '../useRunImages';
+import { runImageEntryForPort, useRunImages } from '../hooks/useRunImages';
 import {
   cloneParameters, configurationIssues, configurationParameters, cropRoiOutsideImageIssue,
   measurementRoiOutsideImageIssue, parameterFingerprint, type NodeParameters
-} from '../nodeConfigurationState';
-import { fetchShapeModelBase64 } from '../modelAssets';
-import { imageFrameFingerprint, poseSourceFingerprint } from '../roiReference';
-import { maturityLevel } from '../nodeMaturity';
+} from '../editor/nodeConfigurationState';
+import { fetchShapeModelBase64 } from '../services/modelAssets';
+import { imageFrameFingerprint, poseSourceFingerprint } from '../domain/roiReference';
+import { maturityLevel } from '../domain/nodeMaturity';
 import { useShapeMatchWorkspace } from './useShapeMatchWorkspace';
 import { useNodeMeasurementGeometry } from './useNodeMeasurementGeometry';
 import { classifyMeasurementNode, MEASUREMENT_NODE_TYPES, resolveMeasurementConnections } from './nodeConfigurationMeasurementConflicts';
-import { apiFetch } from '../apiClient';
-import { diagnostics, runs } from '../endpoints';
+import { apiJson } from '../services/apiClient';
+import { diagnostics, runs } from '../services/endpoints';
 import {
   connectedRoiGeometry, hasInputEdge, imageFrameDescendsFrom, imageFramePreservingNodeTypes,
   imageFramesSharePixelPreservingAncestor, imageSourceMatchesPort, inputEdge, inputSnapshotValue,
   legacyCropRectangle, measurementCropMaskSources, outputPortMatches
 } from './nodeConfigurationUtils';
 import type { MeasurementGeometry } from './ImageViewer';
-import { useCaliperCircleDiagnostics } from '../caliperCircleDiagnostics';
-import { caliperProfilePoint, useCaliperEdgeDiagnostics } from '../caliperEdgeDiagnostics';
-import { fallbackCatalogRaw } from '../catalog';
+import { useCaliperCircleDiagnostics } from '../domain/caliperCircleDiagnostics';
+import { caliperProfilePoint, useCaliperEdgeDiagnostics } from '../domain/caliperEdgeDiagnostics';
+import { fallbackCatalogRaw } from '../domain/catalog';
 import { parseNodeDuration, type NodeDurationHint } from './nodeConfigurationDialogModel';
 import type { Props } from './NodeConfigurationDialog';
 
@@ -83,9 +83,7 @@ export function useNodeConfigurationDialogModel(props: Props) {
     let disposed = false;
     void (async () => {
       try {
-        const response = await apiFetch(diagnostics.nodeDurations, { signal: controller.signal });
-        if (!response.ok) return;
-        const data: unknown = await response.json();
+        const data = await apiJson<unknown>(diagnostics.nodeDurations, { signal: controller.signal, errorLabel: '节点耗时读取失败' });
         if (disposed || !Array.isArray(data)) return;
         const entry = data.find((item) => typeof item === 'object' && item !== null
           && (item as Record<string, unknown>).nodeType === catalogItem.type);

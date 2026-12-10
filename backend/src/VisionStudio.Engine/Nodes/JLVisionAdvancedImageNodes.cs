@@ -2,7 +2,7 @@ using System.Text.Json;
 using JLVisionLib;
 using VisionStudio.Abstractions;
 using VisionStudio.Engine.Camera;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using OpenCvSharp;
 
 namespace VisionStudio.Engine.Nodes;

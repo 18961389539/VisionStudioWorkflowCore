@@ -11,14 +11,14 @@ import CanvasMiniMap from './CanvasMiniMap';
 import CanvasLayoutToolbar from './CanvasLayoutToolbar';
 import CanvasEditingToolbar from './CanvasEditingToolbar';
 import CanvasDraftRecovery from './CanvasDraftRecovery';
-import { useEditorGraph, useEditorLayout, useEditorRun, useEditorSelection } from '../editorContexts';
+import { useEditorGraph, useEditorLayout, useEditorRun, useEditorSelection } from '../editor/editorContexts';
 import { useI18n } from '../i18n/provider';
-import { isCanvasAnnotation } from '../canvasAnnotations';
+import { isCanvasAnnotation } from '../domain/canvasAnnotations';
 
 // 首次引导只在未关闭时出现一次，不占首屏体积（主包 JS 预算已接近上限）
 const OnboardingCard = lazy(() => import('./OnboardingCard'));
 import WorkflowImagePreview from './WorkflowImagePreview';
-import { CANVAS_FIT_PADDING, nodeTypes } from '../appEditorShared';
+import { CANVAS_FIT_PADDING, nodeTypes } from '../editor/appEditorShared';
 
 
 function EditorCanvasArea() {

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Toolbox from '../components/Toolbox';
-import type { NodeCatalogItem } from '../types';
+import type { NodeCatalogItem } from '../domain/types';
 
 const catalog: NodeCatalogItem[] = [
   { type: 'image.synthetic', displayName: '生成测试图像', category: '图像采集', inputs: [], outputs: [], parameters: [], description: '生成测试图，用于验证流程。支持配置尺寸。' },

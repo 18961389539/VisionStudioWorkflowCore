@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Input, Select, type InputRef } from 'antd';
-import type { NodeCatalogItem } from '../types';
-import { compatiblePorts, nodePresentation, searchTools, type PortRecommendation } from '../toolboxModel';
+import type { NodeCatalogItem } from '../domain/types';
+import { compatiblePorts, nodePresentation, searchTools, type PortRecommendation } from '../editor/toolboxModel';
 import { useI18n } from '../i18n/provider';
-import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../storage';
+import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../services/storage';
 import { portDisplayName } from '../i18n/catalog';
-import { pinyinMatchRange } from '../pinyinSearch';
-import { maturityLabel, maturityLevel, maturityTitle } from '../nodeMaturity';
+import { pinyinMatchRange } from '../domain/pinyinSearch';
+import { maturityLabel, maturityLevel, maturityTitle } from '../domain/nodeMaturity';
 import NodeCategoryIcon from './NodeCategoryIcon';
 import NodeDescription from './NodeDescription';
 

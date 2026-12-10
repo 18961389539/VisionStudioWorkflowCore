@@ -1,6 +1,6 @@
 using OpenCvSharp;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>图像预处理的掩膜合成、统计与直方图计算。</summary>
 internal static class PreprocessGapMath

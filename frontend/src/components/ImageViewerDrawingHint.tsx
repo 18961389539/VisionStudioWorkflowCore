@@ -5,7 +5,7 @@
  * 用户只能靠这段文字判断还要点几下、当前半径/长度是多少。
  */
 import { Button } from 'antd';
-import { circleArcSpan } from '../caliperCircleSampling';
+import { circleArcSpan } from '../domain/caliperCircleSampling';
 import type { MeasurementGeometry } from './imageViewerUtils';
 import type { CircleDrawMode, Point } from './imageViewerTypes';
 

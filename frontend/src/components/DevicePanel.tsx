@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Empty, Form, Input, InputNumber, message, Modal, Popconfirm, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
-import type { DeviceDescriptor, DeviceRuntimeSettings, DeviceTagDefinition } from '../types';
+import type { DeviceDescriptor, DeviceRuntimeSettings, DeviceTagDefinition } from '../domain/types';
 import { localizeStatus } from '../i18n';
-import { apiErrorMessage, responseErrorMessage } from '../apiErrors';
-import { apiFetch } from '../apiClient';
-import { apiUrl, devices as deviceEndpoints } from '../endpoints';
-import { useMonitorSnapshot } from '../useMonitorStream';
+import { apiJson, apiJsonResult } from '../services/apiClient';
+import { apiUrl, devices as deviceEndpoints } from '../services/endpoints';
+import { useMonitorSnapshot } from '../hooks/useMonitorStream';
 
 type Props = { open: boolean; onClose: () => void };
 type WriteForm = { tagId: string; value: string };
@@ -102,9 +101,7 @@ export default function DevicePanel({ open, onClose }: Props) {
     let timedOut = false;
     const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, DEVICE_POLL_TIMEOUT_MS);
     try {
-      const response = await apiFetch(apiUrl('devices'), { signal: controller.signal });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, `Device runtime unavailable (HTTP ${response.status})`));
-      const data: DeviceDescriptor[] = await response.json();
+      const data = await apiJson<DeviceDescriptor[]>(apiUrl('devices'), { signal: controller.signal, errorLabel: 'Device runtime unavailable' });
       if (generation !== refreshGeneration.current || (controller.signal.aborted && !timedOut)) return; // 旧响应/已取消请求不得提交
       setDevices(data);
       lastSuccessRef.current = Date.now();
@@ -185,9 +182,8 @@ export default function DevicePanel({ open, onClose }: Props) {
     if (!selected) return;
     setBusy(action);
     try {
-      const response = await apiFetch(deviceEndpoints.action(selected.id, action), { method: 'POST' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, `${action} failed`));
+      const result = await apiJsonResult<unknown>(deviceEndpoints.action(selected.id, action), { method: 'POST', errorLabel: `${action} failed` });
+      if (!result.ok) throw new Error(result.message);
       await refresh(true);
       messageApi.success(`${action} OK`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : `${action} failed`); }
@@ -198,11 +194,10 @@ export default function DevicePanel({ open, onClose }: Props) {
     if (!selected) return;
     setBusy('readAll');
     try {
-      const response = await apiFetch(deviceEndpoints.readAll(selected.id), { method: 'POST' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, 'Batch read failed'));
+      const result = await apiJsonResult<unknown>(deviceEndpoints.readAll(selected.id), { method: 'POST', errorLabel: 'Batch read failed' });
+      if (!result.ok) throw new Error(result.message);
       await refresh(true);
-      messageApi.success(`Fresh read OK · ${Array.isArray(data) ? data.length : 0} tags`);
+      messageApi.success(`Fresh read OK · ${Array.isArray(result.data) ? result.data.length : 0} tags`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : 'Batch read failed'); }
     finally { setBusy(''); }
   };
@@ -211,11 +206,10 @@ export default function DevicePanel({ open, onClose }: Props) {
     if (!selected) return;
     setBusy('settings');
     try {
-      const response = await apiFetch(deviceEndpoints.settings(selected.id), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values)
+      const result = await apiJsonResult<unknown>(deviceEndpoints.settings(selected.id), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values), errorLabel: 'Settings failed'
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, 'Settings failed'));
+      if (!result.ok) throw new Error(result.message);
       await refresh(true);
       messageApi.success('Device settings applied');
     } catch (error) { messageApi.error(error instanceof Error ? error.message : 'Settings failed'); }
@@ -234,11 +228,10 @@ export default function DevicePanel({ open, onClose }: Props) {
     if (!selected || !selectedTag?.writable) return;
     setBusy('write');
     try {
-      const response = await apiFetch(deviceEndpoints.tag(selected.id, values.tagId), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: parseValue(selectedTag, values.value) })
+      const result = await apiJsonResult<unknown>(deviceEndpoints.tag(selected.id, values.tagId), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: parseValue(selectedTag, values.value) }), errorLabel: 'Tag write failed'
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, 'Tag write failed'));
+      if (!result.ok) throw new Error(result.message);
       await refresh(true);
       messageApi.success(`${values.tagId} written`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : 'Tag write failed'); }
@@ -263,9 +256,8 @@ export default function DevicePanel({ open, onClose }: Props) {
       const payload = values.kind === 'modbus'
         ? { id: values.id, name: values.name, host: values.host, port: values.port, unitId: values.unitId ?? 1, registerOrder: values.registerOrder ?? 'ABCD', timeoutMs: values.timeoutMs, tags }
         : { id: values.id, name: values.name, host: values.host, port: values.port, cpuType: values.cpuType ?? 'S71500', rack: values.rack ?? 0, slot: values.slot ?? 0, timeoutMs: values.timeoutMs, tags };
-      const response = await apiFetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, 'Device registration failed'));
+      const result = await apiJsonResult<unknown>(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), errorLabel: 'Device registration failed' });
+      if (!result.ok) throw new Error(result.message);
       setRegisterOpen(false);
       setSelectedId(values.id);
       await refresh(true);
@@ -278,11 +270,8 @@ export default function DevicePanel({ open, onClose }: Props) {
     if (!selected || selected.id === 'virtual-modbus-1') return;
     setBusy('remove');
     try {
-      const response = await apiFetch(deviceEndpoints.byId(selected.id), { method: 'DELETE' });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(apiErrorMessage(data, '移除失败'));
-      }
+      const result = await apiJsonResult<unknown>(deviceEndpoints.byId(selected.id), { method: 'DELETE', errorLabel: '移除失败' });
+      if (!result.ok) throw new Error(result.message);
       setSelectedId('virtual-modbus-1');
       await refresh(true);
       messageApi.success('设备已移除');

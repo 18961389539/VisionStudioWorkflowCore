@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ReplayDebuggerPanel from '../components/ReplayDebuggerPanel';
-import type { OfflineReplayContext, OfflineReplayResult } from '../types';
+import type { OfflineReplayContext, OfflineReplayResult } from '../domain/types';
 import { deferred, jsonResponse } from './fixtures/tuning';
 
 const flush = async () => { await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); }); };

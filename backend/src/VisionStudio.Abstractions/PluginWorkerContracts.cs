@@ -88,7 +88,10 @@ public sealed record PluginWorkerResponse
 {
     public string RequestId { get; init; } = "";
     public bool Success { get; init; }
+    /// <summary>面向业务/接口的简明错误文案，不得包含堆栈或本机路径。</summary>
     public string? Error { get; init; }
+    /// <summary>完整异常文本（含堆栈），只允许宿主写入受控诊断日志，不得进入普通接口响应。</summary>
+    public string? Diagnostics { get; init; }
     public PluginWorkerDiscovery? Discovery { get; init; }
     public PluginWorkerExecutionResult? Result { get; init; }
     public PluginWorkerTiming? Timing { get; init; }

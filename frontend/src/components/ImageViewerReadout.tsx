@@ -4,7 +4,7 @@
  * 纯展示组件——像素取样与缩放计算都留在容器里，这里只负责把已有读数排版出来。
  */
 import type { Point } from './imageViewerTypes';
-import type { readPixel } from '../imagePixels';
+import type { readPixel } from '../domain/imagePixels';
 
 type PixelValue = NonNullable<ReturnType<typeof readPixel>>;
 

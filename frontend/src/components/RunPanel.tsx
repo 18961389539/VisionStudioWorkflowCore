@@ -1,9 +1,9 @@
 import { memo, useMemo, useState } from 'react';
 import { Alert, Button, Empty, Segmented, Table, Tag, Typography } from 'antd';
-import type { NodeRunReport, RunResult } from '../types';
+import type { NodeRunReport, RunResult } from '../domain/types';
 import ExecutionStatus from './ExecutionStatus';
 import { localizeStatus } from '../i18n';
-import { summarizeScalars } from '../summaryText';
+import { summarizeScalars } from '../domain/summaryText';
 
 type Props = {
   result?: RunResult;

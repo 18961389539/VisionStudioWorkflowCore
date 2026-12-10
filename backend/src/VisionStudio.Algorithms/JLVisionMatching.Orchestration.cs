@@ -2,10 +2,10 @@ using JLVisionLib;
 using System.Security.Cryptography;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Camera;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Imaging;
+using VisionStudio.Algorithms;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 // 2026-11-13 从 Execute 抽出的三段编排：搜索窗口/ignore 预处理、候选收集、诊断 score map。
 // 纯移动：执行顺序、using/try-finally 与 dispose 归属都留在原处（脚本对象仍由 Execute 的 finally 释放）。

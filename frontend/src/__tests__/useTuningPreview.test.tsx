@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTuningPreview } from '../useTuningPreview';
+import { useTuningPreview } from '../hooks/useTuningPreview';
 import { deferred, jsonResponse, tuningItem, tuningPreview, tuningWorkflow } from './fixtures/tuning';
 
 const initial = { open: true, workflow: tuningWorkflow, nodeId: 'source', sample: tuningItem(), ready: true, autoPreview: false, revision: 0 };

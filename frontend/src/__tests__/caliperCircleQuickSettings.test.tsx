@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CaliperCircleQuickSettings from '../components/CaliperCircleQuickSettings';
-import type { NodeParameters } from '../nodeConfigurationState';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });

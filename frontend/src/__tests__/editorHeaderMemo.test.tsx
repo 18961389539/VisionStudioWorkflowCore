@@ -9,7 +9,7 @@ import EditorHeader from '../components/EditorHeader';
  * 反过来 props 变化必须重渲染，否则"状态变了但顶栏不动"。
  */
 const badgeSpy = vi.fn(() => <span data-testid="account-badge" />);
-vi.mock('../security', () => ({ SecurityAccountBadge: () => badgeSpy() }));
+vi.mock('../services/security', () => ({ SecurityAccountBadge: () => badgeSpy() }));
 
 function makeProps(overrides: Record<string, unknown> = {}) {
   return {

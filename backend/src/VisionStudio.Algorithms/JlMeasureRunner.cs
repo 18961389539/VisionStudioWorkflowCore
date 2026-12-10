@@ -1,6 +1,6 @@
 using JLVisionLib;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>一维计量方法：在矩形/圆弧测量对象上执行的边缘测量方式。</summary>
 public enum JlMeasureMethod

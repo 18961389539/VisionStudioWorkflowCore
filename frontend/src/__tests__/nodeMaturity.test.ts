@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import catalog from '../generated/catalog.generated.json';
-import { maturityLabel, maturityLevel, maturityTitle } from '../nodeMaturity';
-import type { NodeCatalogItem } from '../types';
+import { maturityLabel, maturityLevel, maturityTitle } from '../domain/nodeMaturity';
+import type { NodeCatalogItem } from '../domain/types';
 
 const items = catalog.items as unknown as NodeCatalogItem[];
 

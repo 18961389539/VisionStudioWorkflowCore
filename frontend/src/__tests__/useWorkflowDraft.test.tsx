@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useWorkflowDraft } from '../useWorkflowDraft';
-import { DRAFT_STORAGE_KEY, readDraft } from '../draft';
+import { useWorkflowDraft } from '../hooks/useWorkflowDraft';
+import { DRAFT_STORAGE_KEY, readDraft } from '../editor/draft';
 
 const workflow = { id: 'A', name: 'Original', nodes: [], edges: [] };
 const snapshot = JSON.stringify(workflow);

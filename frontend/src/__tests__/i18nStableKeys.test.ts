@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import catalogRaw from '../generated/catalog.generated.json?raw';
-import type { NodeCatalogItem } from '../types';
+import type { NodeCatalogItem } from '../domain/types';
 import {
   categories, descriptions, nodeNames, parameterDescriptions, parameterGroups
 } from '../i18n/catalog.zh';

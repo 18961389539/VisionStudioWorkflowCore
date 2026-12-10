@@ -1,6 +1,6 @@
 using JLVisionLib;
 using OpenCvSharp;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Engine.Tests;
 

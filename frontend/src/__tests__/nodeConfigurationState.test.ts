@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { fallbackCatalogRaw, makeDefaultParameters } from '../catalog';
-import { cloneParameters, configurationIssues, configurationParameters, cropRoiOutsideImageIssue, hydrateNodeParameters, measurementRoiOutsideImageIssue, parameterFingerprint, stripInlineModelWhenAssetBound, withParameter, workflowWithNodeParameters } from '../nodeConfigurationState';
-import type { NodeCatalogItem, WorkflowPayload } from '../types';
+import { fallbackCatalogRaw, makeDefaultParameters } from '../domain/catalog';
+import { cloneParameters, configurationIssues, configurationParameters, cropRoiOutsideImageIssue, hydrateNodeParameters, measurementRoiOutsideImageIssue, parameterFingerprint, stripInlineModelWhenAssetBound, withParameter, workflowWithNodeParameters } from '../editor/nodeConfigurationState';
+import type { NodeCatalogItem, WorkflowPayload } from '../domain/types';
 
 describe('node configuration snapshots', () => {
   it('preserves legacy shape nodes across catalog hydration while new nodes stay in trained mode', () => {

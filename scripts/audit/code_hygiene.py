@@ -7,6 +7,41 @@ from .context import AuditContext
 
 EMPTY_CATCH_BASELINE = "scripts/empty-catch-baseline.json"
 
+# 只有统一适配层可以直接消费 Response 的 JSON 体；其余代码必须走 apiJson/readJsonResponse/apiJsonResult。
+FRONTEND_JSON_PARSE_ALLOWLIST = {
+    "frontend/src/services/apiClient.ts",
+    "frontend/src/services/apiErrors.ts",
+}
+FRONTEND_SKIP_PARTS = {"__tests__", "e2e", "dist", "node_modules", "generated"}
+
+
+def audit_frontend_json_parsing(ctx: AuditContext) -> None:
+    """禁止组件/hook 手写 response.json()：网关 HTML 错误页会变成 Unexpected token '<'。"""
+    source_root = ctx.root / "frontend/src"
+    if not source_root.is_dir():
+        return
+    violations: list[str] = []
+    for path in sorted([*source_root.rglob("*.ts"), *source_root.rglob("*.tsx")]):
+        rel = path.relative_to(ctx.root).as_posix()
+        if rel in FRONTEND_JSON_PARSE_ALLOWLIST:
+            continue
+        if FRONTEND_SKIP_PARTS.intersection(path.parts) or path.name.endswith(".d.ts"):
+            continue
+        for index, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines()):
+            stripped = line.strip()
+            if stripped.startswith(("//", "*", "/*")):
+                continue
+            if "response.json(" in stripped:
+                violations.append(f"{rel}:{index + 1}")
+    if violations:
+        preview = ", ".join(violations[:8])
+        ctx.fail(
+            "Manual response.json() found in frontend code (use apiJson/readJsonResponse/apiJsonResult): "
+            f"{preview}{' …' if len(violations) > 8 else ''}"
+        )
+    else:
+        ctx.ok("Frontend JSON parsing is centralized in apiClient/apiErrors (no manual response.json())")
+
 
 def audit_changelog_version(ctx: AuditContext) -> None:
     api_project = ctx.read_safe("backend/src/VisionStudio.Api/VisionStudio.Api.csproj")

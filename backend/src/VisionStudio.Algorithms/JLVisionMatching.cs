@@ -4,9 +4,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 internal static partial class JLVisionMatching
 {

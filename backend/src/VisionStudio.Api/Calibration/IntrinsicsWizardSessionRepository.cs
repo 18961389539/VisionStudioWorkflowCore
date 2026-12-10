@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using VisionStudio.Api.Infrastructure;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Api;
 

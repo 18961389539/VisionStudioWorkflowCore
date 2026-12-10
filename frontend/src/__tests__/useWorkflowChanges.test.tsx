@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useWorkflowChanges } from '../useWorkflowChanges';
-import type { WorkflowPayload } from '../types';
+import { useWorkflowChanges } from '../hooks/useWorkflowChanges';
+import type { WorkflowPayload } from '../domain/types';
 
 const source: WorkflowPayload = { id: 'A', name: 'Original', nodes: [{ id: 'n', type: 'image.synthetic', parameters: { width: 320 } }], edges: [] };
 const target = { ...source, id: 'B', name: 'Loaded' };

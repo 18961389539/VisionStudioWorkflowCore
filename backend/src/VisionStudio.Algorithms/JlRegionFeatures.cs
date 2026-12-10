@@ -1,6 +1,6 @@
 using JLVisionLib;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>区域特征的返回：一个主值 + 若干具名分量。</summary>
 public sealed record JlRegionFeatureResult(double Value, IReadOnlyList<(string Name, double Value)> Extra);

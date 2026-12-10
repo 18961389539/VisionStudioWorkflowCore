@@ -8,7 +8,7 @@ import { Button, InputNumber, Segmented, Select, Space, Switch, Tooltip } from '
 import { clamp, MAX_POLYGON_HANDLES } from './imageViewerUtils';
 import type { MeasurementGeometry } from './imageViewerUtils';
 import type { CircleDrawMode, ToolMode } from './imageViewerTypes';
-import type { VisionRoi } from '../types';
+import type { VisionRoi } from '../domain/types';
 import { useI18n } from '../i18n/provider';
 
 export function ImageViewerToolbar({

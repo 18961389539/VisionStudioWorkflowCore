@@ -2,7 +2,7 @@ using System.Globalization;
 using JLVisionLib;
 using OpenCvSharp;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>调参取向：影响层数与角步长的后处理，不改变原生推荐值的语义。</summary>
 public enum MatchingAutoTuneProfile

@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCriticalAlarmSound } from '../useCriticalAlarmSound';
+import { useCriticalAlarmSound } from '../hooks/useCriticalAlarmSound';
 
 const start = vi.fn();
 const stop = vi.fn();

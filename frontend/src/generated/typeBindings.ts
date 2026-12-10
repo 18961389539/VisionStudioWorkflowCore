@@ -47,7 +47,7 @@ import type {
   WorkflowModuleVersion,
   WorkflowModuleDescriptor,
   ExtractWorkflowModuleResult,
-} from '../types';
+} from '../domain/types';
 
 type Assert<T extends true> = T;
 type KeysOf<T> = keyof T;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Edge, Node } from '@xyflow/react';
-import type { NodeCatalogItem, PortDescriptor } from '../types';
-import { removeSwitchBranchEdges, switchBranchConnections, switchPorts, withSwitchPorts } from '../switchPorts';
+import type { NodeCatalogItem, PortDescriptor } from '../domain/types';
+import { removeSwitchBranchEdges, switchBranchConnections, switchPorts, withSwitchPorts } from '../domain/switchPorts';
 
 const ports: PortDescriptor[] = [
   { name: 'selected', dataType: 'String' },

@@ -1,9 +1,9 @@
 import { useEffect, type Dispatch, type SetStateAction } from 'react';
 import type { Edge, Node } from '@xyflow/react';
-import type { NodeCatalogItem, RunResult, VisionRoi } from '../types';
-import type { RunImageCatalog } from '../useRunImages';
-import { runImageEntryForPort } from '../useRunImages';
-import { cloneParameters, parameterFingerprint, type NodeParameters } from '../nodeConfigurationState';
+import type { NodeCatalogItem, RunResult, VisionRoi } from '../domain/types';
+import type { RunImageCatalog } from '../hooks/useRunImages';
+import { runImageEntryForPort } from '../hooks/useRunImages';
+import { cloneParameters, parameterFingerprint, type NodeParameters } from '../editor/nodeConfigurationState';
 import { connectedCircleGeometry, connectedSearchLineGeometry, mapMeasurementGeometry, rigidPixelTransform } from './nodeConfigurationGeometry';
 import {
   buildMeasurementGeometry, fitGeometryToBounds,

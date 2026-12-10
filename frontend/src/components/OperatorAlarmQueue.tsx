@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import { Alert, Button, Tag } from 'antd';
-import type { AlarmRecord } from '../types';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { alarms } from '../endpoints';
-import { alarmGuidance, localizeAlarmGuidance } from '../alarmGuidance';
-import { alarmText, type AlarmText } from '../alarmText';
+import type { AlarmRecord } from '../domain/types';
+import { apiJson } from '../services/apiClient';
+import { alarms } from '../services/endpoints';
+import { alarmGuidance, localizeAlarmGuidance } from '../domain/alarmGuidance';
+import { alarmText, type AlarmText } from '../domain/alarmText';
 import { useI18n } from '../i18n/provider';
-import { useProductionPoll } from '../useProductionPoll';
+import { useProductionPoll } from '../hooks/useProductionPoll';
 
 const queueSize = 3;
 const severityKeys = {
@@ -18,9 +17,7 @@ const severityKeys = {
 } as const;
 
 async function readPendingAlarms(signal: AbortSignal, copy: AlarmText, stationId?: string) {
-  const response = await apiFetch(alarms.page(0, queueSize, 'pending', stationId), { signal });
-  if (!response.ok) throw new Error(await responseErrorMessage(response, copy.queueReadFailed));
-  const data: unknown = await response.json();
+  const data = await apiJson<unknown>(alarms.page(0, queueSize, 'pending', stationId), { signal, errorLabel: copy.queueReadFailed });
   if (!Array.isArray(data) || !data.every((record) => record && typeof record.id === 'string'
     && typeof record.message === 'string' && typeof record.severity === 'string' && typeof record.code === 'string'
     && typeof record.raisedAt === 'string' && record.active === true && record.acknowledged === false)) {

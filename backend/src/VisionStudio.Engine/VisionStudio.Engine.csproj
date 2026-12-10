@@ -9,6 +9,10 @@
     <InternalsVisibleTo Include="VisionStudio.Engine.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- 2026-12-10：Imaging 命名空间已与程序集名对齐；全局引入避免引擎内几十处逐文件补 using。 -->
+    <Using Include="VisionStudio.Imaging" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\VisionStudio.Abstractions\VisionStudio.Abstractions.csproj" />
     <!-- 相机/溯源契约（ICameraDevice、VisionFrame、HardwareProvenanceData）住在契约程序集，
          厂商适配器与我方实现共同引用它，避免适配器被迫依赖整个引擎。 -->

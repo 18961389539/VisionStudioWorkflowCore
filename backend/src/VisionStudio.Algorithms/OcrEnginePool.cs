@@ -1,7 +1,7 @@
 using TesseractOCR;
 using TesseractOCR.Enums;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>
 /// Caches Tesseract engines per tessdata directory, language list and engine mode. Building an

@@ -63,7 +63,7 @@ public sealed class BatchDefectAnalysisTests
             Ctx(new()
             {
                 ["detections"] = Dets(Det(0, 10, 10, 10, 10), Det(1, 60, 60, 10, 10)),
-                ["image"] = VisionValue.Image(VisionStudio.Engine.Camera.VisionImage.Own(image.Clone()))
+                ["image"] = VisionValue.Image(VisionStudio.Imaging.VisionImage.Own(image.Clone()))
             }),
             Def("defect.filter", """{"minContrast":30,"canvasWidth":100,"canvasHeight":100}"""),
             CancellationToken.None);
@@ -215,7 +215,7 @@ public sealed class BatchDefectAnalysisTests
         Assert.True((double)result.Outputs["concentration"].Value! > 0.7, "3 of 4 defects share the top-left cells");
         Assert.True((long)result.Outputs["occupiedCells"].Value! <= 3);
         Assert.True((long)result.Outputs["hotspotCount"].Value! >= 2);
-        var image = (VisionStudio.Engine.Camera.VisionImage)result.Outputs["image"].Value!;
+        var image = (VisionStudio.Imaging.VisionImage)result.Outputs["image"].Value!;
         Assert.Equal(64, image.Width);
         Assert.Equal(64, image.Height);
     }
@@ -268,7 +268,7 @@ public sealed class BatchDefectAnalysisTests
             Ctx(new()
             {
                 ["detections"] = Dets(Det(0, 20, 20, 30, 20), Det(1, 100, 80, 20, 20)),
-                ["image"] = VisionValue.Image(VisionStudio.Engine.Camera.VisionImage.Own(image.Clone()))
+                ["image"] = VisionValue.Image(VisionStudio.Imaging.VisionImage.Own(image.Clone()))
             }),
             Def("defect.dataset", JsonSerializer.Serialize(new { dataset = "unit", directory, maxSamples = 5, cropMarginPx = 2 })),
             CancellationToken.None);
@@ -284,7 +284,7 @@ public sealed class BatchDefectAnalysisTests
                 Ctx(new()
                 {
                     ["detections"] = Dets(Det(0, 20, 20, 30, 20)),
-                    ["image"] = VisionValue.Image(VisionStudio.Engine.Camera.VisionImage.Own(image.Clone()))
+                    ["image"] = VisionValue.Image(VisionStudio.Imaging.VisionImage.Own(image.Clone()))
                 }),
                 Def("defect.dataset", """{"directory":"C:/Windows/Temp"}"""), CancellationToken.None));
     }
@@ -298,7 +298,7 @@ public sealed class BatchDefectAnalysisTests
         var inputs = () => Ctx(new()
         {
             ["detections"] = Dets(Det(0, 20, 20, 30, 20)),
-            ["image"] = VisionValue.Image(VisionStudio.Engine.Camera.VisionImage.Own(image.Clone()))
+            ["image"] = VisionValue.Image(VisionStudio.Imaging.VisionImage.Own(image.Clone()))
         });
 
         var first = await new DefectDatasetNode().ExecuteAsync(inputs(),
@@ -347,7 +347,7 @@ public sealed class BatchDefectAnalysisTests
                     Ctx(new()
                     {
                         ["detections"] = Dets(Det(0, 10, 10, 20, 16)),
-                        ["image"] = VisionValue.Image(VisionStudio.Engine.Camera.VisionImage.Own(image.Clone()))
+                        ["image"] = VisionValue.Image(VisionStudio.Imaging.VisionImage.Own(image.Clone()))
                     }),
                     Def("defect.dataset", JsonSerializer.Serialize(new { dataset = "unit", directory, conflictPolicy = "overwrite" })),
                     CancellationToken.None));

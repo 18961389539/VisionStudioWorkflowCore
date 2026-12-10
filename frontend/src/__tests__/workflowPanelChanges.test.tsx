@@ -5,9 +5,9 @@ import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkflowModulePanel from '../components/WorkflowModulePanel';
 import ParameterTuningPanel from '../components/ParameterTuningPanel';
-import { useWorkflowChanges } from '../useWorkflowChanges';
-import { fallbackCatalog } from '../catalog';
-import type { WorkflowModuleDescriptor, WorkflowPayload } from '../types';
+import { useWorkflowChanges } from '../hooks/useWorkflowChanges';
+import { fallbackCatalog } from '../domain/catalog';
+import type { WorkflowModuleDescriptor, WorkflowPayload } from '../domain/types';
 
 const workflow: WorkflowPayload = { id: 'designer', name: 'Designer', nodes: [{ id: 'source', name: 'Source', type: 'image.synthetic', parameters: { width: 320, height: 240 } }], edges: [] };
 const internal: WorkflowPayload = { ...workflow, id: 'module-workflow', name: 'Module Internal' };

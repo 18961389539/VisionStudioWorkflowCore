@@ -1,10 +1,10 @@
 import { useId } from 'react';
 import { Alert, Tag } from 'antd';
-import type { NodeCatalogItem, RunResult, VisionValueSnapshot } from '../types';
+import type { NodeCatalogItem, RunResult, VisionValueSnapshot } from '../domain/types';
 import ExecutionStatus from './ExecutionStatus';
 import MatchingAutoTuneReport from './MatchingAutoTuneReport';
 import { portDisplayName } from '../i18n/catalog';
-import { pickSummaryKeys } from '../summaryText';
+import { pickSummaryKeys } from '../domain/summaryText';
 
 const measurementNodeTypes = new Set(['feature.edgeSubpixel', 'measure.caliper', 'measure.caliperWidth', 'measure.contourThickness', 'measure.caliperLine', 'measure.caliperCircle', 'measure.profileFilter', 'measure.roughness']);
 const geometryResultNodeTypes = new Set(['image.crop', 'roi.transform', 'tolerance.stackup', ...measurementNodeTypes]);

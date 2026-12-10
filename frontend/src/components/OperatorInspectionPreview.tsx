@@ -1,11 +1,11 @@
 import { useCallback, useState } from 'react';
 import { Radio } from 'antd';
-import type { ContractDto, ProductionRuntimeStatus } from '../types';
-import { apiFetch } from '../apiClient';
-import { production, traces } from '../endpoints';
+import type { ContractDto, ProductionRuntimeStatus } from '../domain/types';
+import { apiFetch, readJsonResponse } from '../services/apiClient';
+import { production, traces } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
-import { useProductionPoll } from '../useProductionPoll';
-import { demoInspectionPreviews } from '../productionDemoData';
+import { useProductionPoll } from '../hooks/useProductionPoll';
+import { demoInspectionPreviews } from '../domain/productionDemoData';
 
 type Preview = ContractDto<'ProductionOperatorPreview'>;
 type View = 'latest' | 'ng';
@@ -64,9 +64,8 @@ function InspectionImage({ version, sessionStart, ngOnly, stationId }: { version
   const [unavailableImage, setUnavailableImage] = useState<string>();
   const read = useCallback(async (signal: AbortSignal) => {
     const response = await apiFetch(production.operatorPreview(ngOnly, stationId), { signal });
-    if (!response.ok) throw new Error(text('读取检验留图失败', 'Failed to read inspection image'));
     if (response.status === 204) return null;
-    const latest: Preview | null = await response.json();
+    const latest: Preview | null = await readJsonResponse(response, { errorLabel: text('读取检验留图失败', 'Failed to read inspection image') });
     if (!latest || typeof latest.runId !== 'string' || latest.jobVersion !== version ||
       !(Date.parse(latest.startedAt) >= Date.parse(sessionStart)) || (ngOnly && latest.disposition !== 'NG')) {
       throw new Error(text('检验留图与当前会话或筛选条件不符', 'Inspection image does not match the current session or filter'));

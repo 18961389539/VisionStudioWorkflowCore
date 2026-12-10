@@ -1,6 +1,6 @@
 using JLVisionLib;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 internal static class JLVisionPointFitting
 {

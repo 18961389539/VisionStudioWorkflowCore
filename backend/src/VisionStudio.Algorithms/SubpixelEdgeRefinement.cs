@@ -1,4 +1,4 @@
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>
 /// Pure subpixel edge refinement (HALCON edges_sub_pix idea, scoped): at an integer

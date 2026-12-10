@@ -1,8 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
-import { useRunController } from '../useRunController';
-import type { NodeCatalogItem, RunResult, WorkflowPayload } from '../types';
+import { useRunController } from '../hooks/useRunController';
+import type { NodeCatalogItem, RunResult, WorkflowPayload } from '../domain/types';
 
 const workflow: WorkflowPayload = { id: 'wf', name: 'test', nodes: [{ id: 'threshold', type: 'image.threshold', parameters: { threshold: 128 } }], edges: [] };
 const nodes: Node[] = [{ id: 'threshold', position: { x: 0, y: 0 }, data: { typeKey: 'image.threshold', parameters: { threshold: 128 } } }];

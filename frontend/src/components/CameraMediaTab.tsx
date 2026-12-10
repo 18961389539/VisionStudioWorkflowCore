@@ -8,8 +8,8 @@ import type { InputHTMLAttributes } from 'react';
 import type {
   MediaCollectionDescriptor, MediaItemDescriptor, MediaLibraryStatus,
   MediaLinkedSourceDescriptor, MediaIntegrityReport
-} from '../types';
-import { media } from '../endpoints';
+} from '../domain/types';
+import { media } from '../services/endpoints';
 import { formatBytes, labelColor, labelText } from './cameraPanelShared';
 
 const MEDIA_IMPORT_MAX_BATCH_FILES = 200;

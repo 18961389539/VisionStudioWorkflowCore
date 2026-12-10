@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Edge, Node } from '@xyflow/react';
-import { RUN_TIMEOUT_MS, useRunController } from '../useRunController';
-import type { NodeCatalogItem, RunResult, WorkflowPayload } from '../types';
+import { RUN_TIMEOUT_MS, useRunController } from '../hooks/useRunController';
+import type { NodeCatalogItem, RunResult, WorkflowPayload } from '../domain/types';
 
 const nodes: Node[] = [
   { id: 'source', position: { x: 0, y: 0 }, data: { typeKey: 'image.synthetic', status: 'idle' } },

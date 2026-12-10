@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runTimedAbortable, withRequestTimeout } from '../requestTimeout';
+import { runTimedAbortable, withRequestTimeout } from '../services/requestTimeout';
 import { deferred } from './fixtures/tuning';
 
 beforeEach(() => { vi.useFakeTimers(); });

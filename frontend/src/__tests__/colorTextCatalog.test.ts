@@ -1,9 +1,9 @@
 ﻿import { describe, expect, it } from 'vitest';
-import { fallbackCatalogRaw, makeDefaultParameters } from '../catalog';
+import { fallbackCatalogRaw, makeDefaultParameters } from '../domain/catalog';
 import { colorEnhancementDemo, textValidationDemo } from '../demos';
 import { localizeCatalog } from '../i18n/catalog';
-import { nodeCategory, searchTools } from '../toolboxModel';
-import { validateWorkflow } from '../validation';
+import { nodeCategory, searchTools } from '../editor/toolboxModel';
+import { validateWorkflow } from '../domain/validation';
 
 describe('color, enhancement and text tools', () => {
   it('provides localized merged tools with translated parameters and options', () => {

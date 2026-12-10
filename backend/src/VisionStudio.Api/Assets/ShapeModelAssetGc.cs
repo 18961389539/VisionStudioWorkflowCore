@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using VisionStudio.Abstractions;
 using VisionStudio.Api.Storage.EfCore;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Api;
 

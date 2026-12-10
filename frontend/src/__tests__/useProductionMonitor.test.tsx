@@ -1,10 +1,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useProductionMonitor } from '../useProductionMonitor';
-import { defaultProductionConfig as defaults } from '../productionConfig';
+import { useProductionMonitor } from '../hooks/useProductionMonitor';
+import { defaultProductionConfig as defaults } from '../domain/productionConfig';
 
 const { useMonitorSnapshot } = vi.hoisted(() => ({ useMonitorSnapshot: vi.fn() }));
-vi.mock('../useMonitorStream', () => ({ useMonitorSnapshot }));
+vi.mock('../hooks/useMonitorStream', () => ({ useMonitorSnapshot }));
 
 const status = { state: 'Stopped', productionLocked: false, cycleCount: 1, okCount: 1, ngCount: 0,
   errorCount: 0, consecutiveFailures: 0, watchdogTrips: 0, lastDurationMs: 0 };
@@ -61,7 +61,7 @@ describe('生产数据独立轮询', () => {
       : url.endsWith('/pending') ? ok(pending) : handler(url)));
     const { result } = mount();
     await flush();
-    expect(result.current.errors.config).toContain('invalid config body');
+    expect(result.current.errors.config).toContain('非 JSON 响应');
     expect(result.current.pending).toEqual(pending);
     expect(result.current.statusFresh).toBe(true);
   });

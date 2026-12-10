@@ -238,7 +238,11 @@ internal sealed class WorkerClient : IDisposable
                     KillWorker(message);
                     throw new InvalidOperationException(message);
                 }
-                if (!response.Success) throw new InvalidOperationException($"Plugin worker '{_pluginId}'[{_workerIndex}] failed: {response.Error}");
+                if (!response.Success)
+                {
+                    LogWorkerDiagnostics(response);
+                    throw new InvalidOperationException($"Plugin worker '{_pluginId}'[{_workerIndex}] failed: {response.Error}");
+                }
                 _lastError = null;
                 return new WorkerClientExchange(response, ipcTimer.Elapsed.TotalMilliseconds, _workerIndex);
             }
@@ -277,7 +281,11 @@ internal sealed class WorkerClient : IDisposable
             _lastError = null;
             await EnsureStartedAsync(cancellationToken);
             var response = await ExchangeNoLockAsync(new PluginWorkerRequest { Operation = "ping" }, _options.StartupTimeoutMs, cancellationToken);
-            if (!response.Success) throw new InvalidOperationException(response.Error ?? "Worker ping failed after restart.");
+            if (!response.Success)
+            {
+                LogWorkerDiagnostics(response);
+                throw new InvalidOperationException(response.Error ?? "Worker ping failed after restart.");
+            }
         }
         finally { _gate.Release(); }
     }
@@ -364,6 +372,13 @@ internal sealed class WorkerClient : IDisposable
             _circuitOpen = true;
             _lastError = $"Restart circuit opened after {_restartWindow.Count} starts in one minute.";
         }
+    }
+
+    /// <summary>堆栈只进受控日志：接口响应与运行结果只携带 response.Error。</summary>
+    private void LogWorkerDiagnostics(PluginWorkerResponse response)
+    {
+        if (!string.IsNullOrWhiteSpace(response.Diagnostics))
+            _logger.LogError("Plugin worker {PluginId}[{WorkerIndex}] diagnostic detail: {Diagnostics}", _pluginId, _workerIndex, response.Diagnostics);
     }
 
     private void KillWorker(string reason)

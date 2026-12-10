@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Abstractions;
 
 namespace VisionStudio.Engine.Nodes;

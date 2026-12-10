@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import NodeExecutionResult from '../components/NodeExecutionResult';
-import type { NodeCatalogItem, RunResult } from '../types';
+import type { NodeCatalogItem, RunResult } from '../domain/types';
 
 const catalog: NodeCatalogItem = {
   type: 'measure.caliperLine', displayName: '卡尺找线', category: 'Measurement', pluginId: 'builtin',

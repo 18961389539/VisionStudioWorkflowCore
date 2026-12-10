@@ -1,5 +1,5 @@
 using System.Text.RegularExpressions;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Engine;
 

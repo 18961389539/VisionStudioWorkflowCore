@@ -62,7 +62,8 @@ public static class PluginWorkerHost
             }
             catch (Exception ex)
             {
-                response = Failure(request, ex.ToString());
+                // 业务文案只回传 Message；完整堆栈放独立字段，由宿主写入受控诊断日志。
+                response = Failure(request, ex.Message, ex.ToString());
             }
 
             await PluginWorkerWire.WriteAsync(pipe, response, cancellationToken).ConfigureAwait(false);
@@ -153,12 +154,13 @@ public static class PluginWorkerHost
             WorkingSetBytes = Process.GetCurrentProcess().WorkingSet64
         };
 
-    private static PluginWorkerResponse Failure(PluginWorkerRequest request, string error) =>
+    private static PluginWorkerResponse Failure(PluginWorkerRequest request, string error, string? diagnostics = null) =>
         new()
         {
             RequestId = request.RequestId,
             Success = false,
             Error = error,
+            Diagnostics = diagnostics,
             WorkingSetBytes = Process.GetCurrentProcess().WorkingSet64
         };
 }

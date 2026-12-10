@@ -6,8 +6,8 @@
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ImageViewer, { buildCaliperCircleAngles, type MeasurementGeometry } from '../components/ImageViewer';
-import { circleArcSpan, effectiveSampleWidth, normalizeCaliperCircleArc, normalizeCaliperAngle } from '../caliperCircleSampling';
-import type { VisionRoi } from '../types';
+import { circleArcSpan, effectiveSampleWidth, normalizeCaliperCircleArc, normalizeCaliperAngle } from '../domain/caliperCircleSampling';
+import type { VisionRoi } from '../domain/types';
 import { imageView, overlays, stubResizeObserver } from './helpers/imageViewerHarness';
 
 vi.mock('react-konva', async () => await import('./helpers/konvaMock'));

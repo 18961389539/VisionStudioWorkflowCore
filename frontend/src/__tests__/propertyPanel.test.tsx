@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Node } from '@xyflow/react';
 import PropertyPanel from '../components/PropertyPanel';
-import type { NodeCatalogItem, VisionRoi } from '../types';
+import type { NodeCatalogItem, VisionRoi } from '../domain/types';
 
 // 脚本编辑器的预览面板逻辑与 CodeMirror 无关：用 textarea 替身避免 jsdom 缺少编辑器的
 // DOM 测量 API（ResizeObserver/布局），同时保留 value/onChange 契约。

@@ -1,13 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Alert, Button } from 'antd';
-import { apiJson } from './apiClient';
-import { apiUrl } from './endpoints';
-import { useSecurityAccount } from './security';
+import { apiJson } from './services/apiClient';
+import { apiUrl } from './services/endpoints';
+import { useSecurityAccount } from './services/security';
 import { useI18n } from './i18n/provider';
 import ErrorBoundary from './components/ErrorBoundary';
 
-const EditorShell = lazy(() => import('./EditorShell'));
-const ProductionShell = lazy(() => import('./ProductionShell'));
+const EditorShell = lazy(() => import('./editor/EditorShell'));
+const ProductionShell = lazy(() => import('./editor/ProductionShell'));
 const SpcDashboard = lazy(() => import('./components/SpcDashboard'));
 
 function LoadingView() {

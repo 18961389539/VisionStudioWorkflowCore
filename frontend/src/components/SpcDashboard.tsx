@@ -7,9 +7,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Drawer, Empty, InputNumber, Select, Space, Spin, Statistic, Table, Tag, Typography } from 'antd';
-import type { SpcAnalysis, SpcDatasetSummary } from '../types';
-import { apiJson, isAbortError } from '../apiClient';
-import { spc } from '../endpoints';
+import type { SpcAnalysis, SpcDatasetSummary } from '../domain/types';
+import { apiJson, isAbortError } from '../services/apiClient';
+import { spc } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 import type { MessageKey } from '../i18n';
 import SpcChart from './SpcChart';

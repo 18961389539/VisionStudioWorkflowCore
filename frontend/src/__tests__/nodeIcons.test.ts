@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { iconForNodeType, iconIdentityForNodeType, nodeIconCode, nodeIconPattern } from '../components/NodeCategoryIcon';
-import { fallbackCatalogRaw } from '../catalog';
-import { nodeCategory } from '../toolboxModel';
+import { fallbackCatalogRaw } from '../domain/catalog';
+import { nodeCategory } from '../editor/toolboxModel';
 
 describe('node icon mapping', () => {
   it('distinguishes the image tools that used to share one generic category icon', () => {

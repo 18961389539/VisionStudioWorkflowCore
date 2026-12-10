@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using VisionStudio.Abstractions;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>Native XLD boundary. Coordinates stay double precision; drawing alone may round pixels.</summary>
 internal static class JlContourCodec

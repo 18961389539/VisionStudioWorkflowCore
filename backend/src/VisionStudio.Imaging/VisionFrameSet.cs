@@ -1,6 +1,6 @@
 using VisionStudio.Abstractions;
 
-namespace VisionStudio.Engine.Camera;
+namespace VisionStudio.Imaging;
 
 /// <summary>
 /// Workflow-owned synchronized image set. The set owns every contained VisionImage and disposes them together.

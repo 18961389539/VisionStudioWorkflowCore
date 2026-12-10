@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { pinyinInitials, pinyinMatchRange } from '../pinyinSearch';
-import { searchTools } from '../toolboxModel';
-import type { NodeCatalogItem } from '../types';
+import { pinyinInitials, pinyinMatchRange } from '../domain/pinyinSearch';
+import { searchTools } from '../editor/toolboxModel';
+import type { NodeCatalogItem } from '../domain/types';
 
 const items: NodeCatalogItem[] = [
   { type: 'match.shape', displayName: '形状匹配', category: 'Feature', pluginId: 'builtin', inputs: [], outputs: [], parameters: [] },

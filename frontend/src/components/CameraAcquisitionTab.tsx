@@ -1,6 +1,6 @@
 import type { FormInstance } from 'antd';
 import { Alert, Button, Empty, Form, InputNumber, Select, Space, Statistic, Tag, Typography } from 'antd';
-import type { CameraDescriptor, CameraOutputPixelFormat, CameraSettings, CameraTriggerMode } from '../types';
+import type { CameraDescriptor, CameraOutputPixelFormat, CameraSettings, CameraTriggerMode } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { acquisitionColor, stateColor } from './cameraPanelShared';
 

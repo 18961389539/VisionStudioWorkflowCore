@@ -10,7 +10,7 @@ import { circleRadiusHandle, pointInsidePolygon, pointInsideRoi, polygonPreviewP
 import { hitMeasurementHandle, hitRoiHandle, screenToImage } from './imageViewerHitTest';
 import type { CaliperDiagnosticSelection, Point, ToolMode, ViewState } from './imageViewerTypes';
 import type { MeasurementGeometry } from './imageViewerUtils';
-import type { VisionRoi } from '../types';
+import type { VisionRoi } from '../domain/types';
 
 export function useViewerCursorStyle({
   caliperDiagnosticSelection,

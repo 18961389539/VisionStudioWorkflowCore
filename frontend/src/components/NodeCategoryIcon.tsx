@@ -1,4 +1,4 @@
-import { nodeCategory } from '../toolboxModel';
+import { nodeCategory } from '../editor/toolboxModel';
 import { nodeIconCodes } from '../generated/nodeIconCodes';
 
 type NodeIconName =

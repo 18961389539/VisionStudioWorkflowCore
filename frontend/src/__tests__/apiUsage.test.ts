@@ -21,9 +21,6 @@ const HARDCODED_API_PATH_BASELINE = 0;
  * 以及 DataErrorAlert 文档里引用的反例。修好一处就要同步删掉对应白名单，否则测试会失败。
  */
 const SILENT_FAILURE_ALLOWLIST: Record<string, string> = {
-  '/src/components/CalibrationIntrinsicsWizard.tsx': '补全提示是附加信息，失败不打断标定向导',
-  '/src/components/useNodeConfigurationDialogModel.ts': '节点耗时提示是附加信息，失败不打断配置',
-  '/src/components/WorkflowModulePanel.tsx': '模块详情失败时退回摘要，下次打开重试',
   '/src/components/DataErrorAlert.tsx': '组件文档中引用的反例'
 };
 

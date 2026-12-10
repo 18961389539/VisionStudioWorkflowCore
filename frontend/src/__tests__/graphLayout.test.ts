@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Edge, Node } from '@xyflow/react';
-import { computeAutoLayoutPositions } from '../graphLayout';
+import { computeAutoLayoutPositions } from '../editor/graphLayout';
 
 const node = (id: string, x = 0, y = 0): Node => ({ id, position: { x, y }, data: {} });
 const edge = (id: string, source: string, target: string): Edge => ({ id, source, target });

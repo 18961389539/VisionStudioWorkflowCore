@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Runtime.InteropServices;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
 
 namespace VisionStudio.Engine.Nodes;

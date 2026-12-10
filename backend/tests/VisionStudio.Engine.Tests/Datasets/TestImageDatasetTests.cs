@@ -1,6 +1,6 @@
 using System.Text.Json;
 using OpenCvSharp;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
 using VisionStudio.Engine.Nodes;
 

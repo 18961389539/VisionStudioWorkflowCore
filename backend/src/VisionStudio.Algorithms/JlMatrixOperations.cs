@@ -1,7 +1,7 @@
 using System.Text.Json;
 using JLVisionLib;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>矩阵算子入参：A/B 两个矩阵（JSON 二维数组）+ 标量与模式。</summary>
 public sealed class JlMatrixArgs

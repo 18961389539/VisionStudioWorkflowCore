@@ -1,8 +1,8 @@
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 // 2026-11-13 从 Execute 的 138-290 行抽出参数解析，纯移动：默认值、钳制范围、异常消息与读取顺序均未改。
 // 读取仍在本文件（JLVisionMatching*.cs 家族）内，static-audit 的参数契约按 glob 聚合。

@@ -1,6 +1,6 @@
 using JLVisionLib;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
 
 namespace VisionStudio.Engine.Nodes;

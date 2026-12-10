@@ -2,11 +2,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SecurityAdminPanel from '../components/SecurityAdminPanel';
 import DiagnosticsPanel from '../components/DiagnosticsPanel';
-import { buildPaletteTargets, buildToolMenuItems, runPaletteCommand } from '../appEditorMenus';
+import { buildPaletteTargets, buildToolMenuItems, runPaletteCommand } from '../editor/appEditorMenus';
 
 const securityMock = vi.fn();
 
-vi.mock('../security', () => ({
+vi.mock('../services/security', () => ({
   useSecurityAccount: () => securityMock(),
 }));
 

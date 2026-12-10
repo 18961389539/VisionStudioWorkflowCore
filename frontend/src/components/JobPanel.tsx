@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Divider, Dropdown, Empty, Form, Input, InputNumber, Menu, Modal, Segmented, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Typography, message } from 'antd';
 import type { MenuProps } from 'antd';
-import type { JobDescriptor, JobVersionDiff, JobVersionSnapshot, NodeCatalogItem, ResolvedRecipeParameterization, RunResult, RuntimeDependencyValidation, ValidationCandidateInfo, WorkflowPayload } from '../types';
+import type { JobDescriptor, JobVersionDiff, JobVersionSnapshot, NodeCatalogItem, ResolvedRecipeParameterization, RunResult, RuntimeDependencyValidation, ValidationCandidateInfo, WorkflowPayload } from '../domain/types';
 import RecipePublicationDialog, { type PublicationTarget } from './RecipePublicationDialog';
-import { responseErrorMessage } from '../apiErrors';
-import { useWorkflowImport } from '../useWorkflowImport';
-import type { PrepareWorkflowChange } from '../useWorkflowChanges';
-import { apiFetch, isTimeoutError } from '../apiClient';
-import { jobs as jobEndpoints, apiUrl } from '../endpoints';
+import { useWorkflowImport } from '../hooks/useWorkflowImport';
+import type { PrepareWorkflowChange } from '../hooks/useWorkflowChanges';
+import { apiJson, isTimeoutError } from '../services/apiClient';
+import { jobs as jobEndpoints, apiUrl } from '../services/endpoints';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import { localizeNodeType } from '../i18n/catalog';
@@ -37,10 +36,8 @@ function stringifyEntries(entries: DraftEntry[]) {
 }
 
 async function loadVersionSnapshot(jobId: string, version: number): Promise<JobVersionSnapshot> {
-  const response = await apiFetch(jobEndpoints.version(jobId, version));
-  // 先判状态再解析：网关返回 HTML 错误页时 json() 会抛 "Unexpected token '<'"，操作员看到的是 JS 解析错误。
-  if (!response.ok) throw new Error(await responseErrorMessage(response, `读取配方 V${version} 工作流失败`));
-  const data = await response.json();
+  // 助手内部先判状态再解析：网关返回 HTML 错误页时给出明确文案，而不是 "Unexpected token '<'"。
+  const data = await apiJson<JobVersionSnapshot>(jobEndpoints.version(jobId, version), { errorLabel: `读取配方 V${version} 工作流失败` });
   if (data?.jobId !== jobId || data.version !== version || !data.workflow || !Array.isArray(data.workflow.nodes) || !Array.isArray(data.workflow.edges))
     throw new Error(`配方 V${version} 工作流响应无效`);
   return data as JobVersionSnapshot;
@@ -174,9 +171,7 @@ export default function JobPanel({ open, onClose, workflow, prepareWorkflowChang
     setLoading(true);
     setLoadError(undefined);
     try {
-      const jobsRes = await apiFetch(jobEndpoints.list, { signal: controller.signal });
-      if (!jobsRes.ok) throw new Error(await responseErrorMessage(jobsRes, '配方列表加载失败，请重试。'));
-      const nextJobs: JobDescriptor[] = await jobsRes.json();
+      const nextJobs = await apiJson<JobDescriptor[]>(jobEndpoints.list, { signal: controller.signal, errorLabel: '配方列表加载失败，请重试。' });
       if (!activeRef.current || generation !== listGenerationRef.current || controller.signal.aborted) return;
       if (!Array.isArray(nextJobs)) throw new Error('配方列表响应无效，请重试。');
       setJobs(nextJobs);
@@ -216,13 +211,10 @@ export default function JobPanel({ open, onClose, workflow, prepareWorkflowChang
     setRecipeParams('{}'); setBindings({}); setResolved(undefined); setBaseWorkflowId(undefined); setBaseWorkflowRecipeId(undefined); setBaseWorkflowVersion(undefined);
     void (async () => {
       try {
-        const requests = [
-          apiFetch(jobEndpoints.parameters(selectedJobId), { signal: controller.signal }),
-          apiFetch(apiUrl(`jobs/${encodeURIComponent(selectedJobId)}/versions/${selectedLatestVersion}/parameterization`), { signal: controller.signal })
-        ];
-        const responses = await Promise.all(requests);
-        if (responses.some((response) => !response.ok)) throw new Error('参数草稿加载失败，请重试。');
-        const [recipe, parameterization] = await Promise.all(responses.map((response) => response.json()));
+        const [recipe, parameterization] = await Promise.all([
+          apiJson<{ values?: Record<string, unknown> }>(jobEndpoints.parameters(selectedJobId), { signal: controller.signal, errorLabel: '参数草稿加载失败，请重试。' }),
+          apiJson<{ parameterBindings?: Record<string, string>; baseWorkflow?: { id?: string }; effectiveWorkflow?: { id?: string } }>(apiUrl(`jobs/${encodeURIComponent(selectedJobId)}/versions/${selectedLatestVersion}/parameterization`), { signal: controller.signal, errorLabel: '参数草稿加载失败，请重试。' })
+        ]);
         if (cancelled) return;
         setRecipeParams(JSON.stringify(recipe.values ?? {}, null, 2));
         setBindings(parameterization.parameterBindings ?? {});
@@ -239,14 +231,14 @@ export default function JobPanel({ open, onClose, workflow, prepareWorkflowChang
     if (selectedJobId === undefined) return;
     setCandidates([]); setCandidatesVersion(undefined); setDependency(undefined);
   }, [selectedJobId]);
-  const saveRecipeParameters = () => selected && invoke(async()=>{ const response=await apiFetch(jobEndpoints.parameters(selected.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:parseValues(recipeParams)})}); if(!response.ok) throw new Error(await responseErrorMessage(response, '保存配方参数失败')); const data=await response.json(); setRecipeParams(JSON.stringify(data.values,null,2)); messageApi.success('配方参数草稿已保存'); });
+  const saveRecipeParameters = () => selected && invoke(async()=>{ const data=await apiJson<{ values?: Record<string, unknown> }>(jobEndpoints.parameters(selected.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:parseValues(recipeParams)}),errorLabel:'保存配方参数失败'}); setRecipeParams(JSON.stringify(data.values,null,2)); messageApi.success('配方参数草稿已保存'); });
   const workflowMatchesSelectedRecipe = Boolean(selected
     && baseWorkflowRecipeId === selected.id
     && baseWorkflowVersion === selected.latestVersion
     && baseWorkflowId
     && workflow.id === baseWorkflowId);
   const canSaveSelectedVersion = workflowMatchesSelectedRecipe && !parameterLoading && !parameterError;
-  const resolveBindings = () => selected && workflowMatchesSelectedRecipe && invoke(async()=>{ const response=await apiFetch(jobEndpoints.resolve(selected.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workflow,bindings})}); if(!response.ok) throw new Error(await responseErrorMessage(response, '解析参数绑定失败')); const data:ResolvedRecipeParameterization & {detail?:string}=await response.json(); setResolved(data); messageApi.success(`已解析 ${data.bindingCount} 个绑定`); });
+  const resolveBindings = () => selected && workflowMatchesSelectedRecipe && invoke(async()=>{ const data=await apiJson<ResolvedRecipeParameterization>(jobEndpoints.resolve(selected.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workflow,bindings}),errorLabel:'解析参数绑定失败'}); setResolved(data); messageApi.success(`已解析 ${data.bindingCount} 个绑定`); });
   const openVersionValidation = (version: number) => selected && invoke(async () => {
     const snapshot = await loadVersionSnapshot(selected.id, version);
     onOpenValidation?.(snapshot.workflow, { jobId: selected.id, version });
@@ -258,26 +250,20 @@ export default function JobPanel({ open, onClose, workflow, prepareWorkflowChang
   };
 
   const createRecipe = () => invoke(async () => {
-    const response = await apiFetch(apiUrl('recipes'), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ name:name.trim(), description, workflow, changeNote:'Initial recipe version' }) });
-    if (!response.ok) throw new Error(await responseErrorMessage(response, t('job.error.createRecipe')));
-    const data = await response.json(); setSelectedId(data.id); setRecipeCreateOpen(false); setQuery(''); setStatusFilter('all'); setTab('versions'); messageApi.success('配方 V1 草稿已创建，验证通过后即可发布');
+    const data = await apiJson<{ id: string }>(apiUrl('recipes'), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ name:name.trim(), description, workflow, changeNote:'Initial recipe version' }), errorLabel: t('job.error.createRecipe') });
+    setSelectedId(data.id); setRecipeCreateOpen(false); setQuery(''); setStatusFilter('all'); setTab('versions'); messageApi.success('配方 V1 草稿已创建，验证通过后即可发布');
   });
   const saveVersion = () => selected && workflowMatchesSelectedRecipe && invoke(async () => {
-    const response = await apiFetch(jobEndpoints.versions(selected.id), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ workflow, note, parameterBindings:bindings }) });
-    if (!response.ok) throw new Error(await responseErrorMessage(response, t('job.error.saveVersion')));
-    const data = await response.json(); messageApi.success(t('job.draftCreated', { version: data.version }));
+    const data = await apiJson<{ version: number }>(jobEndpoints.versions(selected.id), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ workflow, note, parameterBindings:bindings }), errorLabel: t('job.error.saveVersion') });
+    messageApi.success(t('job.draftCreated', { version: data.version }));
   });
   const loadCandidates = (version:number) => selected && invoke(async () => {
-    const response = await apiFetch(jobEndpoints.validationCandidates(selected.id, version));
-    const data: ValidationCandidateInfo[] = await response.json();
-    if (!response.ok) throw new Error('查询验证记录失败');
+    const data = await apiJson<ValidationCandidateInfo[]>(jobEndpoints.validationCandidates(selected.id, version), { errorLabel: '查询验证记录失败' });
     setCandidates(data); setCandidatesVersion(version);
     if (!data.length) messageApi.info('没有与该版本工作流哈希匹配的已完成数据集验证记录');
   });
   const linkCandidate = (version:number, validationRunId:string) => selected && invoke(async () => {
-    const response = await apiFetch(jobEndpoints.validate(selected.id, version), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ validationRunId }) });
-    if (!response.ok) throw new Error(await responseErrorMessage(response, '关联验证记录失败'));
-    const data = await response.json();
+    const data = await apiJson<{ accepted: boolean; reason?: string }>(jobEndpoints.validate(selected.id, version), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ validationRunId }), errorLabel: '关联验证记录失败' });
     if (!data.accepted) throw new Error(`验证策略未通过：${data.reason}`); messageApi.success(`V${version} 已通过验证 · ${validationRunId.slice(0,12)}`);
   });
   const requestPublish = (version: number, rollback = false) => {
@@ -303,11 +289,9 @@ export default function JobPanel({ open, onClose, workflow, prepareWorkflowChang
   };
   const loadVersion = (version: number) => importVersion(version, false);
   const loadBaseVersion = (version: number) => importVersion(version, true);
-  const validateDependencies = () => selected && invoke(async () => { const response=await apiFetch(jobEndpoints.dependencies(selected.id)); if(!response.ok) throw new Error(await responseErrorMessage(response, '依赖校验失败')); const data:RuntimeDependencyValidation & {detail?:string}=await response.json(); setDependency(data); if(!data.compatible) throw new Error(data.drifts[0]?.message??'运行时依赖发生变化'); messageApi.success('运行时依赖一致'); });
+  const validateDependencies = () => selected && invoke(async () => { const data=await apiJson<RuntimeDependencyValidation>(jobEndpoints.dependencies(selected.id),{errorLabel:'依赖校验失败'}); setDependency(data); if(!data.compatible) throw new Error(data.drifts[0]?.message??'运行时依赖发生变化'); messageApi.success('运行时依赖一致'); });
   const runPublished = () => selected && invoke(async () => {
-    const response = await apiFetch(jobEndpoints.run(selected.id), { method: 'POST' });
-    if (!response.ok) throw new Error(await responseErrorMessage(response, t('job.error.runPublished')));
-    onRunResult(await response.json() as RunResult);
+    onRunResult(await apiJson<RunResult>(jobEndpoints.run(selected.id), { method: 'POST', errorLabel: t('job.error.runPublished') }));
     messageApi.success(t('job.publishedRunDone'));
   });
   const cloneRecipe = () => {
@@ -317,21 +301,17 @@ export default function JobPanel({ open, onClose, workflow, prepareWorkflowChang
   const submitClone = () => selected && invoke(async () => {
     const copyName = cloneDraft.name.trim();
     if (!copyName) return;
-    const response = await apiFetch(jobEndpoints.clone(selected.id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: copyName }) });
-    if (!response.ok) throw new Error(await responseErrorMessage(response, '复制配方失败'));
-    const data = await response.json();
+    const data = await apiJson<{ id: string }>(jobEndpoints.clone(selected.id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: copyName }), errorLabel: '复制配方失败' });
     setSelectedId(data.id);
     setCloneDraft({ open: false, name: '' });
     messageApi.success('配方已复制');
   });
   const showDiff = (from: number, to: number) => selected && invoke(async () => {
-    const [diffResponse, before, after] = await Promise.all([
-      apiFetch(jobEndpoints.diff(selected.id, from, to)),
+    const [data, before, after] = await Promise.all([
+      apiJson<JobVersionDiff>(jobEndpoints.diff(selected.id, from, to), { errorLabel: '版本差异比较失败' }),
       loadVersionSnapshot(selected.id, from),
       loadVersionSnapshot(selected.id, to)
     ]);
-    if (!diffResponse.ok) throw new Error(await responseErrorMessage(diffResponse, '版本差异比较失败'));
-    const data: JobVersionDiff & { detail?: string } = await diffResponse.json();
     if (data.jobId !== selected.id || data.fromVersion !== from || data.toVersion !== to || !Array.isArray(data.changes))
       throw new Error('版本差异响应与所选配方版本不匹配');
     const beforeNodes = new Map(before.workflow.nodes.map((node) => [node.id, node]));

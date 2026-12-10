@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Alert, Button, Checkbox, Input, message, Modal, Select, Space } from 'antd';
-import type { ProductionJobItem } from '../useProductionMonitor';
-import { useProductionActions } from '../useProductionActions';
-import { production } from '../endpoints';
+import type { ProductionJobItem } from '../hooks/useProductionMonitor';
+import { useProductionActions } from '../hooks/useProductionActions';
+import { production } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 import { isLayout, useOperatorLayout, widgetLabel, widgetLabels, type Layout, type Widget } from './OperatorDashboard';
 

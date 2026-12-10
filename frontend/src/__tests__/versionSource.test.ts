@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
-import { APP_VERSION } from '../version';
+import { APP_VERSION } from '../domain/version';
 
 /**
  * 产品版本号单一来源的棘轮（2026-10-25）：此前 WorkflowModulePanel 标题写死 V0.52、

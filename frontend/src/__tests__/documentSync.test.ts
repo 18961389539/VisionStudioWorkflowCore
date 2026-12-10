@@ -5,7 +5,7 @@ import {
   pickExpectedRevision,
   renameDecision,
   shouldApplySaveResult
-} from '../documentSync';
+} from '../domain/documentSync';
 
 // A03/A04/F05（2026-10-12 第三轮）验收场景的行为测试固化：
 // A→B→A、加载中编辑、探测覆盖确认/取消、迟到保存。

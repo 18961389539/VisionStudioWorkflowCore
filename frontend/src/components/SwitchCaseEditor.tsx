@@ -1,6 +1,6 @@
 import { Button, Input, Popconfirm, Space, Tag } from 'antd';
 import { useI18n } from '../i18n/provider';
-import { readEditableSwitchCases, SWITCH_CASE_PORTS } from '../switchPorts';
+import { readEditableSwitchCases, SWITCH_CASE_PORTS } from '../domain/switchPorts';
 
 type Props = {
   value: unknown;

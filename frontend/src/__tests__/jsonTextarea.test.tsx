@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JsonTextarea from '../components/JsonTextarea';
-import { isJsonParameter } from '../jsonExamples';
+import { isJsonParameter } from '../domain/jsonExamples';
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });

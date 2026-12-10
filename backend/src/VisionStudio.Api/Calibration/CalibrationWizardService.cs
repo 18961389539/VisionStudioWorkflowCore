@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
 using VisionStudio.Api.Infrastructure;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
 using VisionStudio.Engine.Nodes;
 

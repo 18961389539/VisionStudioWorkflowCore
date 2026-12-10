@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Button, Checkbox, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tabs, Tag, Typography, message
 } from 'antd';
-import type { ContractDto } from '../types';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { security } from '../endpoints';
+import type { ContractDto } from '../domain/types';
+import { apiFetch } from '../services/apiClient';
+import { responseErrorMessage } from '../services/apiErrors';
+import { security } from '../services/endpoints';
 import { localizeStatus } from '../i18n';
-import { useSecurityAccount } from '../security';
+import { useSecurityAccount } from '../services/security';
 
 type SecurityUserDto = ContractDto<'SecurityUserDto'>;
 type ServiceTokenDto = ContractDto<'ServiceTokenDto'>;

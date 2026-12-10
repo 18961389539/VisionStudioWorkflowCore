@@ -1,6 +1,6 @@
 import type { FormInstance } from 'antd';
 import { Alert, Button, Form, Input, InputNumber, Select, Space, Table, Tag, Typography } from 'antd';
-import type { CameraAdapterDescriptor, CameraDiscoveredDevice } from '../types';
+import type { CameraAdapterDescriptor, CameraDiscoveredDevice } from '../domain/types';
 
 export type VendorRegisterValues = {
   driver: string;

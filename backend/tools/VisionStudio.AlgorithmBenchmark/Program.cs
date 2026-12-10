@@ -2,8 +2,8 @@ using System.Diagnostics;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Algorithms;
-using VisionStudio.Engine.Camera;
+using VisionStudio.Algorithms;
+using VisionStudio.Imaging;
 using VisionStudio.Engine.Nodes;
 using VisionStudio.AlgorithmBenchmark;
 

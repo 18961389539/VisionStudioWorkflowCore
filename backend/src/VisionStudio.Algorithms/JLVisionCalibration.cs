@@ -1,7 +1,7 @@
 using JLVisionLib;
 using OpenCvSharp;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 internal sealed record FisheyeViewError(double Rms, double Max);
 internal sealed record FisheyeCalibrationResult(CameraCalibrationModel Model, IReadOnlyList<FisheyeViewError> ViewErrors);

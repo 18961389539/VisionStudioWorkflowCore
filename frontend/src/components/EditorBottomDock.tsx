@@ -8,10 +8,10 @@ import { memo, useMemo, useState } from 'react';
 import SplitHandle from './SplitHandle';
 import RunPanel from './RunPanel';
 import RunObservabilityPanel from './RunObservabilityPanel';
-import { LAYOUT_LIMITS, type LayoutState } from '../layout';
-import type { WorkflowIssue } from '../validation';
-import type { BottomTab } from '../useRunController';
-import type { RunResult } from '../types';
+import { LAYOUT_LIMITS, type LayoutState } from '../editor/layout';
+import type { WorkflowIssue } from '../domain/validation';
+import type { BottomTab } from '../hooks/useRunController';
+import type { RunResult } from '../domain/types';
 import { useI18n } from '../i18n/provider';
 
 type EditorBottomDockProps = {

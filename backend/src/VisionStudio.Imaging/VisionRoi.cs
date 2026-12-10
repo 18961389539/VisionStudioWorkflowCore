@@ -1,6 +1,6 @@
 using OpenCvSharp;
 
-namespace VisionStudio.Engine;
+namespace VisionStudio.Imaging;
 
 public static class VisionRoiOpenCvExtensions
 {

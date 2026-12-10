@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type Konva from 'konva';
-import { roiConfigurationIssue } from '../nodeConfigurationState';
+import { roiConfigurationIssue } from '../editor/nodeConfigurationState';
 import { useImagePixelSampler } from './useImagePixelSampler';
 import { clipSegmentToImage, useHtmlImage, readPixelated, persistPixelated } from './imageViewerUtils';
 import type { ImageViewerProps } from './imageViewerTypes';
@@ -13,7 +13,7 @@ import { ImageViewerReadout } from './ImageViewerReadout';
 import { ImageViewerDrawingHint } from './ImageViewerDrawingHint';
 import { useI18n } from '../i18n/provider';
 export type { MeasurementGeometry } from './imageViewerUtils';
-export { buildCaliperCircleAngles } from '../caliperCircleSampling';
+export { buildCaliperCircleAngles } from '../domain/caliperCircleSampling';
 
 export default function ImageViewer({
   previewUrl,

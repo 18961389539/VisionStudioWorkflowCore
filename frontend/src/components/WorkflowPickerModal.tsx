@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Popconfirm, Space, Table, Typography } from 'antd';
-import type { WorkflowDocumentSummary } from '../appEditorShared';
+import type { WorkflowDocumentSummary } from '../editor/appEditorShared';
 import { useI18n } from '../i18n/provider';
 
 type Props = {

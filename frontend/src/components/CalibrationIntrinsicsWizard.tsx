@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, InputNumber, Select, Space, Steps, Table, Tag, Typography, Upload, message } from 'antd';
-import type { CameraIntrinsicAssetDescriptor, CameraIntrinsicVersionSnapshot, CalibrationWizardHint, CalibrationWizardSession } from '../types';
-import { apiFetch, NO_TIMEOUT } from '../apiClient';
-import { responseErrorMessage, apiErrorMessage } from '../apiErrors';
+import type { CameraIntrinsicAssetDescriptor, CameraIntrinsicVersionSnapshot, CalibrationWizardHint, CalibrationWizardSession } from '../domain/types';
+import { apiJson, NO_TIMEOUT } from '../services/apiClient';
 import DataErrorAlert from './DataErrorAlert';
-import { calibration, cameraIntrinsics, cameras as cameraEndpoints } from '../endpoints';
+import { calibration, cameraIntrinsics, cameras as cameraEndpoints } from '../services/endpoints';
 
 type Props = {
   canApplyToSelectedNode: boolean;
@@ -73,12 +72,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
   useEffect(() => {
     void (async () => {
       try {
-        const response = await apiFetch(cameraEndpoints.list);
-        if (!response.ok) {
-          setLoadError(await responseErrorMessage(response, `读取相机列表失败（HTTP ${response.status}）`));
-          return;
-        }
-        const list = await response.json() as CameraListItem[];
+        const list = await apiJson<CameraListItem[]>(cameraEndpoints.list, { errorLabel: '读取相机列表失败' });
         setCameras(list);
         setLoadError(undefined);
         if (list[0]) setCameraId((current) => current || list[0].id);
@@ -90,12 +84,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
 
   const refreshIntrinsicAssets = async () => {
     try {
-      const response = await apiFetch(cameraIntrinsics.list);
-      if (!response.ok) {
-        setLoadError(await responseErrorMessage(response, `读取内参资产失败（HTTP ${response.status}）`));
-        return;
-      }
-      setIntrinsicAssets(await response.json() as CameraIntrinsicAssetDescriptor[]);
+      setIntrinsicAssets(await apiJson<CameraIntrinsicAssetDescriptor[]>(cameraIntrinsics.list, { errorLabel: '读取内参资产失败' }));
       setLoadError(undefined);
     } catch (error) {
       setLoadError(error instanceof Error ? `读取内参资产失败：${error.message}` : '读取内参资产失败：网络请求未完成');
@@ -155,11 +144,9 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     try {
       const body: Record<string, unknown> = { pattern, columns, rows, spacingMm, minBlurVariance, minCoverage };
       if (imageWidth && imageHeight) { body.imageWidth = imageWidth; body.imageHeight = imageHeight; }
-      const response = await apiFetch(calibration.wizardSessions, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      const data = await apiJson<CalibrationWizardSession>(calibration.wizardSessions, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), errorLabel: '创建向导会话失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '创建向导会话失败'));
       applySessionState(data);
       setSolveSummary(undefined);
       setViewStatsRows([]);
@@ -179,11 +166,9 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
         const form = new FormData();
         form.append('image', file);
         form.append('label', file.name);
-        const response = await apiFetch(calibration.wizardSessionViewFromImage(session.sessionId), {
-          method: 'POST', body: form
+        const data = await apiJson<CalibrationWizardSession>(calibration.wizardSessionViewFromImage(session.sessionId), {
+          method: 'POST', body: form, errorLabel: `图像 ${file.name} 检测失败`
         });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error ?? `图像 ${file.name} 检测失败`);
         current = data;
       }
       await refresh(current);
@@ -198,12 +183,10 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (!session) return messageApi.warning('请先创建会话');
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardSessionViews(session.sessionId), {
+      const data = await apiJson<CalibrationWizardSession>(calibration.wizardSessionViews(session.sessionId), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ calibrationDataJson: importJson, label: 'import' })
+        body: JSON.stringify({ calibrationDataJson: importJson, label: 'import' }), errorLabel: '导入失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '导入失败'));
       await refresh(data);
       await loadHints(data.sessionId);
       setStep(2);
@@ -215,14 +198,13 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
   const importDocument = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardSessionImport, {
+      const data = await apiJson<CalibrationWizardSession>(calibration.wizardSessionImport, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ documentJson }),
         // 会话文档带全部视图的图像数据，可能几十 MB。
-        timeoutMs: NO_TIMEOUT
+        timeoutMs: NO_TIMEOUT,
+        errorLabel: '会话文档导入失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '会话文档导入失败'));
       applySessionState(data);
       setSolveSummary((data.lastSolveSummary as Record<string, unknown> | null) ?? undefined);
       setStep(data.views?.length ? 2 : 1);
@@ -234,9 +216,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
 
   const loadHints = async (sessionId: string) => {
     try {
-      const response = await apiFetch(calibration.wizardSessionHints(sessionId));
-      if (!response.ok) return;
-      const data = await response.json();
+      const data = await apiJson<{ hints?: CalibrationWizardHint[] }>(calibration.wizardSessionHints(sessionId), { errorLabel: '读取标定建议失败' });
       setHints(Array.isArray(data.hints) ? data.hints : []);
     } catch { /* ignore */ }
   };
@@ -246,12 +226,16 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (!cameraId) return messageApi.warning('请选择相机');
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardSessionPreview(session.sessionId), {
+      const data = await apiJson<{
+        previewJpegBase64?: string;
+        quality?: { verdict?: string; reason?: string };
+        session?: CalibrationWizardSession;
+        hints?: CalibrationWizardHint[];
+        found?: boolean;
+      }>(calibration.wizardSessionPreview(session.sessionId), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cameraId, addIfAccepted, label: `cam-${cameraId}` })
+        body: JSON.stringify({ cameraId, addIfAccepted, label: `cam-${cameraId}` }), errorLabel: '相机预览检测失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '相机预览检测失败'));
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       if (typeof data.previewJpegBase64 === 'string') {
         const bytes = Uint8Array.from(atob(data.previewJpegBase64), (c) => c.charCodeAt(0));
@@ -270,11 +254,9 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (!session) return;
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardSessionViewEnabled(session.sessionId, index), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled })
+      const data = await apiJson<CalibrationWizardSession>(calibration.wizardSessionViewEnabled(session.sessionId, index), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }), errorLabel: '更新失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '更新失败'));
       await refresh(data);
       await loadHints(data.sessionId);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '更新失败'); }
@@ -285,9 +267,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (!session) return;
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardSessionView(session.sessionId, index), { method: 'DELETE' });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '删除失败'));
+      const data = await apiJson<CalibrationWizardSession>(calibration.wizardSessionView(session.sessionId, index), { method: 'DELETE', errorLabel: '删除失败' });
       await refresh(data);
       await loadHints(data.sessionId);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '删除失败'); }
@@ -298,11 +278,9 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (!session) return;
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardSessionDisableOutliers(session.sessionId), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ useSolveOutlier: true })
+      const data = await apiJson<CalibrationWizardSession>(calibration.wizardSessionDisableOutliers(session.sessionId), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ useSolveOutlier: true }), errorLabel: '禁用离群失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '禁用离群失败'));
       await refresh(data);
       messageApi.success('已禁用求解标记的离群/最差视图，请重新求解');
       setStep(3);
@@ -314,12 +292,15 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (!session) return;
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardSessionCalibrate(session.sessionId), {
+      const data = await apiJson<{
+        session: CalibrationWizardSession;
+        result: { viewStats?: unknown; rms?: unknown };
+        hints?: CalibrationWizardHint[];
+      }>(calibration.wizardSessionCalibrate(session.sessionId), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ maxViewRms, maxRms, maxPoseViewRms: cameraModel === 'telecentric' ? 0 : maxPoseViewRms, cameraModel, telecentricMagnification, telecentricPixelSizeUm })
+        body: JSON.stringify({ maxViewRms, maxRms, maxPoseViewRms: cameraModel === 'telecentric' ? 0 : maxPoseViewRms, cameraModel, telecentricMagnification, telecentricPixelSizeUm }),
+        errorLabel: '标定求解失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '标定求解失败'));
       applySessionState(data.session);
       setSolveSummary(data.result);
       setPinnedAssetId(undefined);
@@ -341,9 +322,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     setBusy(true);
     try {
       // 导出要回传全部视图图像（可能几十 MB）。
-      const response = await apiFetch(calibration.wizardSessionExport(session.sessionId), { timeoutMs: NO_TIMEOUT });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '导出失败'));
+      const data = await apiJson<{ document?: unknown; hints?: CalibrationWizardHint[] }>(calibration.wizardSessionExport(session.sessionId), { timeoutMs: NO_TIMEOUT, errorLabel: '导出失败' });
       const sourceDocument = data.document && typeof data.document === 'object' ? data.document as Record<string, unknown> : {};
       const exportedDocument = {
         ...sourceDocument,
@@ -372,9 +351,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
       const body = existing
         ? { sessionId: session.sessionId, note: `Wizard save ${new Date().toISOString()}` }
         : { sessionId: session.sessionId, id: intrinsicAssetId.trim(), name: intrinsicAssetName.trim(), description: 'Camera intrinsic model with source wizard views', note: 'Initial intrinsic calibration' };
-      const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await response.json() as Record<string, unknown>;
-      if (!response.ok) throw new Error(apiErrorMessage(data, '保存相机内参资产失败'));
+      const data = await apiJson<Record<string, unknown>>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), errorLabel: '保存相机内参资产失败' });
       const version = Number(data.version ?? data.latestVersion ?? 0);
       if (!Number.isInteger(version) || version < 1) throw new Error('服务端未返回有效版本号');
       setPinnedAssetId(intrinsicAssetId.trim());
@@ -389,14 +366,10 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
   const loadIntrinsicVersion = async (id: string, version: number) => {
     setBusy(true);
     try {
-      const response = await apiFetch(cameraIntrinsics.version(id, String(version)));
-      const snapshot = await response.json() as CameraIntrinsicVersionSnapshot & { error?: string };
-      if (!response.ok) throw new Error(snapshot.error ?? '加载相机内参版本失败');
-      const importResponse = await apiFetch(calibration.wizardSessionImport, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentJson: snapshot.sourceDocumentJson })
+      const snapshot = await apiJson<CameraIntrinsicVersionSnapshot>(cameraIntrinsics.version(id, String(version)), { errorLabel: '加载相机内参版本失败' });
+      const restored = await apiJson<CalibrationWizardSession>(calibration.wizardSessionImport, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentJson: snapshot.sourceDocumentJson }), errorLabel: '恢复标定源视图失败'
       });
-      const restored = await importResponse.json() as CalibrationWizardSession & { error?: string };
-      if (!importResponse.ok) throw new Error(restored.error ?? '恢复标定源视图失败');
       let summary: Record<string, unknown> = {};
       try { summary = JSON.parse(snapshot.summaryJson) as Record<string, unknown>; } catch { /* checksum validation already rejects invalid saved JSON */ }
       applySessionState(restored);
@@ -421,9 +394,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
       const url = rollback
         ? cameraIntrinsics.rollback(id, String(version))
         : cameraIntrinsics.publish(id, String(version));
-      const response = await apiFetch(url, { method: 'POST' });
-      const data = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(apiErrorMessage(data, '发布相机内参版本失败'));
+      await apiJson<unknown>(url, { method: 'POST', errorLabel: '发布相机内参版本失败' });
       await refreshIntrinsicAssets();
       messageApi.success(`${rollback ? '已回滚' : '已发布'}相机内参资产 ${id} V${version}`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '发布失败'); }
@@ -435,9 +406,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     setBusy(true);
     try {
       // 导出要回传全部视图图像（可能几十 MB）。
-      const response = await apiFetch(calibration.wizardSessionExport(session.sessionId), { timeoutMs: NO_TIMEOUT });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '导出失败'));
+      const data = await apiJson<{ calibrationDataJson?: string; calibrationJson?: string }>(calibration.wizardSessionExport(session.sessionId), { timeoutMs: NO_TIMEOUT, errorLabel: '导出失败' });
       if (selectedNodeType === 'calibration.cameraIntrinsics') {
         onApplyToSelectedNode({ calibrationDataJson: data.calibrationDataJson ?? '', cameraModel, maxViewRms, maxRms, maxPoseViewRms: cameraModel === 'telecentric' ? 0 : maxPoseViewRms, telecentricMagnification, telecentricPixelSizeUm });
         messageApi.success('已将视图 JSON 应用到相机内参节点');

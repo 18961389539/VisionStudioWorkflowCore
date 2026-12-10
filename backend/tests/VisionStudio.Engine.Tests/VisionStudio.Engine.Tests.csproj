@@ -24,6 +24,9 @@
     <ProjectReference Include="..\..\src\VisionStudio.Plugin.Sample\VisionStudio.Plugin.Sample.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Using Include="VisionStudio.Imaging" />
+  </ItemGroup>
+  <ItemGroup>
     <Content Include="..\..\..\samples\*.json" Link="samples\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- 测试图片数据集：由 samples/test_images/manifest.json 描述期望结果（见 TestImageDatasetTests）。 -->
     <Content Include="..\..\..\samples\test_images\**\*.png" Link="samples\test_images\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

@@ -7,10 +7,10 @@ import { csharp } from '@codemirror/legacy-modes/mode/clike';
 import { forceLinting, linter, type Diagnostic } from '@codemirror/lint';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, hoverTooltip, keymap } from '@codemirror/view';
-import { apiJson, isAbortError } from '../apiClient';
-import { scripts } from '../endpoints';
-import { scriptDocAt, signatureAt, type SignatureHint } from '../scriptSignature';
-import { useThemeMode } from '../theme';
+import { apiJson, isAbortError } from '../services/apiClient';
+import { scripts } from '../services/endpoints';
+import { scriptDocAt, signatureAt, type SignatureHint } from '../domain/scriptSignature';
+import { useThemeMode } from '../editor/theme';
 
 export type ScriptDiagnostic = {
   line: number;

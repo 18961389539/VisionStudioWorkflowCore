@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isMigratedNodeType, migrateNodeType } from '../legacyNodes';
-import { fallbackCatalog } from '../catalog';
+import { isMigratedNodeType, migrateNodeType } from '../domain/legacyNodes';
+import { fallbackCatalog } from '../domain/catalog';
 
 /** 已物理合并的旧节点：前端加载期必须把它们改写成规范类型 + 参数。 */
 const mergedTypes = [

@@ -1,7 +1,7 @@
 using JLVisionLib;
 using VisionStudio.Abstractions;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>几何计算条目的参数包：四条线的端点、两个半径、角度与标量。</summary>
 public sealed class JlGeometryArgs

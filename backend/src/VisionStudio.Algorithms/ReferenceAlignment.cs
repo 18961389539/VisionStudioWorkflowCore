@@ -1,6 +1,6 @@
 using OpenCvSharp;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>Golden-template registration helpers for defect.referenceCompare.
 /// Translation search (MAD) and least-squares gain/offset fitting remain managed C# —

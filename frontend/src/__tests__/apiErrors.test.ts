@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiErrorMessage, parseProblemMessage, problemFromPayload, responseErrorMessage } from '../apiErrors';
+import { apiErrorMessage, parseProblemMessage, problemFromPayload, responseErrorMessage } from '../services/apiErrors';
 
 beforeEach(() => { localStorage.clear(); });
 

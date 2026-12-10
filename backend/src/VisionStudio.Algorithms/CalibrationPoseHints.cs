@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>
 /// Rule-based next-pose hints for the intrinsics wizard. No ML: inspect coverage

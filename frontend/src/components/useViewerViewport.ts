@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { VisionRoi } from '../types';
+import type { VisionRoi } from '../domain/types';
 import { clamp, clipSegmentToImage, roiBounds } from './imageViewerUtils';
 import type { MeasurementGeometry } from './imageViewerUtils';
 import type { ViewState } from './imageViewerTypes';

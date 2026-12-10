@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Alert, Button } from 'antd';
-import { useEditorLayout, useEditorRun } from '../editorContexts';
+import { useEditorLayout, useEditorRun } from '../editor/editorContexts';
 import { useI18n } from '../i18n/provider';
 
 export default memo(function CanvasDraftRecovery() {

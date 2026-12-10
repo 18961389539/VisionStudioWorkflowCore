@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { fallbackCatalogRaw, makeDefaultParameters } from '../catalog';
+import { fallbackCatalogRaw, makeDefaultParameters } from '../domain/catalog';
 import { smallFeatureDemo, regionShapeDemo } from '../demos';
 import { localizeCatalog } from '../i18n/catalog';
-import { nodeCategory, searchTools } from '../toolboxModel';
-import { validateWorkflow } from '../validation';
+import { nodeCategory, searchTools } from '../editor/toolboxModel';
+import { validateWorkflow } from '../domain/validation';
 
 describe('small features and region shapes', () => {
   it('provides five localized tools, parameters and enum choices', () => {

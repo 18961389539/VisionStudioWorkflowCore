@@ -1,10 +1,10 @@
 import { memo } from 'react';
 import { Button, Segmented } from 'antd';
 import type { FitViewOptions } from '@xyflow/react';
-import { useEditorLayout } from '../editorContexts';
+import { useEditorLayout } from '../editor/editorContexts';
 import { useI18n } from '../i18n/provider';
-import { CANVAS_FIT_PADDING } from '../appEditorShared';
-import type { LayoutPreset } from '../layout';
+import { CANVAS_FIT_PADDING } from '../editor/appEditorShared';
+import type { LayoutPreset } from '../editor/layout';
 
 type Props = { hasNodes: boolean; anyBusy: boolean; autoLayout?: () => void; fitView: (options?: FitViewOptions) => Promise<boolean> };
 

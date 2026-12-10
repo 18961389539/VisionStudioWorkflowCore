@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from 'vitest';
-import { fallbackCatalogRaw } from '../catalog';
+import { fallbackCatalogRaw } from '../domain/catalog';
 import { localizeCatalog } from '../i18n/catalog';
 
 /**

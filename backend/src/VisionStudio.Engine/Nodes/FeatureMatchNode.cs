@@ -5,9 +5,9 @@ using System.Text;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
-using static VisionStudio.Engine.Algorithms.FeatureMatchingAlgorithms;
+using static VisionStudio.Algorithms.FeatureMatchingAlgorithms;
 
 namespace VisionStudio.Engine.Nodes;
 

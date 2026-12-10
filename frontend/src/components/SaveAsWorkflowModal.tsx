@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Input, Modal, Space, Typography } from 'antd';
-import { isValidWorkflowId, suggestWorkflowId } from '../workflowDocument';
+import { isValidWorkflowId, suggestWorkflowId } from '../domain/workflowDocument';
 import { useI18n } from '../i18n/provider';
 
 type Props = {

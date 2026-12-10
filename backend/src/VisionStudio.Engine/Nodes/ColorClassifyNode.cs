@@ -3,7 +3,7 @@ using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
 using VisionStudio.Engine.Camera;
-using static VisionStudio.Engine.Algorithms.ColorClassificationAlgorithms;
+using static VisionStudio.Algorithms.ColorClassificationAlgorithms;
 
 namespace VisionStudio.Engine.Nodes;
 

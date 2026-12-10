@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { demoInspectionPreviews, demoRecipeDeliveries, demoStationRollouts, demoStations } from '../productionDemoData';
-import { stationRolloutState } from '../stationRolloutStatus';
+import { demoInspectionPreviews, demoRecipeDeliveries, demoStationRollouts, demoStations } from '../domain/productionDemoData';
+import { stationRolloutState } from '../domain/stationRolloutStatus';
 
 describe('production simulation data', () => {
   it('covers healthy, awaiting-switch and unavailable stations', () => {

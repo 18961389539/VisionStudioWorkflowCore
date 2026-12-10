@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { apiErrorMessage } from '../apiErrors';
 import { Alert, Button, Input, InputNumber, Select, Space, Steps, Table, Tag, Typography, message } from 'antd';
-import type { HandEye3DCalibrationAssetDescriptor, HandEye3DCalibrationVersionSnapshot, HandEye3DWizardSessionDocument, HandEye3DWizardSessionSummary } from '../types';
-import { apiFetch } from '../apiClient';
-import { calibration, handEye3DCalibrations } from '../endpoints';
+import type { HandEye3DCalibrationAssetDescriptor, HandEye3DCalibrationVersionSnapshot, HandEye3DWizardSessionDocument, HandEye3DWizardSessionSummary } from '../domain/types';
+import { apiJson } from '../services/apiClient';
+import { calibration, handEye3DCalibrations } from '../services/endpoints';
 import { download, splitNumericRows } from './handEyeWizardShared';
 
 type Props = {
@@ -185,17 +184,15 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
 
   const refreshSessions = async () => {
     try {
-      const response = await apiFetch(calibration.wizardHandEye3DSessions);
-      const data = await response.json();
-      if (response.ok && Array.isArray(data)) setSessions(data as HandEye3DWizardSessionSummary[]);
+      const data = await apiJson<HandEye3DWizardSessionSummary[]>(calibration.wizardHandEye3DSessions, { errorLabel: '读取三维手眼会话列表失败' });
+      if (Array.isArray(data)) setSessions(data);
     } catch { /* best-effort */ }
   };
 
   const refreshAssets = async () => {
     try {
-      const response = await apiFetch(handEye3DCalibrations.list);
-      const data = await response.json();
-      if (response.ok && Array.isArray(data)) setAssets(data as HandEye3DCalibrationAssetDescriptor[]);
+      const data = await apiJson<HandEye3DCalibrationAssetDescriptor[]>(handEye3DCalibrations.list, { errorLabel: '读取三维手眼资产列表失败' });
+      if (Array.isArray(data)) setAssets(data);
     } catch { /* best-effort */ }
   };
 
@@ -207,16 +204,15 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
     catch (error) { messageApi.error(error instanceof Error ? error.message : '矩阵格式无效'); return; }
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardHandEye3DSolve, {
+      const data = await apiJson<Record<string, unknown>>(calibration.wizardHandEye3DSolve, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           samplesJson, mode, method, maxTranslationError, maxRotationErrorDeg, rotationWeight,
           sourceFrame, targetFrame, unit, outlierRejection, crossCheckMethod, minTranslationSpan
-        })
+        }),
+        errorLabel: '三维手眼求解失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '三维手眼求解失败'));
       setResult(data);
       try { setResiduals(JSON.parse(String(data.sampleResidualsJson ?? '[]')) as Residual[]); }
       catch { setResiduals([]); }
@@ -238,7 +234,7 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
 
   const saveSession = async (): Promise<string | undefined> => {
     const name = sessionName.trim() || `三维手眼会话 ${new Date().toLocaleString()}`;
-    const response = await apiFetch(calibration.wizardHandEye3DSessions, {
+    const data = await apiJson<HandEye3DWizardSessionDocument>(calibration.wizardHandEye3DSessions, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -246,10 +242,9 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
         outlierRejection, crossCheckMethod, maxTranslationError, maxRotationErrorDeg, minTranslationSpan,
         sourceFrame, targetFrame, unit,
         lastSolveSummaryJson: result?.summary ? JSON.stringify(result.summary) : null
-      })
+      }),
+      errorLabel: '保存会话失败'
     });
-    const data = await response.json() as HandEye3DWizardSessionDocument & { error?: string };
-    if (!response.ok) throw new Error(apiErrorMessage(data, '保存会话失败'));
     setSessionId(data.sessionId);
     setSessionName(data.name);
     await refreshSessions();
@@ -284,9 +279,7 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
   const loadSession = async (id: string) => {
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardHandEye3DSession(id));
-      const data = await response.json() as HandEye3DWizardSessionDocument & { error?: string };
-      if (!response.ok) throw new Error(apiErrorMessage(data, '加载会话失败'));
+      const data = await apiJson<HandEye3DWizardSessionDocument>(calibration.wizardHandEye3DSession(id), { errorLabel: '加载会话失败' });
       applyDocument(data);
       setStep(1);
       messageApi.success(`已加载会话「${data.name}」`);
@@ -297,8 +290,7 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
   const deleteSession = async (id: string) => {
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardHandEye3DSession(id), { method: 'DELETE' });
-      if (!response.ok) throw new Error(apiErrorMessage(await response.json(), '删除会话失败'));
+      await apiJson<unknown>(calibration.wizardHandEye3DSession(id), { method: 'DELETE', errorLabel: '删除会话失败' });
       if (sessionId === id) { setSessionId(undefined); setSessionName(''); }
       await refreshSessions();
       messageApi.success('会话已删除');
@@ -334,9 +326,7 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
       const body = existing
         ? { sessionId: savedSessionId, note: `Wizard save ${new Date().toISOString()}` }
         : { sessionId: savedSessionId, id: assetId.trim(), name: assetName.trim(), description: 'SE(3) hand-eye calibration with pose-pair evidence', note: 'Initial 3D hand-eye calibration' };
-      const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await response.json() as Record<string, unknown>;
-      if (!response.ok) throw new Error(apiErrorMessage(data, '保存三维手眼资产失败'));
+      const data = await apiJson<Record<string, unknown>>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), errorLabel: '保存三维手眼资产失败' });
       const version = Number(data.version ?? data.latestVersion ?? 0);
       if (!Number.isInteger(version) || version < 1) throw new Error('服务端未返回有效版本号');
       setPinnedAssetId(assetId.trim());
@@ -350,9 +340,7 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
   const loadAssetVersion = async (id: string, version: number) => {
     setBusy(true);
     try {
-      const response = await apiFetch(handEye3DCalibrations.version(id, String(version)));
-      const snapshot = await response.json() as HandEye3DCalibrationVersionSnapshot & { error?: string };
-      if (!response.ok) throw new Error(snapshot.error ?? '加载三维手眼版本失败');
+      const snapshot = await apiJson<HandEye3DCalibrationVersionSnapshot>(handEye3DCalibrations.version(id, String(version)), { errorLabel: '加载三维手眼版本失败' });
       const document = JSON.parse(snapshot.sourceDocumentJson) as HandEye3DWizardSessionDocument;
       applyDocument(document);
       setAssetId(id);
@@ -369,9 +357,7 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
     setBusy(true);
     try {
       const url = rollback ? handEye3DCalibrations.rollback(id, String(version)) : handEye3DCalibrations.publish(id, String(version));
-      const response = await apiFetch(url, { method: 'POST' });
-      const data = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(apiErrorMessage(data, '发布三维手眼版本失败'));
+      await apiJson<unknown>(url, { method: 'POST', errorLabel: '发布三维手眼版本失败' });
       await refreshAssets();
       messageApi.success(`${rollback ? '已回滚' : '已发布'}三维手眼资产 ${id} V${version}`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '发布失败'); }

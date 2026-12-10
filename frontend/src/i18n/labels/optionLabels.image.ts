@@ -1,0 +1,324 @@
+// 从 catalogLabels.ts 按领域拆分（纯移动）。
+export const optionLabelsImage: Record<string, Record<string, Record<string, string>>> = {
+  'image.acquire': {
+    'frameMode': {
+      'Latest': '最新帧',
+      'Next': '下一帧',
+    },
+  },
+  'image.channel': {
+    'channel': {
+      'average': '通道均值灰度',
+      'blue': '蓝色',
+      'gray': '灰度',
+      'green': '绿色',
+      'hue': '色相',
+      'max': '通道最大值灰度',
+      'red': '红色',
+      'saturation': '饱和度',
+      'value': '明度',
+    },
+    'weights': {
+      'avg': '通道均值',
+      'bt601': 'BT.601 亮度',
+      'bt709': 'BT.709 亮度',
+    },
+  },
+  'image.clahe': {
+    'colorMode': {
+      'gray': '输出灰度',
+      'luminance': '仅亮度（保留彩色）',
+    },
+  },
+  'image.colorConvert': {
+    'channelOrder': {
+      'bgr': 'BGR 通道',
+      'rgb': 'RGB 通道',
+    },
+    'space': {
+      'hsv': 'HSV（角度、0–1、0–1）',
+      'lab': 'CIELAB（D65 白点）',
+      'rgb': 'sRGB（归一化 0–1）',
+    },
+  },
+  'image.contrastNormalize': {
+    'emptyPolicy': {
+      'fail': '失败',
+      'passthrough': '透传',
+    },
+  },
+  'image.convolve': {
+    'borderType': {
+      'constant': '常数 0',
+      'reflect': '镜像',
+      'reflect101': '镜像 101（默认）',
+      'replicate': '复制边缘',
+    },
+  },
+  'image.denoise': {
+    'mode': {
+      'auto': '自动（按通道数）',
+      'color': '彩色（BGR）',
+      'gray': '灰度',
+    },
+  },
+  "image.depthScale": {
+    "outputBits": {
+      "8": "8 位",
+      "16": "16 位",
+    },
+    "overflowPolicy": {
+      "fail": "选项：Fail before writing",
+      "saturate": "选项：Saturate explicitly",
+    },
+  },
+  "image.difference": {
+    "diagnosticsLevel": {
+      "minimal": "最小",
+      "standard": "标准",
+      "verbose": "详细",
+    },
+    "mode": {
+      "absolute": "绝对差分",
+      "normalized": "归一化差分",
+      "signed": "带符号差分（图像减参考图）",
+    },
+    "outputType": {
+      "byte": "8 位（饱和到 0..255）",
+      "real": "Float32（保留带符号值）",
+    },
+    "valueDomain": {
+      "output": "输出 representation",
+      "raw": "选项：Raw scaled difference",
+    },
+  },
+  'image.distanceTransform': {
+    'distanceType': {
+      'l1': '城市街区距离（L1）',
+      'l2': '欧氏距离（L2）',
+    },
+    'mode': {
+      'background': '掩膜外部（背景到前景）',
+      'foreground': '掩膜内部（前景到背景）',
+    },
+  },
+  'image.dynamicThreshold': {
+    'backgroundMode': {
+      'mean': '局部均值',
+      'median': '局部中值',
+    },
+    'outputMode': {
+      'mask': '掩膜图像',
+      'region': '区域',
+    },
+    'polarity': {
+      'both': '亮暗缺陷',
+      'bright': '亮缺陷',
+      'dark': '暗缺陷',
+    },
+  },
+  'image.fftFilter': {
+    'filter': {
+      'bandpass': '带通（只保留该周期）',
+      'bandstop': '带阻（去掉该周期）',
+      'highpass': '高通（保留细节）',
+      'lowpass': '低通（保留大结构）',
+    },
+    'outputMode': {
+      'filtered': '滤波结果',
+      'removed': '被滤掉的成分（输入 − 滤波）',
+    },
+  },
+  'image.filter': {
+    'borderType': {
+      'constant': '常量',
+      'default': '默认',
+      'reflect': '镜像',
+      'replicate': '复制边缘',
+      'wrap': '环绕',
+    },
+    'method': {
+      'gaussian': '高斯',
+      'median': '中值',
+    },
+  },
+  'image.flatFieldCorrect': {
+    'darkPolicy': {
+      'fail': '失败',
+      'skip': '跳过暗场',
+    },
+    'diagnosticsLevel': {
+      'minimal': '最小',
+      'standard': '标准',
+      'verbose': '详细',
+    },
+    'outputType': {
+      'byte': '8 位灰度（0–255）',
+      'real': '浮点灰度（不截断）',
+    },
+    'referenceMode': {
+      'gain': '仅增益',
+      'gainOffset': '增益+偏移',
+      'offset': '仅偏移',
+    },
+  },
+  'image.flip': {
+    'emptyPolicy': {
+      'fail': '失败',
+      'passthrough': '透传',
+    },
+    'mode': {
+      'both': '双向（等价旋转 180°）',
+      'horizontal': '水平（左右镜像）',
+      'vertical': '垂直（上下镜像）',
+    },
+  },
+  'image.fuse': {
+    'alignmentPolicy': {
+      'sameFrame': '要求同一图像坐标系',
+      'prealigned': '使用已配准输入',
+      'legacy': '兼容旧配方（跳过对齐校验）',
+    },
+    'mode': {
+      'max': '最大值（最亮）',
+      'mean': '均值（随机噪声 / √N）',
+      'median': '中值（去掉瞬时亮点）',
+      'min': '最小值（最暗）',
+    },
+    'sourceMode': {
+      'frameSet': '同步帧组',
+      'images': '图像端口（image1..image8）',
+    },
+  },
+  'image.gradient': {
+    'operator': {
+      'scharr': 'Scharr（3×3，旋转对称性更好）',
+      'sobel': 'Sobel 梯度',
+    },
+    'scaleMode': {
+      'none': '不缩放（原始值，按源位深饱和）',
+      'stretch': '按 P99 拉伸到 0..255',
+    },
+  },
+  'image.load': {
+    'colorMode': {
+      'color': '颜色',
+      'gray': '灰度',
+      'preserve': '保持原样',
+    },
+    'indexPolicy': {
+      'fail': '失败',
+      'wrap': '环绕',
+    },
+    'pathMode': {
+      'auto': '自动识别',
+      'directory': '目录',
+      'file': '文件',
+      'manifest': '已保存清单',
+    },
+  },
+  'image.morphology': {
+    'operation': {
+      'blackBottomHat': '黑底帽（暗特征）',
+      'close': '闭运算（先膨胀后腐蚀）',
+      'dilate': '膨胀',
+      'erode': '腐蚀',
+      'gradient': '梯度（局部灰度范围）',
+      'open': '开运算（先腐蚀后膨胀）',
+      'whiteTopHat': '白顶帽（亮特征）',
+    },
+    'shape': {
+      'cross': '十字',
+      'ellipse': '椭圆',
+      'rect': '矩形',
+    },
+  },
+  'image.perspective': {
+    'interpolation': {
+      'cubic': '三次插值',
+      'linear': '双线性',
+      'nearest': '最近邻',
+    },
+  },
+  'image.polarUnwrap': {
+    'direction': {
+      'clockwise': '顺时针',
+      'counterClockwise': '逆时针',
+    },
+    'interpolation': {
+      'cubic': '三次插值',
+      'linear': '双线性',
+      'nearest': '最近邻',
+    },
+  },
+  'image.reduceDomain': {
+    'emptyPolicy': {
+      'fail': '失败',
+      'passthrough': '透传',
+    },
+  },
+  'image.resize': {
+    'interpolation': {
+      'area': '面积',
+      'cubic': '三次插值',
+      'linear': '双线性',
+      'nearest': '最近邻',
+    },
+  },
+  'image.stitch': {
+    'mode': {
+      'panorama': '全景',
+      'scans': '文档扫描',
+    },
+    'sourceMode': {
+      'frameSet': '同步帧组',
+      'images': '图像端口（image1..image8）',
+    },
+  },
+  'image.synthetic': {
+    'placementMode': {
+      'fixed': '固定',
+      'randomEachRun': '每次运行随机',
+      'seededRandom': '固定种子随机',
+      'sequence': '按序移动',
+    },
+  },
+  'image.threshold': {
+    'inputBitDepth': {
+      '10': '10 位',
+      '12': '12 位',
+      '14': '14 位',
+      '16': '16 位',
+      '8': '8 位',
+      'auto': '自动（满 16 位）',
+    },
+    'method': {
+      'gaussian': '高斯',
+      'mean': '均值',
+    },
+    'mode': {
+      'adaptive': '自适应',
+      'manual': '手动',
+      'otsu': 'Otsu 自动',
+    },
+  },
+  'image.warpAffine': {
+    'interpolation': {
+      'linear': '双线性',
+      'nearest': '最近邻',
+    },
+  },
+  'image.whiteBalance': {
+    'mode': {
+      'grayWorld': '灰度世界（通道均值）',
+      'manual': '手动增益',
+      'whitePatch': '白块（亮部分位）',
+    },
+  },
+  "image.qualityMetrics": {
+    "uint16Alignment": {
+      "low": "选项：Low aligned (0..2^bits-1)",
+      "high": "选项：High aligned (left shifted)",
+    },
+  },
+};

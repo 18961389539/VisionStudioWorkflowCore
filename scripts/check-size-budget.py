@@ -34,6 +34,7 @@ def iter_sources() -> list[pathlib.Path]:
         "backend/src/**/*.cs",
         "frontend/src/**/*.ts",
         "frontend/src/**/*.tsx",
+        "frontend/src/**/*.css",
         "scripts/**/*.py",
         "scripts/**/*.ps1",
         "scripts/**/*.sh",

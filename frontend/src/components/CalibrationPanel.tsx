@@ -11,10 +11,9 @@ import type {
   CalibrationWorkspacePoint,
   CalibrationWorkspaceRequest,
   CalibrationWorkspaceResult
-} from '../types';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage, apiErrorMessage } from '../apiErrors';
-import { apiUrl, calibrations } from '../endpoints';
+} from '../domain/types';
+import { apiJson, apiJsonResult } from '../services/apiClient';
+import { apiUrl, calibrations } from '../services/endpoints';
 
 type Props = {
   open: boolean;
@@ -74,13 +73,13 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
 
   const refreshAssets = useCallback(async () => {
     try {
-      const response = await apiFetch(apiUrl('calibrations'));
-      if (!response.ok) {
+      const result = await apiJsonResult<CalibrationAssetDescriptor[]>(apiUrl('calibrations'), { errorLabel: '读取标定资产失败' });
+      if (!result.ok) {
         // 失败不能落成"没有资产"：保留上一次已知列表，同时给出可重试的原因。
-        setAssetError(await responseErrorMessage(response, `读取标定资产失败（HTTP ${response.status}）`));
+        setAssetError(result.message);
         return;
       }
-      setAssets(await response.json());
+      setAssets(result.data);
       setAssetError(undefined);
     } catch (error) {
       setAssetError(error instanceof Error ? `读取标定资产失败：${error.message}` : '读取标定资产失败：网络请求未完成');
@@ -92,11 +91,9 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
   const solve = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(apiUrl('calibration/solve'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(workspace)
+      const data = await apiJson<CalibrationWorkspaceResult>(apiUrl('calibration/solve'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(workspace), errorLabel: '标定计算失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '标定计算失败'));
       setResult(data);
       messageApi.success(`已使用 ${data.usedPointCount} 个点完成计算 · RMSE ${data.rmse.toFixed(4)} ${targetUnit}`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '标定计算失败'); }
@@ -106,12 +103,11 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
   const autoCapture = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(apiUrl('calibration/capture-grid'), {
+      const data = await apiJson<CalibrationWorkspacePoint[]>(apiUrl('calibration/capture-grid'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ providerId: 'virtual', columns: 3, rows: 3, originX: 0, originY: 0, stepX: 22, stepY: 14 })
+        body: JSON.stringify({ providerId: 'virtual', columns: 3, rows: 3, originX: 0, originY: 0, stepX: 22, stepY: 14 }),
+        errorLabel: '自动采集失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '自动采集失败'));
       setPoints(data);
       setWorkspaceDirty(true);
       setResult(undefined);
@@ -128,9 +124,7 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
       const body = existing
         ? { workspace, note: `Workspace save ${new Date().toISOString()}` }
         : { id: assetId, name: assetName, description: 'VisionStudio calibration workspace asset', workspace, note: 'Initial workspace version' };
-      const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '保存标定版本失败'));
+      const data = await apiJson<{ version?: number; latestVersion?: number }>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), errorLabel: '保存标定版本失败' });
       await refreshAssets();
       setSelectedAssetId(assetId);
       setLoadedAssetVersion(existing ? Number(data.version ?? existing.latestVersion + 1) : Number(data.latestVersion ?? 1));
@@ -144,17 +138,16 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
     const url = rollback
       ? calibrations.rollback(id, String(version))
       : calibrations.publish(id, String(version));
-    const response = await apiFetch(url, { method: 'POST' });
-    const data = await response.json();
-    if (!response.ok) return messageApi.error(apiErrorMessage(data, '发布失败'));
+    const result = await apiJsonResult<unknown>(url, { method: 'POST', errorLabel: '发布失败' });
+    if (!result.ok) return messageApi.error(result.message);
     await refreshAssets();
     messageApi.success(`${rollback ? '已回滚' : '已发布'}标定资产 ${id} V${version}`);
   };
 
   const loadVersion = async (id: string, version: number) => {
-    const response = await apiFetch(calibrations.version(id, String(version)));
-    const data: CalibrationVersionSnapshot & { error?: string } = await response.json();
-    if (!response.ok) return messageApi.error(apiErrorMessage(data, '加载标定版本失败'));
+    const result = await apiJsonResult<CalibrationVersionSnapshot & { error?: string }>(calibrations.version(id, String(version)), { errorLabel: '加载标定版本失败' });
+    if (!result.ok) return messageApi.error(result.message);
+    const data = result.data;
     setSourceFrame(data.workspace.sourceFrame);
     setTargetFrame(data.workspace.targetFrame);
     setTargetUnit(data.workspace.targetUnit);

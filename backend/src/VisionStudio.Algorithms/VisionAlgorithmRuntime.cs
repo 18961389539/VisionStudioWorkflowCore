@@ -1,7 +1,7 @@
 ﻿using System.Runtime.InteropServices;
 using JLVisionLib;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 public sealed record VisionAlgorithmDiagnostics(string TraditionalBackend, string NativeVersion, string InferenceBackend, string InferenceVersion);
 

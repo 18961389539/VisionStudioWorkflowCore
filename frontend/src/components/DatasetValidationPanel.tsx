@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Input, Modal, Popconfirm, Progress, Row, Select, Space, Statistic, Table, Tag, Typography, message, notification } from 'antd';
-import type { MediaItemDescriptor, RunTraceRecord, ValidationDatasetDetail, ValidationDatasetSummary, ValidationResultRecord, ValidationRunRecord, WorkflowPayload } from '../types';
+import type { MediaItemDescriptor, RunTraceRecord, ValidationDatasetDetail, ValidationDatasetSummary, ValidationResultRecord, ValidationRunRecord, WorkflowPayload } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
-import { flashDocumentTitle, playBatchCompletionTone, useBatchCompletionNotice } from '../useBatchCompletionNotice';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage, apiErrorMessage } from '../apiErrors';
-import { jobs as jobEndpoints, validation, apiUrl } from '../endpoints';
+import { flashDocumentTitle, playBatchCompletionTone, useBatchCompletionNotice } from '../hooks/useBatchCompletionNotice';
+import { apiJsonResult } from '../services/apiClient';
+import { jobs as jobEndpoints, validation, apiUrl } from '../services/endpoints';
 import DataErrorAlert from './DataErrorAlert';
 
 type Props = {
@@ -57,32 +56,32 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   const candidate = runs.find((x) => x.runId === candidateRunId)?.summary;
 
   const loadDatasets = useCallback(async () => {
-    const response = await apiFetch(validation.datasets);
-    if (!response.ok) {
+    const result = await apiJsonResult<ValidationDatasetSummary[]>(validation.datasets, { errorLabel: '读取验证数据集失败' });
+    if (!result.ok) {
       // 失败≠空集：此前直接 return，界面保持空表，现场会误判为"没有数据集"。
-      setLoadError(await responseErrorMessage(response, `读取验证数据集失败（HTTP ${response.status}）`));
+      setLoadError(result.message);
       return;
     }
-    const data: ValidationDatasetSummary[] = await response.json();
+    const data = result.data;
     setDatasets(data);
     setLoadError(undefined);
     if (data.length) setDatasetId((current) => current || data[0].id);
   }, []);
   const loadTraces = useCallback(async () => {
-    const response = await apiFetch(apiUrl('traces?take=500'));
-    if (!response.ok) {
-      setLoadError(await responseErrorMessage(response, `读取追溯记录失败（HTTP ${response.status}）`));
+    const result = await apiJsonResult<RunTraceRecord[]>(apiUrl('traces?take=500'), { errorLabel: '读取追溯记录失败' });
+    if (!result.ok) {
+      setLoadError(result.message);
       return;
     }
-    setTraces(await response.json());
+    setTraces(result.data);
   }, []);
   const loadMedia = useCallback(async () => {
-    const response = await apiFetch(apiUrl('media/items?take=500'));
-    if (!response.ok) {
-      setLoadError(await responseErrorMessage(response, `读取媒体库失败（HTTP ${response.status}）`));
+    const result = await apiJsonResult<MediaItemDescriptor[]>(apiUrl('media/items?take=500'), { errorLabel: '读取媒体库失败' });
+    if (!result.ok) {
+      setLoadError(result.message);
       return;
     }
-    setMediaItems(await response.json());
+    setMediaItems(result.data);
   }, []);
   const retrySources = () => { setLoadError(undefined); void loadDatasets(); void loadTraces(); void loadMedia(); };
   const loadDetail = useCallback(async (id: string) => {
@@ -95,24 +94,22 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       setDetail(undefined); setRuns([]);
     }
     try {
-      const [datasetResponse, runResponse] = await Promise.all([
-        apiFetch(validation.dataset(id), { signal: controller.signal }),
-        apiFetch(validation.datasetRuns(id), { signal: controller.signal })
+      const [datasetResult, runResult] = await Promise.all([
+        apiJsonResult<ValidationDatasetDetail>(validation.dataset(id), { signal: controller.signal, errorLabel: '读取数据集明细失败' }),
+        apiJsonResult<ValidationRunRecord[]>(validation.datasetRuns(id), { signal: controller.signal, errorLabel: '读取验证运行失败' })
       ]);
       if (request !== detailRequest.current || controller.signal.aborted) return;
-      if (!datasetResponse.ok) {
-        setLoadError(await responseErrorMessage(datasetResponse, `读取数据集明细失败（HTTP ${datasetResponse.status}）`));
+      if (!datasetResult.ok) {
+        setLoadError(datasetResult.message);
       }
-      if (datasetResponse.ok) {
-        const data: ValidationDatasetDetail = await datasetResponse.json();
-        if (request !== detailRequest.current || controller.signal.aborted) return;
+      if (datasetResult.ok) {
+        const data = datasetResult.data;
         setDetail(data);
         const sourceRunId = data.items.find((x) => x.sourceKind === 'TRACE' && x.sourceRunId)?.sourceRunId;
         if (sourceRunId) setWorkflowSourceRunId((current) => current || sourceRunId);
       }
-      if (runResponse.ok) {
-        const data: ValidationRunRecord[] = await runResponse.json();
-        if (request !== detailRequest.current || controller.signal.aborted) return;
+      if (runResult.ok) {
+        const data = runResult.data;
         setRuns(data);
         if (data.length) setSelectedRunId((current) => current || data[0].runId);
       }
@@ -127,15 +124,13 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
     const controller = new AbortController();
     runAbort.current = controller;
     try {
-      const response = await apiFetch(apiUrl(`validation/runs/${id}?includeResults=true`), { signal: controller.signal });
+      const result = await apiJsonResult<ValidationRunRecord>(apiUrl(`validation/runs/${id}?includeResults=true`), { signal: controller.signal, errorLabel: '读取验证运行详情失败' });
       if (request !== runRequest.current || controller.signal.aborted) return;
-      if (!response.ok) {
-        setLoadError(await responseErrorMessage(response, `读取验证运行详情失败（HTTP ${response.status}）`));
+      if (!result.ok) {
+        setLoadError(result.message);
         return;
       }
-      const data: ValidationRunRecord = await response.json();
-      if (request !== runRequest.current || controller.signal.aborted) return;
-      setSelectedRun(data);
+      setSelectedRun(result.data);
     } catch (error) {
       if (controller.signal.aborted || request !== runRequest.current) return;
       setLoadError(error instanceof Error ? `读取验证运行详情失败：${error.message}` : '读取验证运行详情失败：网络请求未完成');
@@ -191,14 +186,14 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       return;
     }
     void (async () => {
-      const response = await apiFetch(jobEndpoints.validate(autoLinkRecipe.jobId, autoLinkRecipe.version), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ validationRunId: autoLinkRunId })
+      const result = await apiJsonResult<{ accepted?: boolean; reason?: string }>(jobEndpoints.validate(autoLinkRecipe.jobId, autoLinkRecipe.version), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ validationRunId: autoLinkRunId }), errorLabel: '验证完成，但自动关联到配方版本失败'
       });
-      const data = await response.json();
-      if (!response.ok) {
-        setLoadError(apiErrorMessage(data, '验证完成，但自动关联到配方版本失败'));
+      if (!result.ok) {
+        setLoadError(result.message);
         return;
       }
+      const data = result.data;
       if (!data.accepted) {
         setLoadError(`验证已完成，但未达到 V${autoLinkRecipe.version} 的发布门槛：${data.reason ?? '验证策略未通过'}`);
         return;
@@ -210,18 +205,16 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   }, [autoLinkRecipe, autoLinkRunId, messageApi, open, runs]);
 
   const createDataset = async () => {
-    const response = await apiFetch(validation.datasets, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newName, description: newDescription }) });
-    const data = await response.json();
-    if (!response.ok) return messageApi.error(apiErrorMessage(data, '创建数据集失败'));
-    setCreateOpen(false); setDatasetId(data.dataset.id); await loadDatasets();
+    const result = await apiJsonResult<{ dataset: { id: string } }>(validation.datasets, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newName, description: newDescription }), errorLabel: '创建数据集失败' });
+    if (!result.ok) return messageApi.error(result.message);
+    setCreateOpen(false); setDatasetId(result.data.dataset.id); await loadDatasets();
   };
   const addSelected = async () => {
     if (!datasetId || selectedTraceIds.length === 0) return;
     const items = selectedTraceIds.map((id) => { const t = traces.find((x) => x.runId === id); return { sourceKind: 'TRACE', sourceRef: id, expectedDisposition: t?.disposition === 'OK' ? 'OK' : 'NG' }; });
-    const response = await apiFetch(validation.datasetItems(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) });
-    const data = await response.json();
-    if (!response.ok) return messageApi.error(apiErrorMessage(data, '添加样本失败'));
-    setSelectedTraceIds([]); setDetail(data); await loadDatasets();
+    const result = await apiJsonResult<ValidationDatasetDetail>(validation.datasetItems(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }), errorLabel: '添加样本失败' });
+    if (!result.ok) return messageApi.error(result.message);
+    setSelectedTraceIds([]); setDetail(result.data); await loadDatasets();
   };
   const addSelectedMedia = async () => {
     if (!datasetId || selectedMediaRefs.length === 0) return;
@@ -230,29 +223,27 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       const label = item?.label === 'NG' ? 'NG' : 'OK';
       return { sourceKind: 'MEDIA', sourceRef: ref, expectedDisposition: label };
     });
-    const response = await apiFetch(validation.datasetItems(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) });
-    const data = await response.json();
-    if (!response.ok) return messageApi.error(apiErrorMessage(data, '添加媒体样本失败'));
-    setSelectedMediaRefs([]); setDetail(data); await loadDatasets();
+    const result = await apiJsonResult<ValidationDatasetDetail>(validation.datasetItems(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }), errorLabel: '添加媒体样本失败' });
+    if (!result.ok) return messageApi.error(result.message);
+    setSelectedMediaRefs([]); setDetail(result.data); await loadDatasets();
   };
   const updateLabel = async (itemId: string, expectedDisposition: 'OK' | 'NG') => {
     if (!datasetId) return;
-    const response = await apiFetch(validation.datasetItem(datasetId, itemId), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedDisposition }) });
-    if (!response.ok) return messageApi.error(await responseErrorMessage(response, '修改样本标签失败'));
-    setDetail(await response.json());
+    const result = await apiJsonResult<ValidationDatasetDetail>(validation.datasetItem(datasetId, itemId), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedDisposition }), errorLabel: '修改样本标签失败' });
+    if (!result.ok) return messageApi.error(result.message);
+    setDetail(result.data);
   };
   const removeItem = async (itemId: string) => {
     if (!datasetId) return;
-    const response = await apiFetch(validation.datasetItem(datasetId, itemId), { method: 'DELETE' });
-    if (!response.ok) return messageApi.error(await responseErrorMessage(response, '移除样本失败'));
+    const result = await apiJsonResult<unknown>(validation.datasetItem(datasetId, itemId), { method: 'DELETE', errorLabel: '移除样本失败' });
+    if (!result.ok) return messageApi.error(result.message);
     await loadDetail(datasetId);
   };
   const loadCandidateWorkflow = async () => {
     if (!workflowSourceRunId) return;
-    const response = await apiFetch(apiUrl(`traces/${workflowSourceRunId}/workflow`));
-    if (!response.ok) return messageApi.error(await responseErrorMessage(response, '加载工作流失败'));
-    const workflow: WorkflowPayload = await response.json();
-    setWorkflowText(JSON.stringify(workflow, null, 2));
+    const result = await apiJsonResult<WorkflowPayload>(apiUrl(`traces/${workflowSourceRunId}/workflow`), { errorLabel: '加载工作流失败' });
+    if (!result.ok) return messageApi.error(result.message);
+    setWorkflowText(JSON.stringify(result.data, null, 2));
   };
   const startRun = async () => {
     if (!datasetId) return;
@@ -263,17 +254,17 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
     }
     setBusy(true);
     try {
-      const response = await apiFetch(validation.datasetRuns(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sourceWorkflowRunId: workflowSourceRunId ?? 'designer-current', workflow }) });
-      const data = await response.json();
-      if (!response.ok) return messageApi.error(apiErrorMessage(data, '启动验证失败'));
+      const result = await apiJsonResult<{ runId?: string }>(validation.datasetRuns(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sourceWorkflowRunId: workflowSourceRunId ?? 'designer-current', workflow }), errorLabel: '启动验证失败' });
+      if (!result.ok) return messageApi.error(result.message);
+      const data = result.data;
       setSelectedRunId(data.runId);
       if (autoLinkRecipe && typeof data.runId === 'string') setAutoLinkRunId(data.runId);
       messageApi.success('批量验证已启动'); await loadDetail(datasetId);
     } finally { setBusy(false); }
   };
   const cancelRun = async (runId: string) => {
-    const response = await apiFetch(validation.runCancel(runId), { method: 'POST' });
-    if (!response.ok) return messageApi.error(await responseErrorMessage(response, '取消批量验证失败'));
+    const result = await apiJsonResult<unknown>(validation.runCancel(runId), { method: 'POST', errorLabel: '取消批量验证失败' });
+    if (!result.ok) return messageApi.error(result.message);
     messageApi.success('已请求取消');
   };
 

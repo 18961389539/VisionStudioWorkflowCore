@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CameraPanel from '../components/CameraPanel';
-import type { CameraDescriptor } from '../types';
+import type { CameraDescriptor } from '../domain/types';
 
 /**
  * 相机连接与参数应用的状态机（2026-11-13）。

@@ -87,7 +87,7 @@ export default defineConfig({
         'src/__tests__/**',
         'src/generated/**',
         'src/main.tsx',
-        'src/types.ts',
+        'src/domain/types.ts',
         'src/vite-env.d.ts'
       ],
       // 2026-11-25 复核（126 文件 / 1367 项全绿实测）：

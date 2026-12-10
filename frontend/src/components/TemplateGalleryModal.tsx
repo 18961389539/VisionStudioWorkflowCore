@@ -8,9 +8,9 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import { Button, Empty, Input, Modal, Select } from 'antd';
 import TemplateFlowPreview from './TemplateFlowPreview';
-import { DEMO_GROUPS, DEMO_LABELS } from '../appEditorShared';
+import { DEMO_GROUPS, DEMO_LABELS } from '../editor/appEditorShared';
 import { demoDescriptions, demos, type DemoKey } from '../demos';
-import type { NodeCatalogItem } from '../types';
+import type { NodeCatalogItem } from '../domain/types';
 
 type Props = {
   open: boolean;

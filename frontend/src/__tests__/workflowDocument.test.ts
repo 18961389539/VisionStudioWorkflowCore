@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isValidWorkflowId, isWorkflowDocument, parseWorkflowImportJson, suggestWorkflowId } from '../workflowDocument';
+import { isValidWorkflowId, isWorkflowDocument, parseWorkflowImportJson, suggestWorkflowId } from '../domain/workflowDocument';
 
 const node = { id: 'n1', type: 'image.synthetic' };
 const edge = { id: 'e1', sourceNodeId: 'n1', sourcePort: 'image', targetNodeId: 'n2', targetPort: 'image' };

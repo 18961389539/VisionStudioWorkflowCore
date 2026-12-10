@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ProblemAlert from '../components/ProblemAlert';
-import { problemFromPayload } from '../apiErrors';
+import { problemFromPayload } from '../services/apiErrors';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 

@@ -2,7 +2,7 @@
 /**
  * 生成前端类型与后端契约的编译期绑定（2026-11-12）。
  *
- * 背景：`frontend/src/types.ts` 是**手写的 UI 视图**，刻意比后端 DTO 宽松（可选/可空），
+ * 背景：`frontend/src/domain/types.ts` 是**手写的 UI 视图**，刻意比后端 DTO 宽松（可选/可空），
  * 因此不能简单替换成 `ContractSchema<'X'>`——上一轮为了 strict 编译已经按真实可空性放宽过，
  * 那是必要的，不是重复。真正的问题是：手写视图与后端之间**没有任何机制**保证字段名还一致。
  * 后端把 `haltNodeId` 改成 `haltedNodeId`，tsc 不会报错，直到运行时读到 undefined。
@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const openapiPath = resolve(root, 'frontend/src/generated/openapi.json');
-const typesPath = resolve(root, 'frontend/src/types.ts');
+const typesPath = resolve(root, 'frontend/src/domain/types.ts');
 const outputPath = resolve(root, 'frontend/src/generated/typeBindings.ts');
 
 const spec = JSON.parse(readFileSync(openapiPath, 'utf8'));
@@ -93,7 +93,7 @@ const lines = [
   "import type {"
 ];
 for (const name of bound) lines.push(`  ${name},`);
-lines.push("} from '../types';");
+lines.push("} from '../domain/types';");
 lines.push('');
 lines.push('type Assert<T extends true> = T;');
 lines.push('type KeysOf<T> = keyof T;');

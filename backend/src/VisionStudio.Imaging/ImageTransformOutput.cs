@@ -5,7 +5,7 @@
 
 using OpenCvSharp;
 
-namespace VisionStudio.Engine;
+namespace VisionStudio.Imaging;
 
 internal static class ImageTransformOutput
 {

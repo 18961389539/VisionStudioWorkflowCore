@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { automaticResultHeight, persistLayout, readLayout } from '../layout';
+import { automaticResultHeight, persistLayout, readLayout } from '../editor/layout';
 
 afterEach(() => localStorage.clear());
 

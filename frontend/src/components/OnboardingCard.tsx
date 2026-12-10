@@ -11,7 +11,7 @@
  */
 import { Button } from 'antd';
 import { useI18n } from '../i18n/provider';
-import type { OnboardingProgress } from '../useOnboardingProgress';
+import type { OnboardingProgress } from '../hooks/useOnboardingProgress';
 
 type Props = {
   onClose: () => void;

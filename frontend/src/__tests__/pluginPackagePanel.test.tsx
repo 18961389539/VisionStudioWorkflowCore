@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PluginPackagePanel from '../components/PluginPackagePanel';
-import type { PluginPackageVersionInfo } from '../types';
+import type { PluginPackageVersionInfo } from '../domain/types';
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });

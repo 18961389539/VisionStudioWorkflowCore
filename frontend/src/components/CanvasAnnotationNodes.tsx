@@ -1,7 +1,7 @@
 import { NodeResizer, type NodeProps } from '@xyflow/react';
 import { memo } from 'react';
-import { CANVAS_GROUP_COLORS } from '../canvasAnnotations';
-import { useEditorAnnotationAction } from '../editorContexts';
+import { CANVAS_GROUP_COLORS } from '../domain/canvasAnnotations';
+import { useEditorAnnotationAction } from '../editor/editorContexts';
 import { useI18n } from '../i18n/provider';
 
 export const CanvasGroupNode = memo(function CanvasGroupNode({ id, data, selected }: NodeProps) {

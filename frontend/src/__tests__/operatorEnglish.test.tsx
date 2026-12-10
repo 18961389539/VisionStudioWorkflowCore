@@ -4,7 +4,7 @@ import { I18nProvider } from '../i18n/provider';
 import { OperatorDashboard } from '../components/OperatorDashboard';
 import OperatorLayoutDialog from '../components/OperatorLayoutDialog';
 import EnglishCoverageNotice from '../components/EnglishCoverageNotice';
-import type { ContractDto, ProductionRuntimeStatus } from '../types';
+import type { ContractDto, ProductionRuntimeStatus } from '../domain/types';
 
 beforeEach(() => {
   localStorage.setItem('visionstudio.lang', 'en');

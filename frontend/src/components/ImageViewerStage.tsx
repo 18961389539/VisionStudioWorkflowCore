@@ -8,7 +8,7 @@ import type { RefObject } from 'react';
 import type Konva from 'konva';
 import { Circle, Group, Image as KonvaImage, Layer, Line, Stage, Text } from 'react-konva';
 import { Button } from 'antd';
-import type { VisionOverlay, VisionRoi, VisionRoiBrushStroke } from '../types';
+import type { VisionOverlay, VisionRoi, VisionRoiBrushStroke } from '../domain/types';
 import { BrushRoiShape, CaliperDiagnosticShape, MeasurementGeometryShape, OverlayShape, RoiHandles, RoiShape } from './imageViewerUtils';
 import type { MeasurementGeometry } from './imageViewerUtils';
 import type { CaliperDiagnosticSelection, CircleDrawMode, Point, ToolMode, ViewState } from './imageViewerTypes';

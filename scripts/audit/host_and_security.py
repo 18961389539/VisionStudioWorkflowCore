@@ -151,12 +151,12 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     auth_handler = ctx.read_safe("backend/src/VisionStudio.Api/Security/VisionStudioAuthenticationHandler.cs")
     audit_source = ctx.read_safe("backend/src/VisionStudio.Api/Security/Audit.cs")
     security_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/SecurityEndpoints.cs")
-    ctx.read_safe("frontend/src/security.tsx")
+    ctx.read_safe("frontend/src/services/security.tsx")
     for token in ["SecurityRoles.Operator", "SecurityRoles.Engineer", "SecurityRoles.Administrator", "SetFallbackPolicy", "AddAuthentication", "AddRateLimiter", "RateLimitPartition.GetFixedWindowLimiter"]:
         if token not in host_registration:
             ctx.fail(f"V0.24 security registration missing: {token}")
 
-    schema_migration_source = ctx.read_family("backend/src/VisionStudio.Api/SchemaMigrations*.cs")
+    schema_migration_source = ctx.read_family("backend/src/VisionStudio.Api/Storage/Migrations/SchemaMigrations*.cs")
     current_schema_match = re.search(r"CurrentVersion\s*=\s*(\d+)", schema_migration_source)
     current_schema_token = f"CurrentVersion = {current_schema_match.group(1)}" if current_schema_match else "CurrentVersion = 0"
     security_schema = ctx.read_safe("backend/src/VisionStudio.Api/Storage/SqliteMetadataDatabase.cs") + "\n" + schema_migration_source
@@ -314,7 +314,7 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     ]:
         if "EnsureDependencyMutationAllowed" not in ctx.read_safe(rel):
             ctx.fail(f"Production dependency mutation guard missing from {rel}")
-    ctx.read_safe("frontend/src/types.ts")
+    ctx.read_safe("frontend/src/domain/types.ts")
     ctx.read_safe("frontend/src/components/ProductionPanel.tsx")
     ctx.read_safe("frontend/src/components/JobPanel.tsx")
     ctx.ok("V0.25 RuntimeDependencyManifest + publication/trace provenance + production drift guard present")
@@ -333,7 +333,7 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     rollback_route = job_endpoints.split("/rollback/", 1)[-1].split("app.Map", 1)[0]
     if any(token in rollback_route for token in ("NodeMaturityGate.Scan", "PublishVersionAsync")):
         ctx.fail("Rollback must not be gated by node maturity (the target version was already acknowledged)")
-    if "acknowledgeMaturityNodes=true" not in ctx.read_safe("frontend/src/endpoints.ts"):
+    if "acknowledgeMaturityNodes=true" not in ctx.read_safe("frontend/src/services/endpoints.ts"):
         ctx.fail("Frontend cannot acknowledge the maturity gate (publish would always fail on Preview nodes)")
     if "NODE_MATURITY_ACK_REQUIRED" not in ctx.read_safe("frontend/src/components/RecipePublicationDialog.tsx"):
         ctx.fail("Publication dialog does not surface the maturity gate as a confirmable step")

@@ -1,7 +1,7 @@
 using OpenCvSharp;
 using VisionStudio.Abstractions;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 public static class MatchingTemplateAsset
 {

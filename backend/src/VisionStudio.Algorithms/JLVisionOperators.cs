@@ -1,7 +1,7 @@
 using JLVisionLib;
 using OpenCvSharp;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>JLVision image algorithms with the existing buffer/coordinate contracts. No OpenCV fallback.</summary>
 internal static partial class JLVisionOperators

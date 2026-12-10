@@ -13,7 +13,8 @@
 
       依赖边界：Abstractions（契约）+ Imaging（VisionImage/VisionRoi/VisionFrameSet）
       + OpenCvSharp / JLVisionLib / ONNX / Tesseract。**不得**引用 VisionStudio.Engine。
-      namespace 仍为 VisionStudio.Engine.Algorithms（命名空间重命名是独立议题）。
+      2026-12-10：namespace 已对齐程序集名（VisionStudio.Algorithms）；契约类型仍位于
+      VisionStudio.Engine 命名空间，故保留该全局 using，避免每个算法文件逐条补。
     -->
     <Description>视觉算法内核：JLVision 算子封装、几何拟合、形状匹配、OCR 与标定分析</Description>
   </PropertyGroup>

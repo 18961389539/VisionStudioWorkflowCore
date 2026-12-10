@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTuningData } from '../useTuningData';
+import { useTuningData } from '../hooks/useTuningData';
 import { deferred, jsonResponse, tuningDataset, tuningItem, tuningRun } from './fixtures/tuning';
 
 const datasets = [tuningDataset('A').dataset, tuningDataset('B').dataset];

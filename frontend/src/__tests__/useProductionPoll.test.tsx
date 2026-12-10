@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useProductionPoll } from '../useProductionPoll';
+import { useProductionPoll } from '../hooks/useProductionPoll';
 
 /** jsdom 的 document.hidden 是只读 getter，逐用例覆盖后必须还原，否则会污染同文件后续用例。 */
 function setHidden(hidden: boolean) {

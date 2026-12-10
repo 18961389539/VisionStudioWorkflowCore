@@ -1,20 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiErrorMessage } from '../apiErrors';
+import { responseErrorMessage } from '../services/apiErrors';
 import { Alert, Button, Drawer, Empty, Input, InputNumber, Popconfirm, Select, Segmented, Space, Statistic, Table, Tag, Typography, message } from 'antd';
-import type { NodeRunReport, RunTraceRecord } from '../types';
+import type { NodeRunReport, RunTraceRecord } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import {
   DISPOSITION_OPTIONS, EXECUTION_STATUS_OPTIONS, TRACE_TIME_PRESETS,
   localDateTimeToIso, toLocalDateTimeInput, validateTraceFilter, type TraceFilterState, type TraceTimePreset,
-} from '../traceQuery';
-import { useTraceQuery } from '../useTraceQuery';
+} from '../domain/traceQuery';
+import { useTraceQuery } from '../hooks/useTraceQuery';
 import StoragePanel from './StoragePanel';
 import ReplayDebuggerPanel from './ReplayDebuggerPanel';
 import RunObservabilityPanel from './RunObservabilityPanel';
 import TraceAnalysisPanel from './TraceAnalysisPanel';
 import InvestigationPanel from './InvestigationPanel';
-import { apiFetch } from '../apiClient';
-import { apiUrl, traces } from '../endpoints';
+import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
+import { apiUrl, traces } from '../services/endpoints';
 
 type Props = {
   open: boolean;
@@ -87,11 +87,7 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
     let active = true;
     const controller = new AbortController();
     setReportLoading(true);
-    void apiFetch(traces.detail(selectedRunId), { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return await response.json() as RunTraceRecord;
-      })
+    void apiJson<RunTraceRecord>(traces.detail(selectedRunId), { signal: controller.signal, errorLabel: '运行详情加载失败' })
       .then((detail) => {
         if (!active) return;
         setReportCache((current) => ({ ...current, [selectedRunId]: detail.nodeReports ?? [] }));
@@ -133,9 +129,9 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
 
   const cleanup = async () => {
     const response = await apiFetch(apiUrl('storage/cleanup'), { method: 'POST' });
-    const data = await response.json();
-    if (!response.ok) return messageApi.error(apiErrorMessage(data, '清理失败'));
-    messageApi.success(`保留策略清理了 ${data.changed ?? 0} 条记录 / 个文件`);
+    if (!response.ok) return messageApi.error(await responseErrorMessage(response, '清理失败'));
+    const data = await readJsonResponse<{ changed?: number | string }>(response, { errorLabel: '清理失败' });
+    messageApi.success(`保留策略清理了 ${data?.changed ?? 0} 条记录 / 个文件`);
     reload();
   };
 
@@ -149,8 +145,7 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
     const response = await apiFetch(traces.disposition(selected.runId), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ disposition: value })
     });
-    const data = await response.json();
-    if (!response.ok) return messageApi.error(apiErrorMessage(data, '更新失败'));
+    if (!response.ok) return messageApi.error(await responseErrorMessage(response, '更新失败'));
     messageApi.success(`运行记录 ${selected.runId.slice(0, 8)} → ${localizeStatus(value)}`);
     reload();
   };

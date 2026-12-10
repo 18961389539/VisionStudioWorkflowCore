@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Select, Space, Table, Tag, Typography, message } from 'antd';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { templateAssets } from '../endpoints';
+import { apiFetch, readJsonResponse } from '../services/apiClient';
+import { responseErrorMessage } from '../services/apiErrors';
+import { templateAssets } from '../services/endpoints';
 
 type TemplateAssetVersion = {
   version: number; sha256: string; sizeBytes: number; width: number; height: number;
@@ -47,7 +47,7 @@ export default function TemplateAssetPicker({ assetId, version, disabled, onChan
         setError(await responseErrorMessage(response, `读取模板图资产失败（HTTP ${response.status}）`));
         return;
       }
-      setAssets(await response.json());
+      setAssets(await readJsonResponse<TemplateAsset[]>(response, { errorLabel: '读取模板图资产失败' }));
       setError(undefined);
     } catch (loadError) {
       setError(loadError instanceof Error ? `读取模板图资产失败：${loadError.message}` : '读取模板图资产失败：网络请求未完成');

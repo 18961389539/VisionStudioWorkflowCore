@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type Konva from 'konva';
-import type { OverlayPoint, VisionRoi, VisionRoiBrushStroke } from '../types';
-import { parameterFingerprint } from '../nodeConfigurationState';
-import { buildCaliperCircleAngles, effectiveSampleWidth, normalizeCaliperCircleArc } from '../caliperCircleSampling';
-import { circleArcThroughThreePoints, circleThroughThreePoints } from '../circleConstruction';
+import type { OverlayPoint, VisionRoi, VisionRoiBrushStroke } from '../domain/types';
+import { parameterFingerprint } from '../editor/nodeConfigurationState';
+import { buildCaliperCircleAngles, effectiveSampleWidth, normalizeCaliperCircleArc } from '../domain/caliperCircleSampling';
+import { circleArcThroughThreePoints, circleThroughThreePoints } from '../domain/circleConstruction';
 import {
   clamp, nearestDiagnosticSpoke, caliperCircleProfileWidthHandle,
   maxInteractiveCircleRadius, normalizeRect, pointInsideRoi, brushRoiBounds, boundedMeasurementPoint,

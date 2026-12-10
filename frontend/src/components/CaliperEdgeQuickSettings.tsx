@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Segmented } from 'antd';
-import type { NodeParameters } from '../nodeConfigurationState';
-import type { ParameterDescriptor } from '../types';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
+import type { ParameterDescriptor } from '../domain/types';
 import type { MeasurementGeometry } from './ImageViewer';
 import CaliperSamplingField from './CaliperSamplingField';
 

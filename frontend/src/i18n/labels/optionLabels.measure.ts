@@ -1,0 +1,265 @@
+// 从 catalogLabels.ts 按领域拆分（纯移动）。
+export const optionLabelsMeasure: Record<string, Record<string, Record<string, string>>> = {
+  'measure.bestFitAlign': {
+    'fitMode': {
+      'rigid': '刚体（旋转 + 平移）',
+      'similarity': '相似（增加均匀缩放）',
+    },
+  },
+  'measure.blobs': {
+    'mode': {
+      'all': '所有斑点',
+      'largest': '最大斑点',
+    },
+    'sortBy': {
+      'area': '面积',
+      'circularity': '圆度',
+      'x': 'X（从左到右）',
+      'y': 'Y（从上到下）',
+    },
+  },
+  'measure.caliper': {
+    'diagnosticsLevel': {
+      'minimal': '最小',
+      'standard': '标准',
+      'verbose': '详细',
+    },
+    'direction': {
+      'firstfromend': '从终点首个边缘',
+      'firstfromstart': '从起点首个边缘',
+      'strongest': '最强边缘',
+    },
+    'polarity': {
+      'Any': '任意',
+      'Falling': '下降沿',
+      'Rising': '上升沿',
+    },
+    'refine': {
+      'none': '不做抛物线细化',
+      'parabolic': '抛物线亚像素细化',
+    },
+  },
+  'measure.caliperArray': {
+    'direction': {
+      'closestwidth': '最接近标称宽度',
+      'firstfromend': '从终点首个边缘',
+      'firstfromstart': '从起点首个边缘',
+      'strongest': '最强边缘',
+    },
+    'polarity': {
+      'any': '任意',
+      'bright': '亮条（暗→亮→暗）',
+      'dark': '暗槽（亮→暗→亮）',
+    },
+  },
+  "measure.caliperCircle": {
+    "polarity": {
+      "Any": "任意",
+      "Falling": "下降沿",
+      "Rising": "上升沿",
+    },
+    "samplingMode": {
+      "count": "按数量均匀分布",
+      "step": "按角度步长（兼容）",
+    },
+    "searchDirection": {
+      "firstfromend": "从终点首个边缘",
+      "firstfromstart": "从起点首个边缘",
+      "strongest": "最强边缘",
+    },
+    "inputBitDepth": {
+      "8": "选项：8 bit",
+      "10": "选项：10 bit",
+      "12": "选项：12 bit",
+      "14": "选项：14 bit",
+      "16": "选项：16 bit",
+      "auto": "选项：Auto (UInt16 full range)",
+    },
+    "acceptanceMetric": {
+      "all": "All points (最大 残差)",
+      "robust": "稳健 inliers (RMS)",
+    },
+  },
+  "measure.caliperLine": {
+    "direction": {
+      "firstfromend": "从终点首个边缘",
+      "firstfromstart": "从起点首个边缘",
+      "strongest": "最强边缘",
+    },
+    "polarity": {
+      "Any": "任意",
+      "Falling": "下降沿",
+      "Rising": "上升沿",
+    },
+    "refine": {
+      "none": "不做抛物线细化",
+      "parabolic": "抛物线亚像素细化",
+    },
+    "acceptanceMetric": {
+      "all": "All points (最大 残差)",
+      "robust": "稳健 inliers (RMS)",
+    },
+  },
+  'measure.caliperWidth': {
+    'direction': {
+      'closestwidth': '最接近标称宽度',
+      'firstfromend': '从终点首个边缘',
+      'firstfromstart': '从起点首个边缘',
+      'strongest': '最强边缘',
+    },
+    'polarity': {
+      'any': '任意',
+      'bright': '亮条（暗→亮→暗）',
+      'dark': '暗槽（亮→暗→亮）',
+    },
+  },
+  "measure.contourDistance": {
+    "mode": {
+      "deviation": "偏差（最远距离）",
+      "gap": "间隙（最近距离）",
+    },
+    "direction": {
+      "aToB": "A → B (contours to 参考)",
+      "bToA": "B → A (参考 to contours)",
+      "symmetric": "选项：Symmetric (worst of both)",
+    },
+  },
+  'measure.contourThickness': {
+    'measurementMode': {
+      'innernormal': '沿内轮廓法向',
+      'shortest': '最短轮廓距离',
+    },
+  },
+  'measure.fitEllipse': {
+    'selectBy': {
+      'first': '第一个',
+      'index': '按索引',
+      'largest': '最大面积',
+      'last': '最后一个',
+      'smallest': '最小面积',
+    },
+  },
+  'measure.fitRectangle': {
+    'algorithm': {
+      'huber': 'Huber 稳健拟合',
+      'regression': '回归拟合',
+      'tukey': 'Tukey 稳健拟合',
+    },
+  },
+  "measure.lineSpacing": {
+    "direction": {
+      "angle": "指定角度",
+      "normal": "垂直于 A",
+    },
+    "toleranceMode": {
+      "mean": "选项：Mean only",
+      "allSamples": "Every 采样",
+    },
+  },
+  'measure.metrology': {
+    'alignMode': {
+      'fixed': '固定行/列/角度',
+      'none': '无（几何已在图像坐标）',
+      'pose': '位姿输入（动态 ROI）',
+    },
+    'select': {
+      'all': '全部',
+      'first': '从起点首个边缘',
+      'last': '起点方向最后一条',
+    },
+    'transition': {
+      'all': '全部',
+      'negative': '由亮到暗',
+      'positive': '由暗到亮',
+    },
+  },
+  'measure.mzCircle': {
+    'mode': {
+      'maximumInscribed': '最大内切（MIC）',
+      'minZone': '最小区域（MZ）',
+      'minimumCircumscribed': '最小外接（MCCI）',
+    },
+  },
+  'measure.parallelism': {
+    'mode': {
+      'parallel': '平行（相对 0° 的角度误差）',
+      'perpendicular': '垂直（相对 90° 的角度误差）',
+    },
+  },
+  "measure.profileFilter": {
+    "endEffect": {
+      "discard": "丢弃端部",
+      "reflect": "端部镜像",
+    },
+    "reflectTruncationPolicy": {
+      "report": "选项：Report",
+      "fail": "选项：Fail",
+    },
+  },
+  'measure.regionIntensity': {
+    'diagnosticsLevel': {
+      'minimal': '最小',
+      'standard': '标准',
+      'verbose': '详细',
+    },
+    'emptyPolicy': {
+      'fail': '报错并停止执行',
+      'zeros': '返回零统计并判为不合格',
+    },
+  },
+  'measure.thread': {
+    'polarity': {
+      'inverted': '牙顶在对侧',
+      'profile': '牙顶在输入侧',
+    },
+  },
+  'measure.roughness': {
+    'endEffect': {
+      'discard': '丢弃受端部影响的样本',
+      'reflect': '镜像保留全长',
+    },
+  },
+  "measure.arcFit": {
+    "fitModel": {
+      "arcGap": "选项：Arc with largest gap",
+      "fullCircle": "Full 圆",
+    },
+  },
+  "measure.colorDifference": {
+    "metric": {
+      "CIE76": "选项：CIE76 (Lab Euclidean, legacy)",
+      "CIEDE2000": "选项：CIEDE2000 (perceptual)",
+    },
+  },
+  "measure.fitLine": {
+    "duplicatePointPolicy": {
+      "report": "保留并报告重复点",
+      "dedupe": "精确去重后拟合",
+    },
+  },
+  "measure.grayHistogram": {
+    "percentileMethod": {
+      "nearestRank": "最近秩（8 位灰度箱）",
+      "linear": "CDF 线性插值",
+    },
+  },
+  "measure.pointLineDistance": {
+    "pixelUnitPolicy": {
+      "warn": "选项：Warn",
+      "reject": "选项：Reject",
+      "allow": "允许",
+    },
+  },
+  "measure.straightness": {
+    "evaluationMode": {
+      "leastSquares": "选项：Least squares peak-to-peak",
+      "minimumZone": "最小 zone (最小 containing strip)",
+    },
+  },
+  "measure.circleSpacing": {
+    "zeroRadiusPolicy": {
+      "reject": "拒绝点圆间隙",
+      "allowPointCircle": "允许点圆",
+    },
+  },
+};

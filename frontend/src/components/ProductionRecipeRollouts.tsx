@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Empty, message, Modal, Select, Space, Spin, Table, Tag } from 'antd';
-import { apiFetch, apiJson } from '../apiClient';
-import { apiErrorMessage, readErrorPayload } from '../apiErrors';
-import { jobs, production } from '../endpoints';
-import type { ContractDto, JobDescriptor } from '../types';
-import { useProductionActions } from '../useProductionActions';
-import { useProductionPoll } from '../useProductionPoll';
-import { demoRecipeDeliveries, productionDemoEnabled } from '../productionDemoData';
+import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
+import { apiErrorMessage, readErrorPayload } from '../services/apiErrors';
+import { jobs, production } from '../services/endpoints';
+import type { ContractDto, JobDescriptor } from '../domain/types';
+import { useProductionActions } from '../hooks/useProductionActions';
+import { useProductionPoll } from '../hooks/useProductionPoll';
+import { demoRecipeDeliveries, productionDemoEnabled } from '../domain/productionDemoData';
 
 type Station = ContractDto<'ProductionStationOverview'>;
 type Batch = ContractDto<'RecipeRolloutBatch'>;
@@ -206,7 +206,7 @@ function ReviewRecipeDelivery({ receipt, onClose, onPublished }: {
         body: JSON.stringify({ expectedUpdatedAt: receipt.jobUpdatedAt, acknowledgeMaturityNodes: ack }),
       });
       if (response.ok) {
-        const published: Partial<JobDescriptor> | null = await response.json();
+        const published: Partial<JobDescriptor> | null = await readJsonResponse(response, { errorLabel: '发布回执读取失败' });
         signal.throwIfAborted();
         if (published?.id !== receipt.jobId || published.publishedVersion !== receipt.localVersion)
           throw new Error('发布回执与本地版本不符。');

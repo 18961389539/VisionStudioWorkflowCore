@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Form, Space, Table, Tabs, Tag, message } from 'antd';
-import type { CameraAdapterDescriptor, CameraDescriptor, CameraDiscoveredDevice, CameraSettings, CameraSynchronizationGroup, CameraSynchronizationGroupStatus, CameraSynchronizationCaptureResult, CameraSynchronizationRunRecord, CameraSynchronizationStatistics, CameraSynchronizationPtpDiagnostics, CameraSynchronizationCommissioningTest, GigENetworkDiagnostics } from '../types';
+import type { CameraAdapterDescriptor, CameraDescriptor, CameraDiscoveredDevice, CameraSettings, CameraSynchronizationGroup, CameraSynchronizationGroupStatus, CameraSynchronizationCaptureResult, CameraSynchronizationRunRecord, CameraSynchronizationStatistics, CameraSynchronizationPtpDiagnostics, CameraSynchronizationCommissioningTest, GigENetworkDiagnostics } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
-import { responseErrorMessage } from '../apiErrors';
-import { apiFetch, cachedGet, invalidateCache, RequestToken } from '../apiClient';
-import { apiUrl, cameras as cameraEndpoints, cameraSync } from '../endpoints';
-import { useMonitorSnapshot } from '../useMonitorStream';
+import { responseProblem } from '../services/apiErrors';
+import { apiFetch, apiJson, apiJsonResult, cachedGet, invalidateCache, readJsonResponse, RequestToken } from '../services/apiClient';
+import { apiUrl, cameras as cameraEndpoints, cameraSync } from '../services/endpoints';
+import { useMonitorSnapshot } from '../hooks/useMonitorStream';
 import CameraAcquisitionTab from './CameraAcquisitionTab';
 import CameraDiagnosticsTab from './CameraDiagnosticsTab';
 import CameraMediaTab from './CameraMediaTab';
@@ -25,10 +25,8 @@ type Props = { open: boolean; onClose: () => void; initialTab?: 'acquisition' | 
 // 各标签页已拆成独立组件，共享类型与状态色放在 cameraPanelShared.ts。
 
 async function responseError(response: Response, fallback: string) {
-  try {
-    const data = await response.json();
-    return data.detail ?? data.error ?? fallback;
-  } catch { return fallback; }
+  const problem = await responseProblem(response, fallback);
+  return problem.whatHappened.zh;
 }
 
 /**
@@ -101,8 +99,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     try {
       const response = await apiFetch(cameraEndpoints.list, { signal: token.signal });
       if (generation !== refreshGeneration.current) return; // 旧响应：丢弃
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '相机接口不可用'));
-      const data: CameraDescriptor[] = await response.json();
+      const data = await readJsonResponse<CameraDescriptor[]>(response, { errorLabel: '相机接口不可用' });
       // C06：body 解析后再核对一次代次，迟到 body 不得覆盖新状态。
       if (generation !== refreshGeneration.current) return;
       setCameras(data);
@@ -139,9 +136,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     if (!discoverDriver) return;
     setBusy('discover-vendor');
     try {
-      const response = await apiFetch(cameraEndpoints.discover(discoverDriver));
-      if (!response.ok) throw new Error(await responseError(response, '发现相机失败'));
-      const data: CameraDiscoveredDevice[] = await response.json();
+      const data = await apiJson<CameraDiscoveredDevice[]>(cameraEndpoints.discover(discoverDriver), { errorLabel: '发现相机失败' });
       setDiscovered(data); setSelectedDiscovered(undefined); vendorForm.resetFields();
       if (data.length === 0) messageApi.info('此适配器未发现相机');
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '发现相机失败'); }
@@ -161,9 +156,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const registerVendor = async (values: { driver: string; id: string; name?: string; serialNumber?: string; userDefinedName?: string; deviceKey?: string; ringCapacity?: number }) => {
     setBusy('register-vendor');
     try {
-      const response = await apiFetch(apiUrl('cameras/vendor'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values) });
-      if (!response.ok) throw new Error(await responseError(response, '注册厂商相机失败'));
-      const data: CameraDescriptor = await response.json();
+      const data = await apiJson<CameraDescriptor>(apiUrl('cameras/vendor'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values), errorLabel: '注册厂商相机失败' });
       setSelectedId(data.id); await refresh(true); messageApi.success(`相机 ${data.id} 已注册`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '注册厂商相机失败'); }
     finally { setBusy(undefined); }
@@ -171,9 +164,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
 
   const refreshSyncGroups = async (quiet = false) => {
     try {
-      const response = await apiFetch(apiUrl('camera-sync/groups'));
-      if (!response.ok) throw new Error(await responseError(response, '相机同步接口不可用'));
-      const data: CameraSynchronizationGroup[] = await response.json();
+      const data = await apiJson<CameraSynchronizationGroup[]>(apiUrl('camera-sync/groups'), { errorLabel: '相机同步接口不可用' });
       setSyncGroups(data);
       const nextId = selectedSyncId && data.some((x) => x.id === selectedSyncId) ? selectedSyncId : data[0]?.id;
       if (nextId !== selectedSyncId) setSelectedSyncId(nextId);
@@ -183,45 +174,35 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const refreshSyncStatus = async (quiet = false) => {
     if (!selectedSyncId) { setSyncStatus(undefined); return; }
     try {
-      const response = await apiFetch(cameraSync.groupStatus(selectedSyncId));
-      if (!response.ok) throw new Error(await responseError(response, '同步状态不可用'));
-      setSyncStatus(await response.json());
+      setSyncStatus(await apiJson<CameraSynchronizationGroupStatus>(cameraSync.groupStatus(selectedSyncId), { errorLabel: '同步状态不可用' }));
     } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : '同步状态不可用'); }
   };
 
   const refreshSyncRuns = async (quiet = false) => {
     if (!selectedSyncId) { setSyncRuns([]); return; }
     try {
-      const response = await apiFetch(cameraSync.runs(selectedSyncId));
-      if (!response.ok) throw new Error(await responseError(response, '同步历史记录不可用'));
-      setSyncRuns(await response.json());
+      setSyncRuns(await apiJson<CameraSynchronizationRunRecord[]>(cameraSync.runs(selectedSyncId), { errorLabel: '同步历史记录不可用' }));
     } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : '同步历史记录不可用'); }
   };
 
   const refreshSyncStatistics = async (quiet = false) => {
     if (!selectedSyncId) { setSyncStatistics(undefined); return; }
     try {
-      const response = await apiFetch(cameraSync.groupStatistics(selectedSyncId));
-      if (!response.ok) throw new Error(await responseError(response, '同步统计不可用'));
-      setSyncStatistics(await response.json());
+      setSyncStatistics(await apiJson<CameraSynchronizationStatistics>(cameraSync.groupStatistics(selectedSyncId), { errorLabel: '同步统计不可用' }));
     } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : '同步统计不可用'); }
   };
 
   const refreshSyncPtpDiagnostics = async (quiet = false) => {
     if (!selectedSyncId) { setSyncPtpDiagnostics(undefined); return; }
     try {
-      const response = await apiFetch(cameraSync.groupPtpDiagnostics(selectedSyncId));
-      if (!response.ok) throw new Error(await responseError(response, 'PTP 诊断不可用'));
-      setSyncPtpDiagnostics(await response.json());
+      setSyncPtpDiagnostics(await apiJson<CameraSynchronizationPtpDiagnostics>(cameraSync.groupPtpDiagnostics(selectedSyncId), { errorLabel: 'PTP 诊断不可用' }));
     } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : 'PTP 诊断不可用'); }
   };
 
   const refreshGigEDiagnostics = async (quiet = false) => {
     if (!selectedSyncId) { setGigEDiagnostics(undefined); return; }
     try {
-      const response = await apiFetch(cameraSync.groupGigeDiagnostics(selectedSyncId));
-      if (!response.ok) throw new Error(await responseError(response, 'GigE 网络诊断不可用'));
-      setGigEDiagnostics(await response.json());
+      setGigEDiagnostics(await apiJson<GigENetworkDiagnostics>(cameraSync.groupGigeDiagnostics(selectedSyncId), { errorLabel: 'GigE 网络诊断不可用' }));
     } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : 'GigE 网络诊断不可用'); }
   };
 
@@ -237,9 +218,9 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   };
 
   const exportGigENetworkReport = async (testId: string) => {
-    const response = await apiFetch(cameraSync.gigeTestReport(testId));
-    if (!response.ok) { messageApi.error(await responseError(response, 'GigE 网络报告不可用')); return; }
-    const report = await response.json();
+    const result = await apiJsonResult<Record<string, unknown>>(cameraSync.gigeTestReport(testId), { errorLabel: 'GigE 网络报告不可用' });
+    if (!result.ok) { messageApi.error(result.message); return; }
+    const report = result.data;
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `gige-network-commissioning-${testId}.json`; a.click(); URL.revokeObjectURL(url);
   };
@@ -248,9 +229,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const refreshSyncTests = async (quiet = false) => {
     if (!selectedSyncId) { setSyncTests([]); return; }
     try {
-      const response = await apiFetch(cameraSync.groupCommissioningTests(selectedSyncId, 'limit=10'));
-      if (!response.ok) throw new Error(await responseError(response, '调试测试记录不可用'));
-      setSyncTests(await response.json());
+      setSyncTests(await apiJson<CameraSynchronizationCommissioningTest[]>(cameraSync.groupCommissioningTests(selectedSyncId, 'limit=10'), { errorLabel: '调试测试记录不可用' }));
     } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : '调试测试记录不可用'); }
   };
 
@@ -272,9 +251,9 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   };
 
   const exportSyncTestReport = async (testId: string) => {
-    const response = await apiFetch(cameraSync.commissioningTestReport(testId));
-    if (!response.ok) { messageApi.error(await responseError(response, '调试报告不可用')); return; }
-    const report = await response.json();
+    const result = await apiJsonResult<Record<string, unknown>>(cameraSync.commissioningTestReport(testId), { errorLabel: '调试报告不可用' });
+    if (!result.ok) { messageApi.error(result.message); return; }
+    const report = result.data;
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `camera-sync-commissioning-${testId}.json`; a.click(); URL.revokeObjectURL(url);
   };
@@ -300,9 +279,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     setBusy('sync-save');
     try {
       const payload = { ...values, id, cameraIds: values.cameraIds ?? [], groupMask: values.groupMask ?? -1 };
-      const response = await apiFetch(cameraSync.group(id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      if (!response.ok) throw new Error(await responseError(response, 'Save synchronization group failed'));
-      const saved: CameraSynchronizationGroup = await response.json();
+      const saved = await apiJson<CameraSynchronizationGroup>(cameraSync.group(id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), errorLabel: 'Save synchronization group failed' });
       setSelectedSyncId(saved.id); await refreshSyncGroups(true); messageApi.success(`Synchronization group ${saved.name} saved`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : 'Save synchronization group failed'); }
     finally { setBusy(undefined); }
@@ -313,9 +290,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     setBusy(scheduled ? 'sync-schedule' : 'sync-trigger');
     try {
       const endpoint = scheduled ? 'schedule' : 'trigger';
-      const response = await apiFetch(cameraSync.groupAction(selectedSyncId, endpoint), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scheduled, frameTimeoutMs: 3000 }) });
-      if (!response.ok) throw new Error(await responseError(response, scheduled ? 'Scheduled Action Command failed' : 'Action Command failed'));
-      const result: CameraSynchronizationCaptureResult = await response.json();
+      const result = await apiJson<CameraSynchronizationCaptureResult>(cameraSync.groupAction(selectedSyncId, endpoint), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scheduled, frameTimeoutMs: 3000 }), errorLabel: scheduled ? 'Scheduled Action Command failed' : 'Action Command failed' });
       setSyncCapture(result); await refreshSyncStatus(true); await refreshSyncRuns(true); await refreshSyncStatistics(true); await refreshSyncPtpDiagnostics(true);
       if (result.withinTolerance) messageApi.success(`Sync skew ${result.triggerSkewUs.toFixed(1)} µs`);
       else messageApi.warning(`Sync skew ${result.triggerSkewUs.toFixed(1)} µs exceeds ${result.maxAllowedSkewUs.toFixed(1)} µs`);
@@ -456,9 +431,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const registerFile = async (values: { id: string; name?: string; source: string }) => {
     setBusy('register');
     try {
-      const response = await apiFetch(apiUrl('cameras/file'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values) });
-      if (!response.ok) throw new Error(await responseError(response, 'Register file camera failed'));
-      const data: CameraDescriptor = await response.json();
+      const data = await apiJson<CameraDescriptor>(apiUrl('cameras/file'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values), errorLabel: 'Register file camera failed' });
       form.resetFields(); setSelectedId(data.id); await refresh(true); messageApi.success(`Camera ${data.id} registered`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : 'Register file camera failed'); }
     finally { setBusy(undefined); }

@@ -3,18 +3,18 @@ import {
   Alert, Button, Checkbox, Descriptions, Form, Input, InputNumber, message, Modal, Popconfirm, Radio, Segmented, Select, Space, Table,
   Tabs, Tag, Typography
 } from 'antd';
-import type { AlarmRecord, ProductionRuntimeStatus } from '../types';
-import { parseProblemMessage } from '../apiErrors';
-import { alarmGuidance, canUndoAck, localizeAlarmGuidance } from '../alarmGuidance';
-import { alarmText } from '../alarmText';
+import type { AlarmRecord, ProductionRuntimeStatus } from '../domain/types';
+import { parseProblemMessage } from '../services/apiErrors';
+import { alarmGuidance, canUndoAck, localizeAlarmGuidance } from '../domain/alarmGuidance';
+import { alarmText } from '../domain/alarmText';
 import { localizeStatus, type MessageKey, type MessageParams } from '../i18n';
 import { useI18n } from '../i18n/provider';
-import { isProductionConfig, isProductionStatus } from '../productionConfig';
-import { ALARM_PAGE_SIZE, useProductionMonitor, type DeviceActionPendingState } from '../useProductionMonitor';
-import { useProductionConfigDraft, type ProductionConfigMerge } from '../useProductionConfigDraft';
-import { useProductionActions } from '../useProductionActions';
-import { alarms as alarmEndpoints, production } from '../endpoints';
-import { useSecurityAccount } from '../security';
+import { isProductionConfig, isProductionStatus } from '../domain/productionConfig';
+import { ALARM_PAGE_SIZE, useProductionMonitor, type DeviceActionPendingState } from '../hooks/useProductionMonitor';
+import { useProductionConfigDraft, type ProductionConfigMerge } from '../hooks/useProductionConfigDraft';
+import { useProductionActions } from '../hooks/useProductionActions';
+import { alarms as alarmEndpoints, production } from '../services/endpoints';
+import { useSecurityAccount } from '../services/security';
 import { OperatorDashboard } from './OperatorDashboard';
 
 import ProblemAlert from './ProblemAlert';
@@ -27,7 +27,7 @@ const OperatorHandoffBar = lazy(() => import('./OperatorHandoffBar'));
 const OperatorLayoutDialog = lazy(() => import('./OperatorLayoutDialog'));
 const RecipeDeliveryInbox = lazy(() => import('./ProductionRecipeRollouts').then((module) => ({ default: module.RecipeDeliveryInbox })));
 
-export type { DeviceActionPendingState } from '../useProductionMonitor';
+export type { DeviceActionPendingState } from '../hooks/useProductionMonitor';
 
 type Props = { open: boolean; onClose: () => void; embedded?: boolean; runtimeOnly?: boolean; initialView?: 'operator' | 'stations' | 'deliveries';
   initialJobId?: string;

@@ -78,7 +78,7 @@ public sealed class PluginWorkerTests
         {
             var store = new PluginWorkerSharedMemoryStore(root, thresholdBytes: 1);
             using var mat = new Mat(16, 32, MatType.CV_8UC1, Scalar.All(37));
-            using var image = VisionStudio.Engine.Camera.VisionImage.Own(mat.Clone());
+            using var image = VisionStudio.Imaging.VisionImage.Own(mat.Clone());
             var encoded = PluginWorkerValueCodec.Encode(VisionValue.Image(image), store);
             Assert.NotNull(encoded.SharedImage);
             Assert.Null(encoded.ImagePng);

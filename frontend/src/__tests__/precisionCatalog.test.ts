@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { fallbackCatalogRaw, makeDefaultParameters } from '../catalog';
+import { fallbackCatalogRaw, makeDefaultParameters } from '../domain/catalog';
 import { precisionDemo } from '../demos';
 import { localizeCatalog } from '../i18n/catalog';
-import { nodeCategory } from '../toolboxModel';
-import { validateWorkflow } from '../validation';
+import { nodeCategory } from '../editor/toolboxModel';
+import { validateWorkflow } from '../domain/validation';
 
 describe('precision workflow catalog', () => {
   it('provides all precision nodes in the offline catalog with Chinese names', () => {

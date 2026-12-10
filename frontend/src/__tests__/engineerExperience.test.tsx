@@ -2,16 +2,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PluginPackagePanel from '../components/PluginPackagePanel';
 import ProductionPanel from '../components/ProductionPanel';
-import { defaultProductionConfig } from '../productionConfig';
-import { buildPaletteTargets, buildToolMenuItems, runPaletteCommand } from '../appEditorMenus';
+import { defaultProductionConfig } from '../domain/productionConfig';
+import { buildPaletteTargets, buildToolMenuItems, runPaletteCommand } from '../editor/appEditorMenus';
 
 const securityMock = vi.fn();
 
-vi.mock('../security', () => ({
+vi.mock('../services/security', () => ({
   useSecurityAccount: () => securityMock(),
 }));
 
-vi.mock('../useMonitorStream', () => ({
+vi.mock('../hooks/useMonitorStream', () => ({
   useMonitorSnapshot: () => undefined,
 }));
 

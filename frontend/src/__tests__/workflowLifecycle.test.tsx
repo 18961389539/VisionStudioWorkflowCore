@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkflowPickerModal from '../components/WorkflowPickerModal';
 import SaveAsWorkflowModal from '../components/SaveAsWorkflowModal';
 import { I18nProvider } from '../i18n/provider';
-import { useWorkflowPicker } from '../useWorkflowPicker';
-import { buildFileMenuItems, buildPaletteTargets, runPaletteCommand } from '../appEditorMenus';
+import { useWorkflowPicker } from '../hooks/useWorkflowPicker';
+import { buildFileMenuItems, buildPaletteTargets, runPaletteCommand } from '../editor/appEditorMenus';
 
 const sampleWorkflows = [
   { id: 'line-a', name: '产线 A 检测', nodeCount: 5, edgeCount: 4, updatedAt: '2026-11-20T08:00:00Z' },

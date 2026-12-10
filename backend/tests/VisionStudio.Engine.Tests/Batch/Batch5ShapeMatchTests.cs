@@ -382,7 +382,7 @@ public sealed class Batch5ShapeMatchTests
         // 2026-11-25：JLVisionModelCache 随算法内核迁到 VisionStudio.Algorithms 程序集，
         // 原先 typeof(ShapeMatchNode).Assembly.GetType(...) 的按程序集反射查不到它了。
         // 该类型已为跨程序集开放（引擎侧同样使用），直接调用即可，不必再反射。
-        VisionStudio.Engine.Algorithms.JLVisionModelCache.Clear();
+        VisionStudio.Algorithms.JLVisionModelCache.Clear();
         var matched = await Run(new ShapeMatchNode(),
             new Dictionary<string, VisionValue> { ["image"] = Image(scene) }, restoredParameters);
         Assert.True(Convert.ToBoolean(matched.Summary["found"]), SummaryText(matched));

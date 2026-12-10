@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import type { Edge, Node } from '@xyflow/react';
-import { nodePresentation } from '../toolboxModel';
+import { nodePresentation } from '../editor/toolboxModel';
 
 type Props = { nodes: Node[]; edges: Edge[]; labels: Record<string, string>; name: string; detailed?: boolean };
 

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SpcDashboard from '../components/SpcDashboard';
 import { jsonResponse } from './fixtures/tuning';
-import type { SpcAnalysis, SpcDatasetSummary } from '../types';
+import type { SpcAnalysis, SpcDatasetSummary } from '../domain/types';
 
 const flush = async () => { await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); }); };
 

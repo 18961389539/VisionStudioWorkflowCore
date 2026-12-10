@@ -1,6 +1,6 @@
 import type { FormInstance } from 'antd';
 import { Alert, Button, Form, Input, InputNumber, Select, Space, Statistic, Switch, Table, Tag, Typography } from 'antd';
-import type { CameraAdapterDescriptor, CameraDescriptor, CameraSynchronizationCommissioningTest, CameraSynchronizationPtpDiagnostics, CameraSynchronizationRunRecord, GigENetworkDiagnostics } from '../types';
+import type { CameraAdapterDescriptor, CameraDescriptor, CameraSynchronizationCommissioningTest, CameraSynchronizationPtpDiagnostics, CameraSynchronizationRunRecord, GigENetworkDiagnostics } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { formatBytes, type SyncGroupFormValues } from './cameraPanelShared';
 

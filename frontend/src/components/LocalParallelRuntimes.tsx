@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Checkbox, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd';
-import { apiFetch, apiJson } from '../apiClient';
-import { production } from '../endpoints';
+import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
+import { production } from '../services/endpoints';
 import { localizeStatus } from '../i18n';
-import type { ContractDto } from '../types';
-import type { ProductionJobItem } from '../useProductionMonitor';
-import { useMonitorSnapshot } from '../useMonitorStream';
+import type { ContractDto } from '../domain/types';
+import type { ProductionJobItem } from '../hooks/useProductionMonitor';
+import { useMonitorSnapshot } from '../hooks/useMonitorStream';
 
 type StationRuntimeStatus = ContractDto<'ProductionStationRuntimeStatus'>;
 type StationRuntimeConfig = ContractDto<'ProductionRuntimeConfig'>;
@@ -118,9 +118,8 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
     setBusyKey(`cfg:${stationId}`);
     try {
       const response = await apiFetch(production.runtimeConfig(stationId));
-      if (!response.ok) throw new Error(`读取 ${stationId} 配置失败 (${response.status})`);
+      const data = await readJsonResponse<StationRuntimeConfig>(response, { errorLabel: `读取 ${stationId} 配置失败` });
       const etag = response.headers.get('ETag');
-      const data = await response.json() as StationRuntimeConfig;
       setConfigStationId(stationId);
       setConfigEtag(etag);
       setConfigDraft(data);
@@ -160,8 +159,7 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
         void messageApi.info(`工位 ${stationId} 当前没有待核对的设备动作`);
         return;
       }
-      if (!response.ok) throw new Error(`读取 ${stationId} 待核对动作失败 (${response.status})`);
-      const pending = await response.json() as PendingDeviceAction;
+      const pending = await readJsonResponse<PendingDeviceAction>(response, { errorLabel: `读取 ${stationId} 待核对动作失败` });
       setResolveStationId(stationId);
       setPendingState(pending);
       resolveForm.resetFields();

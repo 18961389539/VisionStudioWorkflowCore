@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Node } from '@xyflow/react';
-import { buildWorkflowPayload } from '../appEditorShared';
+import { buildWorkflowPayload } from '../editor/appEditorShared';
 import {
   createCanvasGroup, createCanvasNote, restoreCanvasAnnotations, saveCanvasAnnotations
-} from '../canvasAnnotations';
+} from '../domain/canvasAnnotations';
 
 const workflowNodes: Node[] = [
   { id: 'threshold', type: 'vision', position: { x: 120, y: 180 }, data: { typeKey: 'image.threshold', label: '阈值' } },

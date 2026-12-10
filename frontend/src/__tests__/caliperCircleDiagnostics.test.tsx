@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useCaliperCircleDiagnostics } from '../caliperCircleDiagnostics';
+import { useCaliperCircleDiagnostics } from '../domain/caliperCircleDiagnostics';
 import { deferredResponse, diagnosticManifest, diagnosticProfile, diagnosticReport, jsonResponse } from './fixtures/caliperDiagnostics';
 
 const props = { enabled: true, runId: 'run-a', nodeId: 'circle', report: diagnosticReport() };

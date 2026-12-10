@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { configurationParameters, hydrateNodeParameters, roiConfigurationIssue } from '../nodeConfigurationState';
-import { fallbackCatalog, makeDefaultParameters } from '../catalog';
-import type { NodeCatalogItem } from '../types';
+import { configurationParameters, hydrateNodeParameters, roiConfigurationIssue } from '../editor/nodeConfigurationState';
+import { fallbackCatalog, makeDefaultParameters } from '../domain/catalog';
+import type { NodeCatalogItem } from '../domain/types';
 
 /**
  * 旧配方参数迁移与 ROI 校验的边界用例（2026-11-13）。

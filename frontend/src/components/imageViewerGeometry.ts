@@ -2,10 +2,10 @@
  * ImageViewer 的纯几何计算与缓存工具（无 React / Konva 依赖）。
  */
 import type { Point, ViewState, RoiDragMode, CaliperDiagnosticSelection, RoiMoveBounds, MeasurementGeometry } from './imageViewerTypes';
-import type { VisionRoi, OverlayPoint } from '../types';
-import { circleArcSpan, normalizeCaliperAngle } from '../caliperCircleSampling';
+import type { VisionRoi, OverlayPoint } from '../domain/types';
+import { circleArcSpan, normalizeCaliperAngle } from '../domain/caliperCircleSampling';
 
-export { buildCaliperCircleAngles } from '../caliperCircleSampling';
+export { buildCaliperCircleAngles } from '../domain/caliperCircleSampling';
 export type { MeasurementGeometry } from './imageViewerTypes';
 
 export function nearestDiagnosticSpoke(selection: CaliperDiagnosticSelection, point: Point, scale: number) {

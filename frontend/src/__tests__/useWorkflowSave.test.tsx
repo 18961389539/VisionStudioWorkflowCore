@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useWorkflowSave } from '../useWorkflowSave';
-import type { DocumentBaseline } from '../documentSync';
+import { useWorkflowSave } from '../hooks/useWorkflowSave';
+import type { DocumentBaseline } from '../domain/documentSync';
 
 const snapshot = JSON.stringify({ id: 'A', name: 'Original', nodes: [], edges: [] });
 const response = (status = 204, revision = 'r2', body: unknown = {}) => ({

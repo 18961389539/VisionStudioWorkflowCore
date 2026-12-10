@@ -5,7 +5,7 @@
  * A stored user preference always wins, so switching languages is sticky across sessions.
  */
 export type Lang = 'zh' | 'en';
-import { STORAGE_KEYS, STORAGE_PREFIX, readStored, writeStored } from '../storage';
+import { STORAGE_KEYS, STORAGE_PREFIX, readStored, writeStored } from '../services/storage';
 
 export const LANGS: Lang[] = ['zh', 'en'];
 export const DEFAULT_LANG: Lang = 'zh';

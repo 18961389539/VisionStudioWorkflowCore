@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigProvider } from 'antd';
 import RecipePublicationDialog, { type PublicationTarget } from '../components/RecipePublicationDialog';
-import type { JobDescriptor, JobVersionDiff } from '../types';
+import type { JobDescriptor, JobVersionDiff } from '../domain/types';
 
 const time = '2026-10-20T10:00:00.1234567+00:00';
 const newTime = '2026-10-20T10:01:00.1234567+00:00';

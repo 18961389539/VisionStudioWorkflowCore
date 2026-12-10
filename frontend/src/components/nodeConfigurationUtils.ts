@@ -5,10 +5,10 @@
 import type { Edge, Node } from '@xyflow/react';
 import type {
   NodeCatalogItem, NodeFrameRule, ParameterDescriptor, VisionRoi, VisionRoiBrushStroke, VisionValueSnapshot
-} from '../types';
+} from '../domain/types';
 import type { MeasurementGeometry } from './ImageViewer';
-import type { NodeParameters } from '../nodeConfigurationState';
-import { catalogItemChangesImageFrame, declaredFrameChange, legacyFrameChangingNodeTypes } from '../frameSemantics';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
+import { catalogItemChangesImageFrame, declaredFrameChange, legacyFrameChangingNodeTypes } from '../domain/frameSemantics';
 
 export type { MeasurementGeometry };
 

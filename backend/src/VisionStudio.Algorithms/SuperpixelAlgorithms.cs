@@ -1,7 +1,7 @@
 using OpenCvSharp;
 using OpenCvSharp.XImgProc;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 internal static class SuperpixelAlgorithms
 {

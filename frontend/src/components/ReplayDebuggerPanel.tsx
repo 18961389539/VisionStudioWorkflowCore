@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { apiErrorMessage } from '../apiErrors';
 import { Alert, Button, Checkbox, Col, Input, Modal, Row, Space, Table, Tag, Typography, message } from 'antd';
-import type { NodeRunReport, OfflineReplayContext, OfflineReplayResult, WorkflowPayload } from '../types';
-import { apiFetch, NO_TIMEOUT } from '../apiClient';
-import { runs, traces } from '../endpoints';
+import type { NodeRunReport, OfflineReplayContext, OfflineReplayResult, WorkflowPayload } from '../domain/types';
+import { apiJson, apiJsonResult, NO_TIMEOUT } from '../services/apiClient';
+import { runs, traces } from '../services/endpoints';
 
 type Props = { open: boolean; runId?: string; initialNodeId?: string; onClose: () => void };
 type DebugMode = 'Full' | 'RunNode' | 'RunFromNode' | 'Breakpoints';
@@ -38,15 +37,11 @@ export default function ReplayDebuggerPanel({ open, runId, initialNodeId, onClos
     const controller = new AbortController();
     loadAbort.current = controller;
     try {
-      const response = await apiFetch(traces.replayContext(runId), { signal: controller.signal });
+      const next = await apiJson<OfflineReplayContext>(traces.replayContext(runId), {
+        signal: controller.signal,
+        errorLabel: '加载回放上下文失败'
+      });
       if (request !== loadRequest.current || controller.signal.aborted) return;
-      const data = await response.json();
-      if (request !== loadRequest.current || controller.signal.aborted) return;
-      if (!response.ok) {
-        messageApi.error(apiErrorMessage(data, '加载回放上下文失败'));
-        return;
-      }
-      const next = data as OfflineReplayContext;
       setContext(next);
       setWorkflow(cloneWorkflow(next.workflow));
       const preferred = initialNodeId && next.workflow.nodes.some((x) => x.id === initialNodeId) ? initialNodeId : undefined;
@@ -99,7 +94,7 @@ export default function ReplayDebuggerPanel({ open, runId, initialNodeId, onClos
     executeAbort.current = controller;
     setRunning(true);
     try {
-      const response = await apiFetch(traces.replay(targetRunId), {
+      const result = await apiJsonResult<OfflineReplayResult>(traces.replay(targetRunId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -112,14 +107,21 @@ export default function ReplayDebuggerPanel({ open, runId, initialNodeId, onClos
             targetNodeId: mode === 'RunNode' || mode === 'RunFromNode' ? selectedNodeId : null,
             breakpoints: mode === 'Breakpoints' ? breakpoints : []
           }
-        })
+        }),
+        errorLabel: '回放失败'
       });
       if (controller.signal.aborted || runIdRef.current !== targetRunId) return;
-      const data = await response.json();
-      if (controller.signal.aborted || runIdRef.current !== targetRunId) return;
-      setResult(data as OfflineReplayResult);
-      if (!response.ok) messageApi.error(data.error ?? apiErrorMessage(data, '回放失败'));
-      else messageApi.success(`${mode === 'Full' ? '完整回放' : mode === 'RunNode' ? '运行节点' : mode === 'RunFromNode' ? '从此处运行' : '运行到断点'}已完成 · ${Number(data.totalDurationMs).toFixed(2)} 毫秒`);
+      if (!result.ok) {
+        // 离线回放失败以 400 + OfflineReplayResult 返回：保留对比明细，同时展示错误。
+        const failed = result.raw && typeof result.raw === 'object' ? result.raw as OfflineReplayResult : undefined;
+        if (failed) setResult(failed);
+        const detail = (result.raw as { error?: unknown } | null)?.error;
+        messageApi.error(typeof detail === 'string' && detail ? detail : result.message);
+        return;
+      }
+      const data = result.data;
+      setResult(data);
+      messageApi.success(`${mode === 'Full' ? '完整回放' : mode === 'RunNode' ? '运行节点' : mode === 'RunFromNode' ? '从此处运行' : '运行到断点'}已完成 · ${Number(data.totalDurationMs).toFixed(2)} 毫秒`);
     } catch (error) {
       if (controller.signal.aborted || runIdRef.current !== targetRunId) return;
       messageApi.error(error instanceof Error ? error.message : '回放失败');

@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Storage.EfCore;
 using VisionStudio.Api.Storage.EfCore.Entities;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Nodes;
 
 namespace VisionStudio.Api;

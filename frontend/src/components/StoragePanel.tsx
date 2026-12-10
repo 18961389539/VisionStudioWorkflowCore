@@ -1,22 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Modal, Popconfirm, Space, Statistic, Switch, Table, Tag, Typography, message } from 'antd';
-import type { SchemaMigrationStatus, StorageBackupDescriptor, StorageCapacityStatus, StorageRestoreResult } from '../types';
+import type { SchemaMigrationStatus, StorageBackupDescriptor, StorageCapacityStatus, StorageRestoreResult } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
-import { apiFetch, NO_TIMEOUT } from '../apiClient';
-import { apiUrl, storage } from '../endpoints';
+import { apiFetch, apiJson, NO_TIMEOUT, readJsonResponse } from '../services/apiClient';
+import { responseErrorMessage } from '../services/apiErrors';
+import { apiUrl, storage } from '../services/endpoints';
 
 type Props = { open: boolean; onClose: () => void };
 
 const mb = (bytes?: number) => ((bytes ?? 0) / 1024 / 1024).toFixed(1);
 const gb = (bytes?: number) => ((bytes ?? 0) / 1024 / 1024 / 1024).toFixed(2);
-
-async function readProblem(response: Response) {
-  try {
-    const data = await response.json();
-    return data.detail ?? data.title ?? `HTTP ${response.status}`;
-  } catch { return `HTTP ${response.status}`; }
-}
 
 export default function StoragePanel({ open, onClose }: Props) {
   const { t } = useI18n();
@@ -33,15 +27,15 @@ export default function StoragePanel({ open, onClose }: Props) {
   const refresh = async () => {
     setError(undefined);
     const capacityResponse = await apiFetch(apiUrl('storage/capacity'));
-    if (capacityResponse.ok) setCapacity(await capacityResponse.json());
+    if (capacityResponse.ok) setCapacity(await readJsonResponse<StorageCapacityStatus>(capacityResponse, { errorLabel: '存储容量读取失败' }));
 
     const [schemaResponse, backupResponse] = await Promise.all([
       apiFetch(apiUrl('storage/schema')), apiFetch(apiUrl('storage/backups'))
     ]);
-    if (schemaResponse.ok) setSchema(await schemaResponse.json());
-    if (backupResponse.ok) setBackups(await backupResponse.json());
+    if (schemaResponse.ok) setSchema(await readJsonResponse<SchemaMigrationStatus>(schemaResponse, { errorLabel: '存储架构读取失败' }));
+    if (backupResponse.ok) setBackups(await readJsonResponse<StorageBackupDescriptor[]>(backupResponse, { errorLabel: '备份列表读取失败' }));
     else if (backupResponse.status === 403) setError(t('storage.error.adminRequired'));
-    else setError(await readProblem(backupResponse));
+    else setError(await responseErrorMessage(backupResponse, `HTTP ${backupResponse.status}`));
   };
 
   const refreshRef = useRef(refresh);
@@ -51,13 +45,12 @@ export default function StoragePanel({ open, onClose }: Props) {
   const createBackup = async () => {
     setBusy('create');
     try {
-      const response = await apiFetch(apiUrl('storage/backups'), {
+      const data = await apiJson<StorageBackupDescriptor>(apiUrl('storage/backups'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ includeArtifacts }),
         // 备份要拷贝整库（可含产物），耗时由数据量决定。
-        timeoutMs: NO_TIMEOUT
+        timeoutMs: NO_TIMEOUT,
+        errorLabel: t('storage.backupFailed')
       });
-      if (!response.ok) throw new Error(await readProblem(response));
-      const data: StorageBackupDescriptor = await response.json();
       messageApi.success(t('storage.backupCreated', { id: data.backupId }));
       await refresh();
     } catch (e) { messageApi.error(e instanceof Error ? e.message : t('storage.backupFailed')); }
@@ -68,7 +61,7 @@ export default function StoragePanel({ open, onClose }: Props) {
     setBusy(`delete:${backupId}`);
     try {
       const response = await apiFetch(storage.backup(backupId), { method: 'DELETE' });
-      if (!response.ok) throw new Error(await readProblem(response));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, t('storage.deleteFailed')));
       messageApi.success(t('storage.backupDeleted'));
       await refresh();
     } catch (e) { messageApi.error(e instanceof Error ? e.message : t('storage.deleteFailed')); }
@@ -83,12 +76,11 @@ export default function StoragePanel({ open, onClose }: Props) {
       onOk: async () => {
         setBusy(`restore:${backup.backupId}`);
         try {
-          const response = await apiFetch(apiUrl('storage/restore'), {
+          const result = await apiJson<StorageRestoreResult>(apiUrl('storage/restore'), {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ backupId: backup.backupId, restoreArtifacts: backup.includesArtifacts })
+            body: JSON.stringify({ backupId: backup.backupId, restoreArtifacts: backup.includesArtifacts }),
+            errorLabel: t('storage.restoreFailed')
           });
-          if (!response.ok) throw new Error(await readProblem(response));
-          const result: StorageRestoreResult = await response.json();
           if (result.restartRecommended) {
             // R05：恢复成功后主机进入"待重启"门——业务请求会保持 503（restart_required），
             // 必须明确告知操作者并保留结果，而不是让面板在 503 上反复刷新却看不出原因。

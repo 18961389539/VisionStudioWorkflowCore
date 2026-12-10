@@ -1,5 +1,5 @@
 import { Modal, Tag, Typography } from 'antd';
-import { APP_VERSION } from '../version';
+import { APP_VERSION } from '../domain/version';
 
 type Props = { open: boolean; onClose: () => void };
 

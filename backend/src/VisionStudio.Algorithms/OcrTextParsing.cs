@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>Pure OCR helpers: Tesseract TSV word extraction and whitelist validation.
 /// Coordinates are converted from processed-image pixels back to source pixels.</summary>

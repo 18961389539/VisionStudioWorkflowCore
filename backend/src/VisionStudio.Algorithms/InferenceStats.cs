@@ -1,4 +1,4 @@
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>Pure post-processing statistics for ONNX inference nodes. Managed-only so
 /// heatmap/class/YOLO logic is unit-testable without ONNX or OpenCV natives.</summary>

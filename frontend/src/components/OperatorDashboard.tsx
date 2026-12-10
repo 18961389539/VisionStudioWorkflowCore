@@ -1,14 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Alert, Button } from 'antd';
-import type { ContractDto, ProductionRuntimeStatus } from '../types';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { production } from '../endpoints';
+import type { ContractDto, ProductionRuntimeStatus } from '../domain/types';
+import { apiFetch, readJsonResponse } from '../services/apiClient';
+import { production } from '../services/endpoints';
 import type { Lang } from '../i18n';
 import { useI18n } from '../i18n/provider';
-import { alarmText } from '../alarmText';
-import { useCriticalAlarmSound } from '../useCriticalAlarmSound';
-import { productionDemoEnabled } from '../productionDemoData';
+import { alarmText } from '../domain/alarmText';
+import { useCriticalAlarmSound } from '../hooks/useCriticalAlarmSound';
+import { productionDemoEnabled } from '../domain/productionDemoData';
 const OperatorInspectionPreview = lazy(() => import('./OperatorInspectionPreview'));
 
 export type Layout = ContractDto<'OperatorLayout'>;
@@ -52,8 +51,7 @@ export function useOperatorLayout(jobId?: string, lang: Lang = 'zh') {
     void (async () => {
       try {
         const response = await apiFetch(production.operatorLayout(jobId), { signal: controller.signal });
-        if (!response.ok) throw new Error(await responseErrorMessage(response, text('操作员布局读取失败', 'Failed to read operator layout'), lang));
-        const layout: unknown = await response.json();
+        const layout: unknown = await readJsonResponse(response, { errorLabel: text('操作员布局读取失败', 'Failed to read operator layout') });
         const revision = response.headers.get('ETag');
         if (!revision || !isLayout(layout)) throw new Error(text('操作员布局响应无效', 'Invalid operator layout response'));
         if (!controller.signal.aborted) setSnapshot({ layout, revision });

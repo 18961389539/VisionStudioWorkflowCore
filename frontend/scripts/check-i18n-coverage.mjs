@@ -44,6 +44,9 @@ function* walk(dir) {
     }
     if (!/\.(ts|tsx)$/.test(entry.name)) continue;
     if (SKIP_FILES.has(entry.name)) continue;
+    const rel = path.relative(srcRoot, path.join(dir, entry.name)).split(path.sep).join('/');
+    // 目录词表按领域拆到子目录后仍是「已翻译」载体，与 catalog.zh.ts / catalogLabels.ts 同口径跳过。
+    if (rel.startsWith('i18n/labels/') || rel.startsWith('i18n/zh/')) continue;
     yield path.join(dir, entry.name);
   }
 }

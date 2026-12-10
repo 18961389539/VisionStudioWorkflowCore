@@ -1,17 +1,17 @@
-﻿import { isPortRequired } from '../portRequirements';
-import type { ParameterDescriptor, PortDescriptor } from '../types';
+﻿import { isPortRequired } from '../domain/portRequirements';
+import type { ParameterDescriptor, PortDescriptor } from '../domain/types';
 import { useEffect, useMemo, useState } from 'react';
 import { Handle, Position, useConnection, useNodeConnections, useNodesData, useReactFlow, useUpdateNodeInternals } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
-import { connectedInputNames, graphConnectionVerdict } from '../validation';
-import { nodePresentation } from '../toolboxModel';
+import { connectedInputNames, graphConnectionVerdict } from '../domain/validation';
+import { nodePresentation } from '../editor/toolboxModel';
 import NodeCategoryIcon from './NodeCategoryIcon';
 import ExecutionStatus, { executionStatusLabel } from './ExecutionStatus';
-import { summarizeScalars } from '../summaryText';
+import { summarizeScalars } from '../domain/summaryText';
 import { localizePortName, portDisplayName } from '../i18n/catalog';
-import { SWITCH_CASE_PORTS } from '../switchPorts';
+import { SWITCH_CASE_PORTS } from '../domain/switchPorts';
 import { useI18n } from '../i18n/provider';
-import { configureNode, showNodeDetails } from '../uiBridge';
+import { configureNode, showNodeDetails } from '../services/uiBridge';
 import type { CSSProperties } from 'react';
 
 type PortLike = PortDescriptor;

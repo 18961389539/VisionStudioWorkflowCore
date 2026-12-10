@@ -1,0 +1,20 @@
+// 从 catalogLabels.ts 按领域拆分（纯移动）。
+export const parameterLabelsCollection: Record<string, string> = {
+  'collection.detectionNumbers.field': '数值列',
+  'collection.detections.at.index': '索引（从 0 开始）',
+  'collection.detections.count.emptyPolicy': '空列表策略',
+  'collection.detections.filter.classId': '类别 ID（-1 为不限）',
+  'collection.detections.filter.emptyPolicy': '空结果策略',
+  'collection.detections.filter.maxArea': '最大面积（0 为不限）',
+  'collection.detections.filter.maxCircularity': '最大圆度',
+  'collection.detections.filter.minArea': '最小面积',
+  'collection.detections.filter.minCircularity': '最小圆度',
+  'collection.detections.filter.minConfidence': '最低置信度（-1 为不限）',
+  'collection.detections.sort.descending': '降序',
+  'collection.detections.sort.descending2': '第二字段降序',
+  'collection.detections.sort.descending3': '第三字段降序',
+  'collection.detections.sort.sortBy': '排序字段',
+  'collection.detections.sort.sortBy2': '第二排序字段',
+  'collection.detections.sort.sortBy3': '第三排序字段',
+  'collection.detections.sort.topN': '保留前 N 个',
+};

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import { Button, Segmented, Select, Tag } from 'antd';
-import type { NodeCatalogItem, RunResult } from '../types';
-import { runImagePortLabel, useRunImages } from '../useRunImages';
-import { moduleCatalogFromNode } from '../appEditorShared';
+import type { NodeCatalogItem, RunResult } from '../domain/types';
+import { runImagePortLabel, useRunImages } from '../hooks/useRunImages';
+import { moduleCatalogFromNode } from '../editor/appEditorShared';
 import ImageViewer from './ImageViewer';
 import PropertyPanel from './PropertyPanel';
 

@@ -7,7 +7,7 @@ import CameraDiagnosticsTab, { type CameraDiagnosticsTabProps } from '../compone
 import type {
   CameraAdapterDescriptor, CameraDescriptor, CameraSynchronizationCommissioningTest,
   CameraSynchronizationPtpDiagnostics, CameraSynchronizationRunRecord, GigENetworkDiagnostics
-} from '../types';
+} from '../domain/types';
 
 /**
  * 「诊断」标签页（2026-12-01）。

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { createPixelBuffer, readPixel } from '../imagePixels';
+import { createPixelBuffer, readPixel } from '../domain/imagePixels';
 import { useImagePixelSampler } from '../components/useImagePixelSampler';
 
 describe('image pixel sampling', () => {

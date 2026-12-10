@@ -1,7 +1,7 @@
 using System.Collections;
 using System.Diagnostics;
 using System.Text.Json;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Nodes;
 
 namespace VisionStudio.Engine.Runtime;

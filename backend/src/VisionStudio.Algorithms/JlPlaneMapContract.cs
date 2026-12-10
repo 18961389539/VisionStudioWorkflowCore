@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using OpenCvSharp;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>A serializable companion contract binds both coordinate images to one calibrated map.</summary>
 internal sealed record JlPlaneMapContract(int Version, string Producer, int SourceWidth, int SourceHeight,

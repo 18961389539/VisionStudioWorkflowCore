@@ -8,8 +8,8 @@
  * 不依赖 React；输入是图（nodes/edges）+ 目录 + 草稿参数，输出是一组标志位与提示文案。
  */
 import type { Edge, Node } from '@xyflow/react';
-import type { NodeCatalogItem } from '../types';
-import type { NodeParameters } from '../nodeConfigurationState';
+import type { NodeCatalogItem } from '../domain/types';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
 import {
   connectedCircleGeometry, connectedSearchLineGeometry, geometrySourceImageFrameNodeIds,
   roiSourceFrameNodeIdsForEdge, transformEndpointImageFrameNodeIds, transformMappedImageFrameNodeIds,

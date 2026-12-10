@@ -2,7 +2,7 @@ using System.Text.Json;
 using JLVisionLib;
 using OpenCvSharp;
 using OpenCvSharp.Aruco;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
 
 namespace VisionStudio.Engine.Nodes;

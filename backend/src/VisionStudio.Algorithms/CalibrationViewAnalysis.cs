@@ -1,4 +1,4 @@
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>Pure per-view calibration quality analysis: image coverage plus, for planar
 /// (all-Z-equal) boards, a DLT homography reprojection error per view. This is the

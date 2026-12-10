@@ -4,12 +4,12 @@ import LocalParallelRuntimes from '../components/LocalParallelRuntimes';
 
 const securityMock = vi.fn();
 
-vi.mock('../security', () => ({
+vi.mock('../services/security', () => ({
   useSecurityAccount: () => securityMock(),
   SecurityAccountBadge: () => <div data-testid="security-badge" />,
 }));
 
-vi.mock('../useMonitorStream', () => ({
+vi.mock('../hooks/useMonitorStream', () => ({
   useMonitorSnapshot: () => undefined,
 }));
 

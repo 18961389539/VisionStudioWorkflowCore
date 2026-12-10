@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useProductionActions } from '../useProductionActions';
+import { useProductionActions } from '../hooks/useProductionActions';
 
 const response = (body: unknown = {}, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
 function deferred<T>() {

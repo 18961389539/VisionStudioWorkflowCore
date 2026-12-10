@@ -7,7 +7,7 @@
  *
  * 词表未加载时（英文模式，或 zh chunk 尚未就绪）所有 localize* 一律回落英文原文。
  */
-import type { NodeCatalogItem } from '../types';
+import type { NodeCatalogItem } from '../domain/types';
 import type { Lang } from './lang';
 
 export type CatalogLocaleData = {

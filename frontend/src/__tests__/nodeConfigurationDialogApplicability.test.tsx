@@ -6,8 +6,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { describe, expect, it, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
 import NodeConfigurationDialog from '../components/NodeConfigurationDialog';
-import type { NodeCatalogItem, RunResult, VisionOverlay, VisionRoi } from '../types';
-import { fallbackCatalog } from '../catalog';
+import type { NodeCatalogItem, RunResult, VisionOverlay, VisionRoi } from '../domain/types';
+import { fallbackCatalog } from '../domain/catalog';
 import { catalog, node, report, mount } from './nodeConfigurationDialogHarness';
 
 describe('image fusion alignment guidance', () => {

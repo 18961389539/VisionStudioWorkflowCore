@@ -3,7 +3,7 @@ using OpenCvSharp;
 // 程序集归属：VisionStudio.Imaging（2026-11-25 从 VisionStudio.Engine 迁出）。
 // 算法层只依赖本类型与 VisionRoi，不应反向依赖引擎运行时。
 
-namespace VisionStudio.Engine.Camera;
+namespace VisionStudio.Imaging;
 
 /// <summary>
 /// Workflow-owned image wrapper. It can own a Mat directly or hold a lease to a shared camera frame.

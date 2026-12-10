@@ -2,8 +2,8 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { StrictMode, type ReactNode } from 'react';
 import type { Node } from '@xyflow/react';
-import { restoreCanvasAnnotations } from '../canvasAnnotations';
-import { useCanvasAnnotationsPersistence } from '../useCanvasAnnotationsPersistence';
+import { restoreCanvasAnnotations } from '../domain/canvasAnnotations';
+import { useCanvasAnnotationsPersistence } from '../hooks/useCanvasAnnotationsPersistence';
 
 const nodesAt = (x: number): Node[] => [
   { id: 'note', type: 'canvasNote', position: { x, y: 20 }, data: { content: 'note' } }

@@ -1,5 +1,5 @@
 import { Alert, Button, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
-import type { CameraSynchronizationCaptureResult, CameraSynchronizationGroup, CameraSynchronizationGroupStatus, CameraSynchronizationStatistics } from '../types';
+import type { CameraSynchronizationCaptureResult, CameraSynchronizationGroup, CameraSynchronizationGroupStatus, CameraSynchronizationStatistics } from '../domain/types';
 import { localizeStatus } from '../i18n';
 
 export type CameraSyncTabProps = {

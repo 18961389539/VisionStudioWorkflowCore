@@ -2,13 +2,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createRef, memo, startTransition, Suspense, useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
-import { GraphHistory } from '../history';
+import { GraphHistory } from '../editor/history';
 import {
   EditorProviders, useEditorAnnotationAction, useEditorGraph, useEditorLayout, useEditorRun, useEditorSelection,
   type EditorGraphValue, type EditorLayoutValue, type EditorRunValue, type EditorSelectionValue,
-} from '../editorContexts';
-import { useEditorProviderValues } from '../useEditorProviderValues';
-import { useStableArray } from '../useStableArray';
+} from '../editor/editorContexts';
+import { useEditorProviderValues } from '../hooks/useEditorProviderValues';
+import { useStableArray } from '../hooks/useStableArray';
 
 const noop = () => {};
 const fitView = async () => true;

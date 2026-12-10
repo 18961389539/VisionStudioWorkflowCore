@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { subscribeRunProgress, type RunProgressEvent } from '../useRunProgress';
+import { subscribeRunProgress, type RunProgressEvent } from '../hooks/useRunProgress';
 
 const mocks = vi.hoisted(() => {
   const handlers: Record<string, (event: RunProgressEvent) => void> = {};

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
 import ParameterReuseDialog from '../components/ParameterReuseDialog';
-import type { NodeCatalogItem } from '../types';
+import type { NodeCatalogItem } from '../domain/types';
 
 const catalog: NodeCatalogItem = {
   type: 'measure.caliper', displayName: '卡尺', category: 'Measure', pluginId: 'builtin', inputs: [], outputs: [],

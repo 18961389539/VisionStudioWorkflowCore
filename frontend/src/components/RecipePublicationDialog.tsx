@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Modal, Space, Spin, Tag, Typography } from 'antd';
-import type { JobDescriptor, JobVersionDiff } from '../types';
-import { apiErrorMessage, readErrorPayload, responseErrorMessage } from '../apiErrors';
-import { apiFetch, isTimeoutError } from '../apiClient';
-import { jobs } from '../endpoints';
+import type { JobDescriptor, JobVersionDiff } from '../domain/types';
+import { apiErrorMessage, readErrorPayload } from '../services/apiErrors';
+import { apiFetch, apiJson, readJsonResponse, isTimeoutError } from '../services/apiClient';
+import { jobs } from '../services/endpoints';
 
 export type PublicationTarget = { jobId: string; name: string; version: number; rollback: boolean };
 /** 后端发布门禁返回的未成熟节点（2026-11-12）：字段与 NodeMaturityGate.Finding 对齐。 */
@@ -17,9 +17,7 @@ const REQUEST_TIMEOUT_MS = 20_000;
 async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
   // 期限交给 apiFetch（单一超时源）：这里再挂一个 setTimeout 会和默认读期限抢先后，
   // 15s 时 apiFetch 先 abort 而本组件的 signal 仍未 abort，超时就被判成普通读取失败。
-  const response = await apiFetch(url, { signal, timeoutMs: REQUEST_TIMEOUT_MS });
-  if (!response.ok) throw new Error(await responseErrorMessage(response, `读取发布信息失败（HTTP ${response.status}）`));
-  return response.json();
+  return apiJson<T>(url, { signal, timeoutMs: REQUEST_TIMEOUT_MS, errorLabel: '读取发布信息失败' });
 }
 
 /**
@@ -138,7 +136,7 @@ export default function RecipePublicationDialog({ target, onCancel, onPublished 
         }
         return;
       }
-      const published: JobDescriptor = await response.json();
+      const published = await readJsonResponse<JobDescriptor>(response, { errorLabel: `${action}结果读取失败` });
       if (!current()) return;
       if (published?.id !== target.jobId || published.publishedVersion !== target.version || typeof published.updatedAt !== 'string') {
         throw new Error('响应未包含已确认的生效版本');

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunObservabilityPanel from '../components/RunObservabilityPanel';
-import type { RunObservabilitySnapshot } from '../types';
+import type { RunObservabilitySnapshot } from '../domain/types';
 
 const snapshot: RunObservabilitySnapshot = {
   runId: 'run-1', timelineAvailable: true, timelineSpanMs: 4, runtimeOverheadMs: 1, peakConcurrency: 1, slowNodeCount: 0, baselineRunCount: 10,

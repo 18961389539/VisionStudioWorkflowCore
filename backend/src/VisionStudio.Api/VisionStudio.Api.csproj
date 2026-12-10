@@ -14,6 +14,10 @@
     <ProjectReference Include="..\VisionStudio.Script.Worker\VisionStudio.Script.Worker.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Imaging 命名空间已与程序集名对齐（2026-12-10）。 -->
+    <Using Include="VisionStudio.Imaging" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- 测试需要直接驱动内部采样/释放等生命周期路径（并发与故障注入场景无法经 HTTP 制造） -->
     <InternalsVisibleTo Include="VisionStudio.Api.Tests" />
   </ItemGroup>

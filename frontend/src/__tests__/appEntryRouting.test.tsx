@@ -4,11 +4,11 @@ import type { ReactNode } from 'react';
 import App from '../App';
 
 const account = vi.hoisted(() => ({ enabled: true, user: { role: 'Administrator' } }));
-vi.mock('../security', () => ({
+vi.mock('../services/security', () => ({
   useSecurityAccount: () => account,
   SecurityAccountBadge: () => <span data-testid="account-badge" />,
 }));
-vi.mock('../EditorShell', () => { throw new Error('Terminal entry must not import the editor shell'); });
+vi.mock('../editor/EditorShell', () => { throw new Error('Terminal entry must not import the editor shell'); });
 vi.mock('../components/ProductionPanel', () => ({
   default: (props: { runtimeOnly: boolean; initialView: string; stationId?: string; kiosk: boolean; headerActions?: ReactNode }) =>
     <div data-testid="production" data-runtime={String(props.runtimeOnly)} data-view={props.initialView}

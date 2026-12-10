@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { stationRolloutState, type StationRollout } from '../stationRolloutStatus';
-import type { ContractDto } from '../types';
+import { stationRolloutState, type StationRollout } from '../domain/stationRolloutStatus';
+import type { ContractDto } from '../domain/types';
 
 const hash = 'a'.repeat(64);
 const received: StationRollout = {

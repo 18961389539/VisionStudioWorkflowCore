@@ -10,9 +10,9 @@
  */
 import { useState } from 'react';
 import type { Node } from '@xyflow/react';
-import type { NodeCatalogItem, RunResult } from '../types';
-import type { NodeParameters } from '../nodeConfigurationState';
-import { cloneParameters, parameterFingerprint } from '../nodeConfigurationState';
+import type { NodeCatalogItem, RunResult } from '../domain/types';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
+import { cloneParameters, parameterFingerprint } from '../editor/nodeConfigurationState';
 
 export type ShapePreviewState = { result: RunResult; fingerprint: string; receivedAt: string; preserveTrainingWorkspace?: boolean };
 

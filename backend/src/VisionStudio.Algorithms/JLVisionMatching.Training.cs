@@ -2,10 +2,10 @@ using System.Security.Cryptography;
 using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Camera;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Imaging;
+using VisionStudio.Algorithms;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 // 2026-11-12 从单文件 JLVisionMatching.cs（2809 行）按域拆出，纯移动、未改方法体。
 // shape 训练：训练位姿对齐、ROI/点坐标变换、训练区域与训练质量自检。

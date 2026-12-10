@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { UploadFile } from 'antd/es/upload/interface';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCameraMediaLibrary } from '../components/useCameraMediaLibrary';
-import type { MediaItemDescriptor } from '../types';
+import type { MediaItemDescriptor } from '../domain/types';
 
 /**
  * 「媒体库」标签页的数据层（2026-12-01）。

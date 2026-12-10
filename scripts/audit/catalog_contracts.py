@@ -116,7 +116,7 @@ ALLOWED_CV_NODE_EXCEPTIONS = {
     ("RegionNodes.cs", "RegionHoleProcessing", "BitwiseNot"),
     ("RegionNodes.cs", "RegionHoleProcessing", "Compare"),
     ("RegionNodes.cs", "RegionHoleProcessing", "ConnectedComponents"),
-    ("ShapeMatchNodes.cs", "RoiTransformNode", "CountNonZero"),
+    ("ShapeMatchNodes.RoiTransform.cs", "RoiTransformNode", "CountNonZero"),
 }
 
 
@@ -144,7 +144,7 @@ def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
     for helper in sorted(set(re.findall(r"\b(\w+Catalog)\.Items\b", catalog))):
         catalog += "\n" + ctx.read_engine_source(helper)
 
-    frontend_catalog_source = ctx.read_safe("frontend/src/catalog.ts")
+    frontend_catalog_source = ctx.read_safe("frontend/src/domain/catalog.ts")
     generated_catalog_doc = json.loads(ctx.read_safe("frontend/src/generated/catalog.generated.json"))
     generated_catalog_items = generated_catalog_doc.get("items", [])
     generated_catalog_types = {x.get("type") for x in generated_catalog_items}

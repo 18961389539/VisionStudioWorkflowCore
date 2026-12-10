@@ -1,8 +1,8 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Edge, Node } from '@xyflow/react';
-import type { RunResult } from '../types';
-import { useRunImages } from '../useRunImages';
+import type { RunResult } from '../domain/types';
+import { useRunImages } from '../hooks/useRunImages';
 
 const image = { nodeId: 'target', portName: 'image', width: 100, height: 80 };
 const nodes: Node[] = ['source', 'target'].map((id) => ({

@@ -1,6 +1,6 @@
 ﻿using OpenCvSharp;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>
 /// Per-view capture quality used by the intrinsics wizard and detectBoard:

@@ -4,9 +4,9 @@
  */
 import { lazy, memo } from 'react';
 import { message } from 'antd';
-import { LazyPanel } from '../appEditorShared';
-import type { NodeCatalogItem, RunResult, WorkflowModuleVersion, WorkflowPayload } from '../types';
-import type { PrepareWorkflowChange } from '../useWorkflowChanges';
+import { LazyPanel } from '../editor/appEditorShared';
+import type { NodeCatalogItem, RunResult, WorkflowModuleVersion, WorkflowPayload } from '../domain/types';
+import type { PrepareWorkflowChange } from '../hooks/useWorkflowChanges';
 
 type MessageApi = ReturnType<typeof message.useMessage>[0];
 

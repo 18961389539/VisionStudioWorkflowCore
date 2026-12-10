@@ -5,7 +5,7 @@ import CameraSyncTab, { type CameraSyncTabProps } from '../components/CameraSync
 import type {
   CameraSynchronizationCaptureResult, CameraSynchronizationGroup,
   CameraSynchronizationGroupStatus, CameraSynchronizationStatistics
-} from '../types';
+} from '../domain/types';
 
 /**
  * 「同步」标签页（2026-12-01）。

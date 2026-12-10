@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useWorkflowImport } from '../useWorkflowImport';
-import { useWorkflowChanges } from '../useWorkflowChanges';
+import { useWorkflowImport } from '../hooks/useWorkflowImport';
+import { useWorkflowChanges } from '../hooks/useWorkflowChanges';
 
 const original = { id: 'A', name: 'Original', nodes: [], edges: [] };
 const loaded = { id: 'B', name: 'Loaded', nodes: [], edges: [] };

@@ -3,7 +3,7 @@
  * 不依赖 React 组件树；从 NodeConfigurationDialog.tsx 拆出（巨型组件拆分，2026-10-23）。
  */
 import type { Edge, Node } from '@xyflow/react';
-import type { NodeCatalogItem, ParameterDescriptor } from '../types';
+import type { NodeCatalogItem, ParameterDescriptor } from '../domain/types';
 import type { MeasurementGeometry } from './ImageViewer';
 import { imageFrameChanges, inputEdge } from './nodeConfigurationUtils';
 

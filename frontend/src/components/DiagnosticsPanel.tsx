@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
 import { Alert, Button, Modal, Segmented, Space, Statistic, Table, Tag, Typography } from 'antd';
-import type { AssetEventEnvelope, AssetHealthLevel, AssetHealthSnapshot, AssetKind, DiagnosticsSummary, NodeSpanRecord, NodeSpanSnapshot, RunCounterPersistenceStatus } from '../types';
+import type { AssetEventEnvelope, AssetHealthLevel, AssetHealthSnapshot, AssetKind, DiagnosticsSummary, NodeSpanRecord, NodeSpanSnapshot, RunCounterPersistenceStatus } from '../domain/types';
 import { localizeStatus } from '../i18n';
-import { apiFetch, NO_TIMEOUT } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { apiUrl, diagnostics } from '../endpoints';
-import { useSecurityAccount } from '../security';
+import { apiFetch, NO_TIMEOUT } from '../services/apiClient';
+import { responseErrorMessage } from '../services/apiErrors';
+import { apiUrl, diagnostics } from '../services/endpoints';
+import { useSecurityAccount } from '../services/security';
 
 type Props = { open: boolean; onClose: () => void };
 type Filter = 'All' | AssetKind;

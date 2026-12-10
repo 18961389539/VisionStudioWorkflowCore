@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ProductionPanel from '../ProductionPanel';
-import { defaultProductionConfig } from '../../productionConfig';
+import { defaultProductionConfig } from '../../domain/productionConfig';
 
 // 生产状态由 /hubs/monitor 推送；本文件只验证轮询兜底与失败降级（2026-11-13 起 10 s）。
-vi.mock('../../useMonitorStream', () => ({ useMonitorSnapshot: () => undefined }));
+vi.mock('../../hooks/useMonitorStream', () => ({ useMonitorSnapshot: () => undefined }));
 
 function okResponse(data: unknown): Response {
   return { ok: true, status: 200, headers: new Headers({ 'X-Total-Count': '0', ETag: '"config-test"' }), json: async () => data } as Response;

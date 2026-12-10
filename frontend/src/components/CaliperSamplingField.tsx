@@ -1,9 +1,9 @@
 import { useId } from 'react';
 import { Button, InputNumber, Slider, Tooltip } from 'antd';
-import { effectiveSampleWidth } from '../caliperCircleSampling';
-import type { NodeParameters } from '../nodeConfigurationState';
-import type { ParameterDescriptor } from '../types';
-import { validateParameterValues } from '../validation';
+import { effectiveSampleWidth } from '../domain/caliperCircleSampling';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
+import type { ParameterDescriptor } from '../domain/types';
+import { validateParameterValues } from '../domain/validation';
 
 export default function CaliperSamplingField({ parameter, rawValue, disabled, onChange }: {
   parameter: ParameterDescriptor;

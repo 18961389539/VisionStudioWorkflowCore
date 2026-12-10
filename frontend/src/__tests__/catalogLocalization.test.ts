@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import catalog from '../generated/catalog.generated.json';
 import { localizeCatalog } from '../i18n/catalog';
 import { optionLabels, parameterLabels, variantLabels } from '../i18n/catalogLabels';
-import { searchTools } from '../toolboxModel';
-import type { NodeCatalogItem } from '../types';
+import { searchTools } from '../editor/toolboxModel';
+import type { NodeCatalogItem } from '../domain/types';
 
 const cjk = /[\u4e00-\u9fff]/;
 

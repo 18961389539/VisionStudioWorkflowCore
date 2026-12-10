@@ -38,8 +38,9 @@ Api ──► Engine ──► Algorithms ──► Imaging ──► Abstractio
 
 只允许向下依赖：算法不得引用引擎，图像层不得引用算法，厂商适配器不得引用引擎。
 这条边界由 `backend/tests/VisionStudio.Engine.Tests/Contracts/AssemblyBoundaryTests.cs`
-读 csproj 断言（项目依赖白名单），违反即失败。namespace 仍是 `VisionStudio.Engine.*`
-（重命名涉及上百处 `using`，属独立议题）。
+读 csproj 断言（项目依赖白名单），违反即失败。2026-12-10 起 namespace 已与程序集名对齐：
+`VisionStudio.Algorithms.*` / `VisionStudio.Imaging.*`；契约类型仍位于 `VisionStudio.Abstractions`，
+各消费项目通过全局 using 引入，无需逐文件补 `using`。
 
 ## 2. 本地开发
 

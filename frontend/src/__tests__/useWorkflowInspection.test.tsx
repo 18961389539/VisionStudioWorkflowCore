@@ -1,8 +1,8 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
-import { useWorkflowInspection } from '../useWorkflowInspection';
-import type { NodeCatalogItem, WorkflowPayload } from '../types';
+import { useWorkflowInspection } from '../hooks/useWorkflowInspection';
+import type { NodeCatalogItem, WorkflowPayload } from '../domain/types';
 import { deferred, jsonResponse } from './fixtures/tuning';
 
 const catalog: NodeCatalogItem[] = [{ type: 'test.source', displayName: 'Source', category: 'Test',
@@ -191,7 +191,8 @@ describe('workflow validation and DSL ownership', () => {
       const { result, props } = mount();
       await act(async () => { expect(await invoke(result.current, action)).toBe(false); });
       expect(action === 'validate' ? result.current.validationBusy : result.current.compileBusy).toBe(false);
-      const text = stage === 'network' ? 'offline' : '响应无效：无法解析 JSON';
+      // 解析失败统一由 apiClient 转成可读文案，不再把 SyntaxError 原文透给操作员。
+      const text = stage === 'network' ? 'offline' : '非 JSON 响应';
       if (action === 'validate') expect(result.current.validationIssues[0]?.message).toContain(text);
       else expect(props.messages.error).toHaveBeenCalledWith(expect.stringContaining(text));
       vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(responseFor(action))));

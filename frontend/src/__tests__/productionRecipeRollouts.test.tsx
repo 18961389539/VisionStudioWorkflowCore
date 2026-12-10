@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RecipeDeliveryInbox, RecipeRolloutDialog } from '../components/ProductionRecipeRollouts';
-import type { ContractDto, JobDescriptor } from '../types';
+import type { ContractDto, JobDescriptor } from '../domain/types';
 
 /**
  * 配方分批下发与工位收件箱（2026-12-01）。

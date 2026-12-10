@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bytesToBase64, clearShapeModelAssetCache, createShapeModelAsset, fetchShapeModelBase64 } from '../modelAssets';
+import { bytesToBase64, clearShapeModelAssetCache, createShapeModelAsset, fetchShapeModelBase64 } from '../services/modelAssets';
 
 describe('shape model asset client', () => {
   afterEach(() => {

@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigProvider } from 'antd';
 import JobPanel from '../components/JobPanel';
-import type { JobDescriptor, NodeCatalogItem, WorkflowPayload } from '../types';
-import type { PrepareWorkflowChange } from '../useWorkflowChanges';
+import type { JobDescriptor, NodeCatalogItem, WorkflowPayload } from '../domain/types';
+import type { PrepareWorkflowChange } from '../hooks/useWorkflowChanges';
 
 const workflow: WorkflowPayload = { id: 'designer', name: '当前检测流程', nodes: [{ id: 'source', type: 'image.synthetic', parameters: {} }], edges: [] };
 const time = '2026-10-15T12:00:00Z';

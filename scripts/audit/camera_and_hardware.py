@@ -17,7 +17,7 @@ REQUIRED_ARTIFACTS = [
     "scripts/soak-test.sh",
     ".github/workflows/soak-gate.yml",
     "backend/src/VisionStudio.Api/Production/ProductionRuntime.cs",
-    "backend/src/VisionStudio.Api/AlarmStore.cs",
+    "backend/src/VisionStudio.Api/Operations/AlarmStore.cs",
     "backend/src/VisionStudio.Engine/WorkflowFingerprint.cs",
     "backend/tests/VisionStudio.Engine.Tests/Runtime/WorkflowFingerprintTests.cs",
     "backend/tests/VisionStudio.Engine.Tests/Runtime/ParallelCapabilityTests.cs",
@@ -47,7 +47,7 @@ REQUIRED_ARTIFACTS = [
     "backend/src/VisionStudio.Api/Security/Audit.cs",
     "backend/src/VisionStudio.Api/Endpoints/SecurityEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Operations/SecurityTests.cs",
-    "frontend/src/security.tsx",
+    "frontend/src/services/security.tsx",
     "backend/src/VisionStudio.Api/RuntimeDependencies.cs",
     "backend/src/VisionStudio.Api/RuntimeDependencies.Capture.cs",
     "backend/src/VisionStudio.Api/RuntimeDependencies.Hardware.cs",
@@ -68,7 +68,7 @@ REQUIRED_ARTIFACTS = [
     "frontend/src/generated/catalog.generated.json",
     "scripts/generate-frontend-catalog.ps1",
     "scripts/generate-frontend-catalog.sh",
-    "backend/src/VisionStudio.Api/SchemaMigrations.cs",
+    "backend/src/VisionStudio.Api/Storage/Migrations/SchemaMigrations.cs",
     "backend/src/VisionStudio.Api/Storage/StorageMaintenance.cs",
     "backend/src/VisionStudio.Api/Storage/StorageBackupService.cs",
     "backend/tests/VisionStudio.Api.Tests/Storage/StorageMaintenanceTests.cs",
@@ -433,7 +433,7 @@ def audit_camera_and_hardware(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     if (
         "frameSet: frameSetDemo" not in ctx.read_family("frontend/src/demos/*.ts")
         or "DEMO_GROUPS" not in ctx.read_safe("frontend/src/components/TemplateGalleryModal.tsx")
-        or "TemplateGalleryModal" not in ctx.read_safe("frontend/src/EditorShell.tsx")
+        or "TemplateGalleryModal" not in ctx.read_safe("frontend/src/editor/EditorShell.tsx")
     ):
         ctx.fail("V0.36 frontend synchronized FrameSet demo is missing")
     ctx.ok("V0.36 first-class synchronized FrameSet workflow primitive + zero-copy extraction present")
@@ -509,13 +509,13 @@ def audit_camera_and_hardware(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     for token in ["ResolveGroupIds_FindsImmediateAndScheduledSynchronizationGroups", "Evaluate_MissingLiveCameras_IsRecoverableTransportFault", "Evaluate_DisabledGuard_DoesNotInspectSynchronizationDependencies"]:
         if token not in sync_guard_tests:
             ctx.fail(f"V0.44 synchronization guard regression test missing: {token}")
-    if "synchronizationHealthGuardEnabled" not in ctx.read_safe("frontend/src/types.ts") + ctx.read_safe("frontend/src/productionConfig.ts"):
+    if "synchronizationHealthGuardEnabled" not in ctx.read_safe("frontend/src/domain/types.ts") + ctx.read_safe("frontend/src/domain/productionConfig.ts"):
         ctx.fail("V0.44 frontend sync guard type surface missing")
     ctx.ok("V0.44 Production synchronization Action/frame/skew/sequence health guard + reconnect hysteresis present")
 
     basler_transport = ctx.read_safe("backend/src/VisionStudio.Camera.Basler/BaslerTransportTelemetry.cs")
     hik_transport = ctx.read_safe("backend/src/VisionStudio.Camera.Hikrobot/HikrobotTransportTelemetry.cs")
-    frontend_types = ctx.read_safe("frontend/src/types.ts")
+    frontend_types = ctx.read_safe("frontend/src/domain/types.ts")
     for token in ["CameraTransportTelemetry", "HasNativeCounters", "Transport = null"]:
         if token not in camera_contracts:
             ctx.fail(f"V0.45 normalized camera transport contract missing: {token}")

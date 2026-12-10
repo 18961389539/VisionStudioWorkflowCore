@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Empty, Form, InputNumber, message, Modal, Select, Space, Statistic, Switch, Table, Tag, Typography } from 'antd';
-import type { RobotCommandTraceRecord, RobotDescriptor, RobotRuntimeSettings } from '../types';
+import type { RobotCommandTraceRecord, RobotDescriptor, RobotRuntimeSettings } from '../domain/types';
 import { localizeStatus } from '../i18n';
-import { apiErrorMessage, responseErrorMessage } from '../apiErrors';
-import { apiFetch } from '../apiClient';
-import { robots as robotEndpoints, robotTraces } from '../endpoints';
-import { useMonitorSnapshot } from '../useMonitorStream';
+import { responseErrorMessage } from '../services/apiErrors';
+import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
+import { robots as robotEndpoints, robotTraces } from '../services/endpoints';
+import { useMonitorSnapshot } from '../hooks/useMonitorStream';
 
 // R04：轮询超时——请求挂起时必须暴露失败，而不是让旧数据静默伪装成最新。
 const ROBOT_POLL_TIMEOUT_MS = 5000;
@@ -58,18 +58,16 @@ export default function RobotPanel({ open, onClose }: Props) {
     refreshAbort.current = controller;
     const timeout = window.setTimeout(() => controller.abort(), ROBOT_POLL_TIMEOUT_MS);
     try {
-      const [robotResponse, traceResponse] = await Promise.all([
-        apiFetch(robotEndpoints.list, { signal: controller.signal }),
+      const [data, traceResponse] = await Promise.all([
+        apiJson<RobotDescriptor[]>(robotEndpoints.list, { signal: controller.signal, errorLabel: '机器人接口不可用' }),
         apiFetch(robotTraces.page(`take=20${selectedId ? `&robotId=${encodeURIComponent(selectedId)}` : ''}`), { signal: controller.signal })
       ]);
       if (generation !== refreshGeneration.current) return; // 旧响应：丢弃
-      if (!robotResponse.ok) throw new Error(await responseErrorMessage(robotResponse, '机器人接口不可用'));
-      const data: RobotDescriptor[] = await robotResponse.json();
       // C06：JSON body 解析是异步边界——解析完成后必须再次核对代次，迟到 body 不得覆盖新状态。
       if (generation !== refreshGeneration.current) return;
       setRobots(data);
       if (traceResponse.ok) {
-        const traces = await traceResponse.json();
+        const traces = await readJsonResponse<RobotCommandTraceRecord[]>(traceResponse, { errorLabel: '机器人指令记录加载失败' });
         if (generation !== refreshGeneration.current) return;
         setTraces(traces);
       }
@@ -123,8 +121,7 @@ export default function RobotPanel({ open, onClose }: Props) {
     setBusy(action);
     try {
       const response = await apiFetch(robotEndpoints.action(id, action), { method: 'POST' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, `${localizeStatus(action)}失败`));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, `${localizeStatus(action)}失败`));
       await refresh(true);
       messageApi.success(`${localizeStatus(action)}成功`);
     } catch (error) {
@@ -137,8 +134,7 @@ export default function RobotPanel({ open, onClose }: Props) {
     setBusy('ack');
     try {
       const response = await apiFetch(robotEndpoints.ack(selected.id, String(selected.lastCommandId)), { method: 'POST' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, '确认失败'));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, '确认失败'));
       await refresh(true);
       messageApi.success('握手已确认');
     } catch (error) {
@@ -153,8 +149,7 @@ export default function RobotPanel({ open, onClose }: Props) {
       const response = await apiFetch(robotEndpoints.settings(selected.id), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values)
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, '应用设置失败'));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, '应用设置失败'));
       await refresh(true);
       messageApi.success('机器人设置已应用');
     } catch (error) {
@@ -177,8 +172,7 @@ export default function RobotPanel({ open, onClose }: Props) {
           guidanceMode: 'Manual'
         })
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(apiErrorMessage(data, '机器人目标指令失败'));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, '机器人目标指令失败'));
       await refresh(true);
       messageApi.success(values.action === 'Handshake' ? '工业握手已完成' : '机器人指令已接受');
     } catch (error) {

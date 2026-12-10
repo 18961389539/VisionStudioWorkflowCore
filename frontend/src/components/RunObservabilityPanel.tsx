@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Spin, Statistic, Table, Tag, Tooltip, Typography } from 'antd';
-import type { NodePerformanceBaseline, RunObservabilitySnapshot } from '../types';
+import type { NodePerformanceBaseline, RunObservabilitySnapshot } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { localizeNodeType } from '../i18n/catalog';
-import { apiFetch } from '../apiClient';
-import { traces } from '../endpoints';
+import { apiJson } from '../services/apiClient';
+import { traces } from '../services/endpoints';
 
 type Props = { runId?: string; nodeLabels?: Record<string, string>; nodeTypeLabels?: Record<string, string> };
 
@@ -30,10 +30,8 @@ export default function RunObservabilityPanel({ runId, nodeLabels = {}, nodeType
     setData(undefined);
     setLoading(true);
     setError(undefined);
-    apiFetch(traces.observability(runId), { signal: controller.signal })
-      .then(async (response) => {
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.detail ?? payload.error ?? 'Failed to load run observability');
+    apiJson<RunObservabilitySnapshot>(traces.observability(runId), { signal: controller.signal, errorLabel: 'Failed to load run observability' })
+      .then((payload) => {
         if (!controller.signal.aborted) setData(payload);
       })
       .catch((err) => { if (err.name !== 'AbortError') setError(err.message); })

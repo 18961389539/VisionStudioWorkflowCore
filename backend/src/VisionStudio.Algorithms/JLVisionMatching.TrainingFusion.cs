@@ -3,10 +3,10 @@ using System.Text.Json;
 using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Camera;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Imaging;
+using VisionStudio.Algorithms;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 // 2026-11-12 从单文件 JLVisionMatching.cs（2809 行）按域拆出，纯移动、未改方法体。
 // 多视角模型融合：CombineShapeModels 与轮廓共识（consensus）。

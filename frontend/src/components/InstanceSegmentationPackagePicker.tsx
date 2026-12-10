@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Space, Spin } from 'antd';
-import { apiJson } from '../apiClient';
-import { modelPackages } from '../endpoints';
+import { apiJson } from '../services/apiClient';
+import { modelPackages } from '../services/endpoints';
 import type { components } from '../generated/api-types';
 import { useI18n } from '../i18n/provider';
 

@@ -6,7 +6,7 @@
  * 坐标按 viewBox 等比缩放，宽度随容器变化；`<title>` 提供原生悬停提示，
  * 同时整个 SVG 带 `role="img"` 与汇总 aria-label。
  */
-import type { SpcControlChart } from '../types';
+import type { SpcControlChart } from '../domain/types';
 
 const WIDTH = 960;
 const HEIGHT = 260;

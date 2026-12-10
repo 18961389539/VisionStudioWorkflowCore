@@ -1,6 +1,6 @@
 using JLVisionLib;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>区域算子条目：输入一个区域（可选第二区域/图像），输出一个新区域。</summary>
 public sealed record JlRegionOperator(

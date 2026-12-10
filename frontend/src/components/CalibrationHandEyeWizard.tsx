@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { apiErrorMessage } from '../apiErrors';
 import { Alert, Button, Input, InputNumber, Select, Space, Steps, Table, Tag, Typography, message } from 'antd';
-import type { CalibrationHandEyeResidual, HandEyeCalibrationAssetDescriptor, HandEyeCalibrationVersionSnapshot, HandEyeWizardSessionDocument, HandEyeWizardSessionSummary } from '../types';
-import { apiFetch } from '../apiClient';
-import { calibration, handEyeCalibrations } from '../endpoints';
+import type { CalibrationHandEyeResidual, HandEyeCalibrationAssetDescriptor, HandEyeCalibrationVersionSnapshot, HandEyeWizardSessionDocument, HandEyeWizardSessionSummary } from '../domain/types';
+import { apiJson } from '../services/apiClient';
+import { calibration, handEyeCalibrations } from '../services/endpoints';
 import { angularCoverage, download, splitNumericRows, translationSpan } from './handEyeWizardShared';
 
 type Props = {
@@ -133,17 +132,15 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
 
   const refreshSessions = async () => {
     try {
-      const response = await apiFetch(calibration.wizardHandEyeSessions);
-      const data = await response.json();
-      if (response.ok && Array.isArray(data)) setSessions(data as HandEyeWizardSessionSummary[]);
+      const data = await apiJson<HandEyeWizardSessionSummary[]>(calibration.wizardHandEyeSessions, { errorLabel: '读取手眼会话列表失败' });
+      if (Array.isArray(data)) setSessions(data);
     } catch { /* session list is best-effort */ }
   };
 
   const refreshAssets = async () => {
     try {
-      const response = await apiFetch(handEyeCalibrations.list);
-      const data = await response.json();
-      if (response.ok && Array.isArray(data)) setAssets(data as HandEyeCalibrationAssetDescriptor[]);
+      const data = await apiJson<HandEyeCalibrationAssetDescriptor[]>(handEyeCalibrations.list, { errorLabel: '读取手眼资产列表失败' });
+      if (Array.isArray(data)) setAssets(data);
     } catch { /* asset list is best-effort */ }
   };
 
@@ -170,16 +167,15 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
   const solve = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardHandEyeSolve, {
+      const data = await apiJson<Record<string, unknown>>(calibration.wizardHandEyeSolve, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           samplesJson, mode, maxTranslationError, maxAngleErrorDeg,
           sourceFrame, targetFrame, unit, sourceUnit, angularWeight, visionScale, robustLoss
-        })
+        }),
+        errorLabel: '手眼求解失败'
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(apiErrorMessage(data, '手眼求解失败'));
       setResult(data);
       try {
         const rows = JSON.parse(String(data.sampleResidualsJson ?? '[]')) as CalibrationHandEyeResidual[];
@@ -193,17 +189,16 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
 
   const saveSession = async (): Promise<string | undefined> => {
     const name = sessionName.trim() || `手眼会话 ${new Date().toLocaleString()}`;
-    const response = await apiFetch(calibration.wizardHandEyeSessions, {
+    const data = await apiJson<HandEyeWizardSessionDocument>(calibration.wizardHandEyeSessions, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         sessionId, name, samplesJson, mode, angularWeight, visionScale, robustLoss,
         maxTranslationError, maxAngleErrorDeg, sourceFrame, targetFrame, unit, sourceUnit,
         lastSolveSummaryJson: result?.summary ? JSON.stringify(result.summary) : null
-      })
+      }),
+      errorLabel: '保存会话失败'
     });
-    const data = await response.json() as HandEyeWizardSessionDocument & { error?: string };
-    if (!response.ok) throw new Error(apiErrorMessage(data, '保存会话失败'));
     setSessionId(data.sessionId);
     setSessionName(data.name);
     await refreshSessions();
@@ -238,9 +233,7 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
   const loadSession = async (id: string) => {
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardHandEyeSession(id));
-      const data = await response.json() as HandEyeWizardSessionDocument & { error?: string };
-      if (!response.ok) throw new Error(apiErrorMessage(data, '加载会话失败'));
+      const data = await apiJson<HandEyeWizardSessionDocument>(calibration.wizardHandEyeSession(id), { errorLabel: '加载会话失败' });
       applyDocument(data);
       setStep(1);
       messageApi.success(`已加载会话「${data.name}」`);
@@ -251,8 +244,7 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
   const deleteSession = async (id: string) => {
     setBusy(true);
     try {
-      const response = await apiFetch(calibration.wizardHandEyeSession(id), { method: 'DELETE' });
-      if (!response.ok) throw new Error(apiErrorMessage(await response.json(), '删除会话失败'));
+      await apiJson<unknown>(calibration.wizardHandEyeSession(id), { method: 'DELETE', errorLabel: '删除会话失败' });
       if (sessionId === id) { setSessionId(undefined); setSessionName(''); }
       await refreshSessions();
       messageApi.success('会话已删除');
@@ -289,9 +281,7 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
       const body = existing
         ? { sessionId: savedSessionId, note: `Wizard save ${new Date().toISOString()}` }
         : { sessionId: savedSessionId, id: assetId.trim(), name: assetName.trim(), description: 'Planar hand-eye calibration with pose-pair evidence', note: 'Initial hand-eye calibration' };
-      const response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await response.json() as Record<string, unknown>;
-      if (!response.ok) throw new Error(apiErrorMessage(data, '保存手眼资产失败'));
+      const data = await apiJson<Record<string, unknown>>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), errorLabel: '保存手眼资产失败' });
       const version = Number(data.version ?? data.latestVersion ?? 0);
       if (!Number.isInteger(version) || version < 1) throw new Error('服务端未返回有效版本号');
       setPinnedAssetId(assetId.trim());
@@ -305,9 +295,7 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
   const loadAssetVersion = async (id: string, version: number) => {
     setBusy(true);
     try {
-      const response = await apiFetch(handEyeCalibrations.version(id, String(version)));
-      const snapshot = await response.json() as HandEyeCalibrationVersionSnapshot & { error?: string };
-      if (!response.ok) throw new Error(snapshot.error ?? '加载手眼版本失败');
+      const snapshot = await apiJson<HandEyeCalibrationVersionSnapshot>(handEyeCalibrations.version(id, String(version)), { errorLabel: '加载手眼版本失败' });
       const document = JSON.parse(snapshot.sourceDocumentJson) as HandEyeWizardSessionDocument;
       applyDocument(document);
       setAssetId(id);
@@ -324,9 +312,7 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
     setBusy(true);
     try {
       const url = rollback ? handEyeCalibrations.rollback(id, String(version)) : handEyeCalibrations.publish(id, String(version));
-      const response = await apiFetch(url, { method: 'POST' });
-      const data = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(apiErrorMessage(data, '发布手眼版本失败'));
+      await apiJson<unknown>(url, { method: 'POST', errorLabel: '发布手眼版本失败' });
       await refreshAssets();
       messageApi.success(`${rollback ? '已回滚' : '已发布'}手眼资产 ${id} V${version}`);
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '发布失败'); }

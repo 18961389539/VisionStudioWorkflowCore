@@ -1,8 +1,8 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { useProductionConfigDraft } from '../useProductionConfigDraft';
-import { defaultProductionConfig as defaults } from '../productionConfig';
-import type { ProductionRuntimeConfig } from '../types';
+import { useProductionConfigDraft } from '../hooks/useProductionConfigDraft';
+import { defaultProductionConfig as defaults } from '../domain/productionConfig';
+import type { ProductionRuntimeConfig } from '../domain/types';
 
 const baseline = { ...defaults, jobId: 'A' };
 afterEach(cleanup);

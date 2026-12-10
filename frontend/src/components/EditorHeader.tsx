@@ -5,11 +5,11 @@
  */
 import { memo, useEffect, useState } from 'react';
 import { Badge, Button, Dropdown, Tag, Tooltip, Typography, type MenuProps } from 'antd';
-import { SecurityAccountBadge } from '../security';
-import { APP_VERSION } from '../version';
+import { SecurityAccountBadge } from '../services/security';
+import { APP_VERSION } from '../domain/version';
 import { useI18n } from '../i18n/provider';
-import { renameDecision } from '../documentSync';
-import { type LayoutPreset, type LayoutState } from '../layout';
+import { renameDecision } from '../domain/documentSync';
+import { type LayoutPreset, type LayoutState } from '../editor/layout';
 
 type EditorHeaderProps = {
   menus: {

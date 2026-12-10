@@ -1,8 +1,8 @@
 /**
  * ImageViewer 的类型定义。
  */
-import type { CaliperSpokeDiagnostic } from '../caliperCircleDiagnostics';
-import type { VisionOverlay, VisionRoi } from '../types';
+import type { CaliperSpokeDiagnostic } from '../domain/caliperCircleDiagnostics';
+import type { VisionOverlay, VisionRoi } from '../domain/types';
 
 export type ToolMode = 'pan' | 'rect' | 'circle' | 'polygon' | 'brush' | 'eraser';
 export type CircleDrawMode = 'center' | 'diameter' | 'threePoints' | 'threePointArc';

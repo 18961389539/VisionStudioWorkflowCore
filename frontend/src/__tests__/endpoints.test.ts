@@ -4,7 +4,7 @@ import {
   cameraSync, calibration, calibrations, cameraIntrinsics,
   devices, robots, investigations, media, storage, alarms, spc,
   modelPackages, modules, diagnostics, hardwareProvenance
-} from '../endpoints';
+} from '../services/endpoints';
 
 describe('endpoints', () => {
   it('builds API paths from the base', () => {

@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import EditorBottomDock from '../components/EditorBottomDock';
-import type { LayoutState } from '../layout';
+import type { LayoutState } from '../editor/layout';
 
 /**
  * RunPanel 是底部停靠区里最重的一块（运行结果表）。用它当探针：

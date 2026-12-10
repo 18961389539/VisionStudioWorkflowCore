@@ -4,9 +4,9 @@ using System.Security.Cryptography;
 using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 // 2026-11-12 从单文件 JLVisionMatching.cs（2809 行）按域拆出，纯移动、未改方法体。
 // 金字塔 NCC 搜索与诊断得分图：候选枚举、尺度采样、角度平面与缓存键。

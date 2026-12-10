@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { circleArcThroughThreePoints, circleThroughThreePoints } from '../circleConstruction';
-import { circleArcSpan, normalizeCaliperAngle } from '../caliperCircleSampling';
+import { circleArcThroughThreePoints, circleThroughThreePoints } from '../domain/circleConstruction';
+import { circleArcSpan, normalizeCaliperAngle } from '../domain/caliperCircleSampling';
 
 describe('nominal circle construction', () => {
   it.each([

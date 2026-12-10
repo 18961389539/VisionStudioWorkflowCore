@@ -3,11 +3,11 @@ import type { message } from 'antd';
 import type { UploadFile } from 'antd/es/upload/interface';
 import type {
   MediaBulkResult, MediaCollectionDescriptor, MediaIntegrityReport, MediaItemDescriptor,
-  MediaLibraryStatus, MediaLinkedSourceDescriptor
-} from '../types';
-import { apiFetch, NO_TIMEOUT, RequestToken } from '../apiClient';
-import { formatProblemForToast, responseProblem } from '../apiErrors';
-import { apiUrl, media } from '../endpoints';
+  MediaLibraryStatus, MediaLinkedSourceDescriptor, MediaManifestVerification
+} from '../domain/types';
+import { apiFetch, apiJson, NO_TIMEOUT, readJsonResponse, RequestToken } from '../services/apiClient';
+import { formatProblemForToast, responseProblem } from '../services/apiErrors';
+import { apiUrl, media } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 import type { CameraMediaTabProps } from './CameraMediaTab';
 
@@ -116,12 +116,12 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
       }
 
       const [nextStatus, nextCollections, items]: [MediaLibraryStatus, MediaCollectionDescriptor[], MediaItemDescriptor[]] = await Promise.all([
-        statusResponse.json(),
-        collectionsResponse.json(),
-        itemsResponse.json()
+        readJsonResponse<MediaLibraryStatus>(statusResponse, { errorLabel: t('cameraMedia.unavailable') }),
+        readJsonResponse<MediaCollectionDescriptor[]>(collectionsResponse, { errorLabel: t('cameraMedia.unavailable') }),
+        readJsonResponse<MediaItemDescriptor[]>(itemsResponse, { errorLabel: t('cameraMedia.unavailable') })
       ]);
       const nextLinkedSources: MediaLinkedSourceDescriptor[] = linkedSourcesResponse?.ok
-        ? await linkedSourcesResponse.json()
+        ? await readJsonResponse<MediaLinkedSourceDescriptor[]>(linkedSourcesResponse, { errorLabel: t('cameraMedia.unavailable') })
         : [];
       if (generation !== mediaRefreshGeneration.current || token.signal.aborted) return;
 
@@ -200,8 +200,7 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
       if (search.trim()) query.set('search', search.trim());
       const response = await apiFetch(media.linkedSourceItems(query.toString()), { signal: token.signal });
       if (generation !== linkedRefreshGeneration.current || token.signal.aborted) return;
-      if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.browseFailed')));
-      const items: MediaItemDescriptor[] = await response.json();
+      const items = await readJsonResponse<MediaItemDescriptor[]>(response, { errorLabel: t('cameraMedia.browseFailed') });
       if (generation !== linkedRefreshGeneration.current || token.signal.aborted) return;
       const rawTotal = response.headers.get('X-Total-Count');
       const parsedTotal = rawTotal === null ? Number.NaN : Number(rawTotal);
@@ -262,9 +261,9 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
           body.append('relativePaths', file.webkitRelativePath || file.name);
         }
         // 批次时长由文件大小与磁盘速度决定（单批可达数百 MB），不能套默认 60s 写期限。
-        const response = await apiFetch(media.import, { method: 'POST', body, timeoutMs: NO_TIMEOUT });
-        if (!response.ok) throw new Error(await readMediaError(response, `Media batch ${index + 1} failed`));
-        const imported: MediaItemDescriptor[] = await response.json();
+        const imported = await apiJson<MediaItemDescriptor[]>(media.import, {
+          method: 'POST', body, timeoutMs: NO_TIMEOUT, errorLabel: `Media batch ${index + 1} failed`
+        });
         completed += imported.length;
       }
       setUploadFiles([]);
@@ -288,15 +287,14 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
     if (!linkedDirectoryName.trim() || !linkedDirectoryPath.trim()) return;
     setBusy('media-link');
     try {
-      const response = await apiFetch(media.linkedSources, {
+      const saved = await apiJson<MediaLinkedSourceDescriptor>(media.linkedSources, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: linkedDirectoryName.trim(), path: linkedDirectoryPath.trim() }),
         // 登记后服务端可能立即扫描目录，耗时随文件数增长。
-        timeoutMs: NO_TIMEOUT
+        timeoutMs: NO_TIMEOUT,
+        errorLabel: t('cameraMedia.linkFailed')
       });
-      if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.linkFailed')));
-      const saved: MediaLinkedSourceDescriptor = await response.json();
       setLinkedDirectoryName('');
       setLinkedDirectoryPath('');
       await refreshMedia(true);
@@ -331,15 +329,14 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
     if (paths.length === 0) return undefined;
     setBusy('media-bulk');
     try {
-      const response = await apiFetch(media.bulk, {
+      const result = await apiJson<MediaBulkResult>(media.bulk, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, paths, ...options }),
         // 批量删除/移动是逐文件磁盘操作，几百张图就可能超过默认写期限。
-        timeoutMs: NO_TIMEOUT
+        timeoutMs: NO_TIMEOUT,
+        errorLabel: t('cameraMedia.bulkFailed')
       });
-      if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.bulkFailed')));
-      const result: MediaBulkResult = await response.json();
       await refreshMedia(true);
       if (action === 'rename' && result.items.length === 1) setSelectedMedia(result.items[0] as MediaItemDescriptor);
       if (result.failures.length)
@@ -360,9 +357,7 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
     if (!collection.trim()) return;
     setBusy('media-manifest');
     try {
-      const response = await apiFetch(media.manifest(collection));
-      if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.manifestFailed')));
-      const manifest = await response.json();
+      const manifest = await apiJson<{ files?: unknown[] }>(media.manifest(collection), { errorLabel: t('cameraMedia.manifestFailed') });
       const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -382,15 +377,14 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
     setBusy('media-manifest-verify');
     try {
       const manifest = JSON.parse(await file.text());
-      const response = await apiFetch(media.verifyManifest(collection), {
+      const result = await apiJson<MediaManifestVerification>(media.verifyManifest(collection), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(manifest),
         // 清单校验要逐个文件比哈希，耗时随清单长度增长。
-        timeoutMs: NO_TIMEOUT
+        timeoutMs: NO_TIMEOUT,
+        errorLabel: t('cameraMedia.verifyFailed')
       });
-      if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.verifyFailed')));
-      const result = await response.json();
       if (result.valid) messageApi.success(t('cameraMedia.verifyPassed', { count: result.checked }));
       else messageApi.warning(t('cameraMedia.verifyIssues', { count: result.issues.length }));
     } catch (error) {
@@ -401,9 +395,7 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
   const scanMediaIntegrity = async () => {
     setBusy('media-integrity');
     try {
-      const response = await apiFetch(media.integrity);
-      if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.integrityFailed')));
-      const report: MediaIntegrityReport = await response.json();
+      const report = await apiJson<MediaIntegrityReport>(media.integrity, { errorLabel: t('cameraMedia.integrityFailed') });
       setMediaIntegrity(report);
       messageApi.info(t('cameraMedia.integrityDone', { files: report.fileCount, issues: report.issues.length }));
     } catch (error) {
@@ -414,9 +406,9 @@ export function useCameraMediaLibrary(options: { messageApi: MessageApi; setBusy
   const repairMediaIndex = async () => {
     setBusy('media-maintenance');
     try {
-      const response = await apiFetch(media.maintenance, { method: 'POST', timeoutMs: NO_TIMEOUT });
-      if (!response.ok) throw new Error(await readMediaError(response, t('cameraMedia.repairFailed')));
-      const result = await response.json();
+      const result = await apiJson<{ report: MediaIntegrityReport; removedThumbnails: number | string }>(media.maintenance, {
+        method: 'POST', timeoutMs: NO_TIMEOUT, errorLabel: t('cameraMedia.repairFailed')
+      });
       setMediaIntegrity(result.report);
       await refreshMedia(true);
       messageApi.success(t('cameraMedia.repaired', { count: result.removedThumbnails }));

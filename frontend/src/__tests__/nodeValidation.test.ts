@@ -1,9 +1,9 @@
 ﻿import { describe, expect, it } from 'vitest';
 import type { Edge, Node } from '@xyflow/react';
-import { fallbackCatalogRaw, makeDefaultParameters } from '../catalog';
-import { configurationIssues, cropRoiOutsideImageIssue } from '../nodeConfigurationState';
-import { parameterPresentation, validateParameterValues, validateWorkflow, isParameterVisible } from '../validation';
-import type { NodeCatalogItem, ParameterDescriptor } from '../types';
+import { fallbackCatalogRaw, makeDefaultParameters } from '../domain/catalog';
+import { configurationIssues, cropRoiOutsideImageIssue } from '../editor/nodeConfigurationState';
+import { parameterPresentation, validateParameterValues, validateWorkflow, isParameterVisible } from '../domain/validation';
+import type { NodeCatalogItem, ParameterDescriptor } from '../domain/types';
 
 const item = (type: string) => fallbackCatalogRaw.find(entry => entry.type === type)!;
 const asNode = (catalog: NodeCatalogItem, parameters = makeDefaultParameters(catalog)): Node => ({

@@ -9,8 +9,8 @@
  *
  * 不依赖 React。回写与撤销的 setState 编排仍留在 hook 里。
  */
-import { effectiveSampleWidth, normalizeCaliperCircleArc } from '../caliperCircleSampling';
-import type { NodeParameters } from '../nodeConfigurationState';
+import { effectiveSampleWidth, normalizeCaliperCircleArc } from '../domain/caliperCircleSampling';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
 import type { MeasurementGeometry } from './ImageViewer';
 import type { Point } from './imageViewerTypes';
 

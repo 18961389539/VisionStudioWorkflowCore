@@ -1,0 +1,113 @@
+// 从 catalog.zh.ts 按领域拆分（纯移动）。
+export const nodeNames: Record<string, string> = {
+  'feature.edgeSubpixel': '亚像素边缘',
+  'feature.circle': '多圆检测',
+ 'feature.edge': '边缘检测 / Canny',
+ 'feature.line': '直线检测',
+  'feature.corner': '角点检测',
+  'feature.ellipse': '椭圆检测',
+  'feature.ridge': '脊线 / 中心线',
+  'feature.gaborBank': 'Gabor 纹理能量',
+  'feature.superpixel': '超像素分割',
+};
+
+export const categories: Record<string, string> = {
+};
+
+export const parameterGroups: Record<string, string> = {
+};
+
+export const portNames: Record<string, string> = {
+};
+
+export const descriptions: Record<string, string> = {
+  'feature.corner': 'Shi-Tomasi / Harris / FAST 角点检测，输出按响应排序的点列，可直接接拟合直线、固定半径拟合或最佳拟合对齐，不必先分割再提轮廓。显式最小间距抑制保证同一个角上不会挤两个点；FAST 使用独立阈值，再按响应顺序应用最大点数与间距抑制；开启亚像素精修后角点会离开像素栅格（计量场景需要）。对比度不足、ROI 为空或窗口尺寸非法返回 found=false 并写明原因。',
+  'feature.ellipse': '从图像直接检测椭圆：Canny 边缘 → 轮廓 → 逐轮廓椭圆拟合 → 一致性过滤（面积、长短轴比、角向覆盖率、径向残差），并把同一处的内外两条边缘去重。斜视圆孔、O 型圈、透视变形的圆这类 feature.circle（只找圆）和 measure.fitEllipse（要先有轮廓）都覆盖不好的场景，用它可以一步到位。支持点最多的椭圆同时输出到标量端口，完整列表在 ellipses JSON。',
+  'feature.ridge': '基于 JLVision linesGauss 的亚像素脊线（中心线）提取，这里做成一等节点而不是算子下拉项。划痕、焊缝、线缆、印线这类细长目标关心的是路径和宽度，不是区域；sigma 要贴近脊线宽度的一半，太大会把两条相邻脊线合成一条，太小中心线会抖动。输出 XLD 轮廓（含逐点宽度）、合并后的点列、总长度与平均宽度。',
+  'feature.gaborBank': '固定波长、多方向的 Gabor 滤波器组纹理能量。织纹、拉丝、磨砂这类方向性纹理靠单一带通清不干净，因为能量有方向而缺陷通常没有——这里逐方向出能量、再合成能量图，同时给出主导方向与各向异性比（接近 1 表示各向同性）。波长必须与实际纹理周期对应，且不超过图像短边的一半，否则卷积核退化。',
+  'feature.edgeSubpixel': '沿搜索线查找亚像素边缘。测量统一使用 8 位灰度，UInt16 输入会按完整量程缩放到 0–255。无 transform 或上游 searchLine 时，可在输入图像中重绘搜索线并拖动端点；连接 transform 后，坐标属于基准图像，应通过数值或上游几何维护。ROI 输入使用已修正的当前图像坐标。',
+  'feature.circle': '多圆检测：候选圆用真实边缘点做鲁棒几何拟合细化，按内点数排序（不再按最大半径），输出每个圆的 RMS 误差；找不到时 found=false。',
+  'feature.edge': 'Canny（或 Sobel）边缘提取与链条分析，支持图像 ROI。接线：image → 边缘图 + chains JSON（可含亚像素点）。高低阈必须满足 0≤low≤high≤255；可加预模糊。噪声大时先滤波；找不到有效链条时计数为 0。后续可接直线/圆拟合。',
+  'feature.line': '多直线检测：边缘→Hough/LSD→共线合并→JLVision 点集直线拟合，输出最长直线及 lines JSON（含 RMS/内点）。接线：image → line/length/angle；可限 ROI。关键参数：houghThreshold、minLength、maxGap、Canny 高低阈、maxLines、共线容差。找不到合格直线时 found=false（不抛错）。拟合后端以 JLVision 点拟合为主。',
+  'feature.superpixel': 'SLIC 超像素分割，每个超像素一个区域对象，纹理件预分割用。',
+};
+
+export const parameterDescriptions: Record<string, string> = {
+  'feature.edge.lowThreshold': '边缘低阈值：梯度低于它的像素直接丢弃；与高阈值配合构成滞后阈值。',
+  'feature.edge.highThreshold': '边缘高阈值：梯度高于它的才算强边缘；调高可抑制噪声，但可能丢失弱边缘。',
+  'feature.line.houghThreshold': '霍夫投票阈值：越高，检出的直线越少但越可靠；漏检时调低。',
+  'feature.line.minLength': '最短线段长度（像素）：短于它的线段被丢弃。',
+  'feature.line.maxGap': '线段最大断缝（像素）：断缝超过该值的同一直线不会被合并成一条。',
+  'feature.circle.minRadius': '圆半径下限（像素）：先按目标尺寸框定范围可显著减少误检。',
+  'feature.circle.maxRadius': '圆半径上限（像素）：先按目标尺寸框定范围可显著减少误检。',
+  'feature.circle.minDist': '相邻圆心最小间距（像素）：防止同一个圆被重复检出。',
+  'feature.circle.edgeThreshold': 'Canny 边缘阈值：越高，弱边缘越少，检出越稳定但可能漏检。',
+  'feature.circle.centerThreshold': '霍夫圆心累加器阈值：越高，圆心判定越严格。',
+  'feature.edgeSubpixel.sampleWidth': '投影宽度必须为奇数；输入偶数会向上调整为下一个奇数（例如 4→5）。沿预期边缘方向做灰度投影平均；增大可抑制局部噪声，但过大会混合相邻特征。',
+  'feature.edgeSubpixel.minContrast': '最小边缘对比度，按统一后的 8 位灰度计；UInt16 输入先按 65535→255 缩放。',
+  'feature.edgeSubpixel.refine': '抛物线细化可在候选边缘附近拟合亚像素位置；关闭后不做抛物线拟合。倾斜搜索线、采样间距小于一像素或坐标变换后，最终图像坐标仍可能是小数。',
+  'feature.edgeSubpixel.sigma': '原生一维边缘滤波的高斯平滑 σ（0.4–100）。增大可抑制噪声，但会钝化密集边缘；短于 8 个采样的剖面走托管梯度回退，不受 sigma 影响。默认 1 保持原有行为。',
+  'feature.edge.blurSize': '识别前高斯模糊核（0 为关）：噪声多时用 3 或 5，须为 0/3/5/7。',
+  'feature.line.cannyLow': '直线检测的 Canny 低阈值。',
+  'feature.line.cannyHigh': 'Canny 高滞后阈值。',
+  'feature.line.maxLines': '最多返回的直线条数，按长度排序。',
+  'feature.line.angleToleranceDeg': '共线合并角度容差：角度差小于它的线段才合并拟合。',
+  'feature.line.distanceTolerance': '共线合并距离容差（像素）：平行线间距大于它不会被误合并。',
+  'feature.circle.blurSize': '圆检测前高斯模糊核，须为奇数（3–15）。',
+  'feature.circle.refineBand': '拟合带宽（像素）：距候选圆周小于此距离的边缘点参与几何拟合；噪声多时调小。',
+  'feature.circle.maxCircles': '最多返回的圆个数，按拟合内点数排序。',
+  'feature.edge.subpixel': '亚像素链点：沿局部梯度方向抛物线细化链点并写入 chains JSON（每链最多 200 点）；关时只给长度/外接框。',
+  'feature.line.confidence': '直线置信度由内点比例与 RMS 误差合成（输出在 lines JSON 与主输出）。',
+  'feature.edge.method': '链接前使用的边缘检测器。',
+  'feature.edgeSubpixel.startX': '搜索线起点 X（像素）。',
+  'feature.edgeSubpixel.startY': '搜索线起点 Y（像素）。',
+  'feature.edgeSubpixel.endX': '搜索线终点 X（像素）。',
+  'feature.edgeSubpixel.endY': '搜索线终点 Y（像素）。',
+  'feature.edgeSubpixel.polarity': '边缘极性（暗到亮、亮到暗或任意）。',
+  'feature.edgeSubpixel.direction': '沿搜索几何的扫描方向。',
+  'feature.superpixel.regionSize': '超像素边长目标值，取纹理单元几倍：太小把每颗纹理切碎，太大把缺陷并进背景。',
+  'feature.corner.fastThreshold': 'FAST 角点阈值（1..255），仅在 method=fast 时生效。值越小检测到的角点越多，值越大越能压掉低对比纹理。',
+  'feature.superpixel.ruler': '颜色相似度与空间紧凑度的权衡。值大偏方块，值小跟随颜色边缘（纹理分割通常要后者）。',
+  'feature.superpixel.iterations': 'SLIC 精化轮数，5 是 OpenCV 默认；再大收益很小而耗时线性增长。',
+  'feature.superpixel.enforceConnectivity': '合并精化后碎裂的小标签，保证每个输出的区域都是真连通域。',
+  'feature.corner.method': 'Shi-Tomasi 是工业默认：排序稳定，每个角一个点。Harris 也会响应边缘，需要更高的质量水平才干净。FAST 基于阈值，忽略 qualityLevel/blockSize/harrisK。',
+  'feature.corner.maxCorners': '返回点的上限。Shi-Tomasi 和 Harris 在最强 maxCorners 处截断；FAST 保留阈值以上的全部点，再做距离抑制。',
+  'feature.corner.qualityLevel': '保留最强响应的比例（Shi-Tomasi/Harris）。图像纹理很多时调高。',
+  'feature.corner.minDistance': '非极大值抑制半径：两个角点不能比它更近。应取零件上最小特征间距，而不是像素噪声尺度。',
+  'feature.corner.blockSize': '结构张量的平均窗口（奇数，3..31）。越大越能稳定噪声图像的梯度，也会把相邻角点糊在一起。',
+  'feature.corner.harrisK': 'Harris 灵敏度常数，仅 method=harris 时使用。',
+  'feature.corner.subpixel': '用 5x5 cornerSubPix 窗口把每个角点细化到亚像素。计量需要它（0.05..0.2 px 重复性）；预览或粗定位可以关闭。',
+  'feature.ellipse.cannyLow': '用于生成边缘图（再从中追踪轮廓）的 Canny 低滞后阈值。',
+  'feature.ellipse.cannyHigh': 'Canny 高滞后阈值，必须 >= 低阈值。',
+  'feature.ellipse.minArea': '拒绝面积小于该值的椭圆；去掉边缘噪声最便宜的方法。',
+  'feature.ellipse.maxArea': '拒绝面积大于该值的椭圆。设为图像面积可关闭。',
+  'feature.ellipse.minAspectRatio': '短轴/长轴比下限。1 只接受接近圆的形状；调低以接受扁椭圆。',
+  'feature.ellipse.maxAspectRatio': '短轴/长轴比上限。除非检测明确允许圆形特征，否则保持小于 1，因为圆也能拟合椭圆。',
+  'feature.ellipse.minCoverageDeg': '支撑轮廓的角度覆盖。被部分遮挡的孔在 200..300 仍可通过；低于该值通常是直线伪装成椭圆。',
+  'feature.ellipse.maxRmsError': '拒绝径向 RMS 残差超过该值的拟合，0 关闭。干净边缘通常低于 0.5 px。',
+  'feature.ellipse.maxEllipses': '最多返回的椭圆数，支撑最强优先。',
+  'feature.ellipse.minPoints': '支撑一个椭圆的最少轮廓点数；OpenCV 需要 5 个，但 20+ 才能真正把椭圆与噪声弧分开。',
+  'feature.gaborBank.wavelength': '滤波器组要响应的纹理周期（像素）。匹配一个编织/颗粒周期，而不是缺陷尺寸。',
+  'feature.gaborBank.orientations': '在 180° 内采样的方向数。6 个（30° 步长）足以区分编织与划痕；缺陷与背景只差几度时才需要调高。',
+  'feature.gaborBank.sigmaRatio': '高斯包络相对波长的比例。0.56 是经典值；更小意味着频带更宽、对尺度漂移更敏感。',
+  'feature.gaborBank.gamma': 'Gabor 核的空间纵横比。0.5 给出拉长核，方向区分能力强。',
+  'feature.gaborBank.energyMode': 'sum 回答"这里纹理有多强"，max 回答"这里是否有强方向结构"。缺陷检测通常选 sum，主导方向分析选 max。',
+  'feature.gaborBank.directionMap': '额外输出 8 位方向图：每个像素保存最强响应的方向（0..180° 映射到 0..255）。会使分析缓冲翻倍。',
+  'feature.ridge.sigma': '高斯预平滑尺度（像素），约为脊线宽度的一半；sigma 越大会把相邻脊线并成一条，丢失细划痕。',
+  'feature.ridge.low': '脊线响应的低滞后阈值。暗淡划痕调低，但会带来更多假段。',
+  'feature.ridge.high': '高滞后阈值，必须 >= 低阈值；只有锚定在高阈值以上的段才会保留。',
+  'feature.ridge.polarity': '脊线在哪一侧。both 需要两遍提取，候选数翻倍。',
+  'feature.ridge.lineModel': '用于定位中心线的剖面模型。bar-shaped 适合机加工槽和印刷线；parabolic/gaussian 适合焊缝、划痕这类软边。',
+  'feature.ridge.extractWidth': '同时返回每个点的局部脊线宽度。厚度检查需要；只关心路径时关闭，因为宽度估计会增加开销。',
+  'feature.ridge.completeJunctions': '在交叉处桥接脊线，避免网格断成孤立短枝。',
+  'feature.ridge.minLength': '丢弃短于该值的提取段；交叉点附近的短段几乎都是噪声。',
+  "feature.circle.maxRmsError": "执行器读取该参数，用于调优与追溯。原文：Read by the executor; exposed for tuning and traceability.",
+  "feature.circle.minCoverageDeg": "执行器读取该参数，用于调优与追溯。原文：Read by the executor; exposed for tuning and traceability.",
+  "feature.circle.minInliers": "执行器读取该参数，用于调优与追溯。原文：Read by the executor; exposed for tuning and traceability.",
+  "feature.edge.maxPixels": "执行器读取该参数，用于调优与追溯。原文：Reject images above this pixel count before allocating Canny buffers; empty images and non-8-bit depths fail with stable diagnostics.",
+  "feature.gaborBank.energyNormalization": "执行器读取该参数，用于调优与追溯。原文：Read by the executor; exposed for tuning and traceability.",
+  "feature.superpixel.maxPixels": "执行器读取该参数，用于调优与追溯。原文：Reject images above this pixel count before SLIC buffers are allocated. Only 8-bit images with 1, 3 or 4 channels are accepted.",
+};
+
+export const statusNames: Record<string, string> = {
+};

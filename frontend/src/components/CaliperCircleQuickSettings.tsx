@@ -1,7 +1,7 @@
 import { Button, Segmented } from 'antd';
-import { buildCaliperCircleAngles, circleArcSpan, normalizeCaliperAngle, normalizeCaliperCircleArc } from '../caliperCircleSampling';
-import type { NodeParameters } from '../nodeConfigurationState';
-import type { ParameterDescriptor } from '../types';
+import { buildCaliperCircleAngles, circleArcSpan, normalizeCaliperAngle, normalizeCaliperCircleArc } from '../domain/caliperCircleSampling';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
+import type { ParameterDescriptor } from '../domain/types';
 import CaliperSamplingField from './CaliperSamplingField';
 
 export const caliperCircleQuickParameterNames: readonly string[] = ['radialBand', 'minContrast', 'sampleWidth'];

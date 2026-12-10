@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { catalogItemChangesImageFrame, declaredFrameChange, resolveFrameRule } from '../frameSemantics';
-import { fallbackCatalogRaw } from '../catalog';
-import type { NodeFrameRule, ParameterDescriptor } from '../types';
+import { catalogItemChangesImageFrame, declaredFrameChange, resolveFrameRule } from '../domain/frameSemantics';
+import { fallbackCatalogRaw } from '../domain/catalog';
+import type { NodeFrameRule, ParameterDescriptor } from '../domain/types';
 
 const spatial: NodeFrameRule = { policy: 'NewSpatialFrame', transform: 'Spatial' };
 const preserve: NodeFrameRule = { policy: 'PreserveInput' };

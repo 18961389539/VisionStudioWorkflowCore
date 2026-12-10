@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Button, theme as antdTheme } from 'antd';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ThemeProvider, useThemeMode } from '../theme';
+import { ThemeProvider, useThemeMode } from '../editor/theme';
 
 function ThemeProbe() {
   const { mode, toggle } = useThemeMode();

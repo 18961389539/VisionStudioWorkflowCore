@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyStationDraft, stationConfigJson, stationEnvText, validateStationDraft, type StationConfigDraft } from '../stationConfigDraft';
+import { emptyStationDraft, stationConfigJson, stationEnvText, validateStationDraft, type StationConfigDraft } from '../domain/stationConfigDraft';
 
 const valid: StationConfigDraft = {
   id: 'inspection-a',

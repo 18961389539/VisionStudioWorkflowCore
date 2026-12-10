@@ -1,4 +1,4 @@
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>Pure subpixel translation refinement for registration: zero-mean normalized
 /// cross-correlation of a template over a small integer window around a known match,

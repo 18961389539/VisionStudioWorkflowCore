@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Divider, InputNumber, message, Modal, Popconfirm, Select, Space, Table, Tag, Typography, Upload } from 'antd';
 import type { UploadFile } from 'antd/es/upload/interface';
-import type { ContractDto, PluginBenchmarkRun, PluginLoadInfo, PluginPackagePreflightResult, PluginPackageVersionInfo, PluginWorkerPerformanceProfile, PluginWorkerStatus, TrustedPluginPublisher, ValidationDatasetSummary, ValidationRunRecord } from '../types';
+import type { ContractDto, PluginBenchmarkRun, PluginLoadInfo, PluginPackagePreflightResult, PluginPackageVersionInfo, PluginWorkerPerformanceProfile, PluginWorkerStatus, TrustedPluginPublisher, ValidationDatasetSummary, ValidationRunRecord } from '../domain/types';
 import { localizeStatus } from '../i18n';
-import { APP_VERSION } from '../version';
-import { apiFetch, NO_TIMEOUT } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { plugins, validation } from '../endpoints';
-import { useSecurityAccount } from '../security';
+import { APP_VERSION } from '../domain/version';
+import { apiFetch, apiJson, readJsonResponse, NO_TIMEOUT } from '../services/apiClient';
+import { responseErrorMessage } from '../services/apiErrors';
+import { plugins, validation } from '../services/endpoints';
+import { useSecurityAccount } from '../services/security';
 import DataErrorAlert from './DataErrorAlert';
 import PanelTable from './PanelTable';
 
 type PluginSdkInfo = ContractDto<'PluginSdkInfo'>;
 type PluginRescanResult = ContractDto<'PluginRescanResult'>;
+type PluginPackageInstallResult = ContractDto<'PluginPackageInstallResult'>;
+type PluginPackageSelectionResult = ContractDto<'PluginPackageSelectionResult'>;
 
 type Props = { open: boolean; onClose: () => void; onCatalogRefresh: () => Promise<void> };
 
@@ -56,14 +58,17 @@ export default function PluginPackagePanel({ open, onClose, onCatalogRefresh }: 
       // 失败不等于"没有"：逐项收集失败原因，成功的项照常更新，失败的项保留上一次已知列表。
       const failures: string[] = [];
       const read = async <T,>(response: Response, what: string): Promise<T | undefined> => {
-        if (!response.ok) {
-          failures.push(await responseErrorMessage(response, `${what}读取失败（HTTP ${response.status}）`));
+        try {
+          return await readJsonResponse<T>(response, { errorLabel: `${what}读取失败` });
+        } catch (error) {
+          failures.push(error instanceof Error ? error.message : `${what}读取失败`);
           return undefined;
         }
-        return response.json() as Promise<T>;
       };
       const runtimeData = await read<PluginLoadInfo[]>(runtimeResponse, '插件运行时');
-      const sdkData = sdkResponse && sdkResponse.ok ? await sdkResponse.json().catch(() => undefined) as PluginSdkInfo | undefined : undefined;
+      const sdkData = sdkResponse && sdkResponse.ok
+        ? await readJsonResponse<PluginSdkInfo>(sdkResponse, { errorLabel: '插件 SDK 信息读取失败' }).catch(() => undefined)
+        : undefined;
       const packageData = await read<PluginPackageVersionInfo[]>(packageResponse, '已安装版本');
       const publisherData = await read<TrustedPluginPublisher[]>(publisherResponse, '受信任发布者');
       const workerData = await read<PluginWorkerStatus[]>(workerResponse, '进程池状态');
@@ -93,15 +98,18 @@ export default function PluginPackagePanel({ open, onClose, onCatalogRefresh }: 
     try {
       const form = new FormData(); form.append('file', native, native.name);
       // 安装要上传并解压整个 .vspkg，时长由包体积决定。
-      const response = await apiFetch(plugins.install(mode), { method: 'POST', body: form, timeoutMs: NO_TIMEOUT });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, mode === 'preflight' ? '插件包预检失败' : '插件包安装失败'));
-      const body = await response.json();
+      const body = await apiJson<PluginPackagePreflightResult | PluginPackageInstallResult>(plugins.install(mode), {
+        method: 'POST', body: form, timeoutMs: NO_TIMEOUT,
+        errorLabel: mode === 'preflight' ? '插件包预检失败' : '插件包安装失败'
+      });
       if (mode === 'preflight') {
-        setPreflight(body);
-        messageApi.success(body.valid ? '插件包预检通过' : '插件包预检未通过');
+        const result = body as PluginPackagePreflightResult;
+        setPreflight(result);
+        messageApi.success(result.valid ? '插件包预检通过' : '插件包预检未通过');
       } else {
+        const result = body as PluginPackageInstallResult;
         setPreflight(undefined);
-        messageApi.success(body.message ?? '插件包安装成功');
+        messageApi.success(result.message ?? '插件包安装成功');
         await refresh();
         await onCatalogRefresh();
       }
@@ -112,9 +120,10 @@ export default function PluginPackagePanel({ open, onClose, onCatalogRefresh }: 
   const selectVersion = async (id: string, version: string) => {
     setBusy(true);
     try {
-      const response = await apiFetch(plugins.selectVersion(id, version), { method: 'POST' });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '选择版本失败'));
-      const body = await response.json(); messageApi.success(body.message ?? '已选择版本'); await refresh();
+      const body = await apiJson<PluginPackageSelectionResult>(plugins.selectVersion(id, version), {
+        method: 'POST', errorLabel: '选择版本失败'
+      });
+      messageApi.success(body.message ?? '已选择版本'); await refresh();
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '选择版本失败'); }
     finally { setBusy(false); }
   };
@@ -122,11 +131,11 @@ export default function PluginPackagePanel({ open, onClose, onCatalogRefresh }: 
   const rollback = async (id: string) => {
     setBusy(true);
     try {
-      const response = await apiFetch(plugins.packageRollback(id), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetVersion: null })
+      const body = await apiJson<PluginPackageSelectionResult>(plugins.packageRollback(id), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetVersion: null }),
+        errorLabel: '回滚失败'
       });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '回滚失败'));
-      const body = await response.json(); messageApi.success(body.message ?? '已提交回滚操作'); await refresh();
+      messageApi.success(body.message ?? '已提交回滚操作'); await refresh();
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '回滚失败'); }
     finally { setBusy(false); }
   };
@@ -177,9 +186,7 @@ export default function PluginPackagePanel({ open, onClose, onCatalogRefresh }: 
   const rescanPlugins = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(plugins.rescan, { method: 'POST' });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '插件目录重扫失败'));
-      const result = await response.json() as PluginRescanResult;
+      const result = await apiJson<PluginRescanResult>(plugins.rescan, { method: 'POST', errorLabel: '插件目录重扫失败' });
       messageApi.success(`插件目录重扫完成：新加载 ${result.loadedNow} 个插件，当前共 ${result.plugins.length} 个（需重启 ${result.restartRequired} 个）`);
       await refresh();
       await onCatalogRefresh();
@@ -206,17 +213,19 @@ export default function PluginPackagePanel({ open, onClose, onCatalogRefresh }: 
     setBenchmarkValidationRunId(undefined);
     setValidationRuns([]);
     if (!datasetId) return;
-    const response = await apiFetch(validation.datasetRuns(datasetId));
-    if (!response.ok) return messageApi.error(await responseErrorMessage(response, '读取验证记录失败'));
-    const runs: ValidationRunRecord[] = await response.json();
-    setValidationRuns(runs.filter(x => x.status === 'Completed'));
+    try {
+      const runs = await apiJson<ValidationRunRecord[]>(validation.datasetRuns(datasetId), { errorLabel: '读取验证记录失败' });
+      setValidationRuns(runs.filter(x => x.status === 'Completed'));
+    } catch (error) {
+      messageApi.error(error instanceof Error ? error.message : '读取验证记录失败');
+    }
   };
 
   const startBenchmark = async () => {
     if (!benchmarkDatasetId || !benchmarkValidationRunId || !benchmarkPluginId) return messageApi.warning('请选择数据集、已完成的验证运行和 WorkerProcess 插件');
     setBusy(true);
     try {
-      const response = await apiFetch(plugins.benchmarks, {
+      const body = await apiJson<PluginBenchmarkRun>(plugins.benchmarks, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           datasetId: benchmarkDatasetId,
@@ -227,10 +236,9 @@ export default function PluginPackagePanel({ open, onClose, onCatalogRefresh }: 
           warmupItems: Math.min(5, benchmarkItems),
           workloadConcurrency: 4,
           baselineRunId: benchmarkBaselineRunId ?? null
-        })
+        }),
+        errorLabel: '启动基准测试失败'
       });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '启动基准测试失败'));
-      const body: PluginBenchmarkRun = await response.json();
       messageApi.success(`基准测试 ${body.runId} 已启动`);
       await refresh();
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '启动基准测试失败'); }
@@ -251,9 +259,7 @@ export default function PluginPackagePanel({ open, onClose, onCatalogRefresh }: 
   const downloadCiSpec = async (runId: string) => {
     setBusy(true);
     try {
-      const response = await apiFetch(plugins.benchmarkCiSpec(runId));
-      if (!response.ok) throw new Error(await responseErrorMessage(response, 'CI 规范导出失败'));
-      const text = JSON.stringify(await response.json(), null, 2);
+      const text = JSON.stringify(await apiJson<unknown>(plugins.benchmarkCiSpec(runId), { errorLabel: 'CI 规范导出失败' }), null, 2);
       const blob = new Blob([text], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');

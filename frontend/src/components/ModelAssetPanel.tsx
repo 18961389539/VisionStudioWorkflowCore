@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Empty, Input, Modal, Popconfirm, Space, Table, Tag, Typography, message } from 'antd';
-import { apiFetch, NO_TIMEOUT } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { modelAssets } from '../endpoints';
+import { apiFetch, apiJson, NO_TIMEOUT } from '../services/apiClient';
+import { responseErrorMessage } from '../services/apiErrors';
+import { modelAssets } from '../services/endpoints';
 import DataErrorAlert from './DataErrorAlert';
 import TemplateAssetTable from './TemplateAssetTable';
 
@@ -47,12 +47,7 @@ export default function ModelAssetPanel({ open, onClose }: Props) {
   const load = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(modelAssets.list);
-      if (!response.ok) {
-        setLoadError(await responseErrorMessage(response, `读取模型资产失败（HTTP ${response.status}）`));
-        return;
-      }
-      setAssets(await response.json());
+      setAssets(await apiJson<AssetDescriptor[]>(modelAssets.list, { errorLabel: '读取模型资产失败' }));
       setLoadError(undefined);
     } catch (error) {
       setLoadError(error instanceof Error ? `读取模型资产失败：${error.message}` : '读取模型资产失败：网络请求未完成');
@@ -99,13 +94,12 @@ export default function ModelAssetPanel({ open, onClose }: Props) {
       let payload: unknown;
       try { payload = JSON.parse(text); }
       catch { throw new Error(`${file.name} 不是合法的 .vsasset（JSON 解析失败）`); }
-      const response = await apiFetch(modelAssets.importPackage, {
+      const imported = await apiJson<AssetDescriptor>(modelAssets.importPackage, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
         // .vsasset 可能内含大块模型数据，服务端要落盘分片。
-        timeoutMs: NO_TIMEOUT
+        timeoutMs: NO_TIMEOUT,
+        errorLabel: '导入失败'
       });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, `导入失败（HTTP ${response.status}）`));
-      const imported: AssetDescriptor = await response.json();
       messageApi.success(`已导入资产 ${imported.id}（v${imported.latestVersion}）`);
       await load();
     } catch (error) {
@@ -119,9 +113,7 @@ export default function ModelAssetPanel({ open, onClose }: Props) {
   const previewGc = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(modelAssets.gcPreview);
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '读取回收计划失败'));
-      setGcPlan(await response.json());
+      setGcPlan(await apiJson<GcPlan>(modelAssets.gcPreview, { errorLabel: '读取回收计划失败' }));
     } catch (error) {
       messageApi.error(error instanceof Error ? error.message : '读取回收计划失败');
     } finally { setBusy(false); }
@@ -130,11 +122,10 @@ export default function ModelAssetPanel({ open, onClose }: Props) {
   const applyGc = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(modelAssets.gc, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true })
+      const applied = await apiJson<GcPlan>(modelAssets.gc, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }),
+        errorLabel: '回收失败'
       });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '回收失败'));
-      const applied: GcPlan = await response.json();
       messageApi.success(`已回收 ${applied.candidates.length} 个版本，释放 ${formatBytes(applied.reclaimableBytes)}`);
       setGcPlan(null);
       await load();
@@ -146,9 +137,7 @@ export default function ModelAssetPanel({ open, onClose }: Props) {
   const showReferences = async (asset: AssetDescriptor) => {
     setBusy(true);
     try {
-      const response = await apiFetch(modelAssets.references(asset.id));
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '读取引用失败'));
-      setReferences({ asset, items: await response.json() });
+      setReferences({ asset, items: await apiJson<AssetReference[]>(modelAssets.references(asset.id), { errorLabel: '读取引用失败' }) });
     } catch (error) {
       messageApi.error(error instanceof Error ? error.message : '读取引用失败');
     } finally { setBusy(false); }

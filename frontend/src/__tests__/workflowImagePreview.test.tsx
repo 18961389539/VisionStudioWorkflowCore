@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
 import WorkflowImagePreview from '../components/WorkflowImagePreview';
-import type { NodeCatalogItem, RunResult } from '../types';
+import type { NodeCatalogItem, RunResult } from '../domain/types';
 
 // Keep canvas rendering outside this test; exercise real run-image resolution and selection.
 vi.mock('../components/ImageViewer', () => ({

@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useMonitorSnapshot, type MonitorSnapshot } from '../useMonitorStream';
-import type { ProductionRuntimeStatus } from '../types';
+import { useMonitorSnapshot, type MonitorSnapshot } from '../hooks/useMonitorStream';
+import type { ProductionRuntimeStatus } from '../domain/types';
 
 const { build } = vi.hoisted(() => ({ build: vi.fn() }));
 vi.mock('@microsoft/signalr', () => ({

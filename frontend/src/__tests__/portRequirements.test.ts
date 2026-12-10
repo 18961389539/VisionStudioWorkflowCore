@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fallbackCatalogRaw, makeDefaultParameters } from '../catalog';
-import { isPortRequired } from '../portRequirements';
+import { fallbackCatalogRaw, makeDefaultParameters } from '../domain/catalog';
+import { isPortRequired } from '../domain/portRequirements';
 import { localizeCatalog } from '../i18n/catalog';
 
 describe('operation dependent input requirements', () => {

@@ -1,4 +1,4 @@
-import type { ParameterTuningPreviewResult, ValidationDatasetDetail, ValidationDatasetItem, ValidationRunRecord, WorkflowPayload } from '../../types';
+import type { ParameterTuningPreviewResult, ValidationDatasetDetail, ValidationDatasetItem, ValidationRunRecord, WorkflowPayload } from '../../domain/types';
 
 export const tuningWorkflow: WorkflowPayload = { id: 'workflow', name: 'Tuning',
   nodes: [{ id: 'source', name: 'Source', type: 'image.synthetic', parameters: { width: 320, height: 240 } }], edges: [] };

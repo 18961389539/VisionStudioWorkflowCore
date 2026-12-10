@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import NodeExecutionResult from '../components/NodeExecutionResult';
-import type { NodeCatalogItem, RunResult } from '../types';
+import type { NodeCatalogItem, RunResult } from '../domain/types';
 
 const catalog: NodeCatalogItem = {
   type: 'match.template', displayName: '模板匹配', category: 'Matching', pluginId: 'builtin',

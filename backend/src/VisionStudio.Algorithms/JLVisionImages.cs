@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using JLVisionLib;
 using OpenCvSharp;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>Copying boundary between legacy camera/plugin buffers and owned JLVision images.</summary>
 public static class JLVisionImages

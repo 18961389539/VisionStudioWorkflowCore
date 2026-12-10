@@ -3,8 +3,8 @@ import { message } from 'antd';
 import { startTransition, Suspense, useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Edge, Node } from '@xyflow/react';
-import type { NodeCatalogItem, PortDescriptor } from '../types';
-import { useEditorGraphOperations } from '../useEditorGraphOperations';
+import type { NodeCatalogItem, PortDescriptor } from '../domain/types';
+import { useEditorGraphOperations } from '../hooks/useEditorGraphOperations';
 
 const imagePort: PortDescriptor = { name: 'image', label: '图像', dataType: 'Image' };
 const passThrough: NodeCatalogItem = {

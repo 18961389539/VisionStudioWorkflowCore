@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import { Alert, Button, Modal, Tabs, Tooltip } from 'antd';
-import type { NodeCatalogItem, RunResult, VisionRoi } from '../types';
+import type { NodeCatalogItem, RunResult, VisionRoi } from '../domain/types';
 import NodeCategoryIcon from './NodeCategoryIcon';
 import NodeExecutionResult from './NodeExecutionResult';
 import TemplateAssetPicker from './TemplateAssetPicker';
@@ -15,10 +15,10 @@ import ParameterReuseDialog from './ParameterReuseDialog';
 import { useI18n } from '../i18n/provider';
 import {
   cloneParameters, parameterFingerprint, stripInlineModelWhenAssetBound, withParameter, type NodeParameters
-} from '../nodeConfigurationState';
-import { appendShapeModelVersion, createShapeModelAsset } from '../modelAssets';
-import { capturedReference } from '../roiReference';
-import { maturityLabel, maturityTitle } from '../nodeMaturity';
+} from '../editor/nodeConfigurationState';
+import { appendShapeModelVersion, createShapeModelAsset } from '../services/modelAssets';
+import { capturedReference } from '../domain/roiReference';
+import { maturityLabel, maturityTitle } from '../domain/nodeMaturity';
 import { useNodeConfigurationDialogModel } from './useNodeConfigurationDialogModel';
 import {
   NodeConfigurationDetails, NodeConfigurationWorkspace, type NodeConfigurationView

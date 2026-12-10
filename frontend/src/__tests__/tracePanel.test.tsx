@@ -3,10 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigProvider } from 'antd';
 import TracePanel from '../components/TracePanel';
-import type { RunTraceRecord } from '../types';
-import { useTraceQuery, type TraceQueryResult } from '../useTraceQuery';
+import type { RunTraceRecord } from '../domain/types';
+import { useTraceQuery, type TraceQueryResult } from '../hooks/useTraceQuery';
 
-vi.mock('../useTraceQuery', () => ({ useTraceQuery: vi.fn() }));
+vi.mock('../hooks/useTraceQuery', () => ({ useTraceQuery: vi.fn() }));
 vi.mock('../components/StoragePanel', () => ({ default: () => null }));
 vi.mock('../components/ReplayDebuggerPanel', () => ({ default: () => null }));
 

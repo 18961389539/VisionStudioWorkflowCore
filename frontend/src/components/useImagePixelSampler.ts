@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPixelBuffer, readPixel } from '../imagePixels';
+import { createPixelBuffer, readPixel } from '../domain/imagePixels';
 
 /**
  * 延迟按需像素取样：仅当用户实际将光标移入图像区域时才创建离屏 Canvas 并读取像素缓冲区，

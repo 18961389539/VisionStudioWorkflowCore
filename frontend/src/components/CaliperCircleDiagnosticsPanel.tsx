@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Alert, Button, InputNumber, Tag } from 'antd';
-import { caliperSpokeStatus, type CaliperDiagnosticManifest, type CaliperSpokeProfile } from '../caliperCircleDiagnostics';
+import { caliperSpokeStatus, type CaliperDiagnosticManifest, type CaliperSpokeProfile } from '../domain/caliperCircleDiagnostics';
 
 const number = (value: number | null | undefined, digits = 2) => value == null ? '—' : Number(value.toFixed(digits)).toString();
 const pointColor = (status: string) => status === 'used' ? 'var(--vs-status-success)' : 'var(--vs-warn-text)';

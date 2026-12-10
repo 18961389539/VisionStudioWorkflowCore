@@ -1,9 +1,9 @@
 import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
-import './styles.css';
+import './styles/styles.css';
 import App from './App';
-import SecurityGate from './security';
-import { ThemeProvider } from './theme';
+import SecurityGate from './services/security';
+import { ThemeProvider } from './editor/theme';
 import { I18nProvider } from './i18n/provider';
 import { getInitialLang } from './i18n/lang';
 import { hasCatalogData } from './i18n/catalog';

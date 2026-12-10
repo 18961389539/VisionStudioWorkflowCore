@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTuningCandidates } from '../useTuningCandidates';
+import { useTuningCandidates } from '../hooks/useTuningCandidates';
 import { deferred, jsonResponse, tuningRun, tuningWorkflow } from './fixtures/tuning';
 
 function mount() {

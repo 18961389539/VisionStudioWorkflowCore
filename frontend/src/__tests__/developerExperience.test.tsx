@@ -2,11 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PluginPackagePanel from '../components/PluginPackagePanel';
 import ScriptEditor from '../components/ScriptEditor';
-import { ThemeProvider } from '../theme';
+import { ThemeProvider } from '../editor/theme';
 
 const securityMock = vi.fn();
 
-vi.mock('../security', () => ({
+vi.mock('../services/security', () => ({
   useSecurityAccount: () => securityMock(),
 }));
 

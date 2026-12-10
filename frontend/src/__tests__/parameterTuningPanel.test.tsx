@@ -3,9 +3,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ParameterTuningPanel from '../components/ParameterTuningPanel';
-import { fallbackCatalog } from '../catalog';
+import { fallbackCatalog } from '../domain/catalog';
 import { deferred, jsonResponse, tuningDataset, tuningItem, tuningPreview, tuningRun, tuningWorkflow } from './fixtures/tuning';
-import type { NodeCatalogItem, ValidationRunRecord } from '../types';
+import type { NodeCatalogItem, ValidationRunRecord } from '../domain/types';
 
 vi.mock('../components/ImageViewer', () => ({ default: (props: { previewUrl?: string; overlays: unknown[]; roiEnabled: boolean; onRoiChange: (roi: unknown) => void }) =>
   <div data-testid="tuning-viewer" data-preview={props.previewUrl ?? ''} data-overlays={props.overlays.length}>

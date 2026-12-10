@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using OpenCvSharp;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Security;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Api.Endpoints;
 

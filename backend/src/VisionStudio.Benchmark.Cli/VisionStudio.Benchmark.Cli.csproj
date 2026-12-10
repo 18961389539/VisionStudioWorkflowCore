@@ -9,4 +9,7 @@
     <!-- P2 engine microbenchmark executes engine nodes directly on golden fixtures. -->
     <ProjectReference Include="..\VisionStudio.Engine\VisionStudio.Engine.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Using Include="VisionStudio.Imaging" />
+  </ItemGroup>
 </Project>

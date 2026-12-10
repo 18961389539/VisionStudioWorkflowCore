@@ -5,8 +5,8 @@
  * 该文件没有运行时导出，仅参与 `tsc -b` 类型检查。
  */
 import type { components } from './api-types';
-import type * as Frontend from '../types';
-import type { NodeCatalogItem, NodeRunReport, ParameterDescriptor, RunResult, RunTraceRecord, WorkflowPayload } from '../types';
+import type * as Frontend from '../domain/types';
+import type { NodeCatalogItem, NodeRunReport, ParameterDescriptor, RunResult, RunTraceRecord, WorkflowPayload } from '../domain/types';
 
 type Schema<K extends keyof components['schemas']> = components['schemas'][K];
 

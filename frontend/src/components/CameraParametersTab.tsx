@@ -2,7 +2,7 @@ import { Alert, Button, Empty, Form, Input, InputNumber, Popconfirm, Select, Spa
 import type {
   CameraCommissioningProfile, CameraCommissioningSnapshot, CameraDescriptor,
   CameraFeatureDescriptor, CameraFeatureProfileRecord
-} from '../types';
+} from '../domain/types';
 
 type Props = {
   busy?: string;

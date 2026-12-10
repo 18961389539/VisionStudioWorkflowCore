@@ -7,9 +7,9 @@
  */
 import { useEffect, useState } from 'react';
 import { Alert, Button, Input, message, Modal } from 'antd';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { alarms } from '../endpoints';
+import { apiFetch } from '../services/apiClient';
+import { responseErrorMessage } from '../services/apiErrors';
+import { alarms } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 
 type HandoffNote = { note: string; savedAt: string };

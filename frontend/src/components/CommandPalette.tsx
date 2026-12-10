@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Empty, Input, Modal, Tag } from 'antd';
 import type { InputRef } from 'antd';
 import type { Node } from '@xyflow/react';
-import type { NodeCatalogItem } from '../types';
-import { searchTools } from '../toolboxModel';
+import type { NodeCatalogItem } from '../domain/types';
+import { searchTools } from '../editor/toolboxModel';
 import { useI18n } from '../i18n/provider';
 
 /**

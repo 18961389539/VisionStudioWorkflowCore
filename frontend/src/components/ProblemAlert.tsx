@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button } from 'antd';
-import type { ApiProblem } from '../apiErrors';
+import type { ApiProblem } from '../services/apiErrors';
 import { useI18n } from '../i18n/provider';
 
 type Props = {

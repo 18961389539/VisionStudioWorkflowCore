@@ -2,10 +2,10 @@
  * ImageViewer 的 Konva 图形组件与图像加载 Hook；纯几何计算统一来自 ./imageViewerGeometry。
  */
 import type { Point, CaliperDiagnosticSelection } from './imageViewerTypes';
-import type { VisionOverlay, VisionRoi, VisionRoiBrushStroke } from '../types';
+import type { VisionOverlay, VisionRoi, VisionRoiBrushStroke } from '../domain/types';
 import { memo, useEffect, useState } from 'react';
 import { Arrow, Circle, Group, Line, Rect, Shape, Text } from 'react-konva';
-import { buildCaliperCircleAngles, circleArcSpan, normalizeCaliperAngle } from '../caliperCircleSampling';
+import { buildCaliperCircleAngles, circleArcSpan, normalizeCaliperAngle } from '../domain/caliperCircleSampling';
 import {
   brushPath, caliperCircleArcHandles, caliperCircleBandHandles, caliperCircleProfileWidthHandle,
   caliperLineProfileSpanHandles, caliperLineProfileWidthHandle, circleRadiusHandle, clamp,

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Empty, Popconfirm, Space, Table, Tag, Typography, message } from 'antd';
-import { apiFetch } from '../apiClient';
-import { responseErrorMessage } from '../apiErrors';
-import { templateAssets } from '../endpoints';
-import { bytesToBase64 } from '../modelAssets';
+import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
+import { responseErrorMessage } from '../services/apiErrors';
+import { templateAssets } from '../services/endpoints';
+import { bytesToBase64 } from '../services/modelAssets';
 import DataErrorAlert from './DataErrorAlert';
 
 type TemplateVersion = {
@@ -41,7 +41,7 @@ export default function TemplateAssetTable() {
         setError(await responseErrorMessage(response, `读取模板图资产失败（HTTP ${response.status}）`));
         return;
       }
-      setAssets(await response.json());
+      setAssets(await readJsonResponse<TemplateAsset[]>(response, { errorLabel: '读取模板图资产失败' }));
       setError(undefined);
     } catch (loadError) {
       setError(loadError instanceof Error ? `读取模板图资产失败：${loadError.message}` : '读取模板图资产失败：网络请求未完成');
@@ -54,7 +54,7 @@ export default function TemplateAssetTable() {
     setBusy(true);
     try {
       const base64 = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
-      const response = await apiFetch(templateAssets.create, {
+      const created = await apiJson<TemplateAsset>(templateAssets.create, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: file.name.replace(/\.[^.]+$/, ''),
@@ -63,10 +63,9 @@ export default function TemplateAssetTable() {
           width: 0,
           height: 0,
           note: `Uploaded ${file.name}`
-        })
+        }),
+        errorLabel: '上传失败'
       });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, `上传失败（HTTP ${response.status}）`));
-      const created: TemplateAsset = await response.json();
       const version = latest(created);
       messageApi.success(`已创建模板资产 ${created.id}（${version?.width ?? '?'} × ${version?.height ?? '?'}）`);
       await load();

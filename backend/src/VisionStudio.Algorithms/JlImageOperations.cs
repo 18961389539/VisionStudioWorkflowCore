@@ -1,6 +1,6 @@
 using JLVisionLib;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>
 /// 一个 JLVision 图像算子条目。<see cref="Key"/> 是节点参数里的稳定标识，

@@ -1,4 +1,4 @@
-import type { CameraSynchronizationGroup } from '../types';
+import type { CameraSynchronizationGroup } from '../domain/types';
 
 /** 媒体标签的展示色（媒体库表格与预览共用）。 */
 export const labelColor: Record<string, string> = { Unlabeled: 'default', OK: 'green', NG: 'red', Review: 'gold' };

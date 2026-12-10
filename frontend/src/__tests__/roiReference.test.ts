@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Edge, Node } from '@xyflow/react';
-import { applyReferenceParameters, capturedReference, imageFrameFingerprint, poseSourceFingerprint, rebaseRoi } from '../roiReference';
-import { roiConfigurationIssue } from '../nodeConfigurationState';
+import { applyReferenceParameters, capturedReference, imageFrameFingerprint, poseSourceFingerprint, rebaseRoi } from '../domain/roiReference';
+import { roiConfigurationIssue } from '../editor/nodeConfigurationState';
 
 describe('ROI reference capture', () => {
   it('captures pixels and the actual pose together and rebases a legacy ROI without mutating it', () => {

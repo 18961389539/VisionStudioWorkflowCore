@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { useBatchCompletionNotice } from '../useBatchCompletionNotice';
+import { useBatchCompletionNotice } from '../hooks/useBatchCompletionNotice';
 
 type Run = { runId: string; status: string };
 

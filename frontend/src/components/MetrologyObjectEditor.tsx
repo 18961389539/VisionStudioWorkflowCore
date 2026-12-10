@@ -1,9 +1,9 @@
-import type { VisionOverlay } from '../types';
+import type { VisionOverlay } from '../domain/types';
 import { useRef, useState, type PointerEvent } from 'react';
 import { Alert, Button, Collapse, Input, InputNumber, Select, Space } from 'antd';
-import { metrologyFields, metrologyObjectFromDrag, metrologyObjectsIssue, parseMetrologyObjects, type MetrologyObject } from '../metrologyObjects';
+import { metrologyFields, metrologyObjectFromDrag, metrologyObjectsIssue, parseMetrologyObjects, type MetrologyObject } from '../domain/metrologyObjects';
 import JsonTextarea from './JsonTextarea';
-import { jsonExampleFor } from '../jsonExamples';
+import { jsonExampleFor } from '../domain/jsonExamples';
 
 const kinds = { line: '直线', circle: '圆', ellipse: '椭圆', rectangle2: '旋转矩形' };
 type Point = { x: number; y: number };

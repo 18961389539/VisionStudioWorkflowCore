@@ -1,6 +1,6 @@
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isInsidePanel, useEditorShortcuts } from '../useEditorShortcuts';
+import { isInsidePanel, useEditorShortcuts } from '../hooks/useEditorShortcuts';
 import type { Node } from '@xyflow/react';
 
 /**

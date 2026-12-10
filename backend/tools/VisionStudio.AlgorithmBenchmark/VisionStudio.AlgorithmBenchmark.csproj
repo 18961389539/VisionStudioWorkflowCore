@@ -4,4 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/VisionStudio.Engine/VisionStudio.Engine.csproj" /></ItemGroup>
+  <ItemGroup>
+    <!-- Imaging 命名空间已与程序集名对齐（2026-12-10），VisionImage/RequireImage 通过全局 using 引入。 -->
+    <Using Include="VisionStudio.Imaging" />
+  </ItemGroup>
 </Project>

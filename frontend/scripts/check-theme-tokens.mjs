@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const css = readFileSync(path.join(root, 'src/styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = readFileSync(path.join(root, 'src/styles/styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const workstationCss = readFileSync(path.join(root, 'src/components/ProductionWorkstation.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 function blockBody(selector) {

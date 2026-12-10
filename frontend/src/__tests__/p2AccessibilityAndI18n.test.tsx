@@ -7,9 +7,9 @@ import EditorBottomDock from '../components/EditorBottomDock';
 import ShortcutHelpModal from '../components/ShortcutHelpModal';
 import ProductionPanel from '../components/ProductionPanel';
 import { I18nProvider } from '../i18n/provider';
-import { ThemeProvider } from '../theme';
-import { buildPaletteTargets } from '../appEditorMenus';
-import { defaultProductionConfig } from '../productionConfig';
+import { ThemeProvider } from '../editor/theme';
+import { buildPaletteTargets } from '../editor/appEditorMenus';
+import { defaultProductionConfig } from '../domain/productionConfig';
 import type { InputRef } from 'antd';
 
 const focusNodeMock = vi.fn();
@@ -18,7 +18,7 @@ const searchMatchesMock = [
   { id: 'n2', position: { x: 100, y: 0 }, data: { label: '找圆测量' } },
 ];
 
-vi.mock('../useMonitorStream', () => ({
+vi.mock('../hooks/useMonitorStream', () => ({
   useMonitorSnapshot: () => undefined,
 }));
 
@@ -29,7 +29,7 @@ vi.mock('@xyflow/react', () => ({
   useReactFlow: () => ({ getViewport: () => ({ x: 0, y: 0, zoom: 1 }) }),
 }));
 
-vi.mock('../editorContexts', () => ({
+vi.mock('../editor/editorContexts', () => ({
   useEditorGraph: () => ({
     nodes: searchMatchesMock,
     edges: [],

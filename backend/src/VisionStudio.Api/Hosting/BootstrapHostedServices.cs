@@ -6,9 +6,29 @@ using VisionStudio.Api.Provenance;
 using VisionStudio.Engine.Device;
 using VisionStudio.Engine.Nodes;
 using VisionStudio.Engine.Robot;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Api.Hosting;
+
+/// <summary>
+/// 启动阶段完成 SQLite 迁移与 WAL 配置。生产运行中所有连接都走 OpenConnectionAsync 的已初始化快路径，
+/// 不再依赖任务线程池的同步桥接；该桥接仅作为测试/离线工具的兜底保留。
+/// </summary>
+public sealed class SqliteMetadataDatabaseBootstrapService(
+    SqliteMetadataDatabase database,
+    ILogger<SqliteMetadataDatabaseBootstrapService> logger) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await database.EnsureInitializedAsync(cancellationToken);
+        logger.LogInformation(
+            "SQLite metadata database ready (schema {SchemaVersion}) at {DatabasePath}.",
+            database.CurrentSchemaVersion,
+            database.DatabasePath);
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
 
 public sealed class StorageMigrationHostedService(
     LegacyStorageMigrationService migration,

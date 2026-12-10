@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Collections.Concurrent;
 using JLVisionLib;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>
 /// Native operators missing from the 1.0 managed facade, through JLVision's public HLI API.

@@ -1,6 +1,6 @@
 using VisionStudio.Abstractions;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 /// <summary>Pure image-difference metrics (global SSIM) and mask-to-region conversion.
 /// Managed-only so the maths and run encoding are unit-testable without natives.

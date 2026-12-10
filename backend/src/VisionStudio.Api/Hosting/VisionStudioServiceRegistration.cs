@@ -307,6 +307,8 @@ public static class VisionStudioServiceRegistration
         services.Configure<PluginPackageOptions>(configuration.GetSection("PluginPackages"));
 
         services.AddSingleton<SqliteMetadataDatabase>();
+        // 启动即完成建库/迁移，运行期连接只走已初始化的快路径。
+        services.AddHostedService<SqliteMetadataDatabaseBootstrapService>();
         services.AddSingleton<VisionStudio.Api.Storage.EfCore.IVisionStudioDbFactory, VisionStudio.Api.Storage.EfCore.VisionStudioDbFactory>();
         // 结果落库：output.database 节点通过 IResultRecordStore 写 result_records 表（migration 23）。
         services.AddSingleton<IResultRecordStore>(sp => new SqliteResultRecordStore(sp.GetRequiredService<IVisionStudioDbFactory>()));

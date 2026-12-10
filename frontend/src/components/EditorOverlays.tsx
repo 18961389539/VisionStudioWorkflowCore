@@ -6,11 +6,11 @@ import { lazy, memo, Suspense } from 'react';
 import { Button, Input, Modal } from 'antd';
 import type { PaletteCommand } from './CommandPalette';
 import type { DemoKey } from '../demos';
-import type { NodeCatalogItem } from '../types';
+import type { NodeCatalogItem } from '../domain/types';
 import type { Node } from '@xyflow/react';
-import type { useWorkflowChanges } from '../useWorkflowChanges';
-import type { useWorkflowImport } from '../useWorkflowImport';
-import type { WorkflowDocumentSummary } from '../appEditorShared';
+import type { useWorkflowChanges } from '../hooks/useWorkflowChanges';
+import type { useWorkflowImport } from '../hooks/useWorkflowImport';
+import type { WorkflowDocumentSummary } from '../editor/appEditorShared';
 
 const CommandPalette = lazy(() => import('./CommandPalette'));
 const ShortcutHelpModal = lazy(() => import('./ShortcutHelpModal'));

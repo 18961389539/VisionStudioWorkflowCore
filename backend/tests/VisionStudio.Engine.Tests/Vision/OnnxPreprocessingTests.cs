@@ -1,7 +1,7 @@
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Nodes;
 
 namespace VisionStudio.Engine.Tests;

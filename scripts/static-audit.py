@@ -14,7 +14,7 @@ except Exception:
 
 from audit.camera_and_hardware import audit_camera_and_hardware
 from audit.catalog_contracts import audit_executor_and_catalog_contracts, audit_opencv_node_calls
-from audit.code_hygiene import audit_changelog_version, audit_empty_catch_baseline
+from audit.code_hygiene import audit_changelog_version, audit_empty_catch_baseline, audit_frontend_json_parsing
 from audit.context import AuditContext, audit_json_and_xml
 from audit.host_and_security import audit_host_and_api_contracts
 from audit.storage_and_runtime import audit_storage_and_runtime
@@ -43,6 +43,7 @@ def main() -> int:
     audit_opencv_node_calls(ctx)
     audit_changelog_version(ctx)
     audit_empty_catch_baseline(ctx, write_baseline=False)
+    audit_frontend_json_parsing(ctx)
 
     if ctx.errors:
         print("STATIC AUDIT FAILED")

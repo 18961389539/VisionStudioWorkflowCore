@@ -9,7 +9,7 @@ import EditorPanels from '../components/EditorPanels';
  * 这里刻意返回 null 而不渲染 children，避免把懒加载的真实面板拉进测试。
  */
 const lazyPanelSpy = vi.fn();
-vi.mock('../appEditorShared', () => ({
+vi.mock('../editor/appEditorShared', () => ({
   LazyPanel: ({ open }: { open: boolean }) => { if (open) lazyPanelSpy(); return null; }
 }));
 

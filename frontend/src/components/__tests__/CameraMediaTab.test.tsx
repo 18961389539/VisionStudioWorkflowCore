@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CameraMediaTab, { type CameraMediaTabProps } from '../CameraMediaTab';
 import CameraPanel from '../CameraPanel';
-import { media } from '../../endpoints';
-import type { MediaItemDescriptor } from '../../types';
+import { media } from '../../services/endpoints';
+import type { MediaItemDescriptor } from '../../domain/types';
 
 const sampleItem: MediaItemDescriptor = {
   relativePath: 'offline/NG/part-01.png',

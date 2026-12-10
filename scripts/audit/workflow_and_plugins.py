@@ -23,7 +23,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     replay_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/ReplayEndpoints.cs")
     replay_ui = ctx.read_safe("frontend/src/components/ReplayDebuggerPanel.tsx")
     models_source = ctx.read_safe("backend/src/VisionStudio.Engine/Models.cs")
-    workflow_data_source = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/VisionWorkflowData.cs")
+    workflow_data_source = ctx.read_family("backend/src/VisionStudio.Engine/Runtime/VisionWorkflowData*.cs")
     for token in ["OfflineReplayService", "EnsureReplayCompatible", "PrepareExecutableWorkflow", "__replayInputPath", "Deterministic re-execution"]:
         if token not in replay_source:
             ctx.fail(f"V0.47 replay service token missing: {token}")
@@ -393,7 +393,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
 
     observability_source = ctx.read_safe("backend/src/VisionStudio.Api/Production/RunObservability.cs")
     trace_store = ctx.read_family("backend/src/VisionStudio.Api/Trace/TraceabilityStore*.cs") + "\n" + ctx.read_safe("backend/src/VisionStudio.Api/Trace/TraceRetentionHostedService.cs")
-    workflow_data = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/VisionWorkflowData.cs")
+    workflow_data = ctx.read_family("backend/src/VisionStudio.Engine/Runtime/VisionWorkflowData*.cs")
     observability_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Production/RunObservabilityTests.cs")
     ctx.read_safe("frontend/src/components/RunObservabilityPanel.tsx")
     for token in ["ExecutionSequence", "StartOffsetMs", "EndOffsetMs"]:

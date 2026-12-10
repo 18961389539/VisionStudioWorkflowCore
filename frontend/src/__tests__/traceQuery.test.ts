@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildStatsParams, buildTraceParams, describeRange,
   effectiveRange, localDateTimeToIso, presetRange, toLocalDateTimeInput, validateTraceFilter, type TraceFilterState,
-} from '../traceQuery';
+} from '../domain/traceQuery';
 
 const NOW = new Date('2026-10-11T15:30:00+08:00');
 const DAY_MS = 86_400_000;

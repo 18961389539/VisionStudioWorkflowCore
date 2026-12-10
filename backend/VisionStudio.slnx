@@ -17,4 +17,5 @@
   <Project Path="src/VisionStudio.Benchmark.Cli/VisionStudio.Benchmark.Cli.csproj" />
   <Project Path="tests/VisionStudio.Engine.Tests/VisionStudio.Engine.Tests.csproj" />
   <Project Path="tests/VisionStudio.Api.Tests/VisionStudio.Api.Tests.csproj" />
+  <Project Path="tools/VisionStudio.AlgorithmBenchmark/VisionStudio.AlgorithmBenchmark.csproj" />
 </Solution>

@@ -36,7 +36,7 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     ctx.ok("V0.21 hybrid Workflow Core + VisionPipelineExecutor semantics retained")
 
     structured_ir = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/StructuredWorkflowIr.cs")
-    workflow_data = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/VisionWorkflowData.cs")
+    workflow_data = ctx.read_family("backend/src/VisionStudio.Engine/Runtime/VisionWorkflowData*.cs")
     recursive_tests = ctx.read_safe("backend/tests/VisionStudio.Engine.Tests/Runtime/RecursiveStructuredWorkflowTests.cs")
     for token in ["StructuredWorkflowIrBuilder", "FindNearestCommonJoin", "excludedBoundaryJoinId", "StructuredControlRegion", "ValidateNoCrossBranchData"]:
         if token not in structured_ir:
@@ -64,7 +64,7 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     sqlite_db = ctx.read_safe("backend/src/VisionStudio.Api/Storage/SqliteMetadataDatabase.cs")
     if "SearchOption.AllDirectories" in trace_store:
         ctx.fail("TraceabilityStore still performs recursive directory scans")
-    for token in ["run_traces", "job_versions", "calibration_versions", "journal_mode=WAL", "foreign_keys=ON"]:
+    for token in ["run_traces", "job_versions", "calibration_versions", "journal_mode=WAL", "ForeignKeys = true"]:
         if token not in (sqlite_db + trace_store + job_store + cal_store):
             ctx.fail(f"Missing SQLite storage token: {token}")
     if "OkPreviewSampleEvery" not in trace_store or "TraceRetentionHostedService" not in trace_store:
@@ -78,7 +78,7 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
         ctx.fail("TraceRetention configuration missing")
     ctx.ok("V0.20 SQLite storage semantics retained")
 
-    schema_migrations = ctx.read_family("backend/src/VisionStudio.Api/SchemaMigrations*.cs")
+    schema_migrations = ctx.read_family("backend/src/VisionStudio.Api/Storage/Migrations/SchemaMigrations*.cs")
     storage_maintenance = ctx.read_family("backend/src/VisionStudio.Api/Storage/StorageMaintenance*.cs") + "\n" + ctx.read_family("backend/src/VisionStudio.Api/Storage/StorageCapacity*.cs")
     storage_backup = ctx.read_family("backend/src/VisionStudio.Api/Storage/StorageBackupService*.cs")
     ctx.read_safe("frontend/src/components/StoragePanel.tsx")
@@ -106,7 +106,7 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     for token in ["StorageMaintenanceMiddleware", "StorageCapacityHostedService", "StorageBackupService", "StorageCapacityService"]:
         if token not in (program + host_registration):
             ctx.fail(f"V0.28 storage service/middleware wiring missing: {token}")
-    frontend_endpoints_source = ctx.read_safe("frontend/src/endpoints.ts")
+    frontend_endpoints_source = ctx.read_safe("frontend/src/services/endpoints.ts")
     for token in ["apiUrl('storage/backups')", "apiUrl('storage/restore')"]:
         if token not in frontend_endpoints_source:
             ctx.fail(f"V0.28 storage maintenance endpoints missing: {token}")
@@ -270,16 +270,16 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     if (
         "generated/catalog.generated.json" not in frontend_catalog_source
         or "loadFallbackCatalog" not in frontend_catalog_source
-        or "import('./generated/catalog.generated.json')" not in frontend_catalog_source
+        or "import('../generated/catalog.generated.json')" not in frontend_catalog_source
     ):
         ctx.fail("Frontend fallback is not lazily loaded from generated backend catalog artifact")
-    if "import generatedCatalog from './generated/catalog.generated.json'" in frontend_catalog_source:
+    if "import generatedCatalog from '../generated/catalog.generated.json'" in frontend_catalog_source:
         ctx.fail("Frontend fallback catalog must not be statically imported into the main bundle")
     if "fallbackCatalog" in demos_source or "./catalog" in demos_source:
         ctx.fail("Demo definitions still depend on frontend fallback catalog instead of being vendor-neutral graph specs")
     if "X-VisionStudio-Catalog-Hash" not in system_endpoints or "X-VisionStudio-Catalog-Schema" not in system_endpoints or "/api/catalog/meta" not in system_endpoints:
         ctx.fail("Runtime catalog authority metadata/headers are missing")
-    if "validateCatalog(await response.json())" not in ctx.read_safe("frontend/src/useCatalogState.ts"):
+    if "validateCatalog(await readJsonResponse(response" not in ctx.read_safe("frontend/src/hooks/useCatalogState.ts"):
         ctx.fail("Frontend does not validate/hydrate the authoritative runtime catalog")
     if "--check" not in qsh or "VisionStudio.CatalogExporter" not in qsh:
         ctx.fail("Quality gate does not reject stale generated frontend catalog")

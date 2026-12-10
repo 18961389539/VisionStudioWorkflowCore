@@ -2,7 +2,7 @@
  * NodeConfigurationDialog 的参数可见性与耗时提示（巨型组件拆分，2026-11-13）。
  * 纯函数：只读节点目录/参数草稿，不依赖组件树。
  */
-import type { NodeParameters } from '../nodeConfigurationState';
+import type { NodeParameters } from '../editor/nodeConfigurationState';
 import { caliperCircleQuickParameterNames } from './CaliperCircleQuickSettings';
 import { caliperEdgeQuickParameterNames } from './CaliperEdgeQuickSettings';
 

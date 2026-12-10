@@ -1,7 +1,7 @@
 using JLVisionLib;
 using OpenCvSharp;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 internal static class JLVisionEdgeMeasurement
 {

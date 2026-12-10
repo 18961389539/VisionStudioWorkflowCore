@@ -8,7 +8,7 @@ using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Provenance;
 using VisionStudio.Abstractions;
 using VisionStudio.Engine;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Device;
 using VisionStudio.Engine.Nodes;
 using VisionStudio.Engine.Robot;

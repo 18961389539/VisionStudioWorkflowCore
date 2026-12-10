@@ -5,12 +5,12 @@ import openapiRaw from '../generated/openapi.json?raw';
 // 不需要给测试项目引入 @types/node（node:fs / process 会在 tsc -b 里报错）。
 // 走 import.meta.glob 而不是 `import x from './x.ts?raw'`：后者会让 oxlint 去解析真实模块，
 // 报"没有 default export"（实际是 Vite 的 raw 转换），属于工具误报。
-const sources = import.meta.glob(['../types.ts', '../generated/apiContractParity.ts'], {
+const sources = import.meta.glob(['../domain/types.ts', '../generated/apiContractParity.ts'], {
   query: '?raw',
   import: 'default',
   eager: true
 }) as Record<string, string>;
-const typesSource = sources['../types.ts'];
+const typesSource = sources['../domain/types.ts'];
 const paritySource = sources['../generated/apiContractParity.ts'];
 
 /**

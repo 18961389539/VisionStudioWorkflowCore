@@ -6,7 +6,7 @@
  * 这些规则和 React 无关，提出来才能单测「拖到极限」这类用 e2e 很难覆盖的情形。
  */
 import { boundedMeasurementPoint, clamp, clampCaliperCircleCenter, clampCircleCenter } from './imageViewerUtils';
-import { circleArcSpan, effectiveSampleWidth, normalizeCaliperAngle, normalizeCaliperCircleArc } from '../caliperCircleSampling';
+import { circleArcSpan, effectiveSampleWidth, normalizeCaliperAngle, normalizeCaliperCircleArc } from '../domain/caliperCircleSampling';
 import type { MeasurementGeometry } from './imageViewerUtils';
 import type { MeasurementDragMode, Point } from './imageViewerTypes';
 

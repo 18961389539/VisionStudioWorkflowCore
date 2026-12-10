@@ -7,13 +7,13 @@ import ImageViewer from './ImageViewer';
 import MatrixEditor from './MatrixEditor';
 import type {
   NodeCatalogItem, ParameterDescriptor, ValidationRunRecord, VisionRoi, WorkflowPayload
-} from '../types';
+} from '../domain/types';
 import { localizeStatus } from '../i18n';
-import { isParameterVisible } from '../validation';
-import { useTuningData } from '../useTuningData';
-import { useTuningPreview } from '../useTuningPreview';
-import { useTuningCandidates } from '../useTuningCandidates';
-import type { PrepareWorkflowChange, PreparedWorkflowChange } from '../useWorkflowChanges';
+import { isParameterVisible } from '../domain/validation';
+import { useTuningData } from '../hooks/useTuningData';
+import { useTuningPreview } from '../hooks/useTuningPreview';
+import { useTuningCandidates } from '../hooks/useTuningCandidates';
+import type { PrepareWorkflowChange, PreparedWorkflowChange } from '../hooks/useWorkflowChanges';
 
 type Props = {
   open: boolean;

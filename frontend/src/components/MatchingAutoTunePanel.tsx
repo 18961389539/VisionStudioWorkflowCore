@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Space, Tag } from 'antd';
-import { apiFetch } from '../apiClient';
-import { apiUrl } from '../endpoints';
+import { apiJsonResult } from '../services/apiClient';
+import { apiUrl } from '../services/endpoints';
 
 type Warning = { code: string; message: string };
 
@@ -57,16 +57,6 @@ function asString(value: unknown, fallback = '') {
   return typeof value === 'string' && value.trim().length > 0 ? value : fallback;
 }
 
-async function readError(response: Response) {
-  const text = await response.text();
-  try {
-    const body = JSON.parse(text) as Record<string, unknown>;
-    return String(body.detail ?? body.title ?? text);
-  } catch {
-    return text || `HTTP ${response.status}`;
-  }
-}
-
 /**
  * 匹配节点自动调参面板：调用 /api/matching/auto-tune 拿 JLVision determine 的推荐值，
  * 展示“当前 vs 推荐 + 模板质量”，一键写入节点参数。应用后把 parameterSource 置为 auto。
@@ -94,7 +84,7 @@ export default function MatchingAutoTunePanel({ nodeType, parameters, disabled, 
     setError(undefined);
     setApplied(false);
     try {
-      const response = await apiFetch(apiUrl('matching/auto-tune'), {
+      const result = await apiJsonResult<AutoTuneResponse>(apiUrl('matching/auto-tune'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -114,13 +104,14 @@ export default function MatchingAutoTunePanel({ nodeType, parameters, disabled, 
           currentAngleStepDeg: currentStep,
           profile: asString(parameters.autoTuneProfile, 'balanced'),
           lockedParameters: asString(parameters.autoTuneLockedParams)
-        })
+        }),
+        errorLabel: '自动调参失败'
       });
-      if (!response.ok) {
-        setError(await readError(response));
+      if (!result.ok) {
+        setError(result.message);
         return;
       }
-      setResult(await response.json() as AutoTuneResponse);
+      setResult(result.data);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {

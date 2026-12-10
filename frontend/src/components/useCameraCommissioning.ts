@@ -3,20 +3,12 @@ import { Form, type message } from 'antd';
 import type {
   CameraCommissioningProfile, CameraCommissioningSnapshot, CameraDescriptor,
   CameraFeatureDescriptor, CameraFeatureProfileRecord
-} from '../types';
-import { apiFetch } from '../apiClient';
-import { apiUrl, cameras as cameraEndpoints, cameraFeatureProfiles } from '../endpoints';
+} from '../domain/types';
+import { apiFetch, apiJson } from '../services/apiClient';
+import { responseErrorMessage } from '../services/apiErrors';
+import { apiUrl, cameras as cameraEndpoints, cameraFeatureProfiles } from '../services/endpoints';
 
 type MessageApi = ReturnType<typeof message.useMessage>[0];
-
-async function readCameraError(response: Response, fallback: string) {
-  try {
-    const data = await response.json();
-    return data.detail ?? data.error ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 export function useCameraCommissioning(options: {
   selected?: CameraDescriptor;
@@ -45,14 +37,10 @@ export function useCameraCommissioning(options: {
       return;
     }
     try {
-      const [snapshotResponse, featuresResponse] = await Promise.all([
-        apiFetch(cameraEndpoints.commissioning(selected.id)),
-        apiFetch(cameraEndpoints.features(selected.id))
+      const [snapshot, featureList] = await Promise.all([
+        apiJson<CameraCommissioningSnapshot>(cameraEndpoints.commissioning(selected.id), { errorLabel: 'Commissioning profile unavailable' }),
+        apiJson<CameraFeatureDescriptor[]>(cameraEndpoints.features(selected.id), { errorLabel: 'Feature browser unavailable' })
       ]);
-      if (!snapshotResponse.ok) throw new Error(await readCameraError(snapshotResponse, 'Commissioning profile unavailable'));
-      if (!featuresResponse.ok) throw new Error(await readCameraError(featuresResponse, 'Feature browser unavailable'));
-      const snapshot: CameraCommissioningSnapshot = await snapshotResponse.json();
-      const featureList: CameraFeatureDescriptor[] = await featuresResponse.json();
       setCommissioning(snapshot);
       setFeatures(featureList);
       commissioningForm.setFieldsValue(snapshot.profile);
@@ -68,9 +56,7 @@ export function useCameraCommissioning(options: {
       return;
     }
     try {
-      const response = await apiFetch(cameraFeatureProfiles.byDriver(selected.driver));
-      if (!response.ok) throw new Error(await readCameraError(response, 'Camera profiles unavailable'));
-      const data: CameraFeatureProfileRecord[] = await response.json();
+      const data = await apiJson<CameraFeatureProfileRecord[]>(cameraFeatureProfiles.byDriver(selected.driver), { errorLabel: 'Camera profiles unavailable' });
       setFeatureProfiles(data);
       if (selectedFeatureProfile && !data.some((x) => x.id === selectedFeatureProfile)) setSelectedFeatureProfile(undefined);
     } catch (error) {
@@ -86,7 +72,7 @@ export function useCameraCommissioning(options: {
       const response = await apiFetch(cameraEndpoints.commissioning(selected.id), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       });
-      if (!response.ok) throw new Error(await readCameraError(response, 'Apply commissioning profile failed'));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, 'Apply commissioning profile failed'));
       await refreshCommissioning(true);
       await refreshCameras(true);
       messageApi.success('Commissioning profile applied');
@@ -104,7 +90,7 @@ export function useCameraCommissioning(options: {
       const response = await apiFetch(cameraEndpoints.feature(selected.id, feature.key), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: featureEdits[feature.key] ?? '' })
       });
-      if (!response.ok) throw new Error(await readCameraError(response, `Update ${feature.key} failed`));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, `Update ${feature.key} failed`));
       await refreshCommissioning(true);
       messageApi.success(`${feature.key} updated`);
     } catch (error) {
@@ -118,12 +104,11 @@ export function useCameraCommissioning(options: {
     if (!selected || !profileId.trim() || !profileName.trim()) return;
     setBusy('profile-capture');
     try {
-      const response = await apiFetch(apiUrl('camera-feature-profiles/capture'), {
+      const saved = await apiJson<CameraFeatureProfileRecord>(apiUrl('camera-feature-profiles/capture'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: profileId.trim(), name: profileName.trim(), cameraId: selected.id })
+        body: JSON.stringify({ id: profileId.trim(), name: profileName.trim(), cameraId: selected.id }),
+        errorLabel: 'Save feature profile failed'
       });
-      if (!response.ok) throw new Error(await readCameraError(response, 'Save feature profile failed'));
-      const saved: CameraFeatureProfileRecord = await response.json();
       setSelectedFeatureProfile(saved.id);
       await refreshFeatureProfiles(true);
       messageApi.success(`Saved ${saved.name}`);
@@ -139,7 +124,7 @@ export function useCameraCommissioning(options: {
     setBusy('profile-apply');
     try {
       const response = await apiFetch(cameraFeatureProfiles.apply(selectedFeatureProfile, selected.id), { method: 'POST' });
-      if (!response.ok) throw new Error(await readCameraError(response, 'Apply saved profile failed'));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, 'Apply saved profile failed'));
       await refreshCommissioning(true);
       await refreshCameras(true);
       messageApi.success('Saved profile applied');
@@ -155,7 +140,7 @@ export function useCameraCommissioning(options: {
     setBusy('profile-delete');
     try {
       const response = await apiFetch(cameraFeatureProfiles.byId(selectedFeatureProfile), { method: 'DELETE' });
-      if (!response.ok) throw new Error(await readCameraError(response, 'Delete profile failed'));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, 'Delete profile failed'));
       setSelectedFeatureProfile(undefined);
       await refreshFeatureProfiles(true);
       messageApi.success('Profile deleted');
@@ -190,11 +175,10 @@ export function useCameraCommissioning(options: {
         profile: parsed.profile ?? parsed
       };
       if (!body.driver) throw new Error('Imported profile does not declare a camera driver');
-      const response = await apiFetch(apiUrl('camera-feature-profiles/import'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      const saved = await apiJson<CameraFeatureProfileRecord>(apiUrl('camera-feature-profiles/import'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        errorLabel: 'Import profile failed'
       });
-      if (!response.ok) throw new Error(await readCameraError(response, 'Import profile failed'));
-      const saved: CameraFeatureProfileRecord = await response.json();
       setSelectedFeatureProfile(saved.id);
       await refreshFeatureProfiles(true);
       messageApi.success(`Imported ${saved.name}`);

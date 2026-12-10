@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSignature, scriptDocAt, signatureAt } from '../scriptSignature';
+import { parseSignature, scriptDocAt, signatureAt } from '../domain/scriptSignature';
 
 describe('script signature help', () => {
   it('tracks the active parameter of the innermost call', () => {

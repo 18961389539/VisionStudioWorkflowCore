@@ -1,4 +1,4 @@
-namespace VisionStudio.Engine.Camera;
+namespace VisionStudio.Imaging;
 
 /// <summary>Owned pixels plus an explicit processing domain; distinct graph type prevents domain loss.</summary>
 public sealed class VisionDomainImage : IVisionDomainImage, IDisposable

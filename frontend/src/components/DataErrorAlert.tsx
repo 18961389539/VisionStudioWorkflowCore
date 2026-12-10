@@ -1,4 +1,4 @@
-import { parseProblemMessage } from '../apiErrors';
+import { parseProblemMessage } from '../services/apiErrors';
 import { useI18n } from '../i18n/provider';
 import ProblemAlert from './ProblemAlert';
 

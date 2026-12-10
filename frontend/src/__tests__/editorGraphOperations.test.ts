@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import type { Edge, Node } from '@xyflow/react';
 import { describe, expect, it, vi } from 'vitest';
-import { useEditorGraphOperations, type EditorGraphOptions } from '../useEditorGraphOperations';
+import { useEditorGraphOperations, type EditorGraphOptions } from '../hooks/useEditorGraphOperations';
 
 function makeNode(id: string, extra: Record<string, unknown> = {}): Node {
   return { id, position: { x: 0, y: 0 }, data: { typeKey: 'image.threshold', ...extra } };

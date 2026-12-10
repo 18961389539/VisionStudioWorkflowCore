@@ -20,10 +20,10 @@ import {
   MIN_EDGE_HANDLE_SPAN,
   polygonHandleIndices
 } from './imageViewerUtils';
-import { buildCaliperCircleAngles } from '../caliperCircleSampling';
+import { buildCaliperCircleAngles } from '../domain/caliperCircleSampling';
 import type { MeasurementGeometry } from './imageViewerUtils';
 import type { MeasurementDragMode, Point, RoiDragMode, ViewState } from './imageViewerTypes';
-import type { VisionRoi } from '../types';
+import type { VisionRoi } from '../domain/types';
 
 /** 屏幕坐标 → 图像坐标。 */
 export function screenToImage(screen: Point, view: ViewState): Point {

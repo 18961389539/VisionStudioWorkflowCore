@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Alert, Button, Tag } from 'antd';
-import { caliperEdgeReasons, caliperProfilePoint, type CaliperEdgeDiagnostic } from '../caliperEdgeDiagnostics';
+import { caliperEdgeReasons, caliperProfilePoint, type CaliperEdgeDiagnostic } from '../domain/caliperEdgeDiagnostics';
 
 const number = (value: number | null | undefined, digits = 2) => value == null || !Number.isFinite(value) ? '—' : Number(value.toFixed(digits)).toString();
 const polarityLabels: Record<string, string> = { any: '任意', rising: '暗→亮', falling: '亮→暗' };

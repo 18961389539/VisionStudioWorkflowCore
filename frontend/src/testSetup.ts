@@ -9,6 +9,6 @@ configure({ asyncUtilTimeout: 5000 });
 // 测试模块在顶层同步读取 fallbackCatalogRaw（目录断言覆盖率很高），因此在这里同步安装；
 // 生产包不再静态 import 这份 1.65 MB 快照，改由 catalog.loadFallbackCatalog 动态加载。
 import generatedCatalog from './generated/catalog.generated.json';
-import { installFallbackCatalog, type GeneratedCatalogDocument } from './catalog';
+import { installFallbackCatalog, type GeneratedCatalogDocument } from './domain/catalog';
 
 installFallbackCatalog(generatedCatalog as unknown as GeneratedCatalogDocument);

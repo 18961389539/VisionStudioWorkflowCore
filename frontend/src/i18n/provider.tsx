@@ -7,7 +7,7 @@
  * while all consumers still re-render because `lang` / `dateLocale` are part of the context value.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { dateLocale, getInitialLang, localizeStatus, persistLang, translate, type Lang, type MessageKey, type MessageParams } from './index';
+import { dateLocale, getInitialLang, localizeStatus, persistLang, translate, type Lang, type MessageKey, type MessageParams } from '.';
 import { hasCatalogData } from './catalog';
 
 export type I18nContextValue = {

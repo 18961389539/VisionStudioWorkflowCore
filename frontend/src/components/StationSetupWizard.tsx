@@ -3,7 +3,7 @@ import { Alert, Button, Input, Modal, Space, message } from 'antd';
 import {
   emptyStationDraft, stationConfigJson, stationEnvText, validateStationDraft,
   type StationConfigDraft, type StationDraftField,
-} from '../stationConfigDraft';
+} from '../domain/stationConfigDraft';
 
 type Props = {
   /** 新工位在 `ProductionFleet.Stations` 里的下标：环境变量按列表下标绑定，不能按 ID 猜。 */

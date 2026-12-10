@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Space, Spin, Statistic, Table, Tag, Typography } from 'antd';
-import type { FailureSignatureAnalysis, RunTraceComparison, TraceNodeDelta } from '../types';
+import type { FailureSignatureAnalysis, RunTraceComparison, TraceNodeDelta } from '../domain/types';
 import { localizeStatus } from '../i18n';
-import { apiFetch } from '../apiClient';
-import { traces } from '../endpoints';
+import { apiFetch } from '../services/apiClient';
+import { traces } from '../services/endpoints';
 
 type Props = {
   runId?: string;

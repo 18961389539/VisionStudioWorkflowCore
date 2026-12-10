@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { STORAGE_KEYS, STORAGE_PREFIX, readStored, readStoredJson, removeStored, writeStored, writeStoredJson } from '../storage';
+import { STORAGE_KEYS, STORAGE_PREFIX, readStored, readStoredJson, removeStored, writeStored, writeStoredJson } from '../services/storage';
 
 /**
  * 本地偏好存储层（2026-10-26）：把 12 个散落的键收敛到一处。

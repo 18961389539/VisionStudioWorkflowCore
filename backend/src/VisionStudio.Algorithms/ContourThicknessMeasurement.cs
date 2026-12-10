@@ -1,7 +1,7 @@
 using JLVisionLib;
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 
-namespace VisionStudio.Engine.Algorithms;
+namespace VisionStudio.Algorithms;
 
 internal static class ContourThicknessMeasurement
 {

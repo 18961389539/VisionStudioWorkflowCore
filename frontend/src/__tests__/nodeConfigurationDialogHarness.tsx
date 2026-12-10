@@ -10,7 +10,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
 import NodeConfigurationDialog from '../components/NodeConfigurationDialog';
-import type { NodeCatalogItem, RunResult, VisionOverlay, VisionRoi } from '../types';
+import type { NodeCatalogItem, RunResult, VisionOverlay, VisionRoi } from '../domain/types';
 
 vi.mock('../components/ImageViewer', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../components/ImageViewer')>();

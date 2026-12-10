@@ -1,4 +1,4 @@
-using VisionStudio.Engine.Algorithms;
+using VisionStudio.Algorithms;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;

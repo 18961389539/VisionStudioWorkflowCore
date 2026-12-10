@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { fallbackCatalogRaw, makeDefaultParameters } from '../catalog';
+import { fallbackCatalogRaw, makeDefaultParameters } from '../domain/catalog';
 import { caliperWidthDemo } from '../demos';
 import { localizeCatalog } from '../i18n/catalog';
-import { configurationIssues } from '../nodeConfigurationState';
-import { searchTools } from '../toolboxModel';
-import { validateWorkflow } from '../validation';
+import { configurationIssues } from '../editor/nodeConfigurationState';
+import { searchTools } from '../editor/toolboxModel';
+import { validateWorkflow } from '../domain/validation';
 
 const width = fallbackCatalogRaw.find(item => item.type === 'measure.caliperWidth')!;
 const defaults = makeDefaultParameters(width);
