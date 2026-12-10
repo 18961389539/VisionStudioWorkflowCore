@@ -1,6 +1,8 @@
 import type { NodeCatalogItem, PortDescriptor } from '../domain/types';
 import { portsCompatible } from '../domain/validation';
 import { pinyinInitials } from '../domain/pinyinSearch';
+import { TASK_SCENES, type TaskScene } from '../i18n/labels/taskScenes';
+export type { TaskScene };
 
 export type NodeCategory = 'acquisition' | 'preprocess' | 'feature' | 'measurement' | 'geometry' | 'calibration' | 'coordinate' | 'flow' | 'device' | 'robot' | 'script' | 'plugin';
 export type PortRecommendation = { dataType: string; direction: 'source' | 'target' };
@@ -89,6 +91,11 @@ const mergedLegacyTypes = new Set([
   'image.threshold.adaptive', 'image.threshold.otsu', 'image.grayscale',
   'region.fromThreshold', 'region.fromColorRange', 'measure.blob'
 ]);
+export function matchTaskScenes(query: string): TaskScene[] {
+  const keyword = query.trim().toLowerCase();
+  if (keyword.length < 2) return [];
+  return TASK_SCENES.filter((scene) => scene.keywords.some((word) => keyword.includes(word) || word.includes(keyword)));
+}
 function score(item: NodeCatalogItem, keyword: string): number {
   const name = item.displayName.toLowerCase();
   const type = item.type.toLowerCase();
@@ -111,14 +118,20 @@ function score(item: NodeCatalogItem, keyword: string): number {
 }
 export function searchTools(catalog: NodeCatalogItem[], query: string): NodeCatalogItem[] {
   const keyword = query.trim().toLowerCase();
-  return catalog.map((item, index) => ({ item, index, score: keyword ? score(item, keyword) : 1 }))
+  const scenes = matchTaskScenes(query);
+  return catalog.map((item, index) => {
+    const base = keyword ? score(item, keyword) : 1;
+    // 任务词（取图/定位/测量/判定）不是节点名：优先给出该任务常用节点，但仍排在精确名称之后。
+    const sceneRank = keyword ? scenes.findIndex((scene) => scene.preferredTypes.includes(item.type)) : -1;
+    const boosted = sceneRank >= 0 ? Math.max(base, 46 - sceneRank * 4) : base;
+    return { item, index, score: boosted };
+  })
     .filter((entry) => entry.score > 0 && !mergedLegacyTypes.has(entry.item.type))
     .sort((a, b) => b.score - a.score || nodePresentation(a.item.type).order - nodePresentation(b.item.type).order || a.index - b.index)
     .map((entry) => entry.item);
 }
 export function compatiblePorts(item: NodeCatalogItem, connection: PortRecommendation): PortDescriptor[] {
-  const ports = connection.direction === 'source' ? item.inputs : item.outputs;
-  // Control ports must never be suggested for an Any data port.
+  const ports = connection.direction === 'source' ? item.inputs : item.outputs;  // Control ports must never be suggested for an Any data port.
   return ports.filter((port) => (port.dataType === 'Control') === (connection.dataType === 'Control') &&
     (connection.direction === 'source' ? portsCompatible(connection.dataType, port.dataType) : portsCompatible(port.dataType, connection.dataType)));
 }

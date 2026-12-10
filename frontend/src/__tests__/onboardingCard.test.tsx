@@ -60,6 +60,15 @@ describe('上手引导卡片', () => {
   it('五步完成后给出完成提示', () => {
     mount({ progress: { started: true, devicesReady: true, parametersTuned: true, validated: true, published: true } });
     expect(screen.getByText('已完成 5/5')).toBeInTheDocument();
-    expect(screen.getByText(/五步都已完成/)).toBeInTheDocument();
+    expect(screen.getByText(/所有适用步骤都已完成/)).toBeInTheDocument();
+  });
+
+  it('状态未知与不适用分开显示，未知可重新核对', () => {
+    const retry = vi.fn();
+    mount({ progress: { started: true, devicesReady: 'unknown', parametersTuned: false, validated: false, published: 'na', retry } });
+    expect(screen.getByText('状态未知')).toBeInTheDocument();
+    expect(screen.getByText('不适用')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重新核对' }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 });

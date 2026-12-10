@@ -3,13 +3,15 @@
  * 从 App.tsx 拆出（巨型组件拆分，2026-10-23）。
  * 与 App.tsx 的 keydown 处理器保持同步，改快捷键时两处一起改。
  */
+import { useState } from 'react';
 import { Button, Modal } from 'antd';
 import { useI18n } from '../i18n/provider';
+import { TASK_HELP_ROWS } from '../i18n/labels/taskHelp';
+import { APP_VERSION } from '../domain/version';
 
 const text = (zh: string, en: string) => ({ desc: zh, en });
 
-const SHORTCUT_ROWS: { combos: string[][]; desc: string; en: string }[] = [
-  { combos: [['Ctrl/Cmd', 'S']], desc: '保存工作流（节点配置弹窗内为“应用暂存参数”）', en: 'Save workflow (or apply staged parameters in node dialog)' },
+const SHORTCUT_ROWS: { combos: string[][]; desc: string; en: string }[] = [  { combos: [['Ctrl/Cmd', 'S']], desc: '保存工作流（节点配置弹窗内为“应用暂存参数”）', en: 'Save workflow (or apply staged parameters in node dialog)' },
   { combos: [['Ctrl/Cmd', 'Shift', 'Enter']], desc: '运行整个工作流（需处于非调试且空闲状态）', en: 'Run full workflow (when idle and not debugging)' },
   { combos: [['Ctrl/Cmd', 'Enter']], desc: '节点配置弹窗内：运行此节点（使用暂存参数测试，不写回流程）', en: 'In node dialog: test-run this node with staged parameters' },
   { combos: [['Ctrl/Cmd', 'F']], desc: '在画布中查找节点（聚焦左上搜索框）', en: 'Find nodes on canvas (focus search box)' },
@@ -44,14 +46,32 @@ const SHORTCUT_ROWS: { combos: string[][]; desc: string; en: string }[] = [
 export default function ShortcutHelpModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { lang } = useI18n();
   const isEn = lang === 'en';
+  const text = (zh: string, en: string) => (isEn ? en : zh);
+  const [feedback, setFeedback] = useState<'yes' | 'no'>();
+  const recordFeedback = (value: 'yes' | 'no') => {
+    setFeedback(value);
+    try {
+      window.localStorage.setItem('visionstudio.help.feedback', JSON.stringify({ value, at: new Date().toISOString(), version: APP_VERSION }));
+    } catch {
+      /* 存储失败不影响阅读 */
+    }
+  };
   return (
     <Modal
       open={open}
-      title={isEn ? 'Keyboard shortcuts' : '键盘快捷键'}
-      width={560}
-      footer={<Button onClick={onClose}>{isEn ? 'Close' : '关闭'}</Button>}
+      title={text('帮助与快捷键', 'Help and keyboard shortcuts')}
+      width={600}
+      footer={<Button onClick={onClose}>{text('关闭', 'Close')}</Button>}
       onCancel={onClose}
     >
+      <div className="help-tasks">
+        <h3>{text('常用任务', 'Common tasks')}</h3>
+        {TASK_HELP_ROWS.map((row) => <div className="help-task-row" key={row.task.zh}>
+          <strong>{isEn ? row.task.en : row.task.zh}</strong>
+          <span>{isEn ? row.steps.en : row.steps.zh}</span>
+        </div>)}
+      </div>
+      <h3 className="help-shortcuts-title">{text('键盘快捷键', 'Keyboard shortcuts')}</h3>
       <div className="shortcut-list">
         {SHORTCUT_ROWS.map((row) => (
           <div className="shortcut-row" key={row.desc}>
@@ -66,6 +86,12 @@ export default function ShortcutHelpModal({ open, onClose }: { open: boolean; on
             <span className="shortcut-desc">{isEn ? row.en : row.desc}</span>
           </div>
         ))}
+      </div>
+      <div className="help-feedback">
+        <span>{text('这页有帮助吗？', 'Was this page helpful?')}</span>
+        <Button size="small" type={feedback === 'yes' ? 'primary' : 'default'} onClick={() => recordFeedback('yes')}>{text('有帮助', 'Yes')}</Button>
+        <Button size="small" type={feedback === 'no' ? 'primary' : 'default'} onClick={() => recordFeedback('no')}>{text('没帮助', 'No')}</Button>
+        {feedback && <em>{text('已记录，感谢反馈', 'Recorded; thanks for the feedback')}</em>}
       </div>
     </Modal>
   );

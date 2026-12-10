@@ -107,8 +107,8 @@ export default memo(function EditorHeader({ menus, layoutPreset, onApplyLayoutPr
         <Dropdown trigger={['click']} menu={menus.more}>
           <Button className="topbar-more">{text('更多', 'More')} <span className="menu-caret">▾</span></Button>
         </Dropdown>
-        <Tooltip title={text('查看键盘快捷键（F1）', 'View keyboard shortcuts (F1)')}>
-          <Button className="topbar-shortcuts" type="text" aria-label={text('键盘快捷键', 'Keyboard shortcuts')}
+        <Tooltip title={text('帮助与键盘快捷键（F1）', 'Help and keyboard shortcuts (F1)')}>
+          <Button className="topbar-shortcuts" type="text" aria-label={text('帮助与快捷键', 'Help and shortcuts')}
             onClick={onOpenShortcuts}>?</Button>
         </Tooltip>
         {/* 英文覆盖是增量的：生产运行与编辑器外壳已完整，其余面板按批次迁移

@@ -251,6 +251,7 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 .canvas-empty-state { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 40; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 22px 28px; border: 1px dashed var(--vs-border-dashed); border-radius: 12px; background: var(--vs-bg-card); pointer-events: auto; }
 .canvas-empty-title { color: var(--vs-text-3); font-size: 13px; }
 .canvas-empty-actions { display: flex; gap: 8px; }
+.canvas-empty-quick { display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: var(--vs-text-5); flex-wrap: wrap; justify-content: center; }
 .panel-empty-state { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px 14px; }
 .panel-empty-actions { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 200px; }
 .panel-empty-actions .ant-btn { margin-inline: 0; }
@@ -267,6 +268,13 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 .template-card-desc { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--vs-text-3); }
 .template-card-meta { margin-top: 6px; font-size: 11px; color: var(--vs-text-5); display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .template-card-chips { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.template-card-guide { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; color: var(--vs-text-5); }
+.template-card-guide-ok { color: var(--vs-text-brand); font-weight: 600; }
+.template-guide { display: grid; gap: 4px; margin-top: 8px; }
+.template-guide-item { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.55; }
+.template-guide-item strong { color: var(--vs-text-2); font-weight: 600; }
+.template-guide-item span { color: var(--vs-text-3); }
+.template-replace-note { margin-top: 6px; font-size: 11px; color: var(--vs-text-5); }
 .panel-title { height: 32px; display: flex; align-items: center; padding: 0 10px; font-size: 13px; letter-spacing: .4px; color: var(--vs-text-2); background: var(--vs-bg-title); }
 
 .toolbox { height: 100%; min-height: 0; display: flex; flex-direction: column; }
@@ -274,6 +282,9 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 .toolbox .panel-title { gap: 8px; letter-spacing: .3px; }
 .toolbox-total { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--vs-text-4); }
 .toolbox-search { padding: 10px 10px 8px; }
+.toolbox-task-scene { margin: 0 10px 8px; padding: 6px 8px; border-radius: 6px; background: var(--vs-accent-soft); display: grid; gap: 3px; }
+.toolbox-task-scene strong { display: block; font-size: 11px; color: var(--vs-text-1); }
+.toolbox-task-scene span { display: block; font-size: 11px; line-height: 1.45; color: var(--vs-text-4); }
 .toolbox-tabs { display: flex; gap: 4px; margin: 0 10px 8px; padding: 3px; border-radius: 6px; background: var(--vs-bg-track); }
 .toolbox-tabs button { flex: 1; border: 0; border-radius: 4px; padding: 5px 3px; background: transparent; color: var(--vs-text-4); font: inherit; font-size: 12px; cursor: pointer; }
 .toolbox-tabs button[aria-pressed='true'] { color: var(--vs-text-brand); background: var(--vs-bg-toolbox); box-shadow: 0 1px 3px var(--vs-shadow); }
@@ -433,11 +444,34 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 .node-info-table th, .node-info-table td { padding: 9px 12px; border-bottom: 1px solid var(--vs-border-subtle); text-align: left; }
 .node-info-table th { background: var(--vs-bg-subtle); font-weight: 500; }
 .node-info-table td code { display: block; color: var(--vs-text-5); font-size: 11px; }
+.node-info-table tr.node-info-port-focus td { background: var(--vs-accent-soft); box-shadow: inset 3px 0 0 var(--vs-text-brand); }
 .node-info-parameters { margin-bottom: 20px; }
 .node-info-parameters > div { padding: 10px 0; border-bottom: 1px solid var(--vs-border-subtle); }
 .node-info-parameters dt { font-size: 12px; font-weight: 600; }
 .node-info-parameters dd { margin: 4px 0 0; color: var(--vs-text-5); font-size: 12px; line-height: 1.6; }
 .node-info-parameters dd span { display: block; }
+.node-usage { display: grid; gap: 4px; margin: 8px 0 12px; padding: 8px 10px; border-radius: 7px; background: var(--vs-bg-subtle); }
+.node-usage-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.55; }
+.node-usage-row strong { color: var(--vs-text-2); font-weight: 600; }
+.node-usage-row span { color: var(--vs-text-4); }
+.property-param-help { display: grid; gap: 2px; margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--vs-text-4); }
+.property-param-help strong { margin-right: 4px; color: var(--vs-text-3); font-weight: 600; }
+.property-required { font-style: normal; font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--vs-accent-soft); color: var(--vs-text-brand); font-weight: 600; }
+.issue-guidance { display: block; margin-top: 2px; font-size: 11px; color: var(--vs-text-4); }
+.issue-guidance strong { color: var(--vs-text-brand); font-weight: 600; }
+.publication-readiness { display: grid; gap: 4px; margin: 10px 0; padding: 8px 10px; border: 1px solid var(--vs-border-subtle); border-radius: 7px; background: var(--vs-bg-subtle); }
+.publication-readiness > strong { font-size: 12px; color: var(--vs-text-1); }
+.publication-readiness-row { display: flex; align-items: baseline; gap: 8px; font-size: 12px; line-height: 1.55; }
+.publication-readiness-row > span:nth-child(2) { min-width: 82px; color: var(--vs-text-2); }
+.publication-readiness-detail { color: var(--vs-text-4); }
+.support-summary-text { margin: 0; padding: 8px; border-radius: 6px; background: var(--vs-bg-subtle); font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.validation-flow { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.validation-flow-step { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; background: var(--vs-accent-soft); color: var(--vs-text-3); font-size: 11px; }
+.validation-flow-step b { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 8px; background: var(--vs-accent); color: var(--vs-bg-card); font-size: 10px; }
+.workflow-change-summary { display: grid; gap: 3px; margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: var(--vs-bg-subtle); font-size: 12px; line-height: 1.55; color: var(--vs-text-3); }
+.workflow-change-summary > strong { color: var(--vs-text-1); }
+.version-notice { display: flex; align-items: center; gap: 8px; padding: 4px 12px; background: var(--vs-accent-soft); color: var(--vs-text-2); font-size: 12px; border-bottom: 1px solid var(--vs-border-subtle); }
+.version-notice span { flex: 1 1 auto; }
 .node-info-technical { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
 @media (max-width: 560px) { .node-configuration-modal .property-row { grid-template-columns: minmax(0, 1fr); } }
 .property-heading { padding: 14px 12px 2px; font-weight: 700; }
@@ -614,6 +648,14 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 
 /* 键盘快捷键一览（工具菜单 → 键盘快捷键） */
 .shortcut-list { display: flex; flex-direction: column; }
+.help-tasks { display: grid; gap: 6px; margin-bottom: 14px; }
+.help-tasks h3 { margin: 0 0 4px; font-size: 13px; color: var(--vs-text-1); }
+.help-task-row { display: grid; grid-template-columns: 156px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.55; }
+.help-task-row strong { color: var(--vs-text-2); font-weight: 600; }
+.help-task-row span { color: var(--vs-text-4); }
+.help-shortcuts-title { margin: 0 0 6px; font-size: 13px; color: var(--vs-text-1); }
+.help-feedback { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--vs-border-subtle); font-size: 12px; color: var(--vs-text-4); }
+.help-feedback em { font-style: normal; color: var(--vs-text-brand); }
 .shortcut-row { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 7px 2px; border-bottom: 1px solid var(--vs-border-subtle); font-size: 12px; }
 .shortcut-row:last-child { border-bottom: none; }
 .shortcut-keys { color: var(--vs-text-1); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
@@ -1074,6 +1116,11 @@ body.resizing-x, body.resizing-y { user-select: none; }
 .runtime-only-page .production-hero-metric b { font-size: 24px; }
 .runtime-only-page .production-actions .ant-btn { height: 44px; padding: 0 26px; font-size: 16px; }
 .runtime-only-page .operator-widget { min-height: 176px; }
+.operator-guide { padding: 8px 12px; border: 1px solid var(--vs-border-subtle); border-radius: 8px; background: var(--vs-bg-subtle); }
+.operator-guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.operator-guide-head strong { font-size: 13px; color: var(--vs-text-1); }
+.operator-guide ol { margin: 6px 0 0; padding-left: 18px; color: var(--vs-text-3); font-size: 12px; line-height: 1.6; }
+.operator-guide li + li { margin-top: 2px; }
 .runtime-only-page .operator-widget h3 { font-size: 15px; }
 
 /* 车间大屏（kiosk）：?view=operator&kiosk=1 —— 无标题/无标签栏，尺寸按 vmin 缩放。 */

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { EditorGraphValue, EditorLayoutValue, EditorRunValue, EditorSelectionValue } from '../editor/editorContexts';
+import type { DemoKey } from '../demos';
 
 export function useEditorProviderValues(input: {
   graph: EditorGraphValue; selection: EditorSelectionValue; layout: EditorLayoutValue; run: EditorRunValue;
@@ -58,26 +59,34 @@ export function useEditorProviderValues(input: {
     onboardingCommand: () => committedRun.current.onboarding?.onOpenCommand(),
     onboardingValidation: () => committedRun.current.onboarding?.onOpenValidation(),
     onboardingJobs: () => committedRun.current.onboarding?.onOpenJobs(),
+    onboardingPractice: () => committedRun.current.onboarding?.onStartPractice?.(),
+    applyQuickTemplate: (key: DemoKey) => committedRun.current.onApplyQuickTemplate?.(key),
   }), []);
   const hasOnboarding = Boolean(r.onboarding);
   const onboardingOpen = r.onboarding?.open;
+  const hasPracticeEntry = Boolean(r.onboarding?.onStartPractice);
   const onboarding = useMemo(() => hasOnboarding ? {
-    open: Boolean(onboardingOpen), onClose: actions.closeOnboarding, onOpenTemplates: actions.onboardingTemplates,
+    open: Boolean(onboardingOpen), progress: r.onboarding?.progress,
+    onClose: actions.closeOnboarding, onOpenTemplates: actions.onboardingTemplates,
     onOpenCameras: actions.onboardingCameras, onOpenCommand: actions.onboardingCommand, onOpenValidation: actions.onboardingValidation,
     onOpenJobs: actions.onboardingJobs,
-  } : undefined, [hasOnboarding, onboardingOpen, actions]);
+    onStartPractice: hasPracticeEntry ? actions.onboardingPractice : undefined,
+  } : undefined, [hasOnboarding, onboardingOpen, hasPracticeEntry, r.onboarding?.progress, actions]);
   const canImport = Boolean(r.importWorkflowJson);
   const canContinue = Boolean(r.onContinueDebugSession);
   const canRunSelected = Boolean(r.onRunSelectedNodeInSession);
   const canEnd = Boolean(r.onEndDebugSession);
+  const canQuickTemplate = Boolean(r.onApplyQuickTemplate);
   const run = useMemo<EditorRunValue>(() => ({
     result: r.result, resultStale: r.resultStale, running: r.running, debugBusy: r.debugBusy, anyBusy: r.anyBusy,
     debugSession: r.debugSession, onContinueDebugSession: canContinue ? actions.continueDebug : undefined,
     onRunSelectedNodeInSession: canRunSelected ? actions.runSelected : undefined, onEndDebugSession: canEnd ? actions.endDebug : undefined,
     draftNotice: r.draftNotice, restoreDraft: actions.restoreDraft, discardDraft: actions.discardDraft,
     showTemplates: actions.showTemplates, openWorkflowPicker: actions.openWorkflowPicker,
-    importWorkflowJson: canImport ? actions.importWorkflowJson : undefined, designerWorkflowId: r.designerWorkflowId, onboarding,
+    importWorkflowJson: canImport ? actions.importWorkflowJson : undefined, designerWorkflowId: r.designerWorkflowId,
+    onApplyQuickTemplate: canQuickTemplate ? actions.applyQuickTemplate : undefined,
+    onboarding, practice: r.practice,
   }), [r.result, r.resultStale, r.running, r.debugBusy, r.anyBusy, r.debugSession, r.draftNotice, r.designerWorkflowId,
-    canContinue, canRunSelected, canEnd, canImport, actions, onboarding]);
+    r.practice, canContinue, canRunSelected, canEnd, canImport, canQuickTemplate, actions, onboarding]);
   return { graph, selection, layout, run };
 }

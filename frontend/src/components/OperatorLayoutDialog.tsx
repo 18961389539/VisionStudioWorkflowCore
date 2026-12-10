@@ -85,8 +85,8 @@ function OperatorLayoutFields({ jobId, snapshot, reload, onBusy, onSaved }: {
       {draft.widgets.map((widget, index) => <li key={widget}>
         <span>{widgetLabel(widget, lang)}</span>
         <Space>
-          <Button size="small" aria-label={`${text('上移', 'Move up')} ${widgetLabel(widget, lang)}`} disabled={saving || index === 0} onClick={() => move(index, -1)}>{text('上移', 'Up')}</Button>
-          <Button size="small" aria-label={`${text('下移', 'Move down')} ${widgetLabel(widget, lang)}`} disabled={saving || index === draft.widgets.length - 1} onClick={() => move(index, 1)}>{text('下移', 'Down')}</Button>
+          <Button size="small" aria-label={lang === 'en' ? `${text('上移', 'Move up')} ${widgetLabel(widget, lang)}` : `${text('上移', 'Move up')}${widgetLabel(widget, lang)}`} disabled={saving || index === 0} onClick={() => move(index, -1)}>{text('上移', 'Up')}</Button>
+          <Button size="small" aria-label={lang === 'en' ? `${text('下移', 'Move down')} ${widgetLabel(widget, lang)}` : `${text('下移', 'Move down')}${widgetLabel(widget, lang)}`} disabled={saving || index === draft.widgets.length - 1} onClick={() => move(index, 1)}>{text('下移', 'Down')}</Button>
         </Space>
       </li>)}
     </ol>

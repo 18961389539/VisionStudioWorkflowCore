@@ -46,6 +46,8 @@ export type Props = {
   resultStale?: boolean;
   /** 从校验问题跳转时定位到指定参数（tick 保证重复点击同一问题也会重新高亮）。 */
   focusParameter?: { name: string; tick: number };
+  /** 从"必需输入未连接"问题跳转时高亮指定输入端口（tick 同上）。 */
+  focusPort?: { name: string; tick: number };
   /** 把当前暂存参数批量应用到同类型节点；返回 false 表示未应用。 */
   onApplyToNodes?: (parameters: NodeParameters, nodeIds: string[]) => boolean | void;
 };
@@ -344,7 +346,7 @@ export default function NodeConfigurationDialog(props: Props) {
               expanded={resultExpanded} onExpandedChange={setResultExpanded} requestError={previewError} />
           </div>
         </> },
-        { key: 'details', label: '详细说明', children: <NodeConfigurationDetails model={view} /> }
+        { key: 'details', label: '详细说明', children: <NodeConfigurationDetails model={view} focusPort={props.focusPort} catalog={props.catalogItems} /> }
       ]} />
     </Modal>
     {/* P0（评审）：✕ / Esc 丢弃未应用修改前的确认（“取消”按钮保持直接废弃语义） */}

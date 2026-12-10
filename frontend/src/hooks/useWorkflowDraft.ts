@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { clearDraft, writeDraft } from '../editor/draft';
+import { DRAFT_STORAGE_KEY, clearDraft, writeDraft } from '../editor/draft';
 import type { WorkflowPayload } from '../domain/types';
 
 type Params = {
@@ -7,6 +7,8 @@ type Params = {
   demoKey: string;
   dirty: boolean;
   recoveryPending: boolean;
+  /** 练习副本使用独立草稿键，避免覆盖正式工作流草稿。 */
+  storageKey?: string;
   onFailure: () => void;
 };
 
@@ -16,13 +18,13 @@ export function useWorkflowDraft(params: Params) {
   const latest = useRef(params);
   latest.current = params;
   const persist = () => {
-    const { dirty, recoveryPending, snapshot, demoKey, onFailure } = latest.current;
+    const { dirty, recoveryPending, snapshot, demoKey, storageKey, onFailure } = latest.current;
     if (!dirty || recoveryPending) return;
     const payload = JSON.parse(snapshot) as WorkflowPayload;
     const persisted = writeDraft({
       version: 1, savedAt: new Date().toISOString(), workflowId: payload.id,
       workflowName: payload.name, demoKey, payload,
-    });
+    }, storageKey);
     if (!persisted && !warned.current) {
       warned.current = true;
       onFailure();
@@ -33,7 +35,7 @@ export function useWorkflowDraft(params: Params) {
 
   useEffect(() => {
     if (!params.dirty) {
-      if (!params.recoveryPending) clearDraft();
+      if (!params.recoveryPending) clearDraft(params.storageKey ?? DRAFT_STORAGE_KEY);
       warned.current = false;
       return;
     }
@@ -54,7 +56,7 @@ export function useWorkflowDraft(params: Params) {
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', visibilityChange);
     };
-  }, [params.snapshot, params.demoKey, params.dirty, params.recoveryPending]);
+  }, [params.snapshot, params.demoKey, params.dirty, params.recoveryPending, params.storageKey]);
 
   // 普通重渲染不写草稿；真正卸载时补写最新未保存内容。
   useEffect(() => () => persistRef.current(), []);

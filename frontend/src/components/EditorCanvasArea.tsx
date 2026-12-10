@@ -17,6 +17,7 @@ import { isCanvasAnnotation } from '../domain/canvasAnnotations';
 
 // 首次引导只在未关闭时出现一次，不占首屏体积（主包 JS 预算已接近上限）
 const OnboardingCard = lazy(() => import('./OnboardingCard'));
+const PracticeCard = lazy(() => import('./PracticeCard'));
 import WorkflowImagePreview from './WorkflowImagePreview';
 import { CANVAS_FIT_PADDING, nodeTypes } from '../editor/appEditorShared';
 
@@ -42,7 +43,7 @@ function EditorCanvasArea() {
   } = useEditorLayout();
   const {
     result, resultStale, running, debugBusy, anyBusy,
-    showTemplates, openWorkflowPicker, importWorkflowJson, designerWorkflowId, onboarding,
+    showTemplates, openWorkflowPicker, importWorkflowJson, designerWorkflowId, onboarding, practice, onApplyQuickTemplate,
     debugSession, onContinueDebugSession, onRunSelectedNodeInSession, onEndDebugSession
   } = useEditorRun();
   // 缩放分级（far/mid/near）：直接写画布容器 dataset，不经 React 状态——拖画布不会触发整树重渲；
@@ -134,10 +135,17 @@ function EditorCanvasArea() {
             <div className="canvas-empty-state">
               <div className="canvas-empty-title">{text('从左侧工具箱拖入节点，搭建你的第一条视觉流程', 'Drag nodes from the left toolbox to build your vision workflow')}</div>
               <div className="canvas-empty-actions">
-                <Button size="small" type="primary" onClick={showTemplates}>{text('从模板新建', 'New from template')}</Button>
+                {onboarding?.onStartPractice && <Button size="small" type="primary" onClick={onboarding.onStartPractice}>{text('体验一次检测（无需硬件）', 'Try an inspection (no hardware)')}</Button>}
+                <Button size="small" type={onboarding?.onStartPractice ? 'default' : 'primary'} onClick={showTemplates}>{text('从模板新建', 'New from template')}</Button>
                 <Button size="small" onClick={() => void openWorkflowPicker()}>{text('打开已有流程', 'Open workflow')}</Button>
                 {importWorkflowJson && <Button size="small" onClick={importWorkflowJson}>{text('导入 JSON…', 'Import JSON…')}</Button>}
               </div>
+              {onApplyQuickTemplate && <div className="canvas-empty-quick">
+                <span>{text('最常用：', 'Most used:')}</span>
+                <Button size="small" type="link" style={{ padding: 0, height: 'auto' }} onClick={() => onApplyQuickTemplate('linear')}>{text('线性示例', 'Linear')}</Button>
+                <Button size="small" type="link" style={{ padding: 0, height: 'auto' }} onClick={() => onApplyQuickTemplate('roi')}>{text('ROI 检测', 'ROI inspection')}</Button>
+                <Button size="small" type="link" style={{ padding: 0, height: 'auto' }} onClick={() => onApplyQuickTemplate('inspection')}>{text('完整检测', 'Full inspection')}</Button>
+              </div>}
             </div>
           )}
 
@@ -211,8 +219,27 @@ function EditorCanvasArea() {
             <CanvasMiniMap nodeCount={nodes.length} />
           </ReactFlow>
 
-          {/* 首次上手：画布已有节点时给一条五步主线；空画布交给更聚焦的空态引导 */}
-          {onboarding?.open && nodes.length > 0 && <Suspense fallback={null}>
+          {/* 首次上手：练习卡优先于投用引导；空画布交给更聚焦的空态引导 */}
+          {practice?.open ? <Suspense fallback={null}>
+            <PracticeCard
+              stage={practice.stage}
+              steps={practice.steps}
+              running={practice.running}
+              threshold={practice.threshold}
+              resultCount={practice.resultCount}
+              resultStale={practice.resultStale}
+              hasResult={practice.hasResult}
+              issueCount={practice.issueCount}
+              sawLowCount={practice.sawLowCount}
+              onRun={practice.onRun}
+              onOpenThreshold={practice.onOpenThreshold}
+              onBreakEdge={practice.onBreakEdge}
+              onValidate={practice.onValidate}
+              onLocateInput={practice.onLocateInput}
+              onViewNode={practice.onViewNode}
+              onReset={practice.onReset}
+              onExit={practice.onExit} />
+          </Suspense> : onboarding?.open && nodes.length > 0 && <Suspense fallback={null}>
             <OnboardingCard
               progress={onboarding.progress}
               onClose={onboarding.onClose}
@@ -220,7 +247,8 @@ function EditorCanvasArea() {
               onOpenCameras={onboarding.onOpenCameras}
               onOpenCommand={onboarding.onOpenCommand}
               onOpenValidation={onboarding.onOpenValidation}
-              onOpenJobs={onboarding.onOpenJobs} />
+              onOpenJobs={onboarding.onOpenJobs}
+              onStartPractice={onboarding.onStartPractice} />
           </Suspense>}
 
           {/* 节点右键菜单：锚点为不可见占位，Dropdown 受控打开；点击菜单项或菜单外自动关闭 */}

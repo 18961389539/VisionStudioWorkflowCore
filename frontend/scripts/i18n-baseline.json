@@ -1,8 +1,8 @@
 {
   "generatedAt": "2026-12-10",
   "messageKeys": 666,
-  "inlineBilingual": 381,
-  "hardcoded": 4097,
+  "inlineBilingual": 526,
+  "hardcoded": 4095,
   "files": [
     {
       "file": "src/components/NodeConfigurationDialogView.tsx",
@@ -57,7 +57,7 @@
     {
       "file": "src/components/DatasetValidationPanel.tsx",
       "hardcoded": 92,
-      "inlineBilingual": 5
+      "inlineBilingual": 12
     },
     {
       "file": "src/editor/appEditorMenus.tsx",
@@ -117,7 +117,7 @@
     {
       "file": "src/components/PropertyPanel.tsx",
       "hardcoded": 55,
-      "inlineBilingual": 9
+      "inlineBilingual": 13
     },
     {
       "file": "src/hooks/useRunController.ts",
@@ -266,8 +266,8 @@
     },
     {
       "file": "src/components/ShortcutHelpModal.tsx",
-      "hardcoded": 25,
-      "inlineBilingual": 8
+      "hardcoded": 23,
+      "inlineBilingual": 16
     },
     {
       "file": "src/components/TemplateAssetTable.tsx",
@@ -282,7 +282,7 @@
     {
       "file": "src/editor/EditorShell.tsx",
       "hardcoded": 23,
-      "inlineBilingual": 6
+      "inlineBilingual": 19
     },
     {
       "file": "src/components/TemplateAssetPicker.tsx",
@@ -352,7 +352,7 @@
     {
       "file": "src/components/TemplateGalleryModal.tsx",
       "hardcoded": 16,
-      "inlineBilingual": 0
+      "inlineBilingual": 7
     },
     {
       "file": "src/domain/validation.ts",
@@ -517,7 +517,7 @@
     {
       "file": "src/components/OperatorDashboard.tsx",
       "hardcoded": 6,
-      "inlineBilingual": 21
+      "inlineBilingual": 27
     },
     {
       "file": "src/domain/switchPorts.ts",
@@ -577,7 +577,7 @@
     {
       "file": "src/components/EditorBottomDock.tsx",
       "hardcoded": 3,
-      "inlineBilingual": 18
+      "inlineBilingual": 27
     },
     {
       "file": "src/components/ImageViewerStage.tsx",
@@ -612,7 +612,7 @@
     {
       "file": "src/components/EditorCanvasArea.tsx",
       "hardcoded": 2,
-      "inlineBilingual": 12
+      "inlineBilingual": 17
     },
     {
       "file": "src/components/NodeDescription.tsx",
@@ -720,9 +720,14 @@
       "inlineBilingual": 1
     },
     {
+      "file": "src/components/NodeUsageHints.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 4
+    },
+    {
       "file": "src/components/OnboardingCard.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 13
+      "inlineBilingual": 19
     },
     {
       "file": "src/components/OperatorHandoffBar.tsx",
@@ -745,9 +750,19 @@
       "inlineBilingual": 11
     },
     {
+      "file": "src/components/PracticeCard.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 36
+    },
+    {
       "file": "src/components/ProblemAlert.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 6
+      "inlineBilingual": 11
+    },
+    {
+      "file": "src/components/PublicationReadiness.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 22
     },
     {
       "file": "src/components/SwitchCaseEditor.tsx",
@@ -757,7 +772,12 @@
     {
       "file": "src/components/Toolbox.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 39
+      "inlineBilingual": 42
+    },
+    {
+      "file": "src/components/WorkflowChangeSummaryView.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 10
     },
     {
       "file": "src/domain/alarmGuidance.ts",

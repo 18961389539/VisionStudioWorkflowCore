@@ -82,7 +82,7 @@ function InspectionImage({ version, sessionStart, ngOnly, stationId }: { version
   return <>
     {error && <span role="status">{text('正在显示上次读取的留图', 'Showing the last image read successfully')}</span>}
     {unavailableImage === preview.runId ? <span>{text('该留图已不可用', 'This image is no longer available')}</span> :
-      <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`${text('打开', 'Open')} ${description}`}>
+      <a href={url} target="_blank" rel="noopener noreferrer" aria-label={lang === 'en' ? `${text('打开', 'Open')} ${description}` : `${text('打开', 'Open')}${description}`}>
         <img className="operator-inspection-image" src={url} alt={description} onError={() => setUnavailableImage(preview.runId)} />
       </a>}
     <span>{new Date(preview.startedAt).toLocaleTimeString(dateLocale)} · {localizeStatus(preview.disposition)} · V{version}</span>

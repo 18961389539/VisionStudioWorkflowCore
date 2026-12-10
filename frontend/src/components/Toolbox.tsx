@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Input, Select, type InputRef } from 'antd';
 import type { NodeCatalogItem } from '../domain/types';
-import { compatiblePorts, nodePresentation, searchTools, type PortRecommendation } from '../editor/toolboxModel';
+import { compatiblePorts, matchTaskScenes, nodePresentation, searchTools, type PortRecommendation } from '../editor/toolboxModel';
 import { useI18n } from '../i18n/provider';
 import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../services/storage';
 import { portDisplayName } from '../i18n/catalog';
@@ -9,6 +9,7 @@ import { pinyinMatchRange } from '../domain/pinyinSearch';
 import { maturityLabel, maturityLevel, maturityTitle } from '../domain/nodeMaturity';
 import NodeCategoryIcon from './NodeCategoryIcon';
 import NodeDescription from './NodeDescription';
+import NodeUsageHints from './NodeUsageHints';
 
 type Props = {
   catalog: NodeCatalogItem[];
@@ -71,6 +72,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
   const results = useMemo(() => searchTools(catalog, query).filter((item) =>
     (tab === 'all' || favorites.includes(item.type)) && (!connection || compatiblePorts(item, connection).length > 0)),
   [catalog, query, tab, favorites, connection]);
+  const taskScenes = useMemo(() => matchTaskScenes(query), [query]);
   /** 工具箱分组按节点自身的目录分类，而不是按配色用的粗分类：后者会把测量、缺陷和
    *  JLVision 节点混进同一组，并用第一个节点的分类命名整组。顺序沿用目录中的分类顺序。 */
   const categoryOrder = useMemo(() => {
@@ -196,6 +198,19 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       <div className="toolbox-search"><Input ref={inputRef} size="small" allowClear value={query} aria-label={text('搜索节点', 'Search nodes')}
         prefix={<span aria-hidden="true">⌕</span>} placeholder={text('搜索名称、别名、类型或拼音首字母', 'Name, alias, type or pinyin initials')}
         onChange={(event) => { setQuery(event.target.value); setSelectedType(undefined); setSelectedPort(undefined); setFeedback(''); }} onKeyDown={onSearchKeyDown} /></div>
+      {!connection && taskScenes.length > 0 && <div className="toolbox-task-scene">
+        {taskScenes.slice(0, 2).map((scene) => <div key={scene.key}>
+          <strong>{text(`按目标找：${scene.labelZh}`, `By goal: ${scene.labelEn}`)}</strong>
+          <span>{lang === 'en' ? scene.hintEn : scene.hintZh}</span>
+        </div>)}
+      </div>}
+      {connection && <div className="toolbox-task-scene">
+        <div>
+          <strong>{text('为什么只显示这些节点', 'Why these nodes')}</strong>
+          <span>{text(`当前从 ${connection.dataType} 端口连线，只列出类型兼容的节点；选中后按提示接对应端口。`,
+            `Connecting from a ${connection.dataType} port; only type-compatible nodes are listed. Connect the matching port as prompted.`)}</span>
+        </div>
+      </div>}
       {!connection && <div className="toolbox-tabs" role="group" aria-label={text('节点筛选', 'Filter nodes')}>
         <button type="button" aria-pressed={tab === 'all'} onClick={() => setTab('all')}>{text('全部', 'All')}</button>
         <button type="button" aria-pressed={tab === 'favorites'} onClick={() => setTab('favorites')}>{text('收藏', 'Favorites')} <small>{favoriteCount}</small></button>
@@ -241,6 +256,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       <div className="toolbox-detail-heading"><NodeCategoryIcon type={selected.type} /><strong>{selected.displayName}</strong><button type="button" className="toolbox-close" aria-label={text('关闭节点详情', 'Close node details')} onClick={() => setSelectedType(undefined)}>×</button></div>
       <code>{selected.type}</code>
       <NodeDescription text={selected.description || text('添加到画布后，双击节点打开配置弹窗。', 'Add to canvas, then double-click the node to configure it.')} />
+      <NodeUsageHints type={selected.type} catalog={catalog} />
       <div className="toolbox-badges">
         {selected.pluginId && selected.pluginId !== 'builtin' && <span>{text('来源', 'Source')} · {selected.pluginId}</span>}
         {['image.acquire', 'camera.syncCapture'].includes(selected.type) && <span>{text('需要相机', 'Camera required')}</span>}

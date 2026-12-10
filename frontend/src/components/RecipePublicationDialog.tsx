@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Modal, Space, Spin, Tag, Typography } from 'antd';
 import type { JobDescriptor, JobVersionDiff } from '../domain/types';
 import { apiErrorMessage, readErrorPayload } from '../services/apiErrors';
 import { apiFetch, apiJson, readJsonResponse, isTimeoutError } from '../services/apiClient';
 import { jobs } from '../services/endpoints';
+// 准备度清单只在发布弹窗内使用：按需加载，避免把发布对话框所在的 JobPanel 主包推过体积预算。
+const PublicationReadiness = lazy(() => import('./PublicationReadiness'));
 
 export type PublicationTarget = { jobId: string; name: string; version: number; rollback: boolean };
 /** 后端发布门禁返回的未成熟节点（2026-11-12）：字段与 NodeMaturityGate.Finding 对齐。 */
@@ -170,6 +172,9 @@ export default function RecipePublicationDialog({ target, onCancel, onPublished 
     {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
     {review && <>
       <Typography.Paragraph>验证结论：{version?.validation?.accepted ? '通过' : '未通过'}{typeof accuracy === 'number' ? ` · 准确率 ${(accuracy * 100).toFixed(2)}%` : ''}</Typography.Paragraph>
+      <Suspense fallback={null}><PublicationReadiness validationAccepted={Boolean(version?.validation?.accepted)} accuracy={accuracy}
+        blockedReason={review.blockedReason} maturityCount={maturity?.findings.length ?? 0}
+        unknown={requiresReload || Boolean(error)} /></Suspense>
       {review.blockedReason && <Alert type="warning" showIcon title={review.blockedReason} />}
       {maturity && <div className="publication-maturity-gate" style={{ margin: '12px 0' }}>
         <Alert type="warning" showIcon title={maturity.message}

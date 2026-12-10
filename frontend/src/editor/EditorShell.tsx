@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import {
   ReactFlowProvider, useEdgesState, useNodesState, useNodesInitialized, useReactFlow, type Edge, type Node
 } from '@xyflow/react';
-import { message, Modal, type InputRef } from 'antd';
+import { Button, message, Modal, type InputRef } from 'antd';
 import '@xyflow/react/dist/style.css';
 import Toolbox from '../components/Toolbox';
 import type { NodeConfigurationTab } from '../components/NodeConfigurationDialog';
@@ -21,7 +21,7 @@ import { useI18n } from '../i18n/provider';
 import { useThemeMode } from './theme';
 import { demos, type DemoKey } from '../demos';
 import { GraphHistory, captureGraph, restoreGraph, type GraphSnapshot } from './history';
-import { clearDraft, readDraft, type WorkflowDraft } from './draft';
+import { clearDraft, readDraft, PRACTICE_DRAFT_STORAGE_KEY, type WorkflowDraft } from './draft';
 import type { WorkflowIssue } from '../domain/validation';
 import type { DocumentBaseline } from '../domain/documentSync';
 import { useWorkflowChanges } from '../hooks/useWorkflowChanges';
@@ -51,10 +51,18 @@ import {
 } from './appEditorMenus';
 import { downloadWorkflowJson, parseWorkflowImportJson } from '../domain/workflowDocument';
 import { isCanvasAnnotation, restoreCanvasAnnotations } from '../domain/canvasAnnotations';
+import { summarizeWorkflowChanges } from '../domain/workflowChangeSummary';
 import { useCanvasAnnotationsPersistence } from '../hooks/useCanvasAnnotationsPersistence';
 import { useEditorProviderValues } from '../hooks/useEditorProviderValues';
 import { useStableArray } from '../hooks/useStableArray';
 import { useOnboardingProgress } from '../hooks/useOnboardingProgress';
+import { usePracticeSession } from '../hooks/usePracticeSession';
+import { useVersionNotice } from '../hooks/useVersionNotice';
+import { APP_VERSION } from '../domain/version';
+import {
+  PRACTICE_BASELINE_THRESHOLD, PRACTICE_THRESHOLD_NODE_ID, PRACTICE_WORKFLOW_ID,
+  hasPracticeImageEdge, practiceStepDone, readPracticeBlobCount
+} from './practice';
 
 const NodeConfigurationDialog = lazy(() => import('../components/NodeConfigurationDialog'));
 
@@ -62,7 +70,7 @@ function Editor() {
   // 语言（2026-10-25 接线）：catalog 保存后端英文原文，显示用的本地化目录按语言派生——
   // 切换语言不再需要重新请求，也不会改写画布上已有节点的名称（节点名属于文档内容）。
   const { lang, t, toggleLang, dateLocale: locale } = useI18n();
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const text = useCallback((zh: string, en: string) => (lang === 'en' ? en : zh), [lang]);
   const langRef = useRef(lang);
   langRef.current = lang;
 
@@ -84,11 +92,14 @@ function Editor() {
   const [nodeConfigurationId, setNodeConfigurationId] = useState<string>();
   const [configurationTab, setConfigurationTab] = useState<NodeConfigurationTab>('parameters');
   const [configurationFocus, setConfigurationFocus] = useState<{ name: string; tick: number }>();
+  const [configurationFocusPort, setConfigurationFocusPort] = useState<{ name: string; tick: number }>();
   const configurationFocusTick = useRef(0);
-  const openNodeConfiguration = useCallback((nodeId: string, tab: NodeConfigurationTab = 'parameters', focusParameter?: string) => {
+  const configurationPortTick = useRef(0);
+  const openNodeConfiguration = useCallback((nodeId: string, tab: NodeConfigurationTab = 'parameters', focusParameter?: string, focusPort?: string) => {
     setSelectedId(nodeId);
     setConfigurationTab(tab);
     setConfigurationFocus(focusParameter ? { name: focusParameter, tick: ++configurationFocusTick.current } : undefined);
+    setConfigurationFocusPort(focusPort ? { name: focusPort, tick: ++configurationPortTick.current } : undefined);
     setNodeConfigurationId(nodeId);
   }, []);
   const [recentNodeTypes, setRecentNodeTypes] = useState<string[]>(readRecentNodeTypes);
@@ -157,6 +168,7 @@ function Editor() {
   }, [setProductionInitialJobId, setProductionInitialView, setProductionOpen]);
   const [cameraInitialTab, setCameraInitialTab] = useState<'acquisition' | 'media'>('acquisition');
   const { mode: themeMode, toggle: toggleTheme } = useThemeMode();
+  const versionNotice = useVersionNotice();
   const { screenToFlowPosition, getZoom, setCenter, fitView } = useReactFlow();
   const nodesInitialized = useNodesInitialized();
   const initialFitDone = useRef(false);
@@ -292,6 +304,23 @@ function Editor() {
         ? text(`校验发现 ${validationIssues.length} 个问题`, `Validation found ${validationIssues.length} issues`)
         : ''
   ].filter(Boolean).join(' · ');
+  // 首次检测练习：只跟随练习副本，不拿全局设备/配方探测当进度。
+  const practiceThreshold = useMemo(() => {
+    const raw = (nodes.find((node) => node.id === PRACTICE_THRESHOLD_NODE_ID)?.data.parameters as Record<string, unknown> | undefined)?.threshold;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : PRACTICE_BASELINE_THRESHOLD;
+  }, [nodes]);
+  const practiceImageEdge = useMemo(() => hasPracticeImageEdge(edges), [edges]);
+  const practice = usePracticeSession({
+    workflowId: designerWorkflowId,
+    threshold: practiceThreshold,
+    imageEdgePresent: practiceImageEdge,
+    runId: result?.runId,
+    runSucceeded: Boolean(result?.success),
+    runCount: readPracticeBlobCount(result),
+    resultViewed: bottomTab === 'result',
+    validationPassed: validationState.status === 'ok' && !needsRevalidate
+  });
   // 节点右键菜单：记录锚点（相对画布区）与目标节点，菜单动作就地实现可达
   const [nodeContextMenu, setNodeContextMenu] = useState<{ x: number; y: number; nodeId: string }>();
   // 触屏没有右键：长按 500ms 等价于 contextmenu（2026-10-25）。手指移动/抬起即取消，避免与拖拽冲突。
@@ -446,10 +475,23 @@ function Editor() {
     if (issue.nodeId && currentNodes.some((node) => node.id === issue.nodeId)) {
       graph.focusNode(issue.nodeId);
       setHighlightedEdgeId(undefined);
-      // 参数类问题直接打开节点配置并定位到字段，不再要求用户双击节点后手工搜索参数。
+      // 参数类问题直接打开节点配置并定位到字段；端口类问题打开"详细说明"并高亮输入端口。
       if (issue.parameter) openNodeConfiguration(issue.nodeId, 'parameters', issue.parameter);
+      else if (issue.port) openNodeConfiguration(issue.nodeId, 'details', undefined, issue.port);
     }
   }, [graph, openNodeConfiguration, setCenter]);
+
+  // 白名单修复：只处理"同一数据输入接了多条线"这一确定性问题；保留第一条，其余删除，可撤销。
+  const repairIssue = useCallback((issue: WorkflowIssue) => {
+    if (!issue.id.startsWith('port-dup-') || !issue.nodeId || !issue.port) return;
+    const matching = edgesRef.current.filter((edge) => edge.target === issue.nodeId
+      && edge.targetHandle === issue.port && edge.data?.kind !== 'control');
+    if (matching.length <= 1) return;
+    const drop = new Set(matching.slice(1).map((edge) => edge.id));
+    pushHistory(text('删除多余数据线', 'Remove extra data edge'));
+    setEdges((current) => current.filter((edge) => !drop.has(edge.id)));
+    void messageApi.success(text(`已删除 ${drop.size} 条多余连线，可撤销。`, `Removed ${drop.size} extra edge(s); undo is available.`));
+  }, [messageApi, pushHistory, setEdges, text]);
 
   // 节点查找：按显示名 / 类型 / id 匹配；高亮直接切 DOM 类名，避免大流程里每次输入都重建节点状态
   const searchMatches = useStableArray(useMemo(() => {
@@ -478,6 +520,7 @@ function Editor() {
     const target = nodesRef.current.find((node) => node.id === nodeConfigurationId);
     if (!target || anyBusy) return false;
     pushHistory('应用节点参数');
+    setParameterEditGeneration(documentGenerationRef.current);
     const committed = cloneParameters(parameters);
     const catalogItem = catalog.find((item) => item.type === target.data.typeKey);
     const nextCatalogItem = catalogItem && withSwitchPorts(catalogItem, committed);
@@ -497,6 +540,7 @@ function Editor() {
   const applyParametersToNodes = (parameters: NodeParameters, nodeIds: string[]) => {
     if (anyBusy || nodeIds.length === 0) return false;
     pushHistory(text('批量应用参数', 'Apply parameters to similar nodes'));
+    setParameterEditGeneration(documentGenerationRef.current);
     let next = nodesRef.current;
     for (const id of nodeIds) next = applyReferenceParameters(next, edgesRef.current, id, cloneParameters(parameters));
     setNodes(next);
@@ -508,6 +552,8 @@ function Editor() {
   const [savedSnapshot, setSavedSnapshot] = useState<string>();
   // 最近一次保存到后端的时间（仅保存成功时记录；批量加载/恢复草稿会清空）
   const [lastSavedAt, setLastSavedAt] = useState<Date>();
+  // "调参"只认本次文档代次内真正应用过参数，不把"保存一次"当成调参。
+  const [parameterEditGeneration, setParameterEditGeneration] = useState<number>();
   const { save, saving } = useWorkflowSave({
     workflowId: designerWorkflowId, snapshot: workflowSnapshot,
     generationRef: documentGenerationRef, baselineRef: workflowRevisionRef, messages: messageApi,
@@ -521,23 +567,40 @@ function Editor() {
       });
     }),
   });
-  // 上手引导进度：编辑器内部状态 + 设备/发布接口的轻量探测；关闭引导后仍可在「工具」菜单看到完成数。
-  const onboardingBackend = useOnboardingProgress(onboardingOpen);
+  // 上手引导进度：只取当前工作流引用到的设备与同名配方，接口失败标"状态未知"。
+  const referencedDevices = useMemo(() => {
+    const cameras = new Set<string>();
+    const devices = new Set<string>();
+    const robots = new Set<string>();
+    for (const node of nodes) {
+      const parameters = (node.data.parameters ?? {}) as Record<string, unknown>;
+      const cameraId = parameters.cameraId;
+      const deviceId = parameters.deviceId;
+      const robotId = parameters.robotId;
+      if (typeof cameraId === 'string' && cameraId.trim()) cameras.add(cameraId);
+      if (typeof deviceId === 'string' && deviceId.trim()) devices.add(deviceId);
+      if (typeof robotId === 'string' && robotId.trim()) robots.add(robotId);
+    }
+    return { cameras: [...cameras], devices: [...devices], robots: [...robots] };
+  }, [nodes]);
+  const onboardingBackend = useOnboardingProgress(onboardingOpen, designerWorkflowName, referencedDevices);
+  const parametersTuned = parameterEditGeneration === documentGenerationRef.current;
   const onboardingStepDone = [
     nodes.length > 0,
     onboardingBackend.devicesReady,
-    Boolean(lastSavedAt),
+    parametersTuned,
     validationState.status === 'ok' && !needsRevalidate,
     onboardingBackend.published
-  ];
-  const onboardingCompleted = onboardingStepDone.filter(Boolean).length;
+  ] as const;
+  const onboardingCompleted = onboardingStepDone.filter((value) => value === true).length;
   const onboardingProgress = {
     started: onboardingStepDone[0],
     devicesReady: onboardingStepDone[1],
-    parametersTuned: onboardingStepDone[2],
+    parametersTuned,
     validated: onboardingStepDone[3],
     published: onboardingStepDone[4],
-    loading: onboardingBackend.loading
+    loading: onboardingBackend.loading,
+    retry: onboardingBackend.retry
   };
   // 节点详情打开配置弹窗并定位到统一结果区。
   useEffect(() => onShowNodeDetails((nodeId) => openNodeConfiguration(nodeId, 'result')), [openNodeConfiguration]);
@@ -549,6 +612,11 @@ function Editor() {
   }, [nodeConfigurationId, selectedId, nodes]);
   const markCleanOnNextChange = useRef(false);
   const dirty = savedSnapshot !== undefined && workflowSnapshot !== savedSnapshot;
+  const changeSummary = useMemo(() => {
+    if (!savedSnapshot) return undefined;
+    try { return summarizeWorkflowChanges(JSON.parse(savedSnapshot) as WorkflowPayload, workflowPayload); }
+    catch { return undefined; }
+  }, [savedSnapshot, workflowPayload]);
   const workflowChanges = useWorkflowChanges({
     snapshot: workflowSnapshot, dirty, generationRef: documentGenerationRef, save,
     warning: (text) => { void messageApi.warning(text); },
@@ -630,6 +698,59 @@ function Editor() {
   savingRef.current = saving;
   const workflowPayloadRef = useRef(workflowPayload);
   workflowPayloadRef.current = workflowPayload;
+
+  // 首次检测练习：入口、重置、退出与断线动作都限定在练习副本内；不自动保存、不发布。
+  const openPractice = useCallback(() => {
+    const enter = () => {
+      applyDemo('linear');
+      setDesignerWorkflowId(PRACTICE_WORKFLOW_ID);
+      setDesignerWorkflowName(text('VisionStudio · 练习：线性检测', 'VisionStudio · Practice: linear inspection'));
+      clearDraft(PRACTICE_DRAFT_STORAGE_KEY);
+      practice.start(PRACTICE_WORKFLOW_ID);
+      closeOnboarding();
+      setBottomTab('result');
+      updateLayout({ bottomCollapsed: false, bottomMaximized: false });
+      void messageApi.info(text('已进入练习：只改本次副本，不会保存到后端。', 'Practice started. Only this copy changes; nothing is saved to the server.'));
+    };
+    // 未动过的默认线性示例直接进入练习：目录 hydrate 会让 demo 显示"未保存"，但那不是用户修改。
+    if (designerWorkflowId === 'demo-linear' && demoKey === 'linear' && !history.canUndo) enter();
+    else guardUnsavedRef.current(text('进入练习', 'Enter practice'), enter);
+  }, [applyDemo, closeOnboarding, demoKey, designerWorkflowId, history, messageApi, practice, setBottomTab, text, updateLayout]);
+  const resetPractice = useCallback(() => {
+    applyDemo('linear');
+    setDesignerWorkflowId(PRACTICE_WORKFLOW_ID);
+    setDesignerWorkflowName(text('VisionStudio · 练习：线性检测', 'VisionStudio · Practice: linear inspection'));
+    clearDraft(PRACTICE_DRAFT_STORAGE_KEY);
+    practice.reset();
+    setBottomTab('result');
+    updateLayout({ bottomCollapsed: false, bottomMaximized: false });
+  }, [applyDemo, practice, setBottomTab, text, updateLayout]);
+  const exitPractice = useCallback(() => {
+    practice.exit();
+    clearDraft(PRACTICE_DRAFT_STORAGE_KEY);
+    // 退出即恢复线性示例：练习内容不写入正式文档，也不会残留到主草稿键。
+    applyDemo('linear');
+    void messageApi.info(text('已退出练习；画布恢复为线性示例。', 'Practice exited. The canvas is back to the linear sample.'));
+  }, [applyDemo, messageApi, practice, text]);
+  const breakPracticeEdge = useCallback(() => {
+    pushHistory(text('练习：断开图像线', 'Practice: break image line'));
+    setEdges((current) => current.filter((edge) => !(edge.source === 'source-1' && edge.target === PRACTICE_THRESHOLD_NODE_ID
+      && edge.sourceHandle === 'image' && edge.targetHandle === 'image')));
+    setHighlightedEdgeId(undefined);
+    void messageApi.info(text('已断开「合成图 → 阈值」的图像线，控制线仍在。点击「重新校验」查看问题。',
+      'The image line is removed while the control line remains. Validate to see the issue.'));
+  }, [messageApi, pushHistory, setEdges, text]);
+  const locatePracticeInput = useCallback(() => {
+    openNodeConfiguration(PRACTICE_THRESHOLD_NODE_ID, 'details', undefined, 'image');
+  }, [openNodeConfiguration]);
+  const applyQuickTemplate = useCallback((key: DemoKey) => {
+    guardUnsavedRef.current(text('应用示例模板', 'Apply template'), () => applyDemo(key));
+  }, [applyDemo, text]);
+  const practiceRun = useCallback(() => {
+    if (anyBusy || debugSession) return;
+    void run();
+  }, [anyBusy, debugSession, run]);
+  const practiceSteps = practiceStepDone(practice.session);
 
   const newBlankWorkflow = useCallback(() => guardUnsavedRef.current('新建空白流程', () => {
     createBlankWorkflowRef.current();
@@ -785,6 +906,7 @@ function Editor() {
 
   useWorkflowDraft({
     snapshot: workflowSnapshot, demoKey, dirty, recoveryPending: Boolean(draftNotice),
+    storageKey: practice.active ? PRACTICE_DRAFT_STORAGE_KEY : undefined,
     onFailure: () => { void messageApi.warning('本地草稿保存失败（浏览器存储已满或被禁用），无法热恢复；请尽快 Ctrl+S 保存到后端'); },
   });
 
@@ -850,6 +972,7 @@ function Editor() {
     debugSession, onContinueDebugSession: continueDebugSession,
     onRunSelectedNodeInSession: runSelectedNodeInSession, onEndDebugSession: endDebugSession,
     draftNotice, restoreDraft, discardDraft, showTemplates, openWorkflowPicker, importWorkflowJson: triggerImportJson, designerWorkflowId,
+    onApplyQuickTemplate: applyQuickTemplate,
     onboarding: {
       open: onboardingOpen,
       progress: onboardingProgress,
@@ -859,14 +982,35 @@ function Editor() {
       onOpenCommand: () => setCommandOpen(true),
       onOpenValidation: () => setValidationOpen(true),
       onOpenJobs: () => setJobsOpen(true),
-    }
+      onStartPractice: openPractice,
+    },
+    practice: practice.session ? {
+      open: true,
+      stage: practice.session.stage,
+      steps: practiceSteps,
+      running,
+      threshold: practiceThreshold,
+      resultCount: readPracticeBlobCount(result),
+      resultStale,
+      hasResult: Boolean(result),
+      issueCount: validationIssues.length,
+      sawLowCount: practice.session.sawLowCount,
+      onRun: practiceRun,
+      onOpenThreshold: () => openNodeConfiguration(PRACTICE_THRESHOLD_NODE_ID, 'parameters', 'threshold'),
+      onBreakEdge: breakPracticeEdge,
+      onValidate: () => void validate(),
+      onLocateInput: locatePracticeInput,
+      onViewNode: (nodeId, tab) => openNodeConfiguration(nodeId, tab),
+      onReset: resetPractice,
+      onExit: exitPractice,
+    } : undefined
   };
   const providerValues = useEditorProviderValues({ graph: editorGraph, selection: editorSelection, layout: editorLayout, run: editorRun });
 
   // 浮层装配对象 memo 化：EditorOverlays 的 memo 依赖它整体恒定。
   // nodes 用 snapshotSource.nodes（拖拽期间冻结）：否则每帧变化的节点数组会让这块 memo 恒失效。
   const overlays: EditorOverlaysProps = useMemo(() => ({
-    compiledDsl, closeDsl, workflowChanges, pendingGuard, guardingSave, commandOpen, setCommandOpen, catalog,
+    compiledDsl, closeDsl, workflowChanges, pendingGuard, changeSummary, guardingSave, commandOpen, setCommandOpen, catalog,
     nodes: overlayNodes, onLocateNode: graph.focusNode,
     paletteTargets, runPaletteCommand: runCommand, addNode: graph.addNode, templateOpen, setTemplateOpen,
     demoKey, guardUnsaved, applyDemo, newBlankWorkflow, importWorkflowJson: triggerImportJson, openWorkflowPicker, workflowPickerOpen, setWorkflowPickerOpen,
@@ -875,7 +1019,7 @@ function Editor() {
     saveAsOpen, setSaveAsOpen, designerWorkflowId, designerWorkflowName, saveBusy: saving, onConfirmSaveAs: confirmSaveAs,
     shortcutsOpen, setShortcutsOpen, renameTarget, renameDraft, setRenameDraft,
     onConfirmRenameNode: confirmRenameNode, onCancelRenameNode: cancelRenameNode
-  }), [compiledDsl, closeDsl, workflowChanges, pendingGuard, guardingSave, commandOpen, setCommandOpen, catalog,
+  }), [compiledDsl, closeDsl, workflowChanges, pendingGuard, changeSummary, guardingSave, commandOpen, setCommandOpen, catalog,
     overlayNodes, graph.focusNode, paletteTargets, runCommand, graph.addNode, templateOpen, setTemplateOpen,
     demoKey, guardUnsaved, applyDemo, newBlankWorkflow, triggerImportJson, openWorkflowPicker, workflowPickerOpen, setWorkflowPickerOpen,
     savedWorkflows, workflowListLoading, workflowListError, workflowToLoad, setWorkflowToLoad,
@@ -973,6 +1117,14 @@ function Editor() {
         catalogError={catalogError}
         save={headerSave}
       />
+      {versionNotice.previousVersion && <div className="version-notice" role="status">
+        <span>{text(`应用已从 V${versionNotice.previousVersion} 升级到 V${APP_VERSION}；界面和帮助已更新。`,
+          `App upgraded from V${versionNotice.previousVersion} to V${APP_VERSION}; UI and help were updated.`)}</span>
+        <Button size="small" type="link" onClick={() => { setShortcutsOpen(true); versionNotice.dismiss(); }}>
+          {text('查看帮助', 'View help')}
+        </Button>
+        <Button size="small" type="text" onClick={versionNotice.dismiss}>{text('知道了', 'Dismiss')}</Button>
+      </div>}
 
       <main className="workspace">
         <aside className="left-panel"><Toolbox catalog={catalog} recentTypes={recentNodeTypes} onAddNode={(type) => graph.addNode(type)} /></aside>
@@ -998,7 +1150,7 @@ function Editor() {
 
       {nodeConfigurationId && configurationNode && configurationCatalog && (
         <Suspense fallback={null}>
-          <NodeConfigurationDialog key={nodeConfigurationId} initialTab={configurationTab} open focusParameter={configurationFocus}
+          <NodeConfigurationDialog key={nodeConfigurationId} initialTab={configurationTab} open focusParameter={configurationFocus} focusPort={configurationFocusPort}
             node={configurationNode} catalogItem={configurationCatalog} catalogItems={catalog} nodes={nodes} edges={edges} disabled={anyBusy}
             result={result} resultReceivedAt={resultReceivedAt} resultStale={resultStale}
             onClose={() => setNodeConfigurationId(undefined)} onRequestRename={requestRenameNode} onApply={applyNodeParameters}
@@ -1026,6 +1178,7 @@ function Editor() {
         onPreviewHeight={onPreviewBottomHeight}
         validationIssues={validationIssues}
         locateIssue={locateIssue}
+        repairIssue={repairIssue}
         result={result}
         resultStale={resultStale}
         focusNode={graph.focusNode}

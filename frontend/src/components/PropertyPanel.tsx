@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AutoComplete, Button, Empty, Input, InputNumber, Select, Switch, Tag, Tooltip } from 'antd';
+import { parameterHelp } from '../i18n/labels/parameterHelp';
 import type { Node } from '@xyflow/react';
 import type { CameraDescriptor, DeviceDescriptor, MediaSourceDescriptor, NodeCatalogItem, ParameterDescriptor, RobotDescriptor, VisionRoi } from '../domain/types';
 import { isParameterVisible, parameterPresentation, validateParameterValues } from '../domain/validation';
@@ -171,13 +172,20 @@ function RoiEditor({ roi, disabled, onChange }: { roi: VisionRoi; disabled?: boo
 
 type Section = { title?: string; parameters: ParameterDescriptor[] };
 
+/** 无默认值且未声明可选：必须由用户填写的参数，排在组内最前，且不受"高级折叠"影响。 */
+function isRequiredParameter(parameter: ParameterDescriptor): boolean {
+  return parameter.defaultValue === undefined && !parameter.optional && !parameter.internal;
+}
+
 /** 只有出现 ≥2 个分组时才分区展示；组名沿用目录（已本地化），未分组参数归入“通用”。 */
 function buildSections(catalogItem?: NodeCatalogItem): Section[] {
   const parameters = catalogItem?.parameters ?? [];
+  const requiredFirst = (left: ParameterDescriptor, right: ParameterDescriptor) =>
+    Number(isRequiredParameter(right)) - Number(isRequiredParameter(left));
   const groups = Array.from(new Set(parameters.map((p) => p.group).filter((group): group is string => Boolean(group))));
-  if (groups.length < 2) return [{ parameters }];
-  const sections: Section[] = groups.map((title) => ({ title, parameters: parameters.filter((p) => p.group === title) }));
-  const ungrouped = parameters.filter((p) => !p.group);
+  if (groups.length < 2) return [{ parameters: [...parameters].sort(requiredFirst) }];
+  const sections: Section[] = groups.map((title) => ({ title, parameters: parameters.filter((p) => p.group === title).sort(requiredFirst) }));
+  const ungrouped = parameters.filter((p) => !p.group).sort(requiredFirst);
   if (ungrouped.length > 0) sections.push({ title: '通用', parameters: ungrouped });
   return sections;
 }
@@ -332,7 +340,8 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
 
   /** 高级参数默认折叠；上下文参数（由 visibleWhen 控制）保持原有“条件满足即出现”的行为，
    *  已修改、有错误或正在筛选时也始终露出，避免“改了却看不见”。 */
-  const shouldShowParameter = (parameter: ParameterDescriptor) => !parameter.advanced
+  const shouldShowParameter = (parameter: ParameterDescriptor) => isRequiredParameter(parameter)
+    || !parameter.advanced
     || showAdvanced
     || Boolean(parameter.visibleWhen)
     || Boolean(parameter.visibleWhenAll?.length)
@@ -492,6 +501,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     const issue = paramIssues.get(parameter.name);
     const changedInSession = changedNames.has(parameter.name);
     const focused = focusedParameter === parameter.name;
+    const help = parameterHelp(catalogItem.type, parameter.name);
     return (
       <div className={`property-row${wide ? ' wide' : ''}`} key={parameter.name} data-parameter={parameter.name}
         style={focused ? { outline: '2px solid var(--vs-accent)', outlineOffset: -2, borderRadius: 4, background: 'var(--vs-accent-soft)' } : undefined}>
@@ -500,6 +510,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
             <span className="property-label-name">
               {parameter.label}{parameter.unit ? ` (${parameter.unit})` : ''}
             </span>
+            {isRequiredParameter(parameter) && <em className="property-required">{text('必填', 'Required')}</em>}
             {parameter.description && <Tooltip title={parameter.description} trigger={['hover', 'focus']}>
               <button type="button" className="property-help" aria-label={`${parameter.label}说明`}>?</button>
             </Tooltip>}
@@ -531,6 +542,11 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
             {resourcePanelLabel[resourceKind]}
           </Button>}
           {parameter.variantParameter === parameter.name && parameter.description && <p className="roi-polygon-note">{parameter.description}</p>}
+          {help && <p className="property-param-help">
+            <span><strong>{text('典型值', 'Typical')}</strong>{lang === 'en' ? help.typical.en : help.typical.zh}</span>
+            <span><strong>{text('影响', 'Impact')}</strong>{lang === 'en' ? help.impact.en : help.impact.zh}</span>
+            <span><strong>{text('失败后果', 'If wrong')}</strong>{lang === 'en' ? help.failure.en : help.failure.zh}</span>
+          </p>}
           {issue && <div style={{ color: 'var(--vs-text-danger)', fontSize: 11, lineHeight: 1.45 }}>{issue}</div>}
         </div>
       </div>

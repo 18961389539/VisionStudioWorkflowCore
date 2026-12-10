@@ -11,6 +11,8 @@ import type { Node } from '@xyflow/react';
 import type { useWorkflowChanges } from '../hooks/useWorkflowChanges';
 import type { useWorkflowImport } from '../hooks/useWorkflowImport';
 import type { WorkflowDocumentSummary } from '../editor/appEditorShared';
+import type { WorkflowChangeSummary } from '../domain/workflowChangeSummary';
+import WorkflowChangeSummaryView from './WorkflowChangeSummaryView';
 
 const CommandPalette = lazy(() => import('./CommandPalette'));
 const ShortcutHelpModal = lazy(() => import('./ShortcutHelpModal'));
@@ -23,6 +25,8 @@ export type EditorOverlaysProps = {
   closeDsl: () => void;
   workflowChanges: ReturnType<typeof useWorkflowChanges>;
   pendingGuard: ReturnType<typeof useWorkflowChanges>['pending'];
+  /** 当前流程相对上次保存的变更摘要（可能为空）。 */
+  changeSummary?: WorkflowChangeSummary;
   guardingSave: boolean;
   commandOpen: boolean;
   setCommandOpen: (value: boolean) => void;
@@ -72,7 +76,7 @@ export type EditorOverlaysProps = {
  * 且 nodes 传的是拖拽期冻结的副本（否则拖拽时每帧变化的节点数组会让它恒失效）。
  */
 export default memo(function EditorOverlays({
-  compiledDsl, closeDsl, workflowChanges, pendingGuard, guardingSave,
+  compiledDsl, closeDsl, workflowChanges, pendingGuard, changeSummary, guardingSave,
   commandOpen, setCommandOpen, catalog, nodes, onLocateNode, paletteTargets, runPaletteCommand, addNode,
   templateOpen, setTemplateOpen, demoKey, guardUnsaved, applyDemo, newBlankWorkflow, importWorkflowJson, openWorkflowPicker,
   workflowPickerOpen, setWorkflowPickerOpen, savedWorkflows, workflowListLoading, workflowListError,
@@ -114,6 +118,7 @@ export default memo(function EditorOverlays({
         ]}
       >
         <p>当前工作流有未保存的修改，{pendingGuard?.label}前请选择如何处理：</p>
+        <WorkflowChangeSummaryView summary={changeSummary} />
       </Modal>
   
       {commandOpen && (

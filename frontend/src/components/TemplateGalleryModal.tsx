@@ -10,6 +10,8 @@ import { Button, Empty, Input, Modal, Select } from 'antd';
 import TemplateFlowPreview from './TemplateFlowPreview';
 import { DEMO_GROUPS, DEMO_LABELS } from '../editor/appEditorShared';
 import { demoDescriptions, demos, type DemoKey } from '../demos';
+import { templateGuide } from '../demos/templateGuide';
+import { useI18n } from '../i18n/provider';
 import type { NodeCatalogItem } from '../domain/types';
 
 type Props = {
@@ -30,6 +32,8 @@ type Props = {
 };
 
 export default function TemplateGalleryModal({ open, onClose, currentDemoKey, catalog, onApply, onNewBlank, onImportJson, onOpenSaved }: Props) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [templateQuery, setTemplateQuery] = useState('');
   const [templateGroup, setTemplateGroup] = useState('all');
   const [templateSelected, setTemplateSelected] = useState<DemoKey | null>(null);
@@ -64,6 +68,7 @@ export default function TemplateGalleryModal({ open, onClose, currentDemoKey, ca
 
   const templateLabels = useMemo(() => Object.fromEntries(catalog.map((item) => [item.type, item.displayName])), [catalog]);
   const selectedTemplatePreview = templateSelected ? templatePreviews.get(templateSelected) : undefined;
+  const selectedGuide = templateSelected ? templateGuide(templateSelected) : undefined;
 
   return (
     <Modal
@@ -96,10 +101,17 @@ export default function TemplateGalleryModal({ open, onClose, currentDemoKey, ca
       {templateSelected && selectedTemplatePreview && <section className="template-selected-preview" aria-label="所选模板流程预览">
         <div className="template-preview-heading"><strong>{DEMO_LABELS[templateSelected]}</strong><span>{selectedTemplatePreview.nodeCount} 个节点 · {selectedTemplatePreview.edges.length} 条连线</span></div>
         <div className="template-preview-legend"><span>虚线：执行顺序</span><span>实线：数据传递</span><span>滚动查看完整流程</span></div>
+        {selectedGuide && <div className="template-guide">
+          <div className="template-guide-item"><strong>{text('做什么', 'What it does')}</strong><span>{demoDescriptions[templateSelected]}</span></div>
+          <div className="template-guide-item"><strong>{text('先准备', 'Prepare')}</strong><span>{text(`${selectedGuide.hardware}；数据：${selectedGuide.dataPrerequisites.join('、') || '无'}`, `${selectedGuide.hardware}; data: ${selectedGuide.dataPrerequisites.join(', ') || 'none'}`)}</span></div>
+          <div className="template-guide-item"><strong>{text('预期结果', 'Expected')}</strong><span>{selectedGuide.expectedResult}</span></div>
+          <div className="template-guide-item"><strong>{text('跑通后', 'Next')}</strong><span>{selectedGuide.nextActions.join(' → ')}</span></div>
+        </div>}
         <div className="template-preview-scroll" tabIndex={0} aria-label="完整流程图，可滚动查看">
           <TemplateFlowPreview nodes={selectedTemplatePreview.nodes} edges={selectedTemplatePreview.edges}
             labels={templateLabels} name={DEMO_LABELS[templateSelected]} detailed />
         </div>
+        <div className="template-replace-note">{text('使用模板会替换当前画布；如有未保存修改，会先询问是否保留。', 'Applying a template replaces the canvas; unsaved changes are confirmed first.')}</div>
       </section>}
       <div className="template-results">
         {visibleTemplateGroups.map((group) => (
@@ -108,6 +120,7 @@ export default function TemplateGalleryModal({ open, onClose, currentDemoKey, ca
             <div className="template-cards">
               {group.keys.map((key) => {
                 const preview = templatePreviews.get(key);
+                const guide = templateGuide(key);
                 return (
                   <button
                     key={key}
@@ -123,6 +136,12 @@ export default function TemplateGalleryModal({ open, onClose, currentDemoKey, ca
                     </div>
                     <div className="template-card-desc">{demoDescriptions[key]}</div>
                     {preview && <TemplateFlowPreview nodes={preview.nodes} edges={preview.edges} labels={templateLabels} name={DEMO_LABELS[key]} />}
+                    <div className="template-card-guide">
+                      <span>{guide.difficulty}</span>
+                      <span>{text(`约 ${guide.estimatedMinutes} 分钟`, `About ${guide.estimatedMinutes} min`)}</span>
+                      {guide.simulation && <span className="template-card-guide-ok">{text('仿真可跑', 'Runs without hardware')}</span>}
+                      <span>{guide.roles.join(' / ')}</span>
+                    </div>
                     <div className="template-card-meta">
                       {preview?.nodeCount ?? '—'} 节点
                       {(preview?.nodeChips.length ?? 0) > 0 && <span className="template-card-chips">{preview?.nodeChips.join(' · ')}</span>}

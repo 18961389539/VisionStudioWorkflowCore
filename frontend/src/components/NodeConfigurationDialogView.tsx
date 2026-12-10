@@ -4,11 +4,12 @@
  * 纯展示：状态与派生值来自 ./useNodeConfigurationDialogModel，交互动作由弹窗外壳
  * （NodeConfigurationDialog）注入。文案、data-testid 与 ARIA 名称与拆分前保持一致。
  */
-import { useMemo, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
 import type { Node } from '@xyflow/react';
 import { Alert, Button, Collapse, InputNumber, Segmented, Select, Space, Tag, Tooltip } from 'antd';
-import type { VisionRoi, PortDescriptor } from '../domain/types';
+import type { VisionRoi, PortDescriptor, NodeCatalogItem } from '../domain/types';
 import NodeDescription from './NodeDescription';
+import NodeUsageHints from './NodeUsageHints';
 import MetrologyObjectEditor from './MetrologyObjectEditor';
 import ImageViewer from './ImageViewer';
 import PropertyPanel from './PropertyPanel';
@@ -42,11 +43,20 @@ export type NodeConfigurationActions = {
 
 export type NodeConfigurationView = ReturnType<typeof useNodeConfigurationDialogModel> & NodeConfigurationActions;
 
-function PortTable({ ports, input, switchOutputs }: { ports: PortDescriptor[]; input?: boolean; switchOutputs?: boolean }) {
+function PortTable({ ports, input, switchOutputs, focusPort, focusTick }: {
+  ports: PortDescriptor[]; input?: boolean; switchOutputs?: boolean; focusPort?: string; focusTick?: number;
+}) {
+  const focusRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (!focusPort) return;
+    focusRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusPort, focusTick]);
   if (!ports.length) return <p className="node-info-muted">无{input ? '输入' : '输出'}端口</p>;
   return <div className="node-info-table-wrap"><table className="node-info-table">
     <thead><tr><th scope="col">端口</th><th scope="col">数据类型</th>{input && <th scope="col">连接要求</th>}</tr></thead>
-    <tbody>{ports.map((port) => <tr key={port.name}>
+    <tbody>{ports.map((port) => <tr key={port.name} data-port={port.name}
+      ref={port.name === focusPort ? focusRef : undefined}
+      className={port.name === focusPort ? 'node-info-port-focus' : undefined}>
       <td title={port.label && port.label !== port.name ? port.name : undefined}>
         {switchOutputs && SWITCH_CASE_PORTS.includes(port.name) && port.label ? port.label : portDisplayName(port.name, port.label)}
       </td>
@@ -56,11 +66,16 @@ function PortTable({ ports, input, switchOutputs }: { ports: PortDescriptor[]; i
   </table></div>;
 }
 
-export function NodeConfigurationDetails({ model }: { model: NodeConfigurationView }) {
+export function NodeConfigurationDetails({ model, focusPort, catalog }: {
+  model: NodeConfigurationView;
+  focusPort?: { name: string; tick: number };
+  catalog?: NodeCatalogItem[];
+}) {
   const { catalogItem, draft, hasOverlayPort } = model;
   return <div className="node-info">
     <NodeDescription text={catalogItem.description ?? undefined} />
-    <h3>输入端口</h3><PortTable ports={catalogItem.inputs} input />
+    <NodeUsageHints type={catalogItem.type} catalog={catalog} />
+    <h3>输入端口</h3><PortTable ports={catalogItem.inputs} input focusPort={focusPort?.name} focusTick={focusPort?.tick} />
     <h3>输出端口</h3><PortTable ports={withSwitchPorts(catalogItem, draft).outputs} switchOutputs={catalogItem.type === 'flow.switch'} />
     {catalogItem.parameters.some((parameter) => !parameter.internal) && <>
       <h3>参数说明</h3>

@@ -91,6 +91,8 @@ export type EditorLayoutValue = {
 };
 
 import type { OnboardingProgress } from '../hooks/useOnboardingProgress';
+import type { PracticeStage } from './practice';
+import type { DemoKey } from '../demos';
 
 export type EditorRunValue = {
   result: RunResult | undefined;
@@ -109,6 +111,8 @@ export type EditorRunValue = {
   openWorkflowPicker: () => Promise<void>;
   importWorkflowJson?: () => void;
   designerWorkflowId: string;
+  /** 空画布"最常用的三条流程"：同样走未保存守卫。 */
+  onApplyQuickTemplate?: (key: DemoKey) => void;
   /** 首次上手引导：仅在画布已有节点时显示——空画布已经有更聚焦的空态引导。 */
   onboarding?: {
     open: boolean;
@@ -119,6 +123,29 @@ export type EditorRunValue = {
     onOpenCommand: () => void;
     onOpenValidation: () => void;
     onOpenJobs: () => void;
+    /** 进入"体验一次检测"练习（不改变账号角色或权限）。 */
+    onStartPractice?: () => void;
+  };
+  /** 首次检测练习：与投用引导分开，只绑定当前练习副本。 */
+  practice?: {
+    open: boolean;
+    stage: PracticeStage;
+    steps: boolean[];
+    running: boolean;
+    threshold: number;
+    resultCount?: number;
+    resultStale: boolean;
+    hasResult: boolean;
+    issueCount: number;
+    sawLowCount: boolean;
+    onRun: () => void;
+    onOpenThreshold: () => void;
+    onBreakEdge: () => void;
+    onValidate: () => void;
+    onLocateInput: () => void;
+    onViewNode: (nodeId: string, tab: 'image' | 'result') => void;
+    onReset: () => void;
+    onExit: () => void;
   };
 };
 

@@ -9,6 +9,7 @@ import { alarmText } from '../domain/alarmText';
 import { useCriticalAlarmSound } from '../hooks/useCriticalAlarmSound';
 import { productionDemoEnabled } from '../domain/productionDemoData';
 const OperatorInspectionPreview = lazy(() => import('./OperatorInspectionPreview'));
+const GUIDE_STORAGE_KEY = 'visionstudio.operator.guide.dismissed';
 
 export type Layout = ContractDto<'OperatorLayout'>;
 export type Widget = ContractDto<'OperatorWidget'>;
@@ -104,12 +105,31 @@ export function OperatorDashboard({ jobId, stationId, status, statusFresh, alarm
   const title = layout.title ?? (simulation
     ? text('操作员工作台 · 仿真', 'Operator workstation · demo')
     : text('操作员工作台', 'Operator workstation'));
+  const guideOpenInit = (() => {
+    try { return window.localStorage.getItem(GUIDE_STORAGE_KEY) !== '1'; } catch { return true; }
+  })();
+  const [guideOpen, setGuideOpen] = useState(guideOpenInit);
+  const dismissGuide = () => {
+    setGuideOpen(false);
+    try { window.localStorage.setItem(GUIDE_STORAGE_KEY, '1'); } catch { /* 忽略存储失败 */ }
+  };
   return <section className="operator-dashboard" aria-label={title} data-kiosk={kiosk || undefined}
     data-stale={stale || undefined}>
     <div className="workstation-heading">
       <h2>{title}</h2>
       {onEdit && <Button onClick={onEdit}>{text('配置操作员界面', 'Configure operator screen')}</Button>}
     </div>
+    {guideOpen && <div className="operator-guide" role="note" aria-label={text('操作员首日引导', 'Operator first-day guide')}>
+      <div className="operator-guide-head">
+        <strong>{text('首次使用：三步看懂工作台', 'First time: three steps')}</strong>
+        <Button size="small" type="text" onClick={dismissGuide}>{text('不再提示', "Don't show again")}</Button>
+      </div>
+      <ol>
+        <li>{text('正常状态：判定合格、没有活动告警，产量和节拍在更新。', 'Normal: disposition passes, no active alarms, counts and cycle time update.')}</li>
+        <li>{text('异常状态：告警卡出现「待确认/严重」；确认告警不等于故障已恢复。', 'Abnormal: Pending/Critical appears; acknowledging is not recovery.')}</li>
+        <li>{text('需要帮助时呼叫工程师；下班前在交接条记录未确认告警和遗留事项。', 'Call an engineer when needed; record unacknowledged alarms and handover notes.')}</li>
+      </ol>
+    </div>}
     {stale && <Alert type="error" showIcon
       title={<span style={kiosk ? { fontSize: 'clamp(16px, 2vmin, 34px)' } : undefined}>{text('数据已过期', 'Data is stale')}</span>}
       description={<span style={kiosk ? { fontSize: 'clamp(14px, 1.7vmin, 28px)' } : undefined}>

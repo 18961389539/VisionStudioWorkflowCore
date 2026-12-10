@@ -1,6 +1,8 @@
 import type { WorkflowPayload } from '../domain/types';
 
 export const DRAFT_STORAGE_KEY = 'visionstudio.draft.workflow';
+/** 练习副本的草稿单独存放：避免练习中的阈值/连线改动覆盖正式草稿。 */
+export const PRACTICE_DRAFT_STORAGE_KEY = 'visionstudio.draft.practice';
 
 /**
  * Locally persisted unsaved draft of the designer workflow (hot-exit style recovery).
@@ -15,13 +17,13 @@ export type WorkflowDraft = {
   payload: WorkflowPayload;
 };
 
-export function readDraft(): WorkflowDraft | undefined {
+export function readDraft(storageKey: string = DRAFT_STORAGE_KEY): WorkflowDraft | undefined {
   try {
-    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Partial<WorkflowDraft>;
     if (parsed?.version !== 1 || !parsed.payload || !Array.isArray(parsed.payload.nodes) || !Array.isArray(parsed.payload.edges)) {
-      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+      window.localStorage.removeItem(storageKey);
       return undefined;
     }
     return {
@@ -37,9 +39,9 @@ export function readDraft(): WorkflowDraft | undefined {
   }
 }
 
-export function writeDraft(draft: WorkflowDraft): boolean {
+export function writeDraft(draft: WorkflowDraft, storageKey: string = DRAFT_STORAGE_KEY): boolean {
   try {
-    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    window.localStorage.setItem(storageKey, JSON.stringify(draft));
     return true;
   } catch {
     // 存储空间满 / 浏览器禁用本地存储：不能再静默忽略——调用方必须提示用户草稿未保存
@@ -48,6 +50,6 @@ export function writeDraft(draft: WorkflowDraft): boolean {
   }
 }
 
-export function clearDraft(): void {
-  try { window.localStorage.removeItem(DRAFT_STORAGE_KEY); } catch { /* 忽略存储失败 */ }
+export function clearDraft(storageKey: string = DRAFT_STORAGE_KEY): void {
+  try { window.localStorage.removeItem(storageKey); } catch { /* 忽略存储失败 */ }
 }

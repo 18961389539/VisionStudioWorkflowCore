@@ -27,6 +27,8 @@ type EditorBottomDockProps = {
   onPreviewHeight: (value: number) => void;
   validationIssues: WorkflowIssue[];
   locateIssue: (issue: WorkflowIssue) => void;
+  /** 白名单修复动作（当前仅重复数据源）：修复前可定位，修复后可撤销。 */
+  repairIssue?: (issue: WorkflowIssue) => void;
   result?: RunResult;
   resultStale: boolean;
   focusNode: (nodeId: string) => void;
@@ -42,7 +44,7 @@ type EditorBottomDockProps = {
  */
 export default memo(function EditorBottomDock({
   layout, updateLayout, bottomMax, presetBottom, shownBottomBase,
-  bottomTab, onBottomTabChange, onPreviewHeight, validationIssues, locateIssue,
+  bottomTab, onBottomTabChange, onPreviewHeight, validationIssues, locateIssue, repairIssue,
   result, resultStale, focusNode, onOpenTrace, nodeLabels, nodeTypeLabels
 }: EditorBottomDockProps) {
   const { lang } = useI18n();
@@ -79,6 +81,17 @@ export default memo(function EditorBottomDock({
     return [...groups.entries()];
   }, [filteredIssues, groupByNode]);
 
+  const issueGuidance = (issue: WorkflowIssue) => {
+    if (issue.port) return text('从上游输出拖线接到该输入；每个数据输入只保留 1 条线。', 'Drag from an upstream output to this input; keep exactly one data edge.');
+    if (issue.parameter) return text('按提示修改该参数，再点「校验」复核。', 'Fix the parameter as prompted, then validate again.');
+    if (issue.edgeId) return text('检查连线两端和端口类型，删除或重连后复核。', 'Check both ends and port types; delete or reconnect, then validate.');
+    if (issue.nodeId) return text('检查节点类型、插件和端口，修复后重新校验。', 'Check node type, plugin and ports, then validate again.');
+    return text('该问题无法自动定位，请按描述人工排查。', 'This issue cannot be located automatically; inspect manually.');
+  };
+  const issueAction = (issue: WorkflowIssue) => issue.port
+    ? text('定位到输入端口', 'Locate input port')
+    : issue.parameter ? text('定位到参数', 'Locate parameter')
+      : issue.edgeId ? text('定位到连线', 'Locate edge') : text('定位到节点', 'Locate node');
   const renderIssue = (issue: WorkflowIssue) => {
     const locatable = Boolean(issue.nodeId || issue.edgeId);
     const warning = issue.severity === 'warning';
@@ -109,6 +122,13 @@ export default memo(function EditorBottomDock({
       <span>
         {issue.message}
         {locatable && <small style={{ color: 'var(--vs-text-4)' }}>（{location}）</small>}
+        {locatable && <span className="issue-guidance">
+          {issueGuidance(issue)} <strong>{issueAction(issue)}</strong>
+          {repairIssue && issue.id.startsWith('port-dup-') && <Button size="small" type="link" style={{ padding: 0, height: 'auto', marginLeft: 6 }}
+            onClick={(event) => { event.stopPropagation(); repairIssue(issue); }}>
+            {text('删除多余连线', 'Remove extra edge')}
+          </Button>}
+        </span>}
       </span>
     </div>;
   };

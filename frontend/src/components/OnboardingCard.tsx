@@ -11,7 +11,7 @@
  */
 import { Button } from 'antd';
 import { useI18n } from '../i18n/provider';
-import type { OnboardingProgress } from '../hooks/useOnboardingProgress';
+import type { OnboardingProgress, ProgressEvidence } from '../hooks/useOnboardingProgress';
 
 type Props = {
   onClose: () => void;
@@ -20,30 +20,32 @@ type Props = {
   onOpenCommand: () => void;
   onOpenValidation: () => void;
   onOpenJobs: () => void;
+  /** 进入"体验一次检测"练习：不接设备，只改练习副本。 */
+  onStartPractice?: () => void;
   progress?: OnboardingProgress;
 };
 
 type Step = { title: string; hint: string; action: string; run: () => void };
 
-export default function OnboardingCard({ onClose, onOpenTemplates, onOpenCameras, onOpenCommand, onOpenValidation, onOpenJobs, progress }: Props) {
+export default function OnboardingCard({ onClose, onOpenTemplates, onOpenCameras, onOpenCommand, onOpenValidation, onOpenJobs, onStartPractice, progress }: Props) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const steps: Step[] = [
     { title: text('选一个起点', 'Pick a starting point'), hint: text('模板库里挑能直接跑的流程，比空画布快', 'Start from a runnable template instead of a blank canvas.'), action: text('模板库', 'Templates'), run: onOpenTemplates },
-    { title: text('接上设备', 'Connect devices'), hint: text('相机、PLC、机器人各自注册后才能在流程里引用', 'Register cameras, PLCs and robots before referencing them.'), action: text('设备', 'Devices'), run: onOpenCameras },
-    { title: text('调节点参数', 'Tune node parameters'), hint: text('双击节点打开配置；Ctrl+K 可以搜任何命令', 'Double-click a node to configure it; Ctrl+K searches commands.'), action: text('命令面板', 'Command palette'), run: onOpenCommand },
+    { title: text('接上设备', 'Connect devices'), hint: text('只核对当前流程引用到的相机、PLC、机器人', 'Only the cameras, PLCs and robots referenced by this workflow are checked.'), action: text('设备', 'Devices'), run: onOpenCameras },
+    { title: text('调节点参数', 'Tune node parameters'), hint: text('双击节点打开配置；应用一次修改才算完成', 'Double-click a node; applying a change counts as done.'), action: text('命令面板', 'Command palette'), run: onOpenCommand },
     { title: text('验证流程', 'Validate the workflow'), hint: text('先点顶栏「校验」，再用数据集跑一遍判定', 'Run Validate, then check the workflow against a dataset.'), action: text('数据集验证', 'Dataset validation'), run: onOpenValidation },
-    { title: text('发布到产线', 'Publish to production'), hint: text('配方管理里发布版本，操作员端才能启动', 'Publish a recipe version before operators can start.'), action: text('配方管理', 'Recipe management'), run: onOpenJobs },
+    { title: text('发布到产线', 'Publish to production'), hint: text('只认与当前工作流同名的配方；发布后还要核验工位', 'Only a recipe with this workflow name counts; verify the station after publishing.'), action: text('配方管理', 'Recipe management'), run: onOpenJobs },
   ];
-  const done = [
+  const states: ProgressEvidence[] = [
     progress?.started ?? true,
-    progress?.devicesReady ?? false,
+    progress?.devicesReady ?? 'unknown',
     progress?.parametersTuned ?? false,
     progress?.validated ?? false,
-    progress?.published ?? false
+    progress?.published ?? 'unknown'
   ];
-  const completed = done.filter(Boolean).length;
-  const nextIndex = done.findIndex((value) => !value);
+  const completed = states.filter((value) => value === true).length;
+  const nextIndex = states.findIndex((value) => value === false);
 
   return <aside aria-label={text('上手引导', 'Onboarding guide')} style={{
     // 右上角：左上会被居中的命令面板压住一半，左下/右下分别被缩放控件和小地图占用
@@ -62,9 +64,22 @@ export default function OnboardingCard({ onClose, onOpenTemplates, onOpenCameras
     <div style={{ height: 4, borderRadius: 2, background: 'var(--vs-bg-track)', overflow: 'hidden', marginBottom: 10 }}>
       <div style={{ width: `${(completed / steps.length) * 100}%`, height: '100%', background: 'var(--vs-accent)', transition: 'width .2s ease' }} />
     </div>
+    {onStartPractice && <div style={{
+      marginBottom: 10, padding: '8px 9px', borderRadius: 7,
+      background: 'var(--vs-accent-soft)', border: '1px solid var(--vs-accent)'
+    }}>
+      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--vs-text-1)' }}>{text('先体验一次检测', 'Start with a guided inspection')}</div>
+      <div style={{ fontSize: 11, color: 'var(--vs-text-5)', lineHeight: 1.5, margin: '2px 0 6px' }}>
+        {text('不用接设备，约 10–15 分钟：运行、读结果、改一个参数、修复一次断线。', 'No hardware. About 10–15 minutes: run, read the result, tune a parameter and recover a broken line.')}
+      </div>
+      <Button size="small" type="primary" onClick={onStartPractice}>{text('体验一次检测', 'Try an inspection')}</Button>
+    </div>}
     <ol style={{ display: 'grid', gap: 6, margin: 0, padding: 0, listStyle: 'none' }}>
       {steps.map((step, index) => {
-        const isDone = done[index];
+        const state = states[index];
+        const isDone = state === true;
+        const isUnknown = state === 'unknown';
+        const isNa = state === 'na';
         const isNext = index === nextIndex;
         return <li key={step.title} aria-current={isNext ? 'step' : undefined}
           style={{
@@ -77,22 +92,27 @@ export default function OnboardingCard({ onClose, onOpenTemplates, onOpenCameras
             display: 'grid', placeItems: 'center', width: 18, height: 18, borderRadius: 9,
             background: isDone ? 'var(--vs-accent)' : 'var(--vs-bg-track)',
             color: isDone ? 'var(--vs-bg-card)' : 'var(--vs-text-4)', fontSize: 11, fontWeight: 600
-          }}>{isDone ? '✓' : index + 1}</span>
+          }}>{isDone ? '✓' : isNa ? '–' : isUnknown ? '?' : index + 1}</span>
           <div style={{ display: 'grid', gap: 1 }}>
             <span style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, color: isNext ? 'var(--vs-text-1)' : isDone ? 'var(--vs-text-4)' : 'var(--vs-text-2)' }}>{step.title}</span>
               {isNext && <span style={{ fontSize: 10, color: 'var(--vs-accent-strong)' }}>{text('下一步', 'Next')}</span>}
+              {isUnknown && <span style={{ fontSize: 10, color: 'var(--vs-text-brand)' }}>{text('状态未知', 'Unknown')}</span>}
+              {isNa && <span style={{ fontSize: 10, color: 'var(--vs-text-5)' }}>{text('不适用', 'N/A')}</span>}
               <Button type="link" size="small" onClick={step.run}
                 style={{ padding: 0, height: 'auto', fontSize: 12, fontWeight: isNext ? 600 : undefined, color: isNext ? 'var(--vs-accent-strong)' : undefined }}>{step.action}</Button>
             </span>
             <span style={{ fontSize: 11, lineHeight: 1.5, color: 'var(--vs-text-5)' }}>{step.hint}</span>
+            {isUnknown && progress?.retry && <Button type="link" size="small" onClick={progress.retry}
+              style={{ padding: 0, height: 'auto', fontSize: 11, justifySelf: 'start' }}>{text('重新核对', 'Check again')}</Button>}
           </div>
         </li>;
       })}
     </ol>
-    {nextIndex < 0 && <div style={{ marginTop: 8, fontSize: 11, color: 'var(--vs-accent-strong)' }}>{text('五步都已完成，可以继续优化流程或查看运行观测。', 'All five steps are complete. Continue tuning or review run observability.')}</div>}
+    {nextIndex < 0 && states.every((value) => value === true || value === 'na') && <div style={{ marginTop: 8, fontSize: 11, color: 'var(--vs-accent-strong)' }}>{text('所有适用步骤都已完成，可以继续优化流程或查看运行观测。', 'All applicable steps are complete. Continue tuning or review run observability.')}</div>}
     <div style={{ marginTop: 8, fontSize: 11, color: 'var(--vs-text-5)' }}>
-      {text('关闭后不再自动出现，可在「工具」菜单重新打开并查看完成进度。', 'After closing, reopen it from the Tools menu to review progress.')}
+      {text('「状态未知」表示读不到宿主状态，不等于未完成，可点「重新核对」。关闭后不再自动出现，可在「工具」菜单重新打开。',
+        '"Unknown" means the host state could not be read; it is not "not done". Use Check again. After closing, reopen it from the Tools menu.')}
     </div>
   </aside>;
 }

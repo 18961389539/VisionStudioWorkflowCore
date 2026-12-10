@@ -19,6 +19,8 @@ export type WorkflowIssue = {
   nodeId?: string;
   edgeId?: string;
   parameter?: string;
+  /** 端口级问题（缺少必需输入 / 重复数据源）直接指向输入端口，便于"定位并修复"。 */
+  port?: string;
 };
 
 /** 端口类型兼容规则（连线校验 / 连接中的端口高亮 / 边类型预检共用同一套）。
@@ -156,6 +158,7 @@ export function validateWorkflow(nodes: Node[], catalog: NodeCatalogItem[], edge
         severity: 'error',
         source: 'client',
         nodeId: node.id,
+        port: port.name,
         message: `节点「${nodeLabel(node.id)}」的必需数据输入 ${portDisplayName(port.name, port.label)}（${port.dataType}）未连接`
       });
     }
@@ -169,6 +172,7 @@ export function validateWorkflow(nodes: Node[], catalog: NodeCatalogItem[], edge
           severity: 'error',
           source: 'client',
           nodeId: node.id,
+          port,
           message: `节点「${nodeLabel(node.id)}」的输入 ${descriptor ? portDisplayName(descriptor.name, descriptor.label) : localizePortName(port)} 连接了 ${count} 条数据线（只允许 1 条）`
         });
       }

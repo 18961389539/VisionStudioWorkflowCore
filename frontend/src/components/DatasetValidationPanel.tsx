@@ -41,6 +41,7 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   const [messageApi, holder] = message.useMessage();
   const [notify, notificationHolder] = notification.useNotification();
   const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   // 数据集/运行详情按选择变化并发加载：只有最后一次请求可以写状态，旧响应必须丢弃，
   // 否则慢响应会把新选择的数据集明细或运行结果覆盖成上一个对象。
   const detailRequest = useRef(0);
@@ -274,6 +275,18 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
     {notificationHolder}
     <DataErrorAlert scope="验证数据" error={loadError} onRetry={retrySources} />
     <Alert type="info" showIcon style={{ marginBottom: 12 }} title="可在已保存的回放输入上运行同一候选工作流。数据集标签表示预期 OK/NG；批量结果会统计误判、失败节点和耗时分布。" />
+    <div className="validation-flow" aria-label={text('从运行到验证的步骤', 'From run to validation')}>
+      {[
+        text('运行流程', 'Run workflow'),
+        text('留图 / 追溯', 'Trace image'),
+        text('标记 OK/NG', 'Label OK/NG'),
+        text('建立数据集', 'Build dataset'),
+        text('批量验证', 'Batch validation'),
+        text('关联配方', 'Link recipe'),
+      ].map((label, index) => <span className="validation-flow-step" key={label}>
+        <b>{index + 1}</b>{label}
+      </span>)}
+    </div>
     <Row gutter={12}>
       <Col span={5}>
         <Card size="small" title="数据集" extra={<Button size="small" onClick={() => setCreateOpen(true)}>新建</Button>}>
