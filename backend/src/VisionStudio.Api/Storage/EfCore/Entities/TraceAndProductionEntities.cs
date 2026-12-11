@@ -139,3 +139,13 @@ public sealed class DurableCounterEventEntity
     public long PassCount { get; set; }
     public long FailCount { get; set; }
 }
+
+public sealed class OperatorHandoffNoteEntity
+{
+    public string Id { get; set; } = string.Empty;
+    public string StationId { get; set; } = string.Empty;
+    public string Note { get; set; } = string.Empty;
+    public string? Shift { get; set; }
+    public string CreatedBy { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+}

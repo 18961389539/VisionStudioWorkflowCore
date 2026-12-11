@@ -540,6 +540,8 @@ public static class VisionStudioServiceRegistration
             sp.GetRequiredService<ILogger<AlarmStore>>()));
         services.AddSingleton<ProductionRuntimeConfigStore>();
         services.AddSingleton<OperatorLayoutStore>();
+        services.AddSingleton<OperatorHandoffNoteStore>(sp =>
+            new OperatorHandoffNoteStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
         services.AddSingleton<RecipeRolloutService>(sp => new RecipeRolloutService(
             sp.GetRequiredService<IOptions<ProductionFleetOptions>>(),
             sp.GetRequiredService<JobStore>(),

@@ -1,14 +1,9 @@
 {
-  "generatedAt": "2026-12-10",
-  "messageKeys": 666,
-  "inlineBilingual": 526,
-  "hardcoded": 4095,
+  "generatedAt": "2026-12-11",
+  "messageKeys": 682,
+  "inlineBilingual": 1033,
+  "hardcoded": 3694,
   "files": [
-    {
-      "file": "src/components/NodeConfigurationDialogView.tsx",
-      "hardcoded": 172,
-      "inlineBilingual": 0
-    },
     {
       "file": "src/components/PluginPackagePanel.tsx",
       "hardcoded": 163,
@@ -27,7 +22,7 @@
     {
       "file": "src/components/CalibrationIntrinsicsWizard.tsx",
       "hardcoded": 118,
-      "inlineBilingual": 0
+      "inlineBilingual": 8
     },
     {
       "file": "src/components/CameraMediaTab.tsx",
@@ -56,8 +51,8 @@
     },
     {
       "file": "src/components/DatasetValidationPanel.tsx",
-      "hardcoded": 92,
-      "inlineBilingual": 12
+      "hardcoded": 91,
+      "inlineBilingual": 40
     },
     {
       "file": "src/editor/appEditorMenus.tsx",
@@ -72,11 +67,6 @@
     {
       "file": "src/components/LocalParallelRuntimes.tsx",
       "hardcoded": 80,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/TracePanel.tsx",
-      "hardcoded": 76,
       "inlineBilingual": 0
     },
     {
@@ -107,12 +97,7 @@
     {
       "file": "src/components/ParameterTuningPanel.tsx",
       "hardcoded": 60,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/CalibrationPanel.tsx",
-      "hardcoded": 59,
-      "inlineBilingual": 0
+      "inlineBilingual": 1
     },
     {
       "file": "src/components/PropertyPanel.tsx",
@@ -185,11 +170,6 @@
       "inlineBilingual": 0
     },
     {
-      "file": "src/components/RunPanel.tsx",
-      "hardcoded": 40,
-      "inlineBilingual": 0
-    },
-    {
       "file": "src/components/StationSetupWizard.tsx",
       "hardcoded": 38,
       "inlineBilingual": 0
@@ -235,11 +215,6 @@
       "inlineBilingual": 0
     },
     {
-      "file": "src/components/NodeConfigurationDialog.tsx",
-      "hardcoded": 28,
-      "inlineBilingual": 3
-    },
-    {
       "file": "src/components/CameraSyncTab.tsx",
       "hardcoded": 27,
       "inlineBilingual": 0
@@ -282,7 +257,7 @@
     {
       "file": "src/editor/EditorShell.tsx",
       "hardcoded": 23,
-      "inlineBilingual": 19
+      "inlineBilingual": 24
     },
     {
       "file": "src/components/TemplateAssetPicker.tsx",
@@ -385,11 +360,6 @@
       "inlineBilingual": 0
     },
     {
-      "file": "src/components/CameraRegistrationTab.tsx",
-      "hardcoded": 14,
-      "inlineBilingual": 0
-    },
-    {
       "file": "src/components/useNodeConfigurationDialogModel.ts",
       "hardcoded": 13,
       "inlineBilingual": 0
@@ -407,11 +377,6 @@
     {
       "file": "src/hooks/useProductionMonitor.ts",
       "hardcoded": 13,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/CommandPalette.tsx",
-      "hardcoded": 12,
       "inlineBilingual": 0
     },
     {
@@ -685,6 +650,11 @@
       "inlineBilingual": 0
     },
     {
+      "file": "src/components/TracePanel.tsx",
+      "hardcoded": 1,
+      "inlineBilingual": 81
+    },
+    {
       "file": "src/editor/editorContexts.tsx",
       "hardcoded": 1,
       "inlineBilingual": 0
@@ -705,6 +675,16 @@
       "inlineBilingual": 0
     },
     {
+      "file": "src/components/CalibrationPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 59
+    },
+    {
+      "file": "src/components/CameraRegistrationTab.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 14
+    },
+    {
       "file": "src/components/CanvasDraftRecovery.tsx",
       "hardcoded": 0,
       "inlineBilingual": 4
@@ -715,9 +695,24 @@
       "inlineBilingual": 7
     },
     {
+      "file": "src/components/CommandPalette.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 11
+    },
+    {
       "file": "src/components/DataErrorAlert.tsx",
       "hardcoded": 0,
       "inlineBilingual": 1
+    },
+    {
+      "file": "src/components/NodeConfigurationDialog.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 36
+    },
+    {
+      "file": "src/components/NodeConfigurationDialogView.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 181
     },
     {
       "file": "src/components/NodeUsageHints.tsx",
@@ -732,7 +727,7 @@
     {
       "file": "src/components/OperatorHandoffBar.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 24
+      "inlineBilingual": 39
     },
     {
       "file": "src/components/OperatorInspectionPreview.tsx",
@@ -765,6 +760,16 @@
       "inlineBilingual": 22
     },
     {
+      "file": "src/components/RunComparisonSummary.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 24
+    },
+    {
+      "file": "src/components/RunPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 42
+    },
+    {
       "file": "src/components/SwitchCaseEditor.tsx",
       "hardcoded": 0,
       "inlineBilingual": 22
@@ -787,7 +792,7 @@
     {
       "file": "src/domain/alarmText.ts",
       "hardcoded": 0,
-      "inlineBilingual": 26
+      "inlineBilingual": 31
     },
     {
       "file": "src/services/apiErrors.ts",

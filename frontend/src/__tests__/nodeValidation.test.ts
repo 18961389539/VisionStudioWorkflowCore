@@ -2,7 +2,7 @@
 import type { Edge, Node } from '@xyflow/react';
 import { fallbackCatalogRaw, makeDefaultParameters } from '../domain/catalog';
 import { configurationIssues, cropRoiOutsideImageIssue } from '../editor/nodeConfigurationState';
-import { parameterPresentation, validateParameterValues, validateWorkflow, isParameterVisible } from '../domain/validation';
+import { blockingRunIssues, parameterPresentation, validateParameterValues, validateWorkflow, isParameterVisible } from '../domain/validation';
 import type { NodeCatalogItem, ParameterDescriptor } from '../domain/types';
 
 const item = (type: string) => fallbackCatalogRaw.find(entry => entry.type === type)!;
@@ -15,6 +15,19 @@ const source: NodeCatalogItem = { type: 'test.source', displayName: 'Source', ca
 const connect = (target: string, port: string, sourcePort = port): Edge => ({
   id: `${target}-${port}`, source: source.type, target, sourceHandle: sourcePort, targetHandle: port,
   data: { kind: port === 'exec' ? 'control' : 'data' }
+});
+
+describe('run precheck', () => {
+  it('ignores canvas notes and groups but keeps blocking node errors', () => {
+    const note: Node = { id: 'note-1', type: 'canvasNote', position: { x: 0, y: 0 }, data: { content: '说明' } };
+    const group: Node = { id: 'group-1', type: 'canvasGroup', position: { x: 0, y: 0 }, data: { title: '分组', memberIds: [] } };
+    expect(blockingRunIssues([note, group], [], [])).toEqual([]);
+
+    const unknown: Node = { id: 'mystery', type: 'vision', position: { x: 0, y: 0 }, data: { typeKey: 'missing.type' } };
+    const issues = blockingRunIssues([unknown], [], []);
+    expect(issues.length).toBeGreaterThan(0);
+    expect(issues.every((issue) => issue.severity === 'error')).toBe(true);
+  });
 });
 
 describe('consistent node validation', () => {

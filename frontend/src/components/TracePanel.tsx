@@ -3,6 +3,7 @@ import { responseErrorMessage } from '../services/apiErrors';
 import { Alert, Button, Drawer, Empty, Input, InputNumber, Popconfirm, Select, Segmented, Space, Statistic, Table, Tag, Typography, message } from 'antd';
 import type { NodeRunReport, RunTraceRecord } from '../domain/types';
 import { localizeStatus } from '../i18n';
+import { useI18n } from '../i18n/provider';
 import {
   DISPOSITION_OPTIONS, EXECUTION_STATUS_OPTIONS, TRACE_TIME_PRESETS,
   localDateTimeToIso, toLocalDateTimeInput, validateTraceFilter, type TraceFilterState, type TraceTimePreset,
@@ -37,6 +38,8 @@ const DEFAULT_FILTER: TraceFilterState = { preset: 'today' };
 const DEFAULT_PAGE = { current: 1, pageSize: 50 };
 
 export default function TracePanel({ open, onClose, initialRunId, onSelectNode }: Props) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   // applied 是真正发请求的筛选（离散控件即时生效；文本输入点“查询”或回车生效）。
   const [filter, setFilter] = useState<TraceFilterState>(DEFAULT_FILTER);
   const [appliedFilter, setAppliedFilter] = useState<TraceFilterState>(DEFAULT_FILTER);
@@ -54,6 +57,12 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
 
   const { data, stats, storage, error, warnings, loading, stale, rangeDescription, loadedAt, reload } = useTraceQuery(open, appliedFilter, page);
   const filterError = validateTraceFilter(filter);
+  const presetLabel = (key: TraceTimePreset) => key === 'hour'
+    ? text('最近一小时', 'Last hour')
+    : key === 'today' ? text('今天', 'Today')
+      : key === 'yesterday' ? text('昨天', 'Yesterday')
+        : key === 'week' ? text('最近 7 天', 'Last 7 days')
+          : text('自定义', 'Custom');
 
   // 选中记录缓存：翻页/刷新后明细不消失（分析不被分页打断）；
   // 新页里出现同一条记录时用新数据覆盖缓存。
@@ -129,9 +138,9 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
 
   const cleanup = async () => {
     const response = await apiFetch(apiUrl('storage/cleanup'), { method: 'POST' });
-    if (!response.ok) return messageApi.error(await responseErrorMessage(response, '清理失败'));
-    const data = await readJsonResponse<{ changed?: number | string }>(response, { errorLabel: '清理失败' });
-    messageApi.success(`保留策略清理了 ${data?.changed ?? 0} 条记录 / 个文件`);
+    if (!response.ok) return messageApi.error(await responseErrorMessage(response, text('清理失败', 'Cleanup failed')));
+    const data = await readJsonResponse<{ changed?: number | string }>(response, { errorLabel: text('清理失败', 'Cleanup failed') });
+    messageApi.success(text(`保留策略清理了 ${data?.changed ?? 0} 条记录 / 个文件`, `Retention policy removed ${data?.changed ?? 0} record(s) / file(s)`));
     reload();
   };
 
@@ -145,98 +154,99 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
     const response = await apiFetch(traces.disposition(selected.runId), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ disposition: value })
     });
-    if (!response.ok) return messageApi.error(await responseErrorMessage(response, '更新失败'));
-    messageApi.success(`运行记录 ${selected.runId.slice(0, 8)} → ${localizeStatus(value)}`);
+    if (!response.ok) return messageApi.error(await responseErrorMessage(response, text('更新失败', 'Update failed')));
+    messageApi.success(text(`运行记录 ${selected.runId.slice(0, 8)} → ${localizeStatus(value, lang)}`, `Run ${selected.runId.slice(0, 8)} → ${localizeStatus(value, lang)}`));
     reload();
   };
 
   return (
-    <Drawer open={open} size="min(1180px, 82vw)" mask={false} title="运行追溯" onClose={onClose}>
+    <Drawer open={open} size="min(1180px, 82vw)" mask={false} title={text('运行追溯', 'Run trace')} onClose={onClose}>
       {contextHolder}
       <div className="trace-stats-caption">
-        <span>结果范围：{rangeDescription ?? '等待查询'}</span>
-        <span> · 更新于 {loadedAt ? loadedAt.toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span>
+        <span>{text('结果范围：', 'Range: ')}{rangeDescription ?? text('等待查询', 'Waiting for query')}</span>
+        <span>{text(' · 更新于 ', ' · updated at ')}{loadedAt ? loadedAt.toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span>
       </div>
       <div className="trace-stats">
-        <Statistic title="运行数" value={stats?.total ?? '—'} />
-        <Statistic title="合格" value={stats?.ok ?? '—'} />
-        <Statistic title="不合格" value={stats?.ng ?? '—'} />
-        <Statistic title="待复核" value={stats?.review ?? '—'} />
-        <Statistic title="错误" value={stats?.errors ?? '—'} />
-        <Statistic title="平均耗时" value={stats?.averageDurationMs ?? '—'} suffix={stats ? '毫秒' : undefined} precision={1} />
-        <Statistic title="已索引记录" value={storage?.traceCount ?? '—'} />
-        <Statistic title="预览文件" value={storage?.previewCount ?? '—'} />
-        <Statistic title="回放输入" value={storage?.replayInputCount ?? '—'} />
+        <Statistic title={text('运行数', 'Runs')} value={stats?.total ?? '—'} />
+        <Statistic title={text('合格', 'Pass')} value={stats?.ok ?? '—'} />
+        <Statistic title={text('不合格', 'Fail')} value={stats?.ng ?? '—'} />
+        <Statistic title={text('待复核', 'Review')} value={stats?.review ?? '—'} />
+        <Statistic title={text('错误', 'Errors')} value={stats?.errors ?? '—'} />
+        <Statistic title={text('平均耗时', 'Avg duration')} value={stats?.averageDurationMs ?? '—'} suffix={stats ? text('毫秒', 'ms') : undefined} precision={1} />
+        <Statistic title={text('已索引记录', 'Indexed records')} value={storage?.traceCount ?? '—'} />
+        <Statistic title={text('预览文件', 'Preview files')} value={storage?.previewCount ?? '—'} />
+        <Statistic title={text('回放输入', 'Replay inputs')} value={storage?.replayInputCount ?? '—'} />
       </div>
       {storage && <Alert
         type="info" showIcon
-        title={`SQLite ${(storage.databaseBytes / 1024 / 1024).toFixed(2)} MB · 文件 ${(storage.artifactBytes / 1024 / 1024).toFixed(2)} MB · 架构 v${storage.schema?.currentVersion ?? '?'} · 容量 ${localizeStatus(storage.capacity?.level) ?? '未知'} · 合格预览 1/${storage.retention.okPreviewSampleEvery} · 回放 1/${storage.retention.okReplaySampleEvery}`}
-        action={<Space><Button size="small" onClick={() => setStorageOpen(true)}>存储维护</Button><Popconfirm
-          title="按保留策略清理追溯数据"
-          description="超出保留期的运行记录与关联预览图会被永久删除，审计证据无法恢复。"
-          okText="清理" cancelText="取消" okButtonProps={{ danger: true }}
+        title={text(`SQLite ${(storage.databaseBytes / 1024 / 1024).toFixed(2)} MB · 文件 ${(storage.artifactBytes / 1024 / 1024).toFixed(2)} MB · 架构 v${storage.schema?.currentVersion ?? '?'} · 容量 ${localizeStatus(storage.capacity?.level, lang) ?? '未知'} · 合格预览 1/${storage.retention.okPreviewSampleEvery} · 回放 1/${storage.retention.okReplaySampleEvery}`, `SQLite ${(storage.databaseBytes / 1024 / 1024).toFixed(2)} MB · files ${(storage.artifactBytes / 1024 / 1024).toFixed(2)} MB · schema v${storage.schema?.currentVersion ?? '?'} · capacity ${localizeStatus(storage.capacity?.level, lang) ?? 'unknown'} · pass preview 1/${storage.retention.okPreviewSampleEvery} · replay 1/${storage.retention.okReplaySampleEvery}`)}
+        action={<Space><Button size="small" onClick={() => setStorageOpen(true)}>{text('存储维护', 'Storage maintenance')}</Button><Popconfirm
+          title={text('按保留策略清理追溯数据', 'Clean trace data per retention policy')}
+          description={text('超出保留期的运行记录与关联预览图会被永久删除，审计证据无法恢复。', 'Runs beyond the retention window and their preview images are deleted permanently; audit evidence cannot be recovered.')}
+          okText={text('清理', 'Clean up')} cancelText={text('取消', 'Cancel')} okButtonProps={{ danger: true }}
           onConfirm={() => void cleanup()}>
-          <Button size="small" danger>清理过期数据</Button>
+          <Button size="small" danger>{text('清理过期数据', 'Clean expired data')}</Button>
         </Popconfirm></Space>}
         style={{ marginBottom: 12 }}
       />}
 
-      <Space wrap size={6} style={{ marginBottom: 10 }} role="search" aria-label="运行追溯筛选">
+      <Space wrap size={6} style={{ marginBottom: 10 }} role="search" aria-label={text('运行追溯筛选', 'Run trace filters')}>
         <Segmented
-          options={TRACE_TIME_PRESETS.map((preset) => ({ label: preset.label, value: preset.key }))}
+          options={TRACE_TIME_PRESETS.map((preset) => ({ label: presetLabel(preset.key), value: preset.key }))}
           value={filter.preset}
           onChange={(value) => applyDiscrete({ preset: value as TraceTimePreset })}
-          aria-label="时间范围预设"
+          aria-label={text('时间范围预设', 'Time range presets')}
         />
         {filter.preset === 'custom' && (
           <Space.Compact>
-            <Input type="datetime-local" style={{ width: 210 }} aria-label="自定义开始时间"
+            <Input type="datetime-local" style={{ width: 210 }} aria-label={text('自定义开始时间', 'Custom start time')}
                    value={toLocalDateTimeInput(filter.customFrom)}
                    onChange={(event) => setFilter((current) => ({ ...current, customFrom: localDateTimeToIso(event.target.value) }))} />
-            <Input type="datetime-local" style={{ width: 210 }} aria-label="自定义结束时间"
+            <Input type="datetime-local" style={{ width: 210 }} aria-label={text('自定义结束时间', 'Custom end time')}
                    value={toLocalDateTimeInput(filter.customTo)}
                    onChange={(event) => setFilter((current) => ({ ...current, customTo: localDateTimeToIso(event.target.value) }))} />
-            <Typography.Text type="secondary">本地时间</Typography.Text>
+            <Typography.Text type="secondary">{text('本地时间', 'Local time')}</Typography.Text>
           </Space.Compact>
         )}
-        <Input allowClear placeholder="运行 ID 前缀 / 完整 ID" style={{ width: 230 }} value={filter.runIdPrefix ?? ''}
+        <Input allowClear placeholder={text('运行 ID 前缀 / 完整 ID', 'Run ID prefix / full ID')} style={{ width: 230 }} value={filter.runIdPrefix ?? ''}
                onChange={(event) => setFilter((current) => ({ ...current, runIdPrefix: event.target.value }))}
                onPressEnter={() => applyFilters(filter)}
-               aria-label="按运行 ID 前缀查找（不受时间窗限制）" />
-        <Input allowClear placeholder="作业 ID" style={{ width: 120 }} value={filter.jobId ?? ''}
+               aria-label={text('按运行 ID 前缀查找（不受时间窗限制）', 'Find by run ID prefix (ignores the time window)')} />
+        <Input allowClear placeholder={text('作业 ID', 'Job ID')} style={{ width: 120 }} value={filter.jobId ?? ''}
                onChange={(event) => setFilter((current) => ({ ...current, jobId: event.target.value }))}
-               onPressEnter={() => applyFilters(filter)} aria-label="按作业 ID 筛选" />
-        <InputNumber min={1} placeholder="版本" style={{ width: 84 }} value={filter.jobVersion ?? null}
+               onPressEnter={() => applyFilters(filter)} aria-label={text('按作业 ID 筛选', 'Filter by job ID')} />
+        <InputNumber min={1} placeholder={text('版本', 'Version')} style={{ width: 84 }} value={filter.jobVersion ?? null}
                      onChange={(value) => setFilter((current) => ({ ...current, jobVersion: value ?? null }))}
-                     aria-label="按作业版本筛选" />
-        <Input allowClear placeholder="工作流关键字" style={{ width: 150 }} value={filter.workflow ?? ''}
+                     aria-label={text('按作业版本筛选', 'Filter by job version')} />
+        <Input allowClear placeholder={text('工作流关键字', 'Workflow keyword')} style={{ width: 150 }} value={filter.workflow ?? ''}
                onChange={(event) => setFilter((current) => ({ ...current, workflow: event.target.value }))}
-               onPressEnter={() => applyFilters(filter)} aria-label="按工作流名称或 ID 关键字筛选" />
-        <Select allowClear placeholder="执行状态" style={{ width: 130 }} value={filter.executionStatus || undefined}
-                options={EXECUTION_STATUS_OPTIONS.map((status) => ({ value: status, label: localizeStatus(status) }))}
+               onPressEnter={() => applyFilters(filter)} aria-label={text('按工作流名称或 ID 关键字筛选', 'Filter by workflow name or ID keyword')} />
+        <Select allowClear placeholder={text('执行状态', 'Execution status')} style={{ width: 130 }} value={filter.executionStatus || undefined}
+                options={EXECUTION_STATUS_OPTIONS.map((status) => ({ value: status, label: localizeStatus(status, lang) }))}
                 onChange={(value) => applyDiscrete({ executionStatus: value ?? undefined })}
-                aria-label="按执行状态筛选" />
-        <Select allowClear placeholder="检测判定" style={{ width: 120 }} value={filter.disposition || undefined}
-                options={DISPOSITION_OPTIONS.map((item) => ({ value: item, label: localizeStatus(item) }))}
+                aria-label={text('按执行状态筛选', 'Filter by execution status')} />
+        <Select allowClear placeholder={text('检测判定', 'Disposition')} style={{ width: 120 }} value={filter.disposition || undefined}
+                options={DISPOSITION_OPTIONS.map((item) => ({ value: item, label: localizeStatus(item, lang) }))}
                 onChange={(value) => applyDiscrete({ disposition: value ?? undefined })}
-                aria-label="按检测判定筛选" />
-        <Input allowClear placeholder="来源" style={{ width: 100 }} value={filter.source ?? ''}
+                aria-label={text('按检测判定筛选', 'Filter by disposition')} />
+        <Input allowClear placeholder={text('来源', 'Source')} style={{ width: 100 }} value={filter.source ?? ''}
                onChange={(event) => setFilter((current) => ({ ...current, source: event.target.value }))}
-               onPressEnter={() => applyFilters(filter)} aria-label="按来源筛选" />
-        <Input allowClear placeholder="错误码" style={{ width: 120 }} value={filter.errorCode ?? ''}
+               onPressEnter={() => applyFilters(filter)} aria-label={text('按来源筛选', 'Filter by source')} />
+        <Input allowClear placeholder={text('错误码', 'Error code')} style={{ width: 120 }} value={filter.errorCode ?? ''}
                onChange={(event) => setFilter((current) => ({ ...current, errorCode: event.target.value }))}
-               onPressEnter={() => applyFilters(filter)} aria-label="按错误码筛选" />
-        <Button type="primary" disabled={Boolean(filterError)} onClick={() => applyFilters(filter)}>查询</Button>
-        <Button onClick={resetFilters}>重置</Button>
+               onPressEnter={() => applyFilters(filter)} aria-label={text('按错误码筛选', 'Filter by error code')} />
+        <Button type="primary" disabled={Boolean(filterError)} onClick={() => applyFilters(filter)}>{text('查询', 'Search')}</Button>
+        <Button onClick={resetFilters}>{text('重置', 'Reset')}</Button>
       </Space>
 
-      {filterError && <Alert type="warning" showIcon title={filterError} style={{ marginBottom: 12 }} />}
+      {filterError && <Alert type="warning" showIcon style={{ marginBottom: 12 }}
+        title={filterError === '开始时间不能晚于结束时间' ? text('开始时间不能晚于结束时间', 'Start time cannot be later than end time') : text('请输入有效的自定义时间', 'Enter a valid custom time range')} />}
       {error && <Alert type="error" showIcon title={error}
-        action={<Button size="small" onClick={reload}>重试</Button>} style={{ marginBottom: 12 }} />}
+        action={<Button size="small" onClick={reload}>{text('重试', 'Retry')}</Button>} style={{ marginBottom: 12 }} />}
       {data && stale && <Alert type="warning" showIcon
-        title={loading ? '正在查询，暂时显示上次结果' : '查询未成功，当前显示上次结果，请重试'} style={{ marginBottom: 12 }} />}
-      {warnings.length > 0 && <Alert type="warning" showIcon title={warnings.join('；')}
-        action={<Button size="small" onClick={reload}>重试</Button>} style={{ marginBottom: 12 }} />}
+        title={loading ? text('正在查询，暂时显示上次结果', 'Query in progress; showing the previous results') : text('查询未成功，当前显示上次结果，请重试', 'Query failed; showing the previous results, please retry')} style={{ marginBottom: 12 }} />}
+      {warnings.length > 0 && <Alert type="warning" showIcon title={warnings.join(text('；', '; '))}
+        action={<Button size="small" onClick={reload}>{text('重试', 'Retry')}</Button>} style={{ marginBottom: 12 }} />}
 
       <div className="trace-grid">
         <Table
@@ -246,68 +256,68 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
           pagination={{
             current: page.current, pageSize: page.pageSize, total: data?.total ?? 0,
             showSizeChanger: true, pageSizeOptions: [20, 50, 100, 500],
-            showTotal: (total) => `共 ${total.toLocaleString('zh-CN')} 条历史记录`,
+            showTotal: (total) => text(`共 ${total.toLocaleString('zh-CN')} 条历史记录`, `${total.toLocaleString('en-US')} runs in history`),
             onChange: (current, pageSize) => setPage({ current, pageSize }),
           }}
           onRow={(row) => ({ onClick: () => { setSelectedId(row.runId); setSelectedRecord(row); } })}
           rowClassName={(row) => row.runId === selectedId ? 'trace-selected-row' : ''}
           columns={[
-            { title: '时间', dataIndex: 'startedAt', width: 150, render: (v: string) => new Date(v).toLocaleString('zh-CN') },
-            { title: '来源', dataIndex: 'source', width: 90, render: (v: string) => localizeStatus(v) },
-            { title: '作业', width: 110, render: (_: unknown, row) => row.jobId ? `${row.jobId} V${row.jobVersion}` : '临时运行' },
+            { title: text('时间', 'Time'), dataIndex: 'startedAt', width: 150, render: (v: string) => new Date(v).toLocaleString('zh-CN') },
+            { title: text('来源', 'Source'), dataIndex: 'source', width: 90, render: (v: string) => localizeStatus(v, lang) },
+            { title: text('作业', 'Job'), width: 110, render: (_: unknown, row) => row.jobId ? `${row.jobId} V${row.jobVersion}` : text('临时运行', 'Ad-hoc run') },
             {
-              title: '执行状态', dataIndex: 'executionStatus', width: 95,
-              render: (v: string) => <Tag color={executionColor[v] ?? 'default'}>{localizeStatus(v)}</Tag>,
+              title: text('执行状态', 'Status'), dataIndex: 'executionStatus', width: 95,
+              render: (v: string) => <Tag color={executionColor[v] ?? 'default'}>{localizeStatus(v, lang)}</Tag>,
             },
-            { title: '判定', dataIndex: 'disposition', width: 90, render: (v: string) => <Tag color={dispositionColor[v]}>{localizeStatus(v)}</Tag> },
-            { title: '错误码', dataIndex: 'errorCode', width: 100, render: (v: string | null) => v ? <Tag color="volcano">{v}</Tag> : '—' },
-            { title: '耗时', dataIndex: 'totalDurationMs', width: 80, render: (v: number) => `${v.toFixed(1)} 毫秒` },
-            { title: '运行 ID', dataIndex: 'runId', width: 130, render: (v: string) => <Typography.Text code>{v.slice(0, 12)}</Typography.Text> }
+            { title: text('判定', 'Disposition'), dataIndex: 'disposition', width: 90, render: (v: string) => <Tag color={dispositionColor[v]}>{localizeStatus(v, lang)}</Tag> },
+            { title: text('错误码', 'Error code'), dataIndex: 'errorCode', width: 100, render: (v: string | null) => v ? <Tag color="volcano">{v}</Tag> : '—' },
+            { title: text('耗时', 'Duration'), dataIndex: 'totalDurationMs', width: 80, render: (v: number) => text(`${v.toFixed(1)} 毫秒`, `${v.toFixed(1)} ms`) },
+            { title: text('运行 ID', 'Run ID'), dataIndex: 'runId', width: 130, render: (v: string) => <Typography.Text code>{v.slice(0, 12)}</Typography.Text> }
           ]}
         />
 
         <section className="trace-detail">
-          {!selected ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择一条运行记录查看判读、预览与诊断" /> : <>
+          {!selected ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('请选择一条运行记录查看判读、预览与诊断', 'Select a run to inspect its disposition, preview and diagnostics')} /> : <>
             <div className="trace-detail-heading">
               <div>
                 <strong>{selected.workflowName}</strong>
                 <div>{selected.jobId ? `${selected.jobId} · V${selected.jobVersion}` : selected.source}</div>
               </div>
               <Space>
-                <Button size="small" onClick={() => disposition('OK')}>标记合格</Button>
-                <Button size="small" danger onClick={() => disposition('NG')}>标记不合格</Button>
-                <Button size="small" onClick={() => disposition('REVIEW')}>标记待复核</Button>
-                <Button size="small" type="primary" ghost onClick={() => openReplay()}>回放 / 调试</Button>
+                <Button size="small" onClick={() => disposition('OK')}>{text('标记合格', 'Mark pass')}</Button>
+                <Button size="small" danger onClick={() => disposition('NG')}>{text('标记不合格', 'Mark fail')}</Button>
+                <Button size="small" onClick={() => disposition('REVIEW')}>{text('标记待复核', 'Mark review')}</Button>
+                <Button size="small" type="primary" ghost onClick={() => openReplay()}>{text('回放 / 调试', 'Replay / debug')}</Button>
               </Space>
             </div>
             {selected.error && <Alert type="error" showIcon title={selected.error} />}
             {selected.hasPreview
               ? <img className="trace-preview" src={traces.preview(selected.runId, `t=${Date.now()}`)} />
-              : <div className="trace-no-preview">没有预览图像（未按保留策略采样、已过期清理，或本次执行没有产出预览）</div>}
+              : <div className="trace-no-preview">{text('没有预览图像（未按保留策略采样、已过期清理，或本次执行没有产出预览）', 'No preview image (not sampled by the retention policy, already cleaned up, or not produced by this run)')}</div>}
             <div className="trace-meta">
-              <span>工作流：{selected.workflowId}</span>
-              <span>哈希：{selected.workflowHash?.slice(0, 16) ?? '临时工作流'}</span>
-              <span>节点数：{selected.nodeCount}</span>
-              <span>覆盖层：{selected.overlayCount}</span>
-              <span>回放输入：{selected.hasReplayInput ? `有 · ${selected.replaySourceNodeId ?? '图像'}` : '无 / 不需要'}</span>
+              <span>{text('工作流：', 'Workflow: ')}{selected.workflowId}</span>
+              <span>{text('哈希：', 'Hash: ')}{selected.workflowHash?.slice(0, 16) ?? text('临时工作流', 'Ad-hoc workflow')}</span>
+              <span>{text('节点数：', 'Nodes: ')}{selected.nodeCount}</span>
+              <span>{text('覆盖层：', 'Overlays: ')}{selected.overlayCount}</span>
+              <span>{text('回放输入：', 'Replay input: ')}{selected.hasReplayInput ? text(`有 · ${selected.replaySourceNodeId ?? '图像'}`, `Yes · ${selected.replaySourceNodeId ?? 'image'}`) : text('无 / 不需要', 'No / not needed')}</span>
             </div>
             <Table
               size="small" pagination={false} rowKey={(row) => row.nodeId} dataSource={selectedReports}
               virtual scroll={{ x: 'max-content', y: 300 }}
               loading={reportLoading}
-              locale={{ emptyText: reportLoading ? '正在加载节点报告…' : '该运行没有节点报告（可能在执行前失败）' }}
+              locale={{ emptyText: reportLoading ? text('正在加载节点报告…', 'Loading node reports…') : text('该运行没有节点报告（可能在执行前失败）', 'No node reports for this run (it may have failed before execution)') }}
               columns={[
                 {
-                  title: '节点',
+                  title: text('节点', 'Node'),
                   dataIndex: 'nodeType',
                   width: 170,
                   render: (v: string, row: NodeRunReport) => onSelectNode
-                    ? <Space size={4}><span>{v}</span><Button size="small" type="link" style={{ padding: 0 }} title={`在画布中定位节点 ${row.nodeId}`} onClick={() => onSelectNode(row.nodeId)}>定位</Button></Space>
+                    ? <Space size={4}><span>{v}</span><Button size="small" type="link" style={{ padding: 0 }} title={text(`在画布中定位节点 ${row.nodeId}`, `Locate node ${row.nodeId} on the canvas`)} onClick={() => onSelectNode(row.nodeId)}>{text('定位', 'Locate')}</Button></Space>
                     : v
                 },
-                { title: '阶段', dataIndex: 'phase', width: 80, render: (v: string) => v === 'Warmup' ? '预热' : '运行' },
-                { title: '耗时（毫秒）', dataIndex: 'durationMs', width: 90, render: (v: number) => v.toFixed(2) },
-                { title: '摘要', dataIndex: 'summary', width: 320, render: (v: unknown) => <Typography.Text code>{JSON.stringify(v)}</Typography.Text> }
+                { title: text('阶段', 'Phase'), dataIndex: 'phase', width: 80, render: (v: string) => v === 'Warmup' ? text('预热', 'Warmup') : text('运行', 'Run') },
+                { title: text('耗时（毫秒）', 'Duration (ms)'), dataIndex: 'durationMs', width: 90, render: (v: number) => v.toFixed(2) },
+                { title: text('摘要', 'Summary'), dataIndex: 'summary', width: 320, render: (v: unknown) => <Typography.Text code>{JSON.stringify(v)}</Typography.Text> }
               ]}
             />
             <TraceAnalysisPanel runId={selected.runId} onReplay={openReplay} />

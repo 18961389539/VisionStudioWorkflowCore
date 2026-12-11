@@ -3,6 +3,7 @@ import { Empty, Input, Modal, Tag } from 'antd';
 import type { InputRef } from 'antd';
 import type { Node } from '@xyflow/react';
 import type { NodeCatalogItem } from '../domain/types';
+import { ALARM_GUIDANCE_CODES, alarmGuidance, localizeAlarmGuidance } from '../domain/alarmGuidance';
 import { searchTools } from '../editor/toolboxModel';
 import { useI18n } from '../i18n/provider';
 
@@ -35,23 +36,35 @@ type Props = {
   onRunCommand: (key: string) => void;
   onAddNode: (type: string) => void;
   onLocateNode?: (nodeId: string) => void;
+  /** 画布节点参数：选中后定位节点并聚焦到该参数。 */
+  onLocateParameter?: (nodeId: string, parameter: string) => void;
 };
 
-type Row = { key: string; title: string; hint?: string; group: string; type?: string; nodeId?: string };
+type Row = { key: string; title: string; hint?: string; group: string; type?: string; nodeId?: string; parameter?: string; errorCode?: string };
 
 const MAX_PER_GROUP = 8;
-const GROUP_ORDER = ['命令', '面板', '画布节点', '添加节点'];
+const GROUP_COMMAND = 'command';
+const GROUP_PANEL = 'panel';
+const GROUP_PARAMETER = 'parameter';
+const GROUP_ERROR_CODE = 'errorCode';
+const GROUP_CANVAS_NODE = 'canvasNode';
+const GROUP_ADD_NODE = 'addNode';
+const GROUP_ORDER = [GROUP_COMMAND, GROUP_PANEL, GROUP_PARAMETER, GROUP_ERROR_CODE, GROUP_CANVAS_NODE, GROUP_ADD_NODE];
+
+const text = (lang: string, zh: string, en: string) => (lang === 'en' ? en : zh);
 
 // 中英双语的默认分组名：命令面板本身要能在两种语言下用
 const groupLabel = (group: string, lang: string) => {
-  if (lang !== 'en') return group;
-  return group === '命令' ? 'Commands'
-    : group === '面板' ? 'Panels'
-      : group === '画布节点' ? 'Canvas nodes'
-        : group === '添加节点' ? 'Add nodes' : group;
+  if (group === GROUP_COMMAND) return text(lang, '命令', 'Commands');
+  if (group === GROUP_PANEL) return text(lang, '面板', 'Panels');
+  if (group === GROUP_PARAMETER) return text(lang, '参数', 'Parameters');
+  if (group === GROUP_ERROR_CODE) return text(lang, '错误码', 'Error codes');
+  if (group === GROUP_CANVAS_NODE) return text(lang, '画布节点', 'Canvas nodes');
+  if (group === GROUP_ADD_NODE) return text(lang, '添加节点', 'Add nodes');
+  return group;
 };
 
-export default function CommandPalette({ open, onClose, catalog, nodes = [], targets, onRunCommand, onAddNode, onLocateNode }: Props) {
+export default function CommandPalette({ open, onClose, catalog, nodes = [], targets, onRunCommand, onAddNode, onLocateNode, onLocateParameter }: Props) {
   const { lang } = useI18n();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -80,25 +93,50 @@ export default function CommandPalette({ open, onClose, catalog, nodes = [], tar
         key: `canvas-node:${node.id}`,
         title: String(node.data.label ?? node.data.typeKey ?? node.id),
         hint: node.id,
-        group: '画布节点',
+        group: GROUP_CANVAS_NODE,
         nodeId: node.id
       })) : [];
+    // 参数搜索：只索引当前画布上已有节点，选中后直接打开配置并聚焦参数。
+    const catalogByType = new Map(catalog.map((item) => [item.type.toLowerCase(), item]));
+    const parameterRows = keyword ? nodes.flatMap((node) => {
+      const item = catalogByType.get(String(node.data.typeKey ?? '').toLowerCase());
+      if (!item) return [];
+      const nodeLabel = String(node.data.label ?? item.displayName ?? node.id);
+      return item.parameters
+        .filter((parameter) => [parameter.label, parameter.name, parameter.description]
+          .some((value) => String(value ?? '').toLowerCase().includes(keyword)))
+        .map((parameter) => ({
+          key: `parameter:${node.id}:${parameter.name}`,
+          title: `${nodeLabel} · ${parameter.label || parameter.name}`,
+          hint: parameter.name,
+          group: GROUP_PARAMETER,
+          nodeId: node.id,
+          parameter: parameter.name
+        }));
+    }) : [];
+    // 错误码：直接复用告警处置建议表，选中后给出“做什么、找谁”。
+    const errorCodeRows = keyword ? ALARM_GUIDANCE_CODES
+      .filter((code) => code.toLowerCase().includes(keyword))
+      .map((code) => {
+        const guidance = localizeAlarmGuidance(alarmGuidance(code), lang);
+        return { key: `error:${code}`, title: code, hint: guidance.role, group: GROUP_ERROR_CODE, errorCode: code };
+      }) : [];
     const nodeRows = (keyword ? searchTools(catalog, query) : catalog.slice(0, 30)).map((item) => ({
       key: `node:${item.type}`,
       title: item.displayName,
       hint: item.type,
-      group: '添加节点',
+      group: GROUP_ADD_NODE,
       type: item.type
     }));
     const byGroup = new Map<string, Row[]>();
-    for (const row of [...commandRows, ...canvasNodeRows, ...nodeRows]) {
+    for (const row of [...commandRows, ...parameterRows, ...errorCodeRows, ...canvasNodeRows, ...nodeRows]) {
       const bucket = byGroup.get(row.group) ?? [];
       if (bucket.length < MAX_PER_GROUP) bucket.push(row);
       byGroup.set(row.group, bucket);
     }
     return [...GROUP_ORDER, ...byGroup.keys()].filter((group, index, all) => all.indexOf(group) === index)
       .flatMap((group) => byGroup.get(group) ?? []);
-  }, [catalog, nodes, query, targets]);
+  }, [catalog, lang, nodes, query, targets]);
 
   useEffect(() => { setActive(0); }, [query]);
 
@@ -110,7 +148,18 @@ export default function CommandPalette({ open, onClose, catalog, nodes = [], tar
 
   const run = (row: Row | undefined) => {
     if (!row) return;
-    if (row.nodeId) onLocateNode?.(row.nodeId);
+    if (row.errorCode) {
+      const guidance = localizeAlarmGuidance(alarmGuidance(row.errorCode), lang);
+      Modal.info({
+        title: row.errorCode,
+        content: <div style={{ display: 'grid', gap: 6 }}>
+          <span>{text(lang, '处置建议', 'Suggested action')}：{guidance.action}</span>
+          <span>{text(lang, '责任角色', 'Responsible')}：{guidance.role}</span>
+        </div>,
+        okText: text(lang, '知道了', 'OK')
+      });
+    } else if (row.nodeId && row.parameter) onLocateParameter?.(row.nodeId, row.parameter);
+    else if (row.nodeId) onLocateNode?.(row.nodeId);
     else if (row.type) onAddNode(row.type);
     else onRunCommand(row.key);
     onClose();
@@ -129,10 +178,12 @@ export default function CommandPalette({ open, onClose, catalog, nodes = [], tar
       <div className="command-palette-search">
         <Input ref={inputRef} size="large" allowClear value={query} onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onKeyDown} prefix={<span className="command-palette-glyph">⌘</span>}
-          placeholder={lang === 'en' ? 'Search nodes, panels and commands…' : '搜索节点、面板或命令…'} aria-label="命令面板搜索" />
+          placeholder={text(lang, '搜索节点、参数、面板或命令…', 'Search nodes, parameters, panels and commands…')}
+          aria-label={text(lang, '命令面板搜索', 'Command palette search')} />
       </div>
-      <div className="command-palette-list" ref={listRef} role="listbox" aria-label="命令面板结果">
-        {rows.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={lang === 'en' ? 'No matching target' : '没有匹配的节点、面板或命令'} />}
+      <div className="command-palette-list" ref={listRef} role="listbox" aria-label={text(lang, '命令面板结果', 'Command palette results')}>
+        {rows.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={text(lang, '没有匹配的节点、参数、面板或命令', 'No matching node, parameter, panel or command')} />}
         {rows.map((row, index) => {
           const first = index === 0 || rows[index - 1].group !== row.group;
           return (
@@ -147,8 +198,8 @@ export default function CommandPalette({ open, onClose, catalog, nodes = [], tar
         })}
       </div>
       <div className="command-palette-footer">
-        <span>↑↓ 选择</span><span>Enter 执行</span><span>Esc 关闭</span>
-        <span className="command-palette-count">{rows.length} 项</span>
+        <span>{text(lang, '↑↓ 选择', '↑↓ Select')}</span><span>{text(lang, 'Enter 执行', 'Enter Run')}</span><span>{text(lang, 'Esc 关闭', 'Esc Close')}</span>
+        <span className="command-palette-count">{text(lang, `${rows.length} 项`, `${rows.length} item(s)`)}</span>
       </div>
     </Modal>
   );

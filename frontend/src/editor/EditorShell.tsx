@@ -22,7 +22,7 @@ import { useThemeMode } from './theme';
 import { demos, type DemoKey } from '../demos';
 import { GraphHistory, captureGraph, restoreGraph, type GraphSnapshot } from './history';
 import { clearDraft, readDraft, PRACTICE_DRAFT_STORAGE_KEY, type WorkflowDraft } from './draft';
-import type { WorkflowIssue } from '../domain/validation';
+import { blockingRunIssues, type WorkflowIssue } from '../domain/validation';
 import type { DocumentBaseline } from '../domain/documentSync';
 import { useWorkflowChanges } from '../hooks/useWorkflowChanges';
 import { useWorkflowSave } from '../hooks/useWorkflowSave';
@@ -803,16 +803,59 @@ function Editor() {
     pendingSaveAsRef.current = nextId;
   }, [designerWorkflowId, designerWorkflowName, save, setDesignerWorkflowId, setDesignerWorkflowName, setLastSavedAt, setSaveAsOpen]);
 
+  // 运行前本地预检（2026-12-11）：缺少输入、必填参数等问题不必等后端编译返回。
+  // 非阻断：用户可“先修复”定位问题，也可“仍然运行”交给后端做最终裁决。
+  // 数据走 ref，保证回调引用稳定——顶栏与快捷键都依赖它，不能随画布拖拽每帧重建。
+  const runPrecheckDataRef = useRef({ nodes, edges, catalog });
+  runPrecheckDataRef.current = { nodes, edges, catalog };
+  const runGateRef = useRef({ busy: false, debug: false });
+  runGateRef.current = { busy: anyBusy, debug: Boolean(debugSession) };
+  const locateIssueRef = useRef(locateIssue);
+  locateIssueRef.current = locateIssue;
+  const runWithPrecheck = useCallback(() => {
+    if (runGateRef.current.busy || runGateRef.current.debug) return;
+    let errors: WorkflowIssue[] = [];
+    try {
+      const { nodes: currentNodes, edges: currentEdges, catalog: currentCatalog } = runPrecheckDataRef.current;
+      // 画布便签/分组不是可执行节点，不能因为它们弹“阻断问题”。
+      errors = blockingRunIssues(currentNodes, currentCatalog, currentEdges);
+    } catch {
+      // 预检自身异常不能阻断运行；后端仍会编译并给出结论。
+      errors = [];
+    }
+    if (errors.length === 0) { void run(); return; }
+    Modal.confirm({
+      title: text(`运行前发现 ${errors.length} 个阻断问题`, `${errors.length} blocking issue(s) before running`),
+      content: <div>
+        <p style={{ marginTop: 0 }}>{text('这些来自本地预检；后端仍会再次编译。可以先定位修复，也可以仍然运行。',
+          'These come from the local precheck; the backend will compile again. Fix them first or run anyway.')}</p>
+        <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+          {errors.slice(0, 3).map((issue) => <li key={issue.id}>{issue.message}</li>)}
+        </ul>
+        {errors.length > 3 && <p style={{ marginBottom: 0 }}>{text(`还有 ${errors.length - 3} 项，可在校验问题面板查看。`,
+          `${errors.length - 3} more in the validation issues panel.`)}</p>}
+      </div>,
+      okText: text('仍然运行', 'Run anyway'),
+      cancelText: text('先修复', 'Fix first'),
+      onOk: () => { void run(); },
+      onCancel: () => {
+        setBottomTab('issues');
+        updateLayout({ bottomCollapsed: false });
+        locateIssueRef.current(errors[0]);
+      }
+    });
+  }, [run, setBottomTab, updateLayout, text]);
+
   // 命令面板（Ctrl/Cmd+K，2026-10-25）：把散在顶栏菜单、工具箱和按钮上的入口收成一个键盘入口。
   const paletteTargets = useMemo<PaletteCommand[]>(() => buildPaletteTargets(focusMode, lang), [focusMode, lang]);
   const runCommand = useCallback((key: string) => runPaletteCommand(key, {
-    ...openers, run, validate, save,
+    ...openers, run: runWithPrecheck, validate, save,
     newBlank: newBlankWorkflow, saveAs: openSaveAs, importJson: triggerImportJson, exportJson: exportWorkflowJson,
     autoLayout: graph.autoLayout,
     focusMode,
     fitView: () => void fitView({ padding: CANVAS_FIT_PADDING, duration: 180 }),
     toggleFocusMode, toggleTheme, toggleLang
-  }), [openers, run, validate, save, newBlankWorkflow, openSaveAs, triggerImportJson, exportWorkflowJson,
+  }), [openers, runWithPrecheck, validate, save, newBlankWorkflow, openSaveAs, triggerImportJson, exportWorkflowJson,
     graph.autoLayout, focusMode, fitView, toggleFocusMode, toggleTheme, toggleLang]);
   // 顶栏二级入口：高频动作（校验 / 保存 / 运行）常驻，其余按领域归入四个下拉菜单。
   // 动作名带上目标节点，让用户始终清楚“当前操作作用于谁”。
@@ -898,7 +941,7 @@ function Editor() {
     continueDebugSession, runSelectedNodeInSession, endDebugSession,
     selectAllNodes: graph.selectAllNodes, duplicateSelection: graph.duplicateSelection,
     fitView: () => void fitView({ padding: CANVAS_FIT_PADDING, duration: 180 }),
-    runWorkflow: () => { if (!anyBusy && !debugSession) void run(); },
+    runWorkflow: runWithPrecheck,
     deleteElements: graph.deleteElements, pushHistory,
     setNodes, setEdges, setSelectedId, messageApi, nodes, selectedNodeIds, selectedEdgeIds,
     searchInputRef, clipboardRef, pasteIndexRef
@@ -1007,11 +1050,16 @@ function Editor() {
   };
   const providerValues = useEditorProviderValues({ graph: editorGraph, selection: editorSelection, layout: editorLayout, run: editorRun });
 
+  const onLocateParameter = useCallback((nodeId: string, parameter: string) => {
+    graph.focusNode(nodeId);
+    openNodeConfiguration(nodeId, 'parameters', parameter);
+  }, [graph, openNodeConfiguration]);
+
   // 浮层装配对象 memo 化：EditorOverlays 的 memo 依赖它整体恒定。
   // nodes 用 snapshotSource.nodes（拖拽期间冻结）：否则每帧变化的节点数组会让这块 memo 恒失效。
   const overlays: EditorOverlaysProps = useMemo(() => ({
     compiledDsl, closeDsl, workflowChanges, pendingGuard, changeSummary, guardingSave, commandOpen, setCommandOpen, catalog,
-    nodes: overlayNodes, onLocateNode: graph.focusNode,
+    nodes: overlayNodes, onLocateNode: graph.focusNode, onLocateParameter,
     paletteTargets, runPaletteCommand: runCommand, addNode: graph.addNode, templateOpen, setTemplateOpen,
     demoKey, guardUnsaved, applyDemo, newBlankWorkflow, importWorkflowJson: triggerImportJson, openWorkflowPicker, workflowPickerOpen, setWorkflowPickerOpen,
     savedWorkflows, workflowListLoading, workflowListError, workflowToLoad, setWorkflowToLoad,
@@ -1020,7 +1068,7 @@ function Editor() {
     shortcutsOpen, setShortcutsOpen, renameTarget, renameDraft, setRenameDraft,
     onConfirmRenameNode: confirmRenameNode, onCancelRenameNode: cancelRenameNode
   }), [compiledDsl, closeDsl, workflowChanges, pendingGuard, changeSummary, guardingSave, commandOpen, setCommandOpen, catalog,
-    overlayNodes, graph.focusNode, paletteTargets, runCommand, graph.addNode, templateOpen, setTemplateOpen,
+    overlayNodes, graph.focusNode, onLocateParameter, paletteTargets, runCommand, graph.addNode, templateOpen, setTemplateOpen,
     demoKey, guardUnsaved, applyDemo, newBlankWorkflow, triggerImportJson, openWorkflowPicker, workflowPickerOpen, setWorkflowPickerOpen,
     savedWorkflows, workflowListLoading, workflowListError, workflowToLoad, setWorkflowToLoad,
     loadSelectedSavedWorkflow, loadSavedWorkflowById, deleteSavedWorkflow, workflowDeletingId, workflowImport,
@@ -1042,8 +1090,8 @@ function Editor() {
   const headerTemplates = useMemo(() => ({ show: showTemplates, openSaved: openWorkflowPicker }), [showTemplates, openWorkflowPicker]);
   const headerDebug = useMemo(() => ({ inSession: Boolean(debugSession), statusText: debugStatus.text }), [debugSession, debugStatus.text]);
   const headerRun = useMemo(
-    () => ({ running, debugBusy, onRun: run, onAbort: abortRun, startedAt: runStartedAt, progress: runProgress }),
-    [running, debugBusy, run, abortRun, runStartedAt, runProgress]);
+    () => ({ running, debugBusy, onRun: runWithPrecheck, onAbort: abortRun, startedAt: runStartedAt, progress: runProgress }),
+    [running, debugBusy, runWithPrecheck, abortRun, runStartedAt, runProgress]);
   const headerWorkflow = useMemo(
     () => ({ name: designerWorkflowName, id: designerWorkflowId, onRename: setDesignerWorkflowName, dirty, lastSavedAt }),
     [designerWorkflowName, designerWorkflowId, setDesignerWorkflowName, dirty, lastSavedAt]);
@@ -1061,7 +1109,7 @@ function Editor() {
     jobsOpen, setJobsOpen, workflowPayload: snapshotSource, prepareWorkflowChange: workflowChanges.prepare, applyResult,
     tracesOpen, setTracesOpen, traceRunId, setTraceRunId, onSelectNode: graph.focusNode, modelPackagesOpen, setModelPackagesOpen,
     modelAssetsOpen, setModelAssetsOpen, validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget,
-    onOpenValidation: openValidation, onCloseValidation: closeValidation, tuningOpen, setTuningOpen,
+    onOpenValidation: openValidation, onCloseValidation: closeValidation, onOpenTrace, tuningOpen, setTuningOpen,
     catalog, selectedId, messageApi, modulesOpen, setModulesOpen, insertModule, upgradeSelectedModule,
     productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, onOpenProduction: openProductionForRecipe,
     onCloseProduction: closeProduction, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, aboutOpen, setAboutOpen,
@@ -1072,7 +1120,7 @@ function Editor() {
     jobsOpen, setJobsOpen, snapshotSource, workflowChanges.prepare, applyResult,
     tracesOpen, setTracesOpen, traceRunId, setTraceRunId, graph.focusNode, modelPackagesOpen, setModelPackagesOpen,
     modelAssetsOpen, setModelAssetsOpen, validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget,
-    openValidation, closeValidation, tuningOpen, setTuningOpen,
+    openValidation, closeValidation, onOpenTrace, tuningOpen, setTuningOpen,
     catalog, selectedId, messageApi, modulesOpen, setModulesOpen, insertModule, upgradeSelectedModule,
     productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, openProductionForRecipe,
     closeProduction, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, aboutOpen, setAboutOpen,

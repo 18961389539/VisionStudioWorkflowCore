@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Col, Input, Modal, Popconfirm, Progress, Row, Select, Space, Statistic, Table, Tag, Typography, message, notification } from 'antd';
+import { Alert, Button, Card, Col, Input, Modal, Popconfirm, Progress, Row, Segmented, Select, Space, Statistic, Table, Tag, Typography, message, notification } from 'antd';
 import type { MediaItemDescriptor, RunTraceRecord, ValidationDatasetDetail, ValidationDatasetSummary, ValidationResultRecord, ValidationRunRecord, WorkflowPayload } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
@@ -14,10 +14,12 @@ type Props = {
   currentWorkflow?: WorkflowPayload;
   initialWorkflow?: WorkflowPayload;
   autoLinkRecipe?: { jobId: string; version: number };
+  /** 从结果行打开对应验证运行（图像、节点结果与诊断）；未注入时只展示结果文本。 */
+  onOpenTrace?: (runId: string) => void;
 };
 const clsColor: Record<string, string> = { TRUE_OK: 'green', TRUE_NG: 'green', FALSE_OK: 'red', FALSE_NG: 'orange', ERROR: 'volcano' };
 
-export default function DatasetValidationPanel({ open, onClose, currentWorkflow, initialWorkflow, autoLinkRecipe }: Props) {
+export default function DatasetValidationPanel({ open, onClose, currentWorkflow, initialWorkflow, autoLinkRecipe, onOpenTrace }: Props) {
   const [datasets, setDatasets] = useState<ValidationDatasetSummary[]>([]);
   const [datasetId, setDatasetId] = useState<string>();
   const [detail, setDetail] = useState<ValidationDatasetDetail>();
@@ -35,6 +37,11 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   const [newDescription, setNewDescription] = useState('');
   const [baselineRunId, setBaselineRunId] = useState<string>();
   const [candidateRunId, setCandidateRunId] = useState<string>();
+  const [resultFilter, setResultFilter] = useState<'all' | 'misclassified' | 'errors'>('all');
+  const [itemFilter, setItemFilter] = useState<'all' | 'OK' | 'NG' | 'notReady'>('all');
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const [bulkLabel, setBulkLabel] = useState<'OK' | 'NG'>('OK');
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string>();
   const [autoLinkRunId, setAutoLinkRunId] = useState<string>();
@@ -55,6 +62,20 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   const labeledMediaItems = useMemo(() => mediaItems.filter((x) => x.label === 'OK' || x.label === 'NG'), [mediaItems]);
   const baseline = runs.find((x) => x.runId === baselineRunId)?.summary;
   const candidate = runs.find((x) => x.runId === candidateRunId)?.summary;
+  const datasetItems = useMemo(() => detail?.items ?? [], [detail]);
+  const filteredItems = useMemo(() => datasetItems.filter((item) => {
+    if (itemFilter === 'OK') return item.expectedDisposition === 'OK';
+    if (itemFilter === 'NG') return item.expectedDisposition === 'NG';
+    if (itemFilter === 'notReady') return !item.replayReady;
+    return true;
+  }), [datasetItems, itemFilter]);
+  useEffect(() => { setSelectedItemIds([]); }, [datasetId, itemFilter]);
+  const resultRows = useMemo(() => {
+    const rows = selectedRun?.results ?? [];
+    if (resultFilter === 'errors') return rows.filter((row) => row.classification === 'ERROR');
+    if (resultFilter === 'misclassified') return rows.filter((row) => row.classification === 'FALSE_OK' || row.classification === 'FALSE_NG');
+    return rows;
+  }, [resultFilter, selectedRun]);
 
   const loadDatasets = useCallback(async () => {
     const result = await apiJsonResult<ValidationDatasetSummary[]>(validation.datasets, { errorLabel: '读取验证数据集失败' });
@@ -240,6 +261,43 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
     if (!result.ok) return messageApi.error(result.message);
     await loadDetail(datasetId);
   };
+  const bulkSetLabel = async () => {
+    if (!datasetId || selectedItemIds.length === 0) return;
+    setBulkBusy(true);
+    let failed = 0;
+    // 分批并发，避免上百个样本同时写 SQLite 互相抢锁。
+    for (let index = 0; index < selectedItemIds.length; index += 6) {
+      const batch = selectedItemIds.slice(index, index + 6);
+      const results = await Promise.all(batch.map((itemId) => apiJsonResult<ValidationDatasetDetail>(
+        validation.datasetItem(datasetId, itemId),
+        { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedDisposition: bulkLabel }), errorLabel: text('批量修改样本标签失败', 'Failed to update sample labels') }
+      )));
+      failed += results.filter((result) => !result.ok).length;
+    }
+    setBulkBusy(false);
+    setSelectedItemIds([]);
+    await loadDetail(datasetId);
+    if (failed > 0) messageApi.error(text(`批量改标签完成，${failed} 个样本失败，请刷新后核对`, `${failed} sample(s) failed; refresh and verify`));
+    else messageApi.success(text(`已把 ${selectedItemIds.length} 个样本设为${bulkLabel === 'OK' ? '合格' : '不合格'}`, `Updated ${selectedItemIds.length} sample(s) to ${bulkLabel}`));
+  };
+  const bulkRemove = async () => {
+    if (!datasetId || selectedItemIds.length === 0) return;
+    setBulkBusy(true);
+    let failed = 0;
+    for (let index = 0; index < selectedItemIds.length; index += 6) {
+      const batch = selectedItemIds.slice(index, index + 6);
+      const results = await Promise.all(batch.map((itemId) => apiJsonResult<unknown>(
+        validation.datasetItem(datasetId, itemId),
+        { method: 'DELETE', errorLabel: text('批量移除样本失败', 'Failed to remove samples') }
+      )));
+      failed += results.filter((result) => !result.ok).length;
+    }
+    setBulkBusy(false);
+    setSelectedItemIds([]);
+    await loadDetail(datasetId);
+    if (failed > 0) messageApi.error(text(`批量移除完成，${failed} 个样本失败，请刷新后核对`, `${failed} sample(s) failed; refresh and verify`));
+    else messageApi.success(text(`已移除 ${selectedItemIds.length} 个样本`, `Removed ${selectedItemIds.length} sample(s)`));
+  };
   const loadCandidateWorkflow = async () => {
     if (!workflowSourceRunId) return;
     const result = await apiJsonResult<WorkflowPayload>(apiUrl(`traces/${workflowSourceRunId}/workflow`), { errorLabel: '加载工作流失败' });
@@ -322,8 +380,35 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       </Col>
       <Col span={19}>
         <Card size="small" title="已标注数据集">
-          <Table size="small" pagination={{ pageSize: 7 }} rowKey="itemId" dataSource={detail?.items ?? []}
-            locale={{ emptyText: '还没有样本：在左侧勾选运行追踪，或添加图像后加入本数据集' }} columns={[
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <Segmented size="small" value={itemFilter} onChange={(value) => setItemFilter(value as typeof itemFilter)}
+              options={[
+                { label: text('全部', 'All'), value: 'all' },
+                { label: 'OK', value: 'OK' },
+                { label: 'NG', value: 'NG' },
+                { label: text('不可回放', 'Not replayable'), value: 'notReady' }
+              ]} />
+            <span style={{ fontSize: 12, color: 'var(--vs-text-4)' }}>{text(`已选 ${selectedItemIds.length} 个`, `${selectedItemIds.length} selected`)}</span>
+            <Select size="small" style={{ width: 110 }} value={bulkLabel} onChange={(value) => setBulkLabel(value)}
+              options={[{ value: 'OK', label: text('合格', 'Pass') }, { value: 'NG', label: text('不合格', 'Fail') }]} />
+            <Popconfirm
+              title={text(`将 ${selectedItemIds.length} 个样本设为${bulkLabel === 'OK' ? '合格' : '不合格'}？`, `Set ${selectedItemIds.length} sample(s) to ${bulkLabel}?`)}
+              description={text('只修改预期标签，不改样本来源与已有验证结果。', 'Only expected labels change; sources and existing validation results stay.')}
+              okText={text('应用', 'Apply')} cancelText={text('取消', 'Cancel')}
+              onConfirm={() => void bulkSetLabel()}>
+              <Button size="small" loading={bulkBusy} disabled={selectedItemIds.length === 0}>{text('批量设标签', 'Set labels')}</Button>
+            </Popconfirm>
+            <Popconfirm
+              title={text(`移除选中的 ${selectedItemIds.length} 个样本？`, `Remove ${selectedItemIds.length} selected sample(s)?`)}
+              description={text('样本与对应标签会被删除；已有验证结果保留，但重新运行不再包含它们。', 'Samples and labels are deleted; existing validation results stay but future runs exclude them.')}
+              okText={text('移除', 'Remove')} cancelText={text('取消', 'Cancel')} okButtonProps={{ danger: true }}
+              onConfirm={() => void bulkRemove()}>
+              <Button size="small" danger loading={bulkBusy} disabled={selectedItemIds.length === 0}>{text('批量移除', 'Remove selected')}</Button>
+            </Popconfirm>
+          </div>
+          <Table key={itemFilter} size="small" pagination={{ pageSize: 7 }} rowKey="itemId" dataSource={filteredItems}
+            rowSelection={{ selectedRowKeys: selectedItemIds, onChange: (keys) => setSelectedItemIds(keys.map(String)) }}
+            locale={{ emptyText: itemFilter === 'all' ? '还没有样本：在左侧勾选运行追踪，或添加图像后加入本数据集' : text('当前筛选没有样本', 'No samples match this filter') }} columns={[
             { title: '#', dataIndex: 'sortOrder', width: 50 },
             { title: '来源类型', dataIndex: 'sourceKind', width: 80, render: (v: string) => <Tag color={v === 'TRACE' ? 'blue' : 'purple'}>{v === 'TRACE' ? '运行追踪' : v === 'MEDIA' ? '媒体' : v}</Tag> },
             { title: '来源', dataIndex: 'sourceRef', width: 180, render: (v: string) => <Typography.Text code>{v.length > 28 ? `${v.slice(0, 25)}…` : v}</Typography.Text> },
@@ -378,7 +463,20 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
             <Col span={4}><Statistic title="耗时 P95" value={selectedRun.summary.p95DurationMs} precision={1} suffix="毫秒" /></Col>
             <Col span={4}><Statistic title="耗时 P99" value={selectedRun.summary.p99DurationMs} precision={1} suffix="毫秒" /></Col>
           </Row>}
-          <Table size="small" pagination={{ pageSize: 8 }} rowKey="itemId" dataSource={(selectedRun.results ?? []) as ValidationResultRecord[]} columns={[
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <Typography.Text strong>{text('结果明细', 'Result details')}</Typography.Text>
+            <Segmented size="small" value={resultFilter} onChange={(value) => setResultFilter(value as typeof resultFilter)}
+              options={[
+                { label: text('全部', 'All'), value: 'all' },
+                { label: text('仅误判', 'Misclassified'), value: 'misclassified' },
+                { label: text('仅错误', 'Errors'), value: 'errors' }
+              ]} />
+            <Typography.Text type="secondary">
+              {text(`显示 ${resultRows.length} / ${selectedRun.results?.length ?? 0} 条`, `${resultRows.length} / ${selectedRun.results?.length ?? 0} shown`)}
+            </Typography.Text>
+          </div>
+          <Table key={resultFilter} size="small" pagination={{ pageSize: 8 }} rowKey="itemId" dataSource={resultRows as ValidationResultRecord[]}
+            locale={{ emptyText: text('当前筛选没有结果；切回“全部”查看完整明细。', 'No results match this filter; switch back to All.') }} columns={[
             { title: '来源类型', dataIndex: 'sourceKind', width: 80, render: (v: string) => v === 'TRACE' ? '运行追踪' : v === 'MEDIA' ? '媒体' : v },
             { title: '来源', dataIndex: 'sourceRef', width: 160, render: (v: string) => <Typography.Text code>{v.length > 24 ? `${v.slice(0, 21)}…` : v}</Typography.Text> },
             { title: '预期结果', dataIndex: 'expectedDisposition', width: 85, render: (v: string) => v === 'OK' ? '合格' : v === 'NG' ? '不合格' : v },
@@ -386,7 +484,19 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
             { title: '分类', dataIndex: 'classification', width: 105, render: (v: string) => <Tag color={clsColor[v] ?? 'default'}>{{ TRUE_OK: '正确判定为合格', TRUE_NG: '正确判定为不合格', FALSE_OK: '误判为合格', FALSE_NG: '误判为不合格', ERROR: '错误' }[v] ?? v}</Tag> },
             { title: '耗时', dataIndex: 'durationMs', width: 90, render: (v: number) => `${v.toFixed(2)} 毫秒` },
             { title: '失败节点', dataIndex: 'failedNodeIds', render: (v: string[]) => v?.length ? v.join(', ') : '-' },
-            { title: '错误信息', dataIndex: 'error', render: (v?: string | null) => v ?? '-' }
+            { title: '错误信息', dataIndex: 'error', render: (v?: string | null) => v ?? '-' },
+            {
+              title: '', width: 120, render: (_: unknown, row: ValidationResultRecord) => {
+                // 优先打开本次验证运行（replayRunId）；媒体样本若未生成运行记录则回退到来源追溯。
+                const targetRunId = row.replayRunId ?? (row.sourceKind === 'TRACE' ? row.sourceRef : undefined);
+                if (!targetRunId || !onOpenTrace) return <Typography.Text type="secondary">—</Typography.Text>;
+                return <Button size="small" type="link" style={{ padding: 0, height: 'auto' }}
+                  title={row.replayRunId
+                    ? text('打开本次验证运行的图像与节点结果', 'Open this validation run image and node results')
+                    : text('本次未生成运行记录；打开来源追溯中的图像与结果', 'No run produced for this sample; open the source trace')}
+                  onClick={() => { onClose(); onOpenTrace(targetRunId); }}>{text('查看图像与结果', 'View image & result')}</Button>;
+              }
+            }
           ]} />
         </Card>}
 

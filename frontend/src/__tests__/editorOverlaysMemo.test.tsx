@@ -26,6 +26,7 @@ function makeProps(overrides: Record<string, unknown> = {}) {
     catalog: [] as never,
     nodes: [{ id: 'n-1', position: { x: 0, y: 0 }, data: { typeKey: 'image.threshold' } }],
     onLocateNode: noop,
+    onLocateParameter: noop,
     paletteTargets: [] as never, runPaletteCommand: noop, addNode: noop,
     templateOpen: false, setTemplateOpen: noop,
     demoKey: 'threshold' as never, guardUnsaved: noop, applyDemo: noop,

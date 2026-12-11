@@ -757,9 +757,12 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
     <Suspense fallback={<span role="status">{t('production.loading.handoff')}</span>}>
       <OperatorHandoffBar stationId={stationScoped ? stationId : undefined} kiosk={kiosk} onCalled={monitor.refresh} />
     </Suspense>
-    {pendingAlarmCount > 0 && <Suspense fallback={<span role="status">{t('production.loading.alarmQueue')}</span>}>
-      <OperatorAlarmQueue key={stationScoped ? stationId : 'default'} busy={busy} onAcknowledge={acknowledgeAlarm} stationId={stationScoped ? stationId : undefined} />
-    </Suspense>}
+    {/* 队列常驻：最后一条告警确认后统计会变 0，若随条件卸载，2 分钟撤销窗口会立即消失。 */}
+    <Suspense fallback={pendingAlarmCount > 0 ? <span role="status">{t('production.loading.alarmQueue')}</span> : null}>
+      <OperatorAlarmQueue key={stationScoped ? stationId : 'default'} busy={busy} onAcknowledge={acknowledgeAlarm}
+        onUndoAcknowledge={undoAcknowledgeAlarm} active={pendingAlarmCount > 0 || !alarmSummary || Boolean(errors.alarmSummary)}
+        stationId={stationScoped ? stationId : undefined} />
+    </Suspense>
     <OperatorDashboard key={`${stationId ?? 'default'}-${selectedJobId ?? ''}-${layoutRevision}`} jobId={selectedJobId} status={status} statusFresh={statusFresh}
       alarmSummary={alarmSummary} alarmFresh={!errors.alarmSummary && Boolean(alarmSummary)} kiosk={kiosk} lastUpdatedAt={lastUpdatedAt}
       stationId={stationScoped ? stationId : undefined}

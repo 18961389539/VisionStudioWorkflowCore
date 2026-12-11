@@ -14,6 +14,7 @@ import type {
 } from '../domain/types';
 import { apiJson, apiJsonResult } from '../services/apiClient';
 import { apiUrl, calibrations } from '../services/endpoints';
+import { useI18n } from '../i18n/provider';
 
 type Props = {
   open: boolean;
@@ -49,6 +50,8 @@ function verificationGrid(): CalibrationWorkspacePoint[] {
 }
 
 export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode, selectedNodeType, onApplyToSelectedNode }: Props) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
   const [sourceFrame, setSourceFrame] = useState('ImagePixel');
   const [targetFrame, setTargetFrame] = useState('Workpiece');
@@ -72,8 +75,10 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
   }), [sourceFrame, targetFrame, targetUnit, points, verificationPoints, maxRmse, maxPointError]);
 
   const refreshAssets = useCallback(async () => {
+    // 局部 text 只依赖 lang：避免把每次渲染都新建的 text 带进依赖数组。
+    const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
     try {
-      const result = await apiJsonResult<CalibrationAssetDescriptor[]>(apiUrl('calibrations'), { errorLabel: '读取标定资产失败' });
+      const result = await apiJsonResult<CalibrationAssetDescriptor[]>(apiUrl('calibrations'), { errorLabel: text('读取标定资产失败', 'Failed to read calibration assets') });
       if (!result.ok) {
         // 失败不能落成"没有资产"：保留上一次已知列表，同时给出可重试的原因。
         setAssetError(result.message);
@@ -82,9 +87,9 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
       setAssets(result.data);
       setAssetError(undefined);
     } catch (error) {
-      setAssetError(error instanceof Error ? `读取标定资产失败：${error.message}` : '读取标定资产失败：网络请求未完成');
+      setAssetError(error instanceof Error ? text(`读取标定资产失败：${error.message}`, `Failed to read calibration assets: ${error.message}`) : text('读取标定资产失败：网络请求未完成', 'Failed to read calibration assets: the network request did not complete'));
     }
-  }, []);
+  }, [lang]);
 
   useEffect(() => { if (open) refreshAssets(); }, [open, refreshAssets]);
 
@@ -92,11 +97,11 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
     setBusy(true);
     try {
       const data = await apiJson<CalibrationWorkspaceResult>(apiUrl('calibration/solve'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(workspace), errorLabel: '标定计算失败'
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(workspace), errorLabel: text('标定计算失败', 'Calibration solve failed')
       });
       setResult(data);
-      messageApi.success(`已使用 ${data.usedPointCount} 个点完成计算 · RMSE ${data.rmse.toFixed(4)} ${targetUnit}`);
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '标定计算失败'); }
+      messageApi.success(text(`已使用 ${data.usedPointCount} 个点完成计算 · RMSE ${data.rmse.toFixed(4)} ${targetUnit}`, `Solved with ${data.usedPointCount} points · RMSE ${data.rmse.toFixed(4)} ${targetUnit}`));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('标定计算失败', 'Calibration solve failed')); }
     finally { setBusy(false); }
   };
 
@@ -106,13 +111,13 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
       const data = await apiJson<CalibrationWorkspacePoint[]>(apiUrl('calibration/capture-grid'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ providerId: 'virtual', columns: 3, rows: 3, originX: 0, originY: 0, stepX: 22, stepY: 14 }),
-        errorLabel: '自动采集失败'
+        errorLabel: text('自动采集失败', 'Auto-capture failed')
       });
       setPoints(data);
       setWorkspaceDirty(true);
       setResult(undefined);
-      messageApi.success('虚拟采集器已采集 3×3 标定点');
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '自动采集失败'); }
+      messageApi.success(text('虚拟采集器已采集 3×3 标定点', 'Virtual provider captured a 3×3 calibration grid'));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('自动采集失败', 'Auto-capture failed')); }
     finally { setBusy(false); }
   };
 
@@ -124,13 +129,13 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
       const body = existing
         ? { workspace, note: `Workspace save ${new Date().toISOString()}` }
         : { id: assetId, name: assetName, description: 'VisionStudio calibration workspace asset', workspace, note: 'Initial workspace version' };
-      const data = await apiJson<{ version?: number; latestVersion?: number }>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), errorLabel: '保存标定版本失败' });
+      const data = await apiJson<{ version?: number; latestVersion?: number }>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), errorLabel: text('保存标定版本失败', 'Failed to save calibration version') });
       await refreshAssets();
       setSelectedAssetId(assetId);
       setLoadedAssetVersion(existing ? Number(data.version ?? existing.latestVersion + 1) : Number(data.latestVersion ?? 1));
       setWorkspaceDirty(false);
-      messageApi.success(existing ? '已创建新的不可变标定版本' : '标定资产已创建');
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '保存失败'); }
+      messageApi.success(existing ? text('已创建新的不可变标定版本', 'New immutable calibration version created') : text('标定资产已创建', 'Calibration asset created'));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('保存失败', 'Save failed')); }
     finally { setBusy(false); }
   };
 
@@ -138,14 +143,14 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
     const url = rollback
       ? calibrations.rollback(id, String(version))
       : calibrations.publish(id, String(version));
-    const result = await apiJsonResult<unknown>(url, { method: 'POST', errorLabel: '发布失败' });
+    const result = await apiJsonResult<unknown>(url, { method: 'POST', errorLabel: text('发布失败', 'Publish failed') });
     if (!result.ok) return messageApi.error(result.message);
     await refreshAssets();
-    messageApi.success(`${rollback ? '已回滚' : '已发布'}标定资产 ${id} V${version}`);
+    messageApi.success(text(`${rollback ? '已回滚' : '已发布'}标定资产 ${id} V${version}`, `${rollback ? 'Rolled back' : 'Published'} calibration asset ${id} V${version}`));
   };
 
   const loadVersion = async (id: string, version: number) => {
-    const result = await apiJsonResult<CalibrationVersionSnapshot & { error?: string }>(calibrations.version(id, String(version)), { errorLabel: '加载标定版本失败' });
+    const result = await apiJsonResult<CalibrationVersionSnapshot & { error?: string }>(calibrations.version(id, String(version)), { errorLabel: text('加载标定版本失败', 'Failed to load calibration version') });
     if (!result.ok) return messageApi.error(result.message);
     const data = result.data;
     setSourceFrame(data.workspace.sourceFrame);
@@ -162,7 +167,7 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
     setWorkspaceDirty(false);
     const descriptor = assets.find((x) => x.id === id);
     if (descriptor) setAssetName(descriptor.name);
-    messageApi.success(`已加载 ${id} V${version}`);
+    messageApi.success(text(`已加载 ${id} V${version}`, `Loaded ${id} V${version}`));
   };
 
   const updatePoint = (verification: boolean, index: number, patch: Partial<CalibrationWorkspacePoint>) => {
@@ -209,7 +214,7 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
   const selectedAsset = assets.find((x) => x.id === selectedAssetId);
   const heatMax = Math.max(0.000001, ...(result?.heatmap.map((x) => x.error) ?? [0.000001]));
   // 未计算时不显示 0 误差：改为“待计算”弱化文本，避免被误读为零误差
-  const pendingFormatter = result ? undefined : () => <Typography.Text type="secondary">待计算</Typography.Text>;
+  const pendingFormatter = result ? undefined : () => <Typography.Text type="secondary">{text('待计算', 'Pending')}</Typography.Text>;
 
   const applyToNode = () => {
     onApplyToSelectedNode({
@@ -222,72 +227,72 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
       assetVersion: workspaceDirty ? 0 : loadedAssetVersion,
       pairsJson: JSON.stringify(points.filter((x) => x.enabled).map((x) => ({ imageX: x.imageX, imageY: x.imageY, worldX: x.worldX, worldY: x.worldY })))
     });
-    messageApi.success('标定工作区已应用到所选平面标定节点');
+    messageApi.success(text('标定工作区已应用到所选平面标定节点', 'Calibration workspace applied to the selected planar calibration node'));
   };
 
   return (
     // 非模态（2026-10-25）：标定要对着画布上的 ROI / 坐标系操作，遮罩挡住的正是要看的区域。
-    <Modal open={open} onCancel={onClose} footer={null} width="min(1480px, calc(100vw - 32px))" mask={false} title="标定 · 平面九点 / 相机内参向导" destroyOnHidden>
+    <Modal open={open} onCancel={onClose} footer={null} width="min(1480px, calc(100vw - 32px))" mask={false} title={text('标定 · 平面九点 / 相机内参向导', 'Calibration · Planar 9-point / camera intrinsics wizard')} destroyOnHidden>
       {contextHolder}
-      <DataErrorAlert scope="标定资产" error={assetError} onRetry={() => void refreshAssets()} />
+      <DataErrorAlert scope={text('标定资产', 'Calibration assets')} error={assetError} onRetry={() => void refreshAssets()} />
       <Tabs
         items={[
           {
             key: 'planar',
-            label: '平面九点标定',
+            label: text('平面九点标定', 'Planar 9-point calibration'),
             children: (
               <>
 
       <div className="calibration-toolbar">
         <Space wrap>
           <Space.Compact style={{ width: 205 }}>
-            <Space.Addon>源坐标系</Space.Addon>
+            <Space.Addon>{text('源坐标系', 'Source frame')}</Space.Addon>
             <Input value={sourceFrame} onChange={(e) => { setSourceFrame(e.target.value); setWorkspaceDirty(true); setResult(undefined); }} />
           </Space.Compact>
           <Space.Compact style={{ width: 205 }}>
-            <Space.Addon>目标坐标系</Space.Addon>
+            <Space.Addon>{text('目标坐标系', 'Target frame')}</Space.Addon>
             <Input value={targetFrame} onChange={(e) => { setTargetFrame(e.target.value); setWorkspaceDirty(true); setResult(undefined); }} />
           </Space.Compact>
           <Select value={targetUnit} onChange={(v) => { setTargetUnit(v); setWorkspaceDirty(true); setResult(undefined); }} style={{ width: 88 }} options={[{ value: 'mm' }, { value: 'cm' }, { value: 'm' }, { value: 'px' }]} />
           <Space.Compact style={{ width: 178 }}>
-            <Space.Addon>RMSE 上限</Space.Addon>
+            <Space.Addon>{text('RMSE 上限', 'Max RMSE')}</Space.Addon>
             <InputNumber value={maxRmse} min={0} step={0.001} onChange={(value) => { setMaxRmse(Number(value ?? 0)); setWorkspaceDirty(true); setResult(undefined); }} />
             <Space.Addon>{targetUnit}</Space.Addon>
           </Space.Compact>
           <Space.Compact style={{ width: 198 }}>
-            <Space.Addon>单点误差上限</Space.Addon>
+            <Space.Addon>{text('单点误差上限', 'Max point error')}</Space.Addon>
             <InputNumber value={maxPointError} min={0} step={0.001} onChange={(value) => { setMaxPointError(Number(value ?? 0)); setWorkspaceDirty(true); setResult(undefined); }} />
             <Space.Addon>{targetUnit}</Space.Addon>
           </Space.Compact>
-          <Button onClick={() => { setPoints(ninePointGrid()); setVerificationPoints(verificationGrid()); setWorkspaceDirty(true); setResult(undefined); }}>重置 9 点</Button>
-          <Button onClick={autoCapture} loading={busy}>自动采集 9 点</Button>
-          <Button type="primary" onClick={solve} loading={busy}>计算</Button>
-          <Tag color={workspaceDirty ? 'gold' : 'green'}>{workspaceDirty ? '已修改 / 未保存版本' : `资产 V${loadedAssetVersion}`}</Tag>
-          <Button disabled={!canApplyToSelectedNode || !result} onClick={applyToNode}>应用到节点</Button>
+          <Button onClick={() => { setPoints(ninePointGrid()); setVerificationPoints(verificationGrid()); setWorkspaceDirty(true); setResult(undefined); }}>{text('重置 9 点', 'Reset 9 points')}</Button>
+          <Button onClick={autoCapture} loading={busy}>{text('自动采集 9 点', 'Auto-capture 9 points')}</Button>
+          <Button type="primary" onClick={solve} loading={busy}>{text('计算', 'Solve')}</Button>
+          <Tag color={workspaceDirty ? 'gold' : 'green'}>{workspaceDirty ? text('已修改 / 未保存版本', 'Edited / unsaved version') : text(`资产 V${loadedAssetVersion}`, `Asset V${loadedAssetVersion}`)}</Tag>
+          <Button disabled={!canApplyToSelectedNode || !result} onClick={applyToNode}>{text('应用到节点', 'Apply to node')}</Button>
         </Space>
       </div>
 
       <div className="calibration-metrics">
-        <Statistic title="标定点数" value={result?.usedPointCount ?? points.filter((x) => x.enabled).length} />
-        <Statistic title={`均方根误差 (${targetUnit})`} value={result?.rmse ?? 0} precision={4} formatter={pendingFormatter} />
-        <Statistic title={`最大误差 (${targetUnit})`} value={result?.maxError ?? 0} precision={4} formatter={pendingFormatter} />
-        <Statistic title={`验证均方根误差 (${targetUnit})`} value={result?.verificationRmse ?? 0} precision={4} formatter={pendingFormatter} />
-        <Statistic title={`验证最大误差 (${targetUnit})`} value={result?.verificationMaxError ?? 0} precision={4} formatter={pendingFormatter} />
+        <Statistic title={text('标定点数', 'Calibration points')} value={result?.usedPointCount ?? points.filter((x) => x.enabled).length} />
+        <Statistic title={text(`均方根误差 (${targetUnit})`, `RMS error (${targetUnit})`)} value={result?.rmse ?? 0} precision={4} formatter={pendingFormatter} />
+        <Statistic title={text(`最大误差 (${targetUnit})`, `Max error (${targetUnit})`)} value={result?.maxError ?? 0} precision={4} formatter={pendingFormatter} />
+        <Statistic title={text(`验证均方根误差 (${targetUnit})`, `Verification RMS error (${targetUnit})`)} value={result?.verificationRmse ?? 0} precision={4} formatter={pendingFormatter} />
+        <Statistic title={text(`验证最大误差 (${targetUnit})`, `Verification max error (${targetUnit})`)} value={result?.verificationMaxError ?? 0} precision={4} formatter={pendingFormatter} />
       </div>
 
       <div className="calibration-grid">
         <section className="calibration-editor">
-          <div className="panel-title">标定点</div>
+          <div className="panel-title">{text('标定点', 'Calibration points')}</div>
           <Table size="small" pagination={false} rowKey="index" dataSource={points} columns={pointColumns(false)} scroll={{ y: 250 }} />
-          <div className="calibration-actions"><Button size="small" onClick={() => addPoint(false)}>+ 添加标定点</Button></div>
+          <div className="calibration-actions"><Button size="small" onClick={() => addPoint(false)}>{text('+ 添加标定点', '+ Add calibration point')}</Button></div>
 
-          <div className="panel-title calibration-section-title">验证点</div>
+          <div className="panel-title calibration-section-title">{text('验证点', 'Verification points')}</div>
           <Table size="small" pagination={false} rowKey="index" dataSource={verificationPoints} columns={pointColumns(true)} scroll={{ y: 160 }} />
-          <div className="calibration-actions"><Button size="small" onClick={() => addPoint(true)}>+ 添加验证点</Button></div>
+          <div className="calibration-actions"><Button size="small" onClick={() => addPoint(true)}>{text('+ 添加验证点', '+ Add verification point')}</Button></div>
         </section>
 
         <section className="calibration-analysis">
-          <div className="panel-title">残差 / 误差热力图</div>
+          <div className="panel-title">{text('残差 / 误差热力图', 'Residuals / error heatmap')}</div>
           <Table<CalibrationResidual> size="small" pagination={false} rowKey="index" dataSource={result?.verificationResiduals.length ? result.verificationResiduals : result?.residuals ?? []} columns={residualColumns} scroll={{ y: 210 }} />
           <div className="calibration-heatmap" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.max(...(result?.heatmap.map((x) => x.column) ?? [0])) + 1)},1fr)` }}>
             {(result?.heatmap ?? []).map((cell) => {
@@ -304,18 +309,18 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
       </div>
 
       <div className="calibration-assets">
-        <div className="panel-title">标定资产版本</div>
+        <div className="panel-title">{text('标定资产版本', 'Calibration asset versions')}</div>
         <Space wrap className="calibration-asset-form">
           <Space.Compact style={{ width: 270 }}>
             <Space.Addon>ID</Space.Addon>
             <Input value={assetId} onChange={(e) => setAssetId(e.target.value)} />
           </Space.Compact>
           <Space.Compact style={{ width: 300 }}>
-            <Space.Addon>名称</Space.Addon>
+            <Space.Addon>{text('名称', 'Name')}</Space.Addon>
             <Input value={assetName} onChange={(e) => setAssetName(e.target.value)} />
           </Space.Compact>
-          <Button onClick={saveVersion} disabled={!result} loading={busy}>保存版本</Button>
-          <Button onClick={refreshAssets}>刷新</Button>
+          <Button onClick={saveVersion} disabled={!result} loading={busy}>{text('保存版本', 'Save version')}</Button>
+          <Button onClick={refreshAssets}>{text('刷新', 'Refresh')}</Button>
         </Space>
         <Table
           size="small"
@@ -325,24 +330,24 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
           rowClassName={(row) => row.id === selectedAssetId ? 'calibration-selected-row' : ''}
           onRow={(row) => ({ onClick: () => setSelectedAssetId(row.id) })}
           columns={[
-            { title: '资产', dataIndex: 'name', width: 210, render: (v: string, row: CalibrationAssetDescriptor) => <><b>{v}</b><div className="muted-code">{row.id}</div></> },
-            { title: '最新版本', dataIndex: 'latestVersion', width: 70, render: (v: number) => `V${v}` },
-            { title: '已发布', dataIndex: 'publishedVersion', width: 90, render: (v?: number) => v ? <Tag color="green">V{v}</Tag> : <Tag>无</Tag> },
-            { title: '版本', render: (_: unknown, row: CalibrationAssetDescriptor) => <Space wrap>{row.versions.map((v) => <Button key={v.version} size="small" type={v.published ? 'primary' : 'default'} onClick={(e) => { e.stopPropagation(); loadVersion(row.id, v.version); }}>V{v.version}</Button>)}</Space> },
-            { title: '操作', width: 230, render: (_: unknown, row: CalibrationAssetDescriptor) => <Space>
+            { title: text('资产', 'Asset'), dataIndex: 'name', width: 210, render: (v: string, row: CalibrationAssetDescriptor) => <><b>{v}</b><div className="muted-code">{row.id}</div></> },
+            { title: text('最新版本', 'Latest'), dataIndex: 'latestVersion', width: 70, render: (v: number) => `V${v}` },
+            { title: text('已发布', 'Published'), dataIndex: 'publishedVersion', width: 90, render: (v?: number) => v ? <Tag color="green">V{v}</Tag> : <Tag>{text('无', 'None')}</Tag> },
+            { title: text('版本', 'Versions'), render: (_: unknown, row: CalibrationAssetDescriptor) => <Space wrap>{row.versions.map((v) => <Button key={v.version} size="small" type={v.published ? 'primary' : 'default'} onClick={(e) => { e.stopPropagation(); loadVersion(row.id, v.version); }}>V{v.version}</Button>)}</Space> },
+            { title: text('操作', 'Actions'), width: 230, render: (_: unknown, row: CalibrationAssetDescriptor) => <Space>
               {row.latestVersion > 0 && <Popconfirm
-                title="发布标定版本"
-                description={`V${row.latestVersion} 将立即成为产线生效版本，下游坐标换算会改用新标定。`}
-                okText="发布" cancelText="取消"
+                title={text('发布标定版本', 'Publish calibration version')}
+                description={text(`V${row.latestVersion} 将立即成为产线生效版本，下游坐标换算会改用新标定。`, `V${row.latestVersion} becomes the live production version immediately; downstream coordinate conversion switches to this calibration.`)}
+                okText={text('发布', 'Publish')} cancelText={text('取消', 'Cancel')}
                 onConfirm={() => publish(row.id, row.latestVersion)}>
-                <Button size="small" onClick={(e) => e.stopPropagation()}>发布最新版本</Button>
+                <Button size="small" onClick={(e) => e.stopPropagation()}>{text('发布最新版本', 'Publish latest')}</Button>
               </Popconfirm>}
               {row.publishedVersion && row.publishedVersion > 1 && <Popconfirm
-                title="回滚到 V1"
-                description={`当前生效版本为 V${row.publishedVersion}，回滚后产线立即切回 V1 的标定参数。`}
-                okText="回滚" cancelText="取消" okButtonProps={{ danger: true }}
+                title={text('回滚到 V1', 'Roll back to V1')}
+                description={text(`当前生效版本为 V${row.publishedVersion}，回滚后产线立即切回 V1 的标定参数。`, `The active version is V${row.publishedVersion}; rolling back switches production to the V1 calibration immediately.`)}
+                okText={text('回滚', 'Roll back')} cancelText={text('取消', 'Cancel')} okButtonProps={{ danger: true }}
                 onConfirm={() => publish(row.id, 1, true)}>
-                <Button size="small" danger onClick={(e) => e.stopPropagation()}>回滚到 V1</Button>
+                <Button size="small" danger onClick={(e) => e.stopPropagation()}>{text('回滚到 V1', 'Roll back to V1')}</Button>
               </Popconfirm>}
             </Space> }
           ]}
@@ -355,7 +360,7 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
           },
           {
             key: 'intrinsics',
-            label: '相机内参向导',
+            label: text('相机内参向导', 'Camera intrinsics wizard'),
             children: (
               <CalibrationIntrinsicsWizard
                 canApplyToSelectedNode={canApplyToSelectedNode && ['calibration.cameraIntrinsics', 'image.undistort'].includes(selectedNodeType ?? '')}
@@ -366,7 +371,7 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
           },
           {
             key: 'handeye',
-            label: '手眼向导',
+            label: text('手眼向导', 'Hand-eye wizard'),
             children: (
               <CalibrationHandEyeWizard
                 canApplyToSelectedNode={canApplyToSelectedNode && selectedNodeType === 'calibration.handEye2D'}
@@ -377,7 +382,7 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
           },
           {
             key: 'handeye3d',
-            label: '三维手眼向导',
+            label: text('三维手眼向导', '3D hand-eye wizard'),
             children: (
               <CalibrationHandEye3DWizard
                 canApplyToSelectedNode={canApplyToSelectedNode && selectedNodeType === 'calibration.handEye3D'}

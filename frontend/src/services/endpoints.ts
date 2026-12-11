@@ -181,6 +181,12 @@ export const production = {
     const qs = params.toString();
     return apiUrl('production/operator-preview' + (qs ? `?${qs}` : ''));
   },
+  handoffNotes: (stationId?: string, take = 20) => {
+    const params = new URLSearchParams({ take: String(take) });
+    if (stationId) params.set('stationId', stationId);
+    return apiUrl(`production/handoff-notes?${params.toString()}`);
+  },
+  createHandoffNote: apiUrl('production/handoff-notes'),
   start: apiUrl('production/start'),
   stop: apiUrl('production/stop'),
   recover: apiUrl('production/recover'),

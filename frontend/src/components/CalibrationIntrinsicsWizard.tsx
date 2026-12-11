@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, InputNumber, Select, Space, Steps, Table, Tag, Typography, Upload, message } from 'antd';
 import type { CameraIntrinsicAssetDescriptor, CameraIntrinsicVersionSnapshot, CalibrationWizardHint, CalibrationWizardSession } from '../domain/types';
 import { apiJson, NO_TIMEOUT } from '../services/apiClient';
+import { useI18n } from '../i18n/provider';
 import DataErrorAlert from './DataErrorAlert';
 import { calibration, cameraIntrinsics, cameras as cameraEndpoints } from '../services/endpoints';
 
@@ -23,8 +24,50 @@ function stableJson(value: unknown): string {
 }
 
 const stepTitles = ['标定板设置', '采集 / 导入视图', '审核视图', '求解内参', '导出应用'];
+const LAST_SESSION_KEY = 'visionstudio.calibration.intrinsics.last-session';
+
+type LastIntrinsicsSession = {
+  sessionId: string;
+  step: number;
+  updatedAt: string;
+  cameraId?: string;
+  views: number;
+  solved: boolean;
+};
+
+function readLastIntrinsicsSession(): LastIntrinsicsSession | undefined {
+  try {
+    const raw = window.localStorage.getItem(LAST_SESSION_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Partial<LastIntrinsicsSession>;
+    return typeof parsed.sessionId === 'string' && parsed.sessionId.trim()
+      && typeof parsed.step === 'number' && typeof parsed.updatedAt === 'string'
+      && Number.isFinite(Date.parse(parsed.updatedAt))
+      ? {
+        sessionId: parsed.sessionId,
+        step: parsed.step,
+        updatedAt: parsed.updatedAt,
+        cameraId: typeof parsed.cameraId === 'string' ? parsed.cameraId : undefined,
+        views: typeof parsed.views === 'number' ? parsed.views : 0,
+        solved: parsed.solved === true
+      }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeLastIntrinsicsSession(value: LastIntrinsicsSession): void {
+  try { window.localStorage.setItem(LAST_SESSION_KEY, JSON.stringify(value)); } catch { /* 本地存储不可用不影响标定 */ }
+}
+
+function clearLastIntrinsicsSession(): void {
+  try { window.localStorage.removeItem(LAST_SESSION_KEY); } catch { /* 忽略 */ }
+}
 
 export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, selectedNodeType, onApplyToSelectedNode }: Props) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -60,6 +103,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
   const [pinnedAssetId, setPinnedAssetId] = useState<string>();
   const [pinnedVersion, setPinnedVersion] = useState(0);
   const [pinnedModel, setPinnedModel] = useState<unknown>();
+  const [lastSession, setLastSession] = useState<LastIntrinsicsSession | undefined>(() => readLastIntrinsicsSession());
 
   const enabledCount = session?.enabledCount ?? 0;
   const guidance = useMemo(() => {
@@ -105,6 +149,21 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     setTelecentricMagnification(next.telecentricMagnification ?? 0.2);
     setTelecentricPixelSizeUm(next.telecentricPixelSizeUm ?? 3.45);
   };
+
+  // 会话本身已落盘；这里只记住"上次做到哪一步"，下次打开向导可一键续做。
+  useEffect(() => {
+    if (!session) return;
+    const record: LastIntrinsicsSession = {
+      sessionId: session.sessionId,
+      step,
+      updatedAt: new Date().toISOString(),
+      cameraId,
+      views: session.views.length,
+      solved: Boolean(session.model)
+    };
+    writeLastIntrinsicsSession(record);
+    setLastSession(record);
+  }, [session, step, cameraId]);
 
   const refresh = async (next: CalibrationWizardSession) => {
     setSession(next);
@@ -219,6 +278,34 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
       const data = await apiJson<{ hints?: CalibrationWizardHint[] }>(calibration.wizardSessionHints(sessionId), { errorLabel: '读取标定建议失败' });
       setHints(Array.isArray(data.hints) ? data.hints : []);
     } catch { /* ignore */ }
+  };
+
+  const resumeLastSession = async () => {
+    if (!lastSession) return;
+    setBusy(true);
+    try {
+      const data = await apiJson<CalibrationWizardSession>(calibration.wizardSession(lastSession.sessionId), { errorLabel: text('恢复上次标定失败', 'Failed to restore the previous calibration session') });
+      applySessionState(data);
+      setSolveSummary((data.lastSolveSummary as Record<string, unknown> | null) ?? undefined);
+      setViewStatsRows([]);
+      setPinnedAssetId(undefined);
+      setPinnedVersion(0);
+      setPinnedModel(undefined);
+      if (lastSession.cameraId) setCameraId(lastSession.cameraId);
+      await loadHints(data.sessionId);
+      // 有模型直接回到导出；有视图回到审核/求解；空会话回到采集。
+      const nextStep = data.model ? 4 : data.views.length ? Math.min(Math.max(lastSession.step || 2, 2), 3) : 1;
+      setStep(nextStep);
+      messageApi.success(text('已恢复上次标定会话', 'Previous calibration session restored'));
+    } catch (error) {
+      clearLastIntrinsicsSession();
+      setLastSession(undefined);
+      messageApi.warning(error instanceof Error
+        ? text(`上次标定会话已失效：${error.message}`, `Previous calibration session is no longer available: ${error.message}`)
+        : text('上次标定会话已失效，请重新创建', 'Previous calibration session is no longer available; create a new one'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const previewCamera = async (addIfAccepted: boolean) => {
@@ -437,6 +524,13 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     <div>
       {contextHolder}
       <DataErrorAlert scope="标定基础数据" error={loadError} onRetry={() => void refreshIntrinsicAssets()} />
+      {!session && lastSession && <Alert type="info" showIcon style={{ marginBottom: 12 }}
+        title={text(`发现上次未结束的标定：${lastSession.views} 张视图${lastSession.solved ? ' · 已求解' : ''}`, `Previous calibration found: ${lastSession.views} view(s)${lastSession.solved ? ' · solved' : ''}`)}
+        description={text(`最后活动 ${new Date(lastSession.updatedAt).toLocaleString()}${lastSession.cameraId ? ` · 相机 ${lastSession.cameraId}` : ''}。会话保存在服务器，可继续采集、审核或求解。`, `Last activity ${new Date(lastSession.updatedAt).toLocaleString()}${lastSession.cameraId ? ` · camera ${lastSession.cameraId}` : ''}. The session is stored on the server; continue capture, review or solve.`)}
+        action={<Space>
+          <Button size="small" type="primary" loading={busy} onClick={() => void resumeLastSession()}>{text('继续上次', 'Resume')}</Button>
+          <Button size="small" onClick={() => { clearLastIntrinsicsSession(); setLastSession(undefined); }}>{text('忽略', 'Dismiss')}</Button>
+        </Space>} />}
       <Steps size="small" current={step} items={stepTitles.map((title) => ({ title }))} style={{ marginBottom: 16 }}
         onChange={(value) => setStep(value)} />
       <Alert type="info" showIcon style={{ marginBottom: 12 }}

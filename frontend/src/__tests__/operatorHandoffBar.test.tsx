@@ -2,6 +2,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OperatorHandoffBar from '../components/OperatorHandoffBar';
 
+const json = (data: unknown, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  headers: new Headers({ 'Content-Type': 'application/json' }),
+  json: async () => data
+}) as Response;
+
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal('matchMedia', () => ({
@@ -16,7 +23,11 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('OperatorHandoffBar', () => {
   it('calls the engineer through the alarm endpoint and can mark it resolved', async () => {
-    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }) as Response);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/production/handoff-notes')) return json([]);
+      return json({});
+    });
     vi.stubGlobal('fetch', fetchMock);
     const onCalled = vi.fn();
     render(<OperatorHandoffBar stationId="line-1" onCalled={onCalled} />);
@@ -38,13 +49,46 @@ describe('OperatorHandoffBar', () => {
     })));
   });
 
-  it('stores the shift handover note locally for the station', async () => {
+  it('persists the shift handover note on the station', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/production/handoff-notes') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { stationId: string; note: string; shift?: string };
+        return json({ id: 'note-1', stationId: body.stationId, note: body.note, shift: body.shift, createdBy: 'operator-1', createdAt: '2026-12-11T08:00:00Z' });
+      }
+      if (url.startsWith('/api/production/handoff-notes')) return json([]);
+      return json({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
     render(<OperatorHandoffBar stationId="line-1" />);
-    fireEvent.click(screen.getByRole('button', { name: '交接班备注' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: '交接班备注' }));
+    fireEvent.change(screen.getByPlaceholderText(/班次/), { target: { value: '白班' } });
     fireEvent.change(screen.getByPlaceholderText(/记录设备异常/), { target: { value: '下一班检查光源亮度' } });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
-    await waitFor(() => expect(localStorage.getItem('visionstudio.operator.handoff.line-1')).toContain('下一班检查光源亮度'));
-    expect(screen.getAllByText(/下一班检查光源亮度/).length).toBeGreaterThan(0);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/production/handoff-notes', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ stationId: 'line-1', note: '下一班检查光源亮度', shift: '白班' })
+    })));
+    expect((await screen.findAllByText(/下一班检查光源亮度/)).length).toBeGreaterThan(0);
+    expect(screen.getByText(/operator-1/)).toBeTruthy();
+  });
+
+  it('falls back to local storage and flags the note as unsynced when the backend fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/production/handoff-notes')) return json({ detail: 'backend down' }, init?.method === 'POST' ? 503 : 500);
+      return json({});
+    }));
+    render(<OperatorHandoffBar stationId="line-1" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '交接班备注' }));
+    fireEvent.change(screen.getByPlaceholderText(/记录设备异常/), { target: { value: '本机暂存备注' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => expect(localStorage.getItem('visionstudio.operator.handoff.line-1')).toContain('本机暂存备注'));
+    expect(await screen.findByText('交接班备注未同步')).toBeTruthy();
+    expect(screen.getByText(/（未同步）/)).toBeTruthy();
   });
 });

@@ -33,6 +33,7 @@ export type EditorOverlaysProps = {
   catalog: NodeCatalogItem[];
   nodes: Node[];
   onLocateNode: (nodeId: string) => void;
+  onLocateParameter: (nodeId: string, parameter: string) => void;
   paletteTargets: PaletteCommand[];
   runPaletteCommand: (key: string) => void;
   addNode: (typeKey: string, position?: { x: number; y: number }) => void;
@@ -77,7 +78,7 @@ export type EditorOverlaysProps = {
  */
 export default memo(function EditorOverlays({
   compiledDsl, closeDsl, workflowChanges, pendingGuard, changeSummary, guardingSave,
-  commandOpen, setCommandOpen, catalog, nodes, onLocateNode, paletteTargets, runPaletteCommand, addNode,
+  commandOpen, setCommandOpen, catalog, nodes, onLocateNode, onLocateParameter, paletteTargets, runPaletteCommand, addNode,
   templateOpen, setTemplateOpen, demoKey, guardUnsaved, applyDemo, newBlankWorkflow, importWorkflowJson, openWorkflowPicker,
   workflowPickerOpen, setWorkflowPickerOpen, savedWorkflows, workflowListLoading, workflowListError,
   workflowToLoad, setWorkflowToLoad, loadSelectedSavedWorkflow, loadSavedWorkflowById, deleteSavedWorkflow, workflowDeletingId, workflowImport,
@@ -125,7 +126,7 @@ export default memo(function EditorOverlays({
         <Suspense fallback={null}>
           <CommandPalette open onClose={() => setCommandOpen(false)} catalog={catalog}
             nodes={nodes} targets={paletteTargets} onRunCommand={runPaletteCommand}
-            onAddNode={(type) => addNode(type)} onLocateNode={onLocateNode} />
+            onAddNode={(type) => addNode(type)} onLocateNode={onLocateNode} onLocateParameter={onLocateParameter} />
         </Suspense>
       )}
 

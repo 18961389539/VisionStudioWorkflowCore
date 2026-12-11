@@ -148,7 +148,7 @@ export default function NodeConfigurationDialog(props: Props) {
       if (isShapeMatch) setShapeImageKind('search');
       if (isImageCrop) { setPreviewNodeId(node.id); setImageSource('output'); }
     } catch (error) {
-      setPreviewError(error instanceof Error ? error.message : '节点测试失败。');
+      setPreviewError(error instanceof Error ? error.message : text('节点测试失败。', 'Node test failed.'));
     } finally { setPreviewBusy(false); }
   };
   const loadMetrologyImage = async () => {
@@ -156,10 +156,10 @@ export default function NodeConfigurationDialog(props: Props) {
     setPreviewBusy(true); setPreviewError(undefined);
     try {
       const next = await onPreview({ ...cloneParameters(draft), debugImagePreviewOnly: true });
-      if (!next.success) throw new Error(next.error || '无法获取输入图像。');
+      if (!next.success) throw new Error(next.error || text('无法获取输入图像。', 'Could not obtain the input image.'));
       setPreview({ result: next, fingerprint: parameterFingerprint(draft), receivedAt: new Date().toISOString() });
       setPreviewNodeId(node.id); setImageSource('input');
-    } catch (error) { setPreviewError(error instanceof Error ? error.message : '无法获取输入图像。'); }
+    } catch (error) { setPreviewError(error instanceof Error ? error.message : text('无法获取输入图像。', 'Could not obtain the input image.')); }
     finally { setPreviewBusy(false); }
   };
   const captureReplayManifest = async () => {
@@ -172,10 +172,10 @@ export default function NodeConfigurationDialog(props: Props) {
       const report = next.nodeReports.filter(item => item.nodeId === node.id).slice(-1)[0];
       const manifest = report?.outputs?.manifestJson?.value;
       if (!next.success || !report?.success || typeof manifest !== 'string' || !manifest)
-        throw new Error(report?.error || next.error || '未生成回放清单。');
+        throw new Error(report?.error || next.error || text('未生成回放清单。', 'No replay manifest was generated.'));
       setDraft(current => ({ ...current, pathMode: 'manifest', manifestJson: manifest }));
     } catch (error) {
-      setPreviewError(error instanceof Error ? error.message : '未生成回放清单。');
+      setPreviewError(error instanceof Error ? error.message : text('未生成回放清单。', 'No replay manifest was generated.'));
     } finally { setPreviewBusy(false); }
   };
   const captureRoiReference = async () => {
@@ -185,7 +185,7 @@ export default function NodeConfigurationDialog(props: Props) {
       const next = await onPreview({ ...cloneParameters(draft), captureReference: true });
       const report = next.nodeReports.filter(item => item.nodeId === node.id).slice(-1)[0];
       if (!next.success || !report?.success)
-        throw new Error(report?.error || next.error || '无法建立基准，请确认定位已找到目标。');
+        throw new Error(report?.error || next.error || text('无法建立基准，请确认定位已找到目标。', 'Could not capture the reference; make sure the locate step found the target.'));
       const receivedAt = new Date().toISOString();
       const completed = capturedReference(draft, report.summary, referenceBindings, receivedAt);
       setDraft(completed); setRoiImageView('reference'); setPreviewNodeId(node.id); setResultExpanded(false);
@@ -193,7 +193,7 @@ export default function NodeConfigurationDialog(props: Props) {
         summary: Object.fromEntries(Object.entries(item.summary).filter(([key]) => key !== 'referenceImage')) })) };
       setPreview({ result: safeResult, fingerprint: parameterFingerprint(completed), receivedAt, preserveTrainingWorkspace: true });
     } catch (error) {
-      setPreviewError(error instanceof Error ? error.message : '基准建立失败。');
+      setPreviewError(error instanceof Error ? error.message : text('基准建立失败。', 'Failed to capture the reference.'));
     } finally { setPreviewBusy(false); }
   };
   const saveAsAsset = async () => {
@@ -205,7 +205,7 @@ export default function NodeConfigurationDialog(props: Props) {
       if (modelAssetId) {
         const version = await appendShapeModelVersion(modelAssetId, { modelBase64, trainingConfig, note: 'Saved from training workspace' });
         setDraft((previous) => ({ ...previous, modelAssetVersion: version.version, modelAssetSha256: version.sha256 }));
-        setAssetMessage(`已追加为资产 ${modelAssetId} v${version.version}；应用后节点优先使用该版本。`);
+        setAssetMessage(text(`已追加为资产 ${modelAssetId} v${version.version}；应用后节点优先使用该版本。`, `Appended as asset ${modelAssetId} v${version.version}; after you apply, the node prefers this version.`));
       } else {
         const created = await createShapeModelAsset({
           name: `${catalogItem.displayName} · ${node.id}`,
@@ -216,10 +216,10 @@ export default function NodeConfigurationDialog(props: Props) {
         });
         const latest = created.versions.find((item) => item.version === created.latestVersion);
         setDraft((previous) => ({ ...previous, modelAssetId: created.id, modelAssetVersion: created.latestVersion, modelAssetSha256: latest?.sha256 ?? '' }));
-        setAssetMessage(`已保存为资产 ${created.id} v${created.latestVersion}；应用后节点优先使用该资产。`);
+        setAssetMessage(text(`已保存为资产 ${created.id} v${created.latestVersion}；应用后节点优先使用该资产。`, `Saved as asset ${created.id} v${created.latestVersion}; after you apply, the node prefers this asset.`));
       }
     } catch (error) {
-      setAssetMessage(error instanceof Error ? `保存模型资产失败：${error.message}` : '保存模型资产失败。');
+      setAssetMessage(error instanceof Error ? text(`保存模型资产失败：${error.message}`, `Failed to save the model asset: ${error.message}`) : text('保存模型资产失败。', 'Failed to save the model asset.'));
     } finally {
       setAssetBusy(false);
     }
@@ -290,25 +290,35 @@ export default function NodeConfigurationDialog(props: Props) {
     captureRoiReference, saveAsAsset, clearCropSelection, undoCropSelectionClear, locateRoi
   };
 
+  const runButtonLabel = isShapeMatch
+    ? shapeWorkspaceTab === 'training'
+      ? legacyWorkflow ? text('训练并切换到训练模式', 'Train and switch to training mode')
+        : trainedModelData ? text('重新训练模型', 'Retrain model') : text('训练模型', 'Train model')
+      : text('运行搜索', 'Run search')
+    : text('运行此节点', 'Run this node');
+
   return <>
     <Modal open={open} onCancel={requestClose} mask={{ closable: false }} destroyOnHidden
       afterOpenChange={(visible) => { if (visible && initialTab === 'result') focusResult(); }}
       className={'node-configuration-modal' + (maximized ? ' is-maximized' : '')} width={maximized ? '100vw' : 'min(1680px, calc(100vw - 32px))'} style={{ top: maximized ? 0 : 16 }}
-      title={<div className="node-configuration-title"><NodeCategoryIcon type={catalogItem.type} label={String(node.data.label ?? catalogItem.displayName)} /><span>节点配置 · {String(node.data.label ?? catalogItem.displayName)}</span>
-        {props.onRequestRename && <Button type="text" size="small" aria-label="重命名节点" title="重命名节点（F2）"
+      title={<div className="node-configuration-title"><NodeCategoryIcon type={catalogItem.type} label={String(node.data.label ?? catalogItem.displayName)} /><span>{text('节点配置', 'Node configuration')} · {String(node.data.label ?? catalogItem.displayName)}</span>
+        {props.onRequestRename && <Button type="text" size="small" aria-label={text('重命名节点', 'Rename node')} title={text('重命名节点（F2）', 'Rename node (F2)')}
           onClick={() => props.onRequestRename?.(node.id)}>✎</Button>}
         {catalogMaturity !== 'stable' && <span className={`maturity-badge maturity-${catalogMaturity}`}
-          data-maturity={catalogMaturity} title={maturityTitle(catalogMaturity, 'zh')}>{maturityLabel(catalogMaturity, 'zh')}</span>}
-        <Button className="node-dialog-maximize" size="small" type="text" aria-label={maximized ? '还原窗口' : '最大化窗口'} title={maximized ? '还原窗口' : '最大化窗口'} onClick={() => setMaximized((value) => !value)}>{maximized ? '⤡' : '⤢'}</Button>
+          data-maturity={catalogMaturity} title={maturityTitle(catalogMaturity, lang)}>{maturityLabel(catalogMaturity, lang)}</span>}
+        <Button className="node-dialog-maximize" size="small" type="text" aria-label={maximized ? text('还原窗口', 'Restore window') : text('最大化窗口', 'Maximize window')} title={maximized ? text('还原窗口', 'Restore window') : text('最大化窗口', 'Maximize window')} onClick={() => setMaximized((value) => !value)}>{maximized ? '⤡' : '⤢'}</Button>
       </div>}
       footer={<div className="node-configuration-footer">
-        <span>{dirty ? '修改已暂存；取消或关闭将丢弃本次修改' : '参数与当前流程一致'}{previewBusy ? ' · 测试中' : ''}</span>
+        <span>{dirty ? text('修改已暂存；取消或关闭将丢弃本次修改', 'Changes are staged; Cancel or close discards them') : text('参数与当前流程一致', 'Parameters match the workflow')}{previewBusy ? text(' · 测试中', ' · Testing') : ''}</span>
         <div>
-          <Tooltip title={measurementGeometryConflictMessage || previewBlockedReason || (isShapeMatch && shapeWorkspaceTab === 'training' ? '使用当前显示的训练图像建立模型（Ctrl+Enter）' : shapeSearchBlocked ? '请先训练或重新训练模型' : '使用暂存参数测试此节点，并预热上游输入；不写回流程参数。（Ctrl+Enter）')}>
-            <Button aria-label={isShapeMatch ? shapeWorkspaceTab === 'training' ? legacyWorkflow ? '训练并切换到训练模式' : trainedModelData ? '重新训练模型' : '训练模型' : '运行搜索' : '运行此节点'}
+          <Tooltip title={measurementGeometryConflictMessage || previewBlockedReason || (isShapeMatch && shapeWorkspaceTab === 'training'
+            ? text('使用当前显示的训练图像建立模型（Ctrl+Enter）', 'Build the model from the training image shown (Ctrl+Enter)')
+            : shapeSearchBlocked ? text('请先训练或重新训练模型', 'Train or retrain the model first')
+              : text('使用暂存参数测试此节点，并预热上游输入；不写回流程参数。（Ctrl+Enter）', 'Test this node with the staged parameters and warm up upstream inputs; workflow parameters are not written back. (Ctrl+Enter)'))}>
+            <Button aria-label={runButtonLabel}
               onClick={() => void (isShapeMatch && shapeWorkspaceTab === 'training' ? trainShapeModel() : runPreview())} loading={isShapeMatch && shapeWorkspaceTab === 'training' ? trainingBusy : previewBusy}
               disabled={locked || issues.length > 0 || externalChange || Boolean(previewBlockedReason) || measurementGeometryConflict || connectedRoiImageFrameMismatch || (shapeWorkspaceTab !== 'training' && shapeSearchBlocked) || (isShapeMatch && shapeWorkspaceTab === 'training' && !hasLosslessTrainingImage) || referenceMismatch}>
-              {isShapeMatch ? shapeWorkspaceTab === 'training' ? legacyWorkflow ? '训练并切换到训练模式' : trainedModelData ? '重新训练模型' : '训练模型' : '运行搜索' : '运行此节点'}
+              {runButtonLabel}
             </Button>
           </Tooltip>
           {/* 关闭语义（2026-10-25 复核）：✕/Esc 是"手滑也会碰到"的路径，因此二次确认；
@@ -319,24 +329,26 @@ export default function NodeConfigurationDialog(props: Props) {
               : text('把当前暂存参数应用到同类型节点；应用前可核对差异', 'Apply the current draft parameters to similar nodes; review differences first')}>
             {text(`复制到同类节点（${similarNodeCount}）`, `Copy to similar nodes (${similarNodeCount})`)}
           </Button>
-          <Button onClick={onClose} title={dirty ? '丢弃本次未应用的参数修改并关闭' : '关闭'}>取消</Button><Button type="primary" onClick={apply} disabled={locked || !dirty || issues.length > 0 || externalChange || referenceMismatch || isShapeMatch && !legacyWorkflow && trainingStale} title="应用暂存参数到流程（Ctrl+S）">应用</Button>
+          <Button onClick={onClose} title={dirty ? text('丢弃本次未应用的参数修改并关闭', 'Discard the unapplied parameter changes and close') : text('关闭', 'Close')}>{text('取消', 'Cancel')}</Button>
+          <Button type="primary" onClick={apply} disabled={locked || !dirty || issues.length > 0 || externalChange || referenceMismatch || isShapeMatch && !legacyWorkflow && trainingStale}
+            title={text('应用暂存参数到流程（Ctrl+S）', 'Apply the staged parameters to the workflow (Ctrl+S)')}>{text('应用', 'Apply')}</Button>
         </div>
       </div>}>
-      {externalChange && <Alert type="warning" showIcon title="流程中的节点参数已更新，请关闭后重新打开，避免覆盖其他修改。" />}
+      {externalChange && <Alert type="warning" showIcon title={text('流程中的节点参数已更新，请关闭后重新打开，避免覆盖其他修改。', 'Node parameters in the workflow have changed. Close and reopen this dialog to avoid overwriting other edits.')} />}
       {catalogItem.type === 'image.load' && draft.pathMode !== 'file' && <Button
         size="small" disabled={locked || externalChange || Boolean(previewBlockedReason)}
-        onClick={() => void captureReplayManifest()}>{draft.pathMode === 'manifest' ? '重新生成回放清单' : '生成回放清单'}</Button>}
+        onClick={() => void captureReplayManifest()}>{draft.pathMode === 'manifest' ? text('重新生成回放清单', 'Regenerate replay manifest') : text('生成回放清单', 'Generate replay manifest')}</Button>}
       {['match.template', 'match.feature'].includes(catalogItem.type) && <TemplateAssetPicker
         assetId={typeof draft.templateAssetId === 'string' ? draft.templateAssetId.trim() : ''}
         version={Number(draft.templateAssetVersion ?? 0)}
         disabled={locked}
         onChange={(assetId, version) => setDraft((previous) => ({ ...previous, templateAssetId: assetId, templateAssetVersion: version }))} />}
       <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
-        { key: 'workspace', label: '配置', forceRender: true, children: <>
+        { key: 'workspace', label: text('配置', 'Configure'), forceRender: true, children: <>
           {isShapeMatch
             ? <Tabs className="shape-match-workspace-tabs" activeKey={shapeWorkspaceTab} onChange={changeShapeWorkspaceTab} items={[
-              { key: 'training', label: '模型训练', disabled: locked, children: shapeWorkspaceTab === 'training' ? <NodeConfigurationWorkspace model={view} shapeMode="training" onOpenResourcePanel={props.onOpenResourcePanel} focusParameter={props.focusParameter} /> : null },
-              { key: 'search', label: '搜索推理', disabled: locked, children: shapeWorkspaceTab === 'search' ? <NodeConfigurationWorkspace model={view} shapeMode="search" onOpenResourcePanel={props.onOpenResourcePanel} focusParameter={props.focusParameter} /> : null }
+              { key: 'training', label: text('模型训练', 'Model training'), disabled: locked, children: shapeWorkspaceTab === 'training' ? <NodeConfigurationWorkspace model={view} shapeMode="training" onOpenResourcePanel={props.onOpenResourcePanel} focusParameter={props.focusParameter} /> : null },
+              { key: 'search', label: text('搜索推理', 'Search inference'), disabled: locked, children: shapeWorkspaceTab === 'search' ? <NodeConfigurationWorkspace model={view} shapeMode="search" onOpenResourcePanel={props.onOpenResourcePanel} focusParameter={props.focusParameter} /> : null }
             ]} />
             : <NodeConfigurationWorkspace model={view} onOpenResourcePanel={props.onOpenResourcePanel} focusParameter={props.focusParameter} />}
           <div ref={resultRef} tabIndex={-1} className="node-result-anchor">
@@ -346,17 +358,17 @@ export default function NodeConfigurationDialog(props: Props) {
               expanded={resultExpanded} onExpandedChange={setResultExpanded} requestError={previewError} />
           </div>
         </> },
-        { key: 'details', label: '详细说明', children: <NodeConfigurationDetails model={view} focusPort={props.focusPort} catalog={props.catalogItems} /> }
+        { key: 'details', label: text('详细说明', 'Details'), children: <NodeConfigurationDetails model={view} focusPort={props.focusPort} catalog={props.catalogItems} /> }
       ]} />
     </Modal>
     {/* P0（评审）：✕ / Esc 丢弃未应用修改前的确认（“取消”按钮保持直接废弃语义） */}
-    <Modal open={discardOpen} title="放弃未应用的参数修改？" width={440} centered
+    <Modal open={discardOpen} title={text('放弃未应用的参数修改？', 'Discard unapplied parameter changes?')} width={440} centered
       onCancel={() => setDiscardOpen(false)}
       footer={[
-        <Button key="edit" onClick={() => setDiscardOpen(false)}>继续编辑</Button>,
-        <Button key="discard" danger onClick={() => { setDiscardOpen(false); onClose(); }}>放弃修改</Button>
+        <Button key="edit" onClick={() => setDiscardOpen(false)}>{text('继续编辑', 'Keep editing')}</Button>,
+        <Button key="discard" danger onClick={() => { setDiscardOpen(false); onClose(); }}>{text('放弃修改', 'Discard changes')}</Button>
       ]}>
-      <p className="node-discard-hint">当前有 {changedCount} 项参数修改尚未“应用”，关闭弹窗后将被丢弃。若要保留，请返回并点击“应用”。</p>
+      <p className="node-discard-hint">{text(`当前有 ${changedCount} 项参数修改尚未“应用”，关闭弹窗后将被丢弃。若要保留，请返回并点击“应用”。`, `${changedCount} parameter change(s) have not been applied and will be lost when this dialog closes. To keep them, go back and click Apply.`)}</p>
     </Modal>
     {reuseOpen && props.onApplyToNodes && <ParameterReuseDialog
       open

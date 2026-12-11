@@ -144,6 +144,9 @@ const exact: Record<string, AlarmGuidance> = {
   }
 };
 
+/** 已知错误/告警代码列表：供命令面板检索复用，避免再维护一份会漂移的静态表。 */
+export const ALARM_GUIDANCE_CODES = Object.keys(exact);
+
 /** 精确匹配 → 前缀兜底 → 通用建议；大小写与首尾空白不敏感。 */
 export function alarmGuidance(code: string): AlarmGuidance {
   const normalized = code.trim().toUpperCase();

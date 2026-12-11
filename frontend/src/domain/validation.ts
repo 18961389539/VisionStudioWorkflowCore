@@ -1,3 +1,4 @@
+import { isCanvasAnnotation } from './canvasAnnotations';
 import { isPortRequired } from './portRequirements';
 import { validateParameterValues } from './parameterValidation';
 import { validateNodeConfiguration } from '../editor/nodeConfigurationState';
@@ -312,6 +313,15 @@ export function validateWorkflow(nodes: Node[], catalog: NodeCatalogItem[], edge
   }
 
   return issues;
+}
+
+/**
+ * 运行前预检：只保留阻断级错误，并忽略画布便签/分组。
+ * 与手动“校验”共用同一套规则，避免运行入口出现另一套判定。
+ */
+export function blockingRunIssues(nodes: Node[], catalog: NodeCatalogItem[], edges: Edge[]): WorkflowIssue[] {
+  return validateWorkflow(nodes.filter((node) => !isCanvasAnnotation(node)), catalog, edges)
+    .filter((issue) => issue.severity === 'error');
 }
 
 /** 把 /api/validate 的单条编译错误转成可定位的问题项（尽量解析引用的节点/连线）。 */

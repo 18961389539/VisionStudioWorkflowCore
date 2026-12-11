@@ -7,6 +7,9 @@ namespace VisionStudio.Api.Endpoints;
 /// <summary>操作员呼叫工程师 / 交接班备注的请求体。</summary>
 public sealed record OperatorCallRequest(string? Message = null, string? StationId = null);
 
+/// <summary>新增一条工位交接班备注；写入人由服务端从登录身份取得。</summary>
+public sealed record HandoffNoteRequest(string? StationId = null, string? Note = null, string? Shift = null);
+
 public static class ProductionEndpoints
 {
     public static IEndpointRouteBuilder MapProductionEndpoints(this IEndpointRouteBuilder app)
@@ -159,6 +162,23 @@ public static class ProductionEndpoints
             await alarms.RecoverAsync("OPERATOR-CALL", source, ct);
             return Results.NoContent();
         }).RequireOperator("alarm.operator-call.resolve", "alarm");
+
+        // 交接班备注按工位持久化（2026-12-11）：此前只写 kiosk 的 localStorage，换班换设备即丢失，
+        // 工程师也看不到上一班留下的异常与待办。读取允许所有站点只读角色，写入记录操作者与时间。
+        app.MapGet("/api/production/handoff-notes", async (string? stationId, int? take, OperatorHandoffNoteStore notes, CancellationToken ct) =>
+            Results.Ok(await notes.ListAsync(stationId, take ?? 20, ct)))
+            .Produces<IReadOnlyList<OperatorHandoffNoteRecord>>()
+            .RequireAuthorization(SecurityPolicies.StationRead)
+            .WithServiceUsageAudit("handoff.read", "production");
+
+        app.MapPost("/api/production/handoff-notes", async (HandoffNoteRequest request, HttpContext http,
+            OperatorHandoffNoteStore notes, CancellationToken ct) =>
+        {
+            AuditContext.SetTarget(http, request.StationId);
+            var record = await notes.CreateAsync(request.StationId, request.Note ?? string.Empty, request.Shift,
+                http.User.Identity?.Name ?? string.Empty, ct);
+            return Results.Ok(record);
+        }).Produces<OperatorHandoffNoteRecord>().RequireOperator("handoff.create", "production");
 
         // --- 本机多工位并行生产端点 ---
 

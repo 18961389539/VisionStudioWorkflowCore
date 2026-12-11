@@ -59,11 +59,20 @@
 .operator-handoff-note strong { color: var(--vs-text-2); font-size: 14px; }
 .operator-handoff-note span { overflow-wrap: anywhere; }
 .operator-handoff-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.operator-handoff-history { list-style: none; display: grid; gap: 10px; margin: 0; padding: 0; max-height: 60vh; overflow: auto; }
+.operator-handoff-history li { display: grid; gap: 3px; padding-bottom: 8px; border-bottom: 1px solid var(--vs-border-panel); overflow-wrap: anywhere; }
 /* kiosk 是触摸屏：告警确认与呼叫按钮必须 ≥48px，避免戴手套/远距离误触 */
 .is-kiosk .operator-handoff-bar button, .is-kiosk .operator-alarm-queue button { min-height: 48px; min-width: 48px; font-size: 16px; padding-inline: 20px; }
 .is-kiosk .operator-widget button { min-height: 44px; font-size: 15px; padding-inline: 12px; }
 .operator-alarm-queue ul { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
 .operator-alarm-queue li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; border-top: 1px solid var(--vs-border-panel); padding-top: 8px; }
 .operator-alarm-message { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; overflow-wrap: anywhere; }
+.operator-alarm-queue-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; border-top: 1px solid var(--vs-border-panel); padding-top: 8px; }
+.operator-alarm-recent { display: grid; gap: 6px; border-top: 1px dashed var(--vs-border-panel); padding-top: 8px; }
+.operator-alarm-recent > strong { font-size: 12px; color: var(--vs-text-3); }
+.operator-alarm-recent ul { gap: 4px; }
+.operator-alarm-recent li { border-top: none; padding-top: 0; }
+.is-kiosk .operator-alarm-queue-more, .is-kiosk .operator-alarm-recent { font-size: 15px; }
+.is-kiosk .operator-alarm-recent > strong { font-size: 15px; }
 .station-rollout-progress { margin-top: 5px; padding-top: 4px; border-top: 1px solid var(--vs-border-panel); }
 .station-rollout-filter { min-width: 132px; }

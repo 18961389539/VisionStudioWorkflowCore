@@ -67,6 +67,8 @@ export type EditorPanelsProps = {
   validationRecipeTarget?: { jobId: string; version: number };
   onOpenValidation?: (workflow?: WorkflowPayload, target?: { jobId: string; version: number }) => void;
   onCloseValidation?: () => void;
+  /** 数据集验证结果行 → 追溯：打开对应运行的图像与节点结果。 */
+  onOpenTrace?: (runId: string) => void;
   tuningOpen: boolean;
   setTuningOpen: (value: boolean) => void;
   catalog: NodeCatalogItem[];
@@ -105,7 +107,7 @@ export default memo(function EditorPanels({
   jobsOpen, setJobsOpen, workflowPayload, prepareWorkflowChange, applyResult,
   tracesOpen, setTracesOpen, traceRunId, setTraceRunId, onSelectNode,
   modelPackagesOpen, setModelPackagesOpen, modelAssetsOpen, setModelAssetsOpen,
-  validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget, onOpenValidation, onCloseValidation,
+  validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget, onOpenValidation, onCloseValidation, onOpenTrace,
   tuningOpen, setTuningOpen, catalog, selectedId, messageApi,
   modulesOpen, setModulesOpen, insertModule, upgradeSelectedModule,
   productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, onOpenProduction, onCloseProduction,
@@ -135,7 +137,7 @@ export default memo(function EditorPanels({
       <LazyPanel open={modelPackagesOpen} label="模型包" onClose={() => setModelPackagesOpen(false)}><ModelPackagePanel open onClose={() => setModelPackagesOpen(false)} /></LazyPanel>
       <LazyPanel open={modelAssetsOpen} label="模型资产" onClose={() => setModelAssetsOpen(false)}><ModelAssetPanel open onClose={() => setModelAssetsOpen(false)} /></LazyPanel>
       <LazyPanel open={validationOpen} label="数据集验证" onClose={onCloseValidation ?? (() => setValidationOpen(false))}><DatasetValidationPanel open onClose={onCloseValidation ?? (() => setValidationOpen(false))} currentWorkflow={workflowPayload}
-        initialWorkflow={validationWorkflow} autoLinkRecipe={validationRecipeTarget} /></LazyPanel>
+        initialWorkflow={validationWorkflow} autoLinkRecipe={validationRecipeTarget} onOpenTrace={onOpenTrace} /></LazyPanel>
       <LazyPanel open={tuningOpen} label="参数调优" onClose={() => setTuningOpen(false)}><ParameterTuningPanel open onClose={() => setTuningOpen(false)} currentWorkflow={workflowPayload} catalog={catalog} initialNodeId={selectedId} prepareWorkflowChange={prepareWorkflowChange} onApplied={() => { setTuningOpen(false); messageApi.success('已将调优后的候选方案应用到设计器'); }} /></LazyPanel>
       <LazyPanel open={modulesOpen} label="流程模块" onClose={() => setModulesOpen(false)}><WorkflowModulePanel open onClose={() => setModulesOpen(false)} currentWorkflow={workflowPayload} selectedNodeId={selectedId} selectedNodeType={selectedTypeKey} prepareWorkflowChange={prepareWorkflowChange} onInsertModule={insertModule} onUpgradeSelected={upgradeSelectedModule} /></LazyPanel>
       <LazyPanel open={productionOpen} label="生产运行" onClose={onCloseProduction ?? (() => setProductionOpen(false))}><ProductionPanel open

@@ -251,3 +251,22 @@ internal sealed class DurableCounterEventConfiguration : IEntityTypeConfiguratio
         b.HasIndex(x => new { x.WorkflowId, x.CounterId, x.Seq }).HasDatabaseName("ix_durable_counter_events_latest").IsDescending(false, false, true);
     }
 }
+
+internal sealed class OperatorHandoffNoteConfiguration : IEntityTypeConfiguration<OperatorHandoffNoteEntity>
+{
+    public void Configure(EntityTypeBuilder<OperatorHandoffNoteEntity> b)
+    {
+        b.ToTable("operator_handoff_notes");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.StationId).HasColumnName("station_id");
+        b.Property(x => x.Note).HasColumnName("note");
+        b.Property(x => x.Shift).HasColumnName("shift");
+        b.Property(x => x.CreatedBy).HasColumnName("created_by");
+        b.Property(x => x.CreatedAt).HasColumnName("created_at");
+
+        b.HasIndex(x => new { x.StationId, x.CreatedAt })
+            .HasDatabaseName("ix_operator_handoff_notes_station_created_at")
+            .IsDescending(false, true);
+    }
+}

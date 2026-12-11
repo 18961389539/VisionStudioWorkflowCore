@@ -1,0 +1,14 @@
+/* 接相机首日引导：随 CameraPanel 懒加载，避免进入首屏 index.css。 */
+.camera-onboarding { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--vs-border-frame); border-radius: 8px; background: var(--vs-bg-card); }
+.camera-onboarding-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.camera-onboarding ol { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0; padding: 0; }
+.camera-onboarding li { display: flex; gap: 7px; min-width: 0; padding: 7px 8px; border: 1px solid var(--vs-border-panel); border-radius: 6px; }
+.camera-onboarding li[data-done="true"] { opacity: .68; }
+.camera-onboarding li[data-current="true"] { border-color: var(--vs-accent); background: var(--vs-accent-soft); }
+.camera-onboarding-index { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 9px; background: var(--vs-bg-track); color: var(--vs-text-4); font-size: 11px; font-weight: 600; }
+.camera-onboarding li[data-done="true"] .camera-onboarding-index { background: var(--vs-accent); color: var(--vs-bg-card); }
+.camera-onboarding li > div { display: grid; gap: 2px; min-width: 0; }
+.camera-onboarding li strong { font-size: 12px; color: var(--vs-text-2); }
+.camera-onboarding li span { font-size: 11px; line-height: 1.45; color: var(--vs-text-5); }
+.camera-onboarding-actions { display: flex; justify-content: flex-end; }
+@media (max-width: 900px) { .camera-onboarding ol { grid-template-columns: 1fr 1fr; } }

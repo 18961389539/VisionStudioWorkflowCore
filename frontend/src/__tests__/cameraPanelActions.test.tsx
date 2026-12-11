@@ -253,6 +253,22 @@ describe('CameraPanel 设备命令与参数错误', () => {
     expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/cameras/virtual-1/settings' && init?.method === 'PUT')).toBe(true);
   });
 
+  it('接相机引导按真实设备状态推进，而不是手动勾选', async () => {
+    window.localStorage.removeItem('visionstudio.camera.guide.dismissed');
+    const closed = {
+      ...camera,
+      state: 'Closed',
+      acquisition: { ...camera.acquisition, acquisitionState: 'Stopped', lastSequence: 0 }
+    };
+    const { fetchMock } = mount((url) => url === '/api/cameras' ? Promise.resolve(json([closed])) : undefined);
+
+    expect(await screen.findByText('接相机：4 步看到第一张图')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /下一步：打开设备/ }));
+    await flush();
+
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/cameras/virtual-1/open' && init?.method === 'POST')).toBe(true);
+  });
+
   it('运行期掉线信息直接显示在采集页', async () => {
     mount((url) => {
       if (url === '/api/cameras') {

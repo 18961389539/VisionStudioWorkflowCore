@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DatasetValidationPanel from '../components/DatasetValidationPanel';
+import type { ValidationRunRecord } from '../domain/types';
 import { deferred, jsonResponse, tuningDataset, tuningRun, tuningWorkflow } from './fixtures/tuning';
 
 const flush = async () => { await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); }); };
@@ -150,6 +151,97 @@ describe('dataset validation panel', () => {
     await waitFor(() => expect(linkBody).toEqual({ validationRunId: 'recipe-run' }));
     expect(startBody).toEqual({ sourceWorkflowRunId: 'designer-current', workflow: tuningWorkflow });
     expect(await screen.findByText('V2 验证通过并已自动关联')).toBeInTheDocument();
+  });
+
+  it('按误判筛选结果并可从行内打开对应验证运行', async () => {
+    const run: ValidationRunRecord = {
+      ...tuningRun('A', 'run-x'),
+      results: [
+        {
+          runId: 'run-x', itemId: 'bad', sourceKind: 'TRACE', sourceRef: 'trace-source-bad',
+          expectedDisposition: 'NG', actualDisposition: 'OK', classification: 'FALSE_OK',
+          replayRunId: 'trace-replay-bad', success: true, durationMs: 1.5, failedNodeIds: [], completedAt: ''
+        },
+        {
+          runId: 'run-x', itemId: 'err', sourceKind: 'MEDIA', sourceRef: 'media/err.png',
+          expectedDisposition: 'OK', actualDisposition: 'ERROR', classification: 'ERROR',
+          replayRunId: null, success: false, durationMs: 0, failedNodeIds: ['n1'], error: 'load failed', completedAt: ''
+        },
+        {
+          runId: 'run-x', itemId: 'good', sourceKind: 'TRACE', sourceRef: 'trace-good',
+          expectedDisposition: 'OK', actualDisposition: 'OK', classification: 'TRUE_OK',
+          replayRunId: 'trace-replay-good', success: true, durationMs: 1, failedNodeIds: [], completedAt: ''
+        }
+      ]
+    };
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/validation/datasets') return Promise.resolve(jsonResponse([tuningDataset('A').dataset]));
+      if (url === '/api/traces?take=500' || url === '/api/media/items?take=500') return Promise.resolve(jsonResponse([]));
+      if (url === '/api/validation/datasets/A') return Promise.resolve(jsonResponse(tuningDataset('A')));
+      if (url === '/api/validation/datasets/A/runs') return Promise.resolve(jsonResponse([run]));
+      if (url === '/api/validation/runs/run-x?includeResults=true') return Promise.resolve(jsonResponse(run));
+      return Promise.resolve(jsonResponse({}));
+    }));
+    const onOpenTrace = vi.fn();
+    render(<DatasetValidationPanel open onClose={() => undefined} onOpenTrace={onOpenTrace} />);
+    await flush();
+
+    expect(await screen.findByText('结果明细')).toBeInTheDocument();
+    expect(screen.getByText('media/err.png')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('仅误判'));
+    await flush();
+    expect(screen.getByText('误判为合格')).toBeInTheDocument();
+    expect(screen.queryByText('media/err.png')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看图像与结果' }));
+    expect(onOpenTrace).toHaveBeenCalledWith('trace-replay-bad');
+
+    fireEvent.click(screen.getByText('仅错误'));
+    await flush();
+    expect(screen.getByText('media/err.png')).toBeInTheDocument();
+    expect(screen.queryByText('误判为合格')).toBeNull();
+  });
+
+  it('支持按标签筛选并批量设置预期标签', async () => {
+    const detail = tuningDataset('A');
+    detail.items = [
+      { ...detail.items[0], itemId: 'item-1', displayName: 'bad-1', expectedDisposition: 'NG', replayReady: false },
+      { ...detail.items[0], itemId: 'item-2', displayName: 'bad-2', expectedDisposition: 'OK', replayReady: true }
+    ];
+    const putCalls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/validation/datasets') return Promise.resolve(jsonResponse([detail.dataset]));
+      if (url === '/api/traces?take=500' || url === '/api/media/items?take=500') return Promise.resolve(jsonResponse([]));
+      if (url === '/api/validation/datasets/A/runs') return Promise.resolve(jsonResponse([]));
+      if (url === '/api/validation/datasets/A') return Promise.resolve(jsonResponse(detail));
+      if (url.startsWith('/api/validation/datasets/A/items/') && init?.method === 'PUT') {
+        putCalls.push(url);
+        return Promise.resolve(jsonResponse(detail));
+      }
+      return Promise.resolve(jsonResponse({}));
+    }));
+
+    render(<DatasetValidationPanel open onClose={() => undefined} />);
+    await flush();
+
+    expect(await screen.findByText('bad-1')).toBeInTheDocument();
+    expect(screen.getByText('bad-2')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('不可回放'));
+    await flush();
+    expect(screen.getByText('bad-1')).toBeInTheDocument();
+    expect(screen.queryByText('bad-2')).toBeNull();
+
+    const itemsCard = screen.getByText('已标注数据集').closest('.ant-card') as HTMLElement;
+    const rowCheckbox = within(itemsCard).getAllByRole('checkbox')[1];
+    fireEvent.click(rowCheckbox);
+    expect(await screen.findByText('已选 1 个')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /批量设标签/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /应\s*用/ }));
+
+    await waitFor(() => expect(putCalls).toContain('/api/validation/datasets/A/items/item-1'));
   });
 
   it('批量验证从运行中变为完成时弹出完成提醒', async () => {

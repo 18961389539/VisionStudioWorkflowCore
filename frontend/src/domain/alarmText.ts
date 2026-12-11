@@ -12,6 +12,10 @@ const text = (zh: string, en: string): Bilingual => ({ zh, en });
 
 const entries = {
   queueTitle: text('最近待确认告警', 'Latest pending alarms'),
+  queueViewAll: text('查看全部 {count} 条', 'View all {count}'),
+  queueCollapse: text('收起', 'Collapse'),
+  queueShowingTop: text('当前仅显示最近 {shown} 条，共 {total} 条。', 'Showing the latest {shown} of {total}.'),
+  recentAcks: text('最近确认（2 分钟内可撤销）', 'Recently acknowledged (undo within 2 minutes)'),
   severityCritical: text('严重', 'Critical'),
   severityError: text('错误', 'Error'),
   severityWarning: text('警告', 'Warning'),
@@ -21,6 +25,7 @@ const entries = {
   queueUnverified: text('待确认告警尚未核实', 'Pending alarms are unverified'),
   retryRead: text('重试读取', 'Retry'),
   ack: text('确认', 'Acknowledge'),
+  cancel: text('取消', 'Cancel'),
   ackAria: text('确认告警 {message}', 'Acknowledge alarm {message}'),
   ackHint: text('确认会记录当前账号与时间，可在审计中追溯', 'Acknowledging records your account and time in the audit trail'),
   ackedAt: text('已确认 {time}', 'Acked {time}'),
@@ -45,6 +50,11 @@ export function alarmText(lang: Lang) {
   const pick = (value: Bilingual) => value[lang];
   return {
     queueTitle: pick(entries.queueTitle),
+    queueViewAll: (count: number) => pick(entries.queueViewAll).replace('{count}', String(count)),
+    queueCollapse: pick(entries.queueCollapse),
+    queueShowingTop: (shown: number, total: number) => pick(entries.queueShowingTop)
+      .replace('{shown}', String(shown)).replace('{total}', String(total)),
+    recentAcks: pick(entries.recentAcks),
     severityCritical: pick(entries.severityCritical),
     severityError: pick(entries.severityError),
     severityWarning: pick(entries.severityWarning),
@@ -54,6 +64,7 @@ export function alarmText(lang: Lang) {
     queueUnverified: pick(entries.queueUnverified),
     retryRead: pick(entries.retryRead),
     ack: pick(entries.ack),
+    cancel: pick(entries.cancel),
     ackAria: (message: string) => pick(entries.ackAria).replace('{message}', message),
     ackHint: pick(entries.ackHint),
     ackedAt: (time: string) => pick(entries.ackedAt).replace('{time}', time),

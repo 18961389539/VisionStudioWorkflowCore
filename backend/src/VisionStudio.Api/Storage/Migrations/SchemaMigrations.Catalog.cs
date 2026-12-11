@@ -86,7 +86,10 @@ public sealed partial class SqliteSchemaMigrationRunner
         // 写入端改为统一大写后，查询端可直接等值比较走索引；这里把历史行一次性归一，
         // 否则旧的小写行会在改造后从此查不到（比慢更糟）。
         new(42, "Normalize run trace disposition casing", NormalizeTraceDispositionSql,
-            checksumSeed: "run_traces.disposition upper-cased")
+            checksumSeed: "run_traces.disposition upper-cased"),
+        // 2026-12-11：交接班备注从 kiosk 本地存储迁到工位级持久化，换班/换设备仍可见。
+        new(43, "Operator handoff notes", OperatorHandoffNoteSchemaSql,
+            checksumSeed: "operator_handoff_notes + ix_operator_handoff_notes_station_created_at")
     ];
 
     private sealed class Migration
