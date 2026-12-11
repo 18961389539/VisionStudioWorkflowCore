@@ -175,7 +175,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
         aria-label={item.displayName} title={item.description ? `${item.displayName}\n${item.description}` : item.displayName}
         onClick={() => select(item.type)} onDoubleClick={() => add(item)}
         onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add(item); } }}>
-        <NodeCategoryIcon type={item.type} /><span className="toolbox-item-copy"><span className="toolbox-item-name"><Highlight text={item.displayName} query={query} /></span>
+        <NodeCategoryIcon type={item.type} label={item.displayName} /><span className="toolbox-item-copy"><span className="toolbox-item-name"><Highlight text={item.displayName} query={query} /></span>
           {(keyword || connection) && <small className="toolbox-item-purpose">{purpose}</small>}
         </span>
         {maturity !== 'stable' && <span className={`maturity-badge maturity-${maturity}`} data-maturity={maturity}
@@ -253,7 +253,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       </>}
     </div>
     {selected && selectedVisible && <section className="toolbox-detail" aria-label={text('节点详情', 'Node details')}>
-      <div className="toolbox-detail-heading"><NodeCategoryIcon type={selected.type} /><strong>{selected.displayName}</strong><button type="button" className="toolbox-close" aria-label={text('关闭节点详情', 'Close node details')} onClick={() => setSelectedType(undefined)}>×</button></div>
+      <div className="toolbox-detail-heading"><NodeCategoryIcon type={selected.type} label={selected.displayName} /><strong>{selected.displayName}</strong><button type="button" className="toolbox-close" aria-label={text('关闭节点详情', 'Close node details')} onClick={() => setSelectedType(undefined)}>×</button></div>
       <code>{selected.type}</code>
       <NodeDescription text={selected.description || text('添加到画布后，双击节点打开配置弹窗。', 'Add to canvas, then double-click the node to configure it.')} />
       <NodeUsageHints type={selected.type} catalog={catalog} />

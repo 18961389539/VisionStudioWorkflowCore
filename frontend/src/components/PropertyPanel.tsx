@@ -502,6 +502,17 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     const changedInSession = changedNames.has(parameter.name);
     const focused = focusedParameter === parameter.name;
     const help = parameterHelp(catalogItem.type, parameter.name);
+    // 参考性说明（描述 + 典型值/影响/失败后果）收进 ? 悬停提示，面板里只留必填、改动、错误这些状态信息。
+    const helpTooltip = parameter.description || help ? (
+      <div className="property-help-tooltip">
+        {parameter.description && <div>{parameter.description}</div>}
+        {help && <div className="property-param-help">
+          <span><strong>{text('典型值', 'Typical')}</strong>{lang === 'en' ? help.typical.en : help.typical.zh}</span>
+          <span><strong>{text('影响', 'Impact')}</strong>{lang === 'en' ? help.impact.en : help.impact.zh}</span>
+          <span><strong>{text('失败后果', 'If wrong')}</strong>{lang === 'en' ? help.failure.en : help.failure.zh}</span>
+        </div>}
+      </div>
+    ) : null;
     return (
       <div className={`property-row${wide ? ' wide' : ''}`} key={parameter.name} data-parameter={parameter.name}
         style={focused ? { outline: '2px solid var(--vs-accent)', outlineOffset: -2, borderRadius: 4, background: 'var(--vs-accent-soft)' } : undefined}>
@@ -511,7 +522,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
               {parameter.label}{parameter.unit ? ` (${parameter.unit})` : ''}
             </span>
             {isRequiredParameter(parameter) && <em className="property-required">{text('必填', 'Required')}</em>}
-            {parameter.description && <Tooltip title={parameter.description} trigger={['hover', 'focus']}>
+            {helpTooltip && <Tooltip title={helpTooltip} trigger={['hover', 'focus']}>
               <button type="button" className="property-help" aria-label={`${parameter.label}说明`}>?</button>
             </Tooltip>}
             {(isModified || changedInSession) && (
@@ -541,12 +552,6 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
             disabled={disabled} onClick={() => onOpenResourcePanel(resourceKind)}>
             {resourcePanelLabel[resourceKind]}
           </Button>}
-          {parameter.variantParameter === parameter.name && parameter.description && <p className="roi-polygon-note">{parameter.description}</p>}
-          {help && <p className="property-param-help">
-            <span><strong>{text('典型值', 'Typical')}</strong>{lang === 'en' ? help.typical.en : help.typical.zh}</span>
-            <span><strong>{text('影响', 'Impact')}</strong>{lang === 'en' ? help.impact.en : help.impact.zh}</span>
-            <span><strong>{text('失败后果', 'If wrong')}</strong>{lang === 'en' ? help.failure.en : help.failure.zh}</span>
-          </p>}
           {issue && <div style={{ color: 'var(--vs-text-danger)', fontSize: 11, lineHeight: 1.45 }}>{issue}</div>}
         </div>
       </div>

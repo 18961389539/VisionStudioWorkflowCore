@@ -6,12 +6,14 @@ export type { TaskScene };
 
 export type NodeCategory = 'acquisition' | 'preprocess' | 'feature' | 'measurement' | 'geometry' | 'calibration' | 'coordinate' | 'flow' | 'device' | 'robot' | 'script' | 'plugin';
 export type PortRecommendation = { dataType: string; direction: 'source' | 'target' };
+// 12 个类别各占一色（2026-12-11 P2）：此前 measurement=geometry、calibration=coordinate、
+// device=robot 三对同色且在工具箱里相邻分组，颜色编码扫视时失效。
 const categories: Record<NodeCategory, { order: number; color: string }> = {
   acquisition: { order: 0, color: '#52a9dc' }, preprocess: { order: 1, color: '#54b6ad' },
   feature: { order: 2, color: '#7896e8' }, measurement: { order: 3, color: '#c49a54' },
-  geometry: { order: 4, color: '#c49a54' }, calibration: { order: 5, color: '#b48ad7' },
-  coordinate: { order: 6, color: '#b48ad7' }, flow: { order: 7, color: '#9e8cde' },
-  device: { order: 8, color: '#cd8d73' }, robot: { order: 9, color: '#cd8d73' },
+  geometry: { order: 4, color: '#c46f8b' }, calibration: { order: 5, color: '#b48ad7' },
+  coordinate: { order: 6, color: '#79a85c' }, flow: { order: 7, color: '#9e8cde' },
+  device: { order: 8, color: '#cd8d73' }, robot: { order: 9, color: '#b06aa5' },
   script: { order: 10, color: '#c9a86a' }, plugin: { order: 11, color: '#8e9baa' }
 };
 export function nodeCategory(type: string): NodeCategory {

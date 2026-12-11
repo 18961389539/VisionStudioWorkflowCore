@@ -1,5 +1,4 @@
 import { nodeCategory } from '../editor/toolboxModel';
-import { nodeIconCodes } from '../generated/nodeIconCodes';
 
 type NodeIconName =
   | 'camera' | 'image' | 'sparkles' | 'layers' | 'sliders' | 'threshold' | 'histogram' | 'blur'
@@ -9,7 +8,8 @@ type NodeIconName =
   | 'region' | 'hull' | 'boundary' | 'skeleton' | 'detections' | 'grid' | 'axes' | 'transform'
   | 'branch' | 'switch' | 'merge' | 'parallel' | 'loop' | 'delay' | 'retry' | 'check' | 'number'
   | 'device' | 'deviceRead' | 'deviceWrite' | 'robot' | 'robotPose' | 'robotMove' | 'puzzle' | 'file' | 'surface'
-  | 'log' | 'stop' | 'stitch' | 'marker' | 'denoise' | 'cluster' | 'code';
+  | 'log' | 'stop' | 'stitch' | 'marker' | 'denoise' | 'cluster' | 'code' | 'database' | 'network' | 'exit'
+  | 'dotgrid' | 'stereo' | 'plane' | 'heatmap' | 'trend' | 'export' | 'wave' | 'alert' | 'conveyor';
 
 const glyphs: Record<NodeIconName, string[]> = {
   camera: ['M3 7h4l2-3h6l2 3h4v13H3z', 'M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0'],
@@ -41,9 +41,9 @@ const glyphs: Record<NodeIconName, string[]> = {
   corner: ['M5 19V5h14', 'm8 16 8-8'],
   crosshair: ['M3 12h18M12 3v18', 'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z'],
   compare: ['M4 5h7v14H4zM13 5h7v14h-7z', 'M7 8v8M16 8v8'],
-  barcode: ['M4 5v14M7 5v14M11 5v14M14 5v14M17 5v14M20 5v14'],
+  barcode: ['M4 5v14M8 5v14M12 5v14M16 5v14M20 5v14'],
   text: ['M4 5h16M12 5v14M8 19h8', 'M6 9h3M15 9h3'],
-  inference: ['M8 3v3M16 3v3M8 18v3M16 18v3M3 8h3M3 16h3M18 8h3M18 16h3', 'M7 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z', 'M9 10h2v4H9zM14 10h2v4h-2z'],
+  inference: ['M8 3v3M16 3v3M8 18v3M16 18v3M3 8h3M3 16h3M18 8h3M18 16h3', 'M7 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z', 'M10 12h.01M14 12h.01'],
   contour: ['M4 7c2-3 4 1 6-1s4-3 5 0 4 0 5 3-2 4-1 6-3 5-5 3-4 2-6 0-5-2-4-5-2-4 0-6z', 'M8 12h.01'],
   region: ['M4 5h16v14H4z', 'M7 8h10v8H7z'],
   hull: ['M4 18 6 7l6-3 8 6-2 9-9 2z', 'M6 7l12 12M12 4l-3 17'],
@@ -77,21 +77,42 @@ const glyphs: Record<NodeIconName, string[]> = {
   marker: ['M8 4h8v8zM8 10l4-4 4 4-4 8z', 'M12 10h.01M7 21h10'],
   denoise: ['M4 4h16v16H4z', 'M6 6h12v12H6z', 'M8 8h.01M16 16h.01'],
   cluster: ['M12 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 9a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM19 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', 'M12 7c3 0 5 2 7 6M5 13c2 1 4 1 7 0M20 17c-2 1-4 1-6 1'],
-  code: ['M8 6 3 12l5 6', 'M16 6l5 6-5 6', 'M14 4l-4 16']
+  code: ['M8 6 3 12l5 6', 'M16 6l5 6-5 6', 'M14 4l-4 16'],
+  database: ['M3 5a9 3 0 1 0 18 0a9 3 0 1 0-18 0z', 'M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5', 'M3 12c0 1.7 4 3 9 3s9-1.3 9-3'],
+  network: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M3 12h18', 'M12 3c-2.5 2.7-4 5.7-4 9s1.5 6.3 4 9c2.5-2.7 4-5.7 4-9s-1.5-6.3-4-9z'],
+  exit: ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'm16 17 5-5-5-5', 'M21 12H9'],
+  // 点阵（9 个圆点）：标定板检测的名字就是"点阵"，与线条网格 silhouette 直接区分。
+  dotgrid: ['M5 5h.01M12 5h.01M19 5h.01M5 12h.01M12 12h.01M19 12h.01M5 19h.01M12 19h.01M19 19h.01'],
+  // 双镜头：两个带中心点的圆并排 = 双相机外参（A→B 相对位姿）。
+  stereo: ['M3 12a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0', 'M14 12a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0', 'M6.5 12h.01M17.5 12h.01'],
+  // 斜平面（平行四边形）：图像坐标 → 平面目标系的单应映射。
+  plane: ['M3 17l6-10h12l-6 10z'],
+  // 画框内散布的点：缺陷在画面上的空间分布（热力图）。
+  heatmap: ['M4 4h16v16H4z', 'M9 9h.01M15 10.5h.01M11 14.5h.01M15.5 16.5h.01'],
+  // 上升折线 + 基线：SPC 趋势与控制限（与 edge 的裸折线、axes 的 L 轴区分）。
+  trend: ['M3 16l5-5 4 3 6-8', 'M3 20h18'],
+  // 下载箭头 + 托盘：数据集/结果导出。
+  export: ['M12 3v11', 'm7 9.5 5 5 5-5', 'M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'],
+  // 正弦波：频域（FFT）滤波。
+  wave: ['M2 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0'],
+  // 警告三角：异常分数判定。
+  alert: ['m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z', 'M12 9v4', 'M12 17h.01'],
+  // 传送带（滚筒 + 带面 + 带上物件）：编码器位置换算。
+  conveyor: ['M4 14.5h16', 'M3.5 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0', 'M15.5 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0', 'M9 8.5h6v6H9z']
 };
 
 const exactIcons: Record<string, NodeIconName> = {
   'image.filter': 'blur', 'text.validate': 'text',
-  'image.load': 'file',
+  'image.load': 'image',
   'image.acquire': 'camera', 'camera.syncCapture': 'camera', 'image.synthetic': 'sparkles', 'frameset.image': 'layers',
   'image.grayscale': 'image', 'image.channel': 'sliders', 'image.morphology': 'region',
   'image.threshold': 'threshold', 'image.threshold.adaptive': 'threshold', 'image.threshold.otsu': 'histogram',
   'image.blur.gaussian': 'blur', 'image.blur.median': 'blur', 'image.crop': 'crop', 'image.resize': 'resize',
   'image.rotate': 'rotate', 'image.perspective': 'perspective', 'image.register': 'target', 'image.warpAffine': 'transform',
   'image.undistort': 'lens', 'image.reduceDomain': 'mask', 'image.difference': 'difference', 'image.flatFieldCorrect': 'light',
-  'image.dynamicThreshold': 'threshold', 'image.colorConvert': 'palette', 'image.contrastNormalize': 'histogram',
+  'image.dynamicThreshold': 'threshold', 'image.colorConvert': 'palette', 'image.contrastNormalize': 'sliders',
   'image.denoise': 'denoise', 'image.stitch': 'stitch', 'color.classify': 'cluster', 'recognition.aruco': 'marker',
-  'image.convolve': 'grid', 'image.fftFilter': 'histogram',
+  'image.convolve': 'grid', 'image.fftFilter': 'wave',
   'script.csharp': 'code',
   'image.illuminationNormalize': 'light', 'image.sharpen': 'sharpen', 'image.topHat': 'sparkles',
   'image.bottomHat': 'blur', 'image.morphGradient': 'edge',
@@ -104,10 +125,11 @@ const exactIcons: Record<string, NodeIconName> = {
   'feature.edge': 'edge', 'feature.edgeSubpixel': 'edge', 'feature.circle': 'circle', 'feature.line': 'line',
   'match.template': 'target', 'match.shape': 'target', 'match.feature': 'target', 'roi.transform': 'transform',
   'tolerance.datum': 'axes', 'tolerance.position': 'crosshair', 'tolerance.runout': 'rotate',
-  'value.jsonBuild': 'code', 'value.jsonParse': 'code', 'device.readTable': 'file',
+  'value.jsonBuild': 'code', 'value.jsonParse': 'code', 'device.readTable': 'grid',
   'output.notify': 'log', 'value.counter': 'number',
-  'defect.cluster': 'cluster', 'defect.classify': 'detections', 'image.fuse': 'layers',
-  'calibration.conveyor': 'transform', 'tolerance.profile': 'compare',
+  'defect.cluster': 'cluster', 'defect.classify': 'detections', 'defect.heatmap': 'heatmap', 'defect.trend': 'trend',
+  'defect.dataset': 'export', 'defect.filter': 'sliders', 'defect.edgeDefect': 'edge', 'image.fuse': 'layers',
+  'calibration.conveyor': 'conveyor', 'tolerance.profile': 'compare',
   'measure.blob': 'detections', 'measure.blobs': 'detections', 'measure.caliper': 'caliper',
   'measure.caliperWidth': 'caliper', 'measure.caliperLine': 'caliper', 'measure.caliperCircle': 'caliper', 'measure.pointLineDistance': 'ruler',
   'measure.circleSpacing': 'rings', 'measure.lineSpacing': 'ruler', 'measure.fitLine': 'line', 'measure.fitCircle': 'circle',
@@ -116,18 +138,18 @@ const exactIcons: Record<string, NodeIconName> = {
   'measure.contourDeviation': 'compare', 'measure.parallelism': 'parallel', 'measure.perpendicularity': 'corner',
   'measure.colorDifference': 'palette', 'measure.regionIntensity': 'histogram', 'measure.grayHistogram': 'histogram',
   'geometry.angle': 'corner', 'geometry.intersection': 'crosshair', 'geometry.distance': 'ruler',
-  'calibration.planar': 'grid', 'calibration.cameraIntrinsics': 'lens', 'calibration.handEye2D': 'robotPose', 'calibration.handEye3D': 'robotPose',
-  'calibration.detectBoard': 'grid', 'calibration.charuco': 'grid', 'coordinate.transformCompose': 'transform', 'coordinate.transformConstant': 'transform',
+  'calibration.planar': 'plane', 'calibration.cameraIntrinsics': 'lens', 'calibration.handEye2D': 'robotPose', 'calibration.handEye3D': 'robotPose',
+  'calibration.detectBoard': 'dotgrid', 'calibration.charuco': 'dotgrid', 'calibration.dualCameraExtrinsics': 'stereo', 'coordinate.transformCompose': 'transform', 'coordinate.transformConstant': 'transform',
   'coordinate.distance': 'ruler', 'coordinate.point': 'crosshair', 'coordinate.point3D': 'crosshair', 'coordinate.transformPoint3D': 'transform', 'coordinate.pose': 'robotPose', 'coordinate.frameTree': 'axes',
   'coordinate.transformInverse': 'transform', 'coordinate.poseToTransform': 'transform', 'coordinate.frameResolve': 'axes',
   'coordinate.transformCoordinatePoint': 'crosshair', 'coordinate.transformCoordinatePose': 'robotPose',
   'coordinate.transformLine': 'line', 'coordinate.transformPoint': 'crosshair', 'coordinate.transformPose': 'robotPose',
   'device.readTag': 'deviceRead', 'device.waitTag': 'delay', 'device.writeTag': 'deviceWrite', 'device.writeVisionResult': 'deviceWrite',
-  'device.tcpRequest': 'deviceWrite', 'device.udpMessage': 'deviceWrite', 'device.serialPort': 'deviceWrite',
+  'device.tcpRequest': 'network', 'device.udpMessage': 'network', 'device.serialPort': 'device',
   'robot.executeTarget': 'robotMove', 'robot.currentPose': 'robotPose', 'robot.guidance2d': 'target',
   'robot.j4TcpCompensation': 'robot', 'flow.if': 'branch', 'flow.ifBoolean': 'branch', 'flow.switch': 'switch',
   'flow.join': 'merge', 'flow.merge': 'merge', 'flow.parallel': 'parallel', 'flow.forEach': 'loop',
-  'flow.loopEnd': 'loop', 'flow.while': 'loop', 'flow.repeat': 'loop', 'flow.break': 'branch',
+  'flow.loopEnd': 'loop', 'flow.while': 'loop', 'flow.repeat': 'loop', 'flow.break': 'exit',
   'flow.delay': 'delay', 'flow.try': 'retry', 'flow.result': 'check',
   'flow.log': 'log', 'flow.fail': 'stop',
   'value.number': 'number', 'value.arithmetic': 'number', 'value.range': 'check', 'value.string': 'text',
@@ -137,9 +159,9 @@ const exactIcons: Record<string, NodeIconName> = {
   'collection.detections.at': 'crosshair', 'collection.detections.count': 'histogram',
   'recognition.barcodeQuality': 'barcode',
   'recognition.barcode': 'barcode', 'recognition.ocr': 'text', 'text.match': 'text', 'text.regex': 'text',
-  'inference.classification': 'inference', 'inference.detection': 'detections', 'inference.segmentation': 'region', 'inference.anomaly': 'target',
-  'output.database': 'grid',
-  'output.saveImage': 'image', 'output.exportResult': 'histogram', 'output.httpRequest': 'deviceWrite', 'module.call': 'layers',
+  'inference.classification': 'inference', 'inference.detection': 'detections', 'inference.segmentation': 'region', 'inference.anomaly': 'alert',
+  'output.database': 'database',
+  'output.saveImage': 'image', 'output.exportResult': 'export', 'output.httpRequest': 'network', 'module.call': 'layers',
   'jlvision.worldPlane': 'perspective', 'jlvision.contourOp': 'contour', 'jlvision.dxf': 'file',
   'jlvision.featureExtract': 'edge', 'defect.referenceCompare': 'compare',
   'jlvision.geometry': 'corner', 'jlvision.homMat': 'transform', 'jlvision.matrixOp': 'grid',
@@ -173,72 +195,12 @@ export function iconForNodeType(type: string): NodeIconName {
   return prefix?.[1] ?? categoryIcons[nodeCategory(normalized)];
 }
 
-function fallbackIconCode(type: string): string {
-  let hash = 2166136261;
-  for (let index = 0; index < type.length; index += 1) {
-    hash ^= type.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36).slice(-3).padStart(3, '0').toUpperCase();
-}
-
-const reservedIconCodes = new Set(Object.values(nodeIconCodes));
-const dynamicIconCodes = new Map<string, string>();
-
-export function nodeIconCode(type: string): string {
-  const normalized = type.trim().toLowerCase();
-  const generated = nodeIconCodes[normalized];
-  if (generated) return generated;
-  const assigned = dynamicIconCodes.get(normalized);
-  if (assigned) return assigned;
-
-  const base = parseInt(fallbackIconCode(normalized), 36);
-  const space = 36 ** 3;
-  let offset = 0;
-  let candidate = base.toString(36).padStart(3, '0').toUpperCase();
-  while (reservedIconCodes.has(candidate) && offset < space) {
-    offset += 1;
-    candidate = ((base + offset) % space).toString(36).padStart(3, '0').toUpperCase();
-  }
-  if (reservedIconCodes.has(candidate))
-    throw new Error('Node icon code space exhausted.');
-  reservedIconCodes.add(candidate);
-  dynamicIconCodes.set(normalized, candidate);
-  return candidate;
-}
-
-export function iconIdentityForNodeType(type: string): string {
-  return `${iconForNodeType(type)}-${nodeIconCode(type)}`;
-}
-
-export function nodeIconPattern(type: string): boolean[] {
-  const raw = parseInt(nodeIconCode(type), 36);
-  const cellCount = raw < 2 ** 9 ? 9 : 16;
-  const multiplier = cellCount === 9 ? 197 : 40503;
-  const value = ((raw + 1) * multiplier) & (2 ** cellCount - 1);
-  return Array.from({ length: cellCount }, (_, index) =>
-    (value & 2 ** index) !== 0
-  );
-}
-
-export default function NodeCategoryIcon({ type }: { type: string }) {
+export default function NodeCategoryIcon({ type, label }: { type: string; label?: string }) {
   const icon = iconForNodeType(type);
-  const code = nodeIconCode(type);
-  const pattern = nodeIconPattern(type);
-  const columns = pattern.length === 9 ? 3 : 4;
-  const cellSize = columns === 3 ? 5.2 : 3.8;
-  const gap = columns === 3 ? 1.15 : 1;
-  const start = (24 - (columns * cellSize + (columns - 1) * gap)) / 2;
-  return <span className="node-icon-badge" aria-hidden="true" title={type}>
-    <svg className="node-category-icon" data-icon={icon} data-icon-code={code} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+  // 悬停提示给"显示名 + 类型"两行：新用户读显示名，排查问题时要原始类型串；无显示名时只留类型。
+  return <span className="node-icon-badge" aria-hidden="true" title={label && label !== type ? `${label}\n${type}` : type}>
+    <svg className="node-category-icon" data-icon={icon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <g className="node-icon-semantic">{glyphs[icon].map((path, index) => <path key={index} d={path} />)}</g>
-      <g className="node-icon-pattern">
-        {pattern.map((filled, index) => <rect key={index}
-          className={filled ? 'node-icon-cell filled' : 'node-icon-cell'}
-          x={start + (index % columns) * (cellSize + gap)}
-          y={start + Math.floor(index / columns) * (cellSize + gap)}
-          width={cellSize} height={cellSize} rx={1.1} />)}
-      </g>
     </svg>
   </span>;
 }

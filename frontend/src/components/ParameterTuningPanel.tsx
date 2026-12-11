@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
   Alert, Button, Card, Col, Divider, Input, InputNumber, Modal, Progress, Row, Select, Space, Statistic, Switch,
-  Table, Tag, Typography, message
+  Table, Tag, Tooltip, Typography, message
 } from 'antd';
 import ImageViewer from './ImageViewer';
 import MatrixEditor from './MatrixEditor';
@@ -9,6 +9,7 @@ import type {
   NodeCatalogItem, ParameterDescriptor, ValidationRunRecord, VisionRoi, WorkflowPayload
 } from '../domain/types';
 import { localizeStatus } from '../i18n';
+import { useI18n } from '../i18n/provider';
 import { isParameterVisible } from '../domain/validation';
 import { useTuningData } from '../hooks/useTuningData';
 import { useTuningPreview } from '../hooks/useTuningPreview';
@@ -41,6 +42,8 @@ function ParameterEditor({ descriptor, value, onChange, nodeType }: { descriptor
 }
 
 export default function ParameterTuningPanel({ open, onClose, currentWorkflow, catalog, initialNodeId, prepareWorkflowChange, onApplied }: Props) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [workflow, setWorkflow] = useState<WorkflowPayload>(() => clone(currentWorkflow));
   const [nodeId, setNodeId] = useState<string>();
   const [autoPreview, setAutoPreview] = useState(true);
@@ -171,8 +174,12 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
           {selectedCatalog?.parameters.filter((descriptor) => !connectedCoordinatePorts.includes(descriptor.name) && !connectedMatrixPorts.includes(descriptor.name) && !overriddenHttpParameters.includes(descriptor.name) && !overriddenSaveParameters.includes(descriptor.name)
             && !(connectedDeviceValue && ['valueType', 'fallbackValue'].includes(descriptor.name))
             && !(automaticPsfSize && ['width', 'height'].includes(descriptor.name)) && isParameterVisible(descriptor, selectedCatalog.parameters, parameters)).map((descriptor) => <div key={descriptor.name} style={{ marginBottom: 10 }}>
-            <Typography.Text strong>{descriptor.label}{descriptor.unit ? ` (${descriptor.unit})` : ''}</Typography.Text>
-            {descriptor.description && <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{descriptor.description}</Typography.Text></div>}
+            <Typography.Text strong>{descriptor.label}{descriptor.unit ? ` (${descriptor.unit})` : ''}
+              {/* 参考性说明收进 ? 悬停提示，与属性面板一致，避免长描述把参数区挤下去 */}
+              {descriptor.description && <Tooltip title={descriptor.description} trigger={['hover', 'focus']}>
+                <button type="button" className="property-help" aria-label={text(`${descriptor.label}说明`, `${descriptor.label} description`)}>?</button>
+              </Tooltip>}
+            </Typography.Text>
             <div style={{ marginTop: 4 }}><ParameterEditor nodeType={selectedCatalog.type} descriptor={descriptor} value={parameters[descriptor.name]} onChange={(value) => updateParameter(descriptor.name, value)} /></div>
           </div>)}
           {roiEnabled && <Tag color="blue">可在图像查看器中编辑 ROI</Tag>}

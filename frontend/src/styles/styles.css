@@ -314,10 +314,10 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 .metric-help { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .metric-help:focus-visible { outline: 1px solid var(--vs-text-brand); outline-offset: 3px; }
 .node-icon-badge { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border: 1px solid color-mix(in srgb, var(--node-accent, var(--vs-text-brand)) 28%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--node-accent, var(--vs-text-brand)) 11%, transparent); color: var(--node-accent, var(--vs-text-brand)); }
-.node-icon-semantic { opacity: .22; }
-.node-icon-pattern { stroke: none; }
-.node-icon-cell { fill: currentColor; opacity: .12; }
-.node-icon-cell.filled { opacity: 1; }
+/* 语义图标（相机/卡尺/边缘…）是节点图标的唯一主视觉（2026-12-11）。
+   同日 P1 移除了哈希点阵：15px 下点阵读不出来，只会造成"看起来不同、实际无法区分"的伪区分。
+   历史：semantic .22 / 点阵 filled 1 的主次曾正好相反，22px 里只见随机点阵、读不出节点含义。 */
+.node-icon-semantic { opacity: .9; }
 /* 节点成熟度徽标（2026-10-29）：Stable 不渲染，只在预览/实验节点上提示"验证到什么程度"。
    放到工具箱条目右侧与配置对话框标题栏，颜色跟随主题 warn/danger 变量，暗色主题自动适配。 */
 .maturity-badge { flex: none; padding: 0 5px; border-radius: 999px; border: 1px solid currentColor; font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: .02em; cursor: help; white-space: nowrap; }
@@ -454,8 +454,10 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 .node-usage-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.55; }
 .node-usage-row strong { color: var(--vs-text-2); font-weight: 600; }
 .node-usage-row span { color: var(--vs-text-4); }
-.property-param-help { display: grid; gap: 2px; margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--vs-text-4); }
-.property-param-help strong { margin-right: 4px; color: var(--vs-text-3); font-weight: 600; }
+.property-help-tooltip { display: grid; gap: 6px; max-width: 320px; }
+/* 提示内容渲染在 antd tooltip 内（深色底、浅色字），颜色跟随 tooltip 而非面板 token。 */
+.property-param-help { display: grid; gap: 2px; font-size: 11px; line-height: 1.5; color: inherit; }
+.property-param-help strong { margin-right: 4px; color: inherit; font-weight: 600; opacity: .78; }
 .property-required { font-style: normal; font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--vs-accent-soft); color: var(--vs-text-brand); font-weight: 600; }
 .issue-guidance { display: block; margin-top: 2px; font-size: 11px; color: var(--vs-text-4); }
 .issue-guidance strong { color: var(--vs-text-brand); font-weight: 600; }
@@ -521,6 +523,11 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 .vision-node.status-ok { border-color: var(--vs-node-ok); }
 .vision-node.status-error { border-color: var(--vs-node-error); }
 .vision-node.status-running { border-color: var(--vs-node-running); }
+/* P3（2026-12-11）：问题状态也反映到图标 badge——扫视画布即可定位；正常节点保持类别色不加噪。
+   error 最后书写：同时满足"缺必需输入/待运行"时红色优先。 */
+.vision-node.node-missing-inputs .node-icon-badge { border-color: color-mix(in srgb, var(--vs-warn-text) 55%, transparent); background: color-mix(in srgb, var(--vs-warn-text) 14%, transparent); color: var(--vs-warn-text); }
+.vision-node.status-stale .node-icon-badge { border-color: color-mix(in srgb, var(--vs-warn-text) 55%, transparent); background: color-mix(in srgb, var(--vs-warn-text) 14%, transparent); color: var(--vs-warn-text); }
+.vision-node.status-error .node-icon-badge { border-color: color-mix(in srgb, var(--vs-text-danger) 55%, transparent); background: color-mix(in srgb, var(--vs-text-danger) 14%, transparent); color: var(--vs-text-danger); }
 .vision-node-title { height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 9px; border-bottom: 1px solid var(--vs-border-node-title); background: var(--vs-bg-node-title); border-radius: 6px 6px 0 0; font-size: 13px; font-weight: 700; }
 .node-status { font-size: 12px; font-weight: 700; color: var(--vs-text-5); }
 .vision-node-body { min-height: 55px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; padding: 8px 10px; }

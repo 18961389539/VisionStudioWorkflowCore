@@ -294,7 +294,7 @@ export default function NodeConfigurationDialog(props: Props) {
     <Modal open={open} onCancel={requestClose} mask={{ closable: false }} destroyOnHidden
       afterOpenChange={(visible) => { if (visible && initialTab === 'result') focusResult(); }}
       className={'node-configuration-modal' + (maximized ? ' is-maximized' : '')} width={maximized ? '100vw' : 'min(1680px, calc(100vw - 32px))'} style={{ top: maximized ? 0 : 16 }}
-      title={<div className="node-configuration-title"><NodeCategoryIcon type={catalogItem.type} /><span>节点配置 · {String(node.data.label ?? catalogItem.displayName)}</span>
+      title={<div className="node-configuration-title"><NodeCategoryIcon type={catalogItem.type} label={String(node.data.label ?? catalogItem.displayName)} /><span>节点配置 · {String(node.data.label ?? catalogItem.displayName)}</span>
         {props.onRequestRename && <Button type="text" size="small" aria-label="重命名节点" title="重命名节点（F2）"
           onClick={() => props.onRequestRename?.(node.id)}>✎</Button>}
         {catalogMaturity !== 'stable' && <span className={`maturity-badge maturity-${catalogMaturity}`}

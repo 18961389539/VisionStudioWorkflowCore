@@ -174,14 +174,14 @@ export default function VisionNode({ id, data, selected }: NodeProps) {
   const hasDetail = Boolean(errorText || summaryLine);
 
   return (
-    <div className={`vision-node ${selected ? 'selected' : ''} status-${stale ? 'stale' : status} ${typeKey.startsWith('flow.') ? 'flow-node' : ''} ${typeKey === 'module.call' ? 'module-node' : ''}${stale ? ' result-stale' : ''}`} style={{ '--node-accent': nodePresentation(typeKey).color } as CSSProperties}>
+    <div className={`vision-node ${selected ? 'selected' : ''} status-${stale ? 'stale' : status} ${typeKey.startsWith('flow.') ? 'flow-node' : ''} ${typeKey === 'module.call' ? 'module-node' : ''}${stale ? ' result-stale' : ''}${missingRequired > 0 ? ' node-missing-inputs' : ''}`} style={{ '--node-accent': nodePresentation(typeKey).color } as CSSProperties}>
       {selected && <span className="node-selection-marker" role="img" aria-label="已选中节点" title="已选中节点">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" /><circle cx="12" cy="12" r="2" /></svg>
       </span>}
       {breakpoint && <span className="breakpoint-dot" title="断点" />}
       <div className="vision-node-title">
         <span className="vision-node-name" title={String(d.label ?? typeKey)}>
-          <NodeCategoryIcon type={typeKey} /><span>{String(d.label ?? typeKey)}</span>
+          <NodeCategoryIcon type={typeKey} label={String(d.label ?? typeKey)} /><span>{String(d.label ?? typeKey)}</span>
         </span>
         <span className="node-title-right">
           <button type="button" className="node-configure nodrag nopan" title="配置节点（也可双击节点）" aria-label={`配置节点：${String(d.label ?? typeKey)}`}
