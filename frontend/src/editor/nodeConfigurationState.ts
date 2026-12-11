@@ -3,6 +3,9 @@ import type { NodeCatalogItem, WorkflowPayload } from '../domain/types';
 import { validateParameterValues } from '../domain/parameterValidation';
 import { buildCaliperCircleAngles } from '../domain/caliperCircleSampling';
 import { readSwitchCases } from '../domain/switchPorts';
+import type { Lang } from '../i18n/lang';
+
+const text = (lang: Lang, zh: string, en: string) => (lang === 'en' ? en : zh);
 
 export type NodeParameters = Record<string, unknown>;
 
@@ -108,8 +111,8 @@ export function withParameter(parameters: NodeParameters, key: string, value: un
 const roiCoordinateLimit = 10_000_000;
 export const MAX_ROI_POLYGON_POINTS = 500_000;
 
-export function roiConfigurationIssue(value: unknown, label: string, maxBrushWidth: number): string | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return `${label}结构无效。`;
+export function roiConfigurationIssue(value: unknown, label: string, maxBrushWidth: number, lang: Lang = 'zh'): string | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return text(lang, `${label}结构无效。`, `${label} structure is invalid.`);
   const roi = value as Record<string, unknown>;
   const roiType = typeof roi.type === 'string' ? roi.type.toLowerCase() : '';
   const finite = (...values: unknown[]) => values.every(item => typeof item === 'number' && Number.isFinite(item));
@@ -120,23 +123,28 @@ export function roiConfigurationIssue(value: unknown, label: string, maxBrushWid
     if (!bounded(x, y, width, height) || (width as number) <= 0 || (height as number) <= 0
       || Math.abs((x as number) + (width as number)) > roiCoordinateLimit
       || Math.abs((y as number) + (height as number)) > roiCoordinateLimit)
-      return `${label}矩形须为正尺寸，且坐标在 ±${roiCoordinateLimit} px 范围内。`;
+      return text(lang, `${label}矩形须为正尺寸，且坐标在 ±${roiCoordinateLimit} px 范围内。`,
+        `${label} rectangle must have positive dimensions and coordinates within ±${roiCoordinateLimit} px.`);
     return undefined;
   }
   if (roiType === 'circle') {
     const { x, y, radius } = roi;
     if (!bounded(x, y, radius) || (radius as number) <= 0)
-      return `${label}圆形须有正半径，且坐标在 ±${roiCoordinateLimit} px 范围内。`;
+      return text(lang, `${label}圆形须有正半径，且坐标在 ±${roiCoordinateLimit} px 范围内。`,
+        `${label} circle must have a positive radius and coordinates within ±${roiCoordinateLimit} px.`);
     return undefined;
   }
   if (roiType === 'polygon') {
     const points = roi.points;
-    if (!Array.isArray(points)) return `${label}多边形需要至少三个有效顶点，坐标须在 ±${roiCoordinateLimit} px 范围内。`;
+    if (!Array.isArray(points)) return text(lang, `${label}多边形需要至少三个有效顶点，坐标须在 ±${roiCoordinateLimit} px 范围内。`,
+      `${label} polygon needs at least three valid vertices and coordinates within ±${roiCoordinateLimit} px.`);
     if (points.length > MAX_ROI_POLYGON_POINTS)
-      return `${label}多边形最多支持 ${MAX_ROI_POLYGON_POINTS} 个顶点。`;
+      return text(lang, `${label}多边形最多支持 ${MAX_ROI_POLYGON_POINTS} 个顶点。`,
+        `${label} polygon supports at most ${MAX_ROI_POLYGON_POINTS} vertices.`);
     if (points.length < 3 || points.some(point => !point || typeof point !== 'object'
       || !bounded((point as Record<string, unknown>).x, (point as Record<string, unknown>).y)))
-      return `${label}多边形需要至少三个有效顶点，坐标须在 ±${roiCoordinateLimit} px 范围内。`;
+      return text(lang, `${label}多边形需要至少三个有效顶点，坐标须在 ±${roiCoordinateLimit} px 范围内。`,
+        `${label} polygon needs at least three valid vertices and coordinates within ±${roiCoordinateLimit} px.`);
     const twiceArea = points.reduce((sum: number, point: Record<string, number>, index: number) => {
       const next = points[(index + 1) % points.length] as Record<string, number>;
       return sum + point.x * next.y - next.x * point.y;
@@ -147,13 +155,13 @@ export function roiConfigurationIssue(value: unknown, label: string, maxBrushWid
     }), { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
     if (!Number.isFinite(twiceArea) || Math.abs(twiceArea) < 1e-6
       || bounds.maxX <= bounds.minX || bounds.maxY <= bounds.minY)
-      return `${label}多边形顶点须围成非零面积。`;
+      return text(lang, `${label}多边形顶点须围成非零面积。`, `${label} polygon vertices must enclose a non-zero area.`);
     return undefined;
   }
   if (roiType === 'brush') {
     const strokes = roi.strokes;
     if (!Array.isArray(strokes) || strokes.length < 1 || strokes.length > 10_000)
-      return `${label}笔刷需要 1..10000 笔有效笔迹。`;
+      return text(lang, `${label}笔刷需要 1..10000 笔有效笔迹。`, `${label} brush needs 1..10000 valid strokes.`);
     const pointCount = strokes.reduce((count, stroke) => count
       + (stroke && typeof stroke === 'object' && Array.isArray((stroke as Record<string, unknown>).points)
         ? ((stroke as Record<string, unknown>).points as unknown[]).length : 0), 0);
@@ -169,10 +177,11 @@ export function roiConfigurationIssue(value: unknown, label: string, maxBrushWid
     });
     if (pointCount > 500_000 || invalidStroke || !strokes.some(stroke => stroke && typeof stroke === 'object'
       && String((stroke as Record<string, unknown>).mode).toLowerCase() === 'add'))
-      return `${label}笔刷需至少一笔添加选区；笔宽须在 0..${maxBrushWidth} px 内，坐标有效（最多 10000 笔 / 500000 点）。`;
+      return text(lang, `${label}笔刷需至少一笔添加选区；笔宽须在 0..${maxBrushWidth} px 内，坐标有效（最多 10000 笔 / 500000 点）。`,
+        `${label} brush needs at least one add stroke; the stroke width must be within 0..${maxBrushWidth} px with valid coordinates (at most 10000 strokes / 500000 points).`);
     return undefined;
   }
-  return `${label}类型无效。`;
+  return text(lang, `${label}类型无效。`, `${label} has an unsupported type.`);
 }
 
 function brushSelectionIsExactlyErased(strokes: unknown[]): boolean {
@@ -221,17 +230,21 @@ function brushSelectionIsExactlyErased(strokes: unknown[]): boolean {
 /** Preflight an ROI when its target image dimensions are known.
  * For curved and rasterized regions this intentionally detects only definite misses,
  * leaving borderline anti-aliased pixels to the backend rasterizer. */
-function roiOutsideImageIssue(value: unknown, imageWidth: number, imageHeight: number, purpose: 'crop' | 'measurement'): string | undefined {
+function roiOutsideImageIssue(value: unknown, imageWidth: number, imageHeight: number, purpose: 'crop' | 'measurement', lang: Lang): string | undefined {
   if (!Number.isFinite(imageWidth) || !Number.isFinite(imageHeight) || imageWidth < 1 || imageHeight < 1
     || !value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const roi = value as Record<string, unknown>;
   const roiType = typeof roi.type === 'string' ? roi.type.toLowerCase() : '';
   const noIntersection = () => purpose === 'crop'
-    ? `裁剪区域与当前输入图像（${imageWidth}×${imageHeight}）没有像素交集；请将 ROI 移入图像范围。`
-    : `测量 ROI 与当前输入图像（${imageWidth}×${imageHeight}）没有像素交集；请将 ROI 移入图像范围。`;
+    ? text(lang, `裁剪区域与当前输入图像（${imageWidth}×${imageHeight}）没有像素交集；请将 ROI 移入图像范围。`,
+      `The crop region has no pixel overlap with the current input image (${imageWidth}×${imageHeight}); move the ROI into the image.`)
+    : text(lang, `测量 ROI 与当前输入图像（${imageWidth}×${imageHeight}）没有像素交集；请将 ROI 移入图像范围。`,
+      `The measurement ROI has no pixel overlap with the current input image (${imageWidth}×${imageHeight}); move the ROI into the image.`);
   const noRectanglePixels = () => purpose === 'crop'
-    ? `裁剪矩形与当前输入图像（${imageWidth}×${imageHeight}）范围有重叠，但没有覆盖任何像素；请增大 ROI 尺寸或向图像内部移动。`
-    : `测量矩形 ROI 与当前输入图像（${imageWidth}×${imageHeight}）范围有重叠，但没有覆盖任何像素；请增大 ROI 尺寸或向图像内部移动。`;
+    ? text(lang, `裁剪矩形与当前输入图像（${imageWidth}×${imageHeight}）范围有重叠，但没有覆盖任何像素；请增大 ROI 尺寸或向图像内部移动。`,
+      `The crop rectangle overlaps the current input image (${imageWidth}×${imageHeight}) but covers no pixel; enlarge the ROI or move it inward.`)
+    : text(lang, `测量矩形 ROI 与当前输入图像（${imageWidth}×${imageHeight}）范围有重叠，但没有覆盖任何像素；请增大 ROI 尺寸或向图像内部移动。`,
+      `The measurement ROI rectangle overlaps the current input image (${imageWidth}×${imageHeight}) but covers no pixel; enlarge the ROI or move it inward.`);
   const isFiniteNumber = (item: unknown): item is number => typeof item === 'number' && Number.isFinite(item);
   const finite = (...items: unknown[]) => items.every(isFiniteNumber);
   let minX: number; let minY: number; let maxX: number; let maxY: number;
@@ -290,19 +303,21 @@ function roiOutsideImageIssue(value: unknown, imageWidth: number, imageHeight: n
     return noIntersection();
   if (roiType === 'brush' && Array.isArray(roi.strokes) && brushSelectionIsExactlyErased(roi.strokes))
     return purpose === 'crop'
-      ? '笔刷裁剪区域被同轨迹、同笔宽的擦除笔迹完全覆盖，预览会失败；请调整擦除笔迹或重新添加选区。'
-      : '笔刷测量 ROI 被同轨迹、同笔宽的擦除笔迹完全覆盖，卡尺无法采样；请调整擦除笔迹或重新添加选区。';
+      ? text(lang, '笔刷裁剪区域被同轨迹、同笔宽的擦除笔迹完全覆盖，预览会失败；请调整擦除笔迹或重新添加选区。',
+        'The brush crop region is fully covered by erase strokes with the same path and width, so the preview will fail; adjust the erase strokes or add the selection again.')
+      : text(lang, '笔刷测量 ROI 被同轨迹、同笔宽的擦除笔迹完全覆盖，卡尺无法采样；请调整擦除笔迹或重新添加选区。',
+        'The brush measurement ROI is fully covered by erase strokes with the same path and width, so the caliper cannot sample; adjust the erase strokes or add the selection again.');
   return undefined;
 }
 
 /** Preflight a local crop ROI when the current input image dimensions are known. */
-export function cropRoiOutsideImageIssue(value: unknown, imageWidth: number, imageHeight: number): string | undefined {
-  return roiOutsideImageIssue(value, imageWidth, imageHeight, 'crop');
+export function cropRoiOutsideImageIssue(value: unknown, imageWidth: number, imageHeight: number, lang: Lang = 'zh'): string | undefined {
+  return roiOutsideImageIssue(value, imageWidth, imageHeight, 'crop', lang);
 }
 
 /** Preflight a local measurement ROI when the current input image dimensions are known. */
-export function measurementRoiOutsideImageIssue(value: unknown, imageWidth: number, imageHeight: number): string | undefined {
-  return roiOutsideImageIssue(value, imageWidth, imageHeight, 'measurement');
+export function measurementRoiOutsideImageIssue(value: unknown, imageWidth: number, imageHeight: number, lang: Lang = 'zh'): string | undefined {
+  return roiOutsideImageIssue(value, imageWidth, imageHeight, 'measurement', lang);
 }
 
 export type NodeConfigurationIssue = { parameter?: string; message: string };
@@ -310,16 +325,18 @@ export type NodeConfigurationIssue = { parameter?: string; message: string };
 export function configurationIssues(
   catalog: NodeCatalogItem,
   parameters: NodeParameters,
-  options: { connectedInputPorts?: readonly string[] } = {}
+  options: { connectedInputPorts?: readonly string[] } = {},
+  lang: Lang = 'zh'
 ): string[] {
-  return validateNodeConfiguration(catalog, parameters, options).map(issue => issue.message);
+  return validateNodeConfiguration(catalog, parameters, options, lang).map(issue => issue.message);
 }
 
 /** 配置弹窗与整图预检使用同一套接线覆盖、类型、范围及组合参数规则。 */
 export function validateNodeConfiguration(
   catalog: NodeCatalogItem,
   parameters: NodeParameters,
-  options: { connectedInputPorts?: readonly string[] } = {}
+  options: { connectedInputPorts?: readonly string[] } = {},
+  lang: Lang = 'zh'
 ): NodeConfigurationIssue[] {
   const connectedPorts = new Set((options.connectedInputPorts ?? []).map((port) => port.toLowerCase()));
   const hasConnectedInput = (name: string, dataType: string) => connectedPorts.has(name.toLowerCase())
@@ -348,13 +365,17 @@ export function validateNodeConfiguration(
   if (hasConnectedInput('circle', 'Circle'))
     ['centerX', 'centerY', 'radius'].forEach((name) => overriddenParameters.add(name));
   const parameterIssues = validateParameterValues(catalog.parameters.filter((parameter) => !overriddenParameters.has(parameter.name)), parameters)
-    .map((issue) => ({ parameter: issue.name, message: `${catalog.parameters.find((p) => p.name === issue.name)?.label ?? issue.name}：${issue.message}` }));
+    .map((issue) => {
+      const label = catalog.parameters.find((p) => p.name === issue.name)?.label ?? issue.name;
+      return { parameter: issue.name, message: text(lang, `${label}：${issue.message}`, `${label}: ${issue.message}`) };
+    });
   const issues: string[] = [];
   for (const { dataType, count: minimumCount } of catalog.minimumConnectedInputs ?? []) {
     const minimum = Number(minimumCount);
     const count = catalog.inputs.filter(port => hasConnectedInput(port.name, dataType)).length;
-    const inputLabel = dataType === 'Point2D' ? '点' : `${dataType} 类型的`;
-    if (count < minimum) issues.push(`至少需要连接 ${minimum} 个${inputLabel}输入，当前已连接 ${count} 个。`);
+    const inputLabel = dataType === 'Point2D' ? text(lang, '点', 'Point2D') : text(lang, `${dataType} 类型的`, dataType);
+    if (count < minimum) issues.push(text(lang, `至少需要连接 ${minimum} 个${inputLabel}输入，当前已连接 ${count} 个。`,
+      `At least ${minimum} ${inputLabel} input(s) must be connected; currently ${count} connected.`));
   }
   if (catalog.type === 'flow.switch') {
     const raw = parameters.casesJson === undefined ? catalog.parameters.find(parameter => parameter.name === 'casesJson')?.defaultValue : parameters.casesJson;
@@ -362,7 +383,7 @@ export function validateNodeConfiguration(
     if (issue) issues.push(issue);
   }
   if (catalog.type === 'output.saveImage') {
-    if (String(parameters.resultMode ?? 'all') !== 'all' && !connectedPorts.has('pass')) issues.push('OK/NG 分类或筛选保存需要连接 pass。');
+    if (String(parameters.resultMode ?? 'all') !== 'all' && !connectedPorts.has('pass')) issues.push(text(lang, 'OK/NG 分类或筛选保存需要连接 pass。', 'OK/NG class or filtered saving requires the pass input.'));
     if (String(parameters.namingMode ?? 'fixed') === 'template') {
       const template = String(parameters.filenameTemplate ?? '{timestamp}_{saveId}').trim();
       const matches = [...template.matchAll(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g)];
@@ -372,36 +393,38 @@ export function validateNodeConfiguration(
       // oxlint-disable-next-line no-control-regex -- 校验 Windows 非法文件名字符，控制字符必须显式列入
       if (!template || template.length > 512 || /[<>:"/\\|?*\x00-\x1f]/.test(template)
         || /[{}]/.test(template.replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, '')) || [...names].some(name => !supported.includes(name)))
-        issues.push('文件名模板无效；仅支持 timestamp/date/runId/saveId/nodeId/result/partId/sequence，不含目录和扩展名。');
-      if (names.has('result') && !connectedPorts.has('pass')) issues.push('模板使用 {result} 时需要连接 pass。');
-      if (names.has('sequence') && !connectedPorts.has('sequence')) issues.push('模板使用 {sequence} 时需要连接非负整数序号。');
-      if (names.has('partid') && !connectedPorts.has('partid') && !String(parameters.partId ?? '').trim()) issues.push('模板使用 {partId} 时需要连接或配置产品编号。');
+        issues.push(text(lang, '文件名模板无效；仅支持 timestamp/date/runId/saveId/nodeId/result/partId/sequence，不含目录和扩展名。',
+          'Invalid filename template; only timestamp/date/runId/saveId/nodeId/result/partId/sequence are supported, without a directory or extension.'));
+      if (names.has('result') && !connectedPorts.has('pass')) issues.push(text(lang, '模板使用 {result} 时需要连接 pass。', 'The template uses {result}; connect the pass input.'));
+      if (names.has('sequence') && !connectedPorts.has('sequence')) issues.push(text(lang, '模板使用 {sequence} 时需要连接非负整数序号。', 'The template uses {sequence}; connect a non-negative integer sequence input.'));
+      if (names.has('partid') && !connectedPorts.has('partid') && !String(parameters.partId ?? '').trim()) issues.push(text(lang, '模板使用 {partId} 时需要连接或配置产品编号。', 'The template uses {partId}; connect or configure the part ID.'));
     }
   }
   if (catalog.type === 'output.httpRequest') {
     const method = String(parameters.method ?? 'GET').toUpperCase();
-    if (connectedPorts.has('body') && connectedPorts.has('value')) issues.push('HTTP 正文只能连接原文 body 或 JSON 数据 value 之一。');
-    if (['GET', 'HEAD'].includes(method) && (connectedPorts.has('body') || connectedPorts.has('value'))) issues.push('GET/HEAD 不发送正文，请断开正文输入或更改方法。');
+    if (connectedPorts.has('body') && connectedPorts.has('value')) issues.push(text(lang, 'HTTP 正文只能连接原文 body 或 JSON 数据 value 之一。', 'The HTTP body can connect either the raw body input or the JSON value input, not both.'));
+    if (['GET', 'HEAD'].includes(method) && (connectedPorts.has('body') || connectedPorts.has('value'))) issues.push(text(lang, 'GET/HEAD 不发送正文，请断开正文输入或更改方法。', 'GET/HEAD requests send no body; disconnect the body input or change the method.'));
     if (!['GET', 'HEAD'].includes(method) && parameters.retryWriteRequests && Number(parameters.retries ?? 0) > 0
-      && !connectedPorts.has('idempotencykey') && !String(parameters.idempotencyKey ?? '').trim()) issues.push('写请求重试需要提供幂等键，并由服务端支持去重。');
+      && !connectedPorts.has('idempotencykey') && !String(parameters.idempotencyKey ?? '').trim()) issues.push(text(lang, '写请求重试需要提供幂等键，并由服务端支持去重。', 'Retrying write requests requires an idempotency key and server-side deduplication.'));
   }
   if (catalog.type === 'device.writeVisionResult') {
     const defaults = Object.fromEntries(catalog.parameters.map(parameter => [parameter.name, parameter.defaultValue]));
     const tag = (key: string) => String(parameters[key] ?? defaults[key] ?? '').trim();
     const activeTags = ['resultReadyTag', 'resultOkTag', 'xTag', 'yTag', 'rTag'].map(tag).filter(Boolean).map(value => value.toLowerCase());
-    if (new Set(activeTags).size !== activeTags.length) issues.push('PLC Ready、OK 和坐标标签不能重复。');
+    if (new Set(activeTags).size !== activeTags.length) issues.push(text(lang, 'PLC Ready、OK 和坐标标签不能重复。', 'PLC Ready, OK and coordinate tags must be unique.'));
     if (String(parameters.missingCoordinatePolicy ?? 'skip') === 'fail')
-      for (const field of ['x', 'y', 'r']) if (tag(field + 'Tag') && !connectedPorts.has(field)) issues.push(`${field.toUpperCase()} 标签已启用但坐标未连接；请接线、清空标签或调整缺失坐标策略。`);
+      for (const field of ['x', 'y', 'r']) if (tag(field + 'Tag') && !connectedPorts.has(field)) issues.push(text(lang, `${field.toUpperCase()} 标签已启用但坐标未连接；请接线、清空标签或调整缺失坐标策略。`,
+        `${field.toUpperCase()} tag is enabled but the coordinate is not connected; wire it, clear the tag, or change the missing-coordinate policy.`));
   }
   if (catalog.type === 'region.fromThreshold' || catalog.type === 'region.fromRange' && String(parameters.mode ?? 'gray') === 'gray')
-    if (Number(parameters.minGray ?? 128) > Number(parameters.maxGray ?? 255)) issues.push('灰度下限不能大于上限。');
+    if (Number(parameters.minGray ?? 128) > Number(parameters.maxGray ?? 255)) issues.push(text(lang, '灰度下限不能大于上限。', 'The gray lower bound must not exceed the upper bound.'));
   if (catalog.type === 'measure.metrology') {
     const issue = metrologyObjectsIssue(parameters.objects); if (issue) issues.push(issue);
   }
   if (catalog.type === 'image.flatFieldCorrect') {
     const mode = String(parameters.referenceMode ?? 'gainOffset');
-    if (mode !== 'offset' && !connectedPorts.has('bright')) issues.push('增益校正需要连接亮场图像。');
-    if (mode !== 'gain' && parameters.darkPolicy === 'fail' && !connectedPorts.has('dark')) issues.push('当前暗场策略要求连接暗场图像。');
+    if (mode !== 'offset' && !connectedPorts.has('bright')) issues.push(text(lang, '增益校正需要连接亮场图像。', 'Gain correction requires the bright-field image input.'));
+    if (mode !== 'gain' && parameters.darkPolicy === 'fail' && !connectedPorts.has('dark')) issues.push(text(lang, '当前暗场策略要求连接暗场图像。', 'The current dark-field policy requires the dark-field image input.'));
   }
   const numericParameter = (name: string) => {
     const configured = parameters[name];
@@ -423,26 +446,27 @@ export function validateNodeConfiguration(
     const timeout = validNumericParameter('timeoutMs');
     for (const name of ['timeoutMs', 'pollMs', 'stableMs']) {
       const value = validNumericParameter(name);
-      if (value !== undefined && !Number.isInteger(value)) issues.push(`${name} 必须为整数毫秒。`);
+      if (value !== undefined && !Number.isInteger(value)) issues.push(text(lang, `${name} 必须为整数毫秒。`, `${name} must be an integer number of milliseconds.`));
       if (name !== 'timeoutMs' && value !== undefined && timeout !== undefined && value > timeout)
-        issues.push(`${name === 'pollMs' ? '轮询间隔' : '稳定保持时间'}不能大于超时时间。`);
+        issues.push(text(lang, `${name === 'pollMs' ? '轮询间隔' : '稳定保持时间'}不能大于超时时间。`,
+          `${name === 'pollMs' ? 'Poll interval' : 'Stable hold time'} must not exceed the timeout.`));
     }
   }
   if (catalog.type === 'flow.if' && String(parameters.mode ?? 'threshold').toLowerCase() === 'range') {
     const minimum = validNumericParameter('rangeMin'), maximum = validNumericParameter('rangeMax');
     if (minimum !== undefined && maximum !== undefined && minimum > maximum)
-      issues.push('区间下限不得大于区间上限。');
+      issues.push(text(lang, '区间下限不得大于区间上限。', 'The range minimum must not exceed the range maximum.'));
   }
   if (catalog.type === 'measure.regionIntensity') {
     const minimum = validNumericParameter('minMean'), maximum = validNumericParameter('maxMean');
     const nominal = validNumericParameter('meanNominal'), tolerance = validNumericParameter('tolerance');
     if (minimum !== undefined && maximum !== undefined && minimum > 0 && maximum > 0 && minimum > maximum)
-      issues.push('启用均值上下限时，最低均值不得高于最高均值。');
+      issues.push(text(lang, '启用均值上下限时，最低均值不得高于最高均值。', 'When the mean bounds are enabled, the lower mean must not exceed the upper mean.'));
     if (nominal !== undefined && nominal > 0 && tolerance !== undefined) {
-      if (tolerance <= 0) issues.push('启用标称均值判定时，均值容差必须大于 0。');
+      if (tolerance <= 0) issues.push(text(lang, '启用标称均值判定时，均值容差必须大于 0。', 'When nominal-mean judging is enabled, the mean tolerance must be greater than 0.'));
       else if (minimum !== undefined && minimum > 0 && nominal + tolerance < minimum
         || maximum !== undefined && maximum > 0 && nominal - tolerance > maximum)
-        issues.push('标称均值容差区间与均值上下限必须有交集。');
+        issues.push(text(lang, '标称均值容差区间与均值上下限必须有交集。', 'The nominal mean tolerance band must overlap the mean bounds.'));
     }
   }
   const roiInputOverridesParameter = hasConnectedInput('roi', 'Roi');
@@ -455,31 +479,33 @@ export function validateNodeConfiguration(
     const endY = numericParameter('endY');
     if ([startX, startY, endX, endY].every((coordinate) => typeof coordinate === 'number' && Number.isFinite(coordinate))
       && Math.hypot(endX! - startX!, endY! - startY!) < 2)
-      issues.push('搜索线长度至少需要 2 px；请调整起点/终点，或连接有效的 searchLine 输入。');
+      issues.push(text(lang, '搜索线长度至少需要 2 px；请调整起点/终点，或连接有效的 searchLine 输入。',
+        'The search line must be at least 2 px long; adjust the start/end points or connect a valid searchLine input.'));
   }
   if (catalog.type === 'measure.caliperWidth') {
     const minimum = validNumericParameter('minWidth');
     const maximum = validNumericParameter('maxWidth');
     if (minimum !== undefined && maximum !== undefined && maximum > 0 && maximum < minimum)
-      issues.push('最大宽度必须为 0（不限）或不小于最小宽度。');
+      issues.push(text(lang, '最大宽度必须为 0（不限）或不小于最小宽度。', 'The maximum width must be 0 (unlimited) or at least the minimum width.'));
     const nominal = validNumericParameter('nominalWidth');
     if (parameters.direction === 'closestwidth' && nominal !== undefined && nominal <= 0)
-      issues.push('按标称宽度选择时，标称宽度必须大于 0。');
+      issues.push(text(lang, '按标称宽度选择时，标称宽度必须大于 0。', 'When selecting by nominal width, the nominal width must be greater than 0.'));
   }
   if (catalog.type === 'measure.contourThickness') {
     const minimum = validNumericParameter('minThickness');
     const maximum = validNumericParameter('maxThickness');
     if (minimum !== undefined && maximum !== undefined && maximum > 0 && maximum < minimum)
-      issues.push('最大合格壁厚必须为 0（不限）或不小于最小合格壁厚。');
+      issues.push(text(lang, '最大合格壁厚必须为 0（不限）或不小于最小合格壁厚。', 'The maximum accepted wall thickness must be 0 (unlimited) or at least the minimum accepted wall thickness.'));
     const budget = validNumericParameter('maxSamplesPerBoundary');
-    if (budget !== undefined && !Number.isInteger(budget)) issues.push('每侧最大采样数必须为整数。');
+    if (budget !== undefined && !Number.isInteger(budget)) issues.push(text(lang, '每侧最大采样数必须为整数。', 'The maximum samples per side must be an integer.'));
   }
   if (catalog.type === 'measure.caliperCircle') {
     const angleStart = validNumericParameter('angleStartDeg');
     const angleEnd = validNumericParameter('angleEndDeg');
     const zeroSpan = angleStart !== undefined && angleEnd !== undefined && Math.abs(angleEnd - angleStart) < 1e-9;
     if (zeroSpan)
-      issues.push('起止角相同会生成单条径向卡尺，无法拟合圆；请扩大搜索弧角范围。');
+      issues.push(text(lang, '起止角相同会生成单条径向卡尺，无法拟合圆；请扩大搜索弧角范围。',
+        'Identical start and end angles produce a single radial caliper, so no circle can be fitted; widen the search arc.'));
 
     const mode = typeof parameters.samplingMode === 'string'
       ? parameters.samplingMode.toLowerCase()
@@ -499,32 +525,35 @@ export function validateNodeConfiguration(
 
     const minimumValid = validNumericParameter('minValidCalipers');
     if (availableCalipers !== undefined && availableCalipers < 3)
-      issues.push(`当前圆弧与角度步长只会生成 ${availableCalipers} 条径向卡尺；圆拟合至少需要 3 条。请扩大圆弧或减小角度步长。`);
+      issues.push(text(lang, `当前圆弧与角度步长只会生成 ${availableCalipers} 条径向卡尺；圆拟合至少需要 3 条。请扩大圆弧或减小角度步长。`,
+        `The current arc and angle step produce only ${availableCalipers} radial calipers; circle fitting needs at least 3. Widen the arc or reduce the angle step.`));
     else if (availableCalipers !== undefined && minimumValid !== undefined
       && roundedParameter(minimumValid, 3, 361) > availableCalipers)
-      issues.push(`最少有效卡尺数超过当前设置可生成的 ${availableCalipers} 条卡尺；请降低门槛、扩大圆弧或提高采样密度。`);
+      issues.push(text(lang, `最少有效卡尺数超过当前设置可生成的 ${availableCalipers} 条卡尺；请降低门槛、扩大圆弧或提高采样密度。`,
+        `The minimum valid caliper count exceeds the ${availableCalipers} calipers the current settings can produce; lower the threshold, widen the arc, or increase the sampling density.`));
   }
   if (catalog.type === 'measure.caliperLine') {
     const count = validNumericParameter('caliperCount');
     const minimum = validNumericParameter('minValidCalipers');
     if (count !== undefined && minimum !== undefined
       && roundedParameter(minimum, 3, 101) > roundedParameter(count, 3, 101))
-      issues.push('最少有效卡尺数超过卡尺总数；请降低门槛或增加卡尺数。');
+      issues.push(text(lang, '最少有效卡尺数超过卡尺总数；请降低门槛或增加卡尺数。',
+        'The minimum valid caliper count exceeds the total caliper count; lower the threshold or increase the caliper count.'));
   }
   for (const key of ['roi', 'searchRoi', 'clutterRoi'] as const) {
     if (key === 'roi' && roiInputOverridesParameter) continue;
     const value = parameters[key];
     if (value === undefined || value === null) continue;
-    const label = key === 'roi' ? 'ROI' : key === 'clutterRoi' ? '杂乱区域' : '搜索区域';
-    const issue = roiConfigurationIssue(value, label, 1024);
+    const label = key === 'roi' ? 'ROI' : text(lang, key === 'clutterRoi' ? '杂乱区域' : '搜索区域', key === 'clutterRoi' ? 'Clutter region' : 'Search region');
+    const issue = roiConfigurationIssue(value, label, 1024, lang);
     if (issue) issues.push(issue);
   }
   return [...parameterIssues, ...issues.map(message => ({ message }))];
 }
 
 /** 测试使用独立流程快照，不能把弹窗草稿写入设计器状态。 */
-export function workflowWithNodeParameters(workflow: WorkflowPayload, nodeId: string, parameters: NodeParameters): WorkflowPayload {
-  if (!workflow.nodes.some((node) => node.id === nodeId)) throw new Error('待测试节点已不存在。');
+export function workflowWithNodeParameters(workflow: WorkflowPayload, nodeId: string, parameters: NodeParameters, lang: Lang = 'zh'): WorkflowPayload {
+  if (!workflow.nodes.some((node) => node.id === nodeId)) throw new Error(text(lang, '待测试节点已不存在。', 'The node under test no longer exists.'));
   return { ...workflow, nodes: workflow.nodes.map((node) => node.id === nodeId ? { ...node, parameters: cloneParameters(parameters) } : node) };
 }
 

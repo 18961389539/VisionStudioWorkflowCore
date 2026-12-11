@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Form, Input, InputNumber, Modal, Popconfirm, S
 import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
 import { production } from '../services/endpoints';
 import { localizeStatus } from '../i18n';
+import { useI18n } from '../i18n/provider';
 import type { ContractDto } from '../domain/types';
 import type { ProductionJobItem } from '../hooks/useProductionMonitor';
 import { useMonitorSnapshot } from '../hooks/useMonitorStream';
@@ -23,6 +24,8 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
   canConfigure: boolean;
   canReconcile?: boolean;
 }) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
   const [runtimes, setRuntimes] = useState<StationRuntimeStatus[]>([]);
   const [loading, setLoading] = useState(false);
@@ -42,18 +45,19 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
   const publishedJobs = jobs.filter((job) => job.publishedVersion != null);
 
   const loadRuntimes = useCallback(async (signal?: AbortSignal) => {
+    const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
     try {
       const list = await apiJson<StationRuntimeStatus[]>(production.runtimes, {
         signal,
-        errorLabel: '本机多工位状态读取失败',
+        errorLabel: text('本机多工位状态读取失败', 'Failed to read the local multi-station status'),
       });
       setRuntimes(list);
       setError(null);
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
-      setError(err instanceof Error ? err.message : '本机多工位状态读取失败');
+      setError(err instanceof Error ? err.message : text('本机多工位状态读取失败', 'Failed to read the local multi-station status'));
     }
-  }, []);
+  }, [lang]);
 
   const monitorSnapshot = useMonitorSnapshot(true);
 
@@ -84,9 +88,9 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
       void messageApi.success(successText);
       await loadRuntimes();
     } catch (err) {
-      const text = err instanceof Error ? err.message : '操作失败';
-      setError(text);
-      void messageApi.error(text);
+      const rawText = err instanceof Error ? err.message : text('操作失败', 'Operation failed');
+      setError(rawText);
+      void messageApi.error(rawText);
     } finally {
       setBusyKey(null);
     }
@@ -95,11 +99,11 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
   const handleCreateAndStart = async () => {
     const stationId = newStationId.trim();
     if (!stationId) {
-      void messageApi.warning('请输入工位 ID（字母、数字、- 或 _）');
+      void messageApi.warning(text('请输入工位 ID（字母、数字、- 或 _）', 'Enter a station ID (letters, digits, - or _)'));
       return;
     }
     if (!newJobId) {
-      void messageApi.warning('请选择该工位要运行的已发布配方');
+      void messageApi.warning(text('请选择该工位要运行的已发布配方', 'Select the published recipe this station should run'));
       return;
     }
     await runAction(
@@ -107,9 +111,9 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
       () => apiJson(production.runtimeStart(stationId), {
         method: 'POST',
         body: JSON.stringify({ jobId: newJobId }),
-        errorLabel: `启动工位 ${stationId} 失败`,
+        errorLabel: text(`启动工位 ${stationId} 失败`, `Failed to start station ${stationId}`),
       }),
-      `工位 ${stationId} 已启动`
+      text(`工位 ${stationId} 已启动`, `Station ${stationId} started`)
     );
     setNewStationId('');
   };
@@ -118,13 +122,13 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
     setBusyKey(`cfg:${stationId}`);
     try {
       const response = await apiFetch(production.runtimeConfig(stationId));
-      const data = await readJsonResponse<StationRuntimeConfig>(response, { errorLabel: `读取 ${stationId} 配置失败` });
+      const data = await readJsonResponse<StationRuntimeConfig>(response, { errorLabel: text(`读取 ${stationId} 配置失败`, `Failed to read the configuration of ${stationId}`) });
       const etag = response.headers.get('ETag');
       setConfigStationId(stationId);
       setConfigEtag(etag);
       setConfigDraft(data);
     } catch (err) {
-      void messageApi.error(err instanceof Error ? err.message : '读取工位配置失败');
+      void messageApi.error(err instanceof Error ? err.message : text('读取工位配置失败', 'Failed to read the station configuration'));
     } finally {
       setBusyKey(null);
     }
@@ -138,14 +142,14 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
         method: 'PUT',
         headers: { 'If-Match': configEtag },
         body: JSON.stringify(configDraft),
-        errorLabel: `保存 ${configStationId} 配置失败`,
+        errorLabel: text(`保存 ${configStationId} 配置失败`, `Failed to save the configuration of ${configStationId}`),
       });
-      void messageApi.success(`工位 ${configStationId} 配置已保存`);
+      void messageApi.success(text(`工位 ${configStationId} 配置已保存`, `Configuration of station ${configStationId} saved`));
       setConfigStationId(null);
       setConfigDraft(null);
       await loadRuntimes();
     } catch (err) {
-      void messageApi.error(err instanceof Error ? err.message : '保存工位配置失败');
+      void messageApi.error(err instanceof Error ? err.message : text('保存工位配置失败', 'Failed to save the station configuration'));
     } finally {
       setConfigSaving(false);
     }
@@ -156,15 +160,15 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
     try {
       const response = await apiFetch(production.runtimePendingActions(stationId));
       if (response.status === 204) {
-        void messageApi.info(`工位 ${stationId} 当前没有待核对的设备动作`);
+        void messageApi.info(text(`工位 ${stationId} 当前没有待核对的设备动作`, `Station ${stationId} has no device actions awaiting reconciliation`));
         return;
       }
-      const pending = await readJsonResponse<PendingDeviceAction>(response, { errorLabel: `读取 ${stationId} 待核对动作失败` });
+      const pending = await readJsonResponse<PendingDeviceAction>(response, { errorLabel: text(`读取 ${stationId} 待核对动作失败`, `Failed to read the pending actions of ${stationId}`) });
       setResolveStationId(stationId);
       setPendingState(pending);
       resolveForm.resetFields();
     } catch (err) {
-      void messageApi.error(err instanceof Error ? err.message : '读取待核对动作失败');
+      void messageApi.error(err instanceof Error ? err.message : text('读取待核对动作失败', 'Failed to read the pending actions'));
     } finally {
       setBusyKey(null);
     }
@@ -187,9 +191,9 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
           evidence: values.evidence,
           deviceIdentityEvidence: values.identityEvidence,
         }),
-        errorLabel: `提交 ${resolveStationId} 核对证据失败`,
+        errorLabel: text(`提交 ${resolveStationId} 核对证据失败`, `Failed to submit the reconciliation evidence of ${resolveStationId}`),
       });
-      void messageApi.success(`工位 ${resolveStationId} 设备动作已核对解除`);
+      void messageApi.success(text(`工位 ${resolveStationId} 设备动作已核对解除`, `Device actions of station ${resolveStationId} reconciled and released`));
       setResolveStationId(null);
       setPendingState(null);
       await loadRuntimes();
@@ -206,42 +210,42 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
       <Alert
         type="info"
         showIcon
-        title="本机多工位并行生产"
-        description="单个宿主进程内可同时运行多个独立工位与不同工作流。共享同一相机、PLC 或机器人的工位会自动按硬件租约互斥（409 冲突提示）；互不重叠硬件的工位独立循环、独立计数且互不阻塞故障。"
+        title={text('本机多工位并行生产', 'Local multi-station parallel production')}
+        description={text('单个宿主进程内可同时运行多个独立工位与不同工作流。共享同一相机、PLC 或机器人的工位会自动按硬件租约互斥（409 冲突提示）；互不重叠硬件的工位独立循环、独立计数且互不阻塞故障。', 'Multiple independent stations running different workflows can operate at the same time inside a single host process. Stations that share the same camera, PLC, or robot are automatically mutually exclusive under hardware leases (HTTP 409 conflict notice); stations with non-overlapping hardware cycle and count independently and never block each other on faults.')}
       />
-      {error && <Alert type="error" showIcon title="多工位操作提示" description={error} />}
+      {error && <Alert type="error" showIcon title={text('多工位操作提示', 'Multi-station operation notice')} description={error} />}
       <Space wrap>
         <Button
           type="primary"
           loading={busyKey === 'start-all'}
           disabled={busyKey !== null}
-          onClick={() => void runAction('start-all', () => apiJson(production.runtimesStartAll, { method: 'POST', errorLabel: '全部启动失败' }), '已触发全部已配置工位启动')}
+          onClick={() => void runAction('start-all', () => apiJson(production.runtimesStartAll, { method: 'POST', errorLabel: text('全部启动失败', 'Failed to start all') }), text('已触发全部已配置工位启动', 'Start triggered for all configured stations'))}
         >
-          全部启动
+          {text('全部启动', 'Start all')}
         </Button>
         <Button
           danger
           loading={busyKey === 'stop-all'}
           disabled={busyKey !== null}
-          onClick={() => void runAction('stop-all', () => apiJson(production.runtimesStopAll, { method: 'POST', errorLabel: '全部停止失败' }), '已停止全部工位')}
+          onClick={() => void runAction('stop-all', () => apiJson(production.runtimesStopAll, { method: 'POST', errorLabel: text('全部停止失败', 'Failed to stop all') }), text('已停止全部工位', 'All stations stopped'))}
         >
-          全部停止
+          {text('全部停止', 'Stop all')}
         </Button>
-        <Button disabled={busyKey !== null} onClick={() => void loadRuntimes()}>刷新</Button>
+        <Button disabled={busyKey !== null} onClick={() => void loadRuntimes()}>{text('刷新', 'Refresh')}</Button>
       </Space>
 
       {canConfigure && (
         <Space wrap>
           <Input
             style={{ width: 180 }}
-            placeholder="新工位 ID，如 line-2"
+            placeholder={text('新工位 ID，如 line-2', 'New station ID, e.g. line-2')}
             value={newStationId}
             disabled={busyKey !== null}
             onChange={(event) => setNewStationId(event.target.value)}
           />
           <Select
             style={{ width: 260 }}
-            placeholder="选择已发布配方"
+            placeholder={text('选择已发布配方', 'Select a published recipe')}
             value={newJobId}
             disabled={busyKey !== null}
             options={publishedJobs.map((job) => ({ value: job.id, label: `${job.name} · V${job.publishedVersion}` }))}
@@ -254,7 +258,7 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
             disabled={busyKey !== null}
             onClick={() => void handleCreateAndStart()}
           >
-            添加并启动工位
+            {text('添加并启动工位', 'Add and start station')}
           </Button>
         </Space>
       )}
@@ -267,36 +271,36 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
         dataSource={runtimes}
         columns={[
           {
-            title: '工位 ID',
+            title: text('工位 ID', 'Station ID'),
             dataIndex: 'stationId',
-            render: (value: string) => value === 'default' ? <Space><strong>default</strong><Tag>默认</Tag></Space> : <strong>{value}</strong>,
+            render: (value: string) => value === 'default' ? <Space><strong>default</strong><Tag>{text('默认', 'Default')}</Tag></Space> : <strong>{value}</strong>,
           },
           {
-            title: '状态',
+            title: text('状态', 'Status'),
             dataIndex: 'state',
             render: (value: StationRuntimeStatus['state']) => <Tag color={stateColor(value)}>{localizeStatus(value)}</Tag>,
           },
           {
-            title: '配方 / 版本',
+            title: text('配方 / 版本', 'Recipe / version'),
             render: (_, row) => row.jobId ? `${row.jobId}${row.lockedJobVersion != null ? ` · V${row.lockedJobVersion}` : ''}` : '—',
           },
           {
-            title: '周期 / OK / NG / 异常',
+            title: text('周期 / OK / NG / 异常', 'Cycle / OK / NG / error'),
             render: (_, row) => `${row.cycleCount} / ${row.okCount} / ${row.ngCount} / ${row.errorCount}`,
           },
           {
-            title: '最近耗时',
+            title: text('最近耗时', 'Last duration'),
             dataIndex: 'lastDurationMs',
             render: (value: number) => value > 0 ? `${value.toFixed(1)} ms` : '—',
           },
           {
-            title: '最近错误',
+            title: text('最近错误', 'Last error'),
             dataIndex: 'lastError',
             ellipsis: true,
             render: (value?: string | null) => value || '—',
           },
           {
-            title: '操作',
+            title: text('操作', 'Actions'),
             render: (_, row) => {
               const isStopped = row.state === 'Stopped';
               const isFaulted = row.state === 'Faulted';
@@ -309,11 +313,11 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
                       loading={busyKey === `trigger:${row.stationId}`}
                       onClick={() => void runAction(
                         `trigger:${row.stationId}`,
-                        () => apiJson(production.runtimeTrigger(row.stationId), { method: 'POST', errorLabel: `触发 ${row.stationId} 失败` }),
-                        `已向工位 ${row.stationId} 发送触发信号`,
+                        () => apiJson(production.runtimeTrigger(row.stationId), { method: 'POST', errorLabel: text(`触发 ${row.stationId} 失败`, `Failed to trigger ${row.stationId}`) }),
+                        text(`已向工位 ${row.stationId} 发送触发信号`, `Trigger signal sent to station ${row.stationId}`),
                       )}
                     >
-                      触发一次
+                      {text('触发一次', 'Trigger once')}
                     </Button>
                   )}
                   <Button
@@ -322,7 +326,7 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
                     target="_blank"
                     rel="noreferrer"
                   >
-                    大屏
+                    {text('大屏', 'Big screen')}
                   </Button>
                   {isStopped && (
                     <Button
@@ -335,12 +339,12 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
                         () => apiJson(production.runtimeStart(row.stationId), {
                           method: 'POST',
                           body: JSON.stringify({ jobId: row.jobId }),
-                          errorLabel: `启动 ${row.stationId} 失败`,
+                          errorLabel: text(`启动 ${row.stationId} 失败`, `Failed to start ${row.stationId}`),
                         }),
-                        `工位 ${row.stationId} 已启动`,
+                        text(`工位 ${row.stationId} 已启动`, `Station ${row.stationId} started`),
                       )}
                     >
-                      启动
+                      {text('启动', 'Start')}
                     </Button>
                   )}
                   {!isStopped && (
@@ -351,11 +355,11 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
                       loading={busyKey === `stop:${row.stationId}`}
                       onClick={() => void runAction(
                         `stop:${row.stationId}`,
-                        () => apiJson(production.runtimeStop(row.stationId), { method: 'POST', errorLabel: `停止 ${row.stationId} 失败` }),
-                        `工位 ${row.stationId} 已停止`,
+                        () => apiJson(production.runtimeStop(row.stationId), { method: 'POST', errorLabel: text(`停止 ${row.stationId} 失败`, `Failed to stop ${row.stationId}`) }),
+                        text(`工位 ${row.stationId} 已停止`, `Station ${row.stationId} stopped`),
                       )}
                     >
-                      停止
+                      {text('停止', 'Stop')}
                     </Button>
                   )}
                   {isFaulted && (
@@ -365,11 +369,11 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
                       loading={busyKey === `recover:${row.stationId}`}
                       onClick={() => void runAction(
                         `recover:${row.stationId}`,
-                        () => apiJson(production.runtimeRecover(row.stationId), { method: 'POST', errorLabel: `恢复 ${row.stationId} 失败` }),
-                        `工位 ${row.stationId} 已恢复`,
+                        () => apiJson(production.runtimeRecover(row.stationId), { method: 'POST', errorLabel: text(`恢复 ${row.stationId} 失败`, `Failed to recover ${row.stationId}`) }),
+                        text(`工位 ${row.stationId} 已恢复`, `Station ${row.stationId} recovered`),
                       )}
                     >
-                      恢复
+                      {text('恢复', 'Recover')}
                     </Button>
                   )}
                   {canReconcile && isStopped && (
@@ -379,7 +383,7 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
                       loading={busyKey === `pending:${row.stationId}`}
                       onClick={() => void openResolveModal(row.stationId)}
                     >
-                      核对动作
+                      {text('核对动作', 'Reconcile actions')}
                     </Button>
                   )}
                   {canConfigure && isStopped && (
@@ -389,19 +393,19 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
                       loading={busyKey === `cfg:${row.stationId}`}
                       onClick={() => void openConfigModal(row.stationId)}
                     >
-                      配置
+                      {text('配置', 'Configure')}
                     </Button>
                   )}
                   {canConfigure && row.stationId !== 'default' && isStopped && (
                     <Popconfirm
-                      title={`确认移除工位 ${row.stationId}？`}
+                      title={text(`确认移除工位 ${row.stationId}？`, `Remove station ${row.stationId}?`)}
                       onConfirm={() => void runAction(
                         `remove:${row.stationId}`,
-                        () => apiJson(production.runtimeRemove(row.stationId), { method: 'DELETE', errorLabel: `移除 ${row.stationId} 失败` }),
-                        `工位 ${row.stationId} 已移除`,
+                        () => apiJson(production.runtimeRemove(row.stationId), { method: 'DELETE', errorLabel: text(`移除 ${row.stationId} 失败`, `Failed to remove ${row.stationId}`) }),
+                        text(`工位 ${row.stationId} 已移除`, `Station ${row.stationId} removed`),
                       )}
                     >
-                      <Button size="small" disabled={busyKey !== null}>移除</Button>
+                      <Button size="small" disabled={busyKey !== null}>{text('移除', 'Remove')}</Button>
                     </Popconfirm>
                   )}
                 </Space>
@@ -412,9 +416,9 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
       />
       <Modal
         open={configStationId !== null}
-        title={`工位配置 · ${configStationId ?? ''}`}
-        okText="保存"
-        cancelText="取消"
+        title={text(`工位配置 · ${configStationId ?? ''}`, `Station configuration · ${configStationId ?? ''}`)}
+        okText={text('保存', 'Save')}
+        cancelText={text('取消', 'Cancel')}
         confirmLoading={configSaving}
         onCancel={() => { if (!configSaving) { setConfigStationId(null); setConfigDraft(null); } }}
         onOk={() => void saveConfigModal()}
@@ -422,52 +426,52 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
         {configDraft && (
           <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
             <Space wrap>
-              <span>生产配方</span>
+              <span>{text('生产配方', 'Production recipe')}</span>
               <Select
                 style={{ width: 280 }}
                 value={configDraft.jobId ?? undefined}
-                placeholder="选择已发布配方"
+                placeholder={text('选择已发布配方', 'Select a published recipe')}
                 options={publishedJobs.map((job) => ({ value: job.id, label: `${job.name} · V${job.publishedVersion}` }))}
                 onChange={(jobId) => setConfigDraft({ ...configDraft, jobId })}
               />
             </Space>
             <Space wrap>
               <Checkbox checked={configDraft.autoStart} onChange={(e) => setConfigDraft({ ...configDraft, autoStart: e.target.checked })}>
-                自动启动
+                {text('自动启动', 'Auto start')}
               </Checkbox>
               <Checkbox checked={configDraft.autoRecover} onChange={(e) => setConfigDraft({ ...configDraft, autoRecover: e.target.checked })}>
-                自动恢复
+                {text('自动恢复', 'Auto recover')}
               </Checkbox>
             </Space>
             <Space wrap>
-              <span>周期延迟</span>
+              <span>{text('周期延迟', 'Cycle delay')}</span>
               <Space.Compact>
                 <InputNumber min={0} max={60000} value={configDraft.cycleDelayMs}
                   onChange={(v) => setConfigDraft({ ...configDraft, cycleDelayMs: Number(v ?? 0) })} />
                 <Space.Addon>ms</Space.Addon>
               </Space.Compact>
-              <span>看门狗超时</span>
+              <span>{text('看门狗超时', 'Watchdog timeout')}</span>
               <Space.Compact>
                 <InputNumber min={100} max={600000} value={configDraft.maxCycleMs}
                   onChange={(v) => setConfigDraft({ ...configDraft, maxCycleMs: Number(v ?? 15000) })} />
                 <Space.Addon>ms</Space.Addon>
               </Space.Compact>
-              <span>连续失败上限</span>
+              <span>{text('连续失败上限', 'Consecutive failure limit')}</span>
               <InputNumber min={1} max={1000} value={configDraft.maxConsecutiveFailures}
                 onChange={(v) => setConfigDraft({ ...configDraft, maxConsecutiveFailures: Number(v ?? 3) })} />
             </Space>
             <Space wrap>
-              <span>触发模式</span>
+              <span>{text('触发模式', 'Trigger mode')}</span>
               <Select
                 style={{ width: 160 }}
                 value={configDraft.triggerMode ?? 'Continuous'}
                 options={[
-                  { value: 'Continuous', label: '连续循环' },
-                  { value: 'ExternalSignal', label: '外部信号触发' },
+                  { value: 'Continuous', label: text('连续循环', 'Continuous cycle') },
+                  { value: 'ExternalSignal', label: text('外部信号触发', 'External signal trigger') },
                 ]}
                 onChange={(triggerMode) => setConfigDraft({ ...configDraft, triggerMode })}
               />
-              <span>触发等待超时</span>
+              <span>{text('触发等待超时', 'Trigger wait timeout')}</span>
               <Space.Compact>
                 <InputNumber
                   min={100}
@@ -484,26 +488,26 @@ export default function LocalParallelRuntimes({ jobs, canConfigure, canReconcile
       </Modal>
       <Modal
         open={canReconcile && resolveStationId !== null}
-        title={`核对未确认设备动作 · ${resolveStationId ?? ''}`}
-        okText="提交核对并解除"
-        cancelText="取消"
+        title={text(`核对未确认设备动作 · ${resolveStationId ?? ''}`, `Reconcile unconfirmed device actions · ${resolveStationId ?? ''}`)}
+        okText={text('提交核对并解除', 'Submit reconciliation and release')}
+        cancelText={text('取消', 'Cancel')}
         confirmLoading={resolveSubmitting}
         onCancel={() => { if (!resolveSubmitting) { setResolveStationId(null); setPendingState(null); } }}
         onOk={() => void submitResolve()}
       >
         {pendingState && (
           <Space orientation="vertical" size="small" style={{ width: '100%' }}>
-            <div>运行 ID：{pendingState.runId ?? '未知'}</div>
-            <div>清单哈希：{pendingState.manifestHash ?? '未知'}</div>
+            <div>{text('运行 ID：', 'Run ID: ')}{pendingState.runId ?? text('未知', 'Unknown')}</div>
+            <div>{text('清单哈希：', 'Manifest hash: ')}{pendingState.manifestHash ?? text('未知', 'Unknown')}</div>
             <Form form={resolveForm} layout="vertical" disabled={resolveSubmitting}>
-              <Form.Item name="evidence" label="现场核对证据（必填）" rules={[{ required: true, message: '请填写现场核对证据' }]}>
-                <Input.TextArea rows={3} placeholder="例：PLC 触发位已复位，机器人已回安全位" />
+              <Form.Item name="evidence" label={text('现场核对证据（必填）', 'On-site reconciliation evidence (required)')} rules={[{ required: true, message: text('请填写现场核对证据', 'Enter the on-site reconciliation evidence') }]}>
+                <Input.TextArea rows={3} placeholder={text('例：PLC 触发位已复位，机器人已回安全位', 'e.g. the PLC trigger bit has reset and the robot has returned to its safe position')} />
               </Form.Item>
-              <Form.Item name="identityEvidence" label="设备身份证据（必填）" rules={[{ required: true, message: '请填写设备身份证据' }]}>
-                <Input.TextArea rows={2} placeholder="例：设备序列号与在线诊断端点一致" />
+              <Form.Item name="identityEvidence" label={text('设备身份证据（必填）', 'Device identity evidence (required)')} rules={[{ required: true, message: text('请填写设备身份证据', 'Enter the device identity evidence') }]}>
+                <Input.TextArea rows={2} placeholder={text('例：设备序列号与在线诊断端点一致', 'e.g. the device serial number matches the online diagnostic endpoint')} />
               </Form.Item>
-              <Form.Item name="reason" label="核对说明（可选）">
-                <Input placeholder="例：现场确认动作已完成或已撤销" />
+              <Form.Item name="reason" label={text('核对说明（可选）', 'Reconciliation note (optional)')}>
+                <Input placeholder={text('例：现场确认动作已完成或已撤销', 'e.g. confirm on site that the action completed or was rolled back')} />
               </Form.Item>
             </Form>
           </Space>

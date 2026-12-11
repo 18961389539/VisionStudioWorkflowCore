@@ -1,144 +1,9 @@
 {
   "generatedAt": "2026-12-11",
   "messageKeys": 682,
-  "inlineBilingual": 1033,
-  "hardcoded": 3694,
+  "inlineBilingual": 3307,
+  "hardcoded": 1449,
   "files": [
-    {
-      "file": "src/components/PluginPackagePanel.tsx",
-      "hardcoded": 163,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/JobPanel.tsx",
-      "hardcoded": 154,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/NodeExecutionResult.tsx",
-      "hardcoded": 133,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/CalibrationIntrinsicsWizard.tsx",
-      "hardcoded": 118,
-      "inlineBilingual": 8
-    },
-    {
-      "file": "src/components/CameraMediaTab.tsx",
-      "hardcoded": 115,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/CalibrationHandEye3DWizard.tsx",
-      "hardcoded": 111,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/SecurityAdminPanel.tsx",
-      "hardcoded": 106,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/ScriptEditor.tsx",
-      "hardcoded": 103,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/CalibrationHandEyeWizard.tsx",
-      "hardcoded": 99,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/DatasetValidationPanel.tsx",
-      "hardcoded": 91,
-      "inlineBilingual": 40
-    },
-    {
-      "file": "src/editor/appEditorMenus.tsx",
-      "hardcoded": 91,
-      "inlineBilingual": 2
-    },
-    {
-      "file": "src/components/CameraDiagnosticsTab.tsx",
-      "hardcoded": 81,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/LocalParallelRuntimes.tsx",
-      "hardcoded": 80,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/ProductionStations.tsx",
-      "hardcoded": 73,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/DevicePanel.tsx",
-      "hardcoded": 72,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/ModelAssetPanel.tsx",
-      "hardcoded": 66,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/RobotPanel.tsx",
-      "hardcoded": 65,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/CameraPanel.tsx",
-      "hardcoded": 63,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/ParameterTuningPanel.tsx",
-      "hardcoded": 60,
-      "inlineBilingual": 1
-    },
-    {
-      "file": "src/components/PropertyPanel.tsx",
-      "hardcoded": 55,
-      "inlineBilingual": 13
-    },
-    {
-      "file": "src/hooks/useRunController.ts",
-      "hardcoded": 54,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/ProductionRecipeRollouts.tsx",
-      "hardcoded": 51,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/editor/toolboxModel.ts",
-      "hardcoded": 50,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/InvestigationPanel.tsx",
-      "hardcoded": 49,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/editor/nodeConfigurationState.ts",
-      "hardcoded": 48,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/WorkflowModulePanel.tsx",
-      "hardcoded": 47,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/domain/scriptSignature.ts",
-      "hardcoded": 47,
-      "inlineBilingual": 0
-    },
     {
       "file": "src/components/CaliperEdgeDiagnosticsPanel.tsx",
       "hardcoded": 45,
@@ -675,9 +540,39 @@
       "inlineBilingual": 0
     },
     {
+      "file": "src/components/CalibrationHandEye3DWizard.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 118
+    },
+    {
+      "file": "src/components/CalibrationHandEyeWizard.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 109
+    },
+    {
+      "file": "src/components/CalibrationIntrinsicsWizard.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 135
+    },
+    {
       "file": "src/components/CalibrationPanel.tsx",
       "hardcoded": 0,
       "inlineBilingual": 59
+    },
+    {
+      "file": "src/components/CameraDiagnosticsTab.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 81
+    },
+    {
+      "file": "src/components/CameraMediaTab.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 115
+    },
+    {
+      "file": "src/components/CameraPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 62
     },
     {
       "file": "src/components/CameraRegistrationTab.tsx",
@@ -697,12 +592,42 @@
     {
       "file": "src/components/CommandPalette.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 11
+      "inlineBilingual": 15
     },
     {
       "file": "src/components/DataErrorAlert.tsx",
       "hardcoded": 0,
       "inlineBilingual": 1
+    },
+    {
+      "file": "src/components/DatasetValidationPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 131
+    },
+    {
+      "file": "src/components/DevicePanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 71
+    },
+    {
+      "file": "src/components/InvestigationPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 49
+    },
+    {
+      "file": "src/components/JobPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 154
+    },
+    {
+      "file": "src/components/LocalParallelRuntimes.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 80
+    },
+    {
+      "file": "src/components/ModelAssetPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 66
     },
     {
       "file": "src/components/NodeConfigurationDialog.tsx",
@@ -713,6 +638,11 @@
       "file": "src/components/NodeConfigurationDialogView.tsx",
       "hardcoded": 0,
       "inlineBilingual": 181
+    },
+    {
+      "file": "src/components/NodeExecutionResult.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 133
     },
     {
       "file": "src/components/NodeUsageHints.tsx",
@@ -745,6 +675,16 @@
       "inlineBilingual": 11
     },
     {
+      "file": "src/components/ParameterTuningPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 61
+    },
+    {
+      "file": "src/components/PluginPackagePanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 161
+    },
+    {
       "file": "src/components/PracticeCard.tsx",
       "hardcoded": 0,
       "inlineBilingual": 36
@@ -755,9 +695,29 @@
       "inlineBilingual": 11
     },
     {
+      "file": "src/components/ProductionRecipeRollouts.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 51
+    },
+    {
+      "file": "src/components/ProductionStations.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 72
+    },
+    {
+      "file": "src/components/PropertyPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 68
+    },
+    {
       "file": "src/components/PublicationReadiness.tsx",
       "hardcoded": 0,
       "inlineBilingual": 22
+    },
+    {
+      "file": "src/components/RobotPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 64
     },
     {
       "file": "src/components/RunComparisonSummary.tsx",
@@ -768,6 +728,16 @@
       "file": "src/components/RunPanel.tsx",
       "hardcoded": 0,
       "inlineBilingual": 42
+    },
+    {
+      "file": "src/components/ScriptEditor.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 107
+    },
+    {
+      "file": "src/components/SecurityAdminPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 107
     },
     {
       "file": "src/components/SwitchCaseEditor.tsx",
@@ -785,6 +755,11 @@
       "inlineBilingual": 10
     },
     {
+      "file": "src/components/WorkflowModulePanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 47
+    },
+    {
       "file": "src/domain/alarmGuidance.ts",
       "hardcoded": 0,
       "inlineBilingual": 33
@@ -793,6 +768,31 @@
       "file": "src/domain/alarmText.ts",
       "hardcoded": 0,
       "inlineBilingual": 31
+    },
+    {
+      "file": "src/domain/scriptSignature.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 47
+    },
+    {
+      "file": "src/editor/appEditorMenus.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 93
+    },
+    {
+      "file": "src/editor/nodeConfigurationState.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 48
+    },
+    {
+      "file": "src/editor/toolboxModel.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 50
+    },
+    {
+      "file": "src/hooks/useRunController.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 54
     },
     {
       "file": "src/services/apiErrors.ts",

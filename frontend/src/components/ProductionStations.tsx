@@ -4,6 +4,8 @@ import type { ContractDto } from '../domain/types';
 import { apiJson } from '../services/apiClient';
 import { production } from '../services/endpoints';
 import { localizeStatus } from '../i18n';
+import { useI18n } from '../i18n/provider';
+import type { Lang } from '../i18n/lang';
 import { stationRolloutState, type StationRollout, type StationRolloutState } from '../domain/stationRolloutStatus';
 import { useProductionPoll } from '../hooks/useProductionPoll';
 import { demoStationRollouts, demoStations, isDemoStation, productionDemoEnabled } from '../domain/productionDemoData';
@@ -15,60 +17,62 @@ type Station = ContractDto<'ProductionStationOverview'>;
 type StationControlBatch = ContractDto<'StationProductionControlBatch'>;
 type StationControlAction = StationControlBatch['action'];
 
-const connectionLabels: Record<Station['connection'], string> = {
-  Waiting: '等待数据', Online: '在线', Offline: '离线', Timeout: '连接超时',
-  Unauthorized: '认证失败', InvalidResponse: '响应无效', IdentityMismatch: '工位身份不符',
-};
-const versionLabels: Record<Station['versionCheck'], string> = {
-  NotConfigured: '未设置目标', Unverified: '待核验', Matches: '运行版本一致',
-  PublishedOnly: '已发布 · 待启动', Mismatch: '版本不一致',
-};
-const rolloutLabels: Record<StationRolloutState, { text: string; color?: string }> = {
-  Rejected: { text: '下发被拒绝', color: 'red' },
-  Unconfirmed: { text: '下发未确认', color: 'orange' },
-  Unverified: { text: '已接收 · 待核验', color: 'orange' },
-  OtherRecipe: { text: '当前为其他配方', color: 'orange' },
-  AwaitingPublish: { text: '已接收 · 待发布', color: 'gold' },
-  AwaitingSwitch: { text: '已发布 · 待切换', color: 'processing' },
-  Locked: { text: '已锁定 · 尚未运行', color: 'processing' },
-  Running: { text: '已切换运行', color: 'green' },
-  PublishedChanged: { text: '已锁定 · 发布版本已变更', color: 'orange' },
-  HashMismatch: { text: '流程指纹不符', color: 'red' },
-};
+const text = (lang: Lang, zh: string, en: string) => (lang === 'en' ? en : zh);
 
-async function readStations(signal: AbortSignal): Promise<Station[]> {
-  const value = await apiJson<unknown>(production.stations, { signal, errorLabel: '工位总览读取失败' });
+const connectionLabels = (lang: Lang): Record<Station['connection'], string> => ({
+  Waiting: text(lang, '等待数据', 'Awaiting data'), Online: text(lang, '在线', 'Online'), Offline: text(lang, '离线', 'Offline'), Timeout: text(lang, '连接超时', 'Connection timeout'),
+  Unauthorized: text(lang, '认证失败', 'Authentication failed'), InvalidResponse: text(lang, '响应无效', 'Invalid response'), IdentityMismatch: text(lang, '工位身份不符', 'Station identity mismatch'),
+});
+const versionLabels = (lang: Lang): Record<Station['versionCheck'], string> => ({
+  NotConfigured: text(lang, '未设置目标', 'No target configured'), Unverified: text(lang, '待核验', 'Unverified'), Matches: text(lang, '运行版本一致', 'Matches running version'),
+  PublishedOnly: text(lang, '已发布 · 待启动', 'Published · not started'), Mismatch: text(lang, '版本不一致', 'Version mismatch'),
+});
+const rolloutLabels = (lang: Lang): Record<StationRolloutState, { text: string; color?: string }> => ({
+  Rejected: { text: text(lang, '下发被拒绝', 'Rollout rejected'), color: 'red' },
+  Unconfirmed: { text: text(lang, '下发未确认', 'Rollout unconfirmed'), color: 'orange' },
+  Unverified: { text: text(lang, '已接收 · 待核验', 'Received · unverified'), color: 'orange' },
+  OtherRecipe: { text: text(lang, '当前为其他配方', 'Another recipe active'), color: 'orange' },
+  AwaitingPublish: { text: text(lang, '已接收 · 待发布', 'Received · awaiting publish'), color: 'gold' },
+  AwaitingSwitch: { text: text(lang, '已发布 · 待切换', 'Published · awaiting switch'), color: 'processing' },
+  Locked: { text: text(lang, '已锁定 · 尚未运行', 'Locked · not running yet'), color: 'processing' },
+  Running: { text: text(lang, '已切换运行', 'Switched and running'), color: 'green' },
+  PublishedChanged: { text: text(lang, '已锁定 · 发布版本已变更', 'Locked · published version changed'), color: 'orange' },
+  HashMismatch: { text: text(lang, '流程指纹不符', 'Workflow fingerprint mismatch'), color: 'red' },
+});
+
+async function readStations(signal: AbortSignal, lang: Lang): Promise<Station[]> {
+  const value = await apiJson<unknown>(production.stations, { signal, errorLabel: text(lang, '工位总览读取失败', 'Failed to read the station overview') });
   if (!Array.isArray(value) || !value.every((item) => item && typeof item.id === 'string'
     && typeof item.name === 'string' && typeof item.operatorUrl === 'string'
-    && Object.hasOwn(connectionLabels, item.connection) && Object.hasOwn(versionLabels, item.versionCheck)
+    && Object.hasOwn(connectionLabels(lang), item.connection) && Object.hasOwn(versionLabels(lang), item.versionCheck)
     && (item.status === null || item.status?.stationId === item.id))) {
-    throw new Error('工位总览响应无效');
+    throw new Error(text(lang, '工位总览响应无效', 'Invalid station overview response'));
   }
   return value.length === 0 && productionDemoEnabled ? demoStations() : value;
 }
 
-async function readStationRollouts(signal: AbortSignal): Promise<StationRollout[]> {
-  const value = await apiJson<unknown>(production.latestStationRollouts, { signal, errorLabel: '工位下发进度读取失败' });
+async function readStationRollouts(signal: AbortSignal, lang: Lang): Promise<StationRollout[]> {
+  const value = await apiJson<unknown>(production.latestStationRollouts, { signal, errorLabel: text(lang, '工位下发进度读取失败', 'Failed to read the station rollout progress') });
   if (!Array.isArray(value) || !value.every((item) => item && item.delivery && typeof item.batchId === 'string'
     && typeof item.jobId === 'string' && typeof item.jobName === 'string' && Number.isInteger(item.sourceVersion)
     && typeof item.workflowHash === 'string' && typeof item.createdAt === 'string' && Number.isFinite(Date.parse(item.createdAt))
     && typeof item.delivery.stationId === 'string' && ['Received', 'Rejected', 'Unconfirmed'].includes(item.delivery.outcome))) {
-    throw new Error('工位下发进度响应无效');
+    throw new Error(text(lang, '工位下发进度响应无效', 'Invalid station rollout progress response'));
   }
 
   return value.length === 0 && productionDemoEnabled ? demoStationRollouts() : value;
 }
 
-async function controlStations(action: StationControlAction, stationIds: string[]): Promise<StationControlBatch> {
+async function controlStations(action: StationControlAction, stationIds: string[], lang: Lang): Promise<StationControlBatch> {
   const value = await apiJson<StationControlBatch>(production.stationControl, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ stationIds, action }), timeoutMs: 70_000,
-    errorLabel: '多工位生产操作失败',
+    errorLabel: text(lang, '多工位生产操作失败', 'Multi-station production operation failed'),
   });
   if (!value || value.action !== action || !Array.isArray(value.stations)
     || !value.stations.every((item) => item && typeof item.stationId === 'string'
       && typeof item.stationName === 'string' && typeof item.succeeded === 'boolean')) {
-    throw new Error('多工位生产操作响应无效');
+    throw new Error(text(lang, '多工位生产操作响应无效', 'Invalid multi-station production operation response'));
   }
   return value;
 }
@@ -90,8 +94,10 @@ function attentionRank(station: Station, rollout: StationRolloutState | undefine
 const formatVersion = (version: number | string | null | undefined) => version == null ? '—' : 'V' + version;
 
 export default function ProductionStations({ canSend, canControl }: { canSend: boolean; canControl: boolean }) {
-  const { data: stations, error, refresh, refreshing } = useProductionPoll(readStations);
-  const rollouts = useProductionPoll(readStationRollouts, canSend, 10_000);
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const { data: stations, error, refresh, refreshing } = useProductionPoll((signal) => readStations(signal, lang));
+  const rollouts = useProductionPoll((signal) => readStationRollouts(signal, lang), canSend, 10_000);
   const [onlyAttention, setOnlyAttention] = useState(false);
   const [search, setSearch] = useState('');
   const [phase, setPhase] = useState<'all' | 'AwaitingPublish' | 'AwaitingSwitch' | 'Running'>('all');
@@ -103,7 +109,7 @@ export default function ProductionStations({ canSend, canControl }: { canSend: b
   const [controlBatch, setControlBatch] = useState<StationControlBatch | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
 
-  if (!stations && !error) return <Spin>正在读取工位总览…</Spin>;
+  if (!stations && !error) return <Spin>{text('正在读取工位总览…', 'Loading station overview…')}</Spin>;
 
   const recent = new Map((canSend ? rollouts.data ?? [] : []).map((rollout) => [rollout.delivery.stationId, rollout]));
   const query = search.trim().toLocaleLowerCase();
@@ -136,73 +142,73 @@ export default function ProductionStations({ canSend, canControl }: { canSend: b
     setControlBatch(null);
     setControlError(null);
     try {
-      setControlBatch(await controlStations(action, stationIds));
+      setControlBatch(await controlStations(action, stationIds, lang));
       refresh();
       rollouts.refresh();
     } catch (failure) {
-      setControlError(failure instanceof Error ? failure.message : '多工位生产操作未完成或结果未确认');
+      setControlError(failure instanceof Error ? failure.message : text('多工位生产操作未完成或结果未确认', 'The multi-station production operation did not complete or its result is unconfirmed'));
     } finally {
       setControlAction(null);
     }
   };
 
-  return <section className="station-overview" aria-label="多工位总览">
+  return <section className="station-overview" aria-label={text('多工位总览', 'Multi-station overview')}>
     <div className="workstation-heading">
-      <div><h2>多工位总览</h2>
-        {rows.length > 0 && <p>{error ? '正在显示最后一次读取结果' : onlineCount + ' / ' + rows.length + ' 在线 · ' + attentionCount + ' 个需关注'}</p>}
+      <div><h2>{text('多工位总览', 'Multi-station overview')}</h2>
+        {rows.length > 0 && <p>{error ? text('正在显示最后一次读取结果', 'Showing the last read result') : onlineCount + ' / ' + rows.length + text(' 在线 · ', ' online · ') + attentionCount + text(' 个需关注', ' need attention')}</p>}
       </div>
       <Space wrap>
         {rows.length > 0 && <>
-          <Input allowClear aria-label="搜索工位或配方" placeholder="搜索工位或配方" value={search}
+          <Input allowClear aria-label={text('搜索工位或配方', 'Search stations or recipes')} placeholder={text('搜索工位或配方', 'Search stations or recipes')} value={search}
             onChange={(event) => setSearch(event.target.value)} />
           <Checkbox checked={onlyAttention} disabled={Boolean(error)} onChange={(event) => {
             setOnlyAttention(event.target.checked);
             if (event.target.checked) setPhase('all');
-          }}>仅看需关注</Checkbox>
-          {canSend && (recent.size > 0 || phase !== 'all') && <Select aria-label="下发进度" className="station-rollout-filter" value={phase}
+          }}>{text('仅看需关注', 'Attention only')}</Checkbox>
+          {canSend && (recent.size > 0 || phase !== 'all') && <Select aria-label={text('下发进度', 'Rollout progress')} className="station-rollout-filter" value={phase}
             disabled={Boolean(error || rollouts.error)} onChange={(value) => {
               setPhase(value);
               if (value !== 'all') setOnlyAttention(false);
             }} options={[
-              { value: 'all', label: '所有下发进度' }, { value: 'AwaitingPublish', label: '待发布' },
-              { value: 'AwaitingSwitch', label: '待切换' }, { value: 'Running', label: '已切换运行' },
+              { value: 'all', label: text('所有下发进度', 'All rollout progress') }, { value: 'AwaitingPublish', label: text('待发布', 'Awaiting publish') },
+              { value: 'AwaitingSwitch', label: text('待切换', 'Awaiting switch') }, { value: 'Running', label: text('已切换运行', 'Switched and running') },
             ]} />}
         </>}
-        <Button loading={refreshing} onClick={() => { refresh(); rollouts.refresh(); }}>刷新总览</Button>
+        <Button loading={refreshing} onClick={() => { refresh(); rollouts.refresh(); }}>{text('刷新总览', 'Refresh overview')}</Button>
         {canControl && <Button type="primary" disabled={startIds.length === 0 || selectionTooLarge || controlAction !== null}
-          loading={controlAction === 'Start'} onClick={() => setPendingControlAction('Start')}>启动已选</Button>}
+          loading={controlAction === 'Start'} onClick={() => setPendingControlAction('Start')}>{text('启动已选', 'Start selected')}</Button>}
         {canControl && <Button danger disabled={stopIds.length === 0 || selectionTooLarge || controlAction !== null}
-          loading={controlAction === 'Stop'} onClick={() => setPendingControlAction('Stop')}>停止已选</Button>}
-        {canSend && rows.length > 0 && <Button disabled={simulation} onClick={() => setWizardOpen(true)}>添加工位</Button>}
-        {canSend && <Button type="primary" disabled={!stations || Boolean(error) || simulation} onClick={() => setRolloutOpen(true)}>配方分批下发</Button>}
+          loading={controlAction === 'Stop'} onClick={() => setPendingControlAction('Stop')}>{text('停止已选', 'Stop selected')}</Button>}
+        {canSend && rows.length > 0 && <Button disabled={simulation} onClick={() => setWizardOpen(true)}>{text('添加工位', 'Add station')}</Button>}
+        {canSend && <Button type="primary" disabled={!stations || Boolean(error) || simulation} onClick={() => setRolloutOpen(true)}>{text('配方分批下发', 'Batch recipe rollout')}</Button>}
       </Space>
     </div>
-    {simulation && <Alert type="info" showIcon title="开发仿真工位"
-      description="当前宿主未配置真实工位，以下在线、待切换和超时数据仅用于界面预览；仿真状态下不允许新增工位或下发配方。" />}
-    {error && <Alert type="warning" showIcon title="工位状态尚未确认" description={error} />}
-    {canSend && rollouts.error && <Alert type="warning" showIcon title="工位下发进度未更新" description={rollouts.error} />}
+    {simulation && <Alert type="info" showIcon title={text('开发仿真工位', 'Development simulation stations')}
+      description={text('当前宿主未配置真实工位，以下在线、待切换和超时数据仅用于界面预览；仿真状态下不允许新增工位或下发配方。', 'This host has no real stations configured; the online, switching, and timeout data below is for interface preview only. Adding stations or rolling out recipes is disabled while simulation is on.')} />}
+    {error && <Alert type="warning" showIcon title={text('工位状态尚未确认', 'Station status not confirmed yet')} description={error} />}
+    {canSend && rollouts.error && <Alert type="warning" showIcon title={text('工位下发进度未更新', 'Station rollout progress not updated')} description={rollouts.error} />}
     {canControl && selectedStationIds.length > 0 && <Alert
       type={selectionTooLarge ? 'error' : 'info'} showIcon
-      title={`已选 ${selectedStationIds.length} 个工位`}
+      title={text(`已选 ${selectedStationIds.length} 个工位`, `${selectedStationIds.length} station(s) selected`)}
       description={selectionTooLarge
-        ? '一次最多控制 8 个工位；请取消部分选择。'
-        : `可启动 ${startIds.length} 个、可停止 ${stopIds.length} 个。没有控制令牌或当前离线的工位不会提交。`} />}
-    {controlError && <Alert type="error" showIcon title="多工位生产操作结果未确认" description={controlError}
+        ? text('一次最多控制 8 个工位；请取消部分选择。', 'At most 8 stations can be controlled at once; clear part of the selection.')
+        : text(`可启动 ${startIds.length} 个、可停止 ${stopIds.length} 个。没有控制令牌或当前离线的工位不会提交。`, `${startIds.length} can be started and ${stopIds.length} can be stopped. Stations without a control token or currently offline are not submitted.`)} />}
+    {controlError && <Alert type="error" showIcon title={text('多工位生产操作结果未确认', 'Multi-station production operation result unconfirmed')} description={controlError}
       closable onClose={() => setControlError(null)} />}
     {controlBatch && <Alert type={controlBatch.stations.every((result) => result.succeeded) ? 'success' : 'warning'} showIcon
-      title={`${controlBatch.action === 'Start' ? '启动' : '停止'}请求已完成：${controlBatch.stations.filter((result) => result.succeeded).length}/${controlBatch.stations.length} 成功`}
+      title={`${controlBatch.action === 'Start' ? text('启动', 'Start') : text('停止', 'Stop')}${text('请求已完成：', ' request completed: ')}${controlBatch.stations.filter((result) => result.succeeded).length}/${controlBatch.stations.length}${text(' 成功', ' succeeded')}`}
       description={<ul style={{ margin: 0, paddingLeft: 18 }}>
         {controlBatch.stations.map((result) => <li key={result.stationId}>
-          {result.stationName}（{result.stationId}）：{result.succeeded
-            ? `${localizeStatus(result.state) ?? '结果已确认'}${result.jobId ? ` · ${result.jobId}` : ''}`
-            : `失败 · ${result.detail ?? '未知错误'}`}
+          {text(`${result.stationName}（${result.stationId}）：`, `${result.stationName} (${result.stationId}): `)}{result.succeeded
+            ? `${localizeStatus(result.state) ?? text('结果已确认', 'Result confirmed')}${result.jobId ? ` · ${result.jobId}` : ''}`
+            : `${text('失败', 'Failed')} · ${result.detail ?? text('未知错误', 'Unknown error')}`}
         </li>)}
       </ul>}
       closable onClose={() => setControlBatch(null)} />}
     <Modal open={pendingControlAction !== null}
-      title={pendingControlAction === 'Start' ? `启动 ${startIds.length} 个工位` : `停止 ${stopIds.length} 个工位`}
+      title={pendingControlAction === 'Start' ? text(`启动 ${startIds.length} 个工位`, `Start ${startIds.length} station(s)`) : text(`停止 ${stopIds.length} 个工位`, `Stop ${stopIds.length} station(s)`)}
       footer={[
-        <Button key="cancel" disabled={controlAction !== null} onClick={() => setPendingControlAction(null)}>取消</Button>,
+        <Button key="cancel" disabled={controlAction !== null} onClick={() => setPendingControlAction(null)}>{text('取消', 'Cancel')}</Button>,
         <Button key="confirm" type="primary" danger={pendingControlAction === 'Stop'} loading={controlAction !== null}
           onClick={() => {
             const action = pendingControlAction;
@@ -211,22 +217,21 @@ export default function ProductionStations({ canSend, canControl }: { canSend: b
             setPendingControlAction(null);
             void runControl(action, ids);
           }}>
-          {pendingControlAction === 'Start' ? '并发启动' : '并发停止'}
+          {pendingControlAction === 'Start' ? text('并发启动', 'Start concurrently') : text('并发停止', 'Stop concurrently')}
         </Button>,
       ]} destroyOnHidden
       onCancel={() => { if (!controlAction) setPendingControlAction(null); }}
     >
       {pendingControlAction === 'Start'
-        ? '各工位会使用自己的已配置生产作业并发启动。请确认现场设备、夹具与安全条件；离线或未配置控制令牌的工位不会提交。'
-        : '各工位会并发停止各自的生产循环。离线或未配置控制令牌的工位不会提交。'}
+        ? text('各工位会使用自己的已配置生产作业并发启动。请确认现场设备、夹具与安全条件；离线或未配置控制令牌的工位不会提交。', 'Each station starts concurrently with its own configured production job. Confirm the on-site devices, fixtures, and safety conditions; stations that are offline or lack a control token are not submitted.')
+        : text('各工位会并发停止各自的生产循环。离线或未配置控制令牌的工位不会提交。', 'Each station stops its own production cycle concurrently. Stations that are offline or lack a control token are not submitted.')}
     </Modal>
     {stations?.length === 0 && !error && <div style={{ display: 'grid', gap: 8, justifyItems: 'center', paddingBottom: 4 }}>
-      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前宿主尚未配置工位" />
+      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('当前宿主尚未配置工位', 'No stations configured on this host yet')} />
       <p style={{ margin: 0, maxWidth: 560, textAlign: 'center', color: 'var(--vs-text-4)', fontSize: 12, lineHeight: 1.7 }}>
-        工位登记要改总览宿主的站点配置并重启。用向导按后端同一套规则生成配置片段与令牌环境变量，
-        避免手写 ID、地址或令牌把宿主卡在启动校验上。
+        {text('工位登记要改总览宿主的站点配置并重启。用向导按后端同一套规则生成配置片段与令牌环境变量， 避免手写 ID、地址或令牌把宿主卡在启动校验上。', 'Registering stations requires changing the site configuration of the overview host and restarting it. Use the wizard to generate configuration snippets and token environment variables by the same rules as the backend, instead of hand-writing IDs, addresses, or tokens that stall the host at startup validation.')}
       </p>
-      {canSend && <Button type="primary" onClick={() => setWizardOpen(true)}>生成工位配置</Button>}
+      {canSend && <Button type="primary" onClick={() => setWizardOpen(true)}>{text('生成工位配置', 'Generate station configuration')}</Button>}
     </div>}
     {wizardOpen && <Suspense fallback={null}>
       <StationSetupWizard startIndex={rows.length} existingIds={rows.map(({ station }) => station.id)}
@@ -240,46 +245,46 @@ export default function ProductionStations({ canSend, canControl }: { canSend: b
         onChange: (keys) => setSelectedStationIds(keys.map(String)),
         getCheckboxProps: ({ station }) => ({
           disabled: station.connection !== 'Online' || !station.productionControlEnabled,
-          'aria-label': `选择${station.name}`,
+          'aria-label': text(`选择${station.name}`, `Select ${station.name}`),
         }),
       } : undefined}
-      scroll={{ x: 980 }} locale={{ emptyText: query || phase !== 'all' ? '没有匹配的工位' : '没有需要关注的工位' }}
+      scroll={{ x: 980 }} locale={{ emptyText: query || phase !== 'all' ? text('没有匹配的工位', 'No matching stations') : text('没有需要关注的工位', 'No stations need attention') }}
       columns={[
-        { title: '工位', width: 160, render: (_, { station }) => <>
+        { title: text('工位', 'Station'), width: 160, render: (_, { station }) => <>
           <strong>{station.name}</strong><div className="station-secondary">{station.id}</div>
         </> },
-        { title: '连接 / 运行', width: 140, render: (_, { station }) => {
+        { title: text('连接 / 运行', 'Connection / run'), width: 140, render: (_, { station }) => {
           const live = !error && station.connection === 'Online';
           return <>
-            <Tag color={live ? 'green' : 'default'}>{error ? '状态未确认' : connectionLabels[station.connection]}</Tag>
-            {station.status && <div className="station-secondary">{live ? '' : '上次 · '}{localizeStatus(station.status.state)}</div>}
+            <Tag color={live ? 'green' : 'default'}>{error ? text('状态未确认', 'Status unconfirmed') : connectionLabels(lang)[station.connection]}</Tag>
+            {station.status && <div className="station-secondary">{live ? '' : text('上次 · ', 'Last · ')}{localizeStatus(station.status.state)}</div>}
           </>;
         } },
-        { title: '配方版本', width: 260, render: (_, { station, followup, rollout }) => <>
+        { title: text('配方版本', 'Recipe version'), width: 260, render: (_, { station, followup, rollout }) => <>
           <strong>{station.status?.job?.name ?? station.status?.jobId ?? '—'}</strong>
-          <div className="station-secondary">发布 {formatVersion(station.status?.job?.publishedVersion)} · 运行 {formatVersion(station.status?.lockedVersion)}</div>
+          <div className="station-secondary">{text('发布', 'Published')} {formatVersion(station.status?.job?.publishedVersion)} · {text('运行', 'Running')} {formatVersion(station.status?.lockedVersion)}</div>
           {station.target && <div className="station-secondary"
-            title={station.target.workflowHash ?? undefined}>目标 {station.target.jobId} / {formatVersion(station.target.version)}</div>}
+            title={station.target.workflowHash ?? undefined}>{text('目标', 'Target')} {station.target.jobId} / {formatVersion(station.target.version)}</div>}
           {(station.target || !followup) && <Tag color={error ? 'default' : station.versionCheck === 'Mismatch' ? 'red' : station.versionCheck === 'Matches' ? 'green' : 'default'}>
-            {error && station.target ? '待核验' : versionLabels[station.versionCheck]}
+            {error && station.target ? text('待核验', 'Unverified') : versionLabels(lang)[station.versionCheck]}
           </Tag>}
           {followup && rollout && <div className="station-rollout-progress">
             <div className="station-secondary" title={followup.workflowHash}>
-              最新下发 {followup.jobName} · 来源 {formatVersion(followup.sourceVersion)}
-              {followup.delivery.localVersion != null && ' → 本地 ' + formatVersion(followup.delivery.localVersion)}
+              {text('最新下发', 'Latest rollout')} {followup.jobName} · {text('来源', 'Source')} {formatVersion(followup.sourceVersion)}
+              {followup.delivery.localVersion != null && ' → ' + text('本地 ', 'local ') + formatVersion(followup.delivery.localVersion)}
             </div>
-            <Tag color={rolloutLabels[rollout].color}>{rolloutLabels[rollout].text}</Tag>
+            <Tag color={rolloutLabels(lang)[rollout].color}>{rolloutLabels(lang)[rollout].text}</Tag>
           </div>}
         </> },
-        { title: '生产 / 告警', width: 180, render: (_, { station: { status } }) => status ? <>
-          <div>{status.lockedVersion == null && Number(status.cycleCount) > 0 ? '上次会话 · ' : ''}合格 {status.okCount} · 不合格 {status.ngCount}</div>
-          <div className="station-secondary">活动 {status.activeAlarms} · 待确认 {status.pendingAlarms}</div>
+        { title: text('生产 / 告警', 'Production / alarms'), width: 180, render: (_, { station: { status } }) => status ? <>
+          <div>{status.lockedVersion == null && Number(status.cycleCount) > 0 ? text('上次会话 · ', 'Last session · ') : ''}{text('合格', 'OK')} {status.okCount} · {text('不合格', 'NG')} {status.ngCount}</div>
+          <div className="station-secondary">{text('活动', 'Active')} {status.activeAlarms} · {text('待确认', 'Pending')} {status.pendingAlarms}</div>
         </> : '—' },
-        { title: '最后在线', width: 160, render: (_, { station }) =>
+        { title: text('最后在线', 'Last seen'), width: 160, render: (_, { station }) =>
           station.lastSeenAt ? new Date(station.lastSeenAt).toLocaleString('zh-CN') : '—' },
-        { title: '操作台', width: 90, render: (_, { station }) => {
+        { title: text('操作台', 'Operator'), width: 90, render: (_, { station }) => {
           const href = operatorLink(station.operatorUrl);
-          return href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label={'打开' + station.name + '操作台'}>打开</a> : '—';
+          return href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label={text('打开' + station.name + '操作台', 'Open the operator console of ' + station.name)}>{text('打开', 'Open')}</a> : '—';
         } },
       ]} />}
   </section>;

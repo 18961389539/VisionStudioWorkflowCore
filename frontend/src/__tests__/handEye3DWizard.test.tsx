@@ -86,6 +86,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 describe('CalibrationHandEye3DWizard', () => {
@@ -158,6 +159,35 @@ describe('CalibrationHandEye3DWizard', () => {
     fireEvent.click(screen.getByRole('button', { name: /保存会话/ }));
     await screen.findByText(/会话已保存/);
     expect(await screen.findByText('测试会话')).toBeTruthy();
+  });
+
+  it('offers to resume the last 3D hand-eye session after a refresh', async () => {
+    stubBrowserApis();
+    window.localStorage.setItem('visionstudio.calibration.handeye3d.last-session', JSON.stringify({
+      sessionId: 's9', name: '上次三维会话', sampleCount: 6, solved: false, updatedAt: '2026-11-12T00:00:00Z'
+    }));
+    const samplesJson = JSON.stringify({
+      samples: makeSamples(6).map((s) => ({ robotToBase: JSON.parse(s.robotToBase), targetToCamera: JSON.parse(s.targetToCamera) }))
+    });
+    const sessionDocument = {
+      formatVersion: 'handeye3d-wizard-v1', sessionId: 's9', name: '上次三维会话', updatedAt: '2026-11-12T00:00:00Z',
+      samplesJson, mode: 'eyeInHand', method: 'DANIILIDIS', rotationWeight: 50, outlierRejection: 'none', crossCheckMethod: 'TSAI',
+      maxTranslationError: 0, maxRotationErrorDeg: 0, minTranslationSpan: 0, sourceFrame: 'Camera', targetFrame: '', unit: 'mm', lastSolveSummaryJson: null
+    };
+    const fetchMock = stubApi();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/calibration/wizard/handeye3d/sessions/s9') return json(sessionDocument);
+      if (url === '/api/calibration/wizard/handeye3d/sessions') return json([]);
+      if (url === '/api/hand-eye3d-calibrations') return json([]);
+      return json({});
+    });
+    render(<CalibrationHandEye3DWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    expect(await screen.findByText(/发现上次未结束的三维手眼标定：6 组位姿对/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /继续上次/ }));
+    await screen.findByText(/已加载会话「上次三维会话」/);
+    expect(screen.queryByText(/发现上次未结束的三维手眼标定/)).toBeNull();
   });
 
   it('saves, publishes and reloads a versioned 3D asset', async () => {

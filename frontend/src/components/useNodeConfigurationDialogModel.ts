@@ -32,12 +32,14 @@ import { caliperProfilePoint, useCaliperEdgeDiagnostics } from '../domain/calipe
 import { fallbackCatalogRaw } from '../domain/catalog';
 import { parseNodeDuration, type NodeDurationHint } from './nodeConfigurationDialogModel';
 import type { Props } from './NodeConfigurationDialog';
+import { useI18n } from '../i18n/provider';
 
 export function useNodeConfigurationDialogModel(props: Props) {
   const {
     node, catalogItem, catalogItems = fallbackCatalogRaw, nodes, edges, open, disabled, onPreview,
     previewBlockedReason, initialTab = 'parameters', result, resultReceivedAt, resultStale = false
   } = props;
+  const { lang } = useI18n();
   const cropMaskFramePreservingNodeTypes = useMemo(() => imageFramePreservingNodeTypes(catalogItems), [catalogItems]);
   // 成熟度只在标题栏画一次徽标：Stable 不画（目录里该字段缺省即 Stable）。
   const catalogMaturity = maturityLevel(catalogItem);
@@ -271,7 +273,7 @@ export function useNodeConfigurationDialogModel(props: Props) {
     ? (draft.roi as VisionRoi | null | undefined) ?? (legacyCropBoundsPresent
       ? legacyCropRectangle(draft, imageViewerSource.width ?? 0, imageViewerSource.height ?? 0) : undefined)
     : undefined;
-  const issues = configurationIssues(catalogItem, draft, { connectedInputPorts });
+  const issues = configurationIssues(catalogItem, draft, { connectedInputPorts }, lang);
   // script.csharp：把节点测试结果压缩成编辑器内联预览（输出/日志/预算/图像）。
   const scriptPreviewReport: ScriptPreviewReport | undefined = catalogItem.type !== 'script.csharp' ? undefined
     : previewError ? { success: false, error: previewError, durationMs: 0, summary: {}, receivedAt, stale: true, draft: true }
@@ -328,12 +330,12 @@ export function useNodeConfigurationDialogModel(props: Props) {
     && imageSource === 'input' && previewNodeId === node.id && selectedInputAvailable);
   if (isImageCrop && !cropRoiInputConnected && !resultStale && imageSource === 'input'
     && previewNodeId === node.id && selectedInputAvailable) {
-    const imageExtentIssue = cropRoiOutsideImageIssue(cropRoiForImage, imageViewerSource.width ?? 0, imageViewerSource.height ?? 0);
+    const imageExtentIssue = cropRoiOutsideImageIssue(cropRoiForImage, imageViewerSource.width ?? 0, imageViewerSource.height ?? 0, lang);
     if (imageExtentIssue) issues.push(imageExtentIssue);
   }
   if (measurementNodeTypes.includes(catalogItem.type) && !connectedRoiInput && !resultStale && imageSource === 'input'
     && previewNodeId === node.id && selectedInputAvailable) {
-    const imageExtentIssue = measurementRoiOutsideImageIssue(draft.roi, imageViewerSource.width ?? 0, imageViewerSource.height ?? 0);
+    const imageExtentIssue = measurementRoiOutsideImageIssue(draft.roi, imageViewerSource.width ?? 0, imageViewerSource.height ?? 0, lang);
     if (imageExtentIssue) issues.push(imageExtentIssue);
   }
   const {

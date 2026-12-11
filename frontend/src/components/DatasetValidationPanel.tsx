@@ -20,6 +20,8 @@ type Props = {
 const clsColor: Record<string, string> = { TRUE_OK: 'green', TRUE_NG: 'green', FALSE_OK: 'red', FALSE_NG: 'orange', ERROR: 'volcano' };
 
 export default function DatasetValidationPanel({ open, onClose, currentWorkflow, initialWorkflow, autoLinkRecipe, onOpenTrace }: Props) {
+  const { lang } = useI18n();
+  const text = useCallback((zh: string, en: string) => (lang === 'en' ? en : zh), [lang]);
   const [datasets, setDatasets] = useState<ValidationDatasetSummary[]>([]);
   const [datasetId, setDatasetId] = useState<string>();
   const [detail, setDetail] = useState<ValidationDatasetDetail>();
@@ -33,7 +35,7 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   const [workflowSourceRunId, setWorkflowSourceRunId] = useState<string>();
   const [workflowText, setWorkflowText] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
-  const [newName, setNewName] = useState('验证数据集');
+  const [newName, setNewName] = useState(() => text('验证数据集', 'Validation dataset'));
   const [newDescription, setNewDescription] = useState('');
   const [baselineRunId, setBaselineRunId] = useState<string>();
   const [candidateRunId, setCandidateRunId] = useState<string>();
@@ -47,8 +49,6 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   const [autoLinkRunId, setAutoLinkRunId] = useState<string>();
   const [messageApi, holder] = message.useMessage();
   const [notify, notificationHolder] = notification.useNotification();
-  const { lang } = useI18n();
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   // 数据集/运行详情按选择变化并发加载：只有最后一次请求可以写状态，旧响应必须丢弃，
   // 否则慢响应会把新选择的数据集明细或运行结果覆盖成上一个对象。
   const detailRequest = useRef(0);
@@ -78,7 +78,7 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   }, [resultFilter, selectedRun]);
 
   const loadDatasets = useCallback(async () => {
-    const result = await apiJsonResult<ValidationDatasetSummary[]>(validation.datasets, { errorLabel: '读取验证数据集失败' });
+    const result = await apiJsonResult<ValidationDatasetSummary[]>(validation.datasets, { errorLabel: text('读取验证数据集失败', 'Failed to read validation datasets') });
     if (!result.ok) {
       // 失败≠空集：此前直接 return，界面保持空表，现场会误判为"没有数据集"。
       setLoadError(result.message);
@@ -88,23 +88,23 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
     setDatasets(data);
     setLoadError(undefined);
     if (data.length) setDatasetId((current) => current || data[0].id);
-  }, []);
+  }, [text]);
   const loadTraces = useCallback(async () => {
-    const result = await apiJsonResult<RunTraceRecord[]>(apiUrl('traces?take=500'), { errorLabel: '读取追溯记录失败' });
+    const result = await apiJsonResult<RunTraceRecord[]>(apiUrl('traces?take=500'), { errorLabel: text('读取追溯记录失败', 'Failed to read trace records') });
     if (!result.ok) {
       setLoadError(result.message);
       return;
     }
     setTraces(result.data);
-  }, []);
+  }, [text]);
   const loadMedia = useCallback(async () => {
-    const result = await apiJsonResult<MediaItemDescriptor[]>(apiUrl('media/items?take=500'), { errorLabel: '读取媒体库失败' });
+    const result = await apiJsonResult<MediaItemDescriptor[]>(apiUrl('media/items?take=500'), { errorLabel: text('读取媒体库失败', 'Failed to read media library') });
     if (!result.ok) {
       setLoadError(result.message);
       return;
     }
     setMediaItems(result.data);
-  }, []);
+  }, [text]);
   const retrySources = () => { setLoadError(undefined); void loadDatasets(); void loadTraces(); void loadMedia(); };
   const loadDetail = useCallback(async (id: string) => {
     const request = ++detailRequest.current;
@@ -117,8 +117,8 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
     }
     try {
       const [datasetResult, runResult] = await Promise.all([
-        apiJsonResult<ValidationDatasetDetail>(validation.dataset(id), { signal: controller.signal, errorLabel: '读取数据集明细失败' }),
-        apiJsonResult<ValidationRunRecord[]>(validation.datasetRuns(id), { signal: controller.signal, errorLabel: '读取验证运行失败' })
+        apiJsonResult<ValidationDatasetDetail>(validation.dataset(id), { signal: controller.signal, errorLabel: text('读取数据集明细失败', 'Failed to read dataset details') }),
+        apiJsonResult<ValidationRunRecord[]>(validation.datasetRuns(id), { signal: controller.signal, errorLabel: text('读取验证运行失败', 'Failed to read validation runs') })
       ]);
       if (request !== detailRequest.current || controller.signal.aborted) return;
       if (!datasetResult.ok) {
@@ -137,16 +137,16 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       }
     } catch (error) {
       if (controller.signal.aborted || request !== detailRequest.current) return;
-      setLoadError(error instanceof Error ? `读取数据集明细失败：${error.message}` : '读取数据集明细失败：网络请求未完成');
+      setLoadError(error instanceof Error ? text(`读取数据集明细失败：${error.message}`, `Failed to read dataset details: ${error.message}`) : text('读取数据集明细失败：网络请求未完成', 'Failed to read dataset details: request did not complete'));
     }
-  }, []);
+  }, [text]);
   const loadRun = useCallback(async (id: string) => {
     const request = ++runRequest.current;
     runAbort.current?.abort();
     const controller = new AbortController();
     runAbort.current = controller;
     try {
-      const result = await apiJsonResult<ValidationRunRecord>(apiUrl(`validation/runs/${id}?includeResults=true`), { signal: controller.signal, errorLabel: '读取验证运行详情失败' });
+      const result = await apiJsonResult<ValidationRunRecord>(apiUrl(`validation/runs/${id}?includeResults=true`), { signal: controller.signal, errorLabel: text('读取验证运行详情失败', 'Failed to read validation run details') });
       if (request !== runRequest.current || controller.signal.aborted) return;
       if (!result.ok) {
         setLoadError(result.message);
@@ -155,9 +155,9 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       setSelectedRun(result.data);
     } catch (error) {
       if (controller.signal.aborted || request !== runRequest.current) return;
-      setLoadError(error instanceof Error ? `读取验证运行详情失败：${error.message}` : '读取验证运行详情失败：网络请求未完成');
+      setLoadError(error instanceof Error ? text(`读取验证运行详情失败：${error.message}`, `Failed to read validation run details: ${error.message}`) : text('读取验证运行详情失败：网络请求未完成', 'Failed to read validation run details: request did not complete'));
     }
-  }, []);
+  }, [text]);
 
   // 批量验证在后台跑：结束时主动提醒，避免用户切去看画布后忘记回来看结果。
   const announceRunFinished = useCallback((run: ValidationRunRecord) => {
@@ -204,12 +204,12 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
     if (!run || run.status === 'Running' || run.status === 'Queued') return;
     autoLinkedRunRef.current = autoLinkRunId;
     if (run.status !== 'Completed') {
-      setLoadError(`V${autoLinkRecipe.version} 的验证未完成（${localizeStatus(run.status)}），未自动关联。`);
+      setLoadError(text(`V${autoLinkRecipe.version} 的验证未完成（${localizeStatus(run.status)}），未自动关联。`, `Validation for V${autoLinkRecipe.version} did not finish (${localizeStatus(run.status)}); not linked automatically.`));
       return;
     }
     void (async () => {
       const result = await apiJsonResult<{ accepted?: boolean; reason?: string }>(jobEndpoints.validate(autoLinkRecipe.jobId, autoLinkRecipe.version), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ validationRunId: autoLinkRunId }), errorLabel: '验证完成，但自动关联到配方版本失败'
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ validationRunId: autoLinkRunId }), errorLabel: text('验证完成，但自动关联到配方版本失败', 'Validation finished, but linking to the recipe version failed')
       });
       if (!result.ok) {
         setLoadError(result.message);
@@ -217,24 +217,24 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       }
       const data = result.data;
       if (!data.accepted) {
-        setLoadError(`验证已完成，但未达到 V${autoLinkRecipe.version} 的发布门槛：${data.reason ?? '验证策略未通过'}`);
+        setLoadError(text(`验证已完成，但未达到 V${autoLinkRecipe.version} 的发布门槛：${data.reason ?? '验证策略未通过'}`, `Validation finished but did not meet the release gate for V${autoLinkRecipe.version}: ${data.reason ?? 'validation policy not satisfied'}`));
         return;
       }
-      messageApi.success(`V${autoLinkRecipe.version} 验证通过并已自动关联`);
+      messageApi.success(text(`V${autoLinkRecipe.version} 验证通过并已自动关联`, `V${autoLinkRecipe.version} passed validation and was linked automatically`));
     })().catch((error) => {
-      setLoadError(error instanceof Error ? `验证完成，但自动关联失败：${error.message}` : '验证完成，但自动关联失败');
+      setLoadError(error instanceof Error ? text(`验证完成，但自动关联失败：${error.message}`, `Validation finished, but automatic linking failed: ${error.message}`) : text('验证完成，但自动关联失败', 'Validation finished, but automatic linking failed'));
     });
-  }, [autoLinkRecipe, autoLinkRunId, messageApi, open, runs]);
+  }, [autoLinkRecipe, autoLinkRunId, messageApi, open, runs, text]);
 
   const createDataset = async () => {
-    const result = await apiJsonResult<{ dataset: { id: string } }>(validation.datasets, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newName, description: newDescription }), errorLabel: '创建数据集失败' });
+    const result = await apiJsonResult<{ dataset: { id: string } }>(validation.datasets, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newName, description: newDescription }), errorLabel: text('创建数据集失败', 'Failed to create dataset') });
     if (!result.ok) return messageApi.error(result.message);
     setCreateOpen(false); setDatasetId(result.data.dataset.id); await loadDatasets();
   };
   const addSelected = async () => {
     if (!datasetId || selectedTraceIds.length === 0) return;
     const items = selectedTraceIds.map((id) => { const t = traces.find((x) => x.runId === id); return { sourceKind: 'TRACE', sourceRef: id, expectedDisposition: t?.disposition === 'OK' ? 'OK' : 'NG' }; });
-    const result = await apiJsonResult<ValidationDatasetDetail>(validation.datasetItems(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }), errorLabel: '添加样本失败' });
+    const result = await apiJsonResult<ValidationDatasetDetail>(validation.datasetItems(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }), errorLabel: text('添加样本失败', 'Failed to add samples') });
     if (!result.ok) return messageApi.error(result.message);
     setSelectedTraceIds([]); setDetail(result.data); await loadDatasets();
   };
@@ -245,19 +245,19 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       const label = item?.label === 'NG' ? 'NG' : 'OK';
       return { sourceKind: 'MEDIA', sourceRef: ref, expectedDisposition: label };
     });
-    const result = await apiJsonResult<ValidationDatasetDetail>(validation.datasetItems(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }), errorLabel: '添加媒体样本失败' });
+    const result = await apiJsonResult<ValidationDatasetDetail>(validation.datasetItems(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }), errorLabel: text('添加媒体样本失败', 'Failed to add media samples') });
     if (!result.ok) return messageApi.error(result.message);
     setSelectedMediaRefs([]); setDetail(result.data); await loadDatasets();
   };
   const updateLabel = async (itemId: string, expectedDisposition: 'OK' | 'NG') => {
     if (!datasetId) return;
-    const result = await apiJsonResult<ValidationDatasetDetail>(validation.datasetItem(datasetId, itemId), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedDisposition }), errorLabel: '修改样本标签失败' });
+    const result = await apiJsonResult<ValidationDatasetDetail>(validation.datasetItem(datasetId, itemId), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedDisposition }), errorLabel: text('修改样本标签失败', 'Failed to update sample label') });
     if (!result.ok) return messageApi.error(result.message);
     setDetail(result.data);
   };
   const removeItem = async (itemId: string) => {
     if (!datasetId) return;
-    const result = await apiJsonResult<unknown>(validation.datasetItem(datasetId, itemId), { method: 'DELETE', errorLabel: '移除样本失败' });
+    const result = await apiJsonResult<unknown>(validation.datasetItem(datasetId, itemId), { method: 'DELETE', errorLabel: text('移除样本失败', 'Failed to remove sample') });
     if (!result.ok) return messageApi.error(result.message);
     await loadDetail(datasetId);
   };
@@ -300,39 +300,39 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   };
   const loadCandidateWorkflow = async () => {
     if (!workflowSourceRunId) return;
-    const result = await apiJsonResult<WorkflowPayload>(apiUrl(`traces/${workflowSourceRunId}/workflow`), { errorLabel: '加载工作流失败' });
+    const result = await apiJsonResult<WorkflowPayload>(apiUrl(`traces/${workflowSourceRunId}/workflow`), { errorLabel: text('加载工作流失败', 'Failed to load workflow') });
     if (!result.ok) return messageApi.error(result.message);
     setWorkflowText(JSON.stringify(result.data, null, 2));
   };
   const startRun = async () => {
     if (!datasetId) return;
-    if (!workflowSourceRunId && !workflowText.trim()) return messageApi.warning('请加载运行追踪中的工作流，或使用当前设计器中的工作流');
+    if (!workflowSourceRunId && !workflowText.trim()) return messageApi.warning(text('请加载运行追踪中的工作流，或使用当前设计器中的工作流', 'Load a workflow from a run trace, or use the workflow in the current designer'));
     let workflow: WorkflowPayload | undefined;
     if (workflowText.trim()) {
-      try { workflow = JSON.parse(workflowText) as WorkflowPayload; } catch { return messageApi.error('候选工作流 JSON 格式无效'); }
+      try { workflow = JSON.parse(workflowText) as WorkflowPayload; } catch { return messageApi.error(text('候选工作流 JSON 格式无效', 'Candidate workflow JSON is invalid')); }
     }
     setBusy(true);
     try {
-      const result = await apiJsonResult<{ runId?: string }>(validation.datasetRuns(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sourceWorkflowRunId: workflowSourceRunId ?? 'designer-current', workflow }), errorLabel: '启动验证失败' });
+      const result = await apiJsonResult<{ runId?: string }>(validation.datasetRuns(datasetId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sourceWorkflowRunId: workflowSourceRunId ?? 'designer-current', workflow }), errorLabel: text('启动验证失败', 'Failed to start validation') });
       if (!result.ok) return messageApi.error(result.message);
       const data = result.data;
       setSelectedRunId(data.runId);
       if (autoLinkRecipe && typeof data.runId === 'string') setAutoLinkRunId(data.runId);
-      messageApi.success('批量验证已启动'); await loadDetail(datasetId);
+      messageApi.success(text('批量验证已启动', 'Batch validation started')); await loadDetail(datasetId);
     } finally { setBusy(false); }
   };
   const cancelRun = async (runId: string) => {
-    const result = await apiJsonResult<unknown>(validation.runCancel(runId), { method: 'POST', errorLabel: '取消批量验证失败' });
+    const result = await apiJsonResult<unknown>(validation.runCancel(runId), { method: 'POST', errorLabel: text('取消批量验证失败', 'Failed to cancel batch validation') });
     if (!result.ok) return messageApi.error(result.message);
-    messageApi.success('已请求取消');
+    messageApi.success(text('已请求取消', 'Cancellation requested'));
   };
 
   // 非模态（2026-10-25）：对照画布挑失败样本时不需要反复开关面板。
-  return <Modal open={open} width="min(1560px, calc(100vw - 32px))" mask={false} title="数据集 / 批量验证" footer={null} onCancel={onClose} destroyOnHidden>
+  return <Modal open={open} width="min(1560px, calc(100vw - 32px))" mask={false} title={text('数据集 / 批量验证', 'Datasets / Batch validation')} footer={null} onCancel={onClose} destroyOnHidden>
     {holder}
     {notificationHolder}
-    <DataErrorAlert scope="验证数据" error={loadError} onRetry={retrySources} />
-    <Alert type="info" showIcon style={{ marginBottom: 12 }} title="可在已保存的回放输入上运行同一候选工作流。数据集标签表示预期 OK/NG；批量结果会统计误判、失败节点和耗时分布。" />
+    <DataErrorAlert scope={text('验证数据', 'Validation data')} error={loadError} onRetry={retrySources} />
+    <Alert type="info" showIcon style={{ marginBottom: 12 }} title={text('可在已保存的回放输入上运行同一候选工作流。数据集标签表示预期 OK/NG；批量结果会统计误判、失败节点和耗时分布。', 'Run the same candidate workflow on saved replay inputs. Dataset labels are the expected OK/NG; batch results report misclassifications, failed nodes and duration distribution.')} />
     <div className="validation-flow" aria-label={text('从运行到验证的步骤', 'From run to validation')}>
       {[
         text('运行流程', 'Run workflow'),
@@ -347,39 +347,39 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
     </div>
     <Row gutter={12}>
       <Col span={5}>
-        <Card size="small" title="数据集" extra={<Button size="small" onClick={() => setCreateOpen(true)}>新建</Button>}>
+        <Card size="small" title={text('数据集', 'Datasets')} extra={<Button size="small" onClick={() => setCreateOpen(true)}>{text('新建', 'New')}</Button>}>
           <Select style={{ width: '100%', marginBottom: 8 }} value={datasetId} onChange={(v) => { setDatasetId(v); setSelectedRunId(undefined); setSelectedRun(undefined); setWorkflowText(''); setWorkflowSourceRunId(undefined); setDetail(undefined); setRuns([]); setSelectedTraceIds([]); setSelectedMediaRefs([]); }} options={datasets.map((x) => ({ value: x.id, label: `${x.name} (${x.itemCount})` }))} />
           {detail && <>
             <Typography.Title level={5} style={{ margin: '8px 0 0' }}>{detail.dataset.name}</Typography.Title>
-            <Typography.Paragraph type="secondary">{detail.dataset.description || '暂无说明'}</Typography.Paragraph>
-            <Typography.Text code>{detail.dataset.topologyHash?.slice(0, 16) ?? '尚无拓扑信息'}</Typography.Text>
+            <Typography.Paragraph type="secondary">{detail.dataset.description || text('暂无说明', 'No description')}</Typography.Paragraph>
+            <Typography.Text code>{detail.dataset.topologyHash?.slice(0, 16) ?? text('尚无拓扑信息', 'No topology info')}</Typography.Text>
           </>}
         </Card>
-        <Card size="small" title="添加可回放的运行追踪" style={{ marginTop: 12 }}>
+        <Card size="small" title={text('添加可回放的运行追踪', 'Add replayable run traces')} style={{ marginTop: 12 }}>
           <Table size="small" pagination={{ pageSize: 6 }} rowKey="runId" dataSource={replayableTraces}
             rowSelection={{ selectedRowKeys: selectedTraceIds, onChange: (keys) => setSelectedTraceIds(keys.map(String)) }}
             columns={[
-              { title: '判定', dataIndex: 'disposition', width: 65, render: (v: string) => <Tag color={v === 'OK' ? 'green' : 'red'}>{v === 'OK' ? '合格' : '不合格'}</Tag> },
-              { title: '运行 ID', dataIndex: 'runId', render: (v: string) => <Typography.Text code>{v.slice(0, 8)}</Typography.Text> }
+              { title: text('判定', 'Verdict'), dataIndex: 'disposition', width: 65, render: (v: string) => <Tag color={v === 'OK' ? 'green' : 'red'}>{v === 'OK' ? text('合格', 'OK') : text('不合格', 'NG')}</Tag> },
+              { title: text('运行 ID', 'Run ID'), dataIndex: 'runId', render: (v: string) => <Typography.Text code>{v.slice(0, 8)}</Typography.Text> }
             ]} />
           <Button block type="primary" disabled={!selectedTraceIds.length} onClick={() => void addSelected()}>
-            {selectedTraceIds.length ? `添加 ${selectedTraceIds.length} 条运行追踪` : '添加运行追踪'}
+            {selectedTraceIds.length ? text(`添加 ${selectedTraceIds.length} 条运行追踪`, `Add ${selectedTraceIds.length} run trace(s)`) : text('添加运行追踪', 'Add run traces')}
           </Button>
         </Card>
-        <Card size="small" title="添加媒体库图像" style={{ marginTop: 12 }}>
+        <Card size="small" title={text('添加媒体库图像', 'Add media library images')} style={{ marginTop: 12 }}>
           <Table size="small" pagination={{ pageSize: 6 }} rowKey="relativePath" dataSource={labeledMediaItems}
             rowSelection={{ selectedRowKeys: selectedMediaRefs, onChange: (keys) => setSelectedMediaRefs(keys.map(String)) }}
             columns={[
-              { title: '标签', dataIndex: 'label', width: 72, render: (v: string) => <Tag color={v === 'OK' ? 'green' : v === 'NG' ? 'red' : 'default'}>{v === 'OK' ? '合格' : v === 'NG' ? '不合格' : v}</Tag> },
-              { title: '图像', dataIndex: 'name', ellipsis: true }
+              { title: text('标签', 'Label'), dataIndex: 'label', width: 72, render: (v: string) => <Tag color={v === 'OK' ? 'green' : v === 'NG' ? 'red' : 'default'}>{v === 'OK' ? text('合格', 'OK') : v === 'NG' ? text('不合格', 'NG') : v}</Tag> },
+              { title: text('图像', 'Image'), dataIndex: 'name', ellipsis: true }
             ]} />
           <Button block type="primary" ghost disabled={!selectedMediaRefs.length} onClick={() => void addSelectedMedia()}>
-            {selectedMediaRefs.length ? `添加 ${selectedMediaRefs.length} 张图像` : '添加图像'}
+            {selectedMediaRefs.length ? text(`添加 ${selectedMediaRefs.length} 张图像`, `Add ${selectedMediaRefs.length} image(s)`) : text('添加图像', 'Add images')}
           </Button>
         </Card>
       </Col>
       <Col span={19}>
-        <Card size="small" title="已标注数据集">
+        <Card size="small" title={text('已标注数据集', 'Labeled dataset')}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <Segmented size="small" value={itemFilter} onChange={(value) => setItemFilter(value as typeof itemFilter)}
               options={[
@@ -408,60 +408,60 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
           </div>
           <Table key={itemFilter} size="small" pagination={{ pageSize: 7 }} rowKey="itemId" dataSource={filteredItems}
             rowSelection={{ selectedRowKeys: selectedItemIds, onChange: (keys) => setSelectedItemIds(keys.map(String)) }}
-            locale={{ emptyText: itemFilter === 'all' ? '还没有样本：在左侧勾选运行追踪，或添加图像后加入本数据集' : text('当前筛选没有样本', 'No samples match this filter') }} columns={[
+            locale={{ emptyText: itemFilter === 'all' ? text('还没有样本：在左侧勾选运行追踪，或添加图像后加入本数据集', 'No samples yet: select run traces on the left, or add images to this dataset') : text('当前筛选没有样本', 'No samples match this filter') }} columns={[
             { title: '#', dataIndex: 'sortOrder', width: 50 },
-            { title: '来源类型', dataIndex: 'sourceKind', width: 80, render: (v: string) => <Tag color={v === 'TRACE' ? 'blue' : 'purple'}>{v === 'TRACE' ? '运行追踪' : v === 'MEDIA' ? '媒体' : v}</Tag> },
-            { title: '来源', dataIndex: 'sourceRef', width: 180, render: (v: string) => <Typography.Text code>{v.length > 28 ? `${v.slice(0, 25)}…` : v}</Typography.Text> },
-            { title: '名称', dataIndex: 'displayName' },
-            { title: '预期结果', width: 110, render: (_: unknown, row) => <Select size="small" value={row.expectedDisposition} onChange={(v) => void updateLabel(row.itemId, v)} options={[{ value: 'OK', label: '合格' }, { value: 'NG', label: '不合格' }]} /> },
-            { title: '可回放', dataIndex: 'replayReady', width: 75, render: (v: boolean) => <Tag color={v ? 'green' : 'red'}>{v ? '就绪' : '缺失'}</Tag> },
+            { title: text('来源类型', 'Source type'), dataIndex: 'sourceKind', width: 80, render: (v: string) => <Tag color={v === 'TRACE' ? 'blue' : 'purple'}>{v === 'TRACE' ? text('运行追踪', 'Trace') : v === 'MEDIA' ? text('媒体', 'Media') : v}</Tag> },
+            { title: text('来源', 'Source'), dataIndex: 'sourceRef', width: 180, render: (v: string) => <Typography.Text code>{v.length > 28 ? `${v.slice(0, 25)}…` : v}</Typography.Text> },
+            { title: text('名称', 'Name'), dataIndex: 'displayName' },
+            { title: text('预期结果', 'Expected'), width: 110, render: (_: unknown, row) => <Select size="small" value={row.expectedDisposition} onChange={(v) => void updateLabel(row.itemId, v)} options={[{ value: 'OK', label: text('合格', 'OK') }, { value: 'NG', label: text('不合格', 'NG') }]} /> },
+            { title: text('可回放', 'Replayable'), dataIndex: 'replayReady', width: 75, render: (v: boolean) => <Tag color={v ? 'green' : 'red'}>{v ? text('就绪', 'Ready') : text('缺失', 'Missing')}</Tag> },
             { title: '', width: 70, render: (_: unknown, row) => <Popconfirm
-              title="从数据集移除样本"
-              description="该样本与对应标签会被删除；已有验证结果保留，但重新运行不再包含它。"
-              okText="移除" cancelText="取消" okButtonProps={{ danger: true }}
+              title={text('从数据集移除样本', 'Remove sample from dataset')}
+              description={text('该样本与对应标签会被删除；已有验证结果保留，但重新运行不再包含它。', 'This sample and its label are deleted; existing validation results stay but future runs exclude it.')}
+              okText={text('移除', 'Remove')} cancelText={text('取消', 'Cancel')} okButtonProps={{ danger: true }}
               onConfirm={() => void removeItem(row.itemId)}>
-              <Button size="small" danger>移除</Button>
+              <Button size="small" danger>{text('移除', 'Remove')}</Button>
             </Popconfirm> }
           ]} />
         </Card>
 
         <Row gutter={12} style={{ marginTop: 12 }}>
           <Col span={10}>
-            <Card size="small" title="候选工作流">
+            <Card size="small" title={text('候选工作流', 'Candidate workflow')}>
               <Space.Compact style={{ width: '100%', marginBottom: 8 }}>
-                <Select style={{ flex: 1 }} placeholder="选择来源运行追踪" value={workflowSourceRunId} onChange={setWorkflowSourceRunId} options={replayableTraces.map((x) => ({ value: x.runId, label: `${x.workflowName} · ${x.runId.slice(0, 8)}` }))} />
-                <Button onClick={() => void loadCandidateWorkflow()}>加载追踪工作流</Button>
-                <Button onClick={() => { if (!currentWorkflow) return; setWorkflowSourceRunId(undefined); setWorkflowText(JSON.stringify(currentWorkflow, null, 2)); }}>使用当前设计器</Button>
+                <Select style={{ flex: 1 }} placeholder={text('选择来源运行追踪', 'Select a source run trace')} value={workflowSourceRunId} onChange={setWorkflowSourceRunId} options={replayableTraces.map((x) => ({ value: x.runId, label: `${x.workflowName} · ${x.runId.slice(0, 8)}` }))} />
+                <Button onClick={() => void loadCandidateWorkflow()}>{text('加载追踪工作流', 'Load trace workflow')}</Button>
+                <Button onClick={() => { if (!currentWorkflow) return; setWorkflowSourceRunId(undefined); setWorkflowText(JSON.stringify(currentWorkflow, null, 2)); }}>{text('使用当前设计器', 'Use current designer')}</Button>
               </Space.Compact>
-              <Input.TextArea rows={10} value={workflowText} onChange={(e) => setWorkflowText(e.target.value)} placeholder="加载来源工作流后，可编辑参数或 ROI JSON。留空时将直接使用来源工作流。" />
+              <Input.TextArea rows={10} value={workflowText} onChange={(e) => setWorkflowText(e.target.value)} placeholder={text('加载来源工作流后，可编辑参数或 ROI JSON。留空时将直接使用来源工作流。', 'After loading the source workflow you can edit parameters or the ROI JSON. Leave empty to use the source workflow as is.')} />
               <Button style={{ marginTop: 8 }} block type="primary" loading={busy} disabled={!detail?.items.length}
-                title={!detail?.items.length ? '先添加至少一个样本：没有样本就没有可回放的输入' : undefined}
-                onClick={() => void startRun()}>运行数据集验证</Button>
+                title={!detail?.items.length ? text('先添加至少一个样本：没有样本就没有可回放的输入', 'Add at least one sample first: without samples there is no replay input') : undefined}
+                onClick={() => void startRun()}>{text('运行数据集验证', 'Run dataset validation')}</Button>
             </Card>
           </Col>
           <Col span={14}>
-            <Card size="small" title="验证运行记录">
+            <Card size="small" title={text('验证运行记录', 'Validation runs')}>
               <Table size="small" pagination={{ pageSize: 5 }} rowKey="runId" dataSource={runs} onRow={(row) => ({ onClick: () => { setSelectedRunId(row.runId); setSelectedRun(undefined); } })} columns={[
-                { title: '状态', dataIndex: 'status', width: 95, render: (v: string) => <Tag color={v === 'Completed' ? 'green' : v === 'Running' ? 'blue' : v === 'Failed' ? 'red' : 'gold'}>{localizeStatus(v)}</Tag> },
-                { title: '进度', width: 160, render: (_: unknown, row) => <Progress size="small" percent={row.requestedCount ? Math.round(100 * row.completedCount / row.requestedCount) : 0} /> },
-                { title: '准确率', width: 90, render: (_: unknown, row) => row.summary ? `${(row.summary.accuracy * 100).toFixed(1)}%` : '-' },
-                { title: '误判为 OK', width: 85, render: (_: unknown, row) => row.summary?.falseOk ?? '-' },
-                { title: '误判为 NG', width: 85, render: (_: unknown, row) => row.summary?.falseNg ?? '-' },
-                { title: '耗时 P95', width: 85, render: (_: unknown, row) => row.summary ? `${row.summary.p95DurationMs.toFixed(1)} 毫秒` : '-' },
-                { title: '', width: 70, render: (_: unknown, row) => row.status === 'Running' ? <Button size="small" danger onClick={(e) => { e.stopPropagation(); void cancelRun(row.runId); }}>取消</Button> : null }
+                { title: text('状态', 'Status'), dataIndex: 'status', width: 95, render: (v: string) => <Tag color={v === 'Completed' ? 'green' : v === 'Running' ? 'blue' : v === 'Failed' ? 'red' : 'gold'}>{localizeStatus(v)}</Tag> },
+                { title: text('进度', 'Progress'), width: 160, render: (_: unknown, row) => <Progress size="small" percent={row.requestedCount ? Math.round(100 * row.completedCount / row.requestedCount) : 0} /> },
+                { title: text('准确率', 'Accuracy'), width: 90, render: (_: unknown, row) => row.summary ? `${(row.summary.accuracy * 100).toFixed(1)}%` : '-' },
+                { title: text('误判为 OK', 'False OK'), width: 85, render: (_: unknown, row) => row.summary?.falseOk ?? '-' },
+                { title: text('误判为 NG', 'False NG'), width: 85, render: (_: unknown, row) => row.summary?.falseNg ?? '-' },
+                { title: text('耗时 P95', 'P95 duration'), width: 85, render: (_: unknown, row) => row.summary ? text(`${row.summary.p95DurationMs.toFixed(1)} 毫秒`, `${row.summary.p95DurationMs.toFixed(1)} ms`) : '-' },
+                { title: '', width: 70, render: (_: unknown, row) => row.status === 'Running' ? <Button size="small" danger onClick={(e) => { e.stopPropagation(); void cancelRun(row.runId); }}>{text('取消', 'Cancel')}</Button> : null }
               ]} />
             </Card>
           </Col>
         </Row>
 
-        {selectedRun && <Card size="small" title={`结果 · ${selectedRun.runId.slice(0, 16)}`} style={{ marginTop: 12 }}>
+        {selectedRun && <Card size="small" title={text(`结果 · ${selectedRun.runId.slice(0, 16)}`, `Results · ${selectedRun.runId.slice(0, 16)}`)} style={{ marginTop: 12 }}>
           {selectedRun.summary && <Row gutter={8} style={{ marginBottom: 10 }}>
-            <Col span={4}><Statistic title="准确率" value={selectedRun.summary.accuracy * 100} precision={1} suffix="%" /></Col>
-            <Col span={4}><Statistic title="误判为 OK" value={selectedRun.summary.falseOk} /></Col>
-            <Col span={4}><Statistic title="误判为 NG" value={selectedRun.summary.falseNg} /></Col>
-            <Col span={4}><Statistic title="错误数" value={selectedRun.summary.errors} /></Col>
-            <Col span={4}><Statistic title="耗时 P95" value={selectedRun.summary.p95DurationMs} precision={1} suffix="毫秒" /></Col>
-            <Col span={4}><Statistic title="耗时 P99" value={selectedRun.summary.p99DurationMs} precision={1} suffix="毫秒" /></Col>
+            <Col span={4}><Statistic title={text('准确率', 'Accuracy')} value={selectedRun.summary.accuracy * 100} precision={1} suffix="%" /></Col>
+            <Col span={4}><Statistic title={text('误判为 OK', 'False OK')} value={selectedRun.summary.falseOk} /></Col>
+            <Col span={4}><Statistic title={text('误判为 NG', 'False NG')} value={selectedRun.summary.falseNg} /></Col>
+            <Col span={4}><Statistic title={text('错误数', 'Errors')} value={selectedRun.summary.errors} /></Col>
+            <Col span={4}><Statistic title={text('耗时 P95', 'P95 duration')} value={selectedRun.summary.p95DurationMs} precision={1} suffix={text('毫秒', 'ms')} /></Col>
+            <Col span={4}><Statistic title={text('耗时 P99', 'P99 duration')} value={selectedRun.summary.p99DurationMs} precision={1} suffix={text('毫秒', 'ms')} /></Col>
           </Row>}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <Typography.Text strong>{text('结果明细', 'Result details')}</Typography.Text>
@@ -477,14 +477,14 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
           </div>
           <Table key={resultFilter} size="small" pagination={{ pageSize: 8 }} rowKey="itemId" dataSource={resultRows as ValidationResultRecord[]}
             locale={{ emptyText: text('当前筛选没有结果；切回“全部”查看完整明细。', 'No results match this filter; switch back to All.') }} columns={[
-            { title: '来源类型', dataIndex: 'sourceKind', width: 80, render: (v: string) => v === 'TRACE' ? '运行追踪' : v === 'MEDIA' ? '媒体' : v },
-            { title: '来源', dataIndex: 'sourceRef', width: 160, render: (v: string) => <Typography.Text code>{v.length > 24 ? `${v.slice(0, 21)}…` : v}</Typography.Text> },
-            { title: '预期结果', dataIndex: 'expectedDisposition', width: 85, render: (v: string) => v === 'OK' ? '合格' : v === 'NG' ? '不合格' : v },
-            { title: '实际结果', dataIndex: 'actualDisposition', width: 85, render: (v: string) => v === 'OK' ? '合格' : v === 'NG' ? '不合格' : v },
-            { title: '分类', dataIndex: 'classification', width: 105, render: (v: string) => <Tag color={clsColor[v] ?? 'default'}>{{ TRUE_OK: '正确判定为合格', TRUE_NG: '正确判定为不合格', FALSE_OK: '误判为合格', FALSE_NG: '误判为不合格', ERROR: '错误' }[v] ?? v}</Tag> },
-            { title: '耗时', dataIndex: 'durationMs', width: 90, render: (v: number) => `${v.toFixed(2)} 毫秒` },
-            { title: '失败节点', dataIndex: 'failedNodeIds', render: (v: string[]) => v?.length ? v.join(', ') : '-' },
-            { title: '错误信息', dataIndex: 'error', render: (v?: string | null) => v ?? '-' },
+            { title: text('来源类型', 'Source type'), dataIndex: 'sourceKind', width: 80, render: (v: string) => v === 'TRACE' ? text('运行追踪', 'Trace') : v === 'MEDIA' ? text('媒体', 'Media') : v },
+            { title: text('来源', 'Source'), dataIndex: 'sourceRef', width: 160, render: (v: string) => <Typography.Text code>{v.length > 24 ? `${v.slice(0, 21)}…` : v}</Typography.Text> },
+            { title: text('预期结果', 'Expected'), dataIndex: 'expectedDisposition', width: 85, render: (v: string) => v === 'OK' ? text('合格', 'OK') : v === 'NG' ? text('不合格', 'NG') : v },
+            { title: text('实际结果', 'Actual'), dataIndex: 'actualDisposition', width: 85, render: (v: string) => v === 'OK' ? text('合格', 'OK') : v === 'NG' ? text('不合格', 'NG') : v },
+            { title: text('分类', 'Classification'), dataIndex: 'classification', width: 105, render: (v: string) => <Tag color={clsColor[v] ?? 'default'}>{{ TRUE_OK: text('正确判定为合格', 'True OK'), TRUE_NG: text('正确判定为不合格', 'True NG'), FALSE_OK: text('误判为合格', 'False OK'), FALSE_NG: text('误判为不合格', 'False NG'), ERROR: text('错误', 'Error') }[v] ?? v}</Tag> },
+            { title: text('耗时', 'Duration'), dataIndex: 'durationMs', width: 90, render: (v: number) => text(`${v.toFixed(2)} 毫秒`, `${v.toFixed(2)} ms`) },
+            { title: text('失败节点', 'Failed nodes'), dataIndex: 'failedNodeIds', render: (v: string[]) => v?.length ? v.join(', ') : '-' },
+            { title: text('错误信息', 'Error message'), dataIndex: 'error', render: (v?: string | null) => v ?? '-' },
             {
               title: '', width: 120, render: (_: unknown, row: ValidationResultRecord) => {
                 // 优先打开本次验证运行（replayRunId）；媒体样本若未生成运行记录则回退到来源追溯。
@@ -500,24 +500,24 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
           ]} />
         </Card>}
 
-        <Card size="small" title="A/B 验证对比" style={{ marginTop: 12 }}>
+        <Card size="small" title={text('A/B 验证对比', 'A/B validation comparison')} style={{ marginTop: 12 }}>
           <Space style={{ marginBottom: 10 }}>
-            <Select style={{ width: 250 }} placeholder="选择基线运行" value={baselineRunId} onChange={setBaselineRunId} options={runs.filter((x) => x.summary).map((x) => ({ value: x.runId, label: `${x.runId.slice(0, 12)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
-            <Select style={{ width: 250 }} placeholder="选择候选运行" value={candidateRunId} onChange={setCandidateRunId} options={runs.filter((x) => x.summary).map((x) => ({ value: x.runId, label: `${x.runId.slice(0, 12)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
+            <Select style={{ width: 250 }} placeholder={text('选择基线运行', 'Select baseline run')} value={baselineRunId} onChange={setBaselineRunId} options={runs.filter((x) => x.summary).map((x) => ({ value: x.runId, label: `${x.runId.slice(0, 12)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
+            <Select style={{ width: 250 }} placeholder={text('选择候选运行', 'Select candidate run')} value={candidateRunId} onChange={setCandidateRunId} options={runs.filter((x) => x.summary).map((x) => ({ value: x.runId, label: `${x.runId.slice(0, 12)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
           </Space>
           {baseline && candidate ? <Row gutter={8}>
-            <Col span={6}><Statistic title="准确率变化" value={(candidate.accuracy - baseline.accuracy) * 100} precision={1} suffix="百分点" /></Col>
-            <Col span={6}><Statistic title="误判为 OK 变化" value={candidate.falseOk - baseline.falseOk} /></Col>
-            <Col span={6}><Statistic title="误判为 NG 变化" value={candidate.falseNg - baseline.falseNg} /></Col>
-            <Col span={6}><Statistic title="耗时 P95 变化" value={candidate.p95DurationMs - baseline.p95DurationMs} precision={1} suffix="毫秒" /></Col>
-          </Row> : <Typography.Text type="secondary">请选择两条已完成的验证运行记录，以比较参数集。</Typography.Text>}
+            <Col span={6}><Statistic title={text('准确率变化', 'Accuracy change')} value={(candidate.accuracy - baseline.accuracy) * 100} precision={1} suffix={text('百分点', 'pp')} /></Col>
+            <Col span={6}><Statistic title={text('误判为 OK 变化', 'False OK change')} value={candidate.falseOk - baseline.falseOk} /></Col>
+            <Col span={6}><Statistic title={text('误判为 NG 变化', 'False NG change')} value={candidate.falseNg - baseline.falseNg} /></Col>
+            <Col span={6}><Statistic title={text('耗时 P95 变化', 'P95 duration change')} value={candidate.p95DurationMs - baseline.p95DurationMs} precision={1} suffix={text('毫秒', 'ms')} /></Col>
+          </Row> : <Typography.Text type="secondary">{text('请选择两条已完成的验证运行记录，以比较参数集。', 'Select two completed validation runs to compare parameter sets.')}</Typography.Text>}
         </Card>
       </Col>
     </Row>
 
-    <Modal open={createOpen} title="创建验证数据集" okText="创建" cancelText="取消" onOk={() => void createDataset()} onCancel={() => setCreateOpen(false)}>
-      <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="数据集名称" />
-      <Input.TextArea value={newDescription} onChange={(e) => setNewDescription(e.target.value)} rows={4} placeholder="用途 / 产品 / 验收范围" style={{ marginTop: 8 }} />
+    <Modal open={createOpen} title={text('创建验证数据集', 'Create validation dataset')} okText={text('创建', 'Create')} cancelText={text('取消', 'Cancel')} onOk={() => void createDataset()} onCancel={() => setCreateOpen(false)}>
+      <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={text('数据集名称', 'Dataset name')} />
+      <Input.TextArea value={newDescription} onChange={(e) => setNewDescription(e.target.value)} rows={4} placeholder={text('用途 / 产品 / 验收范围', 'Purpose / product / acceptance scope')} style={{ marginTop: 8 }} />
     </Modal>
   </Modal>;
 }

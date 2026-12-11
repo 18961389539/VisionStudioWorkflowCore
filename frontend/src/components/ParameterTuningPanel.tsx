@@ -60,7 +60,7 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
     onLoad: (candidate) => {
       setWorkflow(candidate); setRevision((value) => value + 1);
       setNodeId((current) => candidate.nodes.some((node) => node.id === current) ? current : candidate.nodes[0]?.id);
-    }, success: (text) => { void messageApi.success(text); } });
+    }, success: (content) => { void messageApi.success(content); } });
   const { validationBusy } = actions;
   const baselineRunId = comparison.datasetId === datasetId ? comparison.baseline : undefined;
   const candidateRunId = comparison.datasetId === datasetId ? comparison.candidate : undefined;
@@ -101,7 +101,7 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
 
   const initializeOnOpen = useEffectEvent(() => {
     sourceChange.current?.cancel();
-    sourceChange.current = prepareWorkflowChange('应用参数调优', 'edit');
+    sourceChange.current = prepareWorkflowChange(text('应用参数调优', 'Parameter tuning'), 'edit');
     const fresh = clone(currentWorkflow);
     setWorkflow(fresh);
     const preferred = fresh.nodes.some((x) => x.id === initialNodeId) ? initialNodeId : undefined;
@@ -125,7 +125,7 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
 
   const resetCandidate = () => {
     sourceChange.current?.cancel();
-    sourceChange.current = prepareWorkflowChange('应用参数调优', 'edit');
+    sourceChange.current = prepareWorkflowChange(text('应用参数调优', 'Parameter tuning'), 'edit');
     const fresh = clone(currentWorkflow); setWorkflow(fresh); setRevision((value) => value + 1);
     if (!fresh.nodes.some((x) => x.id === nodeId)) setNodeId(fresh.nodes[0]?.id);
   };
@@ -135,42 +135,42 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
 
   // 非模态（2026-10-25）：调参天生要"边看画布边改"。撤掉遮罩后画布仍可平移/缩放/选中，
   // 但弹窗宽度保持原值——面板内部是像素下限栅格，压窄会直接破版。
-  return <Modal open={open} width="min(1680px, calc(100vw - 32px))" mask={false} title="参数调优工作区" footer={null} onCancel={onClose} destroyOnHidden>
+  return <Modal open={open} width="min(1680px, calc(100vw - 32px))" mask={false} title={text('参数调优工作区', 'Parameter tuning workspace')} footer={null} onCancel={onClose} destroyOnHidden>
     {holder}
-    <Alert type="info" showIcon style={{ marginBottom: 10 }} title="快速参数 / ROI 预览为临时运行，不会写入运行追踪历史。使用“验证数据集”可生成可持久保存的回归证据和 A/B 指标。" />
-    {Object.entries(data.errors).map(([resource, text]) => <Alert key={resource} type="warning" showIcon style={{ marginBottom: 8 }}
-      title={`${({ list: '数据集列表', detail: '数据集详情', runs: '验证记录' })[resource]}暂不可用`} description={text}
-      action={<Button onClick={data.refresh}>重新读取</Button>} />)}
-    {previewControl.error && <Alert type="error" showIcon title="离线预览失败" description={previewControl.error} style={{ marginBottom: 8 }} />}
-    {actions.errors.candidate && <Alert type="error" showIcon title="候选载入未完成" description={actions.errors.candidate} style={{ marginBottom: 8 }} />}
-    {actions.errors.validation && <Alert type="error" showIcon title="验证启动未完成或结果未确认" description={actions.errors.validation} style={{ marginBottom: 8 }}
-      action={actions.uncertain && <Space><Button onClick={data.refreshRuns}>刷新验证记录</Button>
-        <Button disabled={!actions.canAcknowledge} onClick={actions.acknowledge}>已核对记录，允许重新提交</Button></Space>} />}
-    {actions.submittedStale && <Alert type="info" showIcon title="当前参数与已提交验证的快照不同" description="验证记录对应提交时的候选工作流；当前修改需另行验证。" style={{ marginBottom: 8 }} />}
+    <Alert type="info" showIcon style={{ marginBottom: 10 }} title={text('快速参数 / ROI 预览为临时运行，不会写入运行追踪历史。使用“验证数据集”可生成可持久保存的回归证据和 A/B 指标。', 'Quick parameter / ROI previews are temporary runs and do not enter run trace history. Use “Validate dataset” to produce persistent regression evidence and A/B metrics.')} />
+    {Object.entries(data.errors).map(([resource, content]) => <Alert key={resource} type="warning" showIcon style={{ marginBottom: 8 }}
+      title={text(`${({ list: '数据集列表', detail: '数据集详情', runs: '验证记录' })[resource]}暂不可用`, `${({ list: 'Dataset list', detail: 'Dataset details', runs: 'Validation records' })[resource]} unavailable`)} description={content}
+      action={<Button onClick={data.refresh}>{text('重新读取', 'Reload')}</Button>} />)}
+    {previewControl.error && <Alert type="error" showIcon title={text('离线预览失败', 'Offline preview failed')} description={previewControl.error} style={{ marginBottom: 8 }} />}
+    {actions.errors.candidate && <Alert type="error" showIcon title={text('候选载入未完成', 'Candidate loading incomplete')} description={actions.errors.candidate} style={{ marginBottom: 8 }} />}
+    {actions.errors.validation && <Alert type="error" showIcon title={text('验证启动未完成或结果未确认', 'Validation failed to start or the result is unconfirmed')} description={actions.errors.validation} style={{ marginBottom: 8 }}
+      action={actions.uncertain && <Space><Button onClick={data.refreshRuns}>{text('刷新验证记录', 'Refresh validation records')}</Button>
+        <Button disabled={!actions.canAcknowledge} onClick={actions.acknowledge}>{text('已核对记录，允许重新提交', 'Records checked; allow resubmission')}</Button></Space>} />}
+    {actions.submittedStale && <Alert type="info" showIcon title={text('当前参数与已提交验证的快照不同', 'Current parameters differ from the submitted validation snapshot')} description={text('验证记录对应提交时的候选工作流；当前修改需另行验证。', 'The validation record refers to the candidate workflow at submission time; current changes need separate validation.')} style={{ marginBottom: 8 }} />}
     <Row gutter={10}>
       <Col span={5}>
-        <Card size="small" title="1 · 数据集 / 样本">
-          <Typography.Text type="secondary">数据集</Typography.Text>
-          <Select style={{ width: '100%', margin: '4px 0 8px' }} aria-label="调优数据集" loading={data.loading.list} value={datasetId} onChange={data.chooseDataset} options={datasets.map((x) => ({ value: x.id, label: `${x.name} (${x.itemCount})` }))} />
-          <Typography.Text type="secondary">样本</Typography.Text>
-          <Select style={{ width: '100%', marginTop: 4 }} aria-label="调优样本" loading={data.loading.detail} disabled={!data.ready} value={itemId} onChange={data.chooseItem} options={(dataset?.items ?? []).map((x) => ({ value: x.itemId, disabled: !x.replayReady, label: `${x.expectedDisposition} · ${x.displayName} · ${x.sourceKind}` }))} />
-          {dataset && !data.sample && <Typography.Text type="warning">当前数据集没有可离线重放的样本。</Typography.Text>}
-          {dataset && <div style={{ marginTop: 8 }}><Tag>{dataset.items.length} 个样本</Tag><Tag color={dataset.dataset.topologyHash ? 'blue' : 'gold'}>{dataset.dataset.topologyHash ? '拓扑已锁定' : '等待拓扑'}</Tag></div>}
+        <Card size="small" title={text('1 · 数据集 / 样本', '1 · Dataset / sample')}>
+          <Typography.Text type="secondary">{text('数据集', 'Dataset')}</Typography.Text>
+          <Select style={{ width: '100%', margin: '4px 0 8px' }} aria-label={text('调优数据集', 'Tuning dataset')} loading={data.loading.list} value={datasetId} onChange={data.chooseDataset} options={datasets.map((x) => ({ value: x.id, label: `${x.name} (${x.itemCount})` }))} />
+          <Typography.Text type="secondary">{text('样本', 'Sample')}</Typography.Text>
+          <Select style={{ width: '100%', marginTop: 4 }} aria-label={text('调优样本', 'Tuning sample')} loading={data.loading.detail} disabled={!data.ready} value={itemId} onChange={data.chooseItem} options={(dataset?.items ?? []).map((x) => ({ value: x.itemId, disabled: !x.replayReady, label: `${x.expectedDisposition} · ${x.displayName} · ${x.sourceKind}` }))} />
+          {dataset && !data.sample && <Typography.Text type="warning">{text('当前数据集没有可离线重放的样本。', 'The current dataset has no samples available for offline replay.')}</Typography.Text>}
+          {dataset && <div style={{ marginTop: 8 }}><Tag>{text(`${dataset.items.length} 个样本`, `${dataset.items.length} samples`)}</Tag><Tag color={dataset.dataset.topologyHash ? 'blue' : 'gold'}>{dataset.dataset.topologyHash ? text('拓扑已锁定', 'Topology locked') : text('等待拓扑', 'Awaiting topology')}</Tag></div>}
         </Card>
-        <Card size="small" title="2 · 调优节点" style={{ marginTop: 10 }}>
-          <Select style={{ width: '100%' }} aria-label="调优节点" value={nodeId} onChange={setNodeId} options={tunableNodes.map((x) => ({ value: x.id, label: `${x.name ?? x.id} · ${x.type}` }))} />
+        <Card size="small" title={text('2 · 调优节点', '2 · Tuning node')} style={{ marginTop: 10 }}>
+          <Select style={{ width: '100%' }} aria-label={text('调优节点', 'Tuning node')} value={nodeId} onChange={setNodeId} options={tunableNodes.map((x) => ({ value: x.id, label: `${x.name ?? x.id} · ${x.type}` }))} />
           {/* 节点说明常有 200+ 字，全文铺开会把参数区挤到折叠线以下；默认三行、按需展开 */}
           {selectedCatalog && <><Typography.Title level={5} style={{ margin: '10px 0 2px' }}>{selectedCatalog.displayName}</Typography.Title>
-            <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }} ellipsis={{ rows: 3, expandable: true, symbol: '展开' }}>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }} ellipsis={{ rows: 3, expandable: true, symbol: text('展开', 'Expand') }}>
               {selectedCatalog.description}
             </Typography.Paragraph></>}
         </Card>
-        <Card size="small" title="参数" style={{ marginTop: 10, maxHeight: 520, overflow: 'auto' }}>
-          {!selectedCatalog?.parameters.length && !roiEnabled && <Typography.Text type="secondary">此节点没有可调参数。</Typography.Text>}
-          {connectedMatrixPorts.length > 0 && <Typography.Paragraph type="secondary">{connectedMatrixPorts.join('、')} 使用接线数据；请在上游节点调节矩阵。</Typography.Paragraph>}
-          {connectedCoordinatePorts.length > 0 && <Typography.Paragraph type="secondary">{connectedCoordinatePorts.join('、')} 来自上游输入；请在上游节点调节坐标。</Typography.Paragraph>}
-          {connectedDeviceValue && <Typography.Paragraph type="secondary">写入值来自上游输入，备用类型和值不参与本次执行。</Typography.Paragraph>}
-          {automaticPsfSize && <Typography.Paragraph type="secondary">模糊核宽高跟随参考图像，尺寸参数由输入确定。</Typography.Paragraph>}
+        <Card size="small" title={text('参数', 'Parameters')} style={{ marginTop: 10, maxHeight: 520, overflow: 'auto' }}>
+          {!selectedCatalog?.parameters.length && !roiEnabled && <Typography.Text type="secondary">{text('此节点没有可调参数。', 'This node has no tunable parameters.')}</Typography.Text>}
+          {connectedMatrixPorts.length > 0 && <Typography.Paragraph type="secondary">{text(`${connectedMatrixPorts.join('、')} 使用接线数据；请在上游节点调节矩阵。`, `${connectedMatrixPorts.join(', ')} use wired data; adjust the matrix in the upstream node.`)}</Typography.Paragraph>}
+          {connectedCoordinatePorts.length > 0 && <Typography.Paragraph type="secondary">{text(`${connectedCoordinatePorts.join('、')} 来自上游输入；请在上游节点调节坐标。`, `${connectedCoordinatePorts.join(', ')} come from upstream inputs; adjust the coordinates in the upstream node.`)}</Typography.Paragraph>}
+          {connectedDeviceValue && <Typography.Paragraph type="secondary">{text('写入值来自上游输入，备用类型和值不参与本次执行。', 'The write value comes from an upstream input; the fallback type and value do not take part in this execution.')}</Typography.Paragraph>}
+          {automaticPsfSize && <Typography.Paragraph type="secondary">{text('模糊核宽高跟随参考图像，尺寸参数由输入确定。', 'The blur kernel dimensions follow the reference image; the size parameters are determined by the input.')}</Typography.Paragraph>}
           {selectedCatalog?.parameters.filter((descriptor) => !connectedCoordinatePorts.includes(descriptor.name) && !connectedMatrixPorts.includes(descriptor.name) && !overriddenHttpParameters.includes(descriptor.name) && !overriddenSaveParameters.includes(descriptor.name)
             && !(connectedDeviceValue && ['valueType', 'fallbackValue'].includes(descriptor.name))
             && !(automaticPsfSize && ['width', 'height'].includes(descriptor.name)) && isParameterVisible(descriptor, selectedCatalog.parameters, parameters)).map((descriptor) => <div key={descriptor.name} style={{ marginBottom: 10 }}>
@@ -182,71 +182,71 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
             </Typography.Text>
             <div style={{ marginTop: 4 }}><ParameterEditor nodeType={selectedCatalog.type} descriptor={descriptor} value={parameters[descriptor.name]} onChange={(value) => updateParameter(descriptor.name, value)} /></div>
           </div>)}
-          {roiEnabled && <Tag color="blue">可在图像查看器中编辑 ROI</Tag>}
+          {roiEnabled && <Tag color="blue">{text('可在图像查看器中编辑 ROI', 'ROI editable in the image viewer')}</Tag>}
         </Card>
       </Col>
 
       <Col span={12}>
-        <Card size="small" title="3 · 实时离线预览" extra={<Space><span>自动预览</span><Switch aria-label="自动预览" size="small" checked={autoPreview} onChange={setAutoPreview} /><Button size="small" disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && !previewControl.fullWorkflow} onClick={() => void previewControl.run(false)}>运行当前节点</Button><Button size="small" type="primary" ghost disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && Boolean(previewControl.fullWorkflow)} onClick={() => void previewControl.run(true)}>运行完整工作流</Button></Space>}>
-          {previewControl.backgroundStale && <Alert type="info" showIcon title="背景为上次预览，当前参数的结果尚未更新" style={{ marginBottom: 8 }} />}
+        <Card size="small" title={text('3 · 实时离线预览', '3 · Live offline preview')} extra={<Space><span>{text('自动预览', 'Auto preview')}</span><Switch aria-label={text('自动预览', 'Auto preview')} size="small" checked={autoPreview} onChange={setAutoPreview} /><Button size="small" disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && !previewControl.fullWorkflow} onClick={() => void previewControl.run(false)}>{text('运行当前节点', 'Run current node')}</Button><Button size="small" type="primary" ghost disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && Boolean(previewControl.fullWorkflow)} onClick={() => void previewControl.run(true)}>{text('运行完整工作流', 'Run full workflow')}</Button></Space>}>
+          {previewControl.backgroundStale && <Alert type="info" showIcon title={text('背景为上次预览，当前参数的结果尚未更新', 'The background shows the last preview; results for the current parameters are not updated yet')} style={{ marginBottom: 8 }} />}
           <div style={{ height: 510 }}>
             <ImageViewer previewUrl={previewUrl} imageWidth={previewControl.imageWidth} imageHeight={previewControl.imageHeight} overlays={preview?.replay.overlays ?? []} roi={roi} roiEnabled={roiEnabled && data.ready} roiTargetLabel={selectedNode?.name ?? selectedNode?.id} loading={previewBusy} onRoiChange={updateRoi} />
           </div>
           <Space wrap style={{ marginTop: 8 }}>
-            {preview && <Tag>{preview.fullWorkflow ? '完整流程离线预览' : '当前节点离线预览'}</Tag>}
-            {preview && <Tag color={preview.replay.success ? 'green' : 'red'}>{preview.replay.success ? '成功' : '失败'}</Tag>}
-            {preview && <Tag>{preview.replay.totalDurationMs.toFixed(2)} 毫秒</Tag>}
-            {preview?.classification && <Tag color={classificationColor[preview.classification] ?? 'default'}>{preview.expectedDisposition === 'OK' ? '合格' : '不合格'} → {preview.actualDisposition === 'OK' ? '合格' : '不合格'} · {({ TRUE_OK: '正确判定为合格', TRUE_NG: '正确判定为不合格', FALSE_OK: '误判为合格', FALSE_NG: '误判为不合格', ERROR: '错误' }[preview.classification] ?? preview.classification)}</Tag>}
+            {preview && <Tag>{preview.fullWorkflow ? text('完整流程离线预览', 'Full workflow offline preview') : text('当前节点离线预览', 'Current node offline preview')}</Tag>}
+            {preview && <Tag color={preview.replay.success ? 'green' : 'red'}>{preview.replay.success ? text('成功', 'Success') : text('失败', 'Failed')}</Tag>}
+            {preview && <Tag>{text(`${preview.replay.totalDurationMs.toFixed(2)} 毫秒`, `${preview.replay.totalDurationMs.toFixed(2)} ms`)}</Tag>}
+            {preview?.classification && <Tag color={classificationColor[preview.classification] ?? 'default'}>{preview.expectedDisposition === 'OK' ? text('合格', 'OK') : text('不合格', 'NG')} → {preview.actualDisposition === 'OK' ? text('合格', 'OK') : text('不合格', 'NG')} · {text({ TRUE_OK: '正确判定为合格', TRUE_NG: '正确判定为不合格', FALSE_OK: '误判为合格', FALSE_NG: '误判为不合格', ERROR: '错误' }[preview.classification] ?? preview.classification, { TRUE_OK: 'True OK', TRUE_NG: 'True NG', FALSE_OK: 'False OK', FALSE_NG: 'False NG', ERROR: 'Error' }[preview.classification] ?? preview.classification)}</Tag>}
             {preview?.replay.error && <Tag color="red">{preview.replay.error}</Tag>}
           </Space>
         </Card>
         {/* 未运行时三块各画一个空 {}，白占 250px；有报告才铺开细节 */}
         {nodeReport ? <>
           <Row gutter={10} style={{ marginTop: 10 }}>
-            <Col span={12}><Card size="small" title="节点输入"><pre style={{ maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{JSON.stringify(nodeReport.inputs ?? {}, null, 2)}</pre></Card></Col>
-            <Col span={12}><Card size="small" title="节点输出"><pre style={{ maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{JSON.stringify(nodeReport.outputs ?? {}, null, 2)}</pre></Card></Col>
+            <Col span={12}><Card size="small" title={text('节点输入', 'Node input')}><pre style={{ maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{JSON.stringify(nodeReport.inputs ?? {}, null, 2)}</pre></Card></Col>
+            <Col span={12}><Card size="small" title={text('节点输出', 'Node output')}><pre style={{ maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{JSON.stringify(nodeReport.outputs ?? {}, null, 2)}</pre></Card></Col>
           </Row>
-          <Card size="small" title="节点摘要" style={{ marginTop: 10 }}>
-            <Space wrap><Tag color={nodeReport.success ? 'green' : 'red'}>{nodeReport.success ? '成功' : '错误'}</Tag><Tag>{nodeReport.durationMs.toFixed(3)} 毫秒</Tag><Tag>{localizeStatus(nodeReport.phase)}</Tag></Space>
+          <Card size="small" title={text('节点摘要', 'Node summary')} style={{ marginTop: 10 }}>
+            <Space wrap><Tag color={nodeReport.success ? 'green' : 'red'}>{nodeReport.success ? text('成功', 'Success') : text('错误', 'Error')}</Tag><Tag>{text(`${nodeReport.durationMs.toFixed(3)} 毫秒`, `${nodeReport.durationMs.toFixed(3)} ms`)}</Tag><Tag>{localizeStatus(nodeReport.phase)}</Tag></Space>
             <pre style={{ maxHeight: 150, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{JSON.stringify(nodeReport.summary ?? {}, null, 2)}</pre>
           </Card>
-        </> : <Card size="small" title="节点输入 / 输出 / 摘要" style={{ marginTop: 10 }}>
-          <Typography.Text type="secondary">运行当前节点或完整工作流后显示。</Typography.Text>
+        </> : <Card size="small" title={text('节点输入 / 输出 / 摘要', 'Node input / output / summary')} style={{ marginTop: 10 }}>
+          <Typography.Text type="secondary">{text('运行当前节点或完整工作流后显示。', 'Shown after running the current node or the full workflow.')}</Typography.Text>
         </Card>}
       </Col>
 
       <Col span={7}>
-        <Card size="small" title="4 · 候选工作流操作">
+        <Card size="small" title={text('4 · 候选工作流操作', '4 · Candidate workflow actions')}>
           <Space wrap>
-            <Button onClick={resetCandidate}>还原为设计器版本</Button>
+            <Button onClick={resetCandidate}>{text('还原为设计器版本', 'Restore designer version')}</Button>
             <Button type="primary" onClick={() => {
               const change = sourceChange.current;
               if (change) void change.apply(clone(workflow)).then((applied) => { if (applied && sourceChange.current === change) onApplied(); });
-            }}>应用到设计器</Button>
-            <Button type="primary" ghost loading={validationBusy} disabled={!dataset || Boolean(data.errors.detail) || Boolean(data.loading.detail) || !dataset.items.length || actions.validatingCurrent || actions.uncertain} onClick={() => void actions.startValidation()}>验证数据集</Button>
+            }}>{text('应用到设计器', 'Apply to designer')}</Button>
+            <Button type="primary" ghost loading={validationBusy} disabled={!dataset || Boolean(data.errors.detail) || Boolean(data.loading.detail) || !dataset.items.length || actions.validatingCurrent || actions.uncertain} onClick={() => void actions.startValidation()}>{text('验证数据集', 'Validate dataset')}</Button>
           </Space>
-          {progressRun && <div style={{ marginTop: 10 }}><Typography.Text>验证进度 {progressRun.completedCount}/{progressRun.requestedCount}</Typography.Text><Progress percent={progressRun.requestedCount ? Math.round(progressRun.completedCount / progressRun.requestedCount * 100) : 0} /></div>}
+          {progressRun && <div style={{ marginTop: 10 }}><Typography.Text>{text(`验证进度 ${progressRun.completedCount}/${progressRun.requestedCount}`, `Validation progress ${progressRun.completedCount}/${progressRun.requestedCount}`)}</Typography.Text><Progress percent={progressRun.requestedCount ? Math.round(progressRun.completedCount / progressRun.requestedCount * 100) : 0} /></div>}
         </Card>
-        <Card size="small" title="已保存的验证候选项" style={{ marginTop: 10 }}>
+        <Card size="small" title={text('已保存的验证候选项', 'Saved validation candidates')} style={{ marginTop: 10 }}>
           <Table size="small" pagination={{ pageSize: 6 }} rowKey="runId" dataSource={runs} columns={[
-            { title: '状态', dataIndex: 'status', width: 88, render: (v: string) => <Tag color={v === 'Completed' ? 'green' : v === 'Running' ? 'blue' : 'red'}>{localizeStatus(v)}</Tag> },
-            { title: '准确率', render: (_: unknown, r: ValidationRunRecord) => r.summary ? `${(r.summary.accuracy * 100).toFixed(1)}%` : '-' },
-            { title: '误判 OK', render: (_: unknown, r: ValidationRunRecord) => r.summary?.falseOk ?? '-' },
-            { title: '误判 NG', render: (_: unknown, r: ValidationRunRecord) => r.summary?.falseNg ?? '-' },
-            { title: 'P95 耗时', render: (_: unknown, r: ValidationRunRecord) => r.summary ? `${r.summary.p95DurationMs.toFixed(1)} 毫秒` : '-' },
-            { title: '', width: 60, render: (_: unknown, r: ValidationRunRecord) => <Button size="small" loading={actions.candidateBusy} disabled={r.status === 'Running'} onClick={() => void actions.loadCandidate(r.runId)}>加载</Button> }
+            { title: text('状态', 'Status'), dataIndex: 'status', width: 88, render: (v: string) => <Tag color={v === 'Completed' ? 'green' : v === 'Running' ? 'blue' : 'red'}>{localizeStatus(v)}</Tag> },
+            { title: text('准确率', 'Accuracy'), render: (_: unknown, r: ValidationRunRecord) => r.summary ? `${(r.summary.accuracy * 100).toFixed(1)}%` : '-' },
+            { title: text('误判 OK', 'False OK'), render: (_: unknown, r: ValidationRunRecord) => r.summary?.falseOk ?? '-' },
+            { title: text('误判 NG', 'False NG'), render: (_: unknown, r: ValidationRunRecord) => r.summary?.falseNg ?? '-' },
+            { title: text('P95 耗时', 'P95 duration'), render: (_: unknown, r: ValidationRunRecord) => r.summary ? text(`${r.summary.p95DurationMs.toFixed(1)} 毫秒`, `${r.summary.p95DurationMs.toFixed(1)} ms`) : '-' },
+            { title: '', width: 60, render: (_: unknown, r: ValidationRunRecord) => <Button size="small" loading={actions.candidateBusy} disabled={r.status === 'Running'} onClick={() => void actions.loadCandidate(r.runId)}>{text('加载', 'Load')}</Button> }
           ]} />
         </Card>
-        <Card size="small" title="5 · A/B 回归对比" style={{ marginTop: 10 }}>
-          <Select placeholder="选择基线运行" style={{ width: '100%', marginBottom: 6 }} aria-label="基线验证运行" value={baselineRunId} onChange={(runId) => chooseComparison('baseline', runId)} options={completedRuns.map((x) => ({ value: x.runId, label: `${x.runId.slice(-8)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
-          <Select placeholder="选择候选运行" style={{ width: '100%' }} aria-label="候选验证运行" value={candidateRunId} onChange={(runId) => chooseComparison('candidate', runId)} options={completedRuns.map((x) => ({ value: x.runId, label: `${x.runId.slice(-8)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
+        <Card size="small" title={text('5 · A/B 回归对比', '5 · A/B regression comparison')} style={{ marginTop: 10 }}>
+          <Select placeholder={text('选择基线运行', 'Select baseline run')} style={{ width: '100%', marginBottom: 6 }} aria-label={text('基线验证运行', 'Baseline validation run')} value={baselineRunId} onChange={(runId) => chooseComparison('baseline', runId)} options={completedRuns.map((x) => ({ value: x.runId, label: `${x.runId.slice(-8)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
+          <Select placeholder={text('选择候选运行', 'Select candidate run')} style={{ width: '100%' }} aria-label={text('候选验证运行', 'Candidate validation run')} value={candidateRunId} onChange={(runId) => chooseComparison('candidate', runId)} options={completedRuns.map((x) => ({ value: x.runId, label: `${x.runId.slice(-8)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
           {baseline && candidate && <>
             <Divider style={{ margin: '10px 0' }} />
             <Row gutter={6}>
-              <Col span={12}><Statistic title="准确率变化" precision={2} suffix="百分点" value={(candidate.accuracy - baseline.accuracy) * 100} /></Col>
-              <Col span={12}><Statistic title="P95 耗时变化" precision={2} suffix="毫秒" value={candidate.p95DurationMs - baseline.p95DurationMs} /></Col>
-              <Col span={12}><Statistic title="误判 OK 变化" value={candidate.falseOk - baseline.falseOk} /></Col>
-              <Col span={12}><Statistic title="误判 NG 变化" value={candidate.falseNg - baseline.falseNg} /></Col>
+              <Col span={12}><Statistic title={text('准确率变化', 'Accuracy change')} precision={2} suffix={text('百分点', 'pp')} value={(candidate.accuracy - baseline.accuracy) * 100} /></Col>
+              <Col span={12}><Statistic title={text('P95 耗时变化', 'P95 duration change')} precision={2} suffix={text('毫秒', 'ms')} value={candidate.p95DurationMs - baseline.p95DurationMs} /></Col>
+              <Col span={12}><Statistic title={text('误判 OK 变化', 'False OK change')} value={candidate.falseOk - baseline.falseOk} /></Col>
+              <Col span={12}><Statistic title={text('误判 NG 变化', 'False NG change')} value={candidate.falseNg - baseline.falseNg} /></Col>
             </Row>
           </>}
         </Card>

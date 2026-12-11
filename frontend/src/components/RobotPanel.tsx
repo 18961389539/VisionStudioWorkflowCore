@@ -6,6 +6,7 @@ import { responseErrorMessage } from '../services/apiErrors';
 import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
 import { robots as robotEndpoints, robotTraces } from '../services/endpoints';
 import { useMonitorSnapshot } from '../hooks/useMonitorStream';
+import { useI18n } from '../i18n/provider';
 
 // R04：轮询超时——请求挂起时必须暴露失败，而不是让旧数据静默伪装成最新。
 const ROBOT_POLL_TIMEOUT_MS = 5000;
@@ -33,6 +34,8 @@ const handshakeColor: Record<string, string> = {
 const signalColor = (value: boolean, danger = false) => value ? (danger ? 'red' : 'green') : 'default';
 
 export default function RobotPanel({ open, onClose }: Props) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const monitorSnapshot = useMonitorSnapshot(open);
   const [robots, setRobots] = useState<RobotDescriptor[]>([]);
   const [traces, setTraces] = useState<RobotCommandTraceRecord[]>([]);
@@ -59,15 +62,16 @@ export default function RobotPanel({ open, onClose }: Props) {
     const timeout = window.setTimeout(() => controller.abort(), ROBOT_POLL_TIMEOUT_MS);
     try {
       const [data, traceResponse] = await Promise.all([
-        apiJson<RobotDescriptor[]>(robotEndpoints.list, { signal: controller.signal, errorLabel: '机器人接口不可用' }),
+        apiJson<RobotDescriptor[]>(robotEndpoints.list, { signal: controller.signal, errorLabel: text('机器人接口不可用', 'Robot API unavailable') }),
         apiFetch(robotTraces.page(`take=20${selectedId ? `&robotId=${encodeURIComponent(selectedId)}` : ''}`), { signal: controller.signal })
       ]);
-      if (generation !== refreshGeneration.current) return; // 旧响应：丢弃
+      // 旧响应：丢弃
+      if (generation !== refreshGeneration.current) return;
       // C06：JSON body 解析是异步边界——解析完成后必须再次核对代次，迟到 body 不得覆盖新状态。
       if (generation !== refreshGeneration.current) return;
       setRobots(data);
       if (traceResponse.ok) {
-        const traces = await readJsonResponse<RobotCommandTraceRecord[]>(traceResponse, { errorLabel: '机器人指令记录加载失败' });
+        const traces = await readJsonResponse<RobotCommandTraceRecord[]>(traceResponse, { errorLabel: text('机器人指令记录加载失败', 'Failed to load robot command traces') });
         if (generation !== refreshGeneration.current) return;
         setTraces(traces);
       }
@@ -121,11 +125,11 @@ export default function RobotPanel({ open, onClose }: Props) {
     setBusy(action);
     try {
       const response = await apiFetch(robotEndpoints.action(id, action), { method: 'POST' });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, `${localizeStatus(action)}失败`));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, text(`${localizeStatus(action)}失败`, `${localizeStatus(action)} failed`)));
       await refresh(true);
-      messageApi.success(`${localizeStatus(action)}成功`);
+      messageApi.success(text(`${localizeStatus(action)}成功`, `${localizeStatus(action)} succeeded`));
     } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : `${localizeStatus(action)}失败`);
+      messageApi.error(error instanceof Error ? error.message : text(`${localizeStatus(action)}失败`, `${localizeStatus(action)} failed`));
     } finally { setBusy(''); }
   };
 
@@ -134,11 +138,11 @@ export default function RobotPanel({ open, onClose }: Props) {
     setBusy('ack');
     try {
       const response = await apiFetch(robotEndpoints.ack(selected.id, String(selected.lastCommandId)), { method: 'POST' });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '确认失败'));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, text('确认失败', 'Acknowledge failed')));
       await refresh(true);
-      messageApi.success('握手已确认');
+      messageApi.success(text('握手已确认', 'Handshake acknowledged'));
     } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '确认失败');
+      messageApi.error(error instanceof Error ? error.message : text('确认失败', 'Acknowledge failed'));
     } finally { setBusy(''); }
   };
 
@@ -149,11 +153,11 @@ export default function RobotPanel({ open, onClose }: Props) {
       const response = await apiFetch(robotEndpoints.settings(selected.id), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values)
       });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '应用设置失败'));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, text('应用设置失败', 'Failed to apply settings')));
       await refresh(true);
-      messageApi.success('机器人设置已应用');
+      messageApi.success(text('机器人设置已应用', 'Robot settings applied'));
     } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '应用设置失败');
+      messageApi.error(error instanceof Error ? error.message : text('应用设置失败', 'Failed to apply settings'));
     } finally { setBusy(''); }
   };
 
@@ -172,24 +176,24 @@ export default function RobotPanel({ open, onClose }: Props) {
           guidanceMode: 'Manual'
         })
       });
-      if (!response.ok) throw new Error(await responseErrorMessage(response, '机器人目标指令失败'));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, text('机器人目标指令失败', 'Robot target command failed')));
       await refresh(true);
-      messageApi.success(values.action === 'Handshake' ? '工业握手已完成' : '机器人指令已接受');
+      messageApi.success(values.action === 'Handshake' ? text('工业握手已完成', 'Industrial handshake completed') : text('机器人指令已接受', 'Robot command accepted'));
     } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : '机器人目标指令失败');
+      messageApi.error(error instanceof Error ? error.message : text('机器人目标指令失败', 'Robot target command failed'));
     } finally { setBusy(''); }
   };
 
   return (
-    <Modal open={open} onCancel={onClose} footer={null} width="min(1280px, calc(100vw - 32px))" title="机器人运行时 · 适配器 SDK / 工业握手" destroyOnHidden>
+    <Modal open={open} onCancel={onClose} footer={null} width="min(1280px, calc(100vw - 32px))" title={text('机器人运行时 · 适配器 SDK / 工业握手', 'Robot runtime · Adapter SDK / Industrial handshake')} destroyOnHidden>
       {contextHolder}
       <div className="robot-runtime-grid">
         <section>
           <Space style={{ marginBottom: 10 }} wrap>
-            <Button onClick={() => refresh()}>刷新</Button>
+            <Button onClick={() => refresh()}>{text('刷新', 'Refresh')}</Button>
             <Tag color="red">IRobot2DAdapter</Tag>
             <Tag color="blue">RobotManager</Tag>
-            <Tag color="purple">6 位握手信号</Tag>
+            <Tag color="purple">{text('6 位握手信号', '6-bit handshake signals')}</Tag>
             <Tag color="cyan">TCP JSON :40501</Tag>
           </Space>
           <Table<RobotDescriptor>
@@ -201,82 +205,82 @@ export default function RobotPanel({ open, onClose }: Props) {
             onRow={(row) => ({ onClick: () => setSelectedId(row.id) })}
             columns={[
               { title: 'ID', dataIndex: 'id', width: 125 },
-              { title: '驱动', dataIndex: 'driver', width: 110 },
+              { title: text('驱动', 'Driver'), dataIndex: 'driver', width: 110 },
               // 虚拟适配器必须一眼可辨：模拟器命令全部成功，产线上却没有任何动作。
-              { title: '类型', width: 64, render: (_: unknown, row) => row.simulated ? <Tag color="orange">虚拟</Tag> : <Tag color="green">实机</Tag> },
-              { title: '连接状态', width: 95, render: (_: unknown, row) => <Tag color={connectionColor[row.connectionState]}>{localizeStatus(row.connectionState)}</Tag> },
-              { title: '状态', width: 105, render: (_: unknown, row) => <Tag color={handshakeColor[row.handshakeState]}>{localizeStatus(row.handshakeState)}</Tag> },
-              { title: '指令编号', dataIndex: 'lastCommandId', width: 55 },
-              { title: '位姿', render: (_: unknown, row) => `${row.currentPose.x.toFixed(2)}, ${row.currentPose.y.toFixed(2)}, ${row.currentPose.thetaDeg.toFixed(2)}°` }
+              { title: text('类型', 'Type'), width: 64, render: (_: unknown, row) => row.simulated ? <Tag color="orange">{text('虚拟', 'Simulated')}</Tag> : <Tag color="green">{text('实机', 'Real')}</Tag> },
+              { title: text('连接状态', 'Connection state'), width: 95, render: (_: unknown, row) => <Tag color={connectionColor[row.connectionState]}>{localizeStatus(row.connectionState)}</Tag> },
+              { title: text('状态', 'State'), width: 105, render: (_: unknown, row) => <Tag color={handshakeColor[row.handshakeState]}>{localizeStatus(row.handshakeState)}</Tag> },
+              { title: text('指令编号', 'Command ID'), dataIndex: 'lastCommandId', width: 55 },
+              { title: text('位姿', 'Pose'), render: (_: unknown, row) => `${row.currentPose.x.toFixed(2)}, ${row.currentPose.y.toFixed(2)}, ${row.currentPose.thetaDeg.toFixed(2)}°` }
             ]}
           />
 
           {selected && <>
             <div className="robot-command-row">
-              <Button loading={busy === 'connect'} onClick={() => command(selected.id, 'connect')}>连接</Button>
-              <Button loading={busy === 'disconnect'} onClick={() => command(selected.id, 'disconnect')}>断开</Button>
-              <Button danger loading={busy === 'stop'} onClick={() => command(selected.id, 'stop')}>停止</Button>
-              <Button loading={busy === 'reset'} onClick={() => command(selected.id, 'reset')}>复位故障</Button>
-              <Button loading={busy === 'ack'} disabled={!selected.handshake.complete && !selected.handshake.error} onClick={acknowledge}>确认</Button>
+              <Button loading={busy === 'connect'} onClick={() => command(selected.id, 'connect')}>{text('连接', 'Connect')}</Button>
+              <Button loading={busy === 'disconnect'} onClick={() => command(selected.id, 'disconnect')}>{text('断开', 'Disconnect')}</Button>
+              <Button danger loading={busy === 'stop'} onClick={() => command(selected.id, 'stop')}>{text('停止', 'Stop')}</Button>
+              <Button loading={busy === 'reset'} onClick={() => command(selected.id, 'reset')}>{text('复位故障', 'Reset fault')}</Button>
+              <Button loading={busy === 'ack'} disabled={!selected.handshake.complete && !selected.handshake.error} onClick={acknowledge}>{text('确认', 'Acknowledge')}</Button>
             </div>
 
             <div className="robot-stats-grid">
               <Statistic title="X" value={selected.currentPose.x} precision={3} suffix={selected.unit} />
               <Statistic title="Y" value={selected.currentPose.y} precision={3} suffix={selected.unit} />
               <Statistic title="R" value={selected.currentPose.thetaDeg} precision={3} suffix="°" />
-              <Statistic title="指令编号" value={selected.lastCommandId} />
+              <Statistic title={text('指令编号', 'Command ID')} value={selected.lastCommandId} />
             </div>
 
-            <Typography.Title level={5}>工业握手信号</Typography.Title>
+            <Typography.Title level={5}>{text('工业握手信号', 'Industrial handshake signals')}</Typography.Title>
             <Space wrap style={{ marginBottom: 12 }}>
-              <Tag color={signalColor(selected.handshake.targetReady)}>目标就绪 {selected.handshake.targetReady ? '1' : '0'}</Tag>
-              <Tag color={signalColor(selected.handshake.execute)}>执行 {selected.handshake.execute ? '1' : '0'}</Tag>
-              <Tag color={signalColor(selected.handshake.busy)}>忙碌 {selected.handshake.busy ? '1' : '0'}</Tag>
-              <Tag color={signalColor(selected.handshake.complete)}>完成 {selected.handshake.complete ? '1' : '0'}</Tag>
-              <Tag color={signalColor(selected.handshake.error, true)}>错误 {selected.handshake.error ? '1' : '0'}</Tag>
-              <Tag color={signalColor(selected.handshake.ack)}>确认 {selected.handshake.ack ? '1' : '0'}</Tag>
+              <Tag color={signalColor(selected.handshake.targetReady)}>{text('目标就绪', 'Target ready')} {selected.handshake.targetReady ? '1' : '0'}</Tag>
+              <Tag color={signalColor(selected.handshake.execute)}>{text('执行', 'Execute')} {selected.handshake.execute ? '1' : '0'}</Tag>
+              <Tag color={signalColor(selected.handshake.busy)}>{text('忙碌', 'Busy')} {selected.handshake.busy ? '1' : '0'}</Tag>
+              <Tag color={signalColor(selected.handshake.complete)}>{text('完成', 'Complete')} {selected.handshake.complete ? '1' : '0'}</Tag>
+              <Tag color={signalColor(selected.handshake.error, true)}>{text('错误', 'Error')} {selected.handshake.error ? '1' : '0'}</Tag>
+              <Tag color={signalColor(selected.handshake.ack)}>{text('确认', 'Ack')} {selected.handshake.ack ? '1' : '0'}</Tag>
             </Space>
 
-            <Typography.Title level={5}>运行时设置</Typography.Title>
+            <Typography.Title level={5}>{text('运行时设置', 'Runtime settings')}</Typography.Title>
             <Form form={settingsForm} layout="vertical" onFinish={saveSettings}>
               <div className="robot-settings-grid">
-                <Form.Item label="直线速度（毫米/秒）" name="linearSpeedMmPerSec"><InputNumber min={1} max={selected.capabilities.maxLinearSpeedMmPerSec} style={{ width: '100%' }} /></Form.Item>
-                <Form.Item label="角速度（度/秒）" name="angularSpeedDegPerSec"><InputNumber min={1} max={selected.capabilities.maxAngularSpeedDegPerSec} style={{ width: '100%' }} /></Form.Item>
-                <Form.Item label="位置容差（毫米）" name="positionToleranceMm"><InputNumber min={0.001} max={10} step={0.01} style={{ width: '100%' }} /></Form.Item>
-                <Form.Item label="角度容差（度）" name="angleToleranceDeg"><InputNumber min={0.001} max={10} step={0.01} style={{ width: '100%' }} /></Form.Item>
+                <Form.Item label={text('直线速度（毫米/秒）', 'Linear speed (mm/s)')} name="linearSpeedMmPerSec"><InputNumber min={1} max={selected.capabilities.maxLinearSpeedMmPerSec} style={{ width: '100%' }} /></Form.Item>
+                <Form.Item label={text('角速度（度/秒）', 'Angular speed (deg/s)')} name="angularSpeedDegPerSec"><InputNumber min={1} max={selected.capabilities.maxAngularSpeedDegPerSec} style={{ width: '100%' }} /></Form.Item>
+                <Form.Item label={text('位置容差（毫米）', 'Position tolerance (mm)')} name="positionToleranceMm"><InputNumber min={0.001} max={10} step={0.01} style={{ width: '100%' }} /></Form.Item>
+                <Form.Item label={text('角度容差（度）', 'Angle tolerance (deg)')} name="angleToleranceDeg"><InputNumber min={0.001} max={10} step={0.01} style={{ width: '100%' }} /></Form.Item>
               </div>
-              <Button htmlType="submit" loading={busy === 'settings'}>应用设置</Button>
+              <Button htmlType="submit" loading={busy === 'settings'}>{text('应用设置', 'Apply settings')}</Button>
             </Form>
           </>}
         </section>
 
         <section className="robot-command-panel">
-          <Typography.Title level={5}>手动目标 / 握手测试</Typography.Title>
+          <Typography.Title level={5}>{text('手动目标 / 握手测试', 'Manual target / handshake test')}</Typography.Title>
           {selected ? <>
             <Alert
               type="warning"
               showIcon
-              title="仅用于模拟和协议验证"
-              description="ABB、PLC 和 TCP 模拟器用于验证软件握手，不提供控制器安全、RAPID 运动规划、轴限位或碰撞检测。"
+              title={text('仅用于模拟和协议验证', 'Simulation and protocol verification only')}
+              description={text('ABB、PLC 和 TCP 模拟器用于验证软件握手，不提供控制器安全、RAPID 运动规划、轴限位或碰撞检测。', 'The ABB, PLC, and TCP simulators verify software handshakes only. They provide no controller safety, RAPID motion planning, axis limits, or collision detection.')}
             />
             <Form form={targetForm} layout="vertical" onFinish={sendTarget} style={{ marginTop: 12 }}>
               <div className="robot-target-grid">
                 <Form.Item label={`X (${selected.unit})`} name="x"><InputNumber style={{ width: '100%' }} /></Form.Item>
                 <Form.Item label={`Y (${selected.unit})`} name="y"><InputNumber style={{ width: '100%' }} /></Form.Item>
-              <Form.Item label="R（度）" name="rDeg"><InputNumber style={{ width: '100%' }} /></Form.Item>
+              <Form.Item label={text('R（度）', 'R (deg)')} name="rDeg"><InputNumber style={{ width: '100%' }} /></Form.Item>
               </div>
-              <Form.Item label="操作" name="action"><Select options={[{ value: 'Handshake', label: '工业握手' }, { value: 'Move', label: '移动' }, { value: 'SendTarget', label: '仅发送目标' }]} /></Form.Item>
+              <Form.Item label={text('操作', 'Action')} name="action"><Select options={[{ value: 'Handshake', label: text('工业握手', 'Handshake') }, { value: 'Move', label: text('移动', 'Move') }, { value: 'SendTarget', label: text('仅发送目标', 'Send target only') }]} /></Form.Item>
               <div className="robot-settings-grid">
-                <Form.Item label="等待完成" name="waitForInPosition" valuePropName="checked"><Switch /></Form.Item>
-                <Form.Item label="自动确认" name="autoAck" valuePropName="checked"><Switch /></Form.Item>
-                <Form.Item label="最大重试次数" name="maxRetries"><InputNumber min={0} max={10} style={{ width: '100%' }} /></Form.Item>
-                <Form.Item label="重试间隔（毫秒）" name="retryDelayMs"><InputNumber min={0} max={10000} style={{ width: '100%' }} /></Form.Item>
-                <Form.Item label="超时（毫秒）" name="timeoutMs"><InputNumber min={50} max={120000} style={{ width: '100%' }} /></Form.Item>
+                <Form.Item label={text('等待完成', 'Wait for completion')} name="waitForInPosition" valuePropName="checked"><Switch /></Form.Item>
+                <Form.Item label={text('自动确认', 'Auto-acknowledge')} name="autoAck" valuePropName="checked"><Switch /></Form.Item>
+                <Form.Item label={text('最大重试次数', 'Max retries')} name="maxRetries"><InputNumber min={0} max={10} style={{ width: '100%' }} /></Form.Item>
+                <Form.Item label={text('重试间隔（毫秒）', 'Retry interval (ms)')} name="retryDelayMs"><InputNumber min={0} max={10000} style={{ width: '100%' }} /></Form.Item>
+                <Form.Item label={text('超时（毫秒）', 'Timeout (ms)')} name="timeoutMs"><InputNumber min={50} max={120000} style={{ width: '100%' }} /></Form.Item>
               </div>
-              <Button type="primary" htmlType="submit" loading={busy === 'target'}>执行测试目标</Button>
+              <Button type="primary" htmlType="submit" loading={busy === 'target'}>{text('执行测试目标', 'Run test target')}</Button>
             </Form>
 
-            <Typography.Title level={5} style={{ marginTop: 18 }}>机器人指令追踪</Typography.Title>
+            <Typography.Title level={5} style={{ marginTop: 18 }}>{text('机器人指令追踪', 'Robot command traces')}</Typography.Title>
             <Table<RobotCommandTraceRecord>
               size="small"
               rowKey="traceId"
@@ -289,23 +293,23 @@ export default function RobotPanel({ open, onClose }: Props) {
                   rowKey={(event) => `${event.timestamp}-${event.stage}-${event.attempt}`}
                   dataSource={trace.events}
                   columns={[
-                    { title: '时间', width: 92, render: (_: unknown, e) => new Date(e.timestamp).toLocaleTimeString('zh-CN') },
-                    { title: '尝试', dataIndex: 'attempt', width: 42 },
-                    { title: '阶段', dataIndex: 'stage', width: 95, render: (v: string) => localizeStatus(v) },
-                    { title: '消息', dataIndex: 'message' }
+                    { title: text('时间', 'Time'), width: 92, render: (_: unknown, e) => new Date(e.timestamp).toLocaleTimeString('zh-CN') },
+                    { title: text('尝试', 'Attempt'), dataIndex: 'attempt', width: 42 },
+                    { title: text('阶段', 'Stage'), dataIndex: 'stage', width: 95, render: (v: string) => localizeStatus(v) },
+                    { title: text('消息', 'Message'), dataIndex: 'message' }
                   ]}
                 />
               }}
               columns={[
-                { title: '追踪 ID', width: 94, render: (_: unknown, row) => <code>{row.traceId.slice(0, 8)}</code> },
-                { title: '指令编号', dataIndex: 'commandId', width: 48 },
-                { title: '尝试次数', dataIndex: 'maxAttempt', width: 42 },
-                { title: '阶段', dataIndex: 'lastStage', width: 92, render: (v: string) => localizeStatus(v) },
-                { title: '状态', width: 85, render: (_: unknown, row) => <Tag color={row.status === 'Complete' ? 'green' : row.status === 'Error' ? 'red' : 'blue'}>{localizeStatus(row.status)}</Tag> }
+                { title: text('追踪 ID', 'Trace ID'), width: 94, render: (_: unknown, row) => <code>{row.traceId.slice(0, 8)}</code> },
+                { title: text('指令编号', 'Command ID'), dataIndex: 'commandId', width: 48 },
+                { title: text('尝试次数', 'Max attempts'), dataIndex: 'maxAttempt', width: 42 },
+                { title: text('阶段', 'Stage'), dataIndex: 'lastStage', width: 92, render: (v: string) => localizeStatus(v) },
+                { title: text('状态', 'Status'), width: 85, render: (_: unknown, row) => <Tag color={row.status === 'Complete' ? 'green' : row.status === 'Error' ? 'red' : 'blue'}>{localizeStatus(row.status)}</Tag> }
               ]}
             />
             {selected.error && <Alert type="error" showIcon title={selected.error} />}
-          </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未注册机器人。添加控制器地址与协议后，这里会显示连接状态与运行指令。" />}
+          </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('尚未注册机器人。添加控制器地址与协议后，这里会显示连接状态与运行指令。', 'No robot registered yet. Add a controller address and protocol, and connection state and running commands will appear here.')} />}
         </section>
       </div>
     </Modal>

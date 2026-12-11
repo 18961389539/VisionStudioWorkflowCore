@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AutoComplete, Button, Empty, Input, InputNumber, Select, Switch, Tag, Tooltip } from 'antd';
 import { parameterHelp } from '../i18n/labels/parameterHelp';
 import type { Node } from '@xyflow/react';
@@ -60,6 +60,8 @@ function isVisionRoi(value: unknown): value is VisionRoi {
 
 /** ROI 结构化编辑：形状 + 位置/尺寸数值；数值与图像查看器中的拖动互为镜像 */
 function RoiEditor({ roi, disabled, onChange }: { roi: VisionRoi; disabled?: boolean; onChange: (roi: VisionRoi) => void }) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [polygonPage, setPolygonPage] = useState(0);
   const polygonPointCount = roi.type === 'Polygon' ? roi.points.length : 0;
   const polygonPageCount = Math.max(1, Math.ceil(polygonPointCount / polygonVertexPageSize));
@@ -95,21 +97,21 @@ function RoiEditor({ roi, disabled, onChange }: { roi: VisionRoi; disabled?: boo
   if (roi.type === 'Rectangle') {
     return (
       <div className="roi-grid">
-        <Tag color="red">矩形</Tag>
+        <Tag color="red">{text('矩形', 'Rectangle')}</Tag>
         {field('X', roi.x, (v) => onChange({ ...roi, x: v }))}
         {field('Y', roi.y, (v) => onChange({ ...roi, y: v }))}
-        {field('宽', roi.width, (v) => onChange({ ...roi, width: Math.max(0, v) }))}
-        {field('高', roi.height, (v) => onChange({ ...roi, height: Math.max(0, v) }))}
+        {field(text('宽', 'Width'), roi.width, (v) => onChange({ ...roi, width: Math.max(0, v) }))}
+        {field(text('高', 'Height'), roi.height, (v) => onChange({ ...roi, height: Math.max(0, v) }))}
       </div>
     );
   }
   if (roi.type === 'Circle') {
     return (
       <div className="roi-grid">
-        <Tag color="red">圆形</Tag>
+        <Tag color="red">{text('圆形', 'Circle')}</Tag>
         {field('X', roi.x, (v) => onChange({ ...roi, x: v }))}
         {field('Y', roi.y, (v) => onChange({ ...roi, y: v }))}
-        {field('半径', roi.radius, (v) => onChange({ ...roi, radius: Math.max(0, v) }))}
+        {field(text('半径', 'Radius'), roi.radius, (v) => onChange({ ...roi, radius: Math.max(0, v) }))}
       </div>
     );
   }
@@ -122,45 +124,45 @@ function RoiEditor({ roi, disabled, onChange }: { roi: VisionRoi; disabled?: boo
       else eraseCount++;
     }
     return <div className="roi-grid">
-      <Tag color="red">笔刷</Tag>
-      <span className="roi-polygon-note">{addCount} 笔 · {eraseCount} 次擦除{lastBrushWidth !== undefined ? ` · 笔宽 ${lastBrushWidth}px` : ''}</span>
+      <Tag color="red">{text('笔刷', 'Brush')}</Tag>
+      <span className="roi-polygon-note">{text(`${addCount} 笔 · ${eraseCount} 次擦除`, `${addCount} stroke(s) · ${eraseCount} erase(s)`)}{lastBrushWidth !== undefined ? text(` · 笔宽 ${lastBrushWidth}px`, ` · width ${lastBrushWidth}px`) : ''}</span>
     </div>;
   }
   return (
     <div>
       <div className="roi-grid">
-        <Tag color="red">多边形</Tag>
-        <span className="roi-polygon-note">{roi.points.length} 个顶点 · {roi.points.length > polygonVertexPageSize
-          ? `当前编辑 ${polygonPageStart + 1}–${Math.min(polygonPageStart + polygonVertexPageSize, roi.points.length)} · 可拖动控制点、插入顶点或输入坐标`
-          : '拖动图像控制点、插入顶点或输入坐标'}</span>
+        <Tag color="red">{text('多边形', 'Polygon')}</Tag>
+        <span className="roi-polygon-note">{text(`${roi.points.length} 个顶点`, `${roi.points.length} vertices`)} · {roi.points.length > polygonVertexPageSize
+          ? text(`当前编辑 ${polygonPageStart + 1}–${Math.min(polygonPageStart + polygonVertexPageSize, roi.points.length)} · 可拖动控制点、插入顶点或输入坐标`, `Editing ${polygonPageStart + 1}–${Math.min(polygonPageStart + polygonVertexPageSize, roi.points.length)} · drag handles, insert vertices or type coordinates`)
+          : text('拖动图像控制点、插入顶点或输入坐标', 'Drag handles on the image, insert vertices or type coordinates')}</span>
       </div>
       {roi.points.length > polygonVertexPageSize && <div className="roi-polygon-pagination">
-        <Button size="small" disabled={disabled || currentPolygonPage <= 0} onClick={() => setPolygonPage(currentPolygonPage - 1)}>上一组</Button>
-        <InputNumber size="small" aria-label="顶点组" min={1} max={polygonPageCount} step={1} precision={0}
+        <Button size="small" disabled={disabled || currentPolygonPage <= 0} onClick={() => setPolygonPage(currentPolygonPage - 1)}>{text('上一组', 'Previous')}</Button>
+        <InputNumber size="small" aria-label={text('顶点组', 'Vertex page')} min={1} max={polygonPageCount} step={1} precision={0}
           disabled={disabled} value={currentPolygonPage + 1}
           onChange={(value) => {
             if (value !== null && Number.isFinite(Number(value)))
               setPolygonPage(Math.max(0, Math.min(polygonPageCount - 1, Math.round(Number(value)) - 1)));
           }} />
-        <span className="roi-polygon-note">/ {polygonPageCount} 组</span>
+        <span className="roi-polygon-note">{text(`/ ${polygonPageCount} 组`, `/ ${polygonPageCount} pages`)}</span>
         <Button size="small" disabled={disabled || currentPolygonPage >= polygonPageCount - 1}
-          onClick={() => setPolygonPage(currentPolygonPage + 1)}>下一组</Button>
+          onClick={() => setPolygonPage(currentPolygonPage + 1)}>{text('下一组', 'Next')}</Button>
       </div>}
       <div className="roi-polygon-vertices">
         {visiblePolygonPoints.map((point, localIndex) => {
           const index = polygonPageStart + localIndex;
           return (
             <div className="roi-vertex-row" key={index}>
-              <span>点 {index + 1}</span>
-              <InputNumber size="small" aria-label={`点 ${index + 1} X`} value={Number(point.x.toFixed(2))}
+              <span>{text(`点 ${index + 1}`, `Point ${index + 1}`)}</span>
+              <InputNumber size="small" aria-label={text(`点 ${index + 1} X`, `Point ${index + 1} X`)} value={Number(point.x.toFixed(2))}
                 disabled={disabled} onChange={(value) => changePolygonPoint(index, 'x', value)} />
-              <InputNumber size="small" aria-label={`点 ${index + 1} Y`} value={Number(point.y.toFixed(2))}
+              <InputNumber size="small" aria-label={text(`点 ${index + 1} Y`, `Point ${index + 1} Y`)} value={Number(point.y.toFixed(2))}
                 disabled={disabled} onChange={(value) => changePolygonPoint(index, 'y', value)} />
-              <Button type="text" size="small" aria-label={`在点 ${index + 1} 后插入顶点`}
-                title={`在点 ${index + 1} 与点 ${(index + 1) % roi.points.length + 1} 之间插入中点`}
+              <Button type="text" size="small" aria-label={text(`在点 ${index + 1} 后插入顶点`, `Insert a vertex after point ${index + 1}`)}
+                title={text(`在点 ${index + 1} 与点 ${(index + 1) % roi.points.length + 1} 之间插入中点`, `Insert a midpoint between point ${index + 1} and point ${(index + 1) % roi.points.length + 1}`)}
                 disabled={disabled || roi.points.length >= MAX_ROI_POLYGON_POINTS}
                 onClick={() => insertPolygonMidpoint(index)}>+</Button>
-              <Button type="text" size="small" danger aria-label={`删除点 ${index + 1}`} title="删除此顶点" disabled={disabled || roi.points.length <= 3}
+              <Button type="text" size="small" danger aria-label={text(`删除点 ${index + 1}`, `Delete point ${index + 1}`)} title={text('删除此顶点', 'Delete this vertex')} disabled={disabled || roi.points.length <= 3}
                 onClick={() => onChange({ ...roi, points: roi.points.filter((_, i) => i !== index) })}>×</Button>
             </div>
           );
@@ -178,7 +180,8 @@ function isRequiredParameter(parameter: ParameterDescriptor): boolean {
 }
 
 /** 只有出现 ≥2 个分组时才分区展示；组名沿用目录（已本地化），未分组参数归入“通用”。 */
-function buildSections(catalogItem?: NodeCatalogItem): Section[] {
+function buildSections(catalogItem: NodeCatalogItem | undefined, lang: string): Section[] {
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const parameters = catalogItem?.parameters ?? [];
   const requiredFirst = (left: ParameterDescriptor, right: ParameterDescriptor) =>
     Number(isRequiredParameter(right)) - Number(isRequiredParameter(left));
@@ -186,7 +189,7 @@ function buildSections(catalogItem?: NodeCatalogItem): Section[] {
   if (groups.length < 2) return [{ parameters: [...parameters].sort(requiredFirst) }];
   const sections: Section[] = groups.map((title) => ({ title, parameters: parameters.filter((p) => p.group === title).sort(requiredFirst) }));
   const ungrouped = parameters.filter((p) => !p.group).sort(requiredFirst);
-  if (ungrouped.length > 0) sections.push({ title: '通用', parameters: ungrouped });
+  if (ungrouped.length > 0) sections.push({ title: text('通用', 'General'), parameters: ungrouped });
   return sections;
 }
 
@@ -195,11 +198,11 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
   changedParameterNames: sessionChangedNames }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const { lang } = useI18n();
-  const text = (zh: string, en: string) => lang === 'en' ? en : zh;
+  const text = useCallback((zh: string, en: string) => lang === 'en' ? en : zh, [lang]);
   const [focusedParameter, setFocusedParameter] = useState<string>();
   const sections = useMemo(() => buildSections(catalogItem ? { ...catalogItem,
     parameters: catalogItem.parameters.map(parameter => parameterPresentation(parameter, catalogItem.parameters,
-      (node?.data.parameters ?? {}) as Record<string, unknown>)) } : undefined), [catalogItem, node?.data.parameters]);
+      (node?.data.parameters ?? {}) as Record<string, unknown>)) } : undefined, lang), [catalogItem, node?.data.parameters, lang]);
   const [parameterFilter, setParameterFilter] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [reviewMode, setReviewMode] = useState(false);
@@ -245,7 +248,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     const load = async (kind: 'camera' | 'device' | 'robot' | 'media', url: string) => {
       try {
         const response = await apiFetch(url, { signal: controller.signal });
-        const errorLabel = '资源列表不可用';
+        const errorLabel = text('资源列表不可用', 'Resource list unavailable');
         let options: { label: string; value: string }[];
         if (kind === 'camera') {
           const items: CameraDescriptor[] = await readJsonResponse(response, { errorLabel });
@@ -260,14 +263,14 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
         } else {
           const items: MediaSourceDescriptor[] = await readJsonResponse(response, { errorLabel });
           options = items.map((item) => ({
-            label: `${item.name} · ${item.kind === 'linked' ? '服务端目录' : '媒体库'} · ${item.itemCount} 张`,
+            label: `${item.name} · ${item.kind === 'linked' ? text('服务端目录', 'Server folder') : text('媒体库', 'Media library')} · ${text(`${item.itemCount} 张`, `${item.itemCount} item(s)`)}`,
             value: item.source
           }));
         }
         if (!controller.signal.aborted) setResourceOptions((current) => ({ ...current, [kind]: options }));
       } catch (error) {
         if (!controller.signal.aborted) setResourceErrors((current) => ({
-          ...current, [kind]: error instanceof Error ? error.message : '无法加载资源列表'
+          ...current, [kind]: error instanceof Error ? error.message : text('无法加载资源列表', 'Failed to load the resource list')
         }));
       } finally {
         if (!controller.signal.aborted) setResourceLoading((current) => ({ ...current, [kind]: false }));
@@ -275,13 +278,13 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     };
     for (const { kind, url } of requested) void load(kind, url);
     return () => controller.abort();
-  }, [catalogItem, resourceRetry]);
+  }, [catalogItem, resourceRetry, text]);
 
   if (!node || !catalogItem) {
     return (
-      <div className="property-panel" title={disabled ? '运行/调试进行中，参数编辑已冻结（结果对应提交时的流程）' : undefined}>
-      <div className="panel-title">属性{disabled ? ' · 运行中已冻结' : ''}</div>
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="选择一个节点" />
+      <div className="property-panel" title={disabled ? text('运行/调试进行中，参数编辑已冻结（结果对应提交时的流程）', 'Run or debug in progress: parameter editing is frozen (results match the workflow as submitted)') : undefined}>
+      <div className="panel-title">{text('属性', 'Properties')}{disabled ? text(' · 运行中已冻结', ' · frozen while running') : ''}</div>
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('选择一个节点', 'Select a node')} />
       </div>
     );
   }
@@ -300,7 +303,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     return undefined;
   };
   const resourcePanelLabel: Record<'camera' | 'device' | 'robot' | 'media', string> = {
-    camera: '管理相机', device: '管理设备', robot: '管理机器人', media: '打开媒体库'
+    camera: text('管理相机', 'Manage cameras'), device: text('管理设备', 'Manage devices'), robot: text('管理机器人', 'Manage robots'), media: text('打开媒体库', 'Open media library')
   };
   const optionsForParameter = (parameter: ParameterDescriptor) => {
     if (parameter.name === 'tagId') return tagOptions;
@@ -318,7 +321,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     && parameter.defaultValue !== undefined
     && !sameValue(parameters[parameter.name], parameter.defaultValue));
   const modifiedNames = new Set(modified.map((parameter) => parameter.name));
-  const configuredRoiFields = roiFields ?? [{ key: 'roi', label: '感兴趣区域' }];
+  const configuredRoiFields = roiFields ?? [{ key: 'roi', label: text('感兴趣区域', 'Region of interest') }];
   // 节点弹窗只看本次暂存修改；独立属性面板把已有 ROI 也视为非默认配置。
   const changedNames = new Set(sessionChangedNames ?? modifiedNames);
   if (!sessionChangedNames) {
@@ -328,7 +331,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
   }
   const roiFieldIssue = (field: { key: string; label: string }) => {
     const value = parameters[field.key];
-    return value === undefined ? undefined : roiConfigurationIssue(value, field.label, 1024);
+    return value === undefined ? undefined : roiConfigurationIssue(value, field.label, 1024, lang);
   };
   const roiFieldPresent = (field: { key: string; showEmpty?: boolean }) =>
     parameters[field.key] !== undefined || Boolean(field.showEmpty);
@@ -386,7 +389,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
 
   const renderControl = (parameter: ParameterDescriptor) => {
     if (catalogItem.type === 'script.csharp' && parameter.name === 'source')
-      return <Suspense fallback={<div className="script-editor-loading">加载脚本编辑器…</div>}>
+      return <Suspense fallback={<div className="script-editor-loading">{text('加载脚本编辑器…', 'Loading script editor…')}</div>}>
         <ScriptEditor value={String(parameters[parameter.name] ?? parameter.defaultValue ?? '')}
           disabled={disabled} connectedInputPorts={connectedInputPorts ?? []}
           onRunPreview={onRunPreview} previewBusy={previewBusy} preview={scriptPreview}
@@ -403,7 +406,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
         <InputNumber
           size="small"
           aria-label={parameter.label}
-          placeholder={parameter.optional ? '留空自动' : undefined}
+          placeholder={parameter.optional ? text('留空自动', 'Leave empty for auto') : undefined}
           status={status}
           disabled={disabled}
           value={parameters[parameter.name] === null || parameter.optional && parameters[parameter.name] === undefined && parameter.defaultValue == null
@@ -419,7 +422,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
       const options = optionsForParameter(parameter);
       if (parameter.options?.length || resourceForParameter(parameter) || parameter.name === 'tagId')
         return <AutoComplete aria-label={parameter.label} disabled={disabled} status={status}
-          placeholder={resourceForParameter(parameter) ? '选择或输入 ID / 路径' : undefined}
+          placeholder={resourceForParameter(parameter) ? text('选择或输入 ID / 路径', 'Select or type an ID / path') : undefined}
           value={String(parameters[parameter.name] ?? parameter.defaultValue ?? '')}
           options={[...(parameter.options ?? []).map(option => ({ label: option.label, value: option.value })), ...options]}
           onChange={value => onChange(parameter.name, value)} />;
@@ -523,7 +526,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
             </span>
             {isRequiredParameter(parameter) && <em className="property-required">{text('必填', 'Required')}</em>}
             {helpTooltip && <Tooltip title={helpTooltip} trigger={['hover', 'focus']}>
-              <button type="button" className="property-help" aria-label={`${parameter.label}说明`}>?</button>
+              <button type="button" className="property-help" aria-label={text(`${parameter.label}说明`, `${parameter.label} help`)}>?</button>
             </Tooltip>}
             {(isModified || changedInSession) && (
               <span className="property-label-actions">
@@ -531,8 +534,8 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
                 <button
                   type="button"
                   className="property-reset"
-                  title={`恢复默认值 ${String(parameter.defaultValue)}`}
-                  aria-label={`恢复 ${parameter.label} 的默认值`}
+                  title={text(`恢复默认值 ${String(parameter.defaultValue)}`, `Restore default ${String(parameter.defaultValue)}`)}
+                  aria-label={text(`恢复 ${parameter.label} 的默认值`, `Restore the default value of ${parameter.label}`)}
                   disabled={disabled}
                   onClick={() => onChange(parameter.name, parameter.defaultValue)}
                 >↺</button>
@@ -542,11 +545,11 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
         </label>
         <div className="property-control">
           {renderControl(parameter)}
-          {resourceKind && resourceLoading[resourceKind] && <span className="property-context-loading" role="status">正在加载候选项…</span>}
+          {resourceKind && resourceLoading[resourceKind] && <span className="property-context-loading" role="status">{text('正在加载候选项…', 'Loading candidates…')}</span>}
           {resourceKind && resourceErrors[resourceKind] && <div className="property-context-error" role="alert">
             <span>{resourceErrors[resourceKind]}</span>
             <Button size="small" type="link" disabled={resourceLoading[resourceKind]}
-              onClick={() => setResourceRetry((retry) => retry + 1)}>重试</Button>
+              onClick={() => setResourceRetry((retry) => retry + 1)}>{text('重试', 'Retry')}</Button>
           </div>}
           {resourceKind && onOpenResourcePanel && <Button className="property-context-action" size="small" type="link"
             disabled={disabled} onClick={() => onOpenResourcePanel(resourceKind)}>
@@ -561,7 +564,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
   return (
     <div className="property-panel" ref={panelRef}>
       {disabled && (
-        <div className="property-frozen-note">运行/调试进行中：参数编辑已冻结，结果对应提交时的流程；结束后可继续编辑。</div>
+        <div className="property-frozen-note">{text('运行/调试进行中：参数编辑已冻结，结果对应提交时的流程；结束后可继续编辑。', 'Run or debug in progress: parameter editing is frozen and results match the submitted workflow; editing resumes when it ends.')}</div>
       )}
       {catalogItem.parameters.length > 0 && <div className="property-subtitle property-actions">
         {filterableParameterCount > PARAMETER_FILTER_THRESHOLD && <Button size="small" type={reviewMode ? 'primary' : 'text'}
@@ -578,28 +581,28 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
         {/* 单条操作不再藏在“更多参数操作 ···”菜单里：直接可见、一次点击（与“还原为打开时”互补：
             本按钮回到节点出厂默认值，弹窗标题栏的“还原为打开时”回到打开弹窗那一刻的值） */}
         {advancedParameterCount > 0 && <Button size="small" type="text" aria-pressed={showAdvanced}
-          title={showAdvanced ? '只展示首屏常用参数；已修改与有错误的参数始终可见' : '展开首屏之外的参数；已修改与有错误的参数始终可见'}
+          title={showAdvanced ? text('只展示首屏常用参数；已修改与有错误的参数始终可见', 'Show only the common first-screen parameters; changed and invalid parameters stay visible') : text('展开首屏之外的参数；已修改与有错误的参数始终可见', 'Expand parameters beyond the first screen; changed and invalid parameters stay visible')}
           onClick={() => setShowAdvanced((value) => !value)}>
-          {showAdvanced ? '仅显示常用参数' : `显示全部参数（还有 ${advancedParameterCount} 项）`}
+          {showAdvanced ? text('仅显示常用参数', 'Show common only') : text(`显示全部参数（还有 ${advancedParameterCount} 项）`, `Show all parameters (${advancedParameterCount} more)`)}
         </Button>}
         <Button size="small" type="text" disabled={disabled || modified.length === 0}
-          title="把已改参数恢复为节点出厂默认值；如需恢复为打开弹窗时的值，用标题栏的“还原为打开时”"
-          onClick={resetAll}>恢复出厂默认（{modified.length}）</Button>
+          title={text('把已改参数恢复为节点出厂默认值；如需恢复为打开弹窗时的值，用标题栏的“还原为打开时”', 'Restore changed parameters to the node factory defaults; to restore the values from when the dialog opened, use “Revert to opened” in the title bar')}
+          onClick={resetAll}>{text(`恢复出厂默认（${modified.length}）`, `Restore defaults (${modified.length})`)}</Button>
         {resetUndoSnapshot && modified.length === 0 && (
           <Button size="small" type="link" disabled={disabled}
-            title="撤销刚才的「恢复出厂默认」，还原之前的暂存参数"
-            onClick={undoResetAll}>撤销重置</Button>
+            title={text('撤销刚才的「恢复出厂默认」，还原之前的暂存参数', 'Undo the last “restore factory defaults” and bring back the previous staged parameters')}
+            onClick={undoResetAll}>{text('撤销重置', 'Undo reset')}</Button>
         )}
       </div>}
       {showParameterFilter && <div className="property-filter">
         <Input size="small" allowClear value={parameterFilter} disabled={disabled}
-          aria-label="筛选参数" placeholder="筛选参数：名称、分组或说明"
+          aria-label={text('筛选参数', 'Filter parameters')} placeholder={text('筛选参数：名称、分组或说明', 'Filter parameters: name, group or description')}
           prefix={<span aria-hidden="true">⌕</span>}
           onChange={(event) => setParameterFilter(event.target.value)} />
         <span className="property-filter-count" role="status">
-          {filterKeyword ? `${visibleParameterCount}/${filterableParameterCount} 个参数`
-            : advancedParameterCount > 0 ? `常用 ${visibleParameterCount} / 共 ${filterableParameterCount} 个参数`
-              : `共 ${filterableParameterCount} 个参数`}
+          {filterKeyword ? text(`${visibleParameterCount}/${filterableParameterCount} 个参数`, `${visibleParameterCount}/${filterableParameterCount} parameters`)
+            : advancedParameterCount > 0 ? text(`常用 ${visibleParameterCount} / 共 ${filterableParameterCount} 个参数`, `${visibleParameterCount} common / ${filterableParameterCount} total parameters`)
+              : text(`共 ${filterableParameterCount} 个参数`, `${filterableParameterCount} parameters`)}
         </span>
       </div>}
 
@@ -614,17 +617,17 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
             <div className="roi-property-title">
               <span>{field.label}</span>
               {onLocateRoi && <button type="button" className="text-button" disabled={disabled}
-                onClick={() => onLocateRoi(field.key)} title="在图像查看器中编辑此选区">在图像中编辑</button>}
+                onClick={() => onLocateRoi(field.key)} title={text('在图像查看器中编辑此选区', 'Edit this region in the image viewer')}>{text('在图像中编辑', 'Edit on image')}</button>}
             </div>
             {roiIssue ? <div role="alert" className="roi-invalid-state" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span className="roi-polygon-note" style={{ color: 'var(--vs-text-danger)', flex: 1 }}>{roiIssue}</span>
-              <Button size="small" danger disabled={disabled} onClick={() => onChange(field.key, undefined)}>清除无效区域</Button>
+              <Button size="small" danger disabled={disabled} onClick={() => onChange(field.key, undefined)}>{text('清除无效区域', 'Clear invalid region')}</Button>
             </div> : roi ? <RoiEditor roi={roi} disabled={disabled} onChange={(next) => onChange(field.key, next)} />
               : value !== undefined ? <code>{JSON.stringify(value)}</code>
-                : <span className="roi-polygon-note">{field.emptyText ?? '未设置'}</span>}
+                : <span className="roi-polygon-note">{field.emptyText ?? text('未设置', 'Not set')}</span>}
           </div>;
         })}
-        {catalogItem.parameters.length === 0 && !parameters.roi && !roiFields && <div className="property-empty">无可配置参数</div>}
+        {catalogItem.parameters.length === 0 && !parameters.roi && !roiFields && <div className="property-empty">{text('无可配置参数', 'No configurable parameters')}</div>}
         {visibleSections.map((section, index) => (
           <div key={section.title ?? `section-${index}`}>
             {section.title && <div className="property-group">{section.title}</div>}
@@ -638,8 +641,8 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
           </Button>
         </div>}
         {!reviewMode && showParameterFilter && filterKeyword && visibleSections.length === 0 && <div className="property-empty">
-          没有匹配“{parameterFilter.trim()}”的参数
-          <Button size="small" type="link" onClick={() => setParameterFilter('')}>清除筛选</Button>
+          {text(`没有匹配“${parameterFilter.trim()}”的参数`, `No parameters match “${parameterFilter.trim()}”`)}
+          <Button size="small" type="link" onClick={() => setParameterFilter('')}>{text('清除筛选', 'Clear filter')}</Button>
         </div>}
       </div>
     </div>

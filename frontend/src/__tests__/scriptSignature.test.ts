@@ -35,7 +35,7 @@ describe('script signature help', () => {
 
   it('finds hover docs for dotted symbols', () => {
     const text = 'Cv2.FindContours(binary, out contours, out hierarchy, RetrievalModes.External, ContourApproximationModes.ApproxSimple);';
-    const hit = scriptDocAt(text, text.indexOf('RetrievalModes.External') + 3);
+    const hit = scriptDocAt(text, text.indexOf('RetrievalModes.External') + 3, 'zh');
     expect(hit?.doc.description).toContain('FindContours');
   });
 });

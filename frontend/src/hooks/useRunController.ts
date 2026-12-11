@@ -7,6 +7,7 @@ import { apiErrorMessage, readErrorPayload, responseErrorMessage } from '../serv
 import { isRunResult } from '../domain/runResult';
 import { apiFetch, readJsonResponse } from '../services/apiClient';
 import { debug as debugEndpoints, apiUrl } from '../services/endpoints';
+import { useI18n } from '../i18n/provider';
 
 export type BottomTab = 'result' | 'issues' | 'observability';
 
@@ -79,6 +80,8 @@ export function useRunController({
   setBottomTab,
   messageApi
 }: Params) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [running, setRunning] = useState(false);
   /** 本次运行的开始时刻（界面显示已用时间）；未运行时为空 */
   const [runStartedAt, setRunStartedAt] = useState<number>();
@@ -209,7 +212,7 @@ export function useRunController({
   const endDebugSessionSilently = () => {
     detachedSessionRef.current = true;
     const current = debugSessionRef.current;
-    if (current) updateSession({ ...current, status: 'faulted', error: '文档已切换，旧调试会话等待释放。' });
+    if (current) updateSession({ ...current, status: 'faulted', error: text('文档已切换，旧调试会话等待释放。', 'The document has changed; the old debug session is awaiting release.') });
     if (operationRef.current?.kind === 'close') return;
     releasePendingRef.current = true;
     if (!operationRef.current) {
@@ -276,7 +279,7 @@ export function useRunController({
   }, [setBottomTab, setEdges, setNodes]);
 
   const execute = async (url: string, body: unknown) => {
-    if (debugSessionRef.current) { messageApi.warning('请先结束当前调试会话，再运行流程。'); return; }
+    if (debugSessionRef.current) { messageApi.warning(text('请先结束当前调试会话，再运行流程。', 'End the current debug session before running the workflow.')); return; }
     const operation = begin('run');
     if (!operation) return;
     const debugBody = body as { workflow?: unknown };
@@ -298,21 +301,21 @@ export function useRunController({
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body), signal: operation.controller.signal,
       });
-      const data: unknown = await readResponsePayload<unknown>(response, '运行失败');
+      const data: unknown = await readResponsePayload<unknown>(response, text('运行失败', 'Run failed'));
       if (!isCurrent(operation)) return;
-      if (!isRunResult(data)) throw new Error(apiErrorMessage(data, `未返回有效运行结果（HTTP ${response.status}）`));
+      if (!isRunResult(data)) throw new Error(apiErrorMessage(data, text(`未返回有效运行结果（HTTP ${response.status}）`, `No valid run result returned (HTTP ${response.status})`)));
       // 执行失败的完整报告仍需展示；请求拒绝或无效成功响应不能覆盖旧结果。
       applyResult(data, workflowFingerprint);
       resultApplied = true;
-      if (!response.ok) messageApi.error(apiErrorMessage(data, `运行失败（HTTP ${response.status}）`));
+      if (!response.ok) messageApi.error(apiErrorMessage(data, text(`运行失败（HTTP ${response.status}）`, `Run failed (HTTP ${response.status})`)));
     } catch (error) {
       if (!mounted.current || operation.epoch !== epochRef.current) return;
       if (timedOut) {
         // 前端只是停止等待，不代表后端的执行被取消；必须把"去追溯确认"这条路明确指出来。
-        messageApi.error(`运行请求已超过 ${Math.round(RUN_TIMEOUT_MS / 60_000)} 分钟未返回，已中止前端等待。任务可能仍在后端执行——请在「追溯」中确认该次运行的最终结果。`);
+        messageApi.error(text(`运行请求已超过 ${Math.round(RUN_TIMEOUT_MS / 60_000)} 分钟未返回，已中止前端等待。任务可能仍在后端执行——请在「追溯」中确认该次运行的最终结果。`, `The run request has not returned within ${Math.round(RUN_TIMEOUT_MS / 60_000)} minutes; the frontend wait has been aborted. The task may still be running on the backend — check the final result of that run under Trace.`));
       } else if (operation.controller.signal.aborted) {
-        messageApi.info('已发送中止请求，请以运行追溯及设备实际状态确认收尾结果。');
-      } else messageApi.error(error instanceof Error ? error.message : '运行失败');
+        messageApi.info(text('已发送中止请求，请以运行追溯及设备实际状态确认收尾结果。', 'An abort request has been sent; confirm the final outcome from the run trace and the actual device state.'));
+      } else messageApi.error(error instanceof Error ? error.message : text('运行失败', 'Run failed'));
     } finally {
       window.clearTimeout(timeout);
       if (mounted.current) setRunStartedAt(undefined);
@@ -334,15 +337,15 @@ export function useRunController({
   }, []);
 
   const previewNode = async (nodeId: string, parameters: NodeParameters): Promise<RunResult> => {
-    if (operationRef.current) throw new Error('已有运行正在进行，请稍后再试。');
-    if (debugSessionRef.current) throw new Error('请先结束当前调试会话，再测试暂存参数。');
+    if (operationRef.current) throw new Error(text('已有运行正在进行，请稍后再试。', 'A run is already in progress; try again later.'));
+    if (debugSessionRef.current) throw new Error(text('请先结束当前调试会话，再测试暂存参数。', 'End the current debug session before testing the staged parameters.'));
     const target = nodes.find((node) => node.id === nodeId);
     const metadata = catalog.find((item) => item.type === target?.data.typeKey);
-    if (!target || !metadata) throw new Error('待测试节点不可用。');
-    if (target.data.typeKey === 'module.call' || metadata.capabilities?.supportsRunNode === false) throw new Error('此节点不支持单节点测试，请应用参数后使用流程运行入口。');
-    const workflow = workflowWithNodeParameters(workflowPayload, nodeId, parameters);
+    if (!target || !metadata) throw new Error(text('待测试节点不可用。', 'The node to test is unavailable.'));
+    if (target.data.typeKey === 'module.call' || metadata.capabilities?.supportsRunNode === false) throw new Error(text('此节点不支持单节点测试，请应用参数后使用流程运行入口。', 'This node does not support single-node testing; apply the parameters and use the workflow run entry instead.'));
+    const workflow = workflowWithNodeParameters(workflowPayload, nodeId, parameters, lang);
     const operation = begin('preview');
-    if (!operation) throw new Error('运行控制器已关闭。');
+    if (!operation) throw new Error(text('运行控制器已关闭。', 'The run controller is closed.'));
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; operation.controller.abort(); }, 60_000);
     try {
@@ -350,13 +353,13 @@ export function useRunController({
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: operation.controller.signal,
         body: JSON.stringify({ workflow, options: { mode: 'RunNode', targetNodeId: nodeId, breakpoints: [] } }),
       });
-      const data: unknown = await readResponsePayload<unknown>(response, '节点测试失败');
-      if (!isCurrent(operation)) throw new Error('节点测试已取消或流程已切换。');
-      if (!isRunResult(data)) throw new Error(apiErrorMessage(data, `未返回有效节点测试结果（HTTP ${response.status}）`));
+      const data: unknown = await readResponsePayload<unknown>(response, text('节点测试失败', 'Node test failed'));
+      if (!isCurrent(operation)) throw new Error(text('节点测试已取消或流程已切换。', 'The node test was cancelled or the workflow has changed.'));
+      if (!isRunResult(data)) throw new Error(apiErrorMessage(data, text(`未返回有效节点测试结果（HTTP ${response.status}）`, `No valid node test result returned (HTTP ${response.status})`)));
       return data;
     } catch (error) {
       if (operation.controller.signal.aborted) throw new Error(timedOut
-        ? '节点测试请求超时，请检查运行状态后重试。' : '节点测试已取消。');
+        ? text('节点测试请求超时，请检查运行状态后重试。', 'The node test request timed out; check the run status and retry.') : text('节点测试已取消。', 'The node test was cancelled.'));
       throw error;
     } finally {
       clearTimeout(timeout);
@@ -365,11 +368,11 @@ export function useRunController({
   };
 
   const runNode = () => {
-    if (!selectedId) return messageApi.warning('先选择一个节点');
+    if (!selectedId) return messageApi.warning(text('先选择一个节点', 'Select a node first'));
     return execute(apiUrl('debug/run'), { workflow: workflowPayload, options: { mode: 'RunNode', targetNodeId: selectedId, breakpoints: [] } });
   };
   const runFromHere = () => {
-    if (!selectedId) return messageApi.warning('先选择一个节点');
+    if (!selectedId) return messageApi.warning(text('先选择一个节点', 'Select a node first'));
     return execute(apiUrl('debug/run'), { workflow: workflowPayload, options: { mode: 'RunFromNode', targetNodeId: selectedId, breakpoints: [] } });
   };
 
@@ -383,15 +386,15 @@ export function useRunController({
     }
     detachedSessionRef.current = true;
     debugSessionWorkflowRef.current = fingerprint;
-    updateSession({ sessionId, status: 'faulted', error: '文档已切换，旧调试会话等待释放。' });
+    updateSession({ sessionId, status: 'faulted', error: text('文档已切换，旧调试会话等待释放。', 'The document has changed; the old debug session is awaiting release.') });
     releasePendingRef.current = true;
   };
 
   const startDebugSession = async () => {
     if (operationRef.current) return;
-    if (debugSessionRef.current) { messageApi.warning('请先结束当前调试会话。'); return; }
-    if (hasModuleCalls) { messageApi.warning('含复用模块的流程暂不支持会话调试，请先在“可复用模块”中调试模块内部节点'); return; }
-    if (breakpoints.length === 0) { messageApi.warning('请先为至少一个节点设置断点'); return; }
+    if (debugSessionRef.current) { messageApi.warning(text('请先结束当前调试会话。', 'End the current debug session first.')); return; }
+    if (hasModuleCalls) { messageApi.warning(text('含复用模块的流程暂不支持会话调试，请先在“可复用模块”中调试模块内部节点', 'Session debugging is not supported for workflows containing reusable modules; debug the inner nodes under “Reusable modules” first')); return; }
+    if (breakpoints.length === 0) { messageApi.warning(text('请先为至少一个节点设置断点', 'Set a breakpoint on at least one node first')); return; }
     const operation = begin('debug');
     if (!operation) return;
     detachedSessionRef.current = false;
@@ -407,7 +410,7 @@ export function useRunController({
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workflow: workflowPayload, options }), signal: operation.controller.signal,
       });
-      const data = await readResponsePayload<DebugSessionPayload>(response, '调试会话启动失败');
+      const data = await readResponsePayload<DebugSessionPayload>(response, text('调试会话启动失败', 'Failed to start the debug session'));
       const sessionId = typeof data?.sessionId === 'string' && data.sessionId ? data.sessionId : undefined;
       if (!isCurrent(operation)) {
         if (sessionId) discardCreatedSession(sessionId, sessionFingerprint);
@@ -421,17 +424,17 @@ export function useRunController({
           disposition: data.qualityDisposition ?? undefined,
         });
       }
-      if (!sessionId || !isRunResult(data)) throw new Error(apiErrorMessage(data, `未返回有效调试会话（HTTP ${response.status}）`));
+      if (!sessionId || !isRunResult(data)) throw new Error(apiErrorMessage(data, text(`未返回有效调试会话（HTTP ${response.status}）`, `No valid debug session returned (HTTP ${response.status})`)));
       applyResult(data, sessionFingerprint);
       resultApplied = true;
-      if (!response.ok) throw new Error(apiErrorMessage(data, `调试会话启动失败（HTTP ${response.status}）`));
+      if (!response.ok) throw new Error(apiErrorMessage(data, text(`调试会话启动失败（HTTP ${response.status}）`, `Failed to start the debug session (HTTP ${response.status})`)));
       messageApi.success(data.debugState === 'Breakpoint'
-        ? `调试会话已启动，停在「${data.haltNodeId ? (nodeLabels[data.haltNodeId] ?? data.haltNodeId) : ''}」`
-        : '调试会话已启动并执行完成');
+        ? text(`调试会话已启动，停在「${data.haltNodeId ? (nodeLabels[data.haltNodeId] ?? data.haltNodeId) : ''}」`, `Debug session started, halted at “${data.haltNodeId ? (nodeLabels[data.haltNodeId] ?? data.haltNodeId) : ''}”`)
+        : text('调试会话已启动并执行完成', 'Debug session started and completed'));
     } catch (error) {
       if (isCurrent(operation)) {
         if (!resultApplied) resetExecutionMarks();
-        messageApi.error(error instanceof Error ? error.message : '调试会话启动失败');
+        messageApi.error(error instanceof Error ? error.message : text('调试会话启动失败', 'Failed to start the debug session'));
       }
     } finally { finish(operation); }
   };
@@ -451,7 +454,7 @@ export function useRunController({
       if (response.status === 404) { forgetSession(sessionId); return true; }
       if (!response.ok) return false;
       const snapshot = await readJsonResponse<{ sessionId?: string; state: string; haltNodeId?: string; error?: string; qualityDisposition?: string }>(
-        response, { errorLabel: '调试会话刷新失败' }
+        response, { errorLabel: text('调试会话刷新失败', 'Failed to refresh the debug session') }
       );
       if (!isCurrent(operation) || debugSessionRef.current?.sessionId !== sessionId) return false;
       if (!snapshot || snapshot.sessionId !== sessionId || !['Halted', 'Faulted', 'Completed'].includes(snapshot.state)) return false;
@@ -475,27 +478,27 @@ export function useRunController({
       const response = await apiFetch(debugEndpoints.continue(session.sessionId), {
         method: 'POST', signal: operation.controller.signal,
       });
-      const data = await readResponsePayload<DebugSessionPayload>(response, '继续执行失败');
+      const data = await readResponsePayload<DebugSessionPayload>(response, text('继续执行失败', 'Failed to continue execution'));
       if (!isCurrent(operation)) return;
-      if (response.status === 404) { forgetSession(session.sessionId); messageApi.warning('调试会话已过期，请重新开始'); return; }
+      if (response.status === 404) { forgetSession(session.sessionId); messageApi.warning(text('调试会话已过期，请重新开始', 'The debug session has expired; start again')); return; }
       if (!response.ok) {
         sessionConfirmed = await refreshDebugSession(session.sessionId, operation);
         if (!isCurrent(operation)) return;
         if (isRunResult(data)) applyResult(data, fingerprint);
-        throw new Error(apiErrorMessage(data, `继续执行失败（HTTP ${response.status}）`));
+        throw new Error(apiErrorMessage(data, text(`继续执行失败（HTTP ${response.status}）`, `Failed to continue execution (HTTP ${response.status})`)));
       }
-      if (!isRunResult(data)) throw new Error('继续执行未返回有效运行结果。');
+      if (!isRunResult(data)) throw new Error(text('继续执行未返回有效运行结果。', 'Continuing did not return a valid run result.'));
       updateSession({
         sessionId: session.sessionId, status: data.debugState === 'Breakpoint' ? 'halted' : 'completed',
         haltNodeId: data.haltNodeId ?? undefined, disposition: data.qualityDisposition ?? undefined,
       });
       applyResult(data, fingerprint);
       messageApi.success(data.debugState === 'Breakpoint'
-        ? `已继续，停在「${data.haltNodeId ? (nodeLabels[data.haltNodeId] ?? data.haltNodeId) : ''}」`
-        : `调试会话执行完成${data.qualityDisposition ? ` · ${data.qualityDisposition}` : ''}`);
+        ? text(`已继续，停在「${data.haltNodeId ? (nodeLabels[data.haltNodeId] ?? data.haltNodeId) : ''}」`, `Resumed, halted at “${data.haltNodeId ? (nodeLabels[data.haltNodeId] ?? data.haltNodeId) : ''}”`)
+        : text(`调试会话执行完成${data.qualityDisposition ? ` · ${data.qualityDisposition}` : ''}`, `Debug session finished${data.qualityDisposition ? ` · ${data.qualityDisposition}` : ''}`));
     } catch (error) {
       if (isCurrent(operation)) {
-        const detail = error instanceof Error ? error.message : '继续执行失败';
+        const detail = error instanceof Error ? error.message : text('继续执行失败', 'Failed to continue execution');
         if (!sessionConfirmed && debugSessionRef.current?.sessionId === session.sessionId) updateSession({ ...session, status: 'faulted', error: detail });
         messageApi.error(detail);
       }
@@ -505,8 +508,8 @@ export function useRunController({
   const runSelectedNodeInSession = async () => {
     const session = debugSessionRef.current;
     if (!session || detachedSessionRef.current) return;
-    if (session.status === 'faulted') { messageApi.warning('会话已中断，请先结束会话'); return; }
-    if (!selectedId) { messageApi.warning('先选择一个节点'); return; }
+    if (session.status === 'faulted') { messageApi.warning(text('会话已中断，请先结束会话', 'The session was interrupted; end the session first')); return; }
+    if (!selectedId) { messageApi.warning(text('先选择一个节点', 'Select a node first')); return; }
     const operation = begin('debug');
     if (!operation) return;
     const fingerprint = debugSessionWorkflowRef.current;
@@ -522,22 +525,22 @@ export function useRunController({
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nodeId: targetNodeId }), signal: operation.controller.signal,
       });
-      const data = await readResponsePayload<DebugSessionPayload>(response, '运行节点失败');
+      const data = await readResponsePayload<DebugSessionPayload>(response, text('运行节点失败', 'Node run failed'));
       if (!isCurrent(operation)) return;
-      if (response.status === 404) { forgetSession(session.sessionId); messageApi.warning('调试会话已过期，请重新开始'); return; }
+      if (response.status === 404) { forgetSession(session.sessionId); messageApi.warning(text('调试会话已过期，请重新开始', 'The debug session has expired; start again')); return; }
       if (!response.ok) {
         sessionConfirmed = await refreshDebugSession(session.sessionId, operation);
         if (!isCurrent(operation)) return;
         if (isRunResult(data)) { applyResult(data, fingerprint); resultApplied = true; }
-        throw new Error(apiErrorMessage(data, `运行节点失败（HTTP ${response.status}）`));
+        throw new Error(apiErrorMessage(data, text(`运行节点失败（HTTP ${response.status}）`, `Node run failed (HTTP ${response.status})`)));
       }
-      if (!isRunResult(data)) throw new Error('节点运行未返回有效运行结果。');
+      if (!isRunResult(data)) throw new Error(text('节点运行未返回有效运行结果。', 'The node run did not return a valid run result.'));
       applyResult(data, fingerprint);
       resultApplied = true;
-      messageApi.success(`已用缓存输入执行「${nodeLabels[targetNodeId] ?? targetNodeId}」`);
+      messageApi.success(text(`已用缓存输入执行「${nodeLabels[targetNodeId] ?? targetNodeId}」`, `Executed “${nodeLabels[targetNodeId] ?? targetNodeId}” with cached inputs`));
     } catch (error) {
       if (isCurrent(operation)) {
-        const detail = error instanceof Error ? error.message : '运行节点失败';
+        const detail = error instanceof Error ? error.message : text('运行节点失败', 'Node run failed');
         if (!sessionConfirmed && debugSessionRef.current?.sessionId === session.sessionId) updateSession({ ...session, status: 'faulted', error: detail });
         messageApi.error(detail);
       }
@@ -558,13 +561,13 @@ export function useRunController({
       const response = await apiFetch(debugEndpoints.session(session.sessionId), {
         method: 'DELETE', signal: AbortSignal.any([operation.controller.signal, AbortSignal.timeout(15_000)]),
       });
-      if (!response.ok && response.status !== 404) throw new Error(await responseErrorMessage(response, `结束会话失败（HTTP ${response.status}）`));
+      if (!response.ok && response.status !== 404) throw new Error(await responseErrorMessage(response, text(`结束会话失败（HTTP ${response.status}）`, `Failed to end the session (HTTP ${response.status})`)));
       forgetSession(session.sessionId);
-      if (mounted.current && !silent) messageApi.info('调试会话已结束，现场已释放');
+      if (mounted.current && !silent) messageApi.info(text('调试会话已结束，现场已释放', 'Debug session ended; the context has been released'));
     } catch (error) {
       if (mounted.current && debugSessionRef.current?.sessionId === session.sessionId) {
-        const detail = error instanceof Error ? error.message : '网络请求失败';
-        const errorMessage = `调试会话释放未确认，请点击“结束调试会话”重试：${detail}`;
+        const detail = error instanceof Error ? error.message : text('网络请求失败', 'Network request failed');
+        const errorMessage = text(`调试会话释放未确认，请点击“结束调试会话”重试：${detail}`, `Debug session release unconfirmed; click “End debug session” to retry: ${detail}`);
         updateSession({ ...session, status: 'faulted', error: errorMessage });
         messageApi.error(errorMessage);
       }
@@ -572,14 +575,14 @@ export function useRunController({
   };
 
   const debugStatus: { color: string; text: string } = debugBusy
-    ? { color: 'processing', text: '运行中…' }
+    ? { color: 'processing', text: text('运行中…', 'Running…') }
     : !debugSession
-      ? { color: 'default', text: '未开始调试' }
+      ? { color: 'default', text: text('未开始调试', 'Not started') }
       : debugSession.status === 'halted'
-        ? { color: 'gold', text: `断点暂停${debugSession.haltNodeId ? ` · ${nodeLabels[debugSession.haltNodeId] ?? debugSession.haltNodeId}` : ''}` }
+        ? { color: 'gold', text: text(`断点暂停${debugSession.haltNodeId ? ` · ${nodeLabels[debugSession.haltNodeId] ?? debugSession.haltNodeId}` : ''}`, `Paused at breakpoint${debugSession.haltNodeId ? ` · ${nodeLabels[debugSession.haltNodeId] ?? debugSession.haltNodeId}` : ''}`) }
         : debugSession.status === 'completed'
-          ? { color: 'success', text: `完成${debugSession.disposition ? ` · ${debugSession.disposition}` : ''}` }
-          : { color: 'error', text: '已中断' };
+          ? { color: 'success', text: text(`完成${debugSession.disposition ? ` · ${debugSession.disposition}` : ''}`, `Done${debugSession.disposition ? ` · ${debugSession.disposition}` : ''}`) }
+          : { color: 'error', text: text('已中断', 'Interrupted') };
 
   // 结果过期判定：画布 payload 与“当前展示结果对应的流程指纹”不一致 → RunPanel 提示“结果对应提交时的版本”，
   // 避免“改了参数却看着旧结果以为已验证”的误导（调试选项单独留存，不参与比对）

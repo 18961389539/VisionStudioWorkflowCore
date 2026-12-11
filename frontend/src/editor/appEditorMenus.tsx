@@ -57,41 +57,41 @@ export type EditorCommands = {
 export type PaletteContext = PanelOpeners & EditorCommands & { focusMode: boolean };
 
 export function buildPaletteTargets(focusMode: boolean, lang: Lang = 'zh'): PaletteCommand[] {
-  const t = (zh: string, en: string) => txt(lang, zh, en);
+  const text = (zh: string, en: string) => txt(lang, zh, en);
   return [
-    { key: 'run', title: t('运行流程', 'Run workflow'), group: 'command', hint: 'Ctrl+Shift+Enter', keywords: 'run execute' },
-    { key: 'validate', title: t('校验流程', 'Validate workflow'), group: 'command', hint: 'Validate', keywords: 'validate check' },
-    { key: 'save', title: t('保存工作流', 'Save workflow'), group: 'command', hint: 'Ctrl+S', keywords: 'save' },
-    { key: 'save-as', title: t('另存为新工作流…', 'Save workflow as…'), group: 'command', keywords: 'save as copy duplicate 另存为' },
-    { key: 'new-blank', title: t('新建空白流程', 'New blank workflow'), group: 'command', keywords: 'new blank empty 新建 空白' },
-    { key: 'import-json', title: t('导入工作流 JSON…', 'Import workflow JSON…'), group: 'command', keywords: 'import json file 导入' },
-    { key: 'export-json', title: t('导出工作流 JSON', 'Export workflow JSON'), group: 'command', keywords: 'export json download 导出' },
-    { key: 'auto-layout', title: t('自动整理画布布局', 'Auto-layout canvas'), group: 'command', keywords: 'auto layout arrange tidy 整理 排布' },
-    { key: 'fit', title: t('适应画布', 'Fit view'), group: 'command', hint: 'Ctrl+0', keywords: 'fit zoom 缩放' },
-    { key: 'focus', title: focusMode ? t('退出专注画布', 'Exit focus mode') : t('专注画布', 'Focus canvas'), group: 'command', keywords: 'focus fullscreen 专注' },
-    { key: 'theme', title: t('切换深浅主题', 'Toggle light/dark theme'), group: 'command', keywords: 'theme dark light 主题' },
-    { key: 'lang', title: '切换界面语言 / Switch language', group: 'command', keywords: 'language lang 语言 english' },
-    { key: 'shortcuts', title: t('键盘快捷键', 'Keyboard shortcuts'), group: 'command', keywords: 'shortcut keyboard 快捷键 help' },
-    { key: 'about', title: t('关于 VisionStudio', 'About VisionStudio'), group: 'command', keywords: 'about version 版本 关于' },
-    { key: 'panel:calibration', title: t('标定', 'Calibration'), group: 'panel', keywords: 'calibration' },
-    { key: 'panel:traces', title: t('运行追溯', 'Traceability'), group: 'panel', keywords: 'trace' },
-    { key: 'panel:jobs', title: t('配方管理', 'Recipes & jobs'), group: 'panel', keywords: 'job recipe' },
-    { key: 'panel:validation', title: t('数据集 / 批量验证', 'Dataset validation'), group: 'panel', keywords: 'dataset validation' },
-    { key: 'panel:tuning', title: t('参数调优', 'Parameter tuning'), group: 'panel', keywords: 'tuning' },
-    { key: 'panel:modules', title: t('可复用模块', 'Reusable modules'), group: 'panel', keywords: 'module' },
-    { key: 'panel:cameras', title: t('相机采集', 'Cameras'), group: 'panel', keywords: 'camera' },
-    { key: 'panel:robots', title: t('机器人', 'Robots'), group: 'panel', keywords: 'robot' },
-    { key: 'panel:devices', title: t('设备运行时', 'Devices / PLC'), group: 'panel', keywords: 'device plc' },
-    { key: 'panel:production', title: t('生产运行', 'Production'), group: 'panel', keywords: 'production' },
-    { key: 'panel:spc', title: t('SPC 看板', 'SPC dashboard'), group: 'panel', keywords: 'spc control chart 控制图 过程能力' },
-    { key: 'panel:diagnostics', title: t('诊断中心', 'Diagnostics'), group: 'panel', keywords: 'diagnostics' },
-    { key: 'panel:storage', title: t('存储维护与备份', 'Storage & backups'), group: 'panel', keywords: 'storage backup restore 备份 还原' },
-    { key: 'panel:security', title: t('安全与运维管理', 'Security & admin'), group: 'panel', keywords: 'security user token audit 用户 令牌 审计' },
-    { key: 'panel:plugins', title: t('插件包管理', 'Plugin packages'), group: 'panel', keywords: 'plugin' },
-    { key: 'panel:models', title: t('外部训练包', 'Model packages'), group: 'panel', keywords: 'model package' },
-    { key: 'panel:model-assets', title: t('模型资产', 'Model assets'), group: 'panel', keywords: 'model asset shape 资产' },
-    { key: 'panel:frames', title: t('坐标系树', 'Coordinate frames'), group: 'panel', keywords: 'frame 坐标' },
-    { key: 'panel:provenance', title: t('硬件溯源', 'Hardware provenance'), group: 'panel', keywords: 'provenance' }
+    { key: 'run', title: text('运行流程', 'Run workflow'), group: 'command', hint: 'Ctrl+Shift+Enter', keywords: 'run execute' },
+    { key: 'validate', title: text('校验流程', 'Validate workflow'), group: 'command', hint: 'Validate', keywords: 'validate check' },
+    { key: 'save', title: text('保存工作流', 'Save workflow'), group: 'command', hint: 'Ctrl+S', keywords: 'save' },
+    { key: 'save-as', title: text('另存为新工作流…', 'Save workflow as…'), group: 'command', keywords: 'save as copy duplicate 另存为' },
+    { key: 'new-blank', title: text('新建空白流程', 'New blank workflow'), group: 'command', keywords: 'new blank empty 新建 空白' },
+    { key: 'import-json', title: text('导入工作流 JSON…', 'Import workflow JSON…'), group: 'command', keywords: 'import json file 导入' },
+    { key: 'export-json', title: text('导出工作流 JSON', 'Export workflow JSON'), group: 'command', keywords: 'export json download 导出' },
+    { key: 'auto-layout', title: text('自动整理画布布局', 'Auto-layout canvas'), group: 'command', keywords: 'auto layout arrange tidy 整理 排布' },
+    { key: 'fit', title: text('适应画布', 'Fit view'), group: 'command', hint: 'Ctrl+0', keywords: 'fit zoom 缩放' },
+    { key: 'focus', title: focusMode ? text('退出专注画布', 'Exit focus mode') : text('专注画布', 'Focus canvas'), group: 'command', keywords: 'focus fullscreen 专注' },
+    { key: 'theme', title: text('切换深浅主题', 'Toggle light/dark theme'), group: 'command', keywords: 'theme dark light 主题' },
+    { key: 'lang', title: text('切换界面语言 / Switch language', 'Switch language'), group: 'command', keywords: 'language lang 语言 english' },
+    { key: 'shortcuts', title: text('键盘快捷键', 'Keyboard shortcuts'), group: 'command', keywords: 'shortcut keyboard 快捷键 help' },
+    { key: 'about', title: text('关于 VisionStudio', 'About VisionStudio'), group: 'command', keywords: 'about version 版本 关于' },
+    { key: 'panel:calibration', title: text('标定', 'Calibration'), group: 'panel', keywords: 'calibration' },
+    { key: 'panel:traces', title: text('运行追溯', 'Traceability'), group: 'panel', keywords: 'trace' },
+    { key: 'panel:jobs', title: text('配方管理', 'Recipes & jobs'), group: 'panel', keywords: 'job recipe' },
+    { key: 'panel:validation', title: text('数据集 / 批量验证', 'Dataset validation'), group: 'panel', keywords: 'dataset validation' },
+    { key: 'panel:tuning', title: text('参数调优', 'Parameter tuning'), group: 'panel', keywords: 'tuning' },
+    { key: 'panel:modules', title: text('可复用模块', 'Reusable modules'), group: 'panel', keywords: 'module' },
+    { key: 'panel:cameras', title: text('相机采集', 'Cameras'), group: 'panel', keywords: 'camera' },
+    { key: 'panel:robots', title: text('机器人', 'Robots'), group: 'panel', keywords: 'robot' },
+    { key: 'panel:devices', title: text('设备运行时', 'Devices / PLC'), group: 'panel', keywords: 'device plc' },
+    { key: 'panel:production', title: text('生产运行', 'Production'), group: 'panel', keywords: 'production' },
+    { key: 'panel:spc', title: text('SPC 看板', 'SPC dashboard'), group: 'panel', keywords: 'spc control chart 控制图 过程能力' },
+    { key: 'panel:diagnostics', title: text('诊断中心', 'Diagnostics'), group: 'panel', keywords: 'diagnostics' },
+    { key: 'panel:storage', title: text('存储维护与备份', 'Storage & backups'), group: 'panel', keywords: 'storage backup restore 备份 还原' },
+    { key: 'panel:security', title: text('安全与运维管理', 'Security & admin'), group: 'panel', keywords: 'security user token audit 用户 令牌 审计' },
+    { key: 'panel:plugins', title: text('插件包管理', 'Plugin packages'), group: 'panel', keywords: 'plugin' },
+    { key: 'panel:models', title: text('外部训练包', 'Model packages'), group: 'panel', keywords: 'model package' },
+    { key: 'panel:model-assets', title: text('模型资产', 'Model assets'), group: 'panel', keywords: 'model asset shape 资产' },
+    { key: 'panel:frames', title: text('坐标系树', 'Coordinate frames'), group: 'panel', keywords: 'frame 坐标' },
+    { key: 'panel:provenance', title: text('硬件溯源', 'Hardware provenance'), group: 'panel', keywords: 'provenance' }
   ];
 }
 
@@ -147,6 +147,7 @@ export type DebugMenuState = {
   hasModuleCalls: boolean;
   breakpointCount: number;
   compileBusy: boolean;
+  lang?: Lang;
 };
 
 export type DebugMenuHandlers = {
@@ -163,22 +164,23 @@ export type DebugMenuHandlers = {
 
 export function buildDebugMenuItems(state: DebugMenuState, handlers: DebugMenuHandlers): NonNullable<MenuProps['items']> {
   const { debugSession, statusText, anyBusy, selectedId, selectedTypeKey, targetSuffix, allowSideEffects,
-    hasSideEffectNodes, hasModuleCalls, breakpointCount, compileBusy } = state;
+    hasSideEffectNodes, hasModuleCalls, breakpointCount, compileBusy, lang = 'zh' } = state;
+  const text = (zh: string, en: string) => txt(lang, zh, en);
   return [
     ...(debugSession ? [
-      { key: 'debug-state', label: `当前会话：${statusText}`, disabled: true },
-      { key: 'debug-continue', label: '继续调试', disabled: anyBusy || debugSession.status !== 'halted', onClick: () => handlers.continueDebugSession() },
-      { key: 'debug-cached-node', label: `用缓存输入运行节点${targetSuffix}`, disabled: anyBusy || debugSession.status === 'faulted' || !selectedId, onClick: () => handlers.runSelectedNodeInSession() },
-      { key: 'debug-end', label: '结束调试会话', danger: true, disabled: anyBusy, onClick: () => handlers.endDebugSession() },
+      { key: 'debug-state', label: text(`当前会话：${statusText}`, `Session: ${statusText}`), disabled: true },
+      { key: 'debug-continue', label: text('继续调试', 'Resume debugging'), disabled: anyBusy || debugSession.status !== 'halted', onClick: () => handlers.continueDebugSession() },
+      { key: 'debug-cached-node', label: text(`用缓存输入运行节点${targetSuffix}`, `Run node with cached inputs${targetSuffix}`), disabled: anyBusy || debugSession.status === 'faulted' || !selectedId, onClick: () => handlers.runSelectedNodeInSession() },
+      { key: 'debug-end', label: text('结束调试会话', 'End debug session'), danger: true, disabled: anyBusy, onClick: () => handlers.endDebugSession() },
       { type: 'divider' as const }
     ] : []),
-    { key: 'breakpoint', label: `切换断点${targetSuffix}`, disabled: !selectedId, onClick: handlers.toggleBreakpoint },
-    { key: 'run-node', label: `运行节点${targetSuffix}`, disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedTypeKey === 'module.call', onClick: handlers.runNode },
-    { key: 'run-from-here', label: `从此处运行${targetSuffix}`, disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedTypeKey === 'module.call', onClick: handlers.runFromHere },
+    { key: 'breakpoint', label: text(`切换断点${targetSuffix}`, `Toggle breakpoint${targetSuffix}`), disabled: !selectedId, onClick: handlers.toggleBreakpoint },
+    { key: 'run-node', label: text(`运行节点${targetSuffix}`, `Run node${targetSuffix}`), disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedTypeKey === 'module.call', onClick: handlers.runNode },
+    { key: 'run-from-here', label: text(`从此处运行${targetSuffix}`, `Run from here${targetSuffix}`), disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedTypeKey === 'module.call', onClick: handlers.runFromHere },
     { type: 'divider' },
-    ...(hasSideEffectNodes ? [{ key: 'debug-side-effects', label: <Checkbox checked={allowSideEffects} disabled={anyBusy || Boolean(debugSession)} onChange={(event) => handlers.setAllowSideEffects(event.target.checked)}>允许真实设备写入</Checkbox> }] : []),
-    { key: 'debug-breakpoints', label: `开始断点调试${breakpointCount ? `（${breakpointCount}）` : ''}`, disabled: anyBusy || hasModuleCalls || Boolean(debugSession) || breakpointCount === 0, onClick: () => handlers.startDebugSession() },
-    { key: 'core-dsl', label: '查看核心 DSL', disabled: compileBusy, onClick: handlers.inspectDsl }
+    ...(hasSideEffectNodes ? [{ key: 'debug-side-effects', label: <Checkbox checked={allowSideEffects} disabled={anyBusy || Boolean(debugSession)} onChange={(event) => handlers.setAllowSideEffects(event.target.checked)}>{text('允许真实设备写入', 'Allow real device writes')}</Checkbox> }] : []),
+    { key: 'debug-breakpoints', label: text(`开始断点调试${breakpointCount ? `（${breakpointCount}）` : ''}`, `Start breakpoint debugging${breakpointCount ? ` (${breakpointCount})` : ''}`), disabled: anyBusy || hasModuleCalls || Boolean(debugSession) || breakpointCount === 0, onClick: () => handlers.startDebugSession() },
+    { key: 'core-dsl', label: text('查看核心 DSL', 'Inspect core DSL'), disabled: compileBusy, onClick: handlers.inspectDsl }
   ];
 }
 
@@ -203,43 +205,43 @@ export type ContextMenuState = {
 
 export function buildNodeContextMenuItems(state: ContextMenuState, handlers: ContextMenuHandlers): NonNullable<MenuProps['items']> {
   const { contextNode, contextTargetSuffix, anyBusy, debugSession, nodeContextMenu, lang = 'zh' } = state;
-  const t = (zh: string, en: string) => txt(lang, zh, en);
+  const text = (zh: string, en: string) => txt(lang, zh, en);
   return [
-    { key: 'configure', label: `配置节点${contextTargetSuffix}`, disabled: !contextNode, onClick: () => { if (contextNode) handlers.openNodeConfiguration(contextNode.id); } },
-    { key: 'rename', label: t('重命名节点…', 'Rename node…'), disabled: !contextNode || anyBusy,
+    { key: 'configure', label: text(`配置节点${contextTargetSuffix}`, `Configure node${contextTargetSuffix}`), disabled: !contextNode, onClick: () => { if (contextNode) handlers.openNodeConfiguration(contextNode.id); } },
+    { key: 'rename', label: text('重命名节点…', 'Rename node…'), disabled: !contextNode || anyBusy,
       onClick: () => { if (contextNode) handlers.requestRenameNode(contextNode.id); } },
-    { key: 'view-image', label: `查看图像${contextTargetSuffix}`, disabled: !contextNode, onClick: () => { if (contextNode) handlers.openNodeConfiguration(contextNode.id, 'image'); } },
-    { key: 'run-node', label: `运行此节点${contextTargetSuffix}`, disabled: anyBusy || Boolean(debugSession) || !contextNode || contextNode.data.typeKey === 'module.call', onClick: handlers.runNode },
-    { key: 'run-from-here', label: `从此处运行${contextTargetSuffix}`, disabled: anyBusy || Boolean(debugSession) || !contextNode || contextNode.data.typeKey === 'module.call', onClick: handlers.runFromHere },
-    { key: 'breakpoint', label: `切换断点${contextTargetSuffix}`, disabled: !contextNode, onClick: handlers.toggleBreakpoint },
+    { key: 'view-image', label: text(`查看图像${contextTargetSuffix}`, `View image${contextTargetSuffix}`), disabled: !contextNode, onClick: () => { if (contextNode) handlers.openNodeConfiguration(contextNode.id, 'image'); } },
+    { key: 'run-node', label: text(`运行此节点${contextTargetSuffix}`, `Run this node${contextTargetSuffix}`), disabled: anyBusy || Boolean(debugSession) || !contextNode || contextNode.data.typeKey === 'module.call', onClick: handlers.runNode },
+    { key: 'run-from-here', label: text(`从此处运行${contextTargetSuffix}`, `Run from here${contextTargetSuffix}`), disabled: anyBusy || Boolean(debugSession) || !contextNode || contextNode.data.typeKey === 'module.call', onClick: handlers.runFromHere },
+    { key: 'breakpoint', label: text(`切换断点${contextTargetSuffix}`, `Toggle breakpoint${contextTargetSuffix}`), disabled: !contextNode, onClick: handlers.toggleBreakpoint },
     { type: 'divider' },
-    { key: 'copy', label: `复制节点${contextTargetSuffix}`, extra: 'Ctrl+C', onClick: handlers.copySelection },
-    { key: 'delete', label: `删除节点${contextTargetSuffix}`, extra: 'Del', danger: true, disabled: !contextNode, onClick: () => { if (nodeContextMenu) handlers.deleteElements([nodeContextMenu.nodeId], []); } }
+    { key: 'copy', label: text(`复制节点${contextTargetSuffix}`, `Copy node${contextTargetSuffix}`), extra: 'Ctrl+C', onClick: handlers.copySelection },
+    { key: 'delete', label: text(`删除节点${contextTargetSuffix}`, `Delete node${contextTargetSuffix}`), extra: 'Del', danger: true, disabled: !contextNode, onClick: () => { if (nodeContextMenu) handlers.deleteElements([nodeContextMenu.nodeId], []); } }
   ];
 }
 
 export function buildDeviceMenuItems(openers: PanelOpeners, lang: Lang = 'zh'): NonNullable<MenuProps['items']> {
-  const t = (zh: string, en: string) => txt(lang, zh, en);
+  const text = (zh: string, en: string) => txt(lang, zh, en);
   return [
-    { key: 'cameras', label: t('相机', 'Cameras'), onClick: () => openers.setCamerasOpen(true) },
-    { key: 'robots', label: t('机器人', 'Robots'), onClick: () => openers.setRobotsOpen(true) },
-    { key: 'devices', label: t('设备 / PLC', 'Devices / PLC'), onClick: () => openers.setDevicesOpen(true) },
+    { key: 'cameras', label: text('相机', 'Cameras'), onClick: () => openers.setCamerasOpen(true) },
+    { key: 'robots', label: text('机器人', 'Robots'), onClick: () => openers.setRobotsOpen(true) },
+    { key: 'devices', label: text('设备 / PLC', 'Devices / PLC'), onClick: () => openers.setDevicesOpen(true) },
     { type: 'divider' },
-    { key: 'calibration', label: t('标定', 'Calibration'), onClick: () => openers.setCalibrationOpen(true) },
-    { key: 'frames', label: t('坐标系', 'Frames'), onClick: () => openers.setFramesOpen(true) },
+    { key: 'calibration', label: text('标定', 'Calibration'), onClick: () => openers.setCalibrationOpen(true) },
+    { key: 'frames', label: text('坐标系', 'Frames'), onClick: () => openers.setFramesOpen(true) },
     { type: 'divider' },
-    { key: 'hardware', label: t('硬件信息', 'Hardware provenance'), onClick: () => openers.setHardwareProvenanceOpen(true) },
-    { key: 'diagnostics', label: t('诊断中心', 'Diagnostics'), onClick: () => openers.setDiagnosticsOpen(true) }
+    { key: 'hardware', label: text('硬件信息', 'Hardware provenance'), onClick: () => openers.setHardwareProvenanceOpen(true) },
+    { key: 'diagnostics', label: text('诊断中心', 'Diagnostics'), onClick: () => openers.setDiagnosticsOpen(true) }
   ];
 }
 
 export function buildProductionMenuItems(openers: PanelOpeners, lang: Lang = 'zh'): NonNullable<MenuProps['items']> {
-  const t = (zh: string, en: string) => txt(lang, zh, en);
+  const text = (zh: string, en: string) => txt(lang, zh, en);
   return [
-    { key: 'jobs', label: t('配方管理', 'Recipes'), onClick: () => openers.setJobsOpen(true) },
-    { key: 'traces', label: t('运行追溯', 'Traceability'), onClick: () => openers.setTracesOpen(true) },
-    { key: 'production', label: t('生产运行', 'Production'), onClick: () => openers.setProductionOpen(true) },
-    { key: 'spc', label: t('SPC 看板', 'SPC dashboard'), onClick: () => openers.setSpcOpen(true) }
+    { key: 'jobs', label: text('配方管理', 'Recipes'), onClick: () => openers.setJobsOpen(true) },
+    { key: 'traces', label: text('运行追溯', 'Traceability'), onClick: () => openers.setTracesOpen(true) },
+    { key: 'production', label: text('生产运行', 'Production'), onClick: () => openers.setProductionOpen(true) },
+    { key: 'spc', label: text('SPC 看板', 'SPC dashboard'), onClick: () => openers.setSpcOpen(true) }
   ];
 }
 
@@ -259,36 +261,35 @@ export type ToolMenuContext = {
 };
 
 export function buildToolMenuItems(context: ToolMenuContext, openers: PanelOpeners, lang: Lang = 'zh'): NonNullable<MenuProps['items']> {
-  const t = (zh: string, en: string) => txt(lang, zh, en);
-  const text = t;
+  const text = (zh: string, en: string) => txt(lang, zh, en);
   return [
     // 目录/插件规模从顶栏收进菜单，降低顶栏视觉权重
-    { type: 'group', label: `${t('节点目录', 'Catalog')} · ${context.catalogSource === 'runtime' ? t('运行时', 'runtime') : t('本地', 'local')} ${context.catalogCount}（schema ${context.catalogSchemaVersion}）` },
-    { type: 'group', label: t(`插件 ${context.loadedPluginCount} 个已加载`, `${context.loadedPluginCount} plugins loaded`) },
+    { type: 'group', label: `${text('节点目录', 'Catalog')} · ${context.catalogSource === 'runtime' ? text('运行时', 'runtime') : text('本地', 'local')} ${context.catalogCount}（schema ${context.catalogSchemaVersion}）` },
+    { type: 'group', label: text(`插件 ${context.loadedPluginCount} 个已加载`, `${context.loadedPluginCount} plugins loaded`) },
     { type: 'divider' },
-    { key: 'undo', label: `${t('撤销', 'Undo')}${context.history.undoLabel ? ` · ${context.history.undoLabel}` : ''}（Ctrl+Z）`, disabled: !context.history.canUndo, onClick: context.undo },
-    { key: 'redo', label: `${t('重做', 'Redo')}${context.history.redoLabel ? ` · ${context.history.redoLabel}` : ''}（Ctrl+Shift+Z）`, disabled: !context.history.canRedo, onClick: context.redo },
-    { key: 'shortcuts', label: t('键盘快捷键…', 'Keyboard shortcuts…'), onClick: () => openers.setShortcutsOpen(true) },
+    { key: 'undo', label: `${text('撤销', 'Undo')}${context.history.undoLabel ? ` · ${context.history.undoLabel}` : ''}（Ctrl+Z）`, disabled: !context.history.canUndo, onClick: context.undo },
+    { key: 'redo', label: `${text('重做', 'Redo')}${context.history.redoLabel ? ` · ${context.history.redoLabel}` : ''}（Ctrl+Shift+Z）`, disabled: !context.history.canRedo, onClick: context.redo },
+    { key: 'shortcuts', label: text('键盘快捷键…', 'Keyboard shortcuts…'), onClick: () => openers.setShortcutsOpen(true) },
     { key: 'onboarding', label: context.onboardingProgress
       ? text(`重新打开上手引导（${context.onboardingProgress.completed}/${context.onboardingProgress.total}）`, `Reopen onboarding guide (${context.onboardingProgress.completed}/${context.onboardingProgress.total})`)
       : text('重新打开上手引导', 'Reopen onboarding guide'), onClick: context.reopenOnboarding },
     { type: 'divider' },
-    { key: 'plugins', label: t('插件', 'Plugins'), onClick: () => openers.setPluginsOpen(true) },
-    { key: 'modules', label: t('可复用模块', 'Reusable modules'), onClick: () => openers.setModulesOpen(true) },
-    { key: 'tuning', label: t('参数调优', 'Parameter tuning'), onClick: () => openers.setTuningOpen(true) },
-    { key: 'model-packages', label: t('外部训练包', 'Model packages'), onClick: () => openers.setModelPackagesOpen(true) },
-    { key: 'model-assets', label: t('模型资产', 'Model assets'), onClick: () => openers.setModelAssetsOpen(true) },
-    { key: 'validation', label: t('数据集验证', 'Dataset validation'), onClick: () => openers.setValidationOpen(true) },
-    { key: 'storage', label: t('存储维护与备份', 'Storage & backups'), onClick: () => openers.setStorageOpen(true) },
-    { key: 'security', label: t('安全与运维管理', 'Security & admin'), onClick: () => openers.setSecurityOpen(true) },
+    { key: 'plugins', label: text('插件', 'Plugins'), onClick: () => openers.setPluginsOpen(true) },
+    { key: 'modules', label: text('可复用模块', 'Reusable modules'), onClick: () => openers.setModulesOpen(true) },
+    { key: 'tuning', label: text('参数调优', 'Parameter tuning'), onClick: () => openers.setTuningOpen(true) },
+    { key: 'model-packages', label: text('外部训练包', 'Model packages'), onClick: () => openers.setModelPackagesOpen(true) },
+    { key: 'model-assets', label: text('模型资产', 'Model assets'), onClick: () => openers.setModelAssetsOpen(true) },
+    { key: 'validation', label: text('数据集验证', 'Dataset validation'), onClick: () => openers.setValidationOpen(true) },
+    { key: 'storage', label: text('存储维护与备份', 'Storage & backups'), onClick: () => openers.setStorageOpen(true) },
+    { key: 'security', label: text('安全与运维管理', 'Security & admin'), onClick: () => openers.setSecurityOpen(true) },
     { type: 'divider' },
-    { key: 'layout-edit', label: t('布局：标准布局', 'Layout: Standard') },
-    { key: 'layout-image', label: t('布局：宽画布', 'Layout: Wide') },
-    { key: 'layout-reset', label: t('布局：复位为预设尺寸', 'Layout: Reset sizes') },
+    { key: 'layout-edit', label: text('布局：标准布局', 'Layout: Standard') },
+    { key: 'layout-image', label: text('布局：宽画布', 'Layout: Wide') },
+    { key: 'layout-reset', label: text('布局：复位为预设尺寸', 'Layout: Reset sizes') },
     { type: 'divider' },
-    { key: 'load', label: t('加载已保存工作流', 'Open saved workflow'), onClick: () => context.openWorkflowPicker() },
-    { key: 'theme', label: context.themeMode === 'dark' ? t('切换到浅色主题', 'Switch to light theme') : t('切换到深色主题', 'Switch to dark theme'), onClick: context.toggleTheme },
-    { key: 'about', label: t('关于 VisionStudio', 'About VisionStudio'), onClick: () => openers.setAboutOpen(true) }
+    { key: 'load', label: text('加载已保存工作流', 'Open saved workflow'), onClick: () => context.openWorkflowPicker() },
+    { key: 'theme', label: context.themeMode === 'dark' ? text('切换到浅色主题', 'Switch to light theme') : text('切换到深色主题', 'Switch to dark theme'), onClick: context.toggleTheme },
+    { key: 'about', label: text('关于 VisionStudio', 'About VisionStudio'), onClick: () => openers.setAboutOpen(true) }
   ];
 }
 
@@ -300,13 +301,13 @@ export type FileMenuHandlers = {
 };
 
 export function buildFileMenuItems(handlers: FileMenuHandlers, lang: Lang = 'zh'): NonNullable<MenuProps['items']> {
-  const t = (zh: string, en: string) => txt(lang, zh, en);
+  const text = (zh: string, en: string) => txt(lang, zh, en);
   return [
-    { key: 'file-new-blank', label: t('新建空白流程', 'New blank workflow'), onClick: handlers.newBlank },
-    { key: 'file-save-as', label: t('另存为…', 'Save as…'), onClick: handlers.saveAs },
+    { key: 'file-new-blank', label: text('新建空白流程', 'New blank workflow'), onClick: handlers.newBlank },
+    { key: 'file-save-as', label: text('另存为…', 'Save as…'), onClick: handlers.saveAs },
     { type: 'divider' },
-    { key: 'file-import-json', label: t('导入工作流 JSON…', 'Import workflow JSON…'), onClick: handlers.importJson },
-    { key: 'file-export-json', label: t('导出工作流 JSON', 'Export workflow JSON'), onClick: handlers.exportJson },
+    { key: 'file-import-json', label: text('导入工作流 JSON…', 'Import workflow JSON…'), onClick: handlers.importJson },
+    { key: 'file-export-json', label: text('导出工作流 JSON', 'Export workflow JSON'), onClick: handlers.exportJson },
   ];
 }
 
@@ -325,15 +326,15 @@ export function buildMoreMenu(
   context: MoreMenuContext, debugMenuItems: NonNullable<MenuProps['items']>, deviceMenuItems: NonNullable<MenuProps['items']>,
   productionMenuItems: NonNullable<MenuProps['items']>, toolMenuItems: NonNullable<MenuProps['items']>, lang: Lang = 'zh'
 ): MenuProps {
-  const t = (zh: string, en: string) => txt(lang, zh, en);
+  const text = (zh: string, en: string) => txt(lang, zh, en);
   return {
     items: [
-      { key: 'more-template', label: t('从模板新建', 'New from template'), onClick: context.showTemplates },
-      { key: 'more-open', label: t('打开已有流程', 'Open workflow'), onClick: () => context.openWorkflowPicker() },
-      ...(context.newBlank ? [{ key: 'more-new-blank', label: t('新建空白流程', 'New blank workflow'), onClick: context.newBlank }] : []),
-      ...(context.saveAs ? [{ key: 'more-save-as', label: t('另存为…', 'Save as…'), onClick: context.saveAs }] : []),
-      ...(context.importJson ? [{ key: 'more-import-json', label: t('导入工作流 JSON…', 'Import workflow JSON…'), onClick: context.importJson }] : []),
-      ...(context.exportJson ? [{ key: 'more-export-json', label: t('导出工作流 JSON', 'Export workflow JSON'), onClick: context.exportJson }] : []),
+      { key: 'more-template', label: text('从模板新建', 'New from template'), onClick: context.showTemplates },
+      { key: 'more-open', label: text('打开已有流程', 'Open workflow'), onClick: () => context.openWorkflowPicker() },
+      ...(context.newBlank ? [{ key: 'more-new-blank', label: text('新建空白流程', 'New blank workflow'), onClick: context.newBlank }] : []),
+      ...(context.saveAs ? [{ key: 'more-save-as', label: text('另存为…', 'Save as…'), onClick: context.saveAs }] : []),
+      ...(context.importJson ? [{ key: 'more-import-json', label: text('导入工作流 JSON…', 'Import workflow JSON…'), onClick: context.importJson }] : []),
+      ...(context.exportJson ? [{ key: 'more-export-json', label: text('导出工作流 JSON', 'Export workflow JSON'), onClick: context.exportJson }] : []),
       { type: 'divider' },
       ...debugMenuItems,
       ...deviceMenuItems,

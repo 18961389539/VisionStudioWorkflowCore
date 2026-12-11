@@ -11,6 +11,10 @@ import { apiJson, isAbortError } from '../services/apiClient';
 import { scripts } from '../services/endpoints';
 import { scriptDocAt, signatureAt, type SignatureHint } from '../domain/scriptSignature';
 import { useThemeMode } from '../editor/theme';
+import { useI18n } from '../i18n/provider';
+import type { Lang } from '../i18n/lang';
+
+const txt = (lang: Lang, zh: string, en: string) => (lang === 'en' ? en : zh);
 
 export type ScriptDiagnostic = {
   line: number;
@@ -94,106 +98,116 @@ function runtimeErrorLine(error?: string | null): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
-const LOCAL_COMPLETIONS: ScriptCompletion[] = [
-  { label: 'Input', kind: 'Variable', detail: '类型化输入', insertText: 'Input' },
-  { label: 'Output', kind: 'Variable', detail: '类型化输出', insertText: 'Output' },
-  { label: 'Image', kind: 'Variable', detail: '输入 Mat 或 null', insertText: 'Image' },
-  { label: 'Log', kind: 'Method', detail: 'void Log(string message)', insertText: 'Log(' },
-  { label: 'Fail', kind: 'Method', detail: 'void Fail(string code, string message)', insertText: 'Fail(' },
-  { label: 'Mat', kind: 'Type', detail: 'OpenCvSharp.Mat（推荐配合 using 语句）', insertText: 'Mat' },
-  { label: 'using', kind: 'Snippet', detail: '自动释放 Mat 非托管内存', insertText: 'using (var mat = new Mat())\n{\n    \n}' },
-  { label: 'Cv2', kind: 'Type', detail: 'OpenCvSharp.Cv2', insertText: 'Cv2' },
-  { label: 'for', kind: 'Keyword', detail: '循环', insertText: 'for (var i = 0; i < ; i++) {\n    \n}' },
-  { label: 'if', kind: 'Keyword', detail: '条件', insertText: 'if () {\n    \n}' }
-];
+function localCompletions(lang: Lang): ScriptCompletion[] {
+  const text = (zh: string, en: string) => txt(lang, zh, en);
+  return [
+    { label: 'Input', kind: 'Variable', detail: text('类型化输入', 'Typed input'), insertText: 'Input' },
+    { label: 'Output', kind: 'Variable', detail: text('类型化输出', 'Typed output'), insertText: 'Output' },
+    { label: 'Image', kind: 'Variable', detail: text('输入 Mat 或 null', 'Input Mat or null'), insertText: 'Image' },
+    { label: 'Log', kind: 'Method', detail: 'void Log(string message)', insertText: 'Log(' },
+    { label: 'Fail', kind: 'Method', detail: 'void Fail(string code, string message)', insertText: 'Fail(' },
+    { label: 'Mat', kind: 'Type', detail: text('OpenCvSharp.Mat（推荐配合 using 语句）', 'OpenCvSharp.Mat (use with a using statement)'), insertText: 'Mat' },
+    { label: 'using', kind: 'Snippet', detail: text('自动释放 Mat 非托管内存', 'Releases Mat unmanaged memory'), insertText: 'using (var mat = new Mat())\n{\n    \n}' },
+    { label: 'Cv2', kind: 'Type', detail: 'OpenCvSharp.Cv2', insertText: 'Cv2' },
+    { label: 'for', kind: 'Keyword', detail: text('循环', 'Loop'), insertText: 'for (var i = 0; i < ; i++) {\n    \n}' },
+    { label: 'if', kind: 'Keyword', detail: text('条件', 'Condition'), insertText: 'if () {\n    \n}' }
+  ];
+}
 
-const SNIPPETS = [
-  { label: '数值输出', value: 'number', code: 'Output.Number = Input.Number("a") * 2;' },
-  { label: '灰度转换', value: 'gray', code: 'if (Image is null) Fail("E_NO_IMAGE", "未连接输入图像");\nusing (var gray = new Mat())\n{\n    Cv2.CvtColor(Image!, gray, ColorConversionCodes.BGR2GRAY);\n    Output.Image = gray;\n}' },
-  { label: '阈值', value: 'threshold', code: 'if (Image is null) Fail("E_NO_IMAGE", "未连接输入图像");\nusing (var binary = new Mat())\n{\n    Cv2.Threshold(Image!, binary, 128, 255, ThresholdTypes.Binary);\n    Output.Image = binary;\n}' },
-  {
-    label: '异常处理', value: 'try',
-    code: 'try {\n    \n} catch (OpenCvSharpException ex) {\n    Fail("E_CV", ex.Message);\n}'
-  },
-  { label: 'JSON 输出', value: 'json', code: 'Output.Json = "{\\"ok\\":true}";' },
-  {
-    label: '轮廓统计', value: 'contours',
-    code: 'if (Image is null) Fail("E_NO_IMAGE", "未连接输入图像");\nusing (var gray = new Mat())\nusing (var binary = new Mat())\n{\n    Cv2.CvtColor(Image!, gray, ColorConversionCodes.BGR2GRAY);\n    Cv2.Threshold(gray, binary, 0, 255, ThresholdTypes.Otsu);\n    Cv2.FindContours(binary, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);\n    var areas = contours.Select(item => Cv2.ContourArea(item)).OrderByDescending(area => area).ToArray();\n    Output.Json = "{\\"count\\":" + contours.Length + ",\\"largest\\":" + (areas.Length > 0 ? areas[0] : 0) + "}";\n}'
-  }
-];
+function buildSnippets(lang: Lang) {
+  const text = (zh: string, en: string) => txt(lang, zh, en);
+  const noImage = text('未连接输入图像', 'Input image not connected');
+  return [
+    { label: text('数值输出', 'Numeric output'), value: 'number', code: 'Output.Number = Input.Number("a") * 2;' },
+    { label: text('灰度转换', 'Grayscale conversion'), value: 'gray', code: `if (Image is null) Fail("E_NO_IMAGE", "${noImage}");\nusing (var gray = new Mat())\n{\n    Cv2.CvtColor(Image!, gray, ColorConversionCodes.BGR2GRAY);\n    Output.Image = gray;\n}` },
+    { label: text('阈值', 'Threshold'), value: 'threshold', code: `if (Image is null) Fail("E_NO_IMAGE", "${noImage}");\nusing (var binary = new Mat())\n{\n    Cv2.Threshold(Image!, binary, 128, 255, ThresholdTypes.Binary);\n    Output.Image = binary;\n}` },
+    {
+      label: text('异常处理', 'Exception handling'), value: 'try',
+      code: 'try {\n    \n} catch (OpenCvSharpException ex) {\n    Fail("E_CV", ex.Message);\n}'
+    },
+    { label: text('JSON 输出', 'JSON output'), value: 'json', code: 'Output.Json = "{\\"ok\\":true}";' },
+    {
+      label: text('轮廓统计', 'Contour stats'), value: 'contours',
+      code: `if (Image is null) Fail("E_NO_IMAGE", "${noImage}");\nusing (var gray = new Mat())\nusing (var binary = new Mat())\n{\n    Cv2.CvtColor(Image!, gray, ColorConversionCodes.BGR2GRAY);\n    Cv2.Threshold(gray, binary, 0, 255, ThresholdTypes.Otsu);\n    Cv2.FindContours(binary, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);\n    var areas = contours.Select(item => Cv2.ContourArea(item)).OrderByDescending(area => area).ToArray();\n    Output.Json = "{\\"count\\":" + contours.Length + ",\\"largest\\":" + (areas.Length > 0 ? areas[0] : 0) + "}";\n}`
+    }
+  ];
+}
 
-const API_GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
-  {
-    title: '脚本全局',
-    items: [
-      ['Input.Number("a")', '读取数值输入'],
-      ['Input.Text("a")', '读取文本输入'],
-      ['Input.Numbers("a")', '读取数值列表'],
-      ['Input.Points("a")', '读取点列表'],
-      ['Output.Result = ', '写入主结果'],
-      ['Output.Number = ', '写入数值结果'],
-      ['Output.Text = ', '写入文本结果'],
-      ['Output.Boolean = ', '写入布尔结果'],
-      ['Output.Json = ', '写入 JSON 结果'],
-      ['Output.Image = ', '写入图像结果'],
-      ['Log("...")', '写入脚本日志'],
-      ['Fail("E_CODE", "...")', '终止脚本']
-    ]
-  },
-  {
-    title: '常用类型',
-    items: [
-      ['using (var m = new Mat()) { }', '自动释放 Mat 内存（赋值 Output.Image 会立即克隆）'],
-      ['Mat', 'OpenCV 图像'],
-      ['MatType', '像素类型 CV_8UC1 等'],
-      ['Scalar', '颜色/标量'],
-      ['Point', '整数点'],
-      ['Point2f', '浮点像素点'],
-      ['Rect', '矩形'],
-      ['Size', '尺寸'],
-      ['Cv2', 'OpenCV 静态方法']
-    ]
-  },
-  {
-    title: '常量',
-    items: [
-      ['ColorConversionCodes.BGR2GRAY', '彩色转灰度'],
-      ['ThresholdTypes.Otsu', '自动阈值'],
-      ['MorphTypes.Open', '开运算'],
-      ['MatType.CV_8UC1', '8 位单通道'],
-      ['RetrievalModes.External', '只取外轮廓'],
-      ['ContourApproximationModes.ApproxSimple', '简化轮廓点'],
-      ['TemplateMatchModes.CCoeffNormed', '归一化模板匹配'],
-      ['NormTypes.INF', '无穷范数'],
-      ['InterpolationFlags.Linear', '双线性插值'],
-      ['BorderTypes.Constant', '常量边界'],
-      ['Scalar.Red', '红色标量']
-    ]
-  },
-  {
-    title: '允许的 Cv2',
-    items: [
-      ['Cv2.CvtColor(', '颜色空间转换'],
-      ['Cv2.Mean(', '均值'],
-      ['Cv2.Threshold(', '固定/自动阈值'],
-      ['Cv2.GaussianBlur(', '高斯滤波'],
-      ['Cv2.FindContours(', '轮廓提取'],
-      ['Cv2.ContourArea(', '轮廓面积'],
-      ['Cv2.ApproxPolyDP(', '多边形逼近'],
-      ['Cv2.ConnectedComponentsWithStats(', '连通域统计'],
-      ['Cv2.Kmeans(', 'K-means 聚类'],
-      ['Cv2.MinMaxLoc(', '极值定位'],
-      ['Cv2.MatchTemplate(', '模板匹配'],
-      ['Cv2.SolvePnP(', '位姿求解'],
-      ['Cv2.ImDecode(', '字节解码'],
-      ['Cv2.ImEncode(', '编码为字节']
-    ]
-  }
-];
+function buildApiGroups(lang: Lang): Array<{ title: string; items: Array<[string, string]> }> {
+  const text = (zh: string, en: string) => txt(lang, zh, en);
+  return [
+    {
+      title: text('脚本全局', 'Script globals'),
+      items: [
+        ['Input.Number("a")', text('读取数值输入', 'Read numeric input')],
+        ['Input.Text("a")', text('读取文本输入', 'Read text input')],
+        ['Input.Numbers("a")', text('读取数值列表', 'Read numeric list')],
+        ['Input.Points("a")', text('读取点列表', 'Read point list')],
+        ['Output.Result = ', text('写入主结果', 'Write primary result')],
+        ['Output.Number = ', text('写入数值结果', 'Write numeric result')],
+        ['Output.Text = ', text('写入文本结果', 'Write text result')],
+        ['Output.Boolean = ', text('写入布尔结果', 'Write boolean result')],
+        ['Output.Json = ', text('写入 JSON 结果', 'Write JSON result')],
+        ['Output.Image = ', text('写入图像结果', 'Write image result')],
+        ['Log("...")', text('写入脚本日志', 'Write script log')],
+        ['Fail("E_CODE", "...")', text('终止脚本', 'Abort the script')]
+      ]
+    },
+    {
+      title: text('常用类型', 'Common types'),
+      items: [
+        ['using (var m = new Mat()) { }', text('自动释放 Mat 内存（赋值 Output.Image 会立即克隆）', 'Releases Mat memory automatically (assigning Output.Image clones immediately)')],
+        ['Mat', text('OpenCV 图像', 'OpenCV image')],
+        ['MatType', text('像素类型 CV_8UC1 等', 'Pixel type such as CV_8UC1')],
+        ['Scalar', text('颜色/标量', 'Color / scalar')],
+        ['Point', text('整数点', 'Integer point')],
+        ['Point2f', text('浮点像素点', 'Floating-point pixel point')],
+        ['Rect', text('矩形', 'Rectangle')],
+        ['Size', text('尺寸', 'Size')],
+        ['Cv2', text('OpenCV 静态方法', 'OpenCV static methods')]
+      ]
+    },
+    {
+      title: text('常量', 'Constants'),
+      items: [
+        ['ColorConversionCodes.BGR2GRAY', text('彩色转灰度', 'Color to grayscale')],
+        ['ThresholdTypes.Otsu', text('自动阈值', 'Automatic threshold')],
+        ['MorphTypes.Open', text('开运算', 'Opening')],
+        ['MatType.CV_8UC1', text('8 位单通道', '8-bit single channel')],
+        ['RetrievalModes.External', text('只取外轮廓', 'External contours only')],
+        ['ContourApproximationModes.ApproxSimple', text('简化轮廓点', 'Simplify contour points')],
+        ['TemplateMatchModes.CCoeffNormed', text('归一化模板匹配', 'Normalized template matching')],
+        ['NormTypes.INF', text('无穷范数', 'Infinity norm')],
+        ['InterpolationFlags.Linear', text('双线性插值', 'Bilinear interpolation')],
+        ['BorderTypes.Constant', text('常量边界', 'Constant border')],
+        ['Scalar.Red', text('红色标量', 'Red scalar')]
+      ]
+    },
+    {
+      title: text('允许的 Cv2', 'Allowed Cv2'),
+      items: [
+        ['Cv2.CvtColor(', text('颜色空间转换', 'Color space conversion')],
+        ['Cv2.Mean(', text('均值', 'Mean')],
+        ['Cv2.Threshold(', text('固定/自动阈值', 'Fixed / automatic threshold')],
+        ['Cv2.GaussianBlur(', text('高斯滤波', 'Gaussian blur')],
+        ['Cv2.FindContours(', text('轮廓提取', 'Contour extraction')],
+        ['Cv2.ContourArea(', text('轮廓面积', 'Contour area')],
+        ['Cv2.ApproxPolyDP(', text('多边形逼近', 'Polygon approximation')],
+        ['Cv2.ConnectedComponentsWithStats(', text('连通域统计', 'Connected components with stats')],
+        ['Cv2.Kmeans(', text('K-means 聚类', 'K-means clustering')],
+        ['Cv2.MinMaxLoc(', text('极值定位', 'Min/max location')],
+        ['Cv2.MatchTemplate(', text('模板匹配', 'Template matching')],
+        ['Cv2.SolvePnP(', text('位姿求解', 'PnP pose solving')],
+        ['Cv2.ImDecode(', text('字节解码', 'Decode bytes')],
+        ['Cv2.ImEncode(', text('编码为字节', 'Encode to bytes')]
+      ]
+    }
+  ];
+}
 
-const scriptHoverExtension = hoverTooltip((view, position) => {
+const scriptHoverExtension = (lang: Lang) => hoverTooltip((view, position) => {
   const line = view.state.doc.lineAt(position);
-  const hit = scriptDocAt(line.text, position - line.from);
+  const hit = scriptDocAt(line.text, position - line.from, lang);
   if (!hit) return null;
   return {
     pos: line.from + hit.from,
@@ -217,6 +231,12 @@ const scriptHoverExtension = hoverTooltip((view, position) => {
 
 export default function ScriptEditor({ value, disabled, connectedInputPorts, onRunPreview, previewBusy, preview, previewBlockedReason, onChange }: Props) {
   const { mode } = useThemeMode();
+  const { lang } = useI18n();
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const text = useCallback((zh: string, en: string) => txt(langRef.current, zh, en), []);
+  const snippetItems = useMemo(() => buildSnippets(lang), [lang]);
+  const apiGroups = useMemo(() => buildApiGroups(lang), [lang]);
   const viewRef = useRef<EditorView | null>(null);
   const cacheRef = useRef(new Map<string, ScriptCompletion[]>());
   const [diagnostics, setDiagnostics] = useState<ScriptDiagnostic[]>([]);
@@ -267,7 +287,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
         body: JSON.stringify({ source }),
         signal,
         timeoutMs: 5000,
-        errorLabel: '脚本校验失败'
+        errorLabel: text('脚本校验失败', 'Script validation failed')
       });
       setDiagnostics(result.diagnostics ?? []);
       setValid(result.valid);
@@ -275,11 +295,11 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
       setServerError(undefined);
     } catch (error) {
       if (isAbortError(error)) return;
-      setServerError('脚本校验服务不可用；仍可保存并运行，但错误会在执行时返回。');
+      setServerError(text('脚本校验服务不可用；仍可保存并运行，但错误会在执行时返回。', 'The script validation service is unavailable; you can still save and run, but errors will surface at execution time.'));
     } finally {
       setValidating(false);
     }
-  }, []);
+  }, [text]);
 
   const formatSource = useCallback(async () => {
     if (disabled || formatting) return;
@@ -294,13 +314,13 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ source }),
         timeoutMs: 5000,
-        errorLabel: '脚本格式化失败'
+        errorLabel: text('脚本格式化失败', 'Script formatting failed')
       });
       if (!result.valid) {
         setDiagnostics(result.diagnostics ?? []);
         setValid(false);
         setValidatedSource(source);
-        setFormatError('脚本存在语法错误，已保留原内容。');
+        setFormatError(text('脚本存在语法错误，已保留原内容。', 'The script has syntax errors; the original content was kept.'));
         return;
       }
       if (!view || result.formatted === source) return;
@@ -314,11 +334,11 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
       view.focus();
     } catch (error) {
       if (isAbortError(error)) return;
-      setFormatError('格式化服务不可用，请稍后重试。');
+      setFormatError(text('格式化服务不可用，请稍后重试。', 'The formatting service is unavailable. Please try again later.'));
     } finally {
       setFormatting(false);
     }
-  }, [disabled, formatting, value]);
+  }, [disabled, formatting, text, value]);
   const formatRef = useRef(formatSource);
   formatRef.current = formatSource;
 
@@ -346,13 +366,13 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
     return () => window.removeEventListener('keydown', close, true);
   }, [fullscreen]);
 
-  const insertText = useCallback((text: string, cursorOffset = text.length) => {
+  const insertText = useCallback((rawText: string, cursorOffset = rawText.length) => {
     const view = viewRef.current;
     if (!view || disabled) return;
     const { from, to } = view.state.selection.main;
     view.dispatch({
-      changes: { from, to, insert: text },
-      selection: { anchor: from + Math.max(0, Math.min(cursorOffset, text.length)) }
+      changes: { from, to, insert: rawText },
+      selection: { anchor: from + Math.max(0, Math.min(cursorOffset, rawText.length)) }
     });
     view.focus();
   }, [disabled]);
@@ -378,7 +398,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
         } catch {
           items = (ports.length ? ports : ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'])
             .filter(port => port.startsWith(partial))
-            .map(port => ({ label: port, kind: 'Port', detail: '脚本输入', insertText: port }));
+            .map(port => ({ label: port, kind: 'Port', detail: text('脚本输入', 'Script input'), insertText: port }));
         }
       }
       return {
@@ -413,7 +433,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
       });
     } catch {
       const token = match.text.split('.').pop() ?? match.text;
-      items = LOCAL_COMPLETIONS.filter(item => item.label.toLowerCase().startsWith(token.toLowerCase()));
+      items = localCompletions(lang).filter(item => item.label.toLowerCase().startsWith(token.toLowerCase()));
     }
     return {
       from: afterDot,
@@ -431,7 +451,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
         }
       }))
     };
-  }, [ports]);
+  }, [lang, ports, text]);
 
   // 诊断结果放进 ref 而不是依赖数组：linter 扩展一旦依赖 diagnostics，每次校验返回（500ms 防抖后）
   // 都会重建整个 extensions 数组，连带 StreamLanguage 语言定义与自动补全一起 reconfigure，
@@ -471,7 +491,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
     EditorView.lineWrapping,
     autocompletion({ override: [completionSource], activateOnTyping: true }),
     lintExtension,
-    scriptHoverExtension,
+    scriptHoverExtension(lang),
     signatureListener,
     // Ctrl+Enter 交给节点配置弹窗的全局快捷键，避免编辑器内再绑一次导致同一次按键
     // 既校验又触发节点测试（keymap 只 preventDefault，不阻断冒泡）。
@@ -479,7 +499,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
       { key: 'Mod-Space', run: startCompletion },
       { key: 'Shift-Alt-f', run: () => { void formatRef.current(); return true; } }
     ])
-  ], [completionSource, lintExtension, signatureListener]);
+  ], [completionSource, lintExtension, signatureListener, lang]);
 
   const jumpTo = (item: ScriptDiagnostic) => {
     const view = viewRef.current;
@@ -500,34 +520,38 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
   };
 
   return (
-    <div className={'script-editor' + (fullscreen ? ' is-fullscreen' : '')} aria-label="C# 脚本编辑器">
+    <div className={'script-editor' + (fullscreen ? ' is-fullscreen' : '')} aria-label={text('C# 脚本编辑器', 'C# script editor')}>
       <div className="script-editor-toolbar">
         <Space size={6} wrap>
           <Tag color={serverError ? 'orange' : pendingValidation ? 'default' : valid ? 'green' : 'red'}>
-            {serverError ? '校验不可用' : pendingValidation ? '待校验' : validating ? '校验中' : valid ? '通过' : `${errorCount} 个错误`}
+            {serverError ? text('校验不可用', 'Validation unavailable')
+              : pendingValidation ? text('待校验', 'Pending validation')
+                : validating ? text('校验中', 'Validating')
+                  : valid ? text('通过', 'Passed')
+                    : text(`${errorCount} 个错误`, `${errorCount} errors`)}
           </Tag>
-          {onRunPreview && <Tooltip title={previewBlockedReason ?? '用暂存参数运行当前节点，结果显示在下方（Ctrl+Enter）'}>
+          {onRunPreview && <Tooltip title={previewBlockedReason ?? text('用暂存参数运行当前节点，结果显示在下方（Ctrl+Enter）', 'Run the current node with staged parameters; results appear below (Ctrl+Enter)')}>
             <Button size="small" type="primary" loading={previewBusy}
               disabled={disabled || previewBusy || Boolean(previewBlockedReason)}
-              onClick={onRunPreview}>运行预览</Button>
+              onClick={onRunPreview}>{text('运行预览', 'Run preview')}</Button>
           </Tooltip>}
-          <Button size="small" disabled={disabled || validating} onClick={() => void validate(value)}>校验</Button>
-          <Tooltip title="整理缩进与换行（Shift+Alt+F）">
+          <Button size="small" disabled={disabled || validating} onClick={() => void validate(value)}>{text('校验', 'Validate')}</Button>
+          <Tooltip title={text('整理缩进与换行（Shift+Alt+F）', 'Tidy indentation and line breaks (Shift+Alt+F)')}>
             <Button size="small" loading={formatting} disabled={disabled || formatting}
-              onClick={() => void formatSource()}>格式化</Button>
+              onClick={() => void formatSource()}>{text('格式化', 'Format')}</Button>
           </Tooltip>
-          <Select size="small" className="script-editor-snippet-select" placeholder="插入片段" value={snippet}
-            disabled={disabled} options={SNIPPETS.map(item => ({ label: item.label, value: item.value }))}
+          <Select size="small" className="script-editor-snippet-select" placeholder={text('插入片段', 'Insert snippet')} value={snippet}
+            disabled={disabled} options={snippetItems.map(item => ({ label: item.label, value: item.value }))}
             onChange={(next) => {
-              const item = SNIPPETS.find(candidate => candidate.value === next);
+              const item = snippetItems.find(candidate => candidate.value === next);
               if (item) insertText(item.code, item.code.length);
               setSnippet(undefined);
             }} />
-          <Tooltip title="显示可用脚本 API">
-            <Button size="small" onClick={() => setShowApi(current => !current)}>{showApi ? '隐藏 API' : 'API'}</Button>
+          <Tooltip title={text('显示可用脚本 API', 'Show available script API')}>
+            <Button size="small" onClick={() => setShowApi(current => !current)}>{showApi ? text('隐藏 API', 'Hide API') : 'API'}</Button>
           </Tooltip>
-          <Tooltip title={fullscreen ? '退出全屏（Esc）' : '全屏编辑'}>
-            <Button size="small" onClick={() => setFullscreen(current => !current)}>{fullscreen ? '退出全屏' : '全屏'}</Button>
+          <Tooltip title={fullscreen ? text('退出全屏（Esc）', 'Exit fullscreen (Esc)') : text('全屏编辑', 'Fullscreen editing')}>
+            <Button size="small" onClick={() => setFullscreen(current => !current)}>{fullscreen ? text('退出全屏', 'Exit fullscreen') : text('全屏', 'Fullscreen')}</Button>
           </Tooltip>
         </Space>
       </div>
@@ -554,7 +578,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
             }}
             onChange={(next) => onChange(next)}
           />
-          {signature && <div className="script-editor-signature" aria-label="当前函数签名">
+          {signature && <div className="script-editor-signature" aria-label={text('当前函数签名', 'Current function signature')}>
             <code>{signature.name}(</code>
             {signature.parameters.map((parameter, index) => <span key={`${parameter}-${index}`}
               className={index === signature.active ? 'is-active' : undefined}>
@@ -577,56 +601,56 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
           </div>}
         </div>
         {showApi && <aside className="script-editor-api">
-          {API_GROUPS.map(group => <details key={group.title} open>
+          {apiGroups.map(group => <details key={group.title} open>
             <summary>{group.title}</summary>
-            {group.items.map(([text, detail]) => <button key={text} type="button" disabled={disabled}
-              onClick={() => insertText(text)} title={detail}>
-              <code>{text}</code><span>{detail}</span>
+            {group.items.map(([apiText, detail]) => <button key={apiText} type="button" disabled={disabled}
+              onClick={() => insertText(apiText)} title={detail}>
+              <code>{apiText}</code><span>{detail}</span>
             </button>)}
           </details>)}
         </aside>}
       </div>
-      {preview && <section className="script-editor-preview" aria-label="脚本运行预览">
+      {preview && <section className="script-editor-preview" aria-label={text('脚本运行预览', 'Script run preview')}>
         <button type="button" className="script-editor-preview-heading" aria-expanded={previewOpen}
           onClick={() => setPreviewOpen(current => !current)}>
           <span aria-hidden="true">{previewOpen ? '▾' : '▸'}</span>
-          <strong>运行预览</strong>
+          <strong>{text('运行预览', 'Run preview')}</strong>
           {previewBusy
-            ? <Tag color="processing">运行中</Tag>
+            ? <Tag color="processing">{text('运行中', 'Running')}</Tag>
             : preview.stale
-              ? <Tag color="gold">当前脚本已变更</Tag>
-              : preview.success ? <Tag color="success">成功</Tag> : <Tag color="error">失败</Tag>}
-          {preview.draft === false && <Tag>流程结果</Tag>}
-          <span>{preview.durationMs.toFixed(2)} 毫秒</span>
+              ? <Tag color="gold">{text('当前脚本已变更', 'Script changed since this run')}</Tag>
+              : preview.success ? <Tag color="success">{text('成功', 'Success')}</Tag> : <Tag color="error">{text('失败', 'Failed')}</Tag>}
+          {preview.draft === false && <Tag>{text('流程结果', 'Workflow result')}</Tag>}
+          <span>{text(`${preview.durationMs.toFixed(2)} 毫秒`, `${preview.durationMs.toFixed(2)} ms`)}</span>
           {preview.receivedAt && <span>{new Date(preview.receivedAt).toLocaleTimeString()}</span>}
         </button>
         {previewOpen && <div className="script-editor-preview-body">
-          {preview.error && <Alert type="error" showIcon title="脚本执行失败" description={<div>
+          {preview.error && <Alert type="error" showIcon title={text('脚本执行失败', 'Script execution failed')} description={<div>
             <pre>{preview.error}</pre>
             {errorLine !== undefined && !preview.stale && <Button type="link" size="small" className="script-editor-preview-jump"
-              onClick={() => jumpToLine(errorLine)}>跳转到第 {errorLine} 行</Button>}
+              onClick={() => jumpToLine(errorLine)}>{text(`跳转到第 ${errorLine} 行`, `Jump to line ${errorLine}`)}</Button>}
           </div>} />}
           {(compileMs !== undefined || executeMs !== undefined || ticks !== undefined || sourceHash || outputImageSize) && <div className="script-editor-preview-metrics">
-            {compileMs !== undefined && <span><b>编译</b> {compileMs.toFixed(2)} ms</span>}
-            {executeMs !== undefined && <span><b>执行</b> {executeMs.toFixed(2)} ms</span>}
+            {compileMs !== undefined && <span><b>{text('编译', 'Compile')}</b> {compileMs.toFixed(2)} ms</span>}
+            {executeMs !== undefined && <span><b>{text('执行', 'Execute')}</b> {executeMs.toFixed(2)} ms</span>}
             {ticks !== undefined && <span><b>ticks</b> {ticks.toLocaleString()}</span>}
-            {outputImageSize && <span><b>图像</b> {outputImageSize}</span>}
-            {sourceHash && <span title={sourceHash}><b>源码</b> {sourceHash.length > 12 ? `${sourceHash.slice(0, 12)}…` : sourceHash}</span>}
+            {outputImageSize && <span><b>{text('图像', 'Image')}</b> {outputImageSize}</span>}
+            {sourceHash && <span title={sourceHash}><b>{text('源码', 'Source')}</b> {sourceHash.length > 12 ? `${sourceHash.slice(0, 12)}…` : sourceHash}</span>}
           </div>}
           {(inputEntries.length > 0 || outputEntries.length > 0) && <div className="script-editor-preview-tables">
             {inputEntries.length > 0 && <div>
-              <div className="script-editor-preview-title">本次输入</div>
+              <div className="script-editor-preview-title">{text('本次输入', 'Inputs for this run')}</div>
               <table>
-                <thead><tr><th scope="col">端口</th><th scope="col">类型</th><th scope="col">值</th></tr></thead>
+                <thead><tr><th scope="col">{text('端口', 'Port')}</th><th scope="col">{text('类型', 'Type')}</th><th scope="col">{text('值', 'Value')}</th></tr></thead>
                 <tbody>{inputEntries.map(([name, item]) => <tr key={name}>
                   <td>{name}</td><td>{item.type}</td><td title={previewValueText(item)}>{previewValueText(item)}</td>
                 </tr>)}</tbody>
               </table>
             </div>}
             {outputEntries.length > 0 && <div>
-              <div className="script-editor-preview-title">脚本输出</div>
+              <div className="script-editor-preview-title">{text('脚本输出', 'Script outputs')}</div>
               <table>
-                <thead><tr><th scope="col">端口</th><th scope="col">类型</th><th scope="col">值</th></tr></thead>
+                <thead><tr><th scope="col">{text('端口', 'Port')}</th><th scope="col">{text('类型', 'Type')}</th><th scope="col">{text('值', 'Value')}</th></tr></thead>
                 <tbody>{outputEntries.map(([name, item]) => <tr key={name}>
                   <td>{name}</td><td>{item.type}</td><td title={previewValueText(item)}>{previewValueText(item)}</td>
                 </tr>)}</tbody>
@@ -634,12 +658,12 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
             </div>}
           </div>}
           {logs.length > 0 && <div className="script-editor-preview-logs">
-            <div className="script-editor-preview-title">脚本日志</div>
+            <div className="script-editor-preview-title">{text('脚本日志', 'Script log')}</div>
             <ol>{logs.map((line, index) => <li key={index}>{line}</li>)}</ol>
           </div>}
           {preview.imageUrl && <figure className="script-editor-preview-image">
-            <img src={preview.imageUrl} alt="脚本输出图像预览" loading="lazy" />
-            <figcaption>输出图像{outputImageSize ? ` · ${outputImageSize}` : ''}</figcaption>
+            <img src={preview.imageUrl} alt={text('脚本输出图像预览', 'Script output image preview')} loading="lazy" />
+            <figcaption>{text('输出图像', 'Output image')}{outputImageSize ? ` · ${outputImageSize}` : ''}</figcaption>
           </figure>}
         </div>}
       </section>}

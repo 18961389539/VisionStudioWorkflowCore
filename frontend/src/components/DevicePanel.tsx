@@ -5,6 +5,7 @@ import { localizeStatus } from '../i18n';
 import { apiJson, apiJsonResult } from '../services/apiClient';
 import { apiUrl, devices as deviceEndpoints } from '../services/endpoints';
 import { useMonitorSnapshot } from '../hooks/useMonitorStream';
+import { useI18n } from '../i18n/provider';
 
 type Props = { open: boolean; onClose: () => void };
 type WriteForm = { tagId: string; value: string };
@@ -60,6 +61,8 @@ const displayValue = (value: unknown) => {
 };
 
 export default function DevicePanel({ open, onClose }: Props) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const monitorSnapshot = useMonitorSnapshot(open);
   const [devices, setDevices] = useState<DeviceDescriptor[]>([]);
   // F11：最近一次成功刷新的时间与陈旧标识——静默轮询失败不能只是"保留旧数据"而不留痕迹。
@@ -102,7 +105,8 @@ export default function DevicePanel({ open, onClose }: Props) {
     const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, DEVICE_POLL_TIMEOUT_MS);
     try {
       const data = await apiJson<DeviceDescriptor[]>(apiUrl('devices'), { signal: controller.signal, errorLabel: 'Device runtime unavailable' });
-      if (generation !== refreshGeneration.current || (controller.signal.aborted && !timedOut)) return; // 旧响应/已取消请求不得提交
+      // 旧响应/已取消请求不得提交
+      if (generation !== refreshGeneration.current || (controller.signal.aborted && !timedOut)) return;
       setDevices(data);
       lastSuccessRef.current = Date.now();
       setLastSuccessAt(Date.now());
@@ -261,8 +265,8 @@ export default function DevicePanel({ open, onClose }: Props) {
       setRegisterOpen(false);
       setSelectedId(values.id);
       await refresh(true);
-      messageApi.success(`设备 ${values.id} 已注册`);
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '设备注册失败'); }
+      messageApi.success(text(`设备 ${values.id} 已注册`, `Device ${values.id} registered`));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('设备注册失败', 'Device registration failed')); }
     finally { setBusy(''); }
   };
 
@@ -270,12 +274,12 @@ export default function DevicePanel({ open, onClose }: Props) {
     if (!selected || selected.id === 'virtual-modbus-1') return;
     setBusy('remove');
     try {
-      const result = await apiJsonResult<unknown>(deviceEndpoints.byId(selected.id), { method: 'DELETE', errorLabel: '移除失败' });
+      const result = await apiJsonResult<unknown>(deviceEndpoints.byId(selected.id), { method: 'DELETE', errorLabel: text('移除失败', 'Failed to remove') });
       if (!result.ok) throw new Error(result.message);
       setSelectedId('virtual-modbus-1');
       await refresh(true);
-      messageApi.success('设备已移除');
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '移除失败'); }
+      messageApi.success(text('设备已移除', 'Device removed'));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('移除失败', 'Failed to remove')); }
     finally { setBusy(''); }
   };
 
@@ -283,20 +287,20 @@ export default function DevicePanel({ open, onClose }: Props) {
 
   // F11：面板头部的时间/状态标签——轮询失败时明确提示数据可能过期，而不是静默展示旧值。
   const freshnessTag = lastSuccessAt === null
-    ? { color: stale ? 'red' : 'default', text: stale ? '设备数据暂不可用' : '等待首次刷新' }
+    ? { color: stale ? 'red' : 'default', text: stale ? text('设备数据暂不可用', 'Device data temporarily unavailable') : text('等待首次刷新', 'Waiting for first refresh') }
     : {
         color: stale ? 'red' : 'green',
-        text: `最后更新 ${new Date(lastSuccessAt).toLocaleTimeString('zh-CN', { hour12: false })}${stale ? ' · 数据可能已过期' : ''}`
+        text: text(`最后更新 ${new Date(lastSuccessAt).toLocaleTimeString('zh-CN', { hour12: false })}${stale ? ' · 数据可能已过期' : ''}`, `Last updated ${new Date(lastSuccessAt).toLocaleTimeString('zh-CN', { hour12: false })}${stale ? ' · Data may be stale' : ''}`)
       };
 
   return (
-    <Modal open={open} onCancel={onClose} footer={null} width="min(1360px, calc(100vw - 32px))" title="设备运行时 · NModbus / Siemens S7 / 标签 / 诊断" destroyOnHidden>
+    <Modal open={open} onCancel={onClose} footer={null} width="min(1360px, calc(100vw - 32px))" title={text('设备运行时 · NModbus / Siemens S7 / 标签 / 诊断', 'Device runtime · NModbus / Siemens S7 / Tags / Diagnostics')} destroyOnHidden>
       {contextHolder}
       <Space style={{ marginBottom: 10 }} wrap>
-        <Button onClick={() => refresh()}>刷新</Button>
+        <Button onClick={() => refresh()}>{text('刷新', 'Refresh')}</Button>
         <Button type="primary" onClick={() => openRegistration('modbus')}>+ Modbus TCP</Button>
         <Button onClick={() => openRegistration('s7')}>+ Siemens S7</Button>
-        <Tag color="blue">设备驱动</Tag><Tag color="purple">批量设备驱动</Tag><Tag color="cyan">强类型标签</Tag><Tag color="gold">质量状态 + 时间戳</Tag>
+        <Tag color="blue">{text('设备驱动', 'Device driver')}</Tag><Tag color="purple">{text('批量设备驱动', 'Batch device driver')}</Tag><Tag color="cyan">{text('强类型标签', 'Strongly typed tags')}</Tag><Tag color="gold">{text('质量状态 + 时间戳', 'Quality status + timestamp')}</Tag>
         <Tag color={freshnessTag.color}>{freshnessTag.text}</Tag>
       </Space>
 
@@ -306,112 +310,112 @@ export default function DevicePanel({ open, onClose }: Props) {
         onRow={(row) => ({ onClick: () => setSelectedId(row.id) })}
         columns={[
           { title: 'ID', dataIndex: 'id', width: 150 },
-          { title: '协议', dataIndex: 'protocol', width: 125 },
-          { title: '连接状态', width: 110, render: (_: unknown, row) => <Tag color={connectionColor[row.connectionState]}>{localizeStatus(row.connectionState)}</Tag> },
-          { title: '轮询频率', width: 82, render: (_: unknown, row) => `${row.stats.actualPollHz.toFixed(1)} Hz` },
-          { title: '批量读取', width: 70, render: (_: unknown, row) => row.stats.batchReadCycles },
-          { title: '往返耗时', width: 86, render: (_: unknown, row) => `${row.diagnostics.lastRoundTripMs.toFixed(1)} 毫秒` },
-          { title: '终端地址', render: (_: unknown, row) => row.endpoint }
+          { title: text('协议', 'Protocol'), dataIndex: 'protocol', width: 125 },
+          { title: text('连接状态', 'Connection state'), width: 110, render: (_: unknown, row) => <Tag color={connectionColor[row.connectionState]}>{localizeStatus(row.connectionState)}</Tag> },
+          { title: text('轮询频率', 'Poll rate'), width: 82, render: (_: unknown, row) => `${row.stats.actualPollHz.toFixed(1)} Hz` },
+          { title: text('批量读取', 'Batch reads'), width: 70, render: (_: unknown, row) => row.stats.batchReadCycles },
+          { title: text('往返耗时', 'Round-trip time'), width: 86, render: (_: unknown, row) => `${row.diagnostics.lastRoundTripMs.toFixed(1)} ${text('毫秒', 'ms')}` },
+          { title: text('终端地址', 'Endpoint'), render: (_: unknown, row) => row.endpoint }
         ]}
       />
 
       {selected ? <div style={{ display: 'grid', gridTemplateColumns: '1.25fr .75fr', gap: 18, marginTop: 14 }}>
         <section>
           <Space wrap style={{ marginBottom: 10 }}>
-            <Button loading={busy === 'connect'} onClick={() => command('connect')}>连接</Button>
-            <Button loading={busy === 'disconnect'} onClick={() => command('disconnect')}>断开</Button>
-            <Button loading={busy === 'readAll'} onClick={readAll}>读取最新数据</Button>
-            {selected.id !== 'virtual-modbus-1' && <Popconfirm title="移除此设备？" onConfirm={removeSelected}><Button danger loading={busy === 'remove'}>移除</Button></Popconfirm>}
-            <Tag color={selected.capabilities.realIo ? 'green' : 'default'}>{selected.capabilities.realIo ? '真实 I/O' : '模拟器'}</Tag>
-            {selected.capabilities.supportsBatchRead && <Tag color="cyan">支持批量读取</Tag>}
+            <Button loading={busy === 'connect'} onClick={() => command('connect')}>{text('连接', 'Connect')}</Button>
+            <Button loading={busy === 'disconnect'} onClick={() => command('disconnect')}>{text('断开', 'Disconnect')}</Button>
+            <Button loading={busy === 'readAll'} onClick={readAll}>{text('读取最新数据', 'Read latest data')}</Button>
+            {selected.id !== 'virtual-modbus-1' && <Popconfirm title={text('移除此设备？', 'Remove this device?')} onConfirm={removeSelected}><Button danger loading={busy === 'remove'}>{text('移除', 'Remove')}</Button></Popconfirm>}
+            <Tag color={selected.capabilities.realIo ? 'green' : 'default'}>{selected.capabilities.realIo ? text('真实 I/O', 'Real I/O') : text('模拟器', 'Simulator')}</Tag>
+            {selected.capabilities.supportsBatchRead && <Tag color="cyan">{text('支持批量读取', 'Supports batch read')}</Tag>}
           </Space>
 
           <div className="robot-stats-grid">
-            <Statistic title="轮询频率（Hz）" value={selected.stats.actualPollHz} precision={1} />
-            <Statistic title="I/O 操作数" value={selected.diagnostics.transactions} />
-            <Statistic title="平均往返耗时（毫秒）" value={selected.diagnostics.averageRoundTripMs} precision={2} />
-            <Statistic title="重连次数" value={selected.stats.reconnectCount} />
+            <Statistic title={text('轮询频率（Hz）', 'Poll rate (Hz)')} value={selected.stats.actualPollHz} precision={1} />
+            <Statistic title={text('I/O 操作数', 'I/O transactions')} value={selected.diagnostics.transactions} />
+            <Statistic title={text('平均往返耗时（毫秒）', 'Avg round-trip (ms)')} value={selected.diagnostics.averageRoundTripMs} precision={2} />
+            <Statistic title={text('重连次数', 'Reconnects')} value={selected.stats.reconnectCount} />
           </div>
 
           <Typography.Text type="secondary">{selected.driver} · {selected.vendor} · {selected.model}</Typography.Text>
-          <Typography.Title level={5}>标签监视</Typography.Title>
+          <Typography.Title level={5}>{text('标签监视', 'Tag monitoring')}</Typography.Title>
           <Table<DeviceTagDefinition>
             size="small" rowKey="id" pagination={{ pageSize: 8, size: 'small' }} dataSource={selected.tags}
             rowClassName={(row) => row.id === selectedTagId ? 'robot-selected-row' : ''}
             onRow={(row) => ({ onClick: () => setSelectedTagId(row.id) })}
             columns={[
-              { title: '标签', dataIndex: 'id', width: 118 },
-              { title: '地址', dataIndex: 'address', width: 130 },
-              { title: '类型', dataIndex: 'dataType', width: 72 },
-              { title: '读 / 写', width: 50, render: (_: unknown, row) => row.writable ? '读写' : '只读' },
-              { title: '数值', width: 115, render: (_: unknown, row) => displayValue(selected.values[row.id]?.value) },
-              { title: '质量状态', width: 90, render: (_: unknown, row) => { const q = selected.values[row.id]?.quality ?? 'Disconnected'; return <Tag color={qualityColor[q]}>{localizeStatus(q)}</Tag>; } },
-              { title: '单位', dataIndex: 'unit', width: 58 },
-              { title: '时间戳', render: (_: unknown, row) => selected.values[row.id]?.timestamp ? new Date(selected.values[row.id].timestamp).toLocaleTimeString('zh-CN') : '—' }
+              { title: text('标签', 'Tag'), dataIndex: 'id', width: 118 },
+              { title: text('地址', 'Address'), dataIndex: 'address', width: 130 },
+              { title: text('类型', 'Type'), dataIndex: 'dataType', width: 72 },
+              { title: text('读 / 写', 'Read / Write'), width: 50, render: (_: unknown, row) => row.writable ? text('读写', 'Read/write') : text('只读', 'Read-only') },
+              { title: text('数值', 'Value'), width: 115, render: (_: unknown, row) => displayValue(selected.values[row.id]?.value) },
+              { title: text('质量状态', 'Quality'), width: 90, render: (_: unknown, row) => { const q = selected.values[row.id]?.quality ?? 'Disconnected'; return <Tag color={qualityColor[q]}>{localizeStatus(q)}</Tag>; } },
+              { title: text('单位', 'Unit'), dataIndex: 'unit', width: 58 },
+              { title: text('时间戳', 'Timestamp'), render: (_: unknown, row) => selected.values[row.id]?.timestamp ? new Date(selected.values[row.id].timestamp).toLocaleTimeString('zh-CN') : '—' }
             ]}
           />
         </section>
 
         <section>
-          <Typography.Title level={5}>通信诊断</Typography.Title>
+          <Typography.Title level={5}>{text('通信诊断', 'Communication diagnostics')}</Typography.Title>
           <div className="robot-stats-grid">
-            <Statistic title="事务数" value={selected.diagnostics.transactions} />
-            <Statistic title="批量读取" value={selected.diagnostics.batchReads} />
-            <Statistic title="批量写入" value={selected.diagnostics.batchWrites} />
-            <Statistic title="最近往返耗时（毫秒）" value={selected.diagnostics.lastRoundTripMs} precision={2} />
+            <Statistic title={text('事务数', 'Transactions')} value={selected.diagnostics.transactions} />
+            <Statistic title={text('批量读取', 'Batch reads')} value={selected.diagnostics.batchReads} />
+            <Statistic title={text('批量写入', 'Batch writes')} value={selected.diagnostics.batchWrites} />
+            <Statistic title={text('最近往返耗时（毫秒）', 'Last round-trip (ms)')} value={selected.diagnostics.lastRoundTripMs} precision={2} />
           </div>
           <Space wrap style={{ margin: '8px 0 14px' }}>
-            <Tag color={selected.stats.hostHeartbeat ? 'green' : 'default'}>主机心跳 {selected.stats.hostHeartbeat ? '1' : '0'}</Tag>
-            <Tag color={selected.stats.deviceHeartbeat ? 'green' : 'default'}>设备心跳 {selected.stats.deviceHeartbeat ? '1' : '0'}</Tag>
-            <Tag>读取错误 {selected.stats.readErrors}</Tag><Tag>写入错误 {selected.stats.writeErrors}</Tag>
+            <Tag color={selected.stats.hostHeartbeat ? 'green' : 'default'}>{text('主机心跳', 'Host heartbeat')} {selected.stats.hostHeartbeat ? '1' : '0'}</Tag>
+            <Tag color={selected.stats.deviceHeartbeat ? 'green' : 'default'}>{text('设备心跳', 'Device heartbeat')} {selected.stats.deviceHeartbeat ? '1' : '0'}</Tag>
+            <Tag>{text('读取错误', 'Read errors')} {selected.stats.readErrors}</Tag><Tag>{text('写入错误', 'Write errors')} {selected.stats.writeErrors}</Tag>
           </Space>
-          {selected.diagnostics.lastProtocolError && <Alert type="error" showIcon title="最近的协议错误" description={selected.diagnostics.lastProtocolError} style={{ marginBottom: 10 }} />}
+          {selected.diagnostics.lastProtocolError && <Alert type="error" showIcon title={text('最近的协议错误', 'Last protocol error')} description={selected.diagnostics.lastProtocolError} style={{ marginBottom: 10 }} />}
 
-          <Typography.Title level={5}>运行时设置</Typography.Title>
+          <Typography.Title level={5}>{text('运行时设置', 'Runtime settings')}</Typography.Title>
           <Form form={settingsForm} layout="vertical" onFinish={saveSettings}>
             <div className="robot-settings-grid">
-              <Form.Item label="轮询间隔（毫秒）" name="pollIntervalMs"><InputNumber min={20} max={60000} style={{ width: '100%' }} /></Form.Item>
-              <Form.Item label="重连延迟（毫秒）" name="reconnectDelayMs"><InputNumber min={100} max={60000} style={{ width: '100%' }} /></Form.Item>
-              <Form.Item label="心跳间隔（毫秒）" name="heartbeatIntervalMs"><InputNumber min={100} max={60000} style={{ width: '100%' }} /></Form.Item>
+              <Form.Item label={text('轮询间隔（毫秒）', 'Poll interval (ms)')} name="pollIntervalMs"><InputNumber min={20} max={60000} style={{ width: '100%' }} /></Form.Item>
+              <Form.Item label={text('重连延迟（毫秒）', 'Reconnect delay (ms)')} name="reconnectDelayMs"><InputNumber min={100} max={60000} style={{ width: '100%' }} /></Form.Item>
+              <Form.Item label={text('心跳间隔（毫秒）', 'Heartbeat interval (ms)')} name="heartbeatIntervalMs"><InputNumber min={100} max={60000} style={{ width: '100%' }} /></Form.Item>
             </div>
-            <Form.Item label="主机心跳标签" name="hostHeartbeatTagId"><Input /></Form.Item>
-            <Form.Item label="设备心跳标签" name="deviceHeartbeatTagId"><Input /></Form.Item>
-            <Button htmlType="submit" loading={busy === 'settings'}>应用设置</Button>
+            <Form.Item label={text('主机心跳标签', 'Host heartbeat tag')} name="hostHeartbeatTagId"><Input /></Form.Item>
+            <Form.Item label={text('设备心跳标签', 'Device heartbeat tag')} name="deviceHeartbeatTagId"><Input /></Form.Item>
+            <Button htmlType="submit" loading={busy === 'settings'}>{text('应用设置', 'Apply settings')}</Button>
           </Form>
 
-          <Typography.Title level={5} style={{ marginTop: 18 }}>手动写入标签</Typography.Title>
+          <Typography.Title level={5} style={{ marginTop: 18 }}>{text('手动写入标签', 'Manual tag write')}</Typography.Title>
           {selectedTag?.writable ? <Form form={writeForm} layout="vertical" onFinish={writeTag}>
-            <Form.Item label="设备标签" name="tagId"><Select options={selected.tags.filter((x) => x.writable).map((x) => ({ value: x.id, label: `${x.id} · ${x.address}` }))} onChange={setSelectedTagId} /></Form.Item>
+            <Form.Item label={text('设备标签', 'Device tag')} name="tagId"><Select options={selected.tags.filter((x) => x.writable).map((x) => ({ value: x.id, label: `${x.id} · ${x.address}` }))} onChange={setSelectedTagId} /></Form.Item>
             <Form.Item label={`Value (${selectedTag.dataType})`} name="value"><Input /></Form.Item>
-            <Button type="primary" htmlType="submit" loading={busy === 'write'}>写入标签</Button>
-          </Form> : <Alert type="info" showIcon title="所选标签为只读" />}
+            <Button type="primary" htmlType="submit" loading={busy === 'write'}>{text('写入标签', 'Write tag')}</Button>
+          </Form> : <Alert type="info" showIcon title={text('所选标签为只读', 'The selected tag is read-only')} />}
           {selected.error && <Alert style={{ marginTop: 10 }} type="error" showIcon title={selected.error} />}
         </section>
-      </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未注册设备。先在左侧填写端点与协议，注册后会出现在这里。" />}
+      </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('尚未注册设备。先在左侧填写端点与协议，注册后会出现在这里。', 'No device registered yet. Fill in the endpoint and protocol on the left; registered devices will appear here.')} />}
 
-      <Modal open={registerOpen} onCancel={() => setRegisterOpen(false)} footer={null} width="min(900px, calc(100vw - 32px))" title="注册真实 PLC 驱动" destroyOnHidden>
+      <Modal open={registerOpen} onCancel={() => setRegisterOpen(false)} footer={null} width="min(900px, calc(100vw - 32px))" title={text('注册真实 PLC 驱动', 'Register a real PLC driver')} destroyOnHidden>
         <Form form={registerForm} layout="vertical" onFinish={registerDevice}>
           <div className="robot-settings-grid">
-            <Form.Item label="驱动" name="kind" rules={[{ required: true }]}><Select options={[{ value: 'modbus', label: 'NModbus · Modbus TCP' }, { value: 's7', label: 'S7.Net Plus · Siemens S7' }]} /></Form.Item>
-            <Form.Item label="设备 ID" name="id" rules={[{ required: true }]}><Input /></Form.Item>
-            <Form.Item label="显示名称" name="name" rules={[{ required: true }]}><Input /></Form.Item>
-            <Form.Item label="主机 / IP" name="host" rules={[{ required: true }]}><Input /></Form.Item>
-            <Form.Item label="端口" name="port"><InputNumber min={1} max={65535} style={{ width: '100%' }} /></Form.Item>
-            <Form.Item label="超时（毫秒）" name="timeoutMs"><InputNumber min={100} max={60000} style={{ width: '100%' }} /></Form.Item>
+            <Form.Item label={text('驱动', 'Driver')} name="kind" rules={[{ required: true }]}><Select options={[{ value: 'modbus', label: 'NModbus · Modbus TCP' }, { value: 's7', label: 'S7.Net Plus · Siemens S7' }]} /></Form.Item>
+            <Form.Item label={text('设备 ID', 'Device ID')} name="id" rules={[{ required: true }]}><Input /></Form.Item>
+            <Form.Item label={text('显示名称', 'Display name')} name="name" rules={[{ required: true }]}><Input /></Form.Item>
+            <Form.Item label={text('主机 / IP', 'Host / IP')} name="host" rules={[{ required: true }]}><Input /></Form.Item>
+            <Form.Item label={text('端口', 'Port')} name="port"><InputNumber min={1} max={65535} style={{ width: '100%' }} /></Form.Item>
+            <Form.Item label={text('超时（毫秒）', 'Timeout (ms)')} name="timeoutMs"><InputNumber min={100} max={60000} style={{ width: '100%' }} /></Form.Item>
             {registerKind === 'modbus' ? <>
-              <Form.Item label="单元 ID" name="unitId"><InputNumber min={0} max={247} style={{ width: '100%' }} /></Form.Item>
-              <Form.Item label="32 位字节序" name="registerOrder"><Select options={['ABCD', 'CDAB', 'BADC', 'DCBA'].map((x) => ({ value: x, label: x }))} /></Form.Item>
+              <Form.Item label={text('单元 ID', 'Unit ID')} name="unitId"><InputNumber min={0} max={247} style={{ width: '100%' }} /></Form.Item>
+              <Form.Item label={text('32 位字节序', '32-bit byte order')} name="registerOrder"><Select options={['ABCD', 'CDAB', 'BADC', 'DCBA'].map((x) => ({ value: x, label: x }))} /></Form.Item>
             </> : <>
-              <Form.Item label="CPU 类型" name="cpuType"><Select options={['S7200', 'S7300', 'S7400', 'S71200', 'S71500'].map((x) => ({ value: x, label: x }))} /></Form.Item>
-              <Form.Item label="机架" name="rack"><InputNumber min={0} max={7} style={{ width: '100%' }} /></Form.Item>
-              <Form.Item label="插槽" name="slot"><InputNumber min={0} max={31} style={{ width: '100%' }} /></Form.Item>
+              <Form.Item label={text('CPU 类型', 'CPU type')} name="cpuType"><Select options={['S7200', 'S7300', 'S7400', 'S71200', 'S71500'].map((x) => ({ value: x, label: x }))} /></Form.Item>
+              <Form.Item label={text('机架', 'Rack')} name="rack"><InputNumber min={0} max={7} style={{ width: '100%' }} /></Form.Item>
+              <Form.Item label={text('插槽', 'Slot')} name="slot"><InputNumber min={0} max={31} style={{ width: '100%' }} /></Form.Item>
             </>}
           </div>
-          <Form.Item label="标签映射 JSON" name="tagsJson" rules={[{ required: true }]} extra={registerKind === 'modbus' ? '地址示例：C:0 / DI:0 / HR:0 / IR:0，索引从 0 开始。' : '地址示例：DB10.DBX0.0 / DB10.DBW2 / DB10.DBD4 / M10.0 / MW20 / MD24。'}>
+          <Form.Item label={text('标签映射 JSON', 'Tag mapping JSON')} name="tagsJson" rules={[{ required: true }]} extra={registerKind === 'modbus' ? text('地址示例：C:0 / DI:0 / HR:0 / IR:0，索引从 0 开始。', 'Example addresses: C:0 / DI:0 / HR:0 / IR:0; indexes start at 0.') : text('地址示例：DB10.DBX0.0 / DB10.DBW2 / DB10.DBD4 / M10.0 / MW20 / MD24。', 'Example addresses: DB10.DBX0.0 / DB10.DBW2 / DB10.DBD4 / M10.0 / MW20 / MD24.')}>
             <Input.TextArea rows={15} spellCheck={false} />
           </Form.Item>
-          <Alert type="info" showIcon style={{ marginBottom: 12 }} title="标签 ID 是工作流接口约定" description="只要 trigger / resultOk / resultX 等标签 ID 保持不变，之后可以调整协议地址而无需修改工作流节点。" />
-          <Button type="primary" htmlType="submit" loading={busy === 'register'}>注册驱动</Button>
+          <Alert type="info" showIcon style={{ marginBottom: 12 }} title={text('标签 ID 是工作流接口约定', 'Tag IDs are the workflow interface contract')} description={text('只要 trigger / resultOk / resultX 等标签 ID 保持不变，之后可以调整协议地址而无需修改工作流节点。', 'As long as tag IDs such as trigger / resultOk / resultX stay unchanged, protocol addresses can be adjusted later without modifying workflow nodes.')} />
+          <Button type="primary" htmlType="submit" loading={busy === 'register'}>{text('注册驱动', 'Register driver')}</Button>
         </Form>
       </Modal>
     </Modal>

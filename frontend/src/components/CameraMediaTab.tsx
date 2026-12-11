@@ -9,6 +9,7 @@ import type {
   MediaCollectionDescriptor, MediaItemDescriptor, MediaLibraryStatus,
   MediaLinkedSourceDescriptor, MediaIntegrityReport
 } from '../domain/types';
+import { useI18n } from '../i18n/provider';
 import { media } from '../services/endpoints';
 import { formatBytes, labelColor, labelText } from './cameraPanelShared';
 
@@ -108,6 +109,8 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
     mediaItems, mediaPage, setMediaPage, mediaPageSize, setMediaPageSize, mediaTotal, refreshMedia,
     resetMediaFilters, setSelectedMedia, selectedMedia, onCopyMessage, applyMediaAsFileCameraSource,
   } = props;
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const directoryInputRef = useRef<HTMLInputElement>(null);
   const manifestInputRef = useRef<HTMLInputElement>(null);
   const directoryFilesRef = useRef<File[]>([]);
@@ -148,12 +151,12 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
     setUploadFiles([]);
     const ignored = candidates.length - images.length;
     const notices = [
-      accepted.length ? `已选择 ${accepted.length} 张图片，将分 ${Math.ceil(accepted.length / maxBatchFiles)} 批上传` : '没有可加入的新图片',
-      ignored ? `忽略 ${ignored} 个非图片文件` : '',
-      duplicates ? `忽略 ${duplicates} 张重复图片` : '',
-      oversized ? `${oversized} 张超过单图大小限制` : ''
+      accepted.length ? text(`已选择 ${accepted.length} 张图片，将分 ${Math.ceil(accepted.length / maxBatchFiles)} 批上传`, `Selected ${accepted.length} images, uploading in ${Math.ceil(accepted.length / maxBatchFiles)} batches`) : text('没有可加入的新图片', 'No new images to add'),
+      ignored ? text(`忽略 ${ignored} 个非图片文件`, `Ignored ${ignored} non-image files`) : '',
+      duplicates ? text(`忽略 ${duplicates} 张重复图片`, `Ignored ${duplicates} duplicate images`) : '',
+      oversized ? text(`${oversized} 张超过单图大小限制`, `${oversized} exceed the per-image size limit`) : ''
     ].filter(Boolean);
-    setSelectionNotice(notices.join('；') + '。');
+    setSelectionNotice(notices.join(text('；', '; ')) + text('。', '.'));
     if (directoryInputRef.current) directoryInputRef.current.value = '';
   };
 
@@ -203,7 +206,7 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
       await navigator.clipboard?.writeText(value);
       onCopyMessage?.(successMessage);
     } catch {
-      onCopyMessage?.(`已就绪：${value}`);
+      onCopyMessage?.(text(`已就绪：${value}`, `Ready: ${value}`));
     }
   };
 
@@ -236,23 +239,23 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
   return (
     <>
       <div className="media-header-bar">
-        <Typography.Title level={5} style={{ margin: 0 }}>媒体库</Typography.Title>
+        <Typography.Title level={5} style={{ margin: 0 }}>{text('媒体库', 'Media library')}</Typography.Title>
         <Space wrap>
-          <Tag color="blue">{mediaStatus?.collectionCount ?? collections.length} 个集合</Tag>
-          <Tag>{mediaStatus?.itemCount ?? 0} 张图像</Tag>
-          <Tag color="red">{mediaStatus?.ngItemCount ?? 0} 个 NG</Tag>
+          <Tag color="blue">{mediaStatus?.collectionCount ?? collections.length} {text('个集合', 'collections')}</Tag>
+          <Tag>{mediaStatus?.itemCount ?? 0} {text('张图像', 'images')}</Tag>
+          <Tag color="red">{mediaStatus?.ngItemCount ?? 0} {text('个 NG', 'NG items')}</Tag>
           <Tag>{formatBytes(mediaStatus?.totalBytes ?? 0)} / {formatBytes(mediaStatus?.maxLibraryBytes ?? 0)}</Tag>
         </Space>
       </div>
 
       {/* 集合快捷导航栏：一键筛选集合，并同步默认上传目标集合 */}
-      <div className="media-collection-bar" role="navigation" aria-label="集合快捷筛选">
+      <div className="media-collection-bar" role="navigation" aria-label={text('集合快捷筛选', 'Collection quick filter')}>
         <Button
           size="small"
           type={!mediaCollection ? 'primary' : 'default'}
           onClick={() => selectCollectionChip(undefined)}
         >
-          全部 ({mediaStatus?.itemCount ?? mediaTotal})
+          {text('全部', 'All')} ({mediaStatus?.itemCount ?? mediaTotal})
         </Button>
         {collections.map((col) => (
           <Button
@@ -271,60 +274,60 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
       {/* 筛选栏 */}
       <div className="media-filter-row">
         <Input
-          aria-label="搜索媒体文件名"
+          aria-label={text('搜索媒体文件名', 'Search media file names')}
           allowClear
-          placeholder="搜索文件名或路径"
+          placeholder={text('搜索文件名或路径', 'Search file name or path')}
           value={mediaSearch}
           onChange={(event) => setMediaSearch(event.target.value)}
           onPressEnter={triggerQuery}
         />
         <Select
-          aria-label="筛选集合"
+          aria-label={text('筛选集合', 'Filter by collection')}
           allowClear
-          placeholder="全部集合"
+          placeholder={text('全部集合', 'All collections')}
           value={mediaCollection}
           onChange={setMediaCollection}
           options={collections.map((x) => ({ value: x.name, label: `${x.name} (${x.itemCount})` }))}
         />
         <Select
-          aria-label="筛选标签"
+          aria-label={text('筛选标签', 'Filter by label')}
           allowClear
-          placeholder="全部标签"
+          placeholder={text('全部标签', 'All labels')}
           value={mediaLabel}
           onChange={setMediaLabel}
           options={['Unlabeled', 'OK', 'NG', 'Review'].map((x) => ({ value: x, label: labelText[x] }))}
         />
         <InputNumber
-          aria-label="最小宽度"
+          aria-label={text('最小宽度', 'Minimum width')}
           min={1}
           max={100000}
-          placeholder="最小宽"
+          placeholder={text('最小宽', 'Min width')}
           value={mediaMinWidth}
           onChange={(value) => setMediaMinWidth(value == null ? undefined : Number(value))}
         />
         <InputNumber
-          aria-label="最大宽度"
+          aria-label={text('最大宽度', 'Maximum width')}
           min={1}
           max={100000}
-          placeholder="最大宽"
+          placeholder={text('最大宽', 'Max width')}
           value={mediaMaxWidth}
           onChange={(value) => setMediaMaxWidth(value == null ? undefined : Number(value))}
         />
-        <Input aria-label="修改日期起点" type="date" value={mediaModifiedAfter} onChange={(event) => setMediaModifiedAfter(event.target.value)} />
-        <Input aria-label="修改日期终点" type="date" value={mediaModifiedBefore} onChange={(event) => setMediaModifiedBefore(event.target.value)} />
+        <Input aria-label={text('修改日期起点', 'Modified after')} type="date" value={mediaModifiedAfter} onChange={(event) => setMediaModifiedAfter(event.target.value)} />
+        <Input aria-label={text('修改日期终点', 'Modified before')} type="date" value={mediaModifiedBefore} onChange={(event) => setMediaModifiedBefore(event.target.value)} />
         <Space size={4}>
-          <Button type="primary" ghost onClick={triggerQuery}>扫描</Button>
+          <Button type="primary" ghost onClick={triggerQuery}>{text('扫描', 'Scan')}</Button>
           {resetMediaFilters && (
-            <Button disabled={!hasFilters} onClick={resetMediaFilters}>重置</Button>
+            <Button disabled={!hasFilters} onClick={resetMediaFilters}>{text('重置', 'Reset')}</Button>
           )}
         </Space>
       </div>
 
       {/* 批量操作栏 */}
       <Space wrap style={{ marginBottom: 8 }}>
-        <Tag>{selectedMediaPaths.length} 项已选</Tag>
+        <Tag>{selectedMediaPaths.length} {text('项已选', 'selected')}</Tag>
         <Select
-          aria-label="批量标签"
+          aria-label={text('批量标签', 'Bulk label')}
           style={{ width: 110 }}
           value={bulkLabel}
           onChange={setBulkLabel}
@@ -336,14 +339,14 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
           loading={busy === 'media-bulk'}
           onClick={() => void runBulk('relabel', { targetLabel: bulkLabel })}
         >
-          改标签
+          {text('改标签', 'Relabel')}
         </Button>
         <Select
-          aria-label="目标集合"
+          aria-label={text('目标集合', 'Target collection')}
           showSearch
           allowClear
           style={{ width: 165 }}
-          placeholder="选择目标集合"
+          placeholder={text('选择目标集合', 'Select target collection')}
           value={bulkCollection}
           onChange={setBulkCollection}
           options={collections.map((x) => ({ value: x.name, label: x.name }))}
@@ -354,15 +357,15 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
           loading={busy === 'media-bulk'}
           onClick={() => void runBulk('move', { targetCollection: bulkCollection?.trim() })}
         >
-          移动到集合
+          {text('移动到集合', 'Move to collection')}
         </Button>
         <Popconfirm
-          title={`删除选中的 ${selectedMediaPaths.length} 个媒体项？`}
-          okText="删除"
-          cancelText="取消"
+          title={text(`删除选中的 ${selectedMediaPaths.length} 个媒体项？`, `Delete ${selectedMediaPaths.length} selected media items?`)}
+          okText={text('删除', 'Delete')}
+          cancelText={text('取消', 'Cancel')}
           onConfirm={() => void runBulk('delete', {})}
         >
-          <Button size="small" danger disabled={selectedMediaPaths.length === 0} loading={busy === 'media-bulk'}>批量删除</Button>
+          <Button size="small" danger disabled={selectedMediaPaths.length === 0} loading={busy === 'media-bulk'}>{text('批量删除', 'Bulk delete')}</Button>
         </Popconfirm>
       </Space>
 
@@ -382,7 +385,7 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
           size: 'small',
           showSizeChanger: true,
           pageSizeOptions: [20, 50, 100],
-          showTotal: (total) => `共 ${total} 项`,
+          showTotal: (total) => text(`共 ${total} 项`, `${total} items`),
           onChange: (page, pageSize) => {
             setMediaPage(page);
             setMediaPageSize(pageSize);
@@ -392,27 +395,27 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
         onRow={(row) => ({ onClick: () => setSelectedMedia(row) })}
         rowClassName={(row) => row.relativePath === selectedMedia?.relativePath ? 'camera-selected-row' : ''}
         columns={[
-          { title: '预览', width: 70, render: (_: unknown, row) => <img className="media-thumbnail" src={media.thumbnail(row.relativePath)} loading="lazy" alt={row.name} /> },
-          { title: '标签', dataIndex: 'label', width: 86, render: (value: string) => <Tag color={labelColor[value]}>{labelText[value] ?? value}</Tag> },
-          { title: '图像', dataIndex: 'name', ellipsis: true },
-          { title: '集合', dataIndex: 'collection', width: 110 },
-          { title: '尺寸', width: 100, render: (_: unknown, row) => row.width && row.height ? `${row.width}×${row.height}` : '—' },
-          { title: '大小', width: 85, render: (_: unknown, row) => formatBytes(row.bytes) },
-          { title: '来源', width: 110, render: (_: unknown, row) => <span title={row.originPath ?? ''}>{row.sourceKind ?? '媒体库'}</span> },
+          { title: text('预览', 'Preview'), width: 70, render: (_: unknown, row) => <img className="media-thumbnail" src={media.thumbnail(row.relativePath)} loading="lazy" alt={row.name} /> },
+          { title: text('标签', 'Label'), dataIndex: 'label', width: 86, render: (value: string) => <Tag color={labelColor[value]}>{labelText[value] ?? value}</Tag> },
+          { title: text('图像', 'Image'), dataIndex: 'name', ellipsis: true },
+          { title: text('集合', 'Collection'), dataIndex: 'collection', width: 110 },
+          { title: text('尺寸', 'Dimensions'), width: 100, render: (_: unknown, row) => row.width && row.height ? `${row.width}×${row.height}` : '—' },
+          { title: text('大小', 'Size'), width: 85, render: (_: unknown, row) => formatBytes(row.bytes) },
+          { title: text('来源', 'Source'), width: 110, render: (_: unknown, row) => <span title={row.originPath ?? ''}>{row.sourceKind ?? text('媒体库', 'Media library')}</span> },
           {
-            title: '留证', width: 118, render: (_: unknown, row) => row.sha256
-              ? <Tag color={row.duplicateOf ? 'gold' : 'green'} title={row.sha256}>{row.duplicateOf ? '重复内容' : row.sha256.slice(0, 10)}</Tag>
-              : <Tag>待扫描</Tag>
+            title: text('留证', 'Evidence'), width: 118, render: (_: unknown, row) => row.sha256
+              ? <Tag color={row.duplicateOf ? 'gold' : 'green'} title={row.sha256}>{row.duplicateOf ? text('重复内容', 'Duplicate content') : row.sha256.slice(0, 10)}</Tag>
+              : <Tag>{text('待扫描', 'Pending scan')}</Tag>
           },
           {
             title: '', width: 72, render: (_: unknown, row) => (
               <Popconfirm
-                title="确定删除此媒体项吗？"
-                okText="删除"
-                cancelText="取消"
+                title={text('确定删除此媒体项吗？', 'Delete this media item?')}
+                okText={text('删除', 'Delete')}
+                cancelText={text('取消', 'Cancel')}
                 onConfirm={(event) => { event?.stopPropagation(); void deleteMedia(row); }}
               >
-                <Button size="small" danger loading={busy === `delete:${row.relativePath}`} onClick={(event) => event.stopPropagation()}>删除</Button>
+                <Button size="small" danger loading={busy === `delete:${row.relativePath}`} onClick={(event) => event.stopPropagation()}>{text('删除', 'Delete')}</Button>
               </Popconfirm>
             )
           }
@@ -422,7 +425,7 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
       {/* 高清原图预览 + 元信息 + 单图快捷操作 */}
       <div className="media-preview-panel">
         <div className="media-preview-title">
-          <strong>{selectedMedia ? selectedMedia.name : '所选媒体'}</strong>
+          <strong>{selectedMedia ? selectedMedia.name : text('所选媒体', 'Selected media')}</strong>
           <span>{selectedMedia?.source ?? '—'}</span>
         </div>
         {selectedMedia && selectedPreviewSrc ? (
@@ -433,27 +436,27 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
               alt={selectedMedia.name}
               onError={() => { if (!previewFallback) setPreviewFallback(true); }}
               onClick={() => setLightboxOpen(true)}
-              title="点击查看大图"
+              title={text('点击查看大图', 'Click to view full size')}
             />
             {previewFallback && (
               <Alert
                 type="info"
                 showIcon
                 style={{ marginTop: 8 }}
-                title="当前格式浏览器无法直接解码原图，已自动切换为归一化缩略图预览（可点击“下载原图”获取原始文件）。"
+                title={text('当前格式浏览器无法直接解码原图，已自动切换为归一化缩略图预览（可点击“下载原图”获取原始文件）。', 'The browser cannot decode the original image in this format, so a normalized thumbnail preview is shown instead (use "Download original" to get the original file).')}
               />
             )}
             <div className="media-meta-strip">
-              <span>尺寸：{selectedMedia.width && selectedMedia.height ? `${selectedMedia.width} × ${selectedMedia.height}` : '未索引'}</span>
-              <span>大小：{formatBytes(selectedMedia.bytes)}</span>
-              {selectedMedia.channels ? <span>通道/位深：{selectedMedia.channels}ch · {selectedMedia.bitDepth ?? '?'}bit</span> : null}
-              <span>修改时间：{new Date(selectedMedia.modifiedAt).toLocaleString()}</span>
-              {selectedMedia.sha256 ? <span title={selectedMedia.sha256}>SHA-256：{selectedMedia.sha256.slice(0, 12)}…</span> : null}
+              <span>{text('尺寸：', 'Dimensions: ')}{selectedMedia.width && selectedMedia.height ? `${selectedMedia.width} × ${selectedMedia.height}` : text('未索引', 'Not indexed')}</span>
+              <span>{text('大小：', 'Size: ')}{formatBytes(selectedMedia.bytes)}</span>
+              {selectedMedia.channels ? <span>{text('通道/位深：', 'Channels/bit depth: ')}{selectedMedia.channels}ch · {selectedMedia.bitDepth ?? '?'}bit</span> : null}
+              <span>{text('修改时间：', 'Modified: ')}{new Date(selectedMedia.modifiedAt).toLocaleString()}</span>
+              {selectedMedia.sha256 ? <span title={selectedMedia.sha256}>{text('SHA-256：', 'SHA-256: ')}{selectedMedia.sha256.slice(0, 12)}…</span> : null}
             </div>
             <Space wrap style={{ marginTop: 8 }}>
               <Tag color={labelColor[selectedMedia.label]}>{labelText[selectedMedia.label] ?? selectedMedia.label}</Tag>
               <Select
-                aria-label="修改当前图像标签"
+                aria-label={text('修改当前图像标签', 'Edit current image label')}
                 size="small"
                 style={{ width: 105 }}
                 value={selectedMedia.label}
@@ -461,23 +464,23 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                 onChange={(targetLabel) => void bulkUpdateMedia([selectedMedia.relativePath], 'relabel', { targetLabel })}
                 options={['Unlabeled', 'OK', 'NG', 'Review'].map((x) => ({ value: x, label: labelText[x] }))}
               />
-              <Button size="small" onClick={() => setLightboxOpen(true)}>查看大图</Button>
-              <Button size="small" href={media.preview(selectedMedia.relativePath)} download={selectedMedia.name}>下载原图</Button>
-              <Button size="small" onClick={() => void copyText(selectedMedia.source, '已复制 media:// 引用')}>复制引用</Button>
-              <Button size="small" onClick={() => { setRenameText(selectedMedia.name); setRenaming((v) => !v); }}>重命名</Button>
+              <Button size="small" onClick={() => setLightboxOpen(true)}>{text('查看大图', 'View full size')}</Button>
+              <Button size="small" href={media.preview(selectedMedia.relativePath)} download={selectedMedia.name}>{text('下载原图', 'Download original')}</Button>
+              <Button size="small" onClick={() => void copyText(selectedMedia.source, text('已复制 media:// 引用', 'media:// reference copied'))}>{text('复制引用', 'Copy reference')}</Button>
+              <Button size="small" onClick={() => { setRenameText(selectedMedia.name); setRenaming((v) => !v); }}>{text('重命名', 'Rename')}</Button>
               <Button size="small" type="primary" ghost onClick={() => applyMediaAsFileCameraSource(selectedMedia.source)}>
-                用作文件相机来源
+                {text('用作文件相机来源', 'Use as file camera source')}
               </Button>
             </Space>
             {renaming && (
               <Space style={{ marginTop: 8 }} wrap>
                 <Input
-                  aria-label="新文件名"
+                  aria-label={text('新文件名', 'New file name')}
                   size="small"
                   style={{ width: 220 }}
                   value={renameText}
                   onChange={(event) => setRenameText(event.target.value)}
-                  placeholder="输入包含扩展名的新文件名"
+                  placeholder={text('输入包含扩展名的新文件名', 'Enter a new file name including extension')}
                 />
                 <Button
                   size="small"
@@ -489,14 +492,14 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                     if (result && result.succeeded > 0) setRenaming(false);
                   }}
                 >
-                  确认重命名
+                  {text('确认重命名', 'Confirm rename')}
                 </Button>
-                <Button size="small" onClick={() => setRenaming(false)}>取消</Button>
+                <Button size="small" onClick={() => setRenaming(false)}>{text('取消', 'Cancel')}</Button>
               </Space>
             )}
           </>
         ) : (
-          <div className="media-preview-empty">点击上方列表中的图像，即可查看高清原图与元信息</div>
+          <div className="media-preview-empty">{text('点击上方列表中的图像，即可查看高清原图与元信息', 'Click an image in the list above to view the full-size original and metadata')}</div>
         )}
       </div>
 
@@ -507,15 +510,15 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
         items={[
           {
             key: 'import',
-            label: `导入图像与新建集合${pendingImportCount ? `（待导入 ${pendingImportCount} 项）` : ''}`,
+            label: text(`导入图像与新建集合${pendingImportCount ? `（待导入 ${pendingImportCount} 项）` : ''}`, `Import images & new collections${pendingImportCount ? ` (${pendingImportCount} pending)` : ''}`),
             children: (
               <>
                 <div className="media-create-row">
-                  <Input value={newCollection} onChange={(e) => setNewCollection(e.target.value)} placeholder="新建集合名称" onPressEnter={createCollection} />
-                  <Button loading={busy === 'create-collection'} onClick={createCollection}>创建集合</Button>
+                  <Input value={newCollection} onChange={(e) => setNewCollection(e.target.value)} placeholder={text('新建集合名称', 'New collection name')} onPressEnter={createCollection} />
+                  <Button loading={busy === 'create-collection'} onClick={createCollection}>{text('创建集合', 'Create collection')}</Button>
                 </div>
                 <div className="media-upload-grid">
-                  <Select value={uploadCollection} onChange={setUploadCollection} options={collections.map((x) => ({ value: x.name, label: x.name }))} placeholder="选择目标集合" />
+                  <Select value={uploadCollection} onChange={setUploadCollection} options={collections.map((x) => ({ value: x.name, label: x.name }))} placeholder={text('选择目标集合', 'Select target collection')} />
                   <Select value={uploadLabel} onChange={setUploadLabel} options={['Unlabeled', 'OK', 'NG', 'Review'].map((x) => ({ value: x, label: labelText[x] }))} />
                 </div>
                 <Upload.Dragger
@@ -527,8 +530,8 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                   onChange={({ fileList }) => chooseFiles(fileList)}
                   onRemove={(file) => { setUploadFiles((list) => list.filter((x) => x.uid !== file.uid)); return true; }}
                 >
-                  <p>将图像拖到此处，或点击选择文件</p>
-                  <p className="ant-upload-hint">导入的图像将保存在服务端配置的媒体根目录中。</p>
+                  <p>{text('将图像拖到此处，或点击选择文件', 'Drag images here, or click to select files')}</p>
+                  <p className="ant-upload-hint">{text('导入的图像将保存在服务端配置的媒体根目录中。', 'Imported images are stored in the media root configured on the server.')}</p>
                 </Upload.Dragger>
                 <input
                   {...directoryAttributes}
@@ -540,14 +543,14 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                   onChange={(event) => chooseDirectory(event.currentTarget.files)}
                 />
                 <Space style={{ marginTop: 8 }} wrap>
-                  <Button onClick={() => directoryInputRef.current?.click()}>选择文件夹</Button>
+                  <Button onClick={() => directoryInputRef.current?.click()}>{text('选择文件夹', 'Choose folder')}</Button>
                   <Button
                     type="primary"
                     disabled={!uploadCollection || pendingImportCount === 0}
                     loading={busy === 'media-import'}
                     onClick={() => void runImport()}
                   >
-                    导入 {pendingImportCount || ''} 张图像
+                    {text('导入', 'Import')} {pendingImportCount || ''} {text('张图像', 'images')}
                   </Button>
                 </Space>
                 {selectionNotice && <div role="status" style={{ marginTop: 6, fontSize: 12, color: 'var(--vs-text-4)' }}>{selectionNotice}</div>}
@@ -555,7 +558,7 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                   <Progress
                     percent={Math.round(importProgress.completed / Math.max(1, importProgress.total) * 100)}
                     status="active"
-                    format={() => `${importProgress.completed}/${importProgress.total} · 批次 ${importProgress.batch}/${importProgress.totalBatches}`}
+                    format={() => text(`${importProgress.completed}/${importProgress.total} · 批次 ${importProgress.batch}/${importProgress.totalBatches}`, `${importProgress.completed}/${importProgress.total} · batch ${importProgress.batch}/${importProgress.totalBatches}`)}
                     style={{ marginTop: 8 }}
                   />
                 )}
@@ -564,18 +567,18 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
           },
           {
             key: 'linked',
-            label: `引用服务端目录（免复制在线浏览 · ${linkedSources.length} 个）`,
+            label: text(`引用服务端目录（免复制在线浏览 · ${linkedSources.length} 个）`, `Referenced server directories (browse in place · ${linkedSources.length})`),
             children: (
               <>
                 <Alert
                   type="info"
                   showIcon
-                  title="只保存目录引用，不复制图片"
-                  description="目录必须位于服务器授权可读范围内。保存后可直接在此处分页浏览缩略图与原图，也可在 image.load 节点路径候选中直接选用。"
+                  title={text('只保存目录引用，不复制图片', 'Only directory references are saved; images are not copied')}
+                  description={text('目录必须位于服务器授权可读范围内。保存后可直接在此处分页浏览缩略图与原图，也可在 image.load 节点路径候选中直接选用。', 'The directory must be within the server-authorized readable scope. After saving you can browse thumbnails and originals page by page here, and pick them directly in image.load path candidates.')}
                 />
                 <div className="media-upload-grid media-linked-source-fields" style={{ marginTop: 8 }}>
-                  <Input value={linkedDirectoryName} onChange={(event) => setLinkedDirectoryName(event.target.value)} placeholder="引用名称（如 train-ng）" />
-                  <Input value={linkedDirectoryPath} onChange={(event) => setLinkedDirectoryPath(event.target.value)} placeholder="服务端绝对目录，例如 D:\Pictures\TRAIN" />
+                  <Input value={linkedDirectoryName} onChange={(event) => setLinkedDirectoryName(event.target.value)} placeholder={text('引用名称（如 train-ng）', 'Reference name (e.g. train-ng)')} />
+                  <Input value={linkedDirectoryPath} onChange={(event) => setLinkedDirectoryPath(event.target.value)} placeholder={text('服务端绝对目录，例如 D:\\Pictures\\TRAIN', 'Absolute server directory, e.g. D:\\Pictures\\TRAIN')} />
                 </div>
                 <Button
                   style={{ marginTop: 8 }}
@@ -583,7 +586,7 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                   disabled={!linkedDirectoryName.trim() || !linkedDirectoryPath.trim()}
                   onClick={() => void linkDirectory()}
                 >
-                  保存只读目录引用
+                  {text('保存只读目录引用', 'Save read-only directory reference')}
                 </Button>
                 {linkedSources.map((source) => (
                   <div key={source.name} className={`media-linked-source-row${browsingLinkedName === source.name ? ' is-active' : ''}`}>
@@ -591,8 +594,8 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                       <strong>{source.name}</strong>
                       <span>{source.path}</span>
                       <small>
-                        {source.itemCount} 张图像 · {formatBytes(source.totalBytes)}
-                        {source.authorizedBy ? ` · 由 ${source.authorizedBy} 授权` : ''}
+                        {source.itemCount} {text('张图像', 'images')} · {formatBytes(source.totalBytes)}
+                        {source.authorizedBy ? text(` · 由 ${source.authorizedBy} 授权`, ` · authorized by ${source.authorizedBy}`) : ''}
                       </small>
                     </div>
                     <Space size={6}>
@@ -602,16 +605,16 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                           type={browsingLinkedName === source.name ? 'primary' : 'default'}
                           onClick={() => void browseLinkedSource(source.name, 1, linkedItemsPageSize, '')}
                         >
-                          浏览图片
+                          {text('浏览图片', 'Browse images')}
                         </Button>
                       )}
                       <Popconfirm
-                        title="移除目录引用？原始文件不会删除。"
-                        okText="移除"
-                        cancelText="取消"
+                        title={text('移除目录引用？原始文件不会删除。', 'Remove directory reference? Original files are kept.')}
+                        okText={text('移除', 'Remove')}
+                        cancelText={text('取消', 'Cancel')}
                         onConfirm={() => unlinkDirectory(source.name)}
                       >
-                        <Button size="small" danger loading={busy === `media-unlink:${source.name}`}>移除引用</Button>
+                        <Button size="small" danger loading={busy === `media-unlink:${source.name}`}>{text('移除引用', 'Remove reference')}</Button>
                       </Popconfirm>
                     </Space>
                   </div>
@@ -620,22 +623,22 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                 {browsingLinkedName && browseLinkedSource && (
                   <div className="media-linked-browser">
                     <div className="media-linked-browser-head">
-                      <strong>服务端目录浏览：{browsingLinkedName}</strong>
+                      <strong>{text('服务端目录浏览：', 'Server directory browse: ')}{browsingLinkedName}</strong>
                       <Space size={6}>
                         <Input
-                          aria-label="搜索引用目录文件名"
+                          aria-label={text('搜索引用目录文件名', 'Search referenced directory file names')}
                           size="small"
                           allowClear
                           style={{ width: 200 }}
-                          placeholder="按文件名过滤"
+                          placeholder={text('按文件名过滤', 'Filter by file name')}
                           value={linkedItemsSearch}
                           onChange={(event) => setLinkedItemsSearch?.(event.target.value)}
                           onPressEnter={() => void browseLinkedSource(browsingLinkedName, 1, linkedItemsPageSize, linkedItemsSearch)}
                         />
                         <Button size="small" loading={linkedItemsLoading} onClick={() => void browseLinkedSource(browsingLinkedName, 1, linkedItemsPageSize, linkedItemsSearch)}>
-                          搜索
+                          {text('搜索', 'Search')}
                         </Button>
-                        <Button size="small" onClick={() => setBrowsingLinkedName?.(undefined)}>关闭</Button>
+                        <Button size="small" onClick={() => setBrowsingLinkedName?.(undefined)}>{text('关闭', 'Close')}</Button>
                       </Space>
                     </div>
                     <Table<MediaItemDescriptor>
@@ -649,14 +652,14 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                         pageSize: linkedItemsPageSize,
                         total: linkedItemsTotal,
                         size: 'small',
-                        showTotal: (total) => `共 ${total} 张`,
+                        showTotal: (total) => text(`共 ${total} 张`, `${total} images`),
                         onChange: (page, pageSize) => void browseLinkedSource(browsingLinkedName, page, pageSize, linkedItemsSearch)
                       }}
                       onRow={(row) => ({ onClick: () => setSelectedLinkedItem?.(row) })}
                       rowClassName={(row) => row.relativePath === selectedLinkedItem?.relativePath ? 'camera-selected-row' : ''}
                       columns={[
                         {
-                          title: '预览', width: 68,
+                          title: text('预览', 'Preview'), width: 68,
                           render: (_: unknown, row) => (
                             <img
                               className="media-thumbnail"
@@ -666,8 +669,8 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                             />
                           )
                         },
-                        { title: '相对路径', dataIndex: 'relativePath', ellipsis: true },
-                        { title: '大小', width: 85, render: (_: unknown, row) => formatBytes(row.bytes) },
+                        { title: text('相对路径', 'Relative path'), dataIndex: 'relativePath', ellipsis: true },
+                        { title: text('大小', 'Size'), width: 85, render: (_: unknown, row) => formatBytes(row.bytes) },
                         {
                           title: '', width: 110,
                           render: (_: unknown, row) => (
@@ -675,10 +678,10 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                               size="small"
                               onClick={(event) => {
                                 event.stopPropagation();
-                                void copyText(row.source, '已复制服务端文件路径（可用于 image.load）');
+                                void copyText(row.source, text('已复制服务端文件路径（可用于 image.load）', 'Server file path copied (usable in image.load)'));
                               }}
                             >
-                              复制路径
+                              {text('复制路径', 'Copy path')}
                             </Button>
                           )
                         }
@@ -697,11 +700,11 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                           onError={() => { if (!linkedPreviewFallback) setLinkedPreviewFallback(true); }}
                         />
                         <Space wrap style={{ marginTop: 8 }}>
-                          <Button size="small" onClick={() => void copyText(selectedLinkedItem.source, '已复制服务端文件路径（可用于 image.load）')}>
-                            复制路径（用于 image.load）
+                          <Button size="small" onClick={() => void copyText(selectedLinkedItem.source, text('已复制服务端文件路径（可用于 image.load）', 'Server file path copied (usable in image.load)'))}>
+                            {text('复制路径（用于 image.load）', 'Copy path (for image.load)')}
                           </Button>
                           <Button size="small" href={media.linkedSourcePreview(browsingLinkedName, selectedLinkedItem.relativePath)} download={selectedLinkedItem.name}>
-                            下载原图
+                            {text('下载原图', 'Download original')}
                           </Button>
                         </Space>
                       </div>
@@ -713,11 +716,11 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
           },
           {
             key: 'integrity',
-            label: '清单留证与完整性维护',
+            label: text('清单留证与完整性维护', 'Manifest evidence & integrity maintenance'),
             children: (
               <>
                 <Space wrap style={{ marginBottom: 8 }}>
-                  <Button loading={busy === 'media-manifest'} onClick={() => void downloadManifest()}>生成快照清单</Button>
+                  <Button loading={busy === 'media-manifest'} onClick={() => void downloadManifest()}>{text('生成快照清单', 'Generate snapshot manifest')}</Button>
                   <input
                     ref={manifestInputRef}
                     type="file"
@@ -729,20 +732,20 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                       event.currentTarget.value = '';
                     }}
                   />
-                  <Button loading={busy === 'media-manifest-verify'} onClick={() => manifestInputRef.current?.click()}>校验快照清单</Button>
-                  <Button loading={busy === 'media-integrity'} onClick={() => void scanIntegrity()}>扫描完整性</Button>
+                  <Button loading={busy === 'media-manifest-verify'} onClick={() => manifestInputRef.current?.click()}>{text('校验快照清单', 'Verify snapshot manifest')}</Button>
+                  <Button loading={busy === 'media-integrity'} onClick={() => void scanIntegrity()}>{text('扫描完整性', 'Scan integrity')}</Button>
                   {mediaIntegrity && mediaIntegrity.issues.length > 0 && (
-                    <Button danger loading={busy === 'media-maintenance'} onClick={() => void repairIndex()}>修复索引并清理缩略图</Button>
+                    <Button danger loading={busy === 'media-maintenance'} onClick={() => void repairIndex()}>{text('修复索引并清理缩略图', 'Repair index and clean thumbnails')}</Button>
                   )}
                 </Space>
                 {mediaIntegrity && (
                   <Alert
                     type={mediaIntegrity.issues.length ? 'warning' : 'success'}
                     showIcon
-                    title={`媒体完整性：${mediaIntegrity.fileCount} 个文件，${mediaIntegrity.duplicateGroups} 组重复`}
+                    title={text(`媒体完整性：${mediaIntegrity.fileCount} 个文件，${mediaIntegrity.duplicateGroups} 组重复`, `Media integrity: ${mediaIntegrity.fileCount} files, ${mediaIntegrity.duplicateGroups} duplicate groups`)}
                     description={mediaIntegrity.issues.length
-                      ? mediaIntegrity.issues.slice(0, 4).map((issue) => `${issue.kind}: ${issue.path}`).join('；')
-                      : '索引、文件和缩略图均一致。'}
+                      ? mediaIntegrity.issues.slice(0, 4).map((issue) => `${issue.kind}: ${issue.path}`).join(text('；', '; '))
+                      : text('索引、文件和缩略图均一致。', 'Index, files, and thumbnails are all consistent.')}
                   />
                 )}
               </>
@@ -757,7 +760,7 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
         onCancel={() => setLightboxOpen(false)}
         footer={null}
         width="min(1080px, 92vw)"
-        title={selectedMedia ? `${selectedMedia.name} · ${selectedMedia.source}` : '图像预览'}
+        title={selectedMedia ? `${selectedMedia.name} · ${selectedMedia.source}` : text('图像预览', 'Image preview')}
       >
         {selectedMedia && selectedPreviewSrc && (
           <>
@@ -767,11 +770,11 @@ export default function CameraMediaTab(props: CameraMediaTabProps) {
                 value={lightboxMode}
                 onChange={(value) => setLightboxMode(value as 'fit' | 'actual')}
                 options={[
-                  { label: '适应窗口', value: 'fit' },
-                  { label: '1:1 原尺寸', value: 'actual' }
+                  { label: text('适应窗口', 'Fit window'), value: 'fit' },
+                  { label: text('1:1 原尺寸', '1:1 actual size'), value: 'actual' }
                 ]}
               />
-              <Button size="small" href={media.preview(selectedMedia.relativePath)} download={selectedMedia.name}>下载原图</Button>
+              <Button size="small" href={media.preview(selectedMedia.relativePath)} download={selectedMedia.name}>{text('下载原图', 'Download original')}</Button>
             </Space>
             <div className={`media-lightbox-stage ${lightboxMode === 'actual' ? 'is-actual' : ''}`}>
               <img

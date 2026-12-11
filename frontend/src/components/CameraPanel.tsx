@@ -55,7 +55,8 @@ function CameraPreviewThumb({ cameraId }: { cameraId: string }) {
 }
 
 export default function CameraPanel({ open, onClose, initialTab = 'acquisition' }: Props) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const monitorSnapshot = useMonitorSnapshot(open);
   const [cameras, setCameras] = useState<CameraDescriptor[]>([]);
   const [adapters, setAdapters] = useState<CameraAdapterDescriptor[]>([]);
@@ -105,15 +106,16 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     const timeout = window.setTimeout(() => token.cancel(), CAMERA_POLL_TIMEOUT_MS);
     try {
       const response = await apiFetch(cameraEndpoints.list, { signal: token.signal });
-      if (generation !== refreshGeneration.current) return; // 旧响应：丢弃
-      const data = await readJsonResponse<CameraDescriptor[]>(response, { errorLabel: '相机接口不可用' });
+      // 旧响应：丢弃
+      if (generation !== refreshGeneration.current) return;
+      const data = await readJsonResponse<CameraDescriptor[]>(response, { errorLabel: text('相机接口不可用', 'Camera API unavailable') });
       // C06：body 解析后再核对一次代次，迟到 body 不得覆盖新状态。
       if (generation !== refreshGeneration.current) return;
       setCameras(data);
       if (!data.some((x) => x.id === selectedId) && data.length > 0) setSelectedId(data[0].id);
     } catch (error) {
       if (generation !== refreshGeneration.current) return;
-      if (!quiet) messageApi.error(error instanceof Error ? error.message : '相机接口不可用');
+      if (!quiet) messageApi.error(error instanceof Error ? error.message : text('相机接口不可用', 'Camera API unavailable'));
     } finally {
       window.clearTimeout(timeout);
       refreshInFlight.current = false;
@@ -131,11 +133,11 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
 
   const refreshAdapters = async (quiet = false) => {
     try {
-      const data = await cachedGet<CameraAdapterDescriptor[]>(cameraEndpoints.adapters, { ttlMs: 60_000, errorLabel: '相机适配器接口不可用' });
+      const data = await cachedGet<CameraAdapterDescriptor[]>(cameraEndpoints.adapters, { ttlMs: 60_000, errorLabel: text('相机适配器接口不可用', 'Camera adapter API unavailable') });
       setAdapters(data);
       if (!data.some((x) => x.driver === discoverDriver) && data.length > 0) setDiscoverDriver(data[0].driver);
     } catch (error) {
-      if (!quiet) messageApi.error(error instanceof Error ? error.message : '相机适配器接口不可用');
+      if (!quiet) messageApi.error(error instanceof Error ? error.message : text('相机适配器接口不可用', 'Camera adapter API unavailable'));
     }
   };
 
@@ -143,10 +145,10 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     if (!discoverDriver) return;
     setBusy('discover-vendor');
     try {
-      const data = await apiJson<CameraDiscoveredDevice[]>(cameraEndpoints.discover(discoverDriver), { errorLabel: '发现相机失败' });
+      const data = await apiJson<CameraDiscoveredDevice[]>(cameraEndpoints.discover(discoverDriver), { errorLabel: text('发现相机失败', 'Failed to discover cameras') });
       setDiscovered(data); setSelectedDiscovered(undefined); vendorForm.resetFields();
-      if (data.length === 0) messageApi.info('此适配器未发现相机');
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '发现相机失败'); }
+      if (data.length === 0) messageApi.info(text('此适配器未发现相机', 'This adapter discovered no cameras'));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('发现相机失败', 'Failed to discover cameras')); }
     finally { setBusy(undefined); }
   };
 
@@ -163,54 +165,54 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const registerVendor = async (values: { driver: string; id: string; name?: string; serialNumber?: string; userDefinedName?: string; deviceKey?: string; ringCapacity?: number }) => {
     setBusy('register-vendor');
     try {
-      const data = await apiJson<CameraDescriptor>(apiUrl('cameras/vendor'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values), errorLabel: '注册厂商相机失败' });
-      setSelectedId(data.id); await refresh(true); messageApi.success(`相机 ${data.id} 已注册`);
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '注册厂商相机失败'); }
+      const data = await apiJson<CameraDescriptor>(apiUrl('cameras/vendor'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values), errorLabel: text('注册厂商相机失败', 'Failed to register the vendor camera') });
+      setSelectedId(data.id); await refresh(true); messageApi.success(text(`相机 ${data.id} 已注册`, `Camera ${data.id} registered`));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('注册厂商相机失败', 'Failed to register the vendor camera')); }
     finally { setBusy(undefined); }
   };
 
   const refreshSyncGroups = async (quiet = false) => {
     try {
-      const data = await apiJson<CameraSynchronizationGroup[]>(apiUrl('camera-sync/groups'), { errorLabel: '相机同步接口不可用' });
+      const data = await apiJson<CameraSynchronizationGroup[]>(apiUrl('camera-sync/groups'), { errorLabel: text('相机同步接口不可用', 'Camera sync API unavailable') });
       setSyncGroups(data);
       const nextId = selectedSyncId && data.some((x) => x.id === selectedSyncId) ? selectedSyncId : data[0]?.id;
       if (nextId !== selectedSyncId) setSelectedSyncId(nextId);
-    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : '相机同步接口不可用'); }
+    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : text('相机同步接口不可用', 'Camera sync API unavailable')); }
   };
 
   const refreshSyncStatus = async (quiet = false) => {
     if (!selectedSyncId) { setSyncStatus(undefined); return; }
     try {
-      setSyncStatus(await apiJson<CameraSynchronizationGroupStatus>(cameraSync.groupStatus(selectedSyncId), { errorLabel: '同步状态不可用' }));
-    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : '同步状态不可用'); }
+      setSyncStatus(await apiJson<CameraSynchronizationGroupStatus>(cameraSync.groupStatus(selectedSyncId), { errorLabel: text('同步状态不可用', 'Sync status unavailable') }));
+    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : text('同步状态不可用', 'Sync status unavailable')); }
   };
 
   const refreshSyncRuns = async (quiet = false) => {
     if (!selectedSyncId) { setSyncRuns([]); return; }
     try {
-      setSyncRuns(await apiJson<CameraSynchronizationRunRecord[]>(cameraSync.runs(selectedSyncId), { errorLabel: '同步历史记录不可用' }));
-    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : '同步历史记录不可用'); }
+      setSyncRuns(await apiJson<CameraSynchronizationRunRecord[]>(cameraSync.runs(selectedSyncId), { errorLabel: text('同步历史记录不可用', 'Sync run history unavailable') }));
+    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : text('同步历史记录不可用', 'Sync run history unavailable')); }
   };
 
   const refreshSyncStatistics = async (quiet = false) => {
     if (!selectedSyncId) { setSyncStatistics(undefined); return; }
     try {
-      setSyncStatistics(await apiJson<CameraSynchronizationStatistics>(cameraSync.groupStatistics(selectedSyncId), { errorLabel: '同步统计不可用' }));
-    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : '同步统计不可用'); }
+      setSyncStatistics(await apiJson<CameraSynchronizationStatistics>(cameraSync.groupStatistics(selectedSyncId), { errorLabel: text('同步统计不可用', 'Sync statistics unavailable') }));
+    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : text('同步统计不可用', 'Sync statistics unavailable')); }
   };
 
   const refreshSyncPtpDiagnostics = async (quiet = false) => {
     if (!selectedSyncId) { setSyncPtpDiagnostics(undefined); return; }
     try {
-      setSyncPtpDiagnostics(await apiJson<CameraSynchronizationPtpDiagnostics>(cameraSync.groupPtpDiagnostics(selectedSyncId), { errorLabel: 'PTP 诊断不可用' }));
-    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : 'PTP 诊断不可用'); }
+      setSyncPtpDiagnostics(await apiJson<CameraSynchronizationPtpDiagnostics>(cameraSync.groupPtpDiagnostics(selectedSyncId), { errorLabel: text('PTP 诊断不可用', 'PTP diagnostics unavailable') }));
+    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : text('PTP 诊断不可用', 'PTP diagnostics unavailable')); }
   };
 
   const refreshGigEDiagnostics = async (quiet = false) => {
     if (!selectedSyncId) { setGigEDiagnostics(undefined); return; }
     try {
-      setGigEDiagnostics(await apiJson<GigENetworkDiagnostics>(cameraSync.groupGigeDiagnostics(selectedSyncId), { errorLabel: 'GigE 网络诊断不可用' }));
-    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : 'GigE 网络诊断不可用'); }
+      setGigEDiagnostics(await apiJson<GigENetworkDiagnostics>(cameraSync.groupGigeDiagnostics(selectedSyncId), { errorLabel: text('GigE 网络诊断不可用', 'GigE network diagnostics unavailable') }));
+    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : text('GigE 网络诊断不可用', 'GigE network diagnostics unavailable')); }
   };
 
   const startGigENetworkTest = async () => {
@@ -218,14 +220,14 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     setBusy('gige-test-start');
     try {
       const response = await apiFetch(cameraSync.groupGigeTests(selectedSyncId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ iterations: syncTestIterations, scheduled: syncTestScheduled, frameTimeoutMs: 3000, delayMs: 50, minimumSamples: Math.min(20, syncTestIterations) }) });
-      if (!response.ok) throw new Error(await responseError(response, '启动 GigE 网络测试失败'));
-      await refreshSyncTests(true); messageApi.success(`GigE 网络测试已启动（${syncTestIterations} 个周期）`);
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '启动 GigE 网络测试失败'); }
+      if (!response.ok) throw new Error(await responseError(response, text('启动 GigE 网络测试失败', 'Failed to start the GigE network test')));
+      await refreshSyncTests(true); messageApi.success(text(`GigE 网络测试已启动（${syncTestIterations} 个周期）`, `GigE network test started (${syncTestIterations} cycles)`));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('启动 GigE 网络测试失败', 'Failed to start the GigE network test')); }
     finally { setBusy(undefined); }
   };
 
   const exportGigENetworkReport = async (testId: string) => {
-    const result = await apiJsonResult<Record<string, unknown>>(cameraSync.gigeTestReport(testId), { errorLabel: 'GigE 网络报告不可用' });
+    const result = await apiJsonResult<Record<string, unknown>>(cameraSync.gigeTestReport(testId), { errorLabel: text('GigE 网络报告不可用', 'GigE network report unavailable') });
     if (!result.ok) { messageApi.error(result.message); return; }
     const report = result.data;
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
@@ -236,8 +238,8 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const refreshSyncTests = async (quiet = false) => {
     if (!selectedSyncId) { setSyncTests([]); return; }
     try {
-      setSyncTests(await apiJson<CameraSynchronizationCommissioningTest[]>(cameraSync.groupCommissioningTests(selectedSyncId, 'limit=10'), { errorLabel: '调试测试记录不可用' }));
-    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : '调试测试记录不可用'); }
+      setSyncTests(await apiJson<CameraSynchronizationCommissioningTest[]>(cameraSync.groupCommissioningTests(selectedSyncId, 'limit=10'), { errorLabel: text('调试测试记录不可用', 'Commissioning test records unavailable') }));
+    } catch (error) { if (!quiet) messageApi.error(error instanceof Error ? error.message : text('调试测试记录不可用', 'Commissioning test records unavailable')); }
   };
 
   const startSyncTest = async () => {
@@ -245,20 +247,20 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     setBusy('sync-test-start');
     try {
       const response = await apiFetch(cameraSync.groupCommissioningTests(selectedSyncId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ iterations: syncTestIterations, scheduled: syncTestScheduled, frameTimeoutMs: 3000, delayMs: 50, minimumSamples: Math.min(20, syncTestIterations) }) });
-      if (!response.ok) throw new Error(await responseError(response, '启动调试测试失败'));
-      await refreshSyncTests(true); messageApi.success(`调试测试已启动（${syncTestIterations} 轮）`);
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '启动调试测试失败'); }
+      if (!response.ok) throw new Error(await responseError(response, text('启动调试测试失败', 'Failed to start the commissioning test')));
+      await refreshSyncTests(true); messageApi.success(text(`调试测试已启动（${syncTestIterations} 轮）`, `Commissioning test started (${syncTestIterations} rounds)`));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('启动调试测试失败', 'Failed to start the commissioning test')); }
     finally { setBusy(undefined); }
   };
 
   const cancelSyncTest = async (testId: string) => {
     const response = await apiFetch(cameraSync.commissioningTestCancel(testId), { method: 'POST' });
-    if (!response.ok) messageApi.error(await responseError(response, '取消调试测试失败'));
+    if (!response.ok) messageApi.error(await responseError(response, text('取消调试测试失败', 'Failed to cancel the commissioning test')));
     await refreshSyncTests(true);
   };
 
   const exportSyncTestReport = async (testId: string) => {
-    const result = await apiJsonResult<Record<string, unknown>>(cameraSync.commissioningTestReport(testId), { errorLabel: '调试报告不可用' });
+    const result = await apiJsonResult<Record<string, unknown>>(cameraSync.commissioningTestReport(testId), { errorLabel: text('调试报告不可用', 'Commissioning report unavailable') });
     if (!result.ok) { messageApi.error(result.message); return; }
     const report = result.data;
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
@@ -267,17 +269,17 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
 
   const exportSyncTestHtml = async (testId: string) => {
     const response = await apiFetch(cameraSync.commissioningTestReportHtml(testId));
-    if (!response.ok) { messageApi.error(await responseError(response, '调试 HTML 报告不可用')); return; }
+    if (!response.ok) { messageApi.error(await responseError(response, text('调试 HTML 报告不可用', 'Commissioning HTML report unavailable'))); return; }
     const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a');
     a.href = url; a.download = `camera-sync-commissioning-${testId}.html`; a.click(); URL.revokeObjectURL(url);
   };
 
   const openSyncTestHtml = async (testId: string) => {
     const response = await apiFetch(cameraSync.commissioningTestReportHtml(testId));
-    if (!response.ok) { messageApi.error(await responseError(response, '调试 HTML 报告不可用')); return; }
+    if (!response.ok) { messageApi.error(await responseError(response, text('调试 HTML 报告不可用', 'Commissioning HTML report unavailable'))); return; }
     const blob = await response.blob(); const url = URL.createObjectURL(blob);
     const opened = window.open(url, '_blank', 'noopener,noreferrer');
-    if (!opened) messageApi.warning('浏览器阻止了报告页面，请使用“导出 HTML 报告”下载。');
+    if (!opened) messageApi.warning(text('浏览器阻止了报告页面，请使用“导出 HTML 报告”下载。', 'The browser blocked the report page; use "Export HTML report" to download it.'));
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
 
@@ -479,7 +481,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   };
 
   return (
-    <Drawer open={open} onClose={onClose} mask={false} size="min(1120px, 80vw)" title="相机采集运行时与媒体库" destroyOnHidden>
+    <Drawer open={open} onClose={onClose} mask={false} size="min(1120px, 80vw)" title={text('相机采集运行时与媒体库', 'Camera acquisition runtime and media library')} destroyOnHidden>
       {contextHolder}
       {guideDismissed
         ? <Button size="small" type="link" style={{ padding: 0, marginBottom: 8 }}
@@ -511,34 +513,34 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
       <div className="camera-runtime-grid">
         <section className="camera-device-list">
           <Space style={{ marginBottom: 10 }} wrap>
-            <Button onClick={() => { refresh(); invalidateCache(cameraEndpoints.adapters); refreshAdapters(); }}>刷新</Button><Tag color="cyan">连续采集工作进程</Tag><Tag color="geekblue">环形缓冲区 × 4</Tag><Tag color="purple">共享帧租约</Tag>
+            <Button onClick={() => { refresh(); invalidateCache(cameraEndpoints.adapters); refreshAdapters(); }}>{text('刷新', 'Refresh')}</Button><Tag color="cyan">{text('连续采集工作进程', 'Continuous acquisition worker')}</Tag><Tag color="geekblue">{text('环形缓冲区 × 4', 'Ring buffer × 4')}</Tag><Tag color="purple">{text('共享帧租约', 'Shared frame leases')}</Tag>
           </Space>
           <Table<CameraDescriptor> size="small" pagination={false} rowKey="id" dataSource={cameras} rowClassName={(row) => row.id === selectedId ? 'camera-selected-row' : ''} onRow={(row) => ({ onClick: () => setSelectedId(row.id) })} columns={[
-            { title: '编号', dataIndex: 'id', width: 120 }, { title: '驱动', dataIndex: 'driver', width: 78 },
-            { title: '设备状态', dataIndex: 'state', width: 90, render: (value: string) => <Tag color={stateColor[value] ?? 'default'}>{localizeStatus(value)}</Tag> },
-            { title: '采集状态', width: 118, render: (_: unknown, row) => <Tag color={acquisitionColor[row.acquisition.acquisitionState] ?? 'default'}>{localizeStatus(row.acquisition.acquisitionState)}</Tag> },
-            { title: '帧率', width: 64, render: (_: unknown, row) => row.acquisition.actualFps.toFixed(1) }, { title: '序号', width: 70, render: (_: unknown, row) => row.acquisition.lastSequence },
-            { title: '丢帧', width: 60, render: (_: unknown, row) => row.acquisition.ringOverwrites + row.acquisition.driverDroppedFrames }, { title: '来源', dataIndex: 'source', ellipsis: true }
+            { title: text('编号', 'ID'), dataIndex: 'id', width: 120 }, { title: text('驱动', 'Driver'), dataIndex: 'driver', width: 78 },
+            { title: text('设备状态', 'Device state'), dataIndex: 'state', width: 90, render: (value: string) => <Tag color={stateColor[value] ?? 'default'}>{localizeStatus(value)}</Tag> },
+            { title: text('采集状态', 'Acquisition state'), width: 118, render: (_: unknown, row) => <Tag color={acquisitionColor[row.acquisition.acquisitionState] ?? 'default'}>{localizeStatus(row.acquisition.acquisitionState)}</Tag> },
+            { title: text('帧率', 'Frame rate'), width: 64, render: (_: unknown, row) => row.acquisition.actualFps.toFixed(1) }, { title: text('序号', 'Sequence'), width: 70, render: (_: unknown, row) => row.acquisition.lastSequence },
+            { title: text('丢帧', 'Dropped frames'), width: 60, render: (_: unknown, row) => row.acquisition.ringOverwrites + row.acquisition.driverDroppedFrames }, { title: text('来源', 'Source'), dataIndex: 'source', ellipsis: true }
           ]} />
 
           <div className="camera-command-row">
-            <Button disabled={!selected} title={!selected ? '请先在列表中选择一台相机' : undefined} loading={busy === `${selectedId}:open`} onClick={() => selected && command(selected.id, 'open')}>打开设备</Button>
-            <Button type="primary" disabled={!selected} title={!selected ? '请先在列表中选择一台相机' : undefined} loading={busy === `${selectedId}:start`} onClick={() => selected && command(selected.id, 'start')}>开始采集</Button>
-            <Button disabled={!selected} title={!selected ? '请先在列表中选择一台相机' : undefined} loading={busy === `${selectedId}:stop`} onClick={() => selected && command(selected.id, 'stop')}>停止采集</Button>
-            <Button disabled={!selected} title={!selected ? '请先在列表中选择一台相机' : undefined} loading={busy === `${selectedId}:close`} onClick={() => selected && command(selected.id, 'close')}>关闭设备</Button>
+            <Button disabled={!selected} title={!selected ? text('请先在列表中选择一台相机', 'Select a camera from the list first') : undefined} loading={busy === `${selectedId}:open`} onClick={() => selected && command(selected.id, 'open')}>{text('打开设备', 'Open device')}</Button>
+            <Button type="primary" disabled={!selected} title={!selected ? text('请先在列表中选择一台相机', 'Select a camera from the list first') : undefined} loading={busy === `${selectedId}:start`} onClick={() => selected && command(selected.id, 'start')}>{text('开始采集', 'Start acquisition')}</Button>
+            <Button disabled={!selected} title={!selected ? text('请先在列表中选择一台相机', 'Select a camera from the list first') : undefined} loading={busy === `${selectedId}:stop`} onClick={() => selected && command(selected.id, 'stop')}>{text('停止采集', 'Stop acquisition')}</Button>
+            <Button disabled={!selected} title={!selected ? text('请先在列表中选择一台相机', 'Select a camera from the list first') : undefined} loading={busy === `${selectedId}:close`} onClick={() => selected && command(selected.id, 'close')}>{text('关闭设备', 'Close device')}</Button>
             <Button
               disabled={!selected || !canTrigger}
-              title={!selected ? '请先在列表中选择一台相机' : !canTrigger ? '连续采集模式下无需手动触发；如需手动触发请在“参数”中切换为软件触发或外部触发' : '立即触发一帧'}
+              title={!selected ? text('请先在列表中选择一台相机', 'Select a camera from the list first') : !canTrigger ? text('连续采集模式下无需手动触发；如需手动触发请在“参数”中切换为软件触发或外部触发', 'No manual trigger is needed in continuous acquisition mode; switch to software or external trigger under "Parameters" to trigger manually') : text('立即触发一帧', 'Trigger a frame now')}
               loading={busy === `${selectedId}:trigger`}
               onClick={() => selected && command(selected.id, 'trigger')}
-            >触发采集</Button>
+            >{text('触发采集', 'Trigger acquisition')}</Button>
           </div>
           <div className="camera-command-hint">
             {!selected
-              ? '请先在列表中选择一台相机'
+              ? text('请先在列表中选择一台相机', 'Select a camera from the list first')
               : !canTrigger
-                ? `当前为${selected.settings.triggerMode === 'Continuous' ? '连续采集' : '外部触发'}模式，无法手动触发`
-                : '操作按钮已按设备状态启用'}
+                ? text(`当前为${selected.settings.triggerMode === 'Continuous' ? '连续采集' : '外部触发'}模式，无法手动触发`, `Currently in ${selected.settings.triggerMode === 'Continuous' ? 'continuous acquisition' : 'external trigger'} mode; manual triggering is disabled`)
+                : text('操作按钮已按设备状态启用', 'Action buttons are enabled based on the device state')}
           </div>
 
         </section>
@@ -546,22 +548,22 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
         {/* 右列：实时预览常驻 + 按任务分标签（采集 / 参数 / 同步 / 诊断 / 设备注册 / 媒体库） */}
         <section className="camera-main-section">
           <div className="camera-preview-panel">
-            <div className="camera-preview-title"><strong>{selected?.name ?? '未选择相机'}</strong><span>{selected?.id}</span></div>
-            {selected && selected.acquisition.acquisitionState !== 'Stopped' && selected.acquisition.acquisitionState !== 'Faulted' ? <CameraPreviewThumb cameraId={selectedId} /> : <div className="camera-preview-empty">开始采集后即可预览</div>}
-            <Alert type="info" showIcon title="预览和工作流共用同一采集流" description="CameraAcquisitionWorker 只采集一次；网页预览和“采集图像”节点分别从有界 CameraFrameHub 获取独立帧租约。" />
+            <div className="camera-preview-title"><strong>{selected?.name ?? text('未选择相机', 'No camera selected')}</strong><span>{selected?.id}</span></div>
+            {selected && selected.acquisition.acquisitionState !== 'Stopped' && selected.acquisition.acquisitionState !== 'Faulted' ? <CameraPreviewThumb cameraId={selectedId} /> : <div className="camera-preview-empty">{text('开始采集后即可预览', 'Start acquisition to see the preview')}</div>}
+            <Alert type="info" showIcon title={text('预览和工作流共用同一采集流', 'Preview and workflows share the same acquisition stream')} description={text('CameraAcquisitionWorker 只采集一次；网页预览和“采集图像”节点分别从有界 CameraFrameHub 获取独立帧租约。', 'CameraAcquisitionWorker captures only once; the web preview and the "Acquire Image" node each take independent frame leases from the bounded CameraFrameHub.')} />
           </div>
           <Tabs
             activeKey={activeTab}
             onChange={setActiveTab}
             items={[
-              { key: 'acquisition', label: '采集', children: <CameraAcquisitionTab
+              { key: 'acquisition', label: text('采集', 'Acquisition'), children: <CameraAcquisitionTab
                 busy={busy}
                 selected={selected}
                 settingsForm={settingsForm}
                 saveSettings={saveSettings}
                 editedTriggerMode={editedTriggerMode}
               /> },
-              { key: 'parameters', label: '参数', children: <CameraParametersTab
+              { key: 'parameters', label: text('参数', 'Parameters'), children: <CameraParametersTab
                 busy={busy}
                 selected={selected}
                 commissioning={commissioning}
@@ -585,7 +587,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
                 setFeatureEdits={setFeatureEdits}
                 setFeature={setFeature}
               /> },
-              { key: 'sync', label: '同步', children: <CameraSyncTab
+              { key: 'sync', label: text('同步', 'Sync'), children: <CameraSyncTab
                 busy={busy}
                 selectedSyncId={selectedSyncId}
                 setSelectedSyncId={setSelectedSyncId}
@@ -598,7 +600,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
                 syncStatistics={syncStatistics}
                 refreshSyncStatistics={refreshSyncStatistics}
               /> },
-              { key: 'diagnostics', label: '诊断', children: <CameraDiagnosticsTab
+              { key: 'diagnostics', label: text('诊断', 'Diagnostics'), children: <CameraDiagnosticsTab
                 busy={busy}
                 selected={selected}
                 adapters={adapters}
@@ -627,7 +629,7 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
                 refreshSyncRuns={refreshSyncRuns}
                 refreshSyncStatistics={refreshSyncStatistics}
               /> },
-              { key: 'registration', label: '设备注册', children: <CameraRegistrationTab
+              { key: 'registration', label: text('设备注册', 'Device registration'), children: <CameraRegistrationTab
                 busy={busy}
                 adapters={adapters}
                 discoverDriver={discoverDriver}
@@ -644,14 +646,14 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
                 registerFile={registerFile}
                 sourceOptions={sourceOptions}
               /> },
-              { key: 'media', label: '媒体库', children: <CameraMediaTab
+              { key: 'media', label: text('媒体库', 'Media library'), children: <CameraMediaTab
                 busy={busy}
                 {...media}
-                onCopyMessage={(text) => { messageApi.success(text); }}
+                onCopyMessage={(content) => { messageApi.success(content); }}
                 applyMediaAsFileCameraSource={(source) => {
                   form.setFieldsValue({ source });
                   setActiveTab('registration');
-                  messageApi.success('已填入文件相机来源，请确认编号并点击注册');
+                  messageApi.success(text('已填入文件相机来源，请确认编号并点击注册', 'File camera source filled in; confirm the ID and click Register'));
                 }}
               /> }
             ]}

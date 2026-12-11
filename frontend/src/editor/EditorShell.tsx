@@ -860,7 +860,7 @@ function Editor() {
   // 顶栏二级入口：高频动作（校验 / 保存 / 运行）常驻，其余按领域归入四个下拉菜单。
   // 动作名带上目标节点，让用户始终清楚“当前操作作用于谁”。
   const selectedLabel = selectedId ? (nodeLabels[selectedId] ?? selectedId) : '';
-  const targetSuffix = selectedLabel ? `：${selectedLabel}` : '';
+  const targetSuffix = selectedLabel ? `${lang === 'en' ? ': ' : '：'}${selectedLabel}` : '';
   const selectedTypeKey = String(selectedNode?.data.typeKey ?? '');
   // 六组菜单全部 memo：它们既是 EditorHeader 的 menus prop，构造本身也是纯函数开销。
   // 输入都取自稳定值（含 selectedTypeKey 这种标量替代整对象），拖拽画布时不再重建。
@@ -869,16 +869,16 @@ function Editor() {
   }, lang), [newBlankWorkflow, openSaveAs, triggerImportJson, exportWorkflowJson, lang]);
   const debugMenuItems = useMemo(() => buildDebugMenuItems({
     debugSession, statusText: debugStatus.text, anyBusy, selectedId, selectedTypeKey, targetSuffix,
-    allowSideEffects, hasSideEffectNodes, hasModuleCalls, breakpointCount: breakpoints.length, compileBusy
+    allowSideEffects, hasSideEffectNodes, hasModuleCalls, breakpointCount: breakpoints.length, compileBusy, lang
   }, {
     toggleBreakpoint: graph.toggleBreakpoint, continueDebugSession, runSelectedNodeInSession, endDebugSession,
     runNode, runFromHere, setAllowSideEffects, startDebugSession, inspectDsl
   }), [debugSession, debugStatus.text, anyBusy, selectedId, selectedTypeKey, targetSuffix, allowSideEffects,
     hasSideEffectNodes, hasModuleCalls, breakpoints.length, compileBusy, graph, continueDebugSession,
-    runSelectedNodeInSession, endDebugSession, runNode, runFromHere, setAllowSideEffects, startDebugSession, inspectDsl]);
+    runSelectedNodeInSession, endDebugSession, runNode, runFromHere, setAllowSideEffects, startDebugSession, inspectDsl, lang]);
   const contextNode = nodeContextMenu ? nodes.find((node) => node.id === nodeContextMenu.nodeId) : undefined;
   const contextNodeLabel = contextNode ? (nodeLabels[contextNode.id] ?? contextNode.id) : '';
-  const contextTargetSuffix = contextNodeLabel ? `：${contextNodeLabel}` : '';
+  const contextTargetSuffix = contextNodeLabel ? `${lang === 'en' ? ': ' : '：'}${contextNodeLabel}` : '';
   const nodeContextMenuItems = nodeContextMenu && buildNodeContextMenuItems(
     { contextNode, contextTargetSuffix, anyBusy, debugSession, nodeContextMenu, lang },
     { openNodeConfiguration, requestRenameNode, runNode, runFromHere, toggleBreakpoint: graph.toggleBreakpoint, copySelection: graph.copySelection, deleteElements: graph.deleteElements }

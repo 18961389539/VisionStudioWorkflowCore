@@ -74,6 +74,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 describe('CalibrationHandEyeWizard', () => {
@@ -282,6 +283,58 @@ describe('CalibrationHandEyeWizard', () => {
     const sessionRow = screen.getByText('待加载会话').closest('tr') as HTMLElement;
     fireEvent.click(within(sessionRow).getByRole('button', { name: /删\s*除/ }));
     await screen.findByText(/会话已删除/);
+  });
+
+  it('offers to resume the last hand-eye session after a refresh', async () => {
+    stubBrowserApis();
+    window.localStorage.setItem('visionstudio.calibration.handeye.last-session', JSON.stringify({
+      sessionId: 's9', name: '上次会话', sampleCount: 2, solved: false, updatedAt: '2026-11-12T00:00:00Z'
+    }));
+    const samplesJson = JSON.stringify({
+      samples: [0, 1].map((i) => ({
+        robot: { x: i, y: 0, thetaDeg: 0 },
+        vision: { x: 0, y: i, thetaDeg: 0 }
+      }))
+    });
+    const sessionDocument = {
+      formatVersion: 'handeye-wizard-v1', sessionId: 's9', name: '上次会话', updatedAt: '2026-11-12T00:00:00Z',
+      samplesJson, mode: 'eyeInHand', angularWeight: 50, visionScale: 1, robustLoss: 'none',
+      maxTranslationError: 0, maxAngleErrorDeg: 0, sourceFrame: 'Camera', targetFrame: '', unit: 'mm', sourceUnit: 'mm',
+      lastSolveSummaryJson: null
+    };
+    const fetchMock = stubApi();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/calibration/wizard/handeye/sessions/s9') return json(sessionDocument);
+      if (url === '/api/calibration/wizard/handeye/sessions') return json([]);
+      if (url === '/api/hand-eye-calibrations') return json([]);
+      return json({});
+    });
+    render(<CalibrationHandEyeWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    expect(await screen.findByText(/发现上次未结束的手眼标定：2 对位姿/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /继续上次/ }));
+    await screen.findByText(/已加载会话「上次会话」/);
+    expect(screen.queryByText(/发现上次未结束的手眼标定/)).toBeNull();
+  });
+
+  it('clears the resume pointer when the referenced session no longer exists', async () => {
+    stubBrowserApis();
+    window.localStorage.setItem('visionstudio.calibration.handeye.last-session', JSON.stringify({
+      sessionId: 'gone', name: '已删除会话', sampleCount: 3, solved: false, updatedAt: '2026-11-12T00:00:00Z'
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/calibration/wizard/handeye/sessions/gone') return json({ error: 'not found' }, 404);
+      if (url === '/api/calibration/wizard/handeye/sessions') return json([]);
+      if (url === '/api/hand-eye-calibrations') return json([]);
+      return json({});
+    }));
+    render(<CalibrationHandEyeWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /继续上次/ }));
+    await screen.findByText(/上次手眼会话已失效/);
+    await waitFor(() => expect(window.localStorage.getItem('visionstudio.calibration.handeye.last-session')).toBeNull());
+    expect(screen.queryByText(/发现上次未结束的手眼标定/)).toBeNull();
   });
 
   it('imports JSON pose pairs and exports CSV', async () => {
