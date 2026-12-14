@@ -16,8 +16,15 @@ public sealed class NodeMaturityTests
     private static readonly string[] ExpectedExperimental =
     [
         "calibration.gridRectification",
+        "contour.mergeCircular",
+        "contour.mergeLinear",
+        "contour.repair",
         "defect.glueBead",
+        "defect.localTexture",
         "defect.scratch",
+        "defect.unevenLight",
+        "feature.centerline",
+        "image.inpaint",
         "inference.instanceSegmentation",
         "inference.obb",
         "inference.pose",
@@ -25,7 +32,9 @@ public sealed class NodeMaturityTests
         "match.modelQuality",
         "measure.fuzzyCaliper",
         "measure.fuzzyEdge",
-        "measure.grayProjection"
+        "measure.grayProjection",
+        "measure.textureEntropy",
+        "region.markerSplit"
     ];
 
     /// <summary>当前 Preview 集合（有行为基线但文档写明适用范围）。</summary>

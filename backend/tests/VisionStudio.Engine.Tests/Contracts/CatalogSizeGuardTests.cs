@@ -16,10 +16,10 @@ namespace VisionStudio.Engine.Tests;
 public sealed class CatalogSizeGuardTests
 {
     /// <summary>
-    /// 新增八个检测节点后的记录值（250）。这是棘轮：只升不降。
+    /// 新增九个检测节点后的记录值（259）。这是棘轮：只升不降。
     /// 合并重复节点是有意的目录缩减时，在同一次提交里下调此常量，并在提交说明里写清合并映射。
     /// </summary>
-    private const int MinimumNodeCount = 250;
+    private const int MinimumNodeCount = 259;
 
     [Fact]
     public void BuiltInCatalog_DoesNotShrinkBelowTheRecordedFloor()

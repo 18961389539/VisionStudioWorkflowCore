@@ -1,5 +1,6 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'image.inpaint': '图像区域修复',
   'image.topHat': '白顶帽（亮特征）',
  'image.bottomHat': '黑底帽（暗特征）',
  'image.morphGradient': '形态学梯度',
@@ -57,6 +58,7 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'image.inpaint': '修复掩膜非零处，输出灰度图。',
   "image.flip": "水平 / 垂直 / 双向逐像素镜像，无插值、不改变尺寸，保留 8/16 位、int16、float32 与 1..4 通道。非空输入可选输出 transform，给出 CurrentImage→FlippedImage 的像素映射（水平 x'=width-1-x，垂直 y'=height-1-y，both 同时应用），可同步变换 ROI、检测框等坐标几何。emptyPolicy=fail 停止流程；passthrough 输出 1×1、8 位单通道空图哨兵，并把诊断计数清零。",
   'image.gradient': '一阶梯度幅值与方向（Sobel / Scharr）。幅值按源位深饱和落地，8/16 位不会因负旁瓣绕回亮边；方向为 float32 角度 0..360°，定义为 atan2(dy,dx)，即灰度增大的方向。scaleMode=stretch 只按 P99 拉伸到 0..255 便于预览，数值指标始终报原始值。',
   'image.distanceTransform': '输出 float32 像素距离：掩膜内每个非零像素到最近零像素的距离。输入必须是 8 位单通道掩膜，彩色或 16 位请先阈值化。foreground 量掩膜内部（壁厚、骨架剪枝），background 先反转再量自由空间（间隙、通道宽度）；图像外侧按背景处理，贴边对象的距离会在画布边缘饱和。',
@@ -111,6 +113,8 @@ export const descriptions: Record<string, string> = {
 };
 
 export const parameterDescriptions: Record<string, string> = {
+  'image.inpaint.radius': '跨平台修复邻域半径（像素）。',
+  'image.inpaint.precision': 'Windows 调和插值求解精度。',
   'image.load.path': '图像文件或目录；path 端口接线时覆盖此参数。只能读取宿主授权的根目录内的路径。',
   'image.load.pathMode': '自动识别区分目录和文件。已保存清单模式按固定文件顺序回放。',
   'image.load.index': '目录或清单中从 0 开始的文件序号。sequence 端口接线时覆盖此参数。文件模式使用 0。',

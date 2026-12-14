@@ -34,6 +34,15 @@ public static class NodeMaturityCatalog
     public static IReadOnlyDictionary<string, Declaration> Declarations { get; } =
         new Dictionary<string, Declaration>(StringComparer.OrdinalIgnoreCase)
         {
+            ["feature.centerline"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
+            ["contour.repair"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
+            ["contour.mergeCircular"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
+            ["contour.mergeLinear"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
+            ["image.inpaint"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
+            ["defect.localTexture"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
+            ["measure.textureEntropy"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
+            ["region.markerSplit"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
+            ["defect.unevenLight"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
             ["measure.fuzzyCaliper"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
             ["measure.fuzzyEdge"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
             ["measure.grayProjection"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),

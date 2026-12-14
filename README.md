@@ -203,3 +203,22 @@ bash scripts/generate-frontend-catalog.sh          # 节点目录有改动时刷
 Windows x64 使用 JLVision。Linux 的扫描带采用列均值、相邻差分和距离加权，网格使用分片双线性插值，
 模板使用 Canny，轮廓使用空间分桶近邻，胶路使用细化骨架，划痕使用黑帽和细长区域筛选（长度为外接矩形长边）。
 两种后端的分数、灰度、输出边界及长度定义可能不同。切换平台后应使用已标注样本重新验证参数。
+
+## 7. 轮廓、纹理与表面检测（实验性）
+
+以下节点处理 8 位图像（至少 3×3，最多 1600 万像素）。彩色图像先转灰度，mask 和 markers 须为同尺寸的 8 位单通道图，非零像素表示选中。轮廓输入须为同一坐标系的开放像素轮廓，最多 512 条、总计 20 万个点。
+
+| 节点 | 接线、参数与输出 |
+|---|---|
+| 亚像素中心线提取 `feature.centerline` | 输入 image，默认暗线，亮线开启 light。输出 contours 和条数。Windows 使用 LinesFacet，Linux 按连通分量的长轴逐行或逐列求灰度差加权中心。适合均匀背景下不分叉的线条。 |
+| 断裂轮廓修复 `contour.repair` | 输入 contours，gap 控制端点最大间距。没有方向约束，邻近独立轮廓可能误连。 |
+| 共圆轮廓合并 `contour.mergeCircular` | 以 gap、圆心距及半径差筛选。Linux 用首、中、末三个点估圆，短弧或接近共线时不宜用于尺寸判定。 |
+| 共线轮廓合并 `contour.mergeLinear` | 以 gap、角度差（度）和横向偏移（像素）筛选直线段。 |
+| 图像区域修复 `image.inpaint` | image 接原图，mask 标记待修复区域，至少保留一处背景。Windows 使用调和插值 precision，Linux 使用 Telea 半径 radius。输出仅供预处理，保留原图用于复核。 |
+| 局部纹理异常检测 `defect.localTexture` | 输入 image，使用奇数窗口，低于 minEntropy 的像素置白。输出二值图和异常像素数，不是缺陷个数。 |
+| 区域纹理评价 `measure.textureEntropy` | 输入 image 与 mask，输出选区灰度熵及像素数。可先采集良品建立基线。 |
+| 粘连工件分离 `region.markerSplit` | 输入 image 和 markers，每个工件内部放一个独立种子（2 至 255 个）。输出标签图，不同正整数代表不同分区，0 为边界。不要直接二值化后计数。 |
+| 光照不均缺陷检测 `defect.unevenLight` | 输入 image，以局部均值为背景，默认找暗缺陷。窗口应大于目标缺陷，输出掩膜与像素数。 |
+
+Windows x64 的三种合并使用 JLVision XLD。Linux 按输入顺序选择最近的兼容端点，避免丢失原生属性时会拒绝带属性的轮廓。
+Linux 的局部熵使用滑动直方图，分水岭使用 OpenCV 彩色梯度。不同后端的响应尺度、边界和分割结果可能不同，请分别验证样本与阈值。

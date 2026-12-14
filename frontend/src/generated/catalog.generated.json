@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "1950b5e3279afa1bcce2a119dd7fd7c53e6c6f8f922bf9a758509c5cfef4dd8c",
+  "hash": "ad72a532b45475675a9306ea2a385c2758d2df79299d6a0ce57aa4a80017307f",
   "items": [
     {
       "type": "image.acquire",
@@ -4791,6 +4791,68 @@
       "declaresRoiImageBindings": false
     },
     {
+      "type": "contour.repair",
+      "displayName": "Bridge Broken Contours",
+      "category": "Contour",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": true
+        },
+        {
+          "name": "count",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "gap",
+          "label": "Maximum gap",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 500,
+          "step": 0.1,
+          "description": "Maximum endpoint separation in pixels."
+        }
+      ],
+      "description": "Join nearby endpoints of open contours.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore"
+      },
+      "maturity": "Experimental",
+      "declaresActions": false,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
       "type": "contour.convexity",
       "displayName": "Contour Convexity",
       "category": "Contour",
@@ -7204,6 +7266,170 @@
         "supportsParallel": true,
         "executionMode": "WorkflowCore"
       },
+      "declaresActions": false,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "contour.mergeCircular",
+      "displayName": "Merge Cocircular Arcs",
+      "category": "Contour",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": true
+        },
+        {
+          "name": "count",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "gap",
+          "label": "Maximum gap",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 500,
+          "step": 0.1,
+          "description": "Maximum endpoint separation in pixels."
+        },
+        {
+          "name": "radiusTolerance",
+          "label": "Radius tolerance",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 0.1,
+          "max": 500,
+          "step": 0.1,
+          "description": "Maximum radius difference in pixels."
+        },
+        {
+          "name": "centerTolerance",
+          "label": "Center tolerance",
+          "type": "number",
+          "defaultValue": 3,
+          "min": 0.1,
+          "max": 500,
+          "step": 0.1,
+          "description": "Maximum center separation in pixels."
+        }
+      ],
+      "description": "Join nearby arcs with similar circles.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore"
+      },
+      "maturity": "Experimental",
+      "declaresActions": false,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "contour.mergeLinear",
+      "displayName": "Merge Collinear Lines",
+      "category": "Contour",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": true
+        },
+        {
+          "name": "count",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "gap",
+          "label": "Maximum gap",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 500,
+          "step": 0.1,
+          "description": "Maximum endpoint separation in pixels."
+        },
+        {
+          "name": "angle",
+          "label": "Angle tolerance",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 45,
+          "step": 0.1,
+          "description": "Maximum direction difference in degrees."
+        },
+        {
+          "name": "shift",
+          "label": "Line offset",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 0,
+          "max": 100,
+          "step": 0.1,
+          "description": "Maximum transverse offset in pixels."
+        }
+      ],
+      "description": "Join line segments within angle and offset limits.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore"
+      },
+      "maturity": "Experimental",
       "declaresActions": false,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -12275,6 +12501,79 @@
       "declaresRoiImageBindings": false
     },
     {
+      "type": "defect.localTexture",
+      "displayName": "Local Texture Anomaly",
+      "category": "Defect",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "count",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "window",
+          "label": "Window size",
+          "type": "number",
+          "defaultValue": 9,
+          "min": 3,
+          "max": 63,
+          "step": 2,
+          "description": "Odd square window in pixels."
+        },
+        {
+          "name": "minEntropy",
+          "label": "Minimum entropy",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 0,
+          "max": 8,
+          "step": 0.1,
+          "description": "Flag neighborhoods below this entropy in bits."
+        }
+      ],
+      "description": "Detect low entropy neighborhoods in textured surfaces.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
       "type": "defect.referenceCompare",
       "displayName": "Reference Defect Compare",
       "category": "Defect",
@@ -12943,6 +13242,86 @@
         "executionMode": "Pipeline"
       },
       "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "defect.unevenLight",
+      "displayName": "Uneven Lighting Defects",
+      "category": "Defect",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "count",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "window",
+          "label": "Window size",
+          "type": "number",
+          "defaultValue": 9,
+          "min": 3,
+          "max": 63,
+          "step": 2,
+          "description": "Odd square window in pixels."
+        },
+        {
+          "name": "contrast",
+          "label": "Minimum contrast",
+          "type": "number",
+          "defaultValue": 15,
+          "min": 1,
+          "max": 255,
+          "step": 1,
+          "description": "Minimum gray level difference."
+        },
+        {
+          "name": "light",
+          "label": "Bright foreground",
+          "type": "boolean",
+          "defaultValue": false,
+          "description": "Enable for bright objects on a dark background."
+        }
+      ],
+      "description": "Compare against the local mean and output mask and pixel count.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -17163,6 +17542,76 @@
         "executionMode": "Pipeline"
       },
       "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "feature.centerline",
+      "displayName": "Subpixel Centerline",
+      "category": "Feature",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": true
+        },
+        {
+          "name": "count",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "contrast",
+          "label": "Minimum contrast",
+          "type": "number",
+          "defaultValue": 15,
+          "min": 1,
+          "max": 255,
+          "step": 1,
+          "description": "Minimum gray level difference."
+        },
+        {
+          "name": "light",
+          "label": "Bright foreground",
+          "type": "boolean",
+          "defaultValue": false,
+          "description": "Enable for bright objects on a dark background."
+        }
+      ],
+      "description": "Extract horizontal or vertical line centers on a uniform background.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -42641,6 +43090,63 @@
       "declaresRoiImageBindings": false
     },
     {
+      "type": "measure.textureEntropy",
+      "displayName": "Region Texture Entropy",
+      "category": "Measurement",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "mask",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "entropy",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "count",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [],
+      "description": "Measure gray entropy in a nonempty mask.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
       "type": "roi.transform",
       "displayName": "ROI Transform",
       "category": "Measurement",
@@ -52768,6 +53274,78 @@
       "declaresRoiImageBindings": false
     },
     {
+      "type": "image.inpaint",
+      "displayName": "Masked Image Repair",
+      "category": "Preprocess",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "mask",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "precision",
+          "label": "Precision",
+          "type": "number",
+          "defaultValue": 0.01,
+          "min": 0.001,
+          "max": 1,
+          "step": 0.001,
+          "description": "Harmonic solver precision on Windows."
+        },
+        {
+          "name": "radius",
+          "label": "Radius",
+          "type": "number",
+          "defaultValue": 3,
+          "min": 1,
+          "max": 20,
+          "step": 1,
+          "description": "Portable inpainting radius in pixels."
+        }
+      ],
+      "description": "Repair nonzero mask pixels in grayscale.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore"
+      },
+      "maturity": "Experimental",
+      "declaresActions": false,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
       "type": "image.flip",
       "displayName": "Mirror Flip",
       "category": "Preprocess",
@@ -58131,6 +58709,63 @@
         "executionMode": "Pipeline"
       },
       "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "region.markerSplit",
+      "displayName": "Marker Watershed Split",
+      "category": "Region",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "markers",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "count",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [],
+      "description": "Split an elevation image from disconnected nonzero seed components.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,

@@ -1,5 +1,6 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'feature.centerline': '亚像素中心线提取',
   'feature.edgeSubpixel': '亚像素边缘',
   'feature.circle': '多圆检测',
  'feature.edge': '边缘检测 / Canny',
@@ -21,6 +22,7 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'feature.centerline': '从均匀背景提取明暗线中心，输出亚像素轮廓。',
   'feature.corner': 'Shi-Tomasi / Harris / FAST 角点检测，输出按响应排序的点列，可直接接拟合直线、固定半径拟合或最佳拟合对齐，不必先分割再提轮廓。显式最小间距抑制保证同一个角上不会挤两个点；FAST 使用独立阈值，再按响应顺序应用最大点数与间距抑制；开启亚像素精修后角点会离开像素栅格（计量场景需要）。对比度不足、ROI 为空或窗口尺寸非法返回 found=false 并写明原因。',
   'feature.ellipse': '从图像直接检测椭圆：Canny 边缘 → 轮廓 → 逐轮廓椭圆拟合 → 一致性过滤（面积、长短轴比、角向覆盖率、径向残差），并把同一处的内外两条边缘去重。斜视圆孔、O 型圈、透视变形的圆这类 feature.circle（只找圆）和 measure.fitEllipse（要先有轮廓）都覆盖不好的场景，用它可以一步到位。支持点最多的椭圆同时输出到标量端口，完整列表在 ellipses JSON。',
   'feature.ridge': '基于 JLVision linesGauss 的亚像素脊线（中心线）提取，这里做成一等节点而不是算子下拉项。划痕、焊缝、线缆、印线这类细长目标关心的是路径和宽度，不是区域；sigma 要贴近脊线宽度的一半，太大会把两条相邻脊线合成一条，太小中心线会抖动。输出 XLD 轮廓（含逐点宽度）、合并后的点列、总长度与平均宽度。',
@@ -33,6 +35,8 @@ export const descriptions: Record<string, string> = {
 };
 
 export const parameterDescriptions: Record<string, string> = {
+  'feature.centerline.light': '亮目标暗背景时启用。',
+  'feature.centerline.contrast': '最小灰度差。',
   'feature.edge.lowThreshold': '边缘低阈值：梯度低于它的像素直接丢弃；与高阈值配合构成滞后阈值。',
   'feature.edge.highThreshold': '边缘高阈值：梯度高于它的才算强边缘；调高可抑制噪声，但可能丢失弱边缘。',
   'feature.line.houghThreshold': '霍夫投票阈值：越高，检出的直线越少但越可靠；漏检时调低。',

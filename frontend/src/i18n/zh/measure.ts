@@ -1,5 +1,6 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'measure.textureEntropy': '区域纹理评价',
   'measure.grayProjection': '灰度投影分析',
   'measure.fuzzyEdge': '模糊边缘定位',
   'measure.fuzzyCaliper': '智能边缘对测量',
@@ -52,6 +53,7 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'measure.textureEntropy': '统计非空掩膜内的灰度信息熵及像素数。',
   'measure.grayProjection': '沿水平方向逐列计算灰度均值，输出灰度曲线与起点。',
   'measure.fuzzyEdge': '按强度与预期横坐标距离筛选水平扫描带内的边缘。',
   'measure.fuzzyCaliper': '水平带内选择反向边缘对。输出宽度、左右边缘位置和评分，未找到时请检查 found。',

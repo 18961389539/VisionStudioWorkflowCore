@@ -1,5 +1,10 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const parameterLabelsDefect: Record<string, string> = {
+  'defect.unevenLight.light': '亮目标',
+  'defect.unevenLight.contrast': '最小对比度',
+  'defect.unevenLight.window': '窗口大小',
+  'defect.localTexture.minEntropy': '最小熵',
+  'defect.localTexture.window': '窗口大小',
   'defect.scratch.sigma': '尺度',
   'defect.scratch.low': '低阈值',
   'defect.scratch.high': '高阈值',

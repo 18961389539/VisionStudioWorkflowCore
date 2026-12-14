@@ -1,5 +1,8 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'contour.mergeLinear': '共线轮廓合并',
+  'contour.mergeCircular': '共圆轮廓合并',
+  'contour.repair': '断裂轮廓修复',
   'contour.fromPoints': '点列生成轮廓',
   'contour.extract': '轮廓提取',
  'contour.filter': '轮廓筛选',
@@ -20,6 +23,9 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'contour.mergeLinear': '按角度和偏移限制合并相邻直线段。',
+  'contour.mergeCircular': '按半径和圆心偏差连接相邻圆弧。',
+  'contour.repair': '连接距离较近的开放轮廓端点。',
   'contour.fromPoints': '按顺序将 [x,y] 数组生成一条保留亚像素坐标的轮廓，接线 JSON 优先于参数。连续重复点去重，闭合模式去除重复尾点；空点列或仅有一个不同点时未找到。最多 20000 点，坐标须有限且绝对值不超过一亿像素。',
   'contour.extract': '提取轮廓并保留外轮廓/孔洞层级。接线：二值图（或可走 Otsu）→ Contour 列表；没有轮廓时 found=false，不当作硬失败。关键参数：层级、近似精度。可串联 contour.filter，再接厚度、圆度、直线度。提取前建议先阈值或形态学清理。',
   'contour.filter': '按面积、圆度、层级及包围盒中心位置筛选轮廓，保留父子引用并重新编号。droppedCount 包含条件过滤和数量限制；仅合格轮廓超过数量上限时 truncated=true。位置窗必须与轮廓使用同一坐标系。',
@@ -31,6 +37,13 @@ export const descriptions: Record<string, string> = {
 };
 
 export const parameterDescriptions: Record<string, string> = {
+  'contour.mergeLinear.shift': '允许的横向偏移（像素）。',
+  'contour.mergeLinear.angle': '最大方向偏差（度）。',
+  'contour.mergeLinear.gap': '端点最大间距（像素）。',
+  'contour.mergeCircular.centerTolerance': '最大圆心距离（像素）。',
+  'contour.mergeCircular.radiusTolerance': '最大半径差（像素）。',
+  'contour.mergeCircular.gap': '端点最大间距（像素）。',
+  'contour.repair.gap': '端点最大间距（像素）。',
   'contour.fromMask.threshold': '像素值达到该值即属于区域；1 表示任意非零像素。',
   'contour.fromMask.maskMode': '8 位模式沿用原有灰度转换。浮点概率模式直接比较单通道 float32/float64 图像的原始概率。',
   'contour.fromMask.probabilityThreshold': '概率达到此值即为前景。有效范围为 0 到 1，包含边界。',

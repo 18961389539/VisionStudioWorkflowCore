@@ -1,5 +1,6 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'region.markerSplit': '粘连工件分离',
  'region.fromRoi': 'ROI 转像素区域',
   'region.convexHull': '区域凸包',
  'region.boundary': '区域边界',
@@ -30,6 +31,7 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'region.markerSplit': '输入地形灰度图和互不相连的非零标记，输出分区标签图及分区数。',
   'region.fromRoi': '把输入端口或本地绘制的矩形、圆、多边形、笔刷转为像素区域。可连接图像提供画布尺寸；超出画布的部分会裁掉，未覆盖像素时输出空区域。反转相对于画布生效。最多 6400 万像素、多边形 1000 点，几何坐标限制为 ±32768。笔刷支持按顺序添加与擦除。',
   'region.convexHull': '逐对象计算原生像素凸包，填平凹陷与孔洞。先合并可跨对象空隙形成共同凸包；空输入仍为空。输出是像素区域，不是亚像素轮廓。',
   'region.boundary': '提取内侧或外侧像素边界，包括孔洞边缘。默认逐对象处理；先合并会消除重叠内部边界。外侧边界裁剪到画布，输出保留对象分组，需独立目标时再拆分连通域。',

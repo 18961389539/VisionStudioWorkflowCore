@@ -9,6 +9,7 @@ public static partial class BuiltInNodeCatalog
     [
         .. AcquisitionItems,
         .. InspectionCatalog.Items,
+        .. SurfaceCatalog.Items,
         .. ImageProcessingItems,
         .. CoordinateItems,
         .. DeviceItems,

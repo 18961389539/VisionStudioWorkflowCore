@@ -1,5 +1,7 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const parameterLabelsImage: Record<string, string> = {
+  'image.inpaint.radius': '半径',
+  'image.inpaint.precision': '精度',
   'image.acquire.autoStart': '自动启动',
   'image.acquire.cameraId': '相机 ID',
   'image.acquire.exposureUs': '曝光（微秒，0 为不改）',

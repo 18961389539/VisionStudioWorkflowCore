@@ -1,5 +1,7 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'defect.unevenLight': '光照不均缺陷检测',
+  'defect.localTexture': '局部纹理异常检测',
   'defect.scratch': '表面划痕检测',
   'defect.glueBead': '胶路连续性检测',
  'defect.referenceCompare': '标准图缺陷比对',
@@ -23,6 +25,8 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'defect.unevenLight': '与局部均值比较，输出缺陷掩膜及像素数。',
+  'defect.localTexture': '用局部熵检测纹理缺失，输出异常掩膜和异常像素数。',
   'defect.scratch': '提取亮底暗色线状划痕候选，按最小长度筛选，输出长度与二值掩膜。',
   'defect.glueBead': '检测暗底亮胶的连通性、骨架端点和分支。闭环要求无端点，空白判为不合格。',
   'defect.filter': '用一套可归因的规则抑制误检，而不是把全局阈值一降了事。每条被剔除的缺陷按原因分桶计数（面积 / 长宽比 / 圆度 / 对比度 / 边缘余量 / 数量限制），某一桶突然变多就说明该调哪一根旋钮；反过来调低阈值只会静默接受漏检。对比度与边缘余量需要图像或画布端口，未连接时这两条规则会被跳过并在诊断里写明，而不是悄悄放行。所有启用的规则取“与”：任何一条不通过就剔除。',
@@ -37,6 +41,11 @@ export const descriptions: Record<string, string> = {
 };
 
 export const parameterDescriptions: Record<string, string> = {
+  'defect.unevenLight.light': '亮目标暗背景时启用。',
+  'defect.unevenLight.contrast': '最小灰度差。',
+  'defect.unevenLight.window': '正方形邻域边长，须为奇数。',
+  'defect.localTexture.minEntropy': '低于该信息熵的区域标为异常（比特）。',
+  'defect.localTexture.window': '正方形邻域边长，须为奇数。',
   'defect.scratch.minLength': '保留的划痕最小长度，单位像素。',
   'defect.scratch.high': '强线响应最低阈值。',
   'defect.scratch.low': '弱线响应阈值，应小于等于高阈值。',

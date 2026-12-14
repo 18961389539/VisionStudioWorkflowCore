@@ -1,5 +1,7 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const parameterLabelsFeature: Record<string, string> = {
+  'feature.centerline.light': '亮目标',
+  'feature.centerline.contrast': '最小对比度',
   'feature.circle.blurSize': '模糊核',
   'feature.circle.centerThreshold': '中心阈值',
   'feature.circle.edgeThreshold': '边缘阈值',
