@@ -36,20 +36,29 @@ internal sealed record AlgorithmBackendRule(
 
 public static class VisionAlgorithmRuntime
 {
+    public static bool SupportsJLVision => OperatingSystem.IsWindows() &&
+        RuntimeInformation.ProcessArchitecture == Architecture.X64;
+
     private static readonly Lazy<VisionAlgorithmDiagnostics> Diagnostics = new(() =>
     {
-        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || RuntimeInformation.ProcessArchitecture != Architecture.X64)
-            throw new PlatformNotSupportedException("JLVision requires Windows and an x64 process.");
+        var inferenceVersion = typeof(Microsoft.ML.OnnxRuntime.InferenceSession).Assembly.GetName().Version?.ToString() ?? "unknown";
+        if (!SupportsJLVision)
+        {
+            // Exercise the native library at startup. A managed assembly alone is insufficient.
+            return new("OpenCV", OpenCvSharp.Cv2.GetVersionString() ?? throw new InvalidOperationException("OpenCV returned no native version."), "ONNX Runtime", inferenceVersion);
+        }
         try
         {
             using var version = JLVisionExtendedOperators.Tuples(317, "get_system", 1, new JlTuple("version"))[0];
-            var inferenceVersion = typeof(Microsoft.ML.OnnxRuntime.InferenceSession).Assembly.GetName().Version?.ToString() ?? "unknown";
             return new("JLVision", version[0].S, "ONNX Runtime", inferenceVersion);
         }
         catch (Exception ex) { throw new InvalidOperationException($"JLVision runtime could not initialize: {ex.Message}", ex); }
     });
     public static VisionAlgorithmDiagnostics Initialize() => Diagnostics.Value;
-    public static void ClearModelCache() => JLVisionModelCache.Clear();
+    public static void ClearModelCache()
+    {
+        if (SupportsJLVision) JLVisionModelCache.Clear();
+    }
 
     /// <summary>
     /// 类型 → 后端标签的唯一映射表（2026-11-25 合并）。

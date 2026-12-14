@@ -1,5 +1,4 @@
 using System.Text.Json;
-using JLVisionLib;
 using OpenCvSharp;
 using OpenCvSharp.Aruco;
 using VisionStudio.Algorithms;
@@ -37,18 +36,9 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
             throw new InvalidOperationException($"calibration.charuco supports 1, 3, or 4 channel images; received {source.Mat.Channels()}.");
         // ArUco 检测器只接受 8 位图。16 位相机是现场常规输入，先显式转换并说明；
         // 其他位深直接拒绝，而不是让原生检测器给出难以定位的异常。
-        Mat? convertedGray = null;
-        if (source.Mat.Depth() != MatType.CV_8U)
-        {
-            if (source.Mat.Depth() != MatType.CV_16U)
-                throw new InvalidOperationException(
-                    $"calibration.charuco.unsupportedDepth: detector requires 8-bit or 16-bit images; received {source.Mat.Depth()}. Convert with image.depthScale first.");
-            using var gray16 = new Mat();
-            if (source.Mat.Channels() == 1) source.Mat.CopyTo(gray16);
-            else Cv2.CvtColor(source.Mat, gray16, source.Mat.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
-            convertedGray = new Mat();
-            gray16.ConvertTo(convertedGray, MatType.CV_8U, 1d / 257d);
-        }
+        if (source.Mat.Depth() != MatType.CV_8U && source.Mat.Depth() != MatType.CV_16U)
+            throw new InvalidOperationException(
+                $"calibration.charuco.unsupportedDepth: detector requires 8-bit or 16-bit images; received {source.Mat.Depth()}. Convert with image.depthScale first.");
 
         var squaresX = node.GetInt("squaresX", 5);
         var squaresY = node.GetInt("squaresY", 7);
@@ -97,19 +87,7 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
             request = request with { Views = request.Views.ToList() };
         }
 
-        Mat grayMat;
-        if (convertedGray is not null)
-        {
-            grayMat = convertedGray;
-        }
-        else
-        {
-            using var native = JLVisionImages.FromMat(source.Mat);
-            using var channels = native.CountChannels();
-            using var grayNative = channels.I == 1 ? native.CopyImage() : native.Rgb1ToGray();
-            grayMat = JLVisionImages.ToMat(grayNative);
-        }
-        using var gray = grayMat;
+        using var gray = RecognitionImageHelpers.ToGray8(source.Mat);
         using var blurGray = gray.Clone();
         var blurVariance = CalibrationViewQuality.LaplacianVariance(blurGray);
 

@@ -55,6 +55,8 @@ public sealed class RuntimeBootstrapHostedService(
     {
         var algorithms = VisionAlgorithmRuntime.Initialize();
         logger.LogInformation("Vision algorithms: {Backend} {Version}; inference: {InferenceBackend} {InferenceVersion}", algorithms.TraditionalBackend, algorithms.NativeVersion, algorithms.InferenceBackend, algorithms.InferenceVersion);
+        if (!VisionAlgorithmRuntime.SupportsJLVision)
+            logger.LogWarning("JLVision operators are unavailable on this platform. No substitute results will be generated.");
         await RegisterCamerasAsync(cancellationToken);
         await RegisterRobotsAsync(cancellationToken);
         await RegisterDevicesAsync(cancellationToken);

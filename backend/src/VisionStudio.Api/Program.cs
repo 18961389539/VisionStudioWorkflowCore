@@ -6,7 +6,7 @@ using VisionStudio.Api.Security;
 using VisionStudio.Api.Diagnostics;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Host.UseWindowsService();
+if (OperatingSystem.IsWindows()) builder.Host.UseWindowsService();
 
 // 首屏与目录接口的传输体积（2026-11-13）：/api/catalog 冷启动约 1.65 MB JSON，
 // 前端 index/vendor chunk 合计约 2.9 MB；这里统一开 Brotli/Gzip（默认 MIME 已含

@@ -31,7 +31,9 @@
     <InternalsVisibleTo Include="VisionStudio.Engine.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="OpenCvSharp5.Windows" />
+    <PackageReference Include="OpenCvSharp5" />
+    <PackageReference Include="OpenCvSharp5.official.runtime.linux-x64" Condition="'$(VisionLinuxX64)' == 'true'" />
+    <PackageReference Include="OpenCvSharp5.runtime.win" Condition="'$(VisionLinuxX64)' != 'true'" />
     <PackageReference Include="JLVisionLib" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" />
     <PackageReference Include="TesseractOCR" />

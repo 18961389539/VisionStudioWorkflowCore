@@ -2,6 +2,9 @@
   <PropertyGroup>
     <AnalysisLevel>latest</AnalysisLevel>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- An explicit publish RID takes precedence over the build host. -->
+    <VisionLinuxX64 Condition="'$(RuntimeIdentifier)' == 'linux-x64' Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'X64')">true</VisionLinuxX64>
+    <JLVisionCopyNativeCore Condition="'$(VisionLinuxX64)' == 'true'">false</JLVisionCopyNativeCore>
   </PropertyGroup>
 
   <!--

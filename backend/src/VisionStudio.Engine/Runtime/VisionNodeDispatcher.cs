@@ -91,6 +91,10 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         NodeExecutorResult result;
         try
         {
+            if (!Algorithms.VisionAlgorithmRuntime.SupportsJLVision &&
+                node.Type.StartsWith("jlvision.", StringComparison.OrdinalIgnoreCase))
+                throw new PlatformNotSupportedException($"Node '{node.Type}' requires JLVision on Windows x64.");
+
             var context = new NodeExecutionContext(inputs, workflowScope, runId, modelAssets)
             {
                 WorkflowId = workflowId,
@@ -101,6 +105,14 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
                 LoopElapsedMs = loopElapsedMs
             };
             result = await ExecuteWithTimeoutAsync(registration, node, context, timeoutMs, cancellationToken);
+        }
+        catch (DllNotFoundException ex) when (!Algorithms.VisionAlgorithmRuntime.SupportsJLVision &&
+            ex.Message.Contains("JLVisionCore", StringComparison.OrdinalIgnoreCase))
+        {
+            // Some nodes invoke the native library only for specific parameters.
+            var message = $"Node '{node.Type}' requires JLVision on Windows x64 for this configuration.";
+            activity?.SetStatus(ActivityStatusCode.Error, message);
+            throw new PlatformNotSupportedException(message, ex);
         }
         catch (NodeTimeoutException)
         {

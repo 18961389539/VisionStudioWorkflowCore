@@ -3,6 +3,7 @@ using OpenCvSharp;
 using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
 using VisionStudio.Engine.Nodes;
+using VisionStudio.Engine.Runtime;
 
 namespace VisionStudio.Engine.Tests;
 
@@ -13,10 +14,25 @@ public sealed class NativeAlgorithmMigrationCollection;
 public sealed class JLVisionMigrationTests
 {
     [Fact]
+    public async Task UnsupportedNativeNodeFailsBeforeCallingItsOperator()
+    {
+        if (VisionAlgorithmRuntime.SupportsJLVision) return;
+        using var registry = new VisionNodeRegistry();
+        var executor = new JLVisionGeometryNode();
+        registry.Register(new(executor.Type, "Geometry", "Test", [], [], []), executor, "test");
+        var error = await Assert.ThrowsAsync<PlatformNotSupportedException>(async () =>
+            await new VisionNodeDispatcher(registry).ExecuteAsync(Node(executor.Type, "{}"),
+                new Dictionary<string, VisionValue>(), null, default));
+        Assert.Contains(executor.Type, error.Message);
+    }
+
+    [Fact]
     public void RuntimeChecksActualNativeOperatorsAndInferenceDependency()
     {
         var diagnostics = VisionAlgorithmRuntime.Initialize();
-        Assert.Equal("JLVision", diagnostics.TraditionalBackend);
+        var windowsX64 = OperatingSystem.IsWindows() &&
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64;
+        Assert.Equal(windowsX64 ? "JLVision" : "OpenCV", diagnostics.TraditionalBackend);
         Assert.False(string.IsNullOrWhiteSpace(diagnostics.NativeVersion));
         Assert.Equal("ONNX Runtime", diagnostics.InferenceBackend);
     }

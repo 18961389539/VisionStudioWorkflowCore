@@ -19,17 +19,17 @@ public sealed class AssemblyBoundaryTests
     public static TheoryData<string, string[], string[]> DependencyBoundaries => new()
     {
         { "VisionStudio.Abstractions", [], [] },
-        { "VisionStudio.Hardware.Abstractions", ["VisionStudio.Abstractions"], ["OpenCvSharp5.Windows"] },
-        { "VisionStudio.Imaging", ["VisionStudio.Abstractions"], ["OpenCvSharp5.Windows"] },
+        { "VisionStudio.Hardware.Abstractions", ["VisionStudio.Abstractions"], ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
+        { "VisionStudio.Imaging", ["VisionStudio.Abstractions"], ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
         { "VisionStudio.Algorithms", ["VisionStudio.Abstractions", "VisionStudio.Imaging"],
-            ["OpenCvSharp5.Windows", "JLVisionLib", "Microsoft.ML.OnnxRuntime", "TesseractOCR"] },
-        { "VisionStudio.Scripting", [], ["Microsoft.CodeAnalysis.CSharp.Scripting", "OpenCvSharp5.Windows"] },
+            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win", "JLVisionLib", "Microsoft.ML.OnnxRuntime", "TesseractOCR"] },
+        { "VisionStudio.Scripting", [], ["Microsoft.CodeAnalysis.CSharp.Scripting", "OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
         { "VisionStudio.Camera.Basler", ["VisionStudio.Hardware.Abstractions"], [] },
         { "VisionStudio.Camera.Hikrobot", ["VisionStudio.Hardware.Abstractions"], [] },
         { "VisionStudio.Engine",
             ["VisionStudio.Abstractions", "VisionStudio.Hardware.Abstractions", "VisionStudio.Imaging",
              "VisionStudio.Algorithms", "VisionStudio.Scripting"],
-            ["OpenCvSharp5.Windows", "JLVisionLib", "Microsoft.ML.OnnxRuntime", "System.Numerics.Tensors",
+            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win", "JLVisionLib", "Microsoft.ML.OnnxRuntime", "System.Numerics.Tensors",
              "WorkflowCore", "WorkflowCore.DSL", "NModbus", "S7netplus",
              "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions",
              "System.IO.Ports", "ZXing.Net", "ZXingCpp", "TesseractOCR"] },
@@ -42,7 +42,7 @@ public sealed class AssemblyBoundaryTests
         // PP-OCR 是插件：只允许依赖契约程序集，图像像素与 ONNX 会话都由第三方包提供，
         // 不得引用 Engine/Algorithms（否则插件会随宿主内部实现一起漂移）。
         { "VisionStudio.Plugin.PpOcr", ["VisionStudio.Abstractions"],
-            ["Microsoft.ML.OnnxRuntime", "OpenCvSharp5.Windows"] },
+            ["Microsoft.ML.OnnxRuntime", "OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
         { "VisionStudio.Plugin.Packager", [], [] },
         { "VisionStudio.Plugin.Worker", ["VisionStudio.Engine"], ["McMaster.NETCore.Plugins"] },
         { "VisionStudio.Script.Worker", ["VisionStudio.Engine", "VisionStudio.Scripting"], [] },
@@ -135,7 +135,7 @@ public sealed class AssemblyBoundaryTests
     {
         var packages = ReadPackageReferences("VisionStudio.Hardware.Abstractions");
 
-        Assert.Equal(["OpenCvSharp5.Windows"], packages.OrderBy(x => x, StringComparer.Ordinal));
+        Assert.Equal(["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"], packages.OrderBy(x => x, StringComparer.Ordinal));
     }
 
     /// <summary>

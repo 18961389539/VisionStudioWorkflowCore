@@ -9,7 +9,7 @@ internal static class MarkerOverlayAlgorithms
         var overlay = new Mat();
         try
         {
-            JLVisionOperators.CvtColor(gray, overlay, ColorConversionCodes.GRAY2BGR);
+            Cv2.CvtColor(gray, overlay, ColorConversionCodes.GRAY2BGR);
             for (var index = 0; index < ids.Length; index++)
             {
                 var points = corners[index]
@@ -29,7 +29,7 @@ internal static class MarkerOverlayAlgorithms
         var overlay = new Mat();
         try
         {
-            JLVisionOperators.CvtColor(gray, overlay, ColorConversionCodes.GRAY2BGR);
+            Cv2.CvtColor(gray, overlay, ColorConversionCodes.GRAY2BGR);
             for (var index = 0; index < markerIds.Length && index < markerCorners.Length; index++)
             {
                 var points = markerCorners[index]

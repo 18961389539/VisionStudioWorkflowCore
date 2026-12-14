@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
 
 namespace VisionStudio.Engine.Nodes;
@@ -105,7 +104,7 @@ public sealed class ImageStitchNode : IVisionNodeExecutor
                 {
                     using var gray = copy;
                     copy = new Mat();
-                    JLVisionOperators.CvtColor(gray, copy, ColorConversionCodes.GRAY2BGR);
+                    Cv2.CvtColor(gray, copy, ColorConversionCodes.GRAY2BGR);
                 }
                 copies.Add(copy);
             }
@@ -160,7 +159,7 @@ public sealed class ImageStitchNode : IVisionNodeExecutor
                 if (singleChannel)
                 {
                     var gray = new Mat();
-                    try { JLVisionOperators.CvtColor(stitched!, gray, ColorConversionCodes.BGR2GRAY); }
+                    try { Cv2.CvtColor(stitched!, gray, ColorConversionCodes.BGR2GRAY); }
                     catch { gray.Dispose(); throw; }
                     stitched.Dispose();
                     stitched = gray;

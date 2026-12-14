@@ -105,7 +105,7 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
             {
                 // ROI 语义：只替换选区内的像素，选区外保持原图，避免把"降噪范围"误解成"裁剪范围"。
                 using var inverse = new Mat();
-                JLVisionOperators.BitwiseNot(mask, inverse);
+                Cv2.BitwiseNot(mask, inverse);
                 output = filteredResult;
                 filteredResult = null;
                 sourceMat.CopyTo(output, inverse);

@@ -676,7 +676,7 @@ internal static class RecognitionImageHelpers
                     4 => ColorConversionCodes.BGRA2GRAY,
                     _ => throw new InvalidOperationException($"Recognition supports 1, 3, or 4 channel images; received {source.Channels()}.")
                 };
-                JLVisionOperators.CvtColor(source, gray = new Mat(), code);
+                Cv2.CvtColor(source, gray = new Mat(), code);
             }
 
             if (gray.Depth() == MatType.CV_8U) return gray;

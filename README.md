@@ -51,7 +51,36 @@ Windows 下可从根目录打开统一解决方案，或使用
 dotnet build .\VisionStudio.slnx
 ```
 
-### Web 开发
+### Linux x64 本地开发
+
+使用 .NET 10 SDK、Node.js 24 和 glibc 版 Linux x64。在仓库根目录执行：
+
+```bash
+# 终端 1，Development 仅绑定本机，默认数据目录 artifacts/dev-data
+dotnet build backend/src/VisionStudio.Api
+bash scripts/run-dev.sh --no-build
+
+# 终端 2，检查宿主并启动前端
+curl -fsS http://127.0.0.1:5280/healthz
+cd frontend && npm ci && npm run dev
+```
+
+Linux x64 使用 OpenCvSharp 的官方原生库。Windows x64 保留原有 JLVision 初始化和 Windows 服务支持。
+交叉发布时显式指定目标，例如 `dotnet publish backend/src/VisionStudio.Api -r linux-x64 --self-contained false`。
+换平台后请重新还原依赖，不能直接复用另一平台的 bin 和 obj。
+
+- 健康检查只反映宿主状态。节点目录包含跨平台共享的定义，不能据此判断某个配方可在 Linux 执行。
+- 依赖 JLVisionCore 的节点或参数组合在 Linux 上不可用。不会模拟检测结果。相机和其他设备仍需对应厂商的 SDK 和驱动。
+- 图像拼接、标记叠加、识别灰度转换及部分掩膜操作改用 OpenCV。部署前用现场样本复核检测阈值和标定结果。
+- Linux 下不使用 Windows Job Object。开发环境仅供本机调试，不能直接作为生产服务部署。
+
+可在仓库根目录运行跨平台回归测试：
+
+```bash
+dotnet test backend/tests/VisionStudio.Engine.Tests -m:1 --filter 'FullyQualifiedName~RuntimeChecksActualNativeOperatorsAndInferenceDependency|FullyQualifiedName~UnsupportedNativeNode|FullyQualifiedName~OpenCvExtraNodeTests|FullyQualifiedName~AssemblyBoundaryTests|FullyQualifiedName~CompileWarningTests|FullyQualifiedName~NodeDurationStatisticsTests'
+```
+
+### Windows Web 开发
 
 ```powershell
 # 一键拉起（打包示例插件 + 后端 5280 + 前端 5273；支持 -Port / -SkipPlugin / -BackendOnly）

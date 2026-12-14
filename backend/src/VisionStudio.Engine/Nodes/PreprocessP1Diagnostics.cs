@@ -1,5 +1,4 @@
 using OpenCvSharp;
-using VisionStudio.Algorithms;
 
 namespace VisionStudio.Engine.Nodes;
 
@@ -9,7 +8,7 @@ internal static class PreprocessP1Diagnostics
     public static (long Count, Rect Bounds) Roi(Mat? mask, Size canvas)
     {
         if (mask is null || mask.Empty()) return ((long)canvas.Width * canvas.Height, new Rect(0, 0, canvas.Width, canvas.Height));
-        var count = JLVisionOperators.CountNonZero(mask);
+        var count = Cv2.CountNonZero(mask);
         var bounds = VisionRoiOpenCvExtensions.BoundsOf(mask);
         return (count, bounds);
     }
