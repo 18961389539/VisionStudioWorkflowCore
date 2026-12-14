@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesUV: Record<string, string> = {
+  usableLevels: '有效层数',
   unalignedSimilarity: '未对齐相似度',
   usedSampleCount: '使用样本数',
  url: '请求地址',

@@ -1,5 +1,11 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const parameterLabelsDefect: Record<string, string> = {
+  'defect.scratch.sigma': '尺度',
+  'defect.scratch.low': '低阈值',
+  'defect.scratch.high': '高阈值',
+  'defect.scratch.minLength': '最短长度',
+  'defect.glueBead.threshold': '强度阈值',
+  'defect.glueBead.closed': '要求闭环',
   'defect.classify.rejectUnclassified': '未分类计为 NG',
   'defect.classify.rulesJson': '分级规则 JSON',
   'defect.cluster.linkDistancePx': '关联距离',

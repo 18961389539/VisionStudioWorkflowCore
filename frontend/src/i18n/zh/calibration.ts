@@ -1,5 +1,6 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'calibration.gridRectification': '网格畸变校正',
  'calibration.detectBoard': '标定板点阵检测',
   'calibration.cameraIntrinsics': '相机内参标定',
  'calibration.handEye2D': '二维手眼标定',
@@ -20,6 +21,7 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'calibration.gridRectification': '输入按行从左到右排列的标定点，校正网格覆盖区。坐标单位为像素。',
   'calibration.dualCameraExtrinsics': '求相机 A→B 的刚体 SE(3) 外参（algorithmBackend=opencv；库无 JL 立体外参 API）。接线：pairsJson 同步共板观测 → transform/matrixJson/baseline，可供 coordinate.transformPoint3D / 坐标框架。关键参数：inputMode=poses|points；method 仅用于 points（average|stereoCalibrate），poses 模式固定使用刚体平均；残差门限与坐标系名。诚实限制：无 N 相机光束法、无在线多机采集会话、平均模式不重估畸变、不生成立体校正映射。失败：配对过少、内参缺失（stereoCalibrate）、残差超门限。',
   'calibration.detectBoard': '使用 JLVision 提取完整孤立棋盘格内角点或对称圆点阵，并验证投影格子。报告清晰度（Laplacian 方差）、覆盖率与 Pass/Warn/Fail 质量结论及采集建议；可选 minBlurVariance/minCoverage，开启 rejectWeakViews 时不追加失败视图。可累积最多 100 张视图供内参标定或标定向导使用。',
   'calibration.planar': '使用坐标归一化和秩检查拟合平面单应性，将图像坐标转换到指定目标系；输出逐点残差，并可设置 RMSE 和单点误差门限。',
@@ -31,6 +33,9 @@ export const descriptions: Record<string, string> = {
 };
 
 export const parameterDescriptions: Record<string, string> = {
+  'calibration.gridRectification.spacing': '相邻网格点的输出像素间距。',
+  'calibration.gridRectification.rows': '标定点的行数。',
+  'calibration.gridRectification.columns': '每行的网格点数。',
   'calibration.dualCameraExtrinsics.inputMode': 'poses：直接提供两相机的 targetToCamera 4×4；points：提供物点/像点与两相机内参。',
   'calibration.dualCameraExtrinsics.method': '仅用于 points：average 对相对位姿做刚体平均；stereoCalibrate 固定两相机内参后整体求解。poses 模式始终使用 average。',
   'calibration.dualCameraExtrinsics.pairsJson': '同步板观测 JSON。poses 与 points 字段见节点说明；至少 3 对，最多 500 对。',

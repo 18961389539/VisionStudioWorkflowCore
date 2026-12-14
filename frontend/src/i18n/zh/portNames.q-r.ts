@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesQR: Record<string, string> = {
+  rightX: '右边缘横坐标',
   quotaStopped: '配额已停止',
   rotationDeg: '旋转角（度）',
   runId: '运行 ID',

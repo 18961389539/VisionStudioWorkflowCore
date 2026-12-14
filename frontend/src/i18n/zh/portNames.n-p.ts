@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesNP: Record<string, string> = {
+  passed: '判定通过',
   pixelsWithFewerReferences: '参考不足像素数',
  outlierSampleIndex: '异常样本序号',
  nominalLine: '名义直线',

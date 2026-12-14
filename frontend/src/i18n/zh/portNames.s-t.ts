@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesST: Record<string, string> = {
+  startX: '起始横坐标',
   sourceIndicesJson: '来源索引 JSON',
  samplingJson: '抽稀明细 JSON',
  sampledCount: '抽稀轮廓数',

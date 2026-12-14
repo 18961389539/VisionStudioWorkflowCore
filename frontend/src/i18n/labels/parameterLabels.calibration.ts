@@ -1,5 +1,8 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const parameterLabelsCalibration: Record<string, string> = {
+  'calibration.gridRectification.columns': '网格列数',
+  'calibration.gridRectification.rows': '网格行数',
+  'calibration.gridRectification.spacing': '网格间距',
   'calibration.cameraIntrinsics.calibrationDataJson': '标定视图 JSON',
   'calibration.cameraIntrinsics.cameraModel': '相机模型',
   'calibration.cameraIntrinsics.maxPoseViewRms': '拟合模型单视图 RMS 上限（px，0 为关）',

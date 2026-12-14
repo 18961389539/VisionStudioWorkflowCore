@@ -23,7 +23,7 @@ const parameter = (name: string, extra: Record<string, unknown> = {}) =>
 
 describe('离线目录校验', () => {
   it('接受真实生成的目录', () => {
-    expect(validateCatalog(fallbackCatalogRaw)).toHaveLength(242);
+    expect(validateCatalog(fallbackCatalogRaw)).toHaveLength(250);
   });
 
   it('拒绝空/非数组/缺身份字段/端口非数组', () => {

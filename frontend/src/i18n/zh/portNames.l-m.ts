@@ -1,5 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesLM: Record<string, string> = {
+  lengths: '长度列表',
+  leftX: '左边缘横坐标',
  metadataConsistent: '元数据一致',
  metadataMismatchedCount: '元数据不一致数',
   minValidReferenceCount: '最小有效参考数',

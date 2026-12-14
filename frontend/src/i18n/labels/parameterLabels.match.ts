@@ -1,5 +1,10 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const parameterLabelsMatch: Record<string, string> = {
+  'match.contourDistance.maxDistance': '距离上限',
+  'match.contourDistance.tolerance': '容差',
+  'match.modelQuality.levels': '金字塔层数',
+  'match.modelQuality.contrast': '对比度',
+  'match.modelQuality.minCoverage': '最低覆盖率',
   'match.feature.angleRangeDeg': '角度范围（±度）',
   'match.feature.contrastThreshold': '对比度门限',
   'match.feature.detector': '检测器',

@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesAB: Record<string, string> = {
+  amplitude: '边缘幅值',
  boundingBoxX: '包围盒 X',
  boundingBoxY: '包围盒 Y',
  angleStdDevDeg: '角度标准差（度）',

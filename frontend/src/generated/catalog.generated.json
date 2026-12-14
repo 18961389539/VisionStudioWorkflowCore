@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "a6b3997f46e2596f349b3d0af947305dfddb9eb7f4ba3655cf0957fc452af4cd",
+  "hash": "1950b5e3279afa1bcce2a119dd7fd7c53e6c6f8f922bf9a758509c5cfef4dd8c",
   "items": [
     {
       "type": "image.acquire",
@@ -3671,6 +3671,94 @@
         "executionMode": "Pipeline"
       },
       "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "calibration.gridRectification",
+      "displayName": "Grid Rectification",
+      "category": "Calibration",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "points",
+          "dataType": "PointList",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "columns",
+          "label": "Columns",
+          "type": "number",
+          "defaultValue": 4,
+          "min": 2,
+          "max": 128,
+          "step": 1,
+          "description": "Number of measured points per row."
+        },
+        {
+          "name": "rows",
+          "label": "Rows",
+          "type": "number",
+          "defaultValue": 4,
+          "min": 2,
+          "max": 128,
+          "step": 1,
+          "description": "Number of measured point rows."
+        },
+        {
+          "name": "spacing",
+          "label": "Spacing",
+          "type": "number",
+          "defaultValue": 32,
+          "min": 2,
+          "max": 2048,
+          "step": 1,
+          "description": "Output pixel pitch between neighboring points."
+        }
+      ],
+      "description": "Rectify using measured grid points in row-major order. Output covers the grid only.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -11723,6 +11811,96 @@
       "declaresRoiImageBindings": false
     },
     {
+      "type": "defect.glueBead",
+      "displayName": "Glue Bead Continuity",
+      "category": "Defect",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "components",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "endpoints",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "branches",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "passed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "threshold",
+          "label": "Threshold",
+          "type": "number",
+          "defaultValue": 20,
+          "min": 1,
+          "max": 255,
+          "step": 1,
+          "description": "Minimum foreground brightness."
+        },
+        {
+          "name": "closed",
+          "label": "Closed loop",
+          "type": "boolean",
+          "defaultValue": false,
+          "description": "Require a loop instead of an open bead with two endpoints."
+        }
+      ],
+      "description": "Check one bright bead on a dark background for breaks, branches and optional loop closure.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
       "type": "image.difference",
       "displayName": "Image Difference",
       "category": "Defect",
@@ -11982,6 +12160,114 @@
         "executionMode": "Pipeline"
       },
       "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "defect.scratch",
+      "displayName": "Linear Scratch Detection",
+      "category": "Defect",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "count",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "lengths",
+          "dataType": "NumberList",
+          "required": true
+        },
+        {
+          "name": "maxLength",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "sigma",
+          "label": "Sigma",
+          "type": "number",
+          "defaultValue": 1.5,
+          "min": 0.5,
+          "max": 10,
+          "step": 0.1,
+          "description": "Scale of dark line detection in pixels."
+        },
+        {
+          "name": "low",
+          "label": "Low",
+          "type": "number",
+          "defaultValue": 3,
+          "min": 0.1,
+          "max": 255,
+          "step": 0.1,
+          "description": "Weak line response threshold."
+        },
+        {
+          "name": "high",
+          "label": "High",
+          "type": "number",
+          "defaultValue": 8,
+          "min": 0.1,
+          "max": 255,
+          "step": 0.1,
+          "description": "Minimum strong line response."
+        },
+        {
+          "name": "minLength",
+          "label": "MinLength",
+          "type": "number",
+          "defaultValue": 10,
+          "min": 1,
+          "max": 65535,
+          "step": 1,
+          "description": "Minimum retained scratch length in pixels."
+        }
+      ],
+      "description": "Extract dark line candidates and filter by minimum length in pixels.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -26334,6 +26620,99 @@
       "declaresRoiImageBindings": false
     },
     {
+      "type": "match.contourDistance",
+      "displayName": "Contour Distance Field Match",
+      "category": "Matching",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "reference",
+          "dataType": "PointList",
+          "required": true
+        },
+        {
+          "name": "points",
+          "dataType": "PointList",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "distances",
+          "dataType": "NumberList",
+          "required": true
+        },
+        {
+          "name": "meanDistance",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxError",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "passed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "maxDistance",
+          "label": "MaxDistance",
+          "type": "number",
+          "defaultValue": 30,
+          "min": 1,
+          "max": 1024,
+          "step": 1,
+          "description": "Clip distances above this pixel limit. Must exceed tolerance."
+        },
+        {
+          "name": "tolerance",
+          "label": "Tolerance",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0.01,
+          "max": 65535,
+          "step": 0.01,
+          "description": "Maximum deviation in pixels."
+        }
+      ],
+      "description": "Compare aligned point lists by directed nearest sample distances, clipped to maxDistance.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
       "type": "contour.matchXld",
       "displayName": "Contour Shape Match",
       "category": "Matching",
@@ -29643,6 +30022,94 @@
         "executionMode": "Pipeline"
       },
       "declaresActions": false,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "match.modelQuality",
+      "displayName": "Template Quality",
+      "category": "Matching",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "coverage",
+          "dataType": "NumberList",
+          "required": true
+        },
+        {
+          "name": "usableLevels",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "levels",
+          "label": "Levels",
+          "type": "number",
+          "defaultValue": 3,
+          "min": 1,
+          "max": 8,
+          "step": 1,
+          "description": "Number of image scales to inspect."
+        },
+        {
+          "name": "contrast",
+          "label": "Contrast",
+          "type": "number",
+          "defaultValue": 20,
+          "min": 1,
+          "max": 255,
+          "step": 1,
+          "description": "Contrast used to extract template edges."
+        },
+        {
+          "name": "minCoverage",
+          "label": "MinCoverage",
+          "type": "number",
+          "defaultValue": 0.01,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "description": "Minimum fraction of feature pixels for a useful level."
+        }
+      ],
+      "description": "Measure feature coverage at each pyramid level. Coverage is not match confidence.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
+      "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
       "declaresOutputFrames": false,
@@ -37716,6 +38183,257 @@
       "declaresRoiImageBindings": false
     },
     {
+      "type": "measure.fuzzyEdge",
+      "displayName": "Fuzzy Edge Location",
+      "category": "Measurement",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "x",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "amplitude",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "score",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "row",
+          "label": "Row (-1 = center)",
+          "type": "number",
+          "defaultValue": -1,
+          "min": -1,
+          "max": 65535,
+          "step": 1,
+          "description": "Center row in pixels. -1 selects the middle row."
+        },
+        {
+          "name": "halfHeight",
+          "label": "HalfHeight",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 1,
+          "max": 2048,
+          "step": 1,
+          "description": "Rows above and below the center to average."
+        },
+        {
+          "name": "threshold",
+          "label": "Threshold",
+          "type": "number",
+          "defaultValue": 20,
+          "min": 1,
+          "max": 255,
+          "step": 1,
+          "description": "Minimum absolute gray step."
+        },
+        {
+          "name": "expectedX",
+          "label": "Expected X (-1 = any)",
+          "type": "number",
+          "defaultValue": -1,
+          "min": -1,
+          "max": 65535,
+          "step": 1,
+          "description": "Target column in pixels. -1 disables position weighting."
+        },
+        {
+          "name": "tolerance",
+          "label": "Tolerance",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0.01,
+          "max": 65535,
+          "step": 0.01,
+          "description": "Maximum deviation in pixels."
+        },
+        {
+          "name": "minScore",
+          "label": "MinScore",
+          "type": "number",
+          "defaultValue": 0.2,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "description": "Minimum weighted edge score from 0 to 1."
+        }
+      ],
+      "description": "Score an edge by strength and proximity to the target X.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "measure.fuzzyCaliper",
+      "displayName": "Fuzzy Edge Pair",
+      "category": "Measurement",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "width",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "leftX",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "rightX",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "score",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "row",
+          "label": "Row (-1 = center)",
+          "type": "number",
+          "defaultValue": -1,
+          "min": -1,
+          "max": 65535,
+          "step": 1,
+          "description": "Center row in pixels. -1 selects the middle row."
+        },
+        {
+          "name": "halfHeight",
+          "label": "HalfHeight",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 1,
+          "max": 2048,
+          "step": 1,
+          "description": "Rows above and below the center to average."
+        },
+        {
+          "name": "threshold",
+          "label": "Threshold",
+          "type": "number",
+          "defaultValue": 20,
+          "min": 1,
+          "max": 255,
+          "step": 1,
+          "description": "Minimum absolute gray step."
+        },
+        {
+          "name": "expectedWidth",
+          "label": "Expected width (0 = any)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 65535,
+          "step": 1,
+          "description": "Target distance in pixels. Zero disables width weighting."
+        },
+        {
+          "name": "tolerance",
+          "label": "Tolerance",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0.01,
+          "max": 65535,
+          "step": 0.01,
+          "description": "Maximum deviation in pixels."
+        },
+        {
+          "name": "minScore",
+          "label": "MinScore",
+          "type": "number",
+          "defaultValue": 0.2,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "description": "Minimum weighted edge score from 0 to 1."
+        }
+      ],
+      "description": "Score opposite edges in a horizontal band. Width and positions in pixels.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
       "type": "measure.grayHistogram",
       "displayName": "Gray Histogram and Percentiles",
       "category": "Measurement",
@@ -37943,6 +38661,84 @@
         "executionMode": "Pipeline"
       },
       "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false
+    },
+    {
+      "type": "measure.grayProjection",
+      "displayName": "Gray Projection",
+      "category": "Measurement",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "profile",
+          "dataType": "NumberList",
+          "required": true
+        },
+        {
+          "name": "startX",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "row",
+          "label": "Row (-1 = center)",
+          "type": "number",
+          "defaultValue": -1,
+          "min": -1,
+          "max": 65535,
+          "step": 1,
+          "description": "Center row in pixels. -1 selects the middle row."
+        },
+        {
+          "name": "halfHeight",
+          "label": "HalfHeight",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 1,
+          "max": 2048,
+          "step": 1,
+          "description": "Rows above and below the center to average."
+        }
+      ],
+      "description": "Average a horizontal band into a left-to-right intensity profile.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline"
+      },
+      "actions": [],
+      "maturity": "Experimental",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,

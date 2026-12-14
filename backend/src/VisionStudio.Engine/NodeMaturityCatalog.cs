@@ -34,6 +34,14 @@ public static class NodeMaturityCatalog
     public static IReadOnlyDictionary<string, Declaration> Declarations { get; } =
         new Dictionary<string, Declaration>(StringComparer.OrdinalIgnoreCase)
         {
+            ["measure.fuzzyCaliper"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
+            ["measure.fuzzyEdge"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
+            ["measure.grayProjection"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
+            ["calibration.gridRectification"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
+            ["match.modelQuality"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
+            ["match.contourDistance"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
+            ["defect.glueBead"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
+            ["defect.scratch"] = new(NodeMaturity.Experimental, "跨平台实现的现场精度和 Windows 原生路径待验证。"),
             // ---------------------------------------------------------- Experimental
             // 合成 ONNX 夹具覆盖节点级后处理。真实训练模型包的兼容性和现场精度仍待验证。
 

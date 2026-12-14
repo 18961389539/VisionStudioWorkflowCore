@@ -1,5 +1,7 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'match.contourDistance': '轮廓距离场匹配',
+  'match.modelQuality': '模板质量评估',
   'match.shape': '形状匹配',
   'match.feature': '特征点匹配',
   'match.template': 'NCC 模板匹配',
@@ -17,6 +19,8 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'match.contourDistance': '输入同一坐标系中的参考点和待测点，计算待测到参考的单向最近点距离。超过上限截断，不搜索位姿。',
+  'match.modelQuality': '统计模板各金字塔层特征像素比例及有效层数，覆盖率不代表匹配置信度。',
   'match.homography': '由点对应求 3×3 投影变换，输出 Transform2D 与在点集质心处的局部分解（尺度、旋转、错切、透视项）。倾斜拍摄、相机斜装、四角不构成平行四边形的工件，刚体配准表达不了，正是单应的用武之地。注意：单应只对“平面到平面”成立——把非平面场景硬拟合成单应会得到残差很小但完全错误的答案。精度取决于点的定位精度而不是求解器：RANSAC 用 2 px 阈值就要求亚像素角点。少于 4 组、退化（共线）或内点不足返回 found=false 并写明原因。',
   'match.pose3d': '求解 PnP：图像点 + 已知 3D 坐标 → 目标到相机的 SE(3)，输出 4×4 Transform3D 与 ZYX 欧拉角。这是 2D 检测与机器人抓取之间缺的那一环（ArUco 之外）。对应关系按**索引**匹配而非按几何，物体点顺序一乱就会得到“看似合理但错误”的位姿——重投影 RMS 门限就是最便宜的护栏。至少 4 组点；迭代法需要 6 点以上（OpenCV 内部先用 DLT 求初值），平面目标建议 IPPE。失败返回 found=false 而不是零位姿，零位姿会让机器人直接冲向原点。',
   'match.shape': '灰度边缘形状匹配：独立模型区/搜索区，显式训练 JLVision 形状模型，支持旋转、均匀或各向异性尺度、极性、多目标与杂波 ROI。接线：image=场景；先训练（最多 4 张同尺寸样本）再建模型；输出位姿/尺度可接 roi.transform。关键参数：model/search 区域、minScore、训练与搜索角度/尺度范围、pyramidLevels、对比度门限、clutterRoi。默认 matchingBackend=jlvision；engine=auto 等于 native，不会静默回退 chamfer；要用托管距离匹配必须显式 engine=managedChamfer（matchingBackend=managed）。相对 PatMax/完整 HALCON 仍缺特征矢量、训练式杂波、完整 XLD 变形精修。新建节点必须先训练；旧工作流可继续按模板图方式。found=false：未训练、对比度不足、尺度/角度窗外或杂波拒识。',
@@ -25,6 +29,11 @@ export const descriptions: Record<string, string> = {
 };
 
 export const parameterDescriptions: Record<string, string> = {
+  'match.contourDistance.tolerance': '允许偏差，单位像素。',
+  'match.contourDistance.maxDistance': '距离截断上限（像素），必须大于容差。',
+  'match.modelQuality.minCoverage': '有效层所需的最小特征像素占比。',
+  'match.modelQuality.contrast': '模板边缘提取对比度。',
+  'match.modelQuality.levels': '参与评估的图像金字塔层数。',
   'match.template.parameterSource': 'manual 保持现有 NCC 配方不变；auto 会为每个模板调用 determine_ncc_model_params 一次（按 templatePath+mtime 或端口模板的采样像素指纹缓存），并在 CreateNccModel 前覆盖金字塔层数与角度步长。查找路径不变。',
   'match.template.autoTuneProfile': '在金字塔层数预算内对原生推荐值做后调整。',
   'match.template.autoTuneLockedParams': '自动调参不得覆盖的参数，逗号分隔：num_levels、angle_step。锁定的参数保持节点当前设置。',

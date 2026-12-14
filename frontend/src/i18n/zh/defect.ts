@@ -1,5 +1,7 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'defect.scratch': '表面划痕检测',
+  'defect.glueBead': '胶路连续性检测',
  'defect.referenceCompare': '标准图缺陷比对',
   'defect.cluster': '缺陷聚类',
   'defect.classify': '缺陷分级',
@@ -21,6 +23,8 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'defect.scratch': '提取亮底暗色线状划痕候选，按最小长度筛选，输出长度与二值掩膜。',
+  'defect.glueBead': '检测暗底亮胶的连通性、骨架端点和分支。闭环要求无端点，空白判为不合格。',
   'defect.filter': '用一套可归因的规则抑制误检，而不是把全局阈值一降了事。每条被剔除的缺陷按原因分桶计数（面积 / 长宽比 / 圆度 / 对比度 / 边缘余量 / 数量限制），某一桶突然变多就说明该调哪一根旋钮；反过来调低阈值只会静默接受漏检。对比度与边缘余量需要图像或画布端口，未连接时这两条规则会被跳过并在诊断里写明，而不是悄悄放行。所有启用的规则取“与”：任何一条不通过就剔除。',
   'defect.geometry': '测量缺陷而不只是数它：逐条给出长度、宽度、方向、细长比与填充率，以及质量报告要的汇总（最大长度/宽度、主方向、细长缺陷数）。接上轮廓用最小外接矩形（精确）；不接轮廓则退回轴对齐包围盒，并在诊断里写明来源——45 度的划痕按包围盒量出来会宽一倍。方向折叠到 0..180°，10 度和 190 度是同一道划痕。空检测列表返回 found=false 与零汇总，不报错。',
   'defect.edgeDefect': '把边缘偏差曲线切成一个个边缘缺陷。接采样点（contour.toPoints / feature.ridge 输出）加且只加一个名义要素（直线或圆），节点算法向有符号偏差、标出超差样本、沿轮廓合并（包括被毛刺分开的两瓣缺口），每个缺陷输出一条 DetectionList（含深度、弧长与包围盒）。这是 tolerance.profile 的互补面：那个回答“边缘是否超差”，这个回答“缺口在哪、多深”。要求采样点沿轮廓有序；无序点云会产生无意义区段，因此偏差是沿折线量的，不是最近点搜索。',
@@ -33,6 +37,12 @@ export const descriptions: Record<string, string> = {
 };
 
 export const parameterDescriptions: Record<string, string> = {
+  'defect.scratch.minLength': '保留的划痕最小长度，单位像素。',
+  'defect.scratch.high': '强线响应最低阈值。',
+  'defect.scratch.low': '弱线响应阈值，应小于等于高阈值。',
+  'defect.scratch.sigma': '暗线提取尺度，单位像素。',
+  'defect.glueBead.closed': '勾选时要求闭环，否则要求恰好两个端点。',
+  'defect.glueBead.threshold': '胶路前景最低灰度。',
   'defect.referenceCompare.maxArea': '最大缺陷面积（0 为不限）：超过它的连通域被丢弃。',
   'defect.referenceCompare.threshold': '灰度差阈值，单位与输入图像相同；16 位灰度保持完整 0–65535 范围。',
   'defect.referenceCompare.registrationTolerance': '配准容差（像素）：仅在有效检测域（图像域与可选区域的交集）内搜索标准图最佳平移；治具定位有小偏差时开启，0 为关。',

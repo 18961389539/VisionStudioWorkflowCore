@@ -15,9 +15,17 @@ public sealed class NodeMaturityTests
     /// <summary>当前 Experimental 集合（算法路径没有行为基线）。补了模型级用例就把类型移出这里。</summary>
     private static readonly string[] ExpectedExperimental =
     [
+        "calibration.gridRectification",
+        "defect.glueBead",
+        "defect.scratch",
         "inference.instanceSegmentation",
         "inference.obb",
-        "inference.pose"
+        "inference.pose",
+        "match.contourDistance",
+        "match.modelQuality",
+        "measure.fuzzyCaliper",
+        "measure.fuzzyEdge",
+        "measure.grayProjection"
     ];
 
     /// <summary>当前 Preview 集合（有行为基线但文档写明适用范围）。</summary>

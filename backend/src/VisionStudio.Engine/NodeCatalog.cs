@@ -8,6 +8,7 @@ public static partial class BuiltInNodeCatalog
     private static readonly IReadOnlyList<NodeCatalogItem> RawItems =
     [
         .. AcquisitionItems,
+        .. InspectionCatalog.Items,
         .. ImageProcessingItems,
         .. CoordinateItems,
         .. DeviceItems,

@@ -51,7 +51,7 @@ public sealed class NodeExecutionModeTests
             .Select(item => $"{item.Type}={VisionExecutionPolicy.Resolve(item)}");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines)))).ToLowerInvariant();
 
-        Assert.Equal("4b67f0ea2fc09c78fe881b3fd464d395241f90ef53a4efcdd9b248dd29852b9c", hash);
+        Assert.Equal("2e4428a103ba301cc59b6bd18e152e3f88edc7b554fc43e6fd2ff9033c35caa3", hash);
     }
 
     [Fact]

@@ -1,5 +1,8 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'measure.grayProjection': '灰度投影分析',
+  'measure.fuzzyEdge': '模糊边缘定位',
+  'measure.fuzzyCaliper': '智能边缘对测量',
  'measure.fitRectangle': '矩形轮廓拟合',
   'measure.contourThickness': '真实轮廓壁厚',
   'measure.grayHistogram': '灰度直方图与百分位',
@@ -49,6 +52,9 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
+  'measure.grayProjection': '沿水平方向逐列计算灰度均值，输出灰度曲线与起点。',
+  'measure.fuzzyEdge': '按强度与预期横坐标距离筛选水平扫描带内的边缘。',
+  'measure.fuzzyCaliper': '水平带内选择反向边缘对。输出宽度、左右边缘位置和评分，未找到时请检查 found。',
   'measure.bestFitAlign': '把实测轮廓按刚体（或相似）变换对齐到理论轮廓，是轮廓度、位置度、跳动等 GD&T 节点的共同前置。用 trimmed ICP 匹配最近点、Kabsch 闭式解求变换，无随机初值，同输入必得同输出；autoInitialRotation 会先做整圈粗搜再二级细搜，避免圆弧被配到错误姿态。输出 transform 与 alignedPoints——把 alignedPoints 接给下游节点，残差就是在“已对齐”前提下算出的形状误差。点不足、退化或未收敛返回 found=false 并写明原因。',
   'measure.fitCircleFixedRadius': '半径已知、只解圆心（销钉、探针、标准球、卡簧槽）。半径全程不参与优化，弱边无法把圆心拉偏；残差是径向偏差（实测半径 − 已知半径）。至少 3 个点，退化圆弧或点数不足返回 found=false。适合按图纸或标准件半径做定位，而不是自由拟合。',
   "measure.regionIntensity": "对 region 像素并集与图像有效域的交集做完整灰度统计，重叠像素只计一次，彩色转灰。保留 16 位、整数和实数图的源强度量纲，不隐式归一化；支持单通道 8U/16U/16S/32F/32S 与 8U BGR/BGRA，其他深度或布局明确拒绝。image 输出有效区域掩膜。来源帧、region 和 domainImage.Domain 的 image-pixel-center-v1/schemaVersion=1 坐标契约、源像素类型和灰度转换方式均校验并报告。所有启用的均值、标准差、CV 与面积门同时满足才合格；旧 sampleMode/statSet/retryPolicy 忽略。",
@@ -89,6 +95,20 @@ export const descriptions: Record<string, string> = {
 };
 
 export const parameterDescriptions: Record<string, string> = {
+  'measure.grayProjection.halfHeight': '中心行上下各参与平均的行数。',
+  'measure.grayProjection.row': '扫描带中心行，-1 表示图像中间行。',
+  'measure.fuzzyEdge.minScore': '最低边缘加权分数，范围 0 到 1。',
+  'measure.fuzzyEdge.tolerance': '允许偏差，单位像素。',
+  'measure.fuzzyEdge.expectedX': '目标横坐标，单位像素，-1 不限制。',
+  'measure.fuzzyEdge.threshold': '候选边缘的最小灰度跳变。',
+  'measure.fuzzyEdge.halfHeight': '中心行上下各参与平均的行数。',
+  'measure.fuzzyEdge.row': '扫描带中心行，-1 表示图像中间行。',
+  'measure.fuzzyCaliper.minScore': '最低边缘加权分数，范围 0 到 1。',
+  'measure.fuzzyCaliper.tolerance': '允许偏差，单位像素。',
+  'measure.fuzzyCaliper.expectedWidth': '目标边缘间距，单位像素，0 不限制。',
+  'measure.fuzzyCaliper.threshold': '候选边缘的最小灰度跳变。',
+  'measure.fuzzyCaliper.halfHeight': '中心行上下各参与平均的行数。',
+  'measure.fuzzyCaliper.row': '扫描带中心行，-1 表示图像中间行。',
   "measure.metrologyResult.name": "按唯一 authored 对象名称选择；留空时使用 index。名称去空白后为空白或重复会返回 name-conflict。",
   "measure.metrologyResult.index": "零基 authored 对象序号；失败对象仍保留其位置。重复序号被拒绝。",
   'measure.contourThickness.innerIndex': '从内轮廓输入列表选择一条闭合边界，索引从 0 开始。',

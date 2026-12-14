@@ -1,5 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesCD: Record<string, string> = {
+  distances: '逐点距离',
+  coverage: '逐层特征覆盖率',
  duplicateIndexCount: '重复索引数',
  duplicateIndicesJson: '重复索引 JSON',
  clippedSkippedCount: '越界跳过数',

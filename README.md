@@ -183,3 +183,23 @@ bash scripts/generate-frontend-catalog.sh          # 节点目录有改动时刷
 `typeBindings.ts` 管的是另一半：`types.ts` 是**刻意更宽松的 UI 视图**（可选字段、可空性按渲染需要放宽），
 不能直接替换成生成的 DTO。生成器对 147 个同名类型断言"手写键集 ⊆ 后端键集"：后端加字段不红，
 后端删字段/改名而手写还在用就红。三个刻意的 UI 扩展在生成器里列了豁免与原因。
+
+## 6. 工业检测节点（实验性）
+
+在工具箱搜索下表中的中文名。输入图像支持 8 位灰度、BGR、BGRA，最多 1600 万像素。
+位置从 0 开始，几何量以像素为单位。位置和宽度只在 `found=true` 时有效，未找到时的零值不能参与合格判定。
+
+| 节点 | 接线与判读 |
+|---|---|
+| 智能边缘对测量 `measure.fuzzyCaliper` | 接 image，指定行和半带高。找反向边缘对，输出 leftX、rightX、width、score。期望宽度为 0 时不按宽度加权。 |
+| 模糊边缘定位 `measure.fuzzyEdge` | 接 image，指定期望横坐标与容差。输出 x、amplitude、score。期望横坐标为 -1 时只按边缘评分筛选。 |
+| 灰度投影分析 `measure.grayProjection` | 接 image，取中心行上下各 halfHeight 行。输出从 startX 开始的 profile，可连数值列表工具。 |
+| 网格畸变校正 `calibration.gridRectification` | 接 image 和已提取的 points（PointList）。每行从左至右，逐行向下，数量等于行数乘列数。spacing 是输出点间距。每次执行重新计算映射。 |
+| 模板质量评估 `match.modelQuality` | 输入裁剪后的模板，输出各层 coverage 和 usableLevels。覆盖率仅反映特征密度，不能证明定位唯一。 |
+| 轮廓距离场匹配 `match.contourDistance` | 把已经对齐的两个轮廓分别转为 PointList，接 reference 和 points。输出待测点到最近参考采样点的距离及最大值。容差须小于截断上限。若需检测缺失，交换两路再测一次。 |
+| 胶路连续性检测 `defect.glueBead` | 输入暗底单条亮胶。检查连通分量、端点及分支，输出骨架图。passed 仅表示拓扑符合开环或闭环要求，不检查路径和宽度。 |
+| 表面划痕检测 `defect.scratch` | 输入亮底暗线图。输出候选掩膜、数量和长度。found 为真表示存在候选，不能直接解释为合格。 |
+
+Windows x64 使用 JLVision。Linux 的扫描带采用列均值、相邻差分和距离加权，网格使用分片双线性插值，
+模板使用 Canny，轮廓使用空间分桶近邻，胶路使用细化骨架，划痕使用黑帽和细长区域筛选（长度为外接矩形长边）。
+两种后端的分数、灰度、输出边界及长度定义可能不同。切换平台后应使用已标注样本重新验证参数。
