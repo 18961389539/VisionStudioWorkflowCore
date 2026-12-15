@@ -54,6 +54,5 @@ public sealed class CaliperAdvancedMathTests
         Assert.NotNull(owned);
         Assert.True(gray.At<float>(0, 1) > gray.At<float>(0, 0));
         Assert.InRange(gray.At<float>(0, 1) - gray.At<float>(0, 0), 0.003, 0.005);
-        owned!.Dispose();
     }
 }

@@ -56,6 +56,7 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
             var (start, end, clamped, intersects) = SubpixelEdgeCore.ClampLine(search.Start, search.End, gray.Cols, gray.Rows);
             var line = intersects ? new VisionLine2D(start, end) : search;
             double[]? profile = null;
+            var spacing = 1d;
             var measurement = !intersects
                 ? new JLVisionPairMeasurement.Result([], 0, "search-line-outside-image")
                 : MeasurementMath.Hypot(end.X - start.X, end.Y - start.Y) < 2
@@ -63,7 +64,7 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                     : Measure();
             JLVisionPairMeasurement.Result Measure()
             {
-                profile = SubpixelEdgeCore.SampleProfile(gray, mask, start, end, sampleWidth, out _, out var spacing, cancellationToken);
+                profile = SubpixelEdgeCore.SampleProfile(gray, mask, start, end, sampleWidth, out _, out spacing, cancellationToken);
                 return JLVisionPairMeasurement.Find(profile, spacing, polarity, threshold, cancellationToken);
             }
 
