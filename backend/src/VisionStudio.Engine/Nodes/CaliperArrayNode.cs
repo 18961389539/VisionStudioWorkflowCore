@@ -80,7 +80,7 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
 
         var roi = ContourNodesHelper.ResolveRoi(context, node);
         using var mask = roi?.BuildMaskForMeasurement(source.Mat.Size(), cancellationToken);
-        var gray = PreprocessImageHelpers.ToGray8(source.Mat, out var autoGray, out var owned, inputBitDepth > 0 ? inputBitDepth : null);
+        var gray = PreprocessImageHelpers.ToGrayFloat32(source.Mat, out var autoGray, out var owned, inputBitDepth > 0 ? inputBitDepth : null);
         try
         {
             var tangentX = -(search.End.Y - search.Start.Y) / length;

@@ -74,7 +74,7 @@ var sourceImage = context.RequireImage("image");
         {
             if (roi is not null)
                 mask = roi.BuildMaskForMeasurement(sourceImage.Mat.Size(), cancellationToken);
-            var gray = PreprocessImageHelpers.ToGray8(sourceImage.Mat, out var autoGray, out var owned);
+            var gray = PreprocessImageHelpers.ToGrayFloat32(sourceImage.Mat, out var autoGray, out var owned);
             try
             {
                 var (start, end, baseClamped, baseIntersects) = SubpixelEdgeCore.ClampLine(search.Start, search.End, gray.Cols, gray.Rows);
