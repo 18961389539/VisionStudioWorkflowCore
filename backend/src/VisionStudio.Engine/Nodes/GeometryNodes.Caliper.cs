@@ -43,7 +43,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                 : "numeric-saturate-to-8bit";
         var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "any", "any", "rising", "falling");
         var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend");
-        var refine = SubpixelEdgeCore.ChoiceParameter(node, "refine", defaultRefine, "none", "parabolic");
+        var refine = SubpixelEdgeCore.ChoiceParameter(node, "refine", defaultRefine, "none", "parabolic", "esf");
         var sigma = SubpixelEdgeCore.SigmaParameter(node);
         var roi = ContourNodesHelper.ResolveRoi(context, node);
 
@@ -104,6 +104,16 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                     edgePoint = SubpixelEdgeCore.Locate(start, end, edge.Position);
                     outputs["point"] = VisionValue.Point(edgePoint.Value);
                     outputs["strength"] = VisionValue.Double(edge.Strength);
+                    var edgeQuality = CaliperAdvancedMath.EvaluateEdgeQuality(profile, edge.Position / spacing, edge.Strength, spacing);
+                    outputs["edgeQuality"] = VisionValue.Double(edgeQuality.Score);
+                    outputs["edgeSignalToNoise"] = VisionValue.Double(edgeQuality.SignalToNoise);
+                    outputs["positionUncertainty"] = VisionValue.Double(edgeQuality.PositionUncertaintyPx);
+
+                    var edgeQuality = CaliperAdvancedMath.EvaluateEdgeQuality(profile, edge.Position / spacing, edge.Strength, spacing);
+                    outputs["edgeQuality"] = VisionValue.Double(edgeQuality.Score);
+                    outputs["edgeSignalToNoise"] = VisionValue.Double(edgeQuality.SignalToNoise);
+                    outputs["positionUncertainty"] = VisionValue.Double(edgeQuality.PositionUncertaintyPx);
+
                     if (double.IsFinite(edge.FitError) && edge.FitError >= 0)
                         outputs["fitError"] = VisionValue.Double(edge.FitError);
                     overlays.Add(new VisionOverlay(nodeType == "feature.edgeSubpixel" ? "edge-subpixel" : "caliper-edge", VisionOverlayType.Point,

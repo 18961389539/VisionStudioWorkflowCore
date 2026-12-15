@@ -80,7 +80,12 @@ internal static class JLVisionEdgeMeasurement
             return new(false, 0, 0, 0, valid, hasMeasurableSegment ? "no-edge-above-threshold" : "profile-has-insufficient-contiguous-samples");
         var edge = direction.ToLowerInvariant() switch
         { "firstfromstart" => candidates.MinBy(x => x.Position), "firstfromend" => candidates.MaxBy(x => x.Position), _ => candidates.MaxBy(x => x.Amplitude) };
-        var position = refine == "none" ? Math.Round(edge.Position - .5) + .5 : edge.Position;
+        var position = refine switch
+        {
+            "none" => Math.Round(edge.Position - .5) + .5,
+            "esf" => CaliperAdvancedMath.RefineEsf(profile, edge.Position),
+            _ => edge.Position
+        };
         var error = PeakResidual(profile, edge.Position);
         return new(true, position * spacing, edge.Amplitude, error, valid, "ok");
     }

@@ -127,7 +127,7 @@ var sourceImage = context.RequireImage("image");
         {
             if (roi is not null)
                 mask = roi.BuildMaskForMeasurement(sourceImage.Mat.Size(), cancellationToken);
-            var gray = PreprocessImageHelpers.ToGray8(sourceImage.Mat, out var autoGray, out var owned, inputBitDepth);
+            var gray = PreprocessImageHelpers.ToGrayFloat32(sourceImage.Mat, out var autoGray, out var owned, inputBitDepth);
             // 记录源位深与归一化方式，让 minContrast（8-bit gray）在不同相机配置下可解释。
             var sourceDepth = sourceImage.Mat.Depth();
             var sourceBitDepth = sourceDepth == MatType.CV_8U ? 8 : sourceDepth == MatType.CV_16U ? 16 : 32;

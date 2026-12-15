@@ -52,7 +52,7 @@ var sourceImage = context.RequireImage("image");
         var minContrast = common.MinContrast;
         var polarity = common.Polarity;
         var direction = common.Direction;
-        var refine = SubpixelEdgeCore.ChoiceParameter(node, "refine", "parabolic", "parabolic", "none");
+        var refine = SubpixelEdgeCore.ChoiceParameter(node, "refine", "parabolic", "parabolic", "none", "esf");
         var sigma = common.Sigma;
         var edgeLength = Math.Clamp(SubpixelEdgeCore.RequireFiniteParameter(node, "edgeLength", 0), 0, 10000);
         var caliperCount = common.CaliperCount;
@@ -344,25 +344,9 @@ var sourceImage = context.RequireImage("image");
 
     private static CaliperLineFitResult? FitCaliperLine(IReadOnlyList<VisionPoint2D> points, int maxOutliers, double threshold)
     {
-        var used = Enumerable.Range(0, points.Count).ToList();
-        var ignored = new List<int>();
-        var fit = FitCaliperLineCore(used.Select(index => points[index]).ToArray());
-        if (fit is null) return null;
-        var residuals = LineResiduals(used, points, fit.Value.Line);
-        for (var i = 0; i < maxOutliers && used.Count > 3; i++)
-        {
-            var worst = Array.IndexOf(residuals, residuals.Max());
-            if (residuals[worst] <= threshold) break;
-            var removedIndex = used[worst];
-            var candidateUsed = used.Where((_, index) => index != worst).ToList();
-            var candidateFit = FitCaliperLineCore(candidateUsed.Select(index => points[index]).ToArray());
-            if (candidateFit is null) break;
-            used = candidateUsed;
-            ignored.Add(removedIndex);
-            fit = candidateFit;
-            residuals = LineResiduals(used, points, fit.Value.Line);
-        }
-        return new(fit.Value.Point, fit.Value.Line, fit.Value.Error, used.ToArray(), ignored.ToArray());
+        var robust = CaliperAdvancedMath.FitLineRansacHuber(points, threshold, maxOutliers: maxOutliers);
+        return robust is null ? null
+            : new(robust.Center, robust.Line, robust.Rmse, robust.UsedIndices, robust.IgnoredIndices);
     }
 
     private static (VisionPoint2D Point, VisionLine2D Line, double Error)? FitCaliperLineCore(IReadOnlyList<VisionPoint2D> points)

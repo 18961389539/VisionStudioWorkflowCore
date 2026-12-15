@@ -13,6 +13,48 @@ internal static class PreprocessImageHelpers
     /// <paramref name="inputBitDepth"/> 为 null（auto）时沿用满量程 1/257；指定位深时按 255/(2^bits-1) 映射，
     /// 否则 10/12 位相机的有效灰度会被压进 0..16 / 0..4，阈值几乎无法使用。
     /// </summary>
+    /// <summary>
+    /// Converts the source to a single-channel float profile in normalized 0..255 gray units.
+    /// Unlike ToGray8 this preserves fractional intensity information from 10/12/14/16-bit sensors.
+    /// </summary>
+    public static Mat ToGrayFloat32(Mat source, out bool converted, out Mat? owned, int? inputBitDepth = null)
+    {
+        converted = false;
+        owned = null;
+        Mat? convertedGray = null;
+        var gray = source;
+        if (source.Channels() != 1)
+        {
+            if (source.Channels() is not (3 or 4))
+                throw new InvalidOperationException($"Grayscale conversion supports 1, 3, or 4 channels; received {source.Channels()}.");
+            convertedGray = new Mat();
+            try
+            {
+                JLVisionOperators.CvtColor(source, convertedGray,
+                    source.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
+                gray = convertedGray;
+                converted = true;
+            }
+            catch { convertedGray.Dispose(); throw; }
+        }
+
+        var result = new Mat();
+        try
+        {
+            var scale = gray.Depth() == MatType.CV_16U ? ByteScale(inputBitDepth) : 1d;
+            gray.ConvertTo(result, MatType.CV_32FC1, scale);
+            owned = result;
+            convertedGray?.Dispose();
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            convertedGray?.Dispose();
+            throw;
+        }
+    }
+
     public static Mat ToGray8(Mat source, out bool converted, out Mat? owned, int? inputBitDepth = null)
     {
         converted = false;

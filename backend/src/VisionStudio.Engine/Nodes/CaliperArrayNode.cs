@@ -172,6 +172,8 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
             }
 
             var valid = stations.Where(s => s.Found).ToArray();
+            var measurementQuality = valid.Length == 0 ? 0
+                : valid.Average(s => Math.Clamp(s.Strength / 255d, 0, 1));
             var widths = valid.Select(s => s.Width!.Value).ToArray();
             double? widthMean = widths.Length > 0 ? widths.Average() : null;
             double? widthMin = widths.Length > 0 ? widths.Min() : null;
@@ -241,8 +243,9 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["inputBitDepth"] = VisionValue.Integer(effectiveBitDepth),
                 ["thresholdUnit"] = VisionValue.String("normalized-8bit"),
                 ["invalidStations"] = VisionValue.String(JsonSerializer.Serialize(stations.Where(s => !s.Found).Select(s => new { s.Index, s.Reason }))),
-                ["calipersJson"] = VisionValue.String(JsonSerializer.Serialize(stations.Select(s => s.ToJsonObject())))
-            };
+                ["calipersJson"] = VisionValue.String(JsonSerializer.Serialize(stations.Select(s => s.ToJsonObject()))),
+                ["measurementQuality"] = VisionValue.Double(measurementQuality),
+};
             if (widthMean is not null) outputs["widthMean"] = VisionValue.Double(widthMean.Value);
             if (widthMin is not null) outputs["widthMin"] = VisionValue.Double(widthMin.Value);
             if (widthMax is not null) outputs["widthMax"] = VisionValue.Double(widthMax.Value);

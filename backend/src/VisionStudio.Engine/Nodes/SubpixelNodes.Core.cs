@@ -84,7 +84,7 @@ internal static class SubpixelEdgeCore
             if (px < 0 || py < 0 || px >= columns || py >= rows
                 || mask is not null && mask.At<byte>(py, px) == 0)
                 continue;
-            weightedSum += gray.At<byte>(py, px) * weight;
+            weightedSum += (gray.Depth() == MatType.CV_32F ? gray.At<float>(py, px) : gray.At<byte>(py, px)) * weight;
             totalWeight += weight;
         }
 

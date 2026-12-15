@@ -170,6 +170,15 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 outputs["center"] = VisionValue.Point(center.Value);
                 outputs["width"] = VisionValue.Double(selected.Width);
                 outputs["strength"] = VisionValue.Double(selected.Strength);
+                var firstQuality = CaliperAdvancedMath.EvaluateEdgeQuality(profile!, selected.First / spacing, Math.Abs(selected.FirstAmplitude), spacing);
+                var secondQuality = CaliperAdvancedMath.EvaluateEdgeQuality(profile!, selected.Second / spacing, Math.Abs(selected.SecondAmplitude), spacing);
+                var widthUncertainty = Math.Sqrt(firstQuality.PositionUncertaintyPx * firstQuality.PositionUncertaintyPx
+                    + secondQuality.PositionUncertaintyPx * secondQuality.PositionUncertaintyPx);
+                outputs["edge1Quality"] = VisionValue.Double(firstQuality.Score);
+                outputs["edge2Quality"] = VisionValue.Double(secondQuality.Score);
+                outputs["measurementQuality"] = VisionValue.Double(Math.Min(firstQuality.Score, secondQuality.Score));
+                outputs["widthUncertainty"] = VisionValue.Double(widthUncertainty);
+
                 widthDeviation = selected.Width - nominal;
                 withinTolerance = toleranceEnabled && widthDeviation >= -lowerTolerance - 1e-9 && widthDeviation <= upperTolerance + 1e-9;
                 widthOutOfTolerance = toleranceEnabled && !withinTolerance;
