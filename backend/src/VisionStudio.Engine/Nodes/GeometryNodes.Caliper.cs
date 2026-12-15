@@ -39,8 +39,8 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
         var sourceBitDepth = inputBitDepth > 0 ? inputBitDepth : sourceDepth == MatType.CV_16U ? 16 : 8;
         var normalizationMode = sourceDepth == MatType.CV_8U ? "identity-8bit"
             : sourceDepth == MatType.CV_16U
-                ? inputBitDepth > 0 ? $"uint16-{inputBitDepth}bit-to-8bit" : "uint16-full-range-to-8bit"
-                : "numeric-saturate-to-8bit";
+                ? inputBitDepth > 0 ? $"uint16-{inputBitDepth}bit-to-float32" : "uint16-full-range-to-float32"
+                : "numeric-to-float32";
         var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "any", "any", "rising", "falling");
         var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend");
         var refine = SubpixelEdgeCore.ChoiceParameter(node, "refine", defaultRefine, "none", "parabolic", "esf");
@@ -52,7 +52,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
         {
             if (roi is not null)
                 mask = roi.BuildMaskForMeasurement(sourceImage.Mat.Size(), cancellationToken);
-            var gray = PreprocessImageHelpers.ToGray8(sourceImage.Mat, out var autoGray, out var owned, inputBitDepth > 0 ? inputBitDepth : null);
+            var gray = PreprocessImageHelpers.ToGrayFloat32(sourceImage.Mat, out var autoGray, out var owned, inputBitDepth > 0 ? inputBitDepth : null);
             try
             {
                 if (MeasurementMath.Hypot(search.End.X - search.Start.X, search.End.Y - search.Start.Y) < 2)
