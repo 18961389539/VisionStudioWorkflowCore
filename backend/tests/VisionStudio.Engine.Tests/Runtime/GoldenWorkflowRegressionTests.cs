@@ -10,7 +10,7 @@ namespace VisionStudio.Engine.Tests;
 /// 流程级金样回归（2026-11-12）。
 ///
 /// 为什么需要它：引擎测试有 1300+ 条，但输入大多是测试里现画的 <c>new Mat(...)</c>——
-/// 图跟着代码一起变，等于没有固定基准。升级 OpenCvSharp（当前 5.0.0）、换 JLVision 库、
+/// 图跟着代码一起变，等于没有固定基准。升级 OpenCvSharp、换 JLVision 库、
 /// 改一次预处理插值，单测仍然可能全绿，而产线结果已经整体漂移。
 ///
 /// 这里的夹具是**提交进仓库的固定 PNG**（生成脚本 scripts/generate-golden-fixtures.py，

@@ -242,7 +242,7 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                 if (transformEvidence)
                 {
                     // 真实变换路径：用单应把参考图重采样进当前帧，配准不只是声明而是真正执行。
-                    using var homography = Mat.FromPixelData(3, 3, MatType.CV_64FC1, registrationTransform!.Matrix);
+                    using var homography = Mat.WrapPixelData(3, 3, MatType.CV_64FC1, registrationTransform!.Matrix);
                     using var warped = new Mat();
                     Cv2.WarpPerspective(image.Mat, warped, homography, new Size(source.Width, source.Height));
                     using var warpedImage = VisionImage.Borrow(warped);
@@ -494,7 +494,7 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
                         referenceLValue, referenceAValue, referenceBValue);
             }
         }
-        using var mat = Mat.FromPixelData(height, width, MatType.CV_32FC1, values);
+        using var mat = Mat.WrapPixelData(height, width, MatType.CV_32FC1, values);
         return JLVisionImages.FromMat(mat);
     }
 

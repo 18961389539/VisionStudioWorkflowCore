@@ -551,7 +551,7 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
     private static VisionContour ExtractInstanceContour(byte[] mask, int width, int height, double left, double top, double right, double bottom, int index)
     {
         // Header over the managed buffer; the array outlives the Mat.
-        using var maskMat = Mat.FromPixelData(height, width, MatType.CV_8UC1, mask);
+        using var maskMat = Mat.WrapPixelData(height, width, MatType.CV_8UC1, mask);
         var x0 = Math.Clamp((int)Math.Floor(left), 0, width - 1);
         var y0 = Math.Clamp((int)Math.Floor(top), 0, height - 1);
         var x1 = Math.Clamp((int)Math.Ceiling(right), x0 + 1, width);
