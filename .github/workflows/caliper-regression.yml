@@ -7,6 +7,7 @@ on:
       - "backend/src/VisionStudio.Algorithms/**"
       - "backend/src/VisionStudio.Engine/Nodes/**Caliper**"
       - "backend/src/VisionStudio.Engine/Nodes/SubpixelNodes.Core.cs"
+      - "backend/src/VisionStudio.Engine/NodeCatalog.ImageProcessing.cs"
       - "backend/src/VisionStudio.Algorithms/CaliperAdvancedMath.cs"
       - "backend/tests/VisionStudio.Engine.Tests/Nodes/Measurement/Caliper*Tests.cs"
       - ".github/workflows/caliper-regression.yml"
@@ -16,6 +17,7 @@ on:
       - "backend/src/VisionStudio.Algorithms/**"
       - "backend/src/VisionStudio.Engine/Nodes/**Caliper**"
       - "backend/src/VisionStudio.Engine/Nodes/SubpixelNodes.Core.cs"
+      - "backend/src/VisionStudio.Engine/NodeCatalog.ImageProcessing.cs"
       - "backend/tests/VisionStudio.Engine.Tests/Nodes/Measurement/Caliper*Tests.cs"
 
 permissions:
