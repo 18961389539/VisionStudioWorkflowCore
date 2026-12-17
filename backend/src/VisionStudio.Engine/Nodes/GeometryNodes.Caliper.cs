@@ -109,11 +109,6 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                     outputs["edgeSignalToNoise"] = VisionValue.Double(edgeQuality.SignalToNoise);
                     outputs["positionUncertainty"] = VisionValue.Double(edgeQuality.PositionUncertaintyPx);
 
-                    var edgeQuality = CaliperAdvancedMath.EvaluateEdgeQuality(profile, edge.Position / spacing, edge.Strength, spacing);
-                    outputs["edgeQuality"] = VisionValue.Double(edgeQuality.Score);
-                    outputs["edgeSignalToNoise"] = VisionValue.Double(edgeQuality.SignalToNoise);
-                    outputs["positionUncertainty"] = VisionValue.Double(edgeQuality.PositionUncertaintyPx);
-
                     if (double.IsFinite(edge.FitError) && edge.FitError >= 0)
                         outputs["fitError"] = VisionValue.Double(edge.FitError);
                     overlays.Add(new VisionOverlay(nodeType == "feature.edgeSubpixel" ? "edge-subpixel" : "caliper-edge", VisionOverlayType.Point,

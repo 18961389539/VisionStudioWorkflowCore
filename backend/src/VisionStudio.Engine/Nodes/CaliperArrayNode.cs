@@ -173,7 +173,7 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
 
             var valid = stations.Where(s => s.Found).ToArray();
             var measurementQuality = valid.Length == 0 ? 0
-                : valid.Average(s => Math.Clamp(s.Strength / 255d, 0, 1));
+                : valid.Average(s => Math.Clamp((s.Strength ?? 0d) / 255d, 0, 1));
             var widths = valid.Select(s => s.Width!.Value).ToArray();
             double? widthMean = widths.Length > 0 ? widths.Average() : null;
             double? widthMin = widths.Length > 0 ? widths.Min() : null;
