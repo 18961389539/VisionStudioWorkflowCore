@@ -14,6 +14,18 @@ public sealed partial class CalibrationWizardService
     public async Task<object> SolveHandEye3DAsync(CalibrationHandEye3DSolveRequest request, CancellationToken ct)
     {
         var result = await SolveHandEye3DCoreAsync(request, ct);
+        var rejectedIndicesJson = result.Outputs["rejectedSampleIndicesJson"].Require<string>("rejectedSampleIndicesJson");
+        var rejected = JsonSerializer.Deserialize<int[]>(rejectedIndicesJson, JsonOpts()) ?? [];
+        var samples = JsonSerializer.Deserialize<HandEye3DRequest>(request.SamplesJson, JsonOpts())?.Samples ?? [];
+        var kept = Enumerable.Range(0, samples.Count).Where(index => !rejected.Contains(index)).ToList();
+        var coverage = HandEye3DInsights.AnalyzeCoverage(samples, kept);
+        var holdOut = await AnalyzeHoldOutValidationAsync(request, samples, kept, ct);
+        var diagnostics = ReadSolverDiagnostics(result);
+        var crossCheckTranslationDelta = OptionalOutput(result, "crossCheckTranslationDelta");
+        var crossCheckAngleDeltaDeg = OptionalOutput(result, "crossCheckAngleDeltaDeg");
+        var appliedCrossCheckMethod = crossCheckTranslationDelta is null || crossCheckAngleDeltaDeg is null || string.IsNullOrWhiteSpace(request.CrossCheckMethod)
+            ? null
+            : request.CrossCheckMethod.Trim().ToUpperInvariant();
         return new
         {
             transform = result.Outputs["transform"].Value,
@@ -28,15 +40,120 @@ public sealed partial class CalibrationWizardService
             worstRotationSampleIndex = result.Outputs["worstRotationSampleIndex"].Require<long>("worstRotationSampleIndex"),
             outlierSampleIndex = result.Outputs.TryGetValue("outlierSampleIndex", out var outlier) ? outlier.Require<long>("outlierSampleIndex") : (long?)null,
             usedSampleCount = result.Outputs["usedSampleCount"].Require<long>("usedSampleCount"),
-            rejectedSampleIndicesJson = result.Outputs["rejectedSampleIndicesJson"].Require<string>("rejectedSampleIndicesJson"),
-            crossCheckTranslationDelta = OptionalOutput(result, "crossCheckTranslationDelta"),
-            crossCheckAngleDeltaDeg = OptionalOutput(result, "crossCheckAngleDeltaDeg"),
+            rejectedSampleIndicesJson = rejectedIndicesJson,
+            rejectionHistory = ParseJsonElement(result.Outputs["rejectionHistoryJson"].Require<string>("rejectionHistoryJson")),
+            rejectionStopReason = result.Outputs["rejectionStopReason"].Require<string>("rejectionStopReason"),
+            solverElapsedMs = diagnostics.ElapsedMs,
+            solverCalls = diagnostics.Calls,
+            crossCheckMethod = appliedCrossCheckMethod,
+            crossCheckTranslationDelta,
+            crossCheckAngleDeltaDeg,
+            remainingPoseCoverage = ToCoverageDto(coverage),
+            holdOutValidation = holdOut,
             sampleResidualsJson = result.Outputs["sampleResidualsJson"].Require<string>("sampleResidualsJson"),
             summary = result.Summary,
             samplesJson = request.SamplesJson,
             mode = request.Mode,
             method = request.Method
         };
+    }
+
+    private async Task<object> AnalyzeHoldOutValidationAsync(
+        CalibrationHandEye3DSolveRequest request, IReadOnlyList<HandEye3DSample> samples, IReadOnlyList<int> kept, CancellationToken ct)
+    {
+        if (kept.Count < 7)
+            return HoldOutUnavailable("insufficient-samples", kept.Count, 0, []);
+        var eyeInHand = request.Mode.Trim().Equals("eyeInHand", StringComparison.OrdinalIgnoreCase);
+        var candidates = HandEye3DInsights.SelectHoldOutCandidates(kept);
+        var evaluated = new List<HandEye3DHeldOutSample>();
+        var skipped = new List<int>();
+        foreach (var heldOutIndex in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            var training = kept.Where(index => index != heldOutIndex).ToArray();
+            var subsetJson = JsonSerializer.Serialize(new HandEye3DRequest(training.Select(index => samples[index]).ToList()));
+            var subsetRequest = new CalibrationHandEye3DSolveRequest(
+                subsetJson, request.Mode, request.Method, 0, 0, request.RotationWeight,
+                request.SourceFrame, request.TargetFrame, request.Unit, "none", "NONE", 0);
+            try
+            {
+                var subsetResult = await SolveHandEye3DCoreAsync(subsetRequest, ct);
+                var modelJson = subsetResult.Outputs["calibrationJson"].Require<string>("calibrationJson");
+                var model = JsonSerializer.Deserialize<HandEye3DCalibrationModel>(modelJson, JsonOpts());
+                if (model is null) { skipped.Add(heldOutIndex); continue; }
+                evaluated.Add(HandEye3DInsights.EvaluateHeldOut(samples, training, heldOutIndex, model.Matrix, eyeInHand));
+            }
+            catch (ApiValidationException)
+            {
+                skipped.Add(heldOutIndex);
+            }
+        }
+        if (evaluated.Count == 0)
+            return HoldOutUnavailable("held-out-solve-failed", kept.Count, candidates.Count, skipped);
+        return new
+        {
+            available = true,
+            reason = (string?)null,
+            keptCount = kept.Count,
+            checkedCount = evaluated.Count,
+            attemptedCount = candidates.Count,
+            skippedIndices = skipped,
+            maxTranslationError = evaluated.Max(x => x.TranslationError),
+            meanTranslationError = evaluated.Average(x => x.TranslationError),
+            maxRotationErrorDeg = evaluated.Max(x => x.RotationErrorDeg),
+            meanRotationErrorDeg = evaluated.Average(x => x.RotationErrorDeg),
+            samples = evaluated.Select(x => new { index = x.Index, translationError = x.TranslationError, rotationErrorDeg = x.RotationErrorDeg }).ToArray()
+        };
+    }
+
+    private static object HoldOutUnavailable(string reason, int keptCount, int attemptedCount, IReadOnlyList<int> skipped) => new
+    {
+        available = false,
+        reason,
+        keptCount,
+        checkedCount = 0,
+        attemptedCount,
+        skippedIndices = skipped,
+        maxTranslationError = 0d,
+        meanTranslationError = 0d,
+        maxRotationErrorDeg = 0d,
+        meanRotationErrorDeg = 0d,
+        samples = Array.Empty<object>()
+    };
+
+    private static object ToCoverageDto(HandEye3DPoseCoverage coverage) => new
+    {
+        sampleCount = coverage.SampleCount,
+        referenceIndex = coverage.ReferenceIndex,
+        motionCount = coverage.MotionCount,
+        axisCount = coverage.AxisCount,
+        maxSeparationDeg = coverage.MaxSeparationDeg,
+        valid = coverage.Valid,
+        singleAxis = coverage.SingleAxis,
+        axes = coverage.Axes.Select(axis => new
+        {
+            x = axis.X, y = axis.Y, z = axis.Z, count = axis.Count, maxAngleDeg = axis.MaxAngleDeg, share = axis.Share
+        }).ToArray()
+    };
+
+    private static JsonElement ParseJsonElement(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
+    }
+
+    private static (double ElapsedMs, long Calls) ReadSolverDiagnostics(NodeExecutorResult result)
+    {
+        if (!result.Outputs.TryGetValue("diagnostics", out var diagnostics)) return (0d, 0);
+        try
+        {
+            using var document = JsonDocument.Parse(diagnostics.Require<string>("diagnostics"));
+            var root = document.RootElement;
+            var elapsedMs = root.TryGetProperty("solverElapsedMs", out var elapsed) && elapsed.TryGetDouble(out var value) ? value : 0d;
+            var calls = root.TryGetProperty("solverCalls", out var callCount) && callCount.TryGetInt64(out var count) ? count : 0;
+            return (elapsedMs, calls);
+        }
+        catch (JsonException) { return (0d, 0); }
     }
 
     private async Task<NodeExecutorResult> SolveHandEye3DCoreAsync(CalibrationHandEye3DSolveRequest request, CancellationToken ct)

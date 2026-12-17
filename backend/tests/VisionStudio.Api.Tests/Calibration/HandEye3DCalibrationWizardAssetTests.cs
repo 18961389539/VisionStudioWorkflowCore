@@ -73,6 +73,80 @@ public sealed class HandEye3DCalibrationWizardAssetTests
     }
 
     [Fact]
+    public async Task HandEye3DSolveReportsCrossCheckCoverageTimingAndHeldOutValidation()
+    {
+        using var env = new TempWebHostEnvironment();
+        var db = new SqliteMetadataDatabase(env);
+        var wizard = CreateWizard(env, db);
+        var samplesJson = BuildSamplesJson();
+
+        var solved = await wizard.SolveHandEye3DAsync(new CalibrationHandEye3DSolveRequest(samplesJson, Method: "DANIILIDIS", CrossCheckMethod: "TSAI"), default);
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(solved));
+        var root = document.RootElement;
+
+        Assert.Equal("TSAI", root.GetProperty("crossCheckMethod").GetString());
+        Assert.True(root.GetProperty("solverElapsedMs").GetDouble() >= 0);
+        Assert.True(root.GetProperty("solverCalls").GetInt64() >= 2);
+        Assert.Equal("not-requested", root.GetProperty("rejectionStopReason").GetString());
+        Assert.Equal(JsonValueKind.Array, root.GetProperty("rejectionHistory").ValueKind);
+
+        var coverage = root.GetProperty("remainingPoseCoverage");
+        Assert.Equal(10, coverage.GetProperty("sampleCount").GetInt32());
+        Assert.True(coverage.GetProperty("valid").GetBoolean());
+        Assert.True(coverage.GetProperty("axisCount").GetInt32() >= 2);
+        Assert.True(coverage.GetProperty("maxSeparationDeg").GetDouble() > 0);
+        Assert.True(coverage.GetProperty("axes").GetArrayLength() >= 2);
+
+        var holdOut = root.GetProperty("holdOutValidation");
+        Assert.True(holdOut.GetProperty("available").GetBoolean());
+        Assert.Equal(10, holdOut.GetProperty("keptCount").GetInt32());
+        Assert.Equal(10, holdOut.GetProperty("checkedCount").GetInt32());
+        Assert.Equal(10, holdOut.GetProperty("samples").GetArrayLength());
+        Assert.InRange(holdOut.GetProperty("maxTranslationError").GetDouble(), 0, 0.05);
+        Assert.InRange(holdOut.GetProperty("maxRotationErrorDeg").GetDouble(), 0, 0.05);
+    }
+
+    [Fact]
+    public async Task HandEye3DSolveHeldOutValidationExcludesRejectedSamplesAndSkipsWhenTooFewKept()
+    {
+        using var env = new TempWebHostEnvironment();
+        var db = new SqliteMetadataDatabase(env);
+        var wizard = CreateWizard(env, db);
+
+        var rejectedSolve = await wizard.SolveHandEye3DAsync(new CalibrationHandEye3DSolveRequest(
+            BuildSamplesJson(8, outlierIndex: 4), Method: "DANIILIDIS", CrossCheckMethod: "NONE", OutlierRejection: "iterative"), default);
+        using var rejectedDocument = JsonDocument.Parse(JsonSerializer.Serialize(rejectedSolve));
+        var rejectedRoot = rejectedDocument.RootElement;
+        var rejectedIndices = JsonSerializer.Deserialize<int[]>(rejectedRoot.GetProperty("rejectedSampleIndicesJson").GetString()!)!;
+        Assert.Contains(4, rejectedIndices);
+        Assert.Equal(JsonValueKind.Null, rejectedRoot.GetProperty("crossCheckMethod").ValueKind);
+        var history = rejectedRoot.GetProperty("rejectionHistory");
+        Assert.True(history.GetArrayLength() >= 1);
+        Assert.Equal(4, history[0].GetProperty("removedIndex").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(rejectedRoot.GetProperty("rejectionStopReason").GetString()));
+        var coverage = rejectedRoot.GetProperty("remainingPoseCoverage");
+        Assert.Equal(7, coverage.GetProperty("sampleCount").GetInt32());
+        Assert.True(coverage.GetProperty("valid").GetBoolean());
+        var holdOut = rejectedRoot.GetProperty("holdOutValidation");
+        Assert.True(holdOut.GetProperty("available").GetBoolean());
+        Assert.Equal(7, holdOut.GetProperty("keptCount").GetInt32());
+        Assert.Equal(7, holdOut.GetProperty("checkedCount").GetInt32());
+        Assert.Equal(7, holdOut.GetProperty("samples").GetArrayLength());
+        Assert.DoesNotContain(holdOut.GetProperty("samples").EnumerateArray(), sample => sample.GetProperty("index").GetInt32() == 4);
+
+        var sixSampleSolve = await wizard.SolveHandEye3DAsync(new CalibrationHandEye3DSolveRequest(
+            BuildSamplesJson(6), Method: "TSAI", CrossCheckMethod: "TSAI"), default);
+        using var sixDocument = JsonDocument.Parse(JsonSerializer.Serialize(sixSampleSolve));
+        var sixRoot = sixDocument.RootElement;
+        Assert.Equal(JsonValueKind.Null, sixRoot.GetProperty("crossCheckMethod").ValueKind);
+        var sixHoldOut = sixRoot.GetProperty("holdOutValidation");
+        Assert.False(sixHoldOut.GetProperty("available").GetBoolean());
+        Assert.Equal("insufficient-samples", sixHoldOut.GetProperty("reason").GetString());
+        Assert.Equal(6, sixHoldOut.GetProperty("keptCount").GetInt32());
+        Assert.Equal(0, sixHoldOut.GetProperty("checkedCount").GetInt32());
+    }
+
+    [Fact]
     public async Task HandEye3DPinValidationReproducesAssetAndRejectsDrift()
     {
         using var env = new TempWebHostEnvironment();
@@ -152,15 +226,16 @@ public sealed class HandEye3DCalibrationWizardAssetTests
     private static string TinySamplesJson()
         => JsonSerializer.Serialize(new { samples = new[] { new { robotToBase = Rigid(0, 0, 0, 0, 0, 0), targetToCamera = Rigid(0, 0, 0, 1, 1, 1) } } });
 
-    private static string BuildSamplesJson()
+    private static string BuildSamplesJson(int count = 10, int outlierIndex = -1)
     {
         var truth = Rigid(0.2, -0.15, 0.1, 18, -7, 12);
         var target = Rigid(0.3, 0.1, -0.2, 210, 45, -30);
         var samples = new List<object>();
-        for (var i = 0; i < 10; i++)
+        for (var i = 0; i < count; i++)
         {
             var robot = Rigid(0.12 * i, 0.08 * (i % 3) - 0.1, 0.05 * i + 0.03 * (i % 2), 12 * i, 6 * (i % 4), 3 * i);
             var vision = Multiply(Multiply(Inverse(truth), Inverse(robot)), target);
+            if (i == outlierIndex) vision[3] += 15;
             samples.Add(new { robotToBase = robot, targetToCamera = vision });
         }
         return JsonSerializer.Serialize(new { samples });

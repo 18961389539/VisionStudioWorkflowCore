@@ -4,6 +4,10 @@ import type { HandEye3DCalibrationAssetDescriptor, HandEye3DCalibrationVersionSn
 import { apiJson } from '../services/apiClient';
 import { calibration, handEye3DCalibrations } from '../services/endpoints';
 import { download, splitNumericRows } from './handEyeWizardShared';
+import { analyzeHandEye3DMotion } from './handEye3DMotion';
+import type { MotionCoverage } from './handEye3DMotion';
+import { asCoverage, asHoldOut, asTransform, coverageFromMotion, formatAxis, readRejectedIndices, type PoseCoverage } from './handEye3DResultModel';
+import { CrossCheckPanel, HoldOutValidationPanel, MotionCoverageTags, RejectionDiagnosticsPanel, TransformDirectionPanel } from './HandEye3DInsightPanels';
 import { useI18n } from '../i18n/provider';
 import type { Lang } from '../i18n/lang';
 
@@ -30,6 +34,8 @@ type Residual = {
   targetTranslation: { x: number; y: number; z: number };
 };
 
+const emptyMotion = analyzeHandEye3DMotion([]);
+
 const identityText = `[
   [1, 0, 0, 0],
   [0, 1, 0, 0],
@@ -53,47 +59,6 @@ function matrixError(row: SampleRow, field: 'robotToBase' | 'targetToCamera', la
   try { parseMatrix(row[field], label, lang); return undefined; }
   catch (error) { return error instanceof Error ? error.message : text(lang, `${label} 无效`, `${label} is invalid`); }
 }
-
-const matInverse = (t: number[]): number[] => {
-  const r = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  for (let i = 0; i < 3; i += 1) for (let j = 0; j < 3; j += 1) r[i * 4 + j] = t[j * 4 + i];
-  for (let i = 0; i < 3; i += 1) r[i * 4 + 3] = -(r[i * 4] * t[3] + r[i * 4 + 1] * t[7] + r[i * 4 + 2] * t[11]);
-  return r;
-};
-
-const matMultiply = (a: number[], b: number[]): number[] => {
-  const r = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  for (let i = 0; i < 3; i += 1) {
-    for (let j = 0; j < 3; j += 1) r[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j];
-    r[i * 4 + 3] = a[i * 4] * b[3] + a[i * 4 + 1] * b[7] + a[i * 4 + 2] * b[11] + a[i * 4 + 3];
-  }
-  return r;
-};
-
-const rotationAngle = (t: number[]) => Math.acos(Math.max(-1, Math.min(1, (t[0] + t[5] + t[10] - 1) / 2)));
-
-const rotationAxis = (t: number[], angle: number): number[] | null => {
-  const s = 2 * Math.sin(angle);
-  if (Math.abs(s) < 1e-7) return null;
-  const axis = [(t[9] - t[6]) / s, (t[2] - t[8]) / s, (t[4] - t[1]) / s];
-  const len = Math.hypot(axis[0], axis[1], axis[2]);
-  return len < 1e-9 ? null : axis.map((x) => x / len);
-};
-
-const motionPrecheck = (matrices: number[][]) => {
-  if (matrices.length < 2) return { axisCount: 0, nonParallel: false, ok: false };
-  const origin = matrices[0];
-  const axes: number[][] = [];
-  for (let i = 1; i < matrices.length; i += 1) {
-    const relative = matMultiply(matInverse(origin), matrices[i]);
-    const angle = rotationAngle(relative);
-    if (angle < 3 * Math.PI / 180) continue;
-    const axis = rotationAxis(relative, angle);
-    if (axis) axes.push(axis);
-  }
-  const nonParallel = axes.some((a) => axes.some((b) => Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) < 0.95));
-  return { axisCount: axes.length, nonParallel, ok: axes.length >= 2 && nonParallel };
-};
 
 const toSamplesJson = (samples: SampleRow[], lang: Lang) => JSON.stringify({
   samples: samples.map((row, index) => ({
@@ -202,14 +167,17 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
   })), [samples, text, lang]);
   const firstError = sampleErrors.flatMap((x) => [x.robot, x.target]).find(Boolean);
 
-  const motion = useMemo(() => {
-    if (firstError) return { axisCount: 0, nonParallel: false, ok: false };
-    try { return motionPrecheck(samples.map((row) => parseMatrix(row.robotToBase, 'robot', lang))); }
-    catch { return { axisCount: 0, nonParallel: false, ok: false }; }
+  const motion = useMemo<MotionCoverage>(() => {
+    if (firstError) return emptyMotion;
+    try { return analyzeHandEye3DMotion(samples.map((row) => parseMatrix(row.robotToBase, 'robot', lang))); }
+    catch { return emptyMotion; }
   }, [samples, firstError, lang]);
 
-  const canSolve = samples.length >= 6 && !firstError && samples.length <= 1000 && motion.ok;
+  const canSolve = samples.length >= 6 && !firstError && samples.length <= 1000 && motion.valid;
   const canApply3D = canApplyToSelectedNode && selectedNodeType === 'calibration.handEye3D';
+  const previewSourceFrame = sourceFrame.trim() || 'Camera';
+  const previewTargetFrame = targetFrame.trim() || (mode === 'eyeInHand' ? 'RobotTool' : 'RobotBase');
+  const previewDirection = `${previewSourceFrame} → ${previewTargetFrame}`;
 
   const resetResult = () => { setResult(undefined); setResiduals([]); };
 
@@ -466,12 +434,23 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
     </Space>;
   };
 
-  const transform = result?.transform as { sourceFrame?: string; targetFrame?: string; unit?: string; matrix?: number[] } | undefined;
+  const transform = asTransform(result?.transform);
   const transformJson = transform ? JSON.stringify(transform, null, 2) : '';
-  const rejectedIndices = useMemo(() => {
-    try { return JSON.parse(String(result?.rejectedSampleIndicesJson ?? '[]')) as number[]; }
-    catch { return []; }
-  }, [result]);
+  const rejectedIndices = useMemo(() => readRejectedIndices(result), [result]);
+  const remainingCoverage = useMemo<PoseCoverage | undefined>(() => {
+    const fromServer = asCoverage(result?.remainingPoseCoverage);
+    if (fromServer) return fromServer;
+    if (!result) return undefined;
+    const rejected = new Set(rejectedIndices);
+    try {
+      const kept = samples.map((row, index) => ({ index, matrix: parseMatrix(row.robotToBase, 'robot', lang) }))
+        .filter((item) => !rejected.has(item.index)).map((item) => item.matrix);
+      return coverageFromMotion(analyzeHandEye3DMotion(kept));
+    } catch { return undefined; }
+  }, [result, rejectedIndices, samples, lang]);
+  const resultMode = typeof result?.mode === 'string' ? result.mode : mode;
+  const holdOutByIndex = useMemo(() => new Map((asHoldOut(result?.holdOutValidation)?.samples ?? []).map((sample) => [sample.index, sample])), [result]);
+  const primaryMethodLabel = String(result?.method ?? method);
 
   return (
     <div>
@@ -506,6 +485,8 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
             { value: 'mm', label: text('毫米 mm', 'Millimeter mm') }, { value: 'cm', label: text('厘米 cm', 'Centimeter cm') }, { value: 'm', label: text('米 m', 'Meter m') }
           ]} />
         </Space>
+        <Typography.Text type="secondary">{text(`求解输出变换方向：${previewDirection}（${mode === 'eyeInHand' ? '眼在手上：相机 → 工具' : '眼在手外：相机 → 基座'}）。矩阵把点坐标从 ${previewSourceFrame} 变换到 ${previewTargetFrame}。`,
+          `Transform direction of the solved matrix: ${previewDirection} (${mode === 'eyeInHand' ? 'eye-in-hand: camera → tool' : 'eye-to-hand: camera → base'}). It maps points from ${previewSourceFrame} to ${previewTargetFrame}.`)}</Typography.Text>
         <Space wrap>
           <Select style={{ width: 240 }} value={outlierRejection} onChange={(value) => { setOutlierRejection(value); resetResult(); }} options={[
             { value: 'none', label: text('鲁棒剔除：无（用全部样本）', 'Robust rejection: none (use all samples)') },
@@ -529,10 +510,19 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
         <Alert type={canSolve ? 'success' : 'warning'} showIcon
           title={samples.length < 6 ? text(`当前 ${samples.length} 组，至少需要 6 组`, `${samples.length} pair(s) currently; at least 6 required`)
             : firstError ? firstError
-            : !motion.ok ? text(`旋转轴覆盖不足：检测到 ${motion.axisCount} 个 ≥3° 旋转轴${motion.nonParallel ? '' : '（缺乏非平行轴）'}，需至少两个非平行轴`, `Insufficient rotation-axis coverage: detected ${motion.axisCount} rotation axis(es) ≥3°${motion.nonParallel ? '' : ' (no non-parallel axes)'}; at least two non-parallel axes required`)
-            : text(`样本数 ${samples.length}，矩阵格式有效，旋转轴覆盖 ${motion.axisCount} 个（含非平行轴）`, `${samples.length} samples, valid matrix format, ${motion.axisCount} rotation axis/axes covered (non-parallel included)`)}
-          description={text('每个矩阵表示坐标从源框架映射到目标框架。可粘贴 4×4 嵌套数组或 16 个行优先数值；机器人矩阵方向为 RobotTool→RobotBase，视觉矩阵方向为 Target→Camera。',
-            'Each matrix maps coordinates from the source frame to the target frame. Paste a 4×4 nested array or 16 row-major values; the robot matrix direction is RobotTool→RobotBase and the vision matrix direction is Target→Camera.')} />
+            : motion.motionCount === 0 ? text('旋转轴覆盖不足：未检测到 ≥3° 的相对转动，需至少两个非平行旋转轴', 'Insufficient rotation-axis coverage: no relative rotation ≥3° detected; at least two non-parallel axes required')
+            : motion.singleAxis ? (motion.motionCount === 1
+              ? text(`旋转轴覆盖不足：仅检测到 1 组 ≥3° 的相对转动（轴 [${formatAxis(motion.axes[0].axis)}]），需要至少两个非平行轴`, `Insufficient rotation-axis coverage: only one relative rotation ≥3° (axis [${formatAxis(motion.axes[0].axis)}]); at least two non-parallel axes required`)
+              : text(`多组样本只绕同一轴转动：${motion.motionCount} 组转动都集中在轴 [${formatAxis(motion.axes[0].axis)}]（最大 ${motion.axes[0].maxAngleDeg.toFixed(1)}°），无法唯一确定三维手眼变换；请增加绕非平行轴（如 X 轴或 Y 轴）的转动`, `Samples only rotate about one axis: ${motion.motionCount} rotations concentrate on axis [${formatAxis(motion.axes[0].axis)}] (max ${motion.axes[0].maxAngleDeg.toFixed(1)}°); a 3D hand-eye transform is not unique. Add rotations about non-parallel axes (e.g. X or Y)`))
+            : !motion.valid ? text(`旋转轴覆盖不足：检测到 ${motion.axisCount} 个轴方向，但最大轴间夹角仅 ${motion.maxSeparationDeg.toFixed(1)}°（需大于 18.2°）`, `Insufficient rotation-axis coverage: ${motion.axisCount} axis direction(s) but max separation is only ${motion.maxSeparationDeg.toFixed(1)}° (must exceed 18.2°)`)
+            : text(`样本数 ${samples.length}，矩阵格式有效，旋转轴覆盖 ${motion.axisCount} 个方向（最大轴间夹角 ${motion.maxSeparationDeg.toFixed(1)}°）`, `${samples.length} samples, valid matrix format, rotation-axis coverage ${motion.axisCount} direction(s) (max separation ${motion.maxSeparationDeg.toFixed(1)}°)`)}
+          description={<Space orientation="vertical" size={2}>
+            <span>{text('每个矩阵表示坐标从源框架映射到目标框架。可粘贴 4×4 嵌套数组或 16 个行优先数值；机器人矩阵方向为 RobotTool→RobotBase，视觉矩阵方向为 Target→Camera。',
+              'Each matrix maps coordinates from the source frame to the target frame. Paste a 4×4 nested array or 16 row-major values; the robot matrix direction is RobotTool→RobotBase and the vision matrix direction is Target→Camera.')}</span>
+            <span>{text(`本次求解的机器人与相机变换方向：${previewDirection}（${mode === 'eyeInHand' ? '眼在手上：相机 → 机器人工具' : '眼在手外：相机 → 机器人基座'}）`,
+              `Robot–camera transform direction for this solve: ${previewDirection} (${mode === 'eyeInHand' ? 'eye-in-hand: camera → robot tool' : 'eye-to-hand: camera → robot base'})`)}</span>
+          </Space>} />
+        {samples.length > 0 && !firstError && <MotionCoverageTags motion={motion} />}
         <Space wrap>
           <Button onClick={addSample} disabled={samples.length >= 1000}>{text('添加位姿对', 'Add pose pair')}</Button>
           <Button onClick={() => fileInputRef.current?.click()}>{text('导入 CSV/JSON', 'Import CSV/JSON')}</Button>
@@ -541,9 +531,17 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
           <Button disabled={!samples.length} onClick={() => download('handeye3d-samples.json', toSamplesJson(samples, lang), 'application/json')}>{text('导出 JSON', 'Export JSON')}</Button>
           <Button disabled={!samples.length} onClick={exportCsv}>{text('导出 CSV', 'Export CSV')}</Button>
         </Space>
-        <Table size="small" pagination={false} rowKey="key" dataSource={samples} scroll={{ x: 1050 }}
+        <Table size="small" pagination={false} rowKey="key" dataSource={samples} scroll={{ x: 1250 }}
           columns={[
             { title: '#', width: 48, render: (_: unknown, __: SampleRow, index: number) => index },
+            {
+              title: text('相对 #0 转动', 'Rotation vs #0'), width: 185, render: (_: unknown, __: SampleRow, index: number) => {
+                if (index === 0) return <Tag>{text('参考样本', 'Reference')}</Tag>;
+                const reading = motion.readings[index];
+                if (!reading || reading.angleDeg < 3 || !reading.axis) return <Typography.Text type="secondary">{text('—（<3°）', '— (<3°)')}</Typography.Text>;
+                return `${reading.angleDeg.toFixed(1)}° · [${formatAxis(reading.axis)}]`;
+              }
+            },
             { title: text('robotToBase · 工具→基座', 'robotToBase · tool→base'), width: 450, render: matrixEditor('robotToBase', text('机器人矩阵', 'Robot matrix')) },
             { title: text('targetToCamera · 标定板→相机', 'targetToCamera · board→camera'), width: 450, render: matrixEditor('targetToCamera', text('视觉矩阵', 'Vision matrix')) },
             { title: '', width: 72, fixed: 'right', render: (_: unknown, row: SampleRow) => <Button size="small" danger onClick={() => removeSample(row.key)}>{text('删除', 'Delete')}</Button> }
@@ -581,15 +579,28 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
           description={text(`最差样本 #${String(result.worstSampleIndex ?? '-')} · 最大平移 ${Number(result.maxTranslationError ?? 0).toFixed(4)} ${unit} · 最大旋转 ${Number(result.maxRotationErrorDeg ?? 0).toFixed(3)}° · 机器人位移跨度 ${Number(result.robotTranslationSpan ?? 0).toFixed(3)} ${unit}`,
             `Worst sample #${String(result.worstSampleIndex ?? '-')} · max translation ${Number(result.maxTranslationError ?? 0).toFixed(4)} ${unit} · max rotation ${Number(result.maxRotationErrorDeg ?? 0).toFixed(3)}° · robot translation span ${Number(result.robotTranslationSpan ?? 0).toFixed(3)} ${unit}`) +
             (result.outlierSampleIndex != null ? text(` · 疑似坏样本 #${String(result.outlierSampleIndex)}（残差 > 3×中位数）`, ` · Suspected bad sample #${String(result.outlierSampleIndex)} (residual > 3× median)`) : '') +
-            (rejectedIndices.length ? text(` · 已剔除 [${rejectedIndices.join(', ')}]`, ` · Rejected [${rejectedIndices.join(', ')}]`) : '') +
-            (result.crossCheckTranslationDelta != null ? text(` · 交叉验证 Δ平移 ${Number(result.crossCheckTranslationDelta).toFixed(4)} / Δ旋转 ${Number(result.crossCheckAngleDeltaDeg ?? 0).toFixed(3)}°`, ` · Cross-check Δtranslation ${Number(result.crossCheckTranslationDelta).toFixed(4)} / Δrotation ${Number(result.crossCheckAngleDeltaDeg ?? 0).toFixed(3)}°`) : '')} />}
-        {transformJson && <Input.TextArea rows={6} value={transformJson} readOnly spellCheck={false} />}
-        <Table size="small" pagination={false} rowKey="index" dataSource={residuals}
+            (rejectedIndices.length ? text(` · 已剔除 [${rejectedIndices.join(', ')}]`, ` · Rejected [${rejectedIndices.join(', ')}]`) : '')} />}
+        <RejectionDiagnosticsPanel result={result} unit={unit} rejectedIndices={rejectedIndices} coverage={remainingCoverage} />
+        <CrossCheckPanel result={result} unit={unit} primaryMethod={primaryMethodLabel} fallbackCrossCheckMethod={crossCheckMethod} />
+        <HoldOutValidationPanel result={result} unit={unit} />
+        {transformJson && <>
+          <TransformDirectionPanel transform={transform} resultMode={resultMode} fallbackSourceFrame={previewSourceFrame} fallbackTargetFrame={previewTargetFrame} />
+          <Input.TextArea rows={6} value={transformJson} readOnly spellCheck={false} />
+        </>}
+        <Table size="small" pagination={false} rowKey="index" dataSource={residuals} scroll={{ x: 1100 }}
           rowClassName={(row) => Number(result?.worstSampleIndex) === row.index ? 'calibration-selected-row' : ''}
           columns={[
             { title: '#', dataIndex: 'index', width: 48 },
             { title: text(`平移残差 ${unit}`, `Translation residual ${unit}`), render: (_: unknown, row: Residual) => row.translationError.toFixed(4) },
             { title: text('旋转残差°', 'Rotation residual (°)'), render: (_: unknown, row: Residual) => row.rotationErrorDeg.toFixed(3) },
+            {
+              title: text(`留出闭环平移 ${unit}`, `Held-out translation ${unit}`), width: 130,
+              render: (_: unknown, row: Residual) => { const held = holdOutByIndex.get(row.index); return held ? held.translationError.toFixed(4) : '—'; }
+            },
+            {
+              title: text('留出闭环旋转°', 'Held-out rotation (°)'), width: 120,
+              render: (_: unknown, row: Residual) => { const held = holdOutByIndex.get(row.index); return held ? held.rotationErrorDeg.toFixed(3) : '—'; }
+            },
             { title: text('Robot 平移', 'Robot translation'), render: (_: unknown, row: Residual) => `${row.robotTranslation.x}, ${row.robotTranslation.y}, ${row.robotTranslation.z}` },
             { title: text('Target 平移', 'Target translation'), render: (_: unknown, row: Residual) => `${row.targetTranslation.x}, ${row.targetTranslation.y}, ${row.targetTranslation.z}` },
             {

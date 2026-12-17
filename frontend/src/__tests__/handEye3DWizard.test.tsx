@@ -57,13 +57,30 @@ const solveResponse = {
   outlierSampleIndex: 1,
   usedSampleCount: 5,
   rejectedSampleIndicesJson: '[3]',
+  rejectionHistory: [{ round: 1, removedIndex: 3, previousRms: 0.5, newRms: 0.01, improvementRatio: 0.02, remainingSampleCount: 5 }],
+  rejectionStopReason: 'clean-fit',
+  solverElapsedMs: 12.5,
+  solverCalls: 21,
+  crossCheckMethod: 'TSAI',
   crossCheckTranslationDelta: 0.001,
   crossCheckAngleDeltaDeg: 0.002,
+  remainingPoseCoverage: {
+    sampleCount: 5, referenceIndex: 0, motionCount: 4, axisCount: 2, maxSeparationDeg: 62.3, valid: true, singleAxis: false,
+    axes: [
+      { x: 0, y: 0, z: 1, count: 2, maxAngleDeg: 30, share: 0.5 },
+      { x: 1, y: 0, z: 0, count: 2, maxAngleDeg: 25, share: 0.5 }
+    ]
+  },
+  holdOutValidation: {
+    available: true, reason: null, keptCount: 5, checkedCount: 5, attemptedCount: 5, skippedIndices: [],
+    maxTranslationError: 0.04, meanTranslationError: 0.02, maxRotationErrorDeg: 0.06, meanRotationErrorDeg: 0.03,
+    samples: [0, 1, 2, 4, 5].map((index) => ({ index, translationError: 0.02 + index * 0.001, rotationErrorDeg: 0.03 }))
+  },
   sampleResidualsJson: JSON.stringify([0, 1, 2, 3, 4, 5].map((index) => ({
     index, translationError: 0.01, rotationErrorDeg: 0.02, rejected: index === 3,
     robotTranslation: { x: index, y: 0, z: 0 }, targetTranslation: { x: 0, y: 0, z: 0 }
   }))),
-  summary: { method: 'DANIILIDIS' },
+  summary: { method: 'DANIILIDIS', crossCheckMethod: 'TSAI' },
   samplesJson: '{}',
   mode: 'eyeInHand',
   method: 'DANIILIDIS'
@@ -80,6 +97,14 @@ function stubApi() {
 
 async function goToSamples() {
   fireEvent.click(await screen.findByRole('button', { name: /下一步：录入样本/ }));
+}
+
+async function importSampleFile(container: HTMLElement, samples: Array<{ robotToBase: string; targetToCamera: string }>) {
+  const file = new File([JSON.stringify({ samples: samples.map((s) => ({ robotToBase: JSON.parse(s.robotToBase), targetToCamera: JSON.parse(s.targetToCamera) })) })], 's.json', { type: 'application/json' });
+  const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  fireEvent.change(input);
+  await screen.findByText(`已导入 ${samples.length} 组位姿对`);
 }
 
 afterEach(() => {
@@ -104,6 +129,84 @@ describe('CalibrationHandEye3DWizard', () => {
     await screen.findByText(/已导入 6 组位姿对/);
     await waitFor(() => expect(screen.getByRole('button', { name: /求解三维手眼/ })).not.toBeDisabled());
     expect(screen.getByText(/旋转轴覆盖/)).toBeTruthy();
+    expect(screen.getByText('旋转轴方向覆盖')).toBeTruthy();
+    expect(screen.getByText('参考样本')).toBeTruthy();
+  });
+
+  it('shows rotation-axis direction coverage and flags samples rotating about a single axis', async () => {
+    stubBrowserApis();
+    vi.stubGlobal('fetch', stubApi());
+    const { container } = render(<CalibrationHandEye3DWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    await goToSamples();
+    const singleAxis = Array.from({ length: 6 }, (_, i) => ({
+      key: String(i),
+      robotToBase: JSON.stringify(rotZ(5 + i * 4, [i * 10, i * 2, 0])),
+      targetToCamera: JSON.stringify(rotZ(10, [100 + i, 50, 200]))
+    }));
+    await importSampleFile(container, singleAxis);
+    expect(screen.getByRole('button', { name: /求解三维手眼/ })).toBeDisabled();
+    expect(await screen.findByText(/多组样本只绕同一轴转动：5 组转动都集中在轴 \[0\.00, 0\.00, 1\.00\]/)).toBeTruthy();
+    expect(screen.getByText('只绕同一轴转动')).toBeTruthy();
+    expect(screen.getAllByText(/轴 \[0\.00, 0\.00, 1\.00\] · 5 组/).length).toBeGreaterThan(0);
+    expect(screen.getByText('4.0° · [0.00, 0.00, 1.00]')).toBeTruthy();
+  });
+
+  it('compares primary and cross-check solutions, direction and solve diagnostics', async () => {
+    stubBrowserApis();
+    const fetchMock = stubApi();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/calibration/wizard/handeye3d/solve') return json(solveResponse);
+      if (url === '/api/calibration/wizard/handeye3d/sessions') return json([]);
+      if (url === '/api/hand-eye3d-calibrations') return json([]);
+      return json({});
+    });
+    const { container } = render(<CalibrationHandEye3DWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    await goToSamples();
+    await importSampleFile(container, makeSamples(6));
+    fireEvent.click(screen.getByRole('button', { name: /求解三维手眼/ }));
+    await screen.findByRole('button', { name: /剔除综合残差最大样本/ });
+
+    expect(screen.getByText('主求解器与交叉校验解对比')).toBeTruthy();
+    expect(screen.getByText('主求解器：DANIILIDIS')).toBeTruthy();
+    expect(screen.getByText('交叉校验：TSAI')).toBeTruthy();
+    expect(screen.getByText('交叉验证 Δ平移 0.0010 mm')).toBeTruthy();
+    expect(screen.getByText('交叉验证 Δ旋转 0.002°')).toBeTruthy();
+    expect(screen.getByText('变换方向：Camera → RobotTool')).toBeTruthy();
+    expect(screen.getByText(/矩阵把点坐标从 Camera 变换到 RobotTool/)).toBeTruthy();
+    expect(screen.getByText('求解诊断：耗时 · 剔除原因 · 剩余姿态覆盖')).toBeTruthy();
+    expect(screen.getByText('求解耗时 12.5 ms（共 21 次求解调用）')).toBeTruthy();
+    expect(screen.getByText(/第 1 轮剔除 #3：平移 RMS 0\.5000 → 0\.0100 mm/)).toBeTruthy();
+    expect(screen.getByText(/停止原因：残差已低于洁净阈值/)).toBeTruthy();
+    expect(screen.getByText(/^剩余姿态覆盖：5 组有效样本 · 4 个 ≥3° 转动 · 2 个轴方向/)).toBeTruthy();
+    expect(screen.getByText('剩余覆盖有效')).toBeTruthy();
+    expect(screen.getByText(/^留一闭环验证（未参与拟合）：最大平移 0\.0400 mm · 最大旋转 0\.060° · 检查 5\/5 组/)).toBeTruthy();
+    expect(screen.getAllByText('留出闭环平移 mm').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('留出闭环旋转°').length).toBeGreaterThan(0);
+  });
+
+  it('explains when no cross-check solution or held-out validation is available', async () => {
+    stubBrowserApis();
+    const fetchMock = stubApi();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/calibration/wizard/handeye3d/solve') return json({
+        ...solveResponse, crossCheckMethod: null, crossCheckTranslationDelta: null, crossCheckAngleDeltaDeg: null,
+        holdOutValidation: { ...solveResponse.holdOutValidation, available: false, reason: 'insufficient-samples', keptCount: 5, checkedCount: 0, samples: [] }
+      });
+      if (url === '/api/calibration/wizard/handeye3d/sessions') return json([]);
+      if (url === '/api/hand-eye3d-calibrations') return json([]);
+      return json({});
+    });
+    const { container } = render(<CalibrationHandEye3DWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    await goToSamples();
+    await importSampleFile(container, makeSamples(6));
+    fireEvent.click(screen.getByRole('button', { name: /求解三维手眼/ }));
+    await screen.findByRole('button', { name: /剔除综合残差最大样本/ });
+    expect(screen.getByText(/未得到交叉校验解/)).toBeTruthy();
+    expect(screen.getByText(/留一闭环验证未执行：留一闭环验证需要至少 7 组有效样本（当前 5 组）/)).toBeTruthy();
   });
 
   it('sends solver settings and shows rejection/cross-check results', async () => {
