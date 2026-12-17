@@ -85,6 +85,10 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
         }
         var filterRegionPixels = filterRegion is { } region ? (long)region.Width * region.Height : totalPixels;
         cancellationToken.ThrowIfCancellationRequested();
+        var reportQualityDelta = node.GetBool("reportQualityDelta", false);
+        var qualityBefore = reportQualityDelta
+            ? PreprocessP1Diagnostics.MeasureQuality(sourceMat, mask, cancellationToken)
+            : (PreprocessP1Diagnostics.QualitySnapshot?)null;
 
         Mat? filteredResult = null;
         Mat? output = null;
@@ -116,24 +120,33 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
             timer.Stop();
             return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
             {
-                var diagnostics = CoordinateValidation.Diagnostics(
-                    Type,
-                    ("mode", useColor ? "color" : "gray"),
-                    ("h", h),
-                    ("hColor", useColor ? hColor : null),
-                    ("templateWindowSize", templateWindowSize),
-                    ("searchWindowSize", searchWindowSize),
-                    ("windowRelation", "searchWindowSize >= templateWindowSize"),
-                    ("identitySkipped", zeroStrength),
-                    ("filterRegion", filterRegion is { } filteredRegion ? $"{filteredRegion.X},{filteredRegion.Y},{filteredRegion.Width},{filteredRegion.Height}" : "full-image"),
-                    ("filterRegionPixels", filterRegionPixels), ("maxPixels", maxPixels),
-                    ("roiApplied", roi is not null), ("roiPixelCount", roiStats.Count),
-                    ("roiBounds", $"{roiStats.Bounds.X},{roiStats.Bounds.Y},{roiStats.Bounds.Width},{roiStats.Bounds.Height}"),
-                    ("roiComposite", "hard mask; pixels outside ROI are unchanged; roiMask exposes the exact valid domain"),
-                    ("width", image.Width),
-                    ("height", image.Height),
-                    ("channels", image.Mat.Channels()),
-                    ("elapsedMs", timer.Elapsed.TotalMilliseconds));
+                var qualityFields = qualityBefore is { } before
+                    ? PreprocessP1Diagnostics.QualityDeltaFields(before,
+                        PreprocessP1Diagnostics.MeasureQuality(image.Mat, mask, cancellationToken),
+                        roi is null ? "full image" : "ROI pixels")
+                    : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
+                var diagnostics = PreprocessP1Diagnostics.Diagnostics(Type, "denoise",
+                    [
+                        .. PreprocessP1Diagnostics.DepthFields(sourceMat, image.Mat, null, 1d),
+                        .. qualityFields,
+                        ("processingTimeMs", timer.Elapsed.TotalMilliseconds),
+                        ("mode", useColor ? "color" : "gray"),
+                        ("h", h),
+                        ("hColor", useColor ? hColor : null),
+                        ("templateWindowSize", templateWindowSize),
+                        ("searchWindowSize", searchWindowSize),
+                        ("windowRelation", "searchWindowSize >= templateWindowSize"),
+                        ("identitySkipped", zeroStrength),
+                        ("filterRegion", filterRegion is { } filteredRegion ? $"{filteredRegion.X},{filteredRegion.Y},{filteredRegion.Width},{filteredRegion.Height}" : "full-image"),
+                        ("filterRegionPixels", filterRegionPixels), ("maxPixels", maxPixels),
+                        ("roiApplied", roi is not null), ("roiPixelCount", roiStats.Count),
+                        ("roiBounds", $"{roiStats.Bounds.X},{roiStats.Bounds.Y},{roiStats.Bounds.Width},{roiStats.Bounds.Height}"),
+                        ("roiComposite", "hard mask; pixels outside ROI are unchanged; roiMask exposes the exact valid domain"),
+                        ("width", image.Width),
+                        ("height", image.Height),
+                        ("channels", image.Mat.Channels()),
+                        ("elapsedMs", timer.Elapsed.TotalMilliseconds)
+                    ]);
                 var outputValues = new Dictionary<string, VisionValue>
                 {
                     ["image"] = VisionValue.Image(image),

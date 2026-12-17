@@ -1,10 +1,164 @@
 using OpenCvSharp;
+using VisionStudio.Abstractions;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Engine.Nodes;
 
 /// <summary>Shared, deterministic diagnostics for the Preprocess P1 reliability contracts.</summary>
 internal static class PreprocessP1Diagnostics
 {
+    /// <summary>预处理诊断结构版本：字段增删由它显式声明，避免读取方猜默认值。</summary>
+    public const int SchemaVersion = 1;
+
+    /// <summary>
+    /// ROI 端口优先于节点本地 roi 参数，两者都为空时使用整图。
+    /// 以前 image.threshold / image.filter / image.morphology 只读本地参数，
+    /// 连到端口上的 ROI 会被静默忽略。
+    /// </summary>
+    public static VisionRoi? ResolveRoi(NodeExecutionContext context, NodeDefinition node)
+        => context.TryGetValue("roi", out var value) ? value.Require<VisionRoi>("roi") : node.GetRoi();
+
+    /// <summary>像素预算参数：默认覆盖 64000000 像素，越界在分配前失败。</summary>
+    public static int MaxPixels(NodeDefinition node, string nodeType)
+    {
+        var maxPixels = node.GetInt("maxPixels", 64_000_000);
+        if (maxPixels is < 1000 or > 500_000_000)
+            throw new InvalidOperationException($"{nodeType} maxPixels must be within 1000..500000000.");
+        return maxPixels;
+    }
+
+    public static void RequirePixelBudget(NodeDefinition node, string nodeType, Mat source)
+    {
+        var maxPixels = MaxPixels(node, nodeType);
+        var pixels = (long)source.Rows * source.Cols;
+        if (pixels > maxPixels)
+            throw new InvalidOperationException(
+                $"{nodeType}.pixelBudgetExceeded: image is {source.Width}x{source.Height} ({pixels} px), above maxPixels={maxPixels}; downscale upstream or raise the budget.");
+    }
+
+    /// <summary>统一诊断结构：node/valid 之后固定带 schemaVersion 与 algorithm。</summary>
+    public static string Diagnostics(string nodeType, string algorithm, params (string Key, object? Value)[] fields)
+    {
+        var payload = new (string Key, object? Value)[fields.Length + 2];
+        payload[0] = ("schemaVersion", SchemaVersion);
+        payload[1] = ("algorithm", algorithm);
+        fields.CopyTo(payload, 2);
+        return CoordinateValidation.Diagnostics(nodeType, payload);
+    }
+
+    /// <summary>稳定位深名称（不依赖 OpenCvSharp 版本的 MatType.ToString 格式）。</summary>
+    public static string DepthName(MatType depth)
+    {
+        if (depth == MatType.CV_8U) return "CV_8U";
+        if (depth == MatType.CV_16U) return "CV_16U";
+        if (depth == MatType.CV_32F) return "CV_32F";
+        if (depth == MatType.CV_64F) return "CV_64F";
+        return depth.ToString();
+    }
+
+    /// <summary>有效位深：8 位容器恒为 8；16 位容器按显式位深，auto 视为满量程 16；浮点无固定位深。</summary>
+    public static int? EffectiveBitDepth(Mat input, int? inputBitDepth)
+    {
+        if (input.Depth() == MatType.CV_8U) return 8;
+        if (input.Depth() == MatType.CV_16U) return inputBitDepth ?? 16;
+        return null;
+    }
+
+    /// <summary>所有预处理节点共用的输入/输出位深、通道、缩放与转换损失字段。</summary>
+    public static (string Key, object? Value)[] DepthFields(
+        Mat input,
+        Mat output,
+        int? inputBitDepth,
+        double scale,
+        double offset = 0,
+        long clippedPixelCount = 0,
+        long nonFinitePixelCount = 0,
+        bool? conversionApplied = null)
+        =>
+        [
+            ("inputDepth", DepthName(input.Depth())),
+            ("outputDepth", DepthName(output.Depth())),
+            ("inputChannels", input.Channels()),
+            ("outputChannels", output.Channels()),
+            ("effectiveBitDepth", EffectiveBitDepth(input, inputBitDepth)),
+            ("scale", scale),
+            ("offset", offset),
+            ("conversionApplied", conversionApplied ?? (input.Depth() != output.Depth() || input.Channels() != output.Channels() || scale != 1d)),
+            ("clippedPixelCount", clippedPixelCount),
+            ("nonFinitePixelCount", nonFinitePixelCount)
+        ];
+
+    /// <summary>
+    /// 降位深前的损失统计：16 位按声明位深缩放时超过 255 的样本数，以及浮点输入里的非有限值与越界样本数。
+    /// 只在可能发生裁剪的配置下扫描（16 位声明位深 &lt; 16 或浮点输入），满量程/16 位声明不付这份代价。
+    /// </summary>
+    public static (long Clipped, long NonFinite) ConversionStats(Mat input, int? inputBitDepth, double scale)    {
+        if (input.Empty() || scale <= 0) return (0, 0);
+        if (input.Depth() == MatType.CV_32F)
+        {
+            using var copy = input.IsContinuous() ? null : input.Clone();
+            var source = copy ?? input;
+            source.GetArray(out float[] values);
+            long clipped = 0, nonFinite = 0;
+            foreach (var value in values)
+            {
+                if (!float.IsFinite(value)) { nonFinite++; continue; }
+                var scaled = value * scale;
+                if (scaled is < 0 or > 255) clipped++;
+            }
+            return (clipped, nonFinite);
+        }
+        if (input.Depth() == MatType.CV_16U && inputBitDepth is { } bits && bits < 16)
+        {
+            using var copy = input.IsContinuous() ? null : input.Clone();
+            var source = copy ?? input;
+            source.GetArray(out ushort[] values);
+            var limit = 255d / scale;
+            long clipped = 0;
+            foreach (var value in values) if (value > limit) clipped++;
+            return (clipped, 0);
+        }
+        return (0, 0);
+    }
+
+    /// <summary>§7.2 前后质量对比快照：口径与 image.qualityMetrics 相同（8 位归一化域、P95-P5、Sobel、Laplacian）。</summary>
+    public readonly record struct QualitySnapshot(
+        double Brightness, double Contrast, double Sharpness, double NoiseSigma, double SaturationRatio);
+
+    /// <summary>
+    /// 在 8 位归一化域上取一次质量快照。16 位按满量程 1/257、浮点直接饱和转换；
+    /// before/after 使用同一映射，差值仍然可比，诊断里用 qualityDeltaDepthMapping 声明。
+    /// </summary>
+    public static QualitySnapshot MeasureQuality(Mat source, Mat? mask, CancellationToken cancellationToken)
+    {
+        var gray8 = PreprocessImageHelpers.ToGray8(source, out _, out var ownedGray, null);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var metrics = PreprocessEnhancementAlgorithms.MeasureQuality(gray8, mask, 254, 1);
+            return new QualitySnapshot(metrics.Brightness, metrics.Contrast, metrics.Sharpness,
+                metrics.NoiseSigma, metrics.SaturationRatio);
+        }
+        finally
+        {
+            ownedGray?.Dispose();
+        }
+    }
+
+    /// <summary>前后质量差字段；scope 说明统计域是全图还是 ROI 内像素。</summary>
+    public static (string Key, object? Value)[] QualityDeltaFields(QualitySnapshot before, QualitySnapshot after, string scope)
+        =>
+        [
+            ("qualityDeltaReported", true),
+            ("qualityDeltaScope", scope),
+            ("qualityDeltaDepthMapping", "8-bit normalized (UInt16 1/257, float rounded/clamped)"),
+            ("beforeBrightness", before.Brightness), ("afterBrightness", after.Brightness),
+            ("beforeContrast", before.Contrast), ("afterContrast", after.Contrast),
+            ("beforeSharpness", before.Sharpness), ("afterSharpness", after.Sharpness),
+            ("beforeNoiseSigma", before.NoiseSigma), ("afterNoiseSigma", after.NoiseSigma),
+            ("saturationDelta", after.SaturationRatio - before.SaturationRatio)
+        ];
+
     public static (long Count, Rect Bounds) Roi(Mat? mask, Size canvas)
     {
         if (mask is null || mask.Empty()) return ((long)canvas.Width * canvas.Height, new Rect(0, 0, canvas.Width, canvas.Height));

@@ -284,6 +284,10 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
     },
   },
   'image.threshold': {
+    'computeDomain': {
+      'native': '原始输入样本',
+      'normalized8': '8 位归一化（兼容旧配方）',
+    },
     'inputBitDepth': {
       '10': '10 位',
       '12': '12 位',
@@ -319,6 +323,10 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
     "uint16Alignment": {
       "low": "选项：Low aligned (0..2^bits-1)",
       "high": "选项：High aligned (left shifted)",
+    },
+    "qualityPolicy": {
+      "report": "只记录，不中断",
+      "fail": "失败并中断",
     },
   },
 };

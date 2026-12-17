@@ -1,4 +1,5 @@
 using OpenCvSharp;
+using System.Diagnostics;
 using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
 
@@ -47,6 +48,12 @@ public sealed class ClaheNode : IVisionNodeExecutor
             throw new InvalidOperationException($"image.clahe tiles {tilesX}x{tilesY} exceed ROI dimensions {roiStats.Bounds.Width}x{roiStats.Bounds.Height}; reduce tiles or enlarge the ROI.");
         var tileWidth = (int)Math.Ceiling(roiStats.Bounds.Width / (double)tilesX);
         var tileHeight = (int)Math.Ceiling(roiStats.Bounds.Height / (double)tilesY);
+        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, sourceMat);
+        var started = Stopwatch.StartNew();
+        var reportQualityDelta = node.GetBool("reportQualityDelta", false);
+        var qualityBefore = reportQualityDelta
+            ? PreprocessP1Diagnostics.MeasureQuality(sourceMat, mask, cancellationToken)
+            : (PreprocessP1Diagnostics.QualitySnapshot?)null;
 
         Mat? output = null;
         try
@@ -73,17 +80,28 @@ public sealed class ClaheNode : IVisionNodeExecutor
                     if (mask is not null) Cv2.BitwiseAnd(clipped, mask, clipped);
                     luminanceClipRatio = roiStats.Count == 0 ? 0 : (double)Cv2.CountNonZero(clipped) / roiStats.Count;
                 }
-                var diagnostics = CoordinateValidation.Diagnostics(Type, ("clipLimit", clipLimit),
-                    ("tilesX", tilesX), ("tilesY", tilesY), ("colorMode", colorMode),
-                    ("inputColorSpace", inputColorSpace), ("labWhitePoint", colorMode == "luminance" ? "D65" : null),
-                    ("labLRange", colorMode == "luminance" ? "0..255 (8-bit Lab)" : null),
-                    ("labRounding", colorMode == "luminance" ? "OpenCV fixed-point nearest" : null),
-                    ("luminanceClipRatio", luminanceClipRatio),
-                    ("roiApplied", roi is not null), ("roiPixelCount", roiStats.Count),
-                    ("roiBounds", $"{roiStats.Bounds.X},{roiStats.Bounds.Y},{roiStats.Bounds.Width},{roiStats.Bounds.Height}"),
-                    ("roiHalfOpen", true), ("tileWidth", tileWidth), ("tileHeight", tileHeight),
-                    ("width", image.Width), ("height", image.Height),
-                    ("channels", image.Mat.Channels()));
+                var qualityFields = qualityBefore is { } before
+                    ? PreprocessP1Diagnostics.QualityDeltaFields(before,
+                        PreprocessP1Diagnostics.MeasureQuality(image.Mat, mask, cancellationToken),
+                        roi is null ? "full image" : "ROI pixels")
+                    : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
+                var diagnostics = PreprocessP1Diagnostics.Diagnostics(Type, "clahe",
+                    [
+                        .. PreprocessP1Diagnostics.DepthFields(sourceMat, image.Mat, null, 1d),
+                        .. qualityFields,
+                        ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                        ("clipLimit", clipLimit),
+                        ("tilesX", tilesX), ("tilesY", tilesY), ("colorMode", colorMode),
+                        ("inputColorSpace", inputColorSpace), ("labWhitePoint", colorMode == "luminance" ? "D65" : null),
+                        ("labLRange", colorMode == "luminance" ? "0..255 (8-bit Lab)" : null),
+                        ("labRounding", colorMode == "luminance" ? "OpenCV fixed-point nearest" : null),
+                        ("luminanceClipRatio", luminanceClipRatio),
+                        ("roiApplied", roi is not null), ("roiPixelCount", roiStats.Count),
+                        ("roiBounds", $"{roiStats.Bounds.X},{roiStats.Bounds.Y},{roiStats.Bounds.Width},{roiStats.Bounds.Height}"),
+                        ("roiHalfOpen", true), ("tileWidth", tileWidth), ("tileHeight", tileHeight),
+                        ("width", image.Width), ("height", image.Height),
+                        ("channels", image.Mat.Channels())
+                    ]);
                 return new NodeExecutorResult(
                     new Dictionary<string, VisionValue>
                     {
@@ -309,6 +327,11 @@ public sealed class BilateralFilterNode : IVisionNodeExecutor
             if (right > left && bottom > top) filterRegion = new Rect(left, top, right - left, bottom - top);
         }
         var filterRegionPixels = filterRegion is { } region ? (long)region.Width * region.Height : totalPixels;
+        var started = Stopwatch.StartNew();
+        var reportQualityDelta = node.GetBool("reportQualityDelta", false);
+        var qualityBefore = reportQualityDelta
+            ? PreprocessP1Diagnostics.MeasureQuality(sourceMat, mask, cancellationToken)
+            : (PreprocessP1Diagnostics.QualitySnapshot?)null;
 
         Mat? output = null;
         try
@@ -318,19 +341,29 @@ public sealed class BilateralFilterNode : IVisionNodeExecutor
             output = null;
             return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
             {
-                var diagnostics = CoordinateValidation.Diagnostics(Type, ("diameter", diameter),
-                    ("requestedDiameter", requestedDiameter), ("diameterRule", requestedDiameter == 0 ? "sigmaSpace>=50?9:5" : "manual"),
-                    ("inputDepth", sourceMat.Depth().ToString()), ("inputChannels", sourceMat.Channels()),
-                    ("sigmaColor", sigmaColor), ("sigmaSpace", sigmaSpace), ("roiApplied", roi is not null),
-                    ("roiHalfOpen", true), ("roiBounds", $"{roiStats.Bounds.X},{roiStats.Bounds.Y},{roiStats.Bounds.Width},{roiStats.Bounds.Height}"),
-                    ("roiInsidePixels", roiStats.Count), ("roiOutsidePixels", roiOutsidePixels),
-                    ("filterRegion", filterRegion is { } filteredRegion ? $"{filteredRegion.X},{filteredRegion.Y},{filteredRegion.Width},{filteredRegion.Height}" : "full-image"),
-                    ("filterRegionPixels", filterRegionPixels), ("maxPixels", maxPixels),
-                    ("effectiveNeighborhoodWidth", effectiveNeighborhoodWidth), ("effectiveNeighborhoodHeight", effectiveNeighborhoodHeight),
-                    ("boundarySampling", filterRegion is null
-                        ? "OpenCV BORDER_DEFAULT (reflect101) on the full image"
-                        : "OpenCV BORDER_DEFAULT (reflect101) on the ROI+halo crop; the halo keeps real source neighbours for every ROI pixel"),
-                    ("width", image.Width), ("height", image.Height), ("channels", image.Mat.Channels()));
+                var qualityFields = qualityBefore is { } before
+                    ? PreprocessP1Diagnostics.QualityDeltaFields(before,
+                        PreprocessP1Diagnostics.MeasureQuality(image.Mat, mask, cancellationToken),
+                        roi is null ? "full image" : "ROI pixels")
+                    : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
+                var diagnostics = PreprocessP1Diagnostics.Diagnostics(Type, "bilateral",
+                    [
+                        .. PreprocessP1Diagnostics.DepthFields(sourceMat, image.Mat, null, 1d),
+                        .. qualityFields,
+                        ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                        ("diameter", diameter),
+                        ("requestedDiameter", requestedDiameter), ("diameterRule", requestedDiameter == 0 ? "sigmaSpace>=50?9:5" : "manual"),
+                        ("sigmaColor", sigmaColor), ("sigmaSpace", sigmaSpace), ("roiApplied", roi is not null),
+                        ("roiHalfOpen", true), ("roiBounds", $"{roiStats.Bounds.X},{roiStats.Bounds.Y},{roiStats.Bounds.Width},{roiStats.Bounds.Height}"),
+                        ("roiInsidePixels", roiStats.Count), ("roiOutsidePixels", roiOutsidePixels),
+                        ("filterRegion", filterRegion is { } filteredRegion ? $"{filteredRegion.X},{filteredRegion.Y},{filteredRegion.Width},{filteredRegion.Height}" : "full-image"),
+                        ("filterRegionPixels", filterRegionPixels), ("maxPixels", maxPixels),
+                        ("effectiveNeighborhoodWidth", effectiveNeighborhoodWidth), ("effectiveNeighborhoodHeight", effectiveNeighborhoodHeight),
+                        ("boundarySampling", filterRegion is null
+                            ? "OpenCV BORDER_DEFAULT (reflect101) on the full image"
+                            : "OpenCV BORDER_DEFAULT (reflect101) on the ROI+halo crop; the halo keeps real source neighbours for every ROI pixel"),
+                        ("width", image.Width), ("height", image.Height), ("channels", image.Mat.Channels())
+                    ]);
                 return new NodeExecutorResult(
                     new Dictionary<string, VisionValue>
                     {

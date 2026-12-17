@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Algorithms;
@@ -41,8 +42,9 @@ internal static class GrayMorphology
                     ["nonZeroCount"] = 0, ["algorithmBackend"] = "jlvision", ["diagnostics"] = emptyDiag
                 });
         }
-        if (source.Width > 16384 || source.Height > 16384 || (long)source.Width * source.Height > 64_000_000)
-            throw new InvalidOperationException($"{nodeType} image must be at most 16384 per axis and 64000000 pixels.");
+        if (source.Width > 16384 || source.Height > 16384)
+            throw new InvalidOperationException($"{nodeType} image must be at most 16384 pixels per axis.");
+        PreprocessP1Diagnostics.RequirePixelBudget(node, nodeType, source.Mat);
         if (source.Mat.Depth() != MatType.CV_8U)
             throw new InvalidOperationException($"{nodeType} requires an 8-bit image (color is converted to gray).");
         var width = node.GetInt("kernelWidth", 15); var height = node.GetInt("kernelHeight", 15);
@@ -53,6 +55,7 @@ internal static class GrayMorphology
         if (width > source.Width && height > source.Height)
             throw new InvalidOperationException($"{nodeType} kernel exceeds the image on both axes; choose a smaller structuring element.");
         using var gray = ColorChannels.Gray(source);
+        var started = Stopwatch.StartNew();
         using var first = operation switch
         {
             "topHat" => gray.GrayOpeningRect(width, height),
@@ -63,7 +66,7 @@ internal static class GrayMorphology
         using var output = operation == "topHat" ? gray.SubImage(first, 1d, 0d) : first.SubImage(second ?? gray, 1d, 0d);
         token.ThrowIfCancellationRequested();
         var outputMat = JLVisionImages.ToMat(output);
-        outputMat = PreprocessImageHelpers.ApplyRoiMask(outputMat, applyRoi ? node.GetRoi() : null, token);
+        outputMat = PreprocessImageHelpers.ApplyRoiMask(outputMat, applyRoi ? PreprocessP1Diagnostics.ResolveRoi(context, node) : null, token);
         if (outputMat.Empty() || outputMat.Width != source.Width || outputMat.Height != source.Height)
             throw new InvalidOperationException($"{nodeType} produced an unexpected empty or resized result.");
         var total = outputMat.Total();
@@ -73,17 +76,21 @@ internal static class GrayMorphology
         var meanIntensity = JLVisionOperators.Mean(outputMat, out double stdIntensity);
         var energy = meanIntensity * total; // sum of intensities (mean * pixel count)
         var kernelArea = (long)width * height;
-        var diag = CoordinateValidation.Diagnostics(nodeType,
-            ("operation", operation), ("kernelWidth", width), ("kernelHeight", height), ("kernelArea", kernelArea),
-            ("inputMode", "gray"), ("colorToGray", "BGR(A)->BT.601 gray"), ("kernelAnchor", "center"),
-            ("borderType", "JLVision native default"), ("roiOutsidePreserved", applyRoi),
-            ("statisticsIncludeRoiOutside", !applyRoi),
-            ("nonZeroRatio", fgRatio), ("nonZeroCount", nonZeroCount),
-            ("meanIntensity", meanIntensity), ("maxIntensity", maxIntensity), ("minIntensity", minIntensity), ("stdIntensity", stdIntensity),
-            ("energy", energy), ("peakX", maxLoc.X), ("peakY", maxLoc.Y), ("minX", minLoc.X), ("minY", minLoc.Y),
-            ("width", outputMat.Width), ("height", outputMat.Height),
-            ("sourceWidth", source.Width), ("sourceHeight", source.Height), ("sourceChannels", source.Mat.Channels()),
-            ("emptyResult", nonZeroCount == 0));
+        var diag = PreprocessP1Diagnostics.Diagnostics(nodeType, "gray-morphology",
+            [
+                .. PreprocessP1Diagnostics.DepthFields(source.Mat, outputMat, null, 1d),
+                ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                ("operation", operation), ("kernelWidth", width), ("kernelHeight", height), ("kernelArea", kernelArea),
+                ("inputMode", "gray"), ("colorToGray", "BGR(A)->BT.601 gray"), ("kernelAnchor", "center"),
+                ("borderType", "JLVision native default"), ("roiOutsidePreserved", applyRoi),
+                ("statisticsIncludeRoiOutside", !applyRoi),
+                ("nonZeroRatio", fgRatio), ("nonZeroCount", nonZeroCount),
+                ("meanIntensity", meanIntensity), ("maxIntensity", maxIntensity), ("minIntensity", minIntensity), ("stdIntensity", stdIntensity),
+                ("energy", energy), ("peakX", maxLoc.X), ("peakY", maxLoc.Y), ("minX", minLoc.X), ("minY", minLoc.Y),
+                ("width", outputMat.Width), ("height", outputMat.Height),
+                ("sourceWidth", source.Width), ("sourceHeight", source.Height), ("sourceChannels", source.Mat.Channels()),
+                ("emptyResult", nonZeroCount == 0)
+            ]);
         return new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {

@@ -170,7 +170,7 @@ public static partial class BuiltInNodeCatalog
             "image.threshold",
             "Threshold (single level)",
             "Preprocess",
-            [ExecIn, new("image", VisionDataType.Image)],
+            [ExecIn, new("image", VisionDataType.Image), new("roi", VisionDataType.Roi, Required: false)],
             [new("image", VisionDataType.Image), new("threshold", VisionDataType.Double, Required: false),
              new("foregroundRatio", VisionDataType.Double, Required: false), new("warningCount", VisionDataType.Integer, Required: false),
              new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double), new("nonZeroCount", VisionDataType.Integer), new("diagnostics", VisionDataType.String), Next],
@@ -179,21 +179,28 @@ public static partial class BuiltInNodeCatalog
                 [new("Manual", "manual"), new("Adaptive", "adaptive"), new("Otsu", "otsu")], Description: "Manual uses the configured threshold. Adaptive uses a local mean or Gaussian window. Otsu picks one level from the ROI pixels, or from the full image when no ROI is set."),
                 new("inputBitDepth", "Input Bit Depth", "select", "auto", Group: "Input", Options:
                 [new("Auto (full 16-bit range)", "auto"), new("8-bit", "8"), new("10-bit", "10"), new("12-bit", "12"), new("14-bit", "14"), new("16-bit", "16")],
-                    Description: "How 16-bit unsigned inputs are scaled to byte before thresholding. auto keeps the historical full-range mapping (divide by 257); a fixed depth maps 0..(2^bits-1) onto 0..255 so 10/12-bit cameras keep their contrast. Ignored for other pixel types."),
-                new("threshold", "Threshold", "number", 128, 0, 255, 1, Group: "Threshold",
-                    Description: "Manual gray threshold (0..255).", VisibleWhen: new("mode", ["manual"])),
+                    Description: "How 16-bit unsigned inputs are scaled to byte before thresholding with computeDomain=normalized8. auto keeps the historical full-range mapping (divide by 257); a fixed depth maps 0..(2^bits-1) onto 0..255 so 10/12-bit cameras keep their contrast. With computeDomain=native it declares the effective bit depth reported in diagnostics and sizes the Otsu histogram; samples above that range fail instead of being clipped. Ignored for float and 8-bit inputs."),
+                new("computeDomain", "Threshold Domain", "select", "normalized8", Group: "Input", Options:
+                [
+                    new("8-bit normalized (legacy)", "normalized8"),
+                    new("Native input samples", "native")
+                ], Description: "Where threshold, c and Otsu levels live. normalized8 keeps the legacy path: inputs are converted to 8-bit gray (UInt16 scaled by inputBitDepth) and thresholds are 0..255. native compares raw sample values at the input depth (uint16 0..65535 or float32) without implicit 8-bit compression; threshold and c are in raw sample units, NaN/Inf are never foreground and are excluded from Otsu. For 8-bit input native equals normalized8."),
+                new("threshold", "Threshold", "number", 128, -100000000, 100000000, 1, Group: "Threshold",
+                    Description: "Manual threshold. computeDomain=normalized8: 0..255 gray level. computeDomain=native: raw sample units (uint16 0..65535, float32 any finite value).", VisibleWhen: new("mode", ["manual"])),
                 new("maxValue", "Foreground Value", "number", 255, 1, 255, 1, Group: "Output",
                     Description: "Value written for foreground pixels (1..255). Use 1 when downstream expects a 0/1 mask; the foreground ratio still counts non-zero pixels, so it does not change."),
                 new("blockSize", "Block Size", "number", 31, 3, 99, 2, Group: "Threshold",
                     Description: "Local window size (coerced to odd).", VisibleWhen: new("mode", ["adaptive"])),
-                new("c", "C Constant", "number", 5, 0, 50, 1, Group: "Threshold",
-                    Description: "Subtracted from the local mean/Gaussian (adaptive only).", VisibleWhen: new("mode", ["adaptive"])),
+                new("c", "C Constant", "number", 5, 0, 65535, 1, Group: "Threshold",
+                    Description: "Subtracted from the local mean/Gaussian (adaptive only). computeDomain=normalized8: 0..255 gray units. computeDomain=native: raw sample units (uint16 0..65535, float32 any finite value).", VisibleWhen: new("mode", ["adaptive"])),
                 new("method", "Adaptive Method", "select", "mean", Group: "Threshold", Options:
                 [new("Mean", "mean"), new("Gaussian", "gaussian")], Description: "Local statistic for adaptive thresholding.", VisibleWhen: new("mode", ["adaptive"])),
                 new("invert", "Invert", "boolean", false, Group: "Output",
-                    Description: "Swap foreground/background polarity.", VisibleWhen: new("mode", ["manual", "adaptive", "otsu"]))
+                    Description: "Swap foreground/background polarity.", VisibleWhen: new("mode", ["manual", "adaptive", "otsu"])),
+                new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000, Group: "Advanced",
+                    Description: "Hard pixel budget checked before any threshold buffer is allocated. Exceeding it fails with pixelBudgetExceeded instead of risking process-level memory pressure.") { Integer = true }
             ],
-            "Binary segmentation in manual, local adaptive, or Otsu mode. All modes convert color to gray and scale UInt16 by 1/257 (or by the declared inputBitDepth) to produce an 8-bit binary image. Manual and Otsu emit the threshold value. Otsu and the manual-mode suggestion use only the pixels covered by the ROI, or the full image when no ROI is set. Adaptive preserves each pixel's local window. The foreground ratio uses the ROI pixel count, and pixels outside the ROI are cleared. Manual mode warns and shows an Otsu suggestion when almost no pixels or almost all pixels are selected. For a range such as 100..200, use region.fromRange to preserve the input bit depth and return a Region.",
+            "Binary segmentation in manual, local adaptive, or Otsu mode. computeDomain=normalized8 (default) converts color to gray and scales UInt16 by 1/257 (or by the declared inputBitDepth) to produce an 8-bit binary image, keeping existing recipes unchanged. computeDomain=native keeps 16-bit and float32 inputs at their raw sample units and computes manual, Otsu and adaptive thresholds there without implicit 8-bit compression; the binary mask output is still 8-bit and the diagnostics record the domain, units, effective bit depth and non-finite count. Manual and Otsu emit the threshold value. Otsu and the manual-mode suggestion use only the pixels covered by the ROI, or the full image when no ROI is set. A ROI wired into the roi port overrides the local ROI parameter. Adaptive preserves each pixel's local window. The foreground ratio uses the valid ROI pixel count (NaN/Inf excluded for float native), and pixels outside the ROI are cleared. Manual mode warns and shows an Otsu suggestion when almost no pixels or almost all pixels are selected. For a range such as 100..200, use region.fromRange to preserve the input bit depth and return a Region.",
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false)),
     ];
 }

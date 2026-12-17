@@ -160,6 +160,58 @@ public sealed class ThresholdRoiStatisticsTests
         Assert.Contains("covers no pixels", error.Message);
     }
 
+    [Fact]
+    public async Task RoiPort_OverridesLocalRoiParameter()
+    {
+        // 左半 255、右半 0；参数 ROI 选左半，端口 ROI 选右半。
+        using var img = new Mat(100, 200, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(img, new Rect(0, 0, 100, 100), Scalar.All(255), -1);
+
+        var definition = Def("image.threshold", $$"""{"mode":"manual","threshold":100,"roi":{{LeftHalfRoi}}}""");
+        var result = await new ThresholdNode().ExecuteAsync(
+            Ctx(new()
+            {
+                ["image"] = Img(img),
+                ["roi"] = VisionValue.Roi(new VisionRoi(VisionRoiType.Rectangle, 100, 0, 100, 100))
+            }),
+            definition, CancellationToken.None);
+
+        // 端口 ROI 覆盖参数 ROI：右半全 0，前景占比为 0；若仍读参数会得到 1.0。
+        Assert.Equal(0d, Number(result, "foregroundRatio"), 9);
+        Assert.Equal(10000L, Convert.ToInt64(result.Summary["domainPixels"]));
+        using var output = result.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(0, Cv2.CountNonZero(output.Mat));
+    }
+
+    [Fact]
+    public async Task ThresholdDiagnostics_CarrySchemaDepthAndConversionFields()
+    {
+        // 12 位有效数据放在 16 位容器里：左半满量程 4095，右半中灰 2048。
+        using var img = new Mat(32, 32, MatType.CV_16UC1, Scalar.All(2048));
+        Cv2.Rectangle(img, new Rect(0, 0, 16, 32), Scalar.All(4095), -1);
+
+        var result = await new ThresholdNode().ExecuteAsync(
+            Ctx(new() { ["image"] = Img(img) }),
+            Def("image.threshold", """{"mode":"otsu","inputBitDepth":"12"}"""), CancellationToken.None);
+
+        using var document = JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        var root = document.RootElement;
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("otsu", root.GetProperty("algorithm").GetString());
+        Assert.Equal("CV_16U", root.GetProperty("inputDepth").GetString());
+        Assert.Equal("CV_8U", root.GetProperty("outputDepth").GetString());
+        Assert.Equal(1, root.GetProperty("inputChannels").GetInt32());
+        Assert.Equal(1, root.GetProperty("outputChannels").GetInt32());
+        Assert.Equal(12, root.GetProperty("effectiveBitDepth").GetInt32());
+        Assert.True(root.GetProperty("conversionApplied").GetBoolean());
+        Assert.Equal(0L, root.GetProperty("clippedPixelCount").GetInt64());
+        Assert.Equal(0L, root.GetProperty("nonFinitePixelCount").GetInt64());
+        // 255/(2^12-1)：与 255/2^12 相差 1 个分母，正是“1 个有效灰度级”的判定基准。
+        // 诊断序列化会四舍五入到 6 位小数。
+        Assert.Equal(255d / 4095d, root.GetProperty("scale").GetDouble(), 6);
+        Assert.True(root.GetProperty("processingTimeMs").GetDouble() >= 0);
+    }
+
     private static async Task<NodeExecutorResult> RunThreshold(Mat image, NodeDefinition definition)
     {
         using var input = VisionImage.Borrow(image);

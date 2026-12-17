@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Algorithms;
@@ -582,7 +583,14 @@ var tail = node.GetDouble("tailPercent", 0); var low = node.GetDouble("outputMin
         var emptyPolicy = CoordinateValidation.RequireNonEmpty(node.GetString("emptyPolicy", "passthrough"), "emptyPolicy").ToLowerInvariant();
         if (emptyPolicy is not ("passthrough" or "fail"))
             throw new InvalidOperationException("image.contrastNormalize emptyPolicy must be passthrough or fail.");
-        using var gray = ColorChannels.Gray(context.RequireImage("image")); using var domain = gray.GetDomain();
+        var source = context.RequireImage("image");
+        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source.Mat);
+        var started = Stopwatch.StartNew();
+        var reportQualityDelta = node.GetBool("reportQualityDelta", false);
+        var qualityBefore = reportQualityDelta
+            ? PreprocessP1Diagnostics.MeasureQuality(source.Mat, null, cancellationToken)
+            : (PreprocessP1Diagnostics.QualitySnapshot?)null;
+        using var gray = ColorChannels.Gray(source); using var domain = gray.GetDomain();
         gray.MinMaxGray(domain, tail, out double min, out double max, out double _);
         var rangeCollapsed = max <= min;
         if (rangeCollapsed && emptyPolicy == "fail")
@@ -597,11 +605,21 @@ var tail = node.GetDouble("tailPercent", 0); var low = node.GetDouble("outputMin
         using var output = clamped.ConvertImageType("byte"); cancellationToken.ThrowIfCancellationRequested();
         using var outputMat = JLVisionImages.ToMat(output);
         var saturation = PreprocessP1Diagnostics.ByteSaturation(outputMat, 255);
-        var diag = CoordinateValidation.Diagnostics(Type, ("inputMin", min), ("inputMax", max), ("rangeCollapsed", rangeCollapsed),
-            ("tailPercent", tail), ("outputMin", low), ("outputMax", high), ("emptyPolicy", emptyPolicy),
-            ("scaleUsed", scaleUsed), ("offsetUsed", offsetUsed),
-            ("zeroContrastStrategy", rangeCollapsed ? (low == high ? "constant-outputMin" : "passthrough") : "linear-stretch"),
-            ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High), ("saturatedRatio", saturation.Ratio));
+        var qualityFields = qualityBefore is { } before
+            ? PreprocessP1Diagnostics.QualityDeltaFields(before,
+                PreprocessP1Diagnostics.MeasureQuality(outputMat, null, cancellationToken), "full image")
+            : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
+        var diag = PreprocessP1Diagnostics.Diagnostics(Type, "contrastNormalize",
+            [
+                .. PreprocessP1Diagnostics.DepthFields(source.Mat, outputMat, null, 1d),
+                .. qualityFields,
+                ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                ("inputMin", min), ("inputMax", max), ("rangeCollapsed", rangeCollapsed),
+                ("tailPercent", tail), ("outputMin", low), ("outputMax", high), ("emptyPolicy", emptyPolicy),
+                ("scaleUsed", scaleUsed), ("offsetUsed", offsetUsed),
+                ("zeroContrastStrategy", rangeCollapsed ? (low == high ? "constant-outputMin" : "passthrough") : "linear-stretch"),
+                ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High), ("saturatedRatio", saturation.Ratio)
+            ]);
         var result = DefectNodeHelpers.ImageResult(output, new() { ["inputMin"] = min, ["inputMax"] = max, ["rangeCollapsed"] = max <= min, ["tailPercent"] = tail, ["emptyPolicy"] = emptyPolicy, ["diagnostics"] = diag });
         var outputs = new Dictionary<string, VisionValue>(result.Outputs)
         {
@@ -636,6 +654,7 @@ public sealed class IlluminationNormalizeNode : IVisionNodeExecutor
         if (source.Mat.Empty()) throw new InvalidOperationException("image.illuminationNormalize requires a non-empty image.");
         if (source.Mat.Width < 1 || source.Mat.Height < 1)
             throw new InvalidOperationException("image.illuminationNormalize image dimensions must be positive.");
+        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source.Mat);
         var windowPolicy = node.GetString("windowPolicy", "clamp").Trim().ToLowerInvariant();
         if (windowPolicy is not ("clamp" or "error"))
             throw new InvalidOperationException("image.illuminationNormalize windowPolicy must be clamp or error.");
@@ -657,6 +676,11 @@ public sealed class IlluminationNormalizeNode : IVisionNodeExecutor
             window = Math.Max(1, window);
         }
         using var grayNative = ColorChannels.Gray(source);
+        var started = Stopwatch.StartNew();
+        var reportQualityDelta = node.GetBool("reportQualityDelta", false);
+        var qualityBefore = reportQualityDelta
+            ? PreprocessP1Diagnostics.MeasureQuality(source.Mat, null, cancellationToken)
+            : (PreprocessP1Diagnostics.QualitySnapshot?)null;
         using var gray = JLVisionImages.ToMat(grayNative);
         using var gray32 = new Mat(); gray.ConvertTo(gray32, MatType.CV_32F);
         using var mean = new Mat();
@@ -673,7 +697,23 @@ public sealed class IlluminationNormalizeNode : IVisionNodeExecutor
         var summary = new Dictionary<string, object?>(result.Summary);
         var owned = outputs["image"].Require<VisionImage>("image");
         var saturation = PreprocessP1Diagnostics.ByteSaturation(owned.Mat, 255);
-        DefectNodeHelpers.AttachByteStats(outputs, summary, owned.Mat, Type, ("windowSize", window), ("requestedWindowSize", requestedWindow), ("targetMean", target), ("minBackground", minimum), ("borderMode", borderName), ("windowPolicy", windowPolicy), ("floorHitCount", floorHitCount), ("floorHitRatio", floorHitCount / (double)gray.Total()), ("clippedLowPixels", saturation.Low), ("clippedHighPixels", saturation.High), ("clippedRatio", saturation.Ratio), ("targetMeanZeroSemantics", target == 0 ? "all output pixels are zero" : "division target"));
+        var qualityFields = qualityBefore is { } before
+            ? PreprocessP1Diagnostics.QualityDeltaFields(before,
+                PreprocessP1Diagnostics.MeasureQuality(owned.Mat, null, cancellationToken), "full image")
+            : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
+        DefectNodeHelpers.AttachByteStats(outputs, summary, owned.Mat, Type,
+            [
+                ("schemaVersion", PreprocessP1Diagnostics.SchemaVersion),
+                ("algorithm", "illuminationNormalize"),
+                .. PreprocessP1Diagnostics.DepthFields(source.Mat, owned.Mat, null, 1d),
+                .. qualityFields,
+                ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                ("windowSize", window), ("requestedWindowSize", requestedWindow), ("targetMean", target),
+                ("minBackground", minimum), ("borderMode", borderName), ("windowPolicy", windowPolicy),
+                ("floorHitCount", floorHitCount), ("floorHitRatio", floorHitCount / (double)gray.Total()),
+                ("clippedLowPixels", saturation.Low), ("clippedHighPixels", saturation.High), ("clippedRatio", saturation.Ratio),
+                ("targetMeanZeroSemantics", target == 0 ? "all output pixels are zero" : "division target")
+            ]);
         if (!outputs.ContainsKey("diagnostics"))
             throw new InvalidOperationException("image.illuminationNormalize diagnostics missing.");
         return ValueTask.FromResult(result with { Outputs = outputs, Summary = summary });
@@ -698,6 +738,12 @@ public sealed class ImageSharpenNode : IVisionNodeExecutor
         if (source.Mat.Empty()) throw new InvalidOperationException("image.sharpen requires a non-empty image.");
         if (source.Mat.Width < 1 || source.Mat.Height < 1)
             throw new InvalidOperationException("image.sharpen image dimensions must be positive.");
+        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source.Mat);
+        var started = Stopwatch.StartNew();
+        var reportQualityDelta = node.GetBool("reportQualityDelta", false);
+        var qualityBefore = reportQualityDelta
+            ? PreprocessP1Diagnostics.MeasureQuality(source.Mat, null, cancellationToken)
+            : (PreprocessP1Diagnostics.QualitySnapshot?)null;
         using var grayNative = ColorChannels.Gray(source);
         using var gray = JLVisionImages.ToMat(grayNative);
         using var gray32 = new Mat(); gray.ConvertTo(gray32, MatType.CV_32F);
@@ -719,7 +765,23 @@ public sealed class ImageSharpenNode : IVisionNodeExecutor
         var owned = outputs["image"].Require<VisionImage>("image");
         var saturation = PreprocessP1Diagnostics.ByteSaturation(owned.Mat, 255);
         var colorConverted = source.Mat.Channels() != 1;
-        DefectNodeHelpers.AttachByteStats(outputs, summary, owned.Mat, Type, ("windowSize", window), ("amount", amount), ("amountUsed", amountUsed), ("maxOvershoot", maxOvershoot), ("maxDetail", maxDetail), ("meanDetail", meanDetail), ("clippedLowPixels", saturation.Low), ("clippedHighPixels", saturation.High), ("clippedRatio", saturation.Ratio), ("colorConverted", colorConverted), ("inputDepth", source.Mat.Depth().ToString()), ("inputChannels", source.Mat.Channels()), ("noiseAmplificationWarning", amountUsed > 1 || saturation.Ratio > .01));
+        var qualityFields = qualityBefore is { } before
+            ? PreprocessP1Diagnostics.QualityDeltaFields(before,
+                PreprocessP1Diagnostics.MeasureQuality(owned.Mat, null, cancellationToken), "full image")
+            : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
+        DefectNodeHelpers.AttachByteStats(outputs, summary, owned.Mat, Type,
+            [
+                ("schemaVersion", PreprocessP1Diagnostics.SchemaVersion),
+                ("algorithm", "sharpen"),
+                .. PreprocessP1Diagnostics.DepthFields(source.Mat, owned.Mat, null, 1d),
+                .. qualityFields,
+                ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                ("windowSize", window), ("amount", amount), ("amountUsed", amountUsed), ("maxOvershoot", maxOvershoot),
+                ("maxDetail", maxDetail), ("meanDetail", meanDetail),
+                ("clippedLowPixels", saturation.Low), ("clippedHighPixels", saturation.High), ("clippedRatio", saturation.Ratio),
+                ("colorConverted", colorConverted),
+                ("noiseAmplificationWarning", amountUsed > 1 || saturation.Ratio > .01)
+            ]);
         outputs["colorConverted"] = VisionValue.Boolean(colorConverted);
         outputs["clippedPixelCount"] = VisionValue.Integer(saturation.Low + saturation.High);
         summary["colorConverted"] = colorConverted;

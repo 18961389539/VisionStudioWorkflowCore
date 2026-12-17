@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using VisionStudio.Algorithms;
 using OpenCvSharp;
 using VisionStudio.Engine.Camera;
@@ -318,8 +320,8 @@ var width = node.GetInt("width", 1280);
 public sealed class ThresholdNode : IVisionNodeExecutor
 {
     /// <summary>手动阈值选中比例低于/高于这两个门限时视为配置异常（0.05% / 99.95%）。</summary>
-    private const double ExtremeLowRatio = 0.0005;
-    private const double ExtremeHighRatio = 0.9995;
+    internal const double ExtremeLowRatio = 0.0005;
+    internal const double ExtremeHighRatio = 0.9995;
 
     public string Type => "image.threshold";
 
@@ -330,6 +332,17 @@ public sealed class ThresholdNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
         var mode = node.GetString("mode", "manual").Trim().ToLowerInvariant();
+        var computeDomain = NativeThresholdCore.ParseComputeDomain(node, Type);
+        // 原生位深只在 16 位/浮点输入上启用；8 位输入本来就是原生精度，继续走 legacy 路径避免行为漂移。
+        if (computeDomain == NativeThresholdCore.Native && (mode is "adaptive" or "manual" or "otsu"))
+        {
+            var probe = context.RequireImage("image").Mat;
+            if (probe.Depth() != MatType.CV_8U)
+            {
+                var native = NativeThresholdCore.Execute(context, node, mode, cancellationToken);
+                return ValueTask.FromResult(EnrichThresholdResult(native, mode, node.GetBool("invert", false), cancellationToken));
+            }
+        }
         if (mode == "adaptive")
         {
             // 自适应与 Otsu 已合并为阈值模式的取值：直接调用内部实现，输出由本节点统一补齐。
@@ -353,8 +366,11 @@ public sealed class ThresholdNode : IVisionNodeExecutor
         if (!double.IsFinite(maxValue) || maxValue is < 1 or > 255)
             throw new InvalidOperationException("image.threshold maxValue (foreground value) must be finite in 1..255.");
         var invert = node.GetBool("invert", false);
-        var roi = node.GetRoi();
+        var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
         var inputBitDepth = PreprocessImageHelpers.InputBitDepth(node, Type);
+        var byteScale = source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d;
+        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source);
+        var started = Stopwatch.StartNew();
 
         var gray = PreprocessImageHelpers.ToGray8(source, out var converted, out var ownedGray, inputBitDepth);
         Mat? output = null;
@@ -377,14 +393,28 @@ public sealed class ThresholdNode : IVisionNodeExecutor
                 ["invert"] = invert,
                 ["autoGray"] = converted,
                 ["inputBitDepth"] = inputBitDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "auto",
-                ["byteScale"] = source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d,
+                ["byteScale"] = byteScale,
                 ["roi"] = roi?.Type.ToString() ?? "FullImage"
             };
-            DefectNodeHelpers.AttachByteStats(outputs, summary, output, Type, ("mode", "manual"), ("threshold", threshold), ("invert", invert), ("autoGray", converted),
-                ("inputBitDepthUsed", inputBitDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? (source.Depth() == MatType.CV_16U ? "16" : "8")),
-                ("byteScale", source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d),
-                ("roiBounds", $"{domain.Rect.X},{domain.Rect.Y},{domain.Rect.Width},{domain.Rect.Height}"),
-                ("foregroundDenominator", "ROI pixels; empty ROI fails before thresholding"));
+            var (clipped, nonFinite) = PreprocessP1Diagnostics.ConversionStats(source, inputBitDepth, byteScale);
+            DefectNodeHelpers.AttachByteStats(outputs, summary, output, Type,
+                [
+                    ("schemaVersion", PreprocessP1Diagnostics.SchemaVersion),
+                    ("algorithm", "manual"),
+                    .. PreprocessP1Diagnostics.DepthFields(source, output, inputBitDepth, byteScale,
+                        clippedPixelCount: clipped, nonFinitePixelCount: nonFinite),
+                    ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                    ("computeDomain", computeDomain),
+                    ("thresholdUnits", NativeThresholdCore.UnitsLabel(computeDomain, source)),
+                    ("mode", "manual"),
+                    ("threshold", threshold),
+                    ("invert", invert),
+                    ("autoGray", converted),
+                    ("inputBitDepthUsed", inputBitDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? (source.Depth() == MatType.CV_16U ? "16" : "8")),
+                    ("byteScale", byteScale),
+                    ("roiBounds", $"{domain.Rect.X},{domain.Rect.Y},{domain.Rect.Width},{domain.Rect.Height}"),
+                    ("foregroundDenominator", "ROI pixels; empty ROI fails before thresholding")
+                ]);
             outputs["nonZeroCount"] = VisionValue.Integer(Convert.ToInt64(summary["nonZeroCount"]!));
             // 分母必须是 ROI 像素数：ROI 外已清零但仍占面积，用整图面积会让 ROI 越小、占比越接近 0。
             // 分子是 long，必须显式转 double，否则 10000/20000 走整除得 0。
@@ -404,6 +434,7 @@ public sealed class ThresholdNode : IVisionNodeExecutor
                 summary["suggestedThreshold"] = suggested;
             }
 
+            summary["processingTimeMs"] = started.Elapsed.TotalMilliseconds;
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
         }
@@ -427,7 +458,24 @@ public sealed class ThresholdNode : IVisionNodeExecutor
         var owned = imageValue.Require<VisionImage>("image");
         try
         {
-            DefectNodeHelpers.AttachByteStats(outputs, summary, owned.Mat, "image.threshold", ("mode", mode), ("invert", invert));
+            var existingDiag = outputs.TryGetValue("diagnostics", out var diagValue) ? diagValue.Require<string>("diagnostics") : "{}";
+            DefectNodeHelpers.AttachByteStats(outputs, summary, owned.Mat, "image.threshold",
+                ("schemaVersion", PreprocessP1Diagnostics.SchemaVersion), ("algorithm", mode), ("mode", mode), ("invert", invert));
+            // AttachByteStats 会用“只有字节统计”的新诊断覆盖核心诊断；把核心字段并回来，
+            // 否则 Otsu/自适应的 threshold、domainPixels、位深映射和耗时在输出端全部丢失。
+            if (outputs.TryGetValue("diagnostics", out var rebuilt) && rebuilt.Value is string rebuiltJson)
+            {
+                var merged = new Dictionary<string, object?>(StringComparer.Ordinal);
+                using (var existing = JsonDocument.Parse(existingDiag))
+                    foreach (var property in existing.RootElement.EnumerateObject())
+                        merged[property.Name] = property.Value.Clone();
+                using (var current = JsonDocument.Parse(rebuiltJson))
+                    foreach (var property in current.RootElement.EnumerateObject())
+                        merged[property.Name] = property.Value.Clone();
+                var mergedJson = JsonSerializer.Serialize(merged);
+                outputs["diagnostics"] = VisionValue.String(mergedJson);
+                summary["diagnostics"] = mergedJson;
+            }
             outputs["nonZeroCount"] = VisionValue.Integer(Convert.ToInt64(summary["nonZeroCount"]!));
             // foregroundRatio 只由 adaptive/Otsu 核心在统计域内产出（分母是 ROI 像素数）。这里不再兜底，
             // 否则会多出一个"分母是整图面积"的第二真值来源，ROI 越小占比越偏。

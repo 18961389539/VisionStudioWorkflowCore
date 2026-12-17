@@ -59,6 +59,7 @@ public sealed class CustomConvolutionNode : IVisionNodeExecutor
 
         var source = context.RequireImage("image");
         TextureFilterMath.ValidateDepth(source.Mat, Type);
+        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source.Mat);
 
         var kernel = ParseKernel(node.GetString("kernelJson", DefaultKernel));
         var normalize = node.GetBool("normalize", true);
@@ -109,18 +110,21 @@ public sealed class CustomConvolutionNode : IVisionNodeExecutor
         return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
         {
             var saturation = PreprocessP1Diagnostics.Saturation(image.Mat);
-            var diagnostics = CoordinateValidation.Diagnostics(
-                Type,
-                ("kernelWidth", cols), ("kernelHeight", rows), ("kernelSum", kernelSum),
-                ("normalized", normalize), ("normalizeEpsilon", normalizeEpsilon),
-                ("normalizationFactor", normalize ? kernelSum : 1d), ("delta", delta),
-                ("anchorX", anchor?.X ?? cols / 2), ("anchorY", anchor?.Y ?? rows / 2),
-                ("anchorMode", anchor is null ? "center" : "explicit"),
-                ("inputMin", inputRange.Min), ("inputMax", inputRange.Max),
-                ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High),
-                ("saturatedRatio", saturation.Ratio), ("nonFinitePixels", saturation.NonFinite),
-                ("saturationDomain", saturation.Domain),
-                ("borderType", borderType), ("elapsedMs", timer.Elapsed.TotalMilliseconds));
+            var diagnostics = PreprocessP1Diagnostics.Diagnostics(Type, "convolve",
+                [
+                    .. PreprocessP1Diagnostics.DepthFields(source.Mat, image.Mat, null, 1d),
+                    ("processingTimeMs", timer.Elapsed.TotalMilliseconds),
+                    ("kernelWidth", cols), ("kernelHeight", rows), ("kernelSum", kernelSum),
+                    ("normalized", normalize), ("normalizeEpsilon", normalizeEpsilon),
+                    ("normalizationFactor", normalize ? kernelSum : 1d), ("delta", delta),
+                    ("anchorX", anchor?.X ?? cols / 2), ("anchorY", anchor?.Y ?? rows / 2),
+                    ("anchorMode", anchor is null ? "center" : "explicit"),
+                    ("inputMin", inputRange.Min), ("inputMax", inputRange.Max),
+                    ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High),
+                    ("saturatedRatio", saturation.Ratio), ("nonFinitePixels", saturation.NonFinite),
+                    ("saturationDomain", saturation.Domain),
+                    ("borderType", borderType), ("elapsedMs", timer.Elapsed.TotalMilliseconds)
+                ]);
             return new NodeExecutorResult(
                 new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
                 {

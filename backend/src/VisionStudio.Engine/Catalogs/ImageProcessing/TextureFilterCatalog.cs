@@ -37,7 +37,9 @@ internal static class TextureFilterCatalog
                     new("Constant zero", "constant")
                 ], Description: "How pixels outside the image are extrapolated. Reflect 101 is the least biased for measurement edges; constant zero darkens the border and should only be used for explicitly padded work."),
             
-                new("normalizeEpsilon", "Normalize Epsilon", "number", 1e-12, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
+                new("normalizeEpsilon", "Normalize Epsilon", "number", 1e-12, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000, Group: "Advanced",
+                    Description: "Hard pixel budget checked before the convolution buffers are allocated. Exceeding it fails with pixelBudgetExceeded.") { Integer = true }],
             "Convolve the image with a user-supplied kernel. Wire: image -> filtered image. Computation runs in float32 and is converted back to the source depth with saturation, so negative side lobes clip to 0 instead of wrapping to 255. Covers kernels that the fixed blur/sharpen/morphology nodes cannot express (asymmetric, directional, ridge, custom sharpening). Failures: non-rectangular or oversized kernel, non-finite values, normalize with a zero-sum kernel, anchor out of range, unsupported depth. algorithmBackend=opencv.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
             Actions: []),

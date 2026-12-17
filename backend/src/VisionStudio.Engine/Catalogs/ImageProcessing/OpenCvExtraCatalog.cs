@@ -74,6 +74,8 @@ internal static class OpenCvExtraCatalog
                     Description: "Odd search window for similar patches. 21 is the OpenCV default; larger windows cost more time."),
                 new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
                     Description: "Input pixel budget checked before denoising. With a ROI only the selection plus a search-window halo is denoised, so a small defect region stays fast on a large frame."),
+                new("reportQualityDelta", "Report Quality Delta", "boolean", false, Group: "Diagnostics",
+                    Description: "When on, records before/after brightness, contrast, sharpness, noise sigma and saturation delta. Costs roughly two qualityMetrics runs, so keep it off in production loops."),
             ],
             "Fast non-local means denoising for low-light or high-gain images before measurement. Requires an 8-bit 1 or 3 channel image; 16-bit/float inputs must be converted first. ROI only replaces pixels inside the selection, leaving the rest of the image untouched. Failures: non-8-bit input, channel/mode mismatch, even window sizes, or out-of-range strengths. algorithmBackend=opencv.",
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),

@@ -55,8 +55,34 @@ internal static class PreprocessImageHelpers
         }
     }
 
-    public static Mat ToGray8(Mat source, out bool converted, out Mat? owned, int? inputBitDepth = null)
+    /// <summary>
+    /// 保留原始位深的灰度转换：1 通道原样返回；3/4 通道用 OpenCV BT.601 转成同深度灰度（8U/16U/32F）。
+    /// 供 computeDomain=native 的阈值路径使用，不做 8 位缩放。
+    /// </summary>
+    public static Mat ToGrayNative(Mat source, out bool converted, out Mat? owned)
     {
+        converted = false;
+        owned = null;
+        if (source.Channels() == 1) return source;
+        if (source.Channels() is not (3 or 4))
+            throw new InvalidOperationException($"Grayscale conversion supports 1, 3, or 4 channels; received {source.Channels()}.");
+        var gray = new Mat();
+        try
+        {
+            Cv2.CvtColor(source, gray, source.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
+            converted = true;
+            owned = gray;
+            return gray;
+        }
+        catch
+        {
+            gray.Dispose();
+            throw;
+        }
+    }
+
+    public static Mat ToGray8(Mat source, out bool converted, out Mat? owned, int? inputBitDepth = null)
+{
         converted = false;
         owned = null;
         var gray = source;

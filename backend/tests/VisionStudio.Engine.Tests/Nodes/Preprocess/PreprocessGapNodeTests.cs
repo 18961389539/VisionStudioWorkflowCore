@@ -349,4 +349,192 @@ public sealed class PreprocessGapNodeTests
                 Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(contrast.Clone())) }),
                 Def("image.channelMix", """{"weight1":-1,"weight2":0,"weight3":1,"normalize":true}"""), CancellationToken.None));
     }
+
+    // ── ROI 端口 / 像素预算 / 质量门控 ──────────────────────────────
+    [Fact]
+    public async Task Filter_RoiPortOverridesLocalParameter_AndClearsOutside()
+    {
+        // 参数 ROI 选左半，端口 ROI 选右半：只有端口 ROI 里的像素允许非零。
+        using var source = Gradient(32, 16);
+        using var input = VisionImage.Own(source.Clone());
+        var result = await new ImageFilterNode().ExecuteAsync(
+            Ctx(new()
+            {
+                ["image"] = VisionValue.Image(input),
+                ["roi"] = VisionValue.Roi(new VisionRoi(VisionRoiType.Rectangle, 16, 0, 16, 16))
+            }),
+            Def("image.filter", """{"method":"gaussian","kernelSize":3,"roi":{"type":"Rectangle","x":0,"y":0,"width":16,"height":16}}"""),
+            CancellationToken.None);
+
+        using var output = result.Outputs["image"].Require<VisionImage>("image");
+        Assert.True(output.Mat.At<byte>(8, 24) > 0, "端口 ROI 内应保留滤波结果。");
+        Assert.Equal(0, output.Mat.At<byte>(8, 8));
+        Assert.Contains("\"inputDepth\":\"CV_8U\"", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
+    [Fact]
+    public async Task Morphology_RoiPortClearsOutside()
+    {
+        using var source = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(255));
+        using var input = VisionImage.Own(source.Clone());
+        var result = await new MorphologyNode().ExecuteAsync(
+            Ctx(new()
+            {
+                ["image"] = VisionValue.Image(input),
+                ["roi"] = VisionValue.Roi(new VisionRoi(VisionRoiType.Rectangle, 8, 8, 16, 16))
+            }),
+            Def("image.morphology", """{"operation":"erode","kernelSize":3,"iterations":1,"inputMode":"binary"}"""),
+            CancellationToken.None);
+
+        using var output = result.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(255, output.Mat.At<byte>(16, 16));
+        Assert.Equal(0, output.Mat.At<byte>(2, 2));
+    }
+
+    [Fact]
+    public async Task PreprocessNodes_RejectPixelBudgetBeforeAllocation()
+    {
+        using var source = new Mat(100, 100, MatType.CV_8UC1, Scalar.All(128));
+        using var input = VisionImage.Own(source.Clone());
+        var context = Ctx(new() { ["image"] = VisionValue.Image(input) });
+
+        var threshold = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ThresholdNode().ExecuteAsync(
+                context, Def("image.threshold", """{"mode":"manual","maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.threshold.pixelBudgetExceeded", threshold.Message);
+
+        var filter = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ImageFilterNode().ExecuteAsync(
+                context, Def("image.filter", """{"method":"gaussian","maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.filter.pixelBudgetExceeded", filter.Message);
+
+        var morphology = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new MorphologyNode().ExecuteAsync(
+                context, Def("image.morphology", """{"operation":"dilate","maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.morphology.pixelBudgetExceeded", morphology.Message);
+    }
+
+    [Fact]
+    public async Task QualityMetrics_GateReportsViolations_AndFailsOnDemand()
+    {
+        using var flat = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(128));
+
+        var reported = await new QualityMetricsNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(flat.Clone())) }),
+            Def("image.qualityMetrics", """{"minContrast":10,"qualityPolicy":"report"}"""), CancellationToken.None);
+        Assert.False(Convert.ToBoolean(reported.Outputs["qualityPassed"].Value));
+        Assert.Equal(1L, reported.Outputs["qualityViolationCount"].Require<long>("qualityViolationCount"));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new QualityMetricsNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(flat.Clone())) }),
+                Def("image.qualityMetrics", """{"minContrast":10,"qualityPolicy":"fail"}"""), CancellationToken.None));
+        Assert.Contains("qualityGateFailed", error.Message);
+        Assert.Contains("minContrast", error.Message);
+    }
+
+    [Fact]
+    public async Task Filter_ReportsBeforeAfterQualityWhenAsked()
+    {
+        using var noisy = NoisyStep(64, 64, 20);
+        var result = await new ImageFilterNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(noisy.Clone())) }),
+            Def("image.filter", """{"method":"gaussian","kernelSize":5,"reportQualityDelta":true}"""), CancellationToken.None);
+
+        using var document = JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        var root = document.RootElement;
+        Assert.True(root.GetProperty("qualityDeltaReported").GetBoolean());
+        Assert.True(root.GetProperty("afterNoiseSigma").GetDouble() < root.GetProperty("beforeNoiseSigma").GetDouble(),
+            "高斯滤波后的噪声估计应低于处理前。");
+        Assert.True(root.GetProperty("beforeContrast").GetDouble() > 0);
+    }
+
+    [Fact]
+    public async Task Clahe_ReportsSchemaAndContrastGain()
+    {
+        using var lowContrast = new Mat(64, 64, MatType.CV_8UC1);
+        for (var y = 0; y < 64; y++)
+            for (var x = 0; x < 64; x++)
+                lowContrast.Set(y, x, (byte)(110 + x % 16));
+
+        var result = await new ClaheNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(lowContrast.Clone())) }),
+            Def("image.clahe", """{"clipLimit":4,"tilesX":4,"tilesY":4,"colorMode":"gray","reportQualityDelta":true}"""),
+            CancellationToken.None);
+
+        using var document = JsonDocument.Parse(result.Outputs["diagnostics"].Require<string>("diagnostics"));
+        var root = document.RootElement;
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("clahe", root.GetProperty("algorithm").GetString());
+        Assert.True(root.GetProperty("qualityDeltaReported").GetBoolean());
+        Assert.True(root.GetProperty("afterContrast").GetDouble() > root.GetProperty("beforeContrast").GetDouble(),
+            "CLAHE 在低对比度图上的 P95-P5 应上升。");
+    }
+
+    [Fact]
+    public async Task EnhancementNodes_RejectPixelBudgetBeforeAllocation()
+    {
+        using var source = new Mat(100, 100, MatType.CV_8UC1, Scalar.All(120));
+
+        var clahe = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ClaheNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) }),
+                Def("image.clahe", """{"maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.clahe.pixelBudgetExceeded", clahe.Message);
+
+        var contrast = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ContrastNormalizeNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) }),
+                Def("image.contrastNormalize", """{"maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.contrastNormalize.pixelBudgetExceeded", contrast.Message);
+
+        var illumination = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new IlluminationNormalizeNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) }),
+                Def("image.illuminationNormalize", """{"maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.illuminationNormalize.pixelBudgetExceeded", illumination.Message);
+
+        var convolve = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new CustomConvolutionNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) }),
+                Def("image.convolve", """{"maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.convolve.pixelBudgetExceeded", convolve.Message);
+    }
+
+    [Fact]
+    public async Task ColorAndDepthNodes_RejectPixelBudgetBeforeAllocation()
+    {
+        using var gray = new Mat(100, 100, MatType.CV_8UC1, Scalar.All(120));
+        using var bgr = new Mat(100, 100, MatType.CV_8UC3, new Scalar(120, 120, 120));
+
+        var channel = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ChannelExtractNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(gray.Clone())) }),
+                Def("image.channel", """{"maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.channel.pixelBudgetExceeded", channel.Message);
+
+        var mix = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ChannelMixNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(gray.Clone())) }),
+                Def("image.channelMix", """{"maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.channelMix.pixelBudgetExceeded", mix.Message);
+
+        var balance = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new WhiteBalanceNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(bgr.Clone())) }),
+                Def("image.whiteBalance", """{"maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.whiteBalance.pixelBudgetExceeded", balance.Message);
+
+        var depth = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new DepthScaleNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(gray.Clone())) }),
+                Def("image.depthScale", """{"maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.depthScale.pixelBudgetExceeded", depth.Message);
+
+        var sharpen = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new ImageSharpenNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(gray.Clone())) }),
+                Def("image.sharpen", """{"maxPixels":1000}"""), CancellationToken.None));
+        Assert.Contains("image.sharpen.pixelBudgetExceeded", sharpen.Message);
+    }
 }

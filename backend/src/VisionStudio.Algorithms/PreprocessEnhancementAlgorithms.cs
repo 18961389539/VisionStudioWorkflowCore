@@ -16,9 +16,9 @@ internal static class PreprocessEnhancementAlgorithms
         // 会把整幅推到 255，等于把平场放大成饱和噪声。这种情况直接恒等返回。
         using (var probe = new Mat())
         {
-            // 常量判定要看真正的处理输入：colorMode=gray 时 3 通道源会先塌成单通道，
-            // 恒等返回也必须保持“单通道”这个契约，不能原样回吐 3 通道。
-            var toGray = source.Channels() != 1 || colorMode == "gray";
+            // 常量判定要看真正的处理输入：3 通道源在任何 colorMode 下都先塌成单通道；
+            // 单通道源本身就是灰度，不能再做 BGR2GRAY（OpenCV 会直接报通道数非法）。
+            var toGray = source.Channels() != 1;
             var uniform = source;
             if (toGray) { Cv2.CvtColor(source, probe, ColorConversionCodes.BGR2GRAY); uniform = probe; }
             double minimum;

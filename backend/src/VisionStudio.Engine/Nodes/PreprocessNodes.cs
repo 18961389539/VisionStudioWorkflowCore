@@ -1,4 +1,5 @@
 using VisionStudio.Algorithms;
+using System.Diagnostics;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
 using VisionStudio.Engine.Camera;
@@ -107,6 +108,7 @@ public sealed class ChannelExtractNode : IVisionNodeExecutor
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
+        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source);
         var availableChannels = source.Channels() == 1
             ? new[] { "gray", "average", "max" }
             : source.Channels() == 4
@@ -252,17 +254,35 @@ internal static class GaussianBlurFilter
         var resolvedSigmaX = sigmaX > 0 ? sigmaX : 0.3 * ((kernel - 1) * 0.5 - 1) + 0.8;
         var resolvedSigmaY = sigmaY > 0 ? sigmaY : resolvedSigmaX;
         cancellationToken.ThrowIfCancellationRequested();
-        var roi = node.GetRoi();
+        var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
+        PreprocessP1Diagnostics.RequirePixelBudget(node, nodeType, source);
+        var started = Stopwatch.StartNew();
+        var reportQualityDelta = node.GetBool("reportQualityDelta", false);
+        using var qualityMask = reportQualityDelta ? roi?.BuildMask(source.Size(), cancellationToken) : null;
+        var qualityBefore = reportQualityDelta
+            ? PreprocessP1Diagnostics.MeasureQuality(source, qualityMask, cancellationToken)
+            : (PreprocessP1Diagnostics.QualitySnapshot?)null;
         var blurred = PreprocessImageHelpers.GaussianWithBorder(source, kernel, sigmaX, sigmaY, border, borderName == "default");
         var output = PreprocessImageHelpers.ApplyRoiMask(blurred, roi, cancellationToken);
         JLVisionOperators.MinMax(output, out double minIntensity, out double maxIntensity);
         var meanIntensity = JLVisionOperators.Mean(output);
-        var diag = CoordinateValidation.Diagnostics(nodeType, ("kernelSize", kernel), ("requestedKernelSize", requested),
-            ("sigmaX", sigmaX), ("sigmaY", sigmaY), ("resolvedSigmaX", resolvedSigmaX), ("resolvedSigmaY", resolvedSigmaY),
-            ("sigmaYRule", sigmaY > 0 ? "explicit" : "copy resolved sigmaX"), ("sigmaXRule", sigmaX > 0 ? "explicit" : "derived from kernelSize"),
-            ("borderType", borderName), ("roiOutsideUnchanged", roi is not null),
-            ("meanIntensity", meanIntensity), ("minIntensity", minIntensity), ("maxIntensity", maxIntensity),
-            ("width", output.Width), ("height", output.Height), ("channels", channels));
+        var qualityFields = qualityBefore is { } before
+            ? PreprocessP1Diagnostics.QualityDeltaFields(before,
+                PreprocessP1Diagnostics.MeasureQuality(output, qualityMask, cancellationToken),
+                roi is null ? "full image" : "ROI pixels")
+            : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
+        var diag = PreprocessP1Diagnostics.Diagnostics(nodeType, "gaussian",
+            [
+                .. PreprocessP1Diagnostics.DepthFields(source, output, null, 1d),
+                .. qualityFields,
+                ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                ("kernelSize", kernel), ("requestedKernelSize", requested),
+                ("sigmaX", sigmaX), ("sigmaY", sigmaY), ("resolvedSigmaX", resolvedSigmaX), ("resolvedSigmaY", resolvedSigmaY),
+                ("sigmaYRule", sigmaY > 0 ? "explicit" : "copy resolved sigmaX"), ("sigmaXRule", sigmaX > 0 ? "explicit" : "derived from kernelSize"),
+                ("borderType", borderName), ("roiOutsideUnchanged", roi is not null),
+                ("meanIntensity", meanIntensity), ("minIntensity", minIntensity), ("maxIntensity", maxIntensity),
+                ("width", output.Width), ("height", output.Height), ("channels", channels)
+            ]);
         return new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -313,16 +333,34 @@ internal static class MedianBlurFilter
             "reflect" => BorderTypes.Reflect,
             _ => throw new InvalidOperationException($"{nodeType} borderType must be constant, replicate or reflect.")
         };
-        var roi = node.GetRoi();
+        var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
         cancellationToken.ThrowIfCancellationRequested();
+        PreprocessP1Diagnostics.RequirePixelBudget(node, nodeType, source);
+        var started = Stopwatch.StartNew();
+        var reportQualityDelta = node.GetBool("reportQualityDelta", false);
+        using var qualityMask = reportQualityDelta ? roi?.BuildMask(source.Size(), cancellationToken) : null;
+        var qualityBefore = reportQualityDelta
+            ? PreprocessP1Diagnostics.MeasureQuality(source, qualityMask, cancellationToken)
+            : (PreprocessP1Diagnostics.QualitySnapshot?)null;
         var pad = kernel / 2;
         var cropped = PreprocessImageHelpers.MedianWithBorder(source, kernel, border);
         var output = PreprocessImageHelpers.ApplyRoiMask(cropped, roi, cancellationToken);
 
         JLVisionOperators.MinMax(output, out double minIntensity, out double maxIntensity);
         var meanIntensity = JLVisionOperators.Mean(output);
-        var diag = CoordinateValidation.Diagnostics(nodeType, ("kernelSize", kernel), ("requestedKernelSize", requested), ("meanIntensity", meanIntensity), ("minIntensity", minIntensity), ("maxIntensity", maxIntensity),
-            ("borderType", borderName), ("pad", pad), ("width", output.Width), ("height", output.Height), ("channels", channels));
+        var qualityFields = qualityBefore is { } before
+            ? PreprocessP1Diagnostics.QualityDeltaFields(before,
+                PreprocessP1Diagnostics.MeasureQuality(output, qualityMask, cancellationToken),
+                roi is null ? "full image" : "ROI pixels")
+            : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
+        var diag = PreprocessP1Diagnostics.Diagnostics(nodeType, "median",
+            [
+                .. PreprocessP1Diagnostics.DepthFields(source, output, null, 1d),
+                .. qualityFields,
+                ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                ("kernelSize", kernel), ("requestedKernelSize", requested), ("meanIntensity", meanIntensity), ("minIntensity", minIntensity), ("maxIntensity", maxIntensity),
+                ("borderType", borderName), ("pad", pad), ("width", output.Width), ("height", output.Height), ("channels", channels)
+            ]);
         return new NodeExecutorResult(
             new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(output)), ["meanIntensity"] = VisionValue.Double(meanIntensity), ["minIntensity"] = VisionValue.Double(minIntensity), ["maxIntensity"] = VisionValue.Double(maxIntensity), ["diagnostics"] = VisionValue.String(diag) },
             new Dictionary<string, object?> { ["kernelSize"] = kernel, ["borderType"] = borderName, ["roi"] = roi?.Type.ToString() ?? "FullImage", ["channels"] = channels, ["meanIntensity"] = meanIntensity, ["minIntensity"] = minIntensity, ["maxIntensity"] = maxIntensity, ["diagnostics"] = diag });
@@ -416,7 +454,9 @@ public sealed class MorphologyNode : IVisionNodeExecutor
             throw new InvalidOperationException("image.morphology iterations must be within 1..10; out-of-range values are rejected instead of silently clamped.");
         var iterations = requestedIterations;
         var shape = node.GetString("shape", "rect").Trim().ToLowerInvariant();
-        var roi = node.GetRoi();
+        var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
+        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source);
+        var started = Stopwatch.StartNew();
         // inputMode 以前只写进诊断，binary/gray 行为完全相同。现在 binary 明确要求
         // 二值输入并规范到 0/255；auto 保持历史灰度语义（两电平灰度图不能被自动当成掩膜）。
         var binaryNormalized = false;
@@ -474,14 +514,19 @@ public sealed class MorphologyNode : IVisionNodeExecutor
             JLVisionOperators.CvtColor(output, nzGray, ColorConversionCodes.BGR2GRAY);
             nonZeroCount = JLVisionOperators.CountNonZero(nzGray);
         }
-        var diag = CoordinateValidation.Diagnostics(Type, ("operation", operation), ("kernelSize", kernel), ("iterations", iterations), ("shape", shape),
-            ("inputMode", inputMode), ("effectiveInputMode", binaryNormalized ? "binary-normalized" : "gray"), ("binaryNormalized", binaryNormalized),
-            ("maskSemantics", maskSemantics), ("nonzeroValues", PreprocessP1Diagnostics.NonZeroValues(source)),
-            ("kernelAnchor", "center"), ("borderType", "OpenCV default (reflect101)"),
-            ("openCloseEquivalentToSequential", true), ("roiOutsidePreserved", roi is not null),
-            ("statisticsIncludeRoiOutside", false), ("colorToGray", "BGR(A)->BT.601 gray for gray operations"),
-            ("meanIntensity", meanIntensity), ("minIntensity", minIntensity), ("maxIntensity", maxIntensity), ("stdIntensity", stdIntensity), ("nonZeroCount", nonZeroCount),
-            ("width", output.Width), ("height", output.Height));
+        var diag = PreprocessP1Diagnostics.Diagnostics(Type, "morphology",
+            [
+                .. PreprocessP1Diagnostics.DepthFields(source, output, null, 1d),
+                ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                ("operation", operation), ("kernelSize", kernel), ("iterations", iterations), ("shape", shape),
+                ("inputMode", inputMode), ("effectiveInputMode", binaryNormalized ? "binary-normalized" : "gray"), ("binaryNormalized", binaryNormalized),
+                ("maskSemantics", maskSemantics), ("nonzeroValues", PreprocessP1Diagnostics.NonZeroValues(source)),
+                ("kernelAnchor", "center"), ("borderType", "OpenCV default (reflect101)"),
+                ("openCloseEquivalentToSequential", true), ("roiOutsidePreserved", roi is not null),
+                ("statisticsIncludeRoiOutside", false), ("colorToGray", "BGR(A)->BT.601 gray for gray operations"),
+                ("meanIntensity", meanIntensity), ("minIntensity", minIntensity), ("maxIntensity", maxIntensity), ("stdIntensity", stdIntensity), ("nonZeroCount", nonZeroCount),
+                ("width", output.Width), ("height", output.Height)
+            ]);
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(output)), ["meanIntensity"] = VisionValue.Double(meanIntensity), ["minIntensity"] = VisionValue.Double(minIntensity), ["maxIntensity"] = VisionValue.Double(maxIntensity), ["stdIntensity"] = VisionValue.Double(stdIntensity), ["nonZeroCount"] = VisionValue.Integer(nonZeroCount), ["diagnostics"] = VisionValue.String(diag) },
             new Dictionary<string, object?>
@@ -513,8 +558,12 @@ internal static class AdaptiveThresholdCore
         if (method is not ("mean" or "gaussian")) throw new InvalidOperationException($"{nodeType} method '{method}' is unsupported; use mean or gaussian.");
         if (!double.IsFinite(c)) throw new InvalidOperationException($"{nodeType} c must be finite.");
         var invert = node.GetBool("invert", false);
-        var roi = node.GetRoi();
+        var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
         var inputBitDepth = PreprocessImageHelpers.InputBitDepth(node, nodeType);
+        var computeDomain = NativeThresholdCore.ParseComputeDomain(node, nodeType);
+        var byteScale = source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d;
+        PreprocessP1Diagnostics.RequirePixelBudget(node, nodeType, source);
+        var started = Stopwatch.StartNew();
         var maxValue = node.GetDouble("maxValue", 255);
         if (!double.IsFinite(maxValue) || maxValue is < 1 or > 255)
             throw new InvalidOperationException($"{nodeType} maxValue (foreground value) must be finite in 1..255.");
@@ -535,12 +584,22 @@ internal static class AdaptiveThresholdCore
                 domain.Mask, cancellationToken);
 
             var fg = domain.PixelCount > 0 ? (double)JLVisionOperators.CountNonZero(output) / domain.PixelCount : 0;
-            var diag = CoordinateValidation.Diagnostics(nodeType, ("blockSize", blockSize), ("c", c), ("method", method), ("invert", invert), ("foregroundRatio", fg), ("domainPixels", domain.PixelCount), ("autoGray", converted),
-                ("inputBitDepthUsed", inputBitDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? (source.Depth() == MatType.CV_16U ? "16" : "8")),
-                ("byteScale", source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d),
-                ("roiBounds", $"{domain.Rect.X},{domain.Rect.Y},{domain.Rect.Width},{domain.Rect.Height}"),
-                ("neighborhoodPadding", blockSize / 2), ("adaptiveNeighborhood", "uses full-image neighbours outside ROI; result is masked back to ROI"),
-                ("borderType", "OpenCV adaptive-threshold default"), ("foregroundDenominator", "ROI pixels"));
+            var (clipped, nonFinite) = PreprocessP1Diagnostics.ConversionStats(source, inputBitDepth, byteScale);
+            var diag = PreprocessP1Diagnostics.Diagnostics(nodeType, "adaptive",
+                [
+                    .. PreprocessP1Diagnostics.DepthFields(source, output, inputBitDepth, byteScale,
+                        clippedPixelCount: clipped, nonFinitePixelCount: nonFinite),
+                    ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                    ("computeDomain", computeDomain),
+                    ("thresholdUnits", NativeThresholdCore.UnitsLabel(computeDomain, source)),
+                    ("blockSize", blockSize), ("c", c), ("method", method), ("invert", invert),
+                    ("foregroundRatio", fg), ("domainPixels", domain.PixelCount), ("autoGray", converted),
+                    ("inputBitDepthUsed", inputBitDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? (source.Depth() == MatType.CV_16U ? "16" : "8")),
+                    ("byteScale", byteScale),
+                    ("roiBounds", $"{domain.Rect.X},{domain.Rect.Y},{domain.Rect.Width},{domain.Rect.Height}"),
+                    ("neighborhoodPadding", blockSize / 2), ("adaptiveNeighborhood", "uses full-image neighbours outside ROI; result is masked back to ROI"),
+                    ("borderType", "OpenCV adaptive-threshold default"), ("foregroundDenominator", "ROI pixels")
+                ]);
             cancellationToken.ThrowIfCancellationRequested();
             return (new NodeExecutorResult(
                 new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(output)), ["foregroundRatio"] = VisionValue.Double(fg), ["diagnostics"] = VisionValue.String(diag) },
@@ -553,7 +612,7 @@ internal static class AdaptiveThresholdCore
                     ["invert"] = invert,
                     ["autoGray"] = converted,
                     ["inputBitDepth"] = inputBitDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "auto",
-                    ["byteScale"] = source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d,
+                    ["byteScale"] = byteScale,
                     ["roi"] = roi?.Type.ToString() ?? "FullImage",
                     ["foregroundRatio"] = Math.Round(fg, 6),
                     ["domainPixels"] = domain.PixelCount,
@@ -596,8 +655,12 @@ internal static class OtsuThresholdCore
         var source = context.RequireImage("image").Mat;
         if (source.Empty()) throw new InvalidOperationException(nodeType + " requires a non-empty image.");
         var invert = node.GetBool("invert", false);
-        var roi = node.GetRoi();
+        var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
         var inputBitDepth = PreprocessImageHelpers.InputBitDepth(node, nodeType);
+        var computeDomain = NativeThresholdCore.ParseComputeDomain(node, nodeType);
+        var byteScale = source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d;
+        PreprocessP1Diagnostics.RequirePixelBudget(node, nodeType, source);
+        var started = Stopwatch.StartNew();
         var maxValue = node.GetDouble("maxValue", 255);
         if (!double.IsFinite(maxValue) || maxValue is < 1 or > 255)
             throw new InvalidOperationException($"{nodeType} maxValue (foreground value) must be finite in 1..255.");
@@ -613,11 +676,20 @@ internal static class OtsuThresholdCore
             output = PreprocessImageHelpers.ApplyMask(binary, domain.Mask, cancellationToken);
 
             var fg2 = domain.PixelCount > 0 ? (double)JLVisionOperators.CountNonZero(output) / domain.PixelCount : 0;
-            var diag2 = CoordinateValidation.Diagnostics(nodeType, ("threshold", computed), ("invert", invert), ("foregroundRatio", fg2), ("domainPixels", domain.PixelCount), ("autoGray", converted),
-                ("inputBitDepthUsed", inputBitDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? (source.Depth() == MatType.CV_16U ? "16" : "8")),
-                ("byteScale", source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d),
-                ("roiBounds", $"{domain.Rect.X},{domain.Rect.Y},{domain.Rect.Width},{domain.Rect.Height}"),
-                ("otsuStatistics", "ROI pixels only; empty ROI fails before estimation"), ("foregroundDenominator", "ROI pixels"));
+            var (clipped, nonFinite) = PreprocessP1Diagnostics.ConversionStats(source, inputBitDepth, byteScale);
+            var diag2 = PreprocessP1Diagnostics.Diagnostics(nodeType, "otsu",
+                [
+                    .. PreprocessP1Diagnostics.DepthFields(source, output, inputBitDepth, byteScale,
+                        clippedPixelCount: clipped, nonFinitePixelCount: nonFinite),
+                    ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                    ("computeDomain", computeDomain),
+                    ("thresholdUnits", NativeThresholdCore.UnitsLabel(computeDomain, source)),
+                    ("threshold", computed), ("invert", invert), ("foregroundRatio", fg2), ("domainPixels", domain.PixelCount), ("autoGray", converted),
+                    ("inputBitDepthUsed", inputBitDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? (source.Depth() == MatType.CV_16U ? "16" : "8")),
+                    ("byteScale", byteScale),
+                    ("roiBounds", $"{domain.Rect.X},{domain.Rect.Y},{domain.Rect.Width},{domain.Rect.Height}"),
+                    ("otsuStatistics", "ROI pixels only; empty ROI fails before estimation"), ("foregroundDenominator", "ROI pixels")
+                ]);
             cancellationToken.ThrowIfCancellationRequested();
             return (new NodeExecutorResult(
                 new Dictionary<string, VisionValue>
@@ -634,7 +706,7 @@ internal static class OtsuThresholdCore
                     ["invert"] = invert,
                     ["autoGray"] = converted,
                     ["inputBitDepth"] = inputBitDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "auto",
-                    ["byteScale"] = source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d,
+                    ["byteScale"] = byteScale,
                     ["roi"] = roi?.Type.ToString() ?? "FullImage",
                     ["foregroundRatio"] = Math.Round(fg2, 6),
                     ["domainPixels"] = domain.PixelCount
