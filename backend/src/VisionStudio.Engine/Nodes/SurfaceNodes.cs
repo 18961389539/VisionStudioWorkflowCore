@@ -46,8 +46,8 @@ public abstract class SurfaceNode(string type) : IVisionNodeExecutor
             var raw = context.RequireImage(Type == "region.markerSplit" ? "markers" : "mask").Mat;
             if (raw.Size() != gray.Size() || raw.Type() != MatType.CV_8UC1)
                 throw new ArgumentException("Provide a matching single-channel byte mask.");
-            Cv2.Threshold(raw, mask, 0, 255, ThresholdTypes.Binary);
-            int count = Cv2.CountNonZero(mask);
+            SurfaceDetectionAlgorithms.BinarizeMask(raw, mask);
+            int count = SurfaceDetectionAlgorithms.CountForeground(mask);
             if (count == 0 || (Type == "image.inpaint" && count == gray.Total()))
                 throw new ArgumentException("Mask must select pixels and leave background for repair.");
             if (Type == "measure.textureEntropy") return ValueTask.FromResult(run.Texture(gray, mask, count));
@@ -100,7 +100,7 @@ internal sealed partial class SurfaceRun(string type, Dictionary<string, double>
         if (type == "region.markerSplit")
         {
             using var labels = new Mat();
-            int seeds = Cv2.ConnectedComponents(mask, labels) - 1;
+            int seeds = SurfaceDetectionAlgorithms.CountComponents(mask, labels);
             if (seeds is < 2 or > 255) throw new ArgumentException("Supply 2 to 255 disconnected seed regions.");
             if (Native)
             {
@@ -116,10 +116,7 @@ internal sealed partial class SurfaceRun(string type, Dictionary<string, double>
             }
             else
             {
-                using var color = new Mat();
-                Cv2.CvtColor(gray, color, ColorConversionCodes.GRAY2BGR);
-                Cv2.Watershed(color, labels);
-                labels.ConvertTo(result, MatType.CV_8UC1);
+                SurfaceDetectionAlgorithms.WatershedByteLabels(gray, labels, result);
                 var seen = new bool[256];
                 for (int y = 0; y < h; y++)
                 {
@@ -141,7 +138,7 @@ internal sealed partial class SurfaceRun(string type, Dictionary<string, double>
                 using var mat = JLVisionImages.ToMat(repaired);
                 mat.ConvertTo(result, MatType.CV_8UC1);
             }
-            else Cv2.Inpaint(gray, mask, result, Int("radius"), InpaintTypes.Telea);
+            else SurfaceDetectionAlgorithms.InpaintTelea(gray, mask, result, Int("radius"));
         }
         else
         {
@@ -154,7 +151,7 @@ internal sealed partial class SurfaceRun(string type, Dictionary<string, double>
                     using var map = JLVisionImages.ToMat(entropy);
                     using var real = new Mat();
                     map.ConvertTo(real, MatType.CV_32FC1);
-                    Cv2.Compare(real, Scalar.All(p["minEntropy"]), result, CmpTypes.LT);
+                    SurfaceDetectionAlgorithms.ThresholdBelow(real, p["minEntropy"], result);
                 }
                 else LocalEntropy(gray, result, size);
             }
@@ -169,13 +166,9 @@ internal sealed partial class SurfaceRun(string type, Dictionary<string, double>
             }
             else
             {
-                using var mean = new Mat();
-                using var diff = new Mat();
-                Cv2.Blur(gray, mean, new Size(size,size));
-                Cv2.Subtract(light ? gray : mean, light ? mean : gray, diff);
-                Cv2.Threshold(diff, result, Int("contrast") - 1, 255, ThresholdTypes.Binary);
+                SurfaceDetectionAlgorithms.LocalContrastMask(gray, result, size, p["contrast"], light);
             }
-            count = Cv2.CountNonZero(result);
+            count = SurfaceDetectionAlgorithms.CountForeground(result);
         }
         var outputs = new Dictionary<string, VisionValue>();
         if (count.HasValue) outputs["count"] = VisionValue.Integer(count.Value);
@@ -186,8 +179,7 @@ internal sealed partial class SurfaceRun(string type, Dictionary<string, double>
     private void LocalEntropy(Mat gray, Mat result, int size)
     {
         int r = size / 2, n = size * size, w = gray.Width, h = gray.Height;
-        using var padded = new Mat();
-        Cv2.CopyMakeBorder(gray, padded, r, r, r, r, BorderTypes.Reflect101);
+        using var padded = SurfaceDetectionAlgorithms.PadReflect(gray, r);
         result.Create(h, w, MatType.CV_8UC1);
         var terms = Enumerable.Range(0, n + 1).Select(k => k == 0 ? 0 : -(double)k / n * Math.Log2((double)k / n)).ToArray();
         var bins = new int[256];
