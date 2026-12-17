@@ -46,6 +46,40 @@ export const optionLabelsInference: Record<string, Record<string, Record<string,
       "on": "选项：On",
       "off": "选项：Off",
     },
+    "inputLayout": {
+      "nchw": "NCHW 布局 [1,3,H,W]",
+      "nhwc": "NHWC 布局 [1,H,W,3]",
+    },
+    "nmsVariant": {
+      "greedy": "贪心 IoU NMS",
+      "soft": "Soft-NMS（高斯衰减）",
+      "diou": "DIoU-NMS（中心距离）",
+      "ciou": "CIoU-NMS（距离+宽高比）",
+    },
+    "sortBy": {
+      "score": "置信度",
+      "area": "面积",
+      "centerX": "中心 X",
+      "centerY": "中心 Y",
+      "classId": "类别 ID",
+    },
+    "sortDirection": {
+      "desc": "降序",
+      "asc": "升序",
+    },
+    "executionProvider": {
+      "cpu": "CPU（中央处理器）",
+      "auto": "自动（CUDA→DirectML→CPU）",
+      "cuda": "CUDA（英伟达显卡）",
+      "dml": "DirectML（Windows 显卡）",
+    },
+    "enhance": {
+      "none": "无",
+      "gamma": "伽马校正",
+      "clahe": "CLAHE（LAB 亮度通道）",
+      "autoContrast": "自动对比度（最小-最大拉伸）",
+      "sharpen": "USM 锐化",
+    },
   },
   'inference.instanceSegmentation': {
     'coordinates': {

@@ -107,6 +107,9 @@ public sealed class AcquireImageNode(CameraManager cameraManager, IReplayInputRe
         // frameMode=NextFrame waited on the wrong frame without any signal.
         if (!Enum.TryParse<CameraFrameMode>(frameModeText, true, out var frameMode) || !Enum.IsDefined(frameMode))
             throw new InvalidOperationException($"Unsupported frameMode '{frameModeText}'. Supported values are: {string.Join(", ", Enum.GetNames<CameraFrameMode>())}.");
+        var maxFrameAgeMs = node.GetDouble("maxFrameAgeMs", 0);
+        if (!double.IsFinite(maxFrameAgeMs) || maxFrameAgeMs < 0 || maxFrameAgeMs > 600_000)
+            throw new InvalidOperationException("Acquire Image maxFrameAgeMs must be finite and between 0 and 600000 ms (0 disables the stale-frame gate).");
 
         // Optional exposure/gain applied through the real device layer before grabbing.
         // Sentinels keep the historical behaviour: exposureUs=0 and gainDb=-1 leave the
@@ -127,36 +130,37 @@ public sealed class AcquireImageNode(CameraManager cameraManager, IReplayInputRe
             var current = device.Settings;
             var applyExposure = exposureUs > 0;
             var applyGain = gainDb >= 0;
+            var attemptedExposure = false;
+            var attemptedGain = false;
             try
             {
-                if (applyExposure && applyGain)
+                if (applyExposure)
                 {
+                    attemptedExposure = true;
                     await cameraManager.ApplySettingsAsync(cameraId, current with { ExposureUs = exposureUs }, cancellationToken);
-                    try
-                    {
-                        await cameraManager.ApplySettingsAsync(cameraId, current with { ExposureUs = exposureUs, GainDb = gainDb }, cancellationToken);
-                    }
-                    catch
-                    {
-                        try { await cameraManager.ApplySettingsAsync(cameraId, current, cancellationToken); }
-                        catch (Exception rollback) { throw new InvalidOperationException($"Camera '{cameraId}' rejected gainDb={gainDb:0.###}; exposure rollback also failed: {rollback.Message}. No frame was acquired.", rollback); }
-                        throw new InvalidOperationException($"Camera '{cameraId}' rejected gainDb={gainDb:0.###}; exposureUs={exposureUs:0.###} was rolled back. No frame was acquired.");
-                    }
                 }
-                else
+                if (applyGain)
                 {
+                    attemptedGain = true;
                     await cameraManager.ApplySettingsAsync(cameraId, current with
                     {
                         ExposureUs = applyExposure ? exposureUs : current.ExposureUs,
-                        GainDb = applyGain ? gainDb : current.GainDb
+                        GainDb = gainDb
                     }, cancellationToken);
                 }
             }
-            catch (InvalidOperationException) { throw; }
             catch (Exception ex)
             {
-                var failed = applyExposure && applyGain ? "exposureUs/gainDb" : applyExposure ? "exposureUs" : "gainDb";
-                throw new InvalidOperationException($"Camera '{cameraId}' rejected {failed}; no frame was acquired.", ex);
+                var failedSetting = attemptedGain ? "gainDb" : "exposureUs";
+                var failedValue = failedSetting == "gainDb" ? gainDb : exposureUs;
+                // Rollback ignores the caller token: a cancelled workflow must still restore hardware settings.
+                var rollback = await RollbackRequestedSettingsAsync(
+                    cameraManager, cameraId, device, current,
+                    applyExposure, attemptedExposure, applyGain, attemptedGain, CancellationToken.None);
+                if (ex is OperationCanceledException) throw;
+                throw new InvalidOperationException(
+                    $"Camera '{cameraId}' rejected {failedSetting}={failedValue:0.###} ({ex.Message}). " +
+                    $"Rollback results: exposureUs={rollback.Exposure}, gainDb={rollback.Gain}. No frame was acquired.", ex);
             }
         }
 
@@ -172,6 +176,19 @@ public sealed class AcquireImageNode(CameraManager cameraManager, IReplayInputRe
 
         return NodeOutputContracts.CreateOwnedResult(lease, () =>
         {
+            var observedAt = DateTimeOffset.UtcNow;
+            var frameTimestampValid = lease.Timestamp != default && lease.Timestamp <= observedAt.AddSeconds(1);
+            var frameAgeMs = frameTimestampValid ? Math.Max(0d, (observedAt - lease.Timestamp).TotalMilliseconds) : (double?)null;
+            var reuseLatestFrame = frameMode == CameraFrameMode.Latest && !triggerBeforeGrab;
+            if (reuseLatestFrame && maxFrameAgeMs > 0)
+            {
+                if (!frameTimestampValid)
+                    throw new InvalidOperationException(
+                        $"Camera '{lease.CameraId}' latest frame sequence {lease.Sequence} has a missing or future timestamp ({lease.Timestamp:O}); maxFrameAgeMs={maxFrameAgeMs:0.###} ms cannot be evaluated.");
+                if (frameAgeMs > maxFrameAgeMs)
+                    throw new InvalidOperationException(
+                        $"Camera '{lease.CameraId}' latest frame sequence {lease.Sequence} is {frameAgeMs:0.###} ms old, exceeding maxFrameAgeMs={maxFrameAgeMs:0.###} ms; stale frame rejected and no image was returned.");
+            }
             var image = VisionImage.FromLease(lease.Image, lease);
             if (node.GetBool("requireNonEmpty", true) && (image.Width < 1 || image.Height < 1 || image.Mat.Empty()))
                 throw new InvalidOperationException($"Acquire Image camera '{lease.CameraId}' returned an empty frame.");
@@ -189,11 +206,16 @@ public sealed class AcquireImageNode(CameraManager cameraManager, IReplayInputRe
             var grabCompletedAt = DateTimeOffset.UtcNow;
             var effectiveFrameMode = triggerBeforeGrab ? "Next" : frameMode.ToString();
             var frameReuseRisk = triggerBeforeGrab && frameMode == CameraFrameMode.Latest;
-            var triggerToFrameMs = triggeredAt is { } triggerTime ? (grabCompletedAt - triggerTime).TotalMilliseconds : (double?)null;
+            var triggerToFrameMs = triggeredAt is { } triggerTime
+                ? Math.Max(0d, ((frameTimestampValid ? lease.Timestamp : grabCompletedAt) - triggerTime).TotalMilliseconds)
+                : (double?)null;
+            if (triggerToFrameMs is { } triggerToFrameValue)
+                outputs["triggerToFrameMs"] = VisionValue.Double(triggerToFrameValue);
             var diag = CoordinateValidation.Diagnostics(Type,
                 ("cameraId", lease.CameraId), ("sequence", lease.Sequence), ("frameMode", frameMode.ToString()),
                 ("effectiveFrameMode", effectiveFrameMode), ("triggerBeforeGrab", triggerBeforeGrab),
                 ("triggerSequence", triggerSequence), ("triggerToFrameMs", triggerToFrameMs),
+                ("frameAgeMs", frameAgeMs), ("maxFrameAgeMs", maxFrameAgeMs),
                 ("frameReuseRisk", frameReuseRisk), ("timeoutMs", timeoutMs),
                 ("width", image.Width), ("height", image.Height), ("pixelFormat", lease.PixelFormat),
                 ("exposureUs", exposureUs), ("gainDb", gainDb));
@@ -212,10 +234,53 @@ public sealed class AcquireImageNode(CameraManager cameraManager, IReplayInputRe
                     ["effectiveFrameMode"] = effectiveFrameMode,
                     ["triggerBeforeGrab"] = triggerBeforeGrab,
                     ["triggerToFrameMs"] = triggerToFrameMs,
+                    ["frameAgeMs"] = frameAgeMs,
+                    ["maxFrameAgeMs"] = maxFrameAgeMs,
                     ["frameReuseRisk"] = frameReuseRisk,
                     ["diagnostics"] = diag
                 });
         }, cancellationToken);
+    }
+
+    private static async Task<(string Exposure, string Gain)> RollbackRequestedSettingsAsync(
+        CameraManager cameraManager,
+        string cameraId,
+        ICameraDevice device,
+        CameraSettings original,
+        bool applyExposure,
+        bool attemptedExposure,
+        bool applyGain,
+        bool attemptedGain,
+        CancellationToken cancellationToken)
+    {
+        var exposure = !applyExposure ? "not-requested" : !attemptedExposure ? "not-attempted" : (string?)null;
+        var gain = !applyGain ? "not-requested" : !attemptedGain ? "not-attempted" : (string?)null;
+        if (exposure is null || gain is null)
+        {
+            try
+            {
+                await cameraManager.ApplySettingsAsync(cameraId, original, cancellationToken);
+                if (exposure is null) exposure = $"restored (original {original.ExposureUs:0.###})";
+                if (gain is null) gain = $"restored (original {original.GainDb:0.###})";
+            }
+            catch (Exception rollback)
+            {
+                if (exposure is null) exposure = $"failed (original {original.ExposureUs:0.###}: {rollback.Message})";
+                if (gain is null)
+                {
+                    try
+                    {
+                        await cameraManager.ApplySettingsAsync(cameraId, device.Settings with { GainDb = original.GainDb }, cancellationToken);
+                        gain = $"restored (original {original.GainDb:0.###})";
+                    }
+                    catch (Exception gainRollback)
+                    {
+                        gain = $"failed (original {original.GainDb:0.###}: {gainRollback.Message})";
+                    }
+                }
+            }
+        }
+        return (exposure ?? "not-requested", gain ?? "not-requested");
     }
 }
 
@@ -398,38 +463,42 @@ public sealed class FrameSetImageNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (context is null) throw new ArgumentNullException(nameof(context));
-        cancellationToken.ThrowIfCancellationRequested();
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
 
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context is null) throw new ArgumentNullException(nameof(context));
-
-var frameSet = context.Require<IVisionFrameSet>("frameSet");
+        var frameSet = context.Require<IVisionFrameSet>("frameSet");
         // 选中成员之外的成员同样要校验：下游按整个 FrameSet 做融合/拼接时，
         // 一张损坏的空图或键与 CameraId 不一致会在更远的位置以更难定位的错误出现。
         var memberValidation = ValidateMembers(frameSet);
-        var cameraId = node.GetString("cameraId", "camera-1").Trim();
+        var availableCameras = FormatAvailableCameras(frameSet);
+        var cameraId = ResolveCameraId(context, node);
         if (string.IsNullOrWhiteSpace(cameraId))
-            throw new InvalidOperationException("frameset.image requires a non-empty cameraId.");
+            throw new InvalidOperationException(
+                $"frameset.image requires a non-empty cameraId. Available cameras: {availableCameras}.");
         if (!frameSet.Images.TryGetValue(cameraId, out var image))
-            throw new KeyNotFoundException($"FrameSet '{frameSet.GroupId}' does not contain camera '{cameraId}'. Available: {string.Join(", ", frameSet.Images.Keys.Order())}");
+            throw new KeyNotFoundException(
+                $"FrameSet '{frameSet.GroupId}' does not contain camera '{cameraId}'. Available cameras: {availableCameras}.");
         if (!frameSet.Frames.TryGetValue(cameraId, out var frame))
-            throw new InvalidOperationException($"FrameSet '{frameSet.GroupId}' is missing frame metadata for camera '{cameraId}'.");
+            throw new InvalidOperationException(
+                $"FrameSet '{frameSet.GroupId}' is missing frame metadata for camera '{cameraId}'. Available cameras: {availableCameras}.");
         if (image.Width < 1 || image.Height < 1)
-            throw new InvalidOperationException($"frameset.image camera '{cameraId}' has an empty image.");
+            throw new InvalidOperationException(
+                $"frameset.image camera '{cameraId}' has an empty image. Available cameras: {availableCameras}.");
         var deviceTimestampExpected = frameSet.TimestampBasis.Contains("device", StringComparison.OrdinalIgnoreCase)
             || frameSet.Frames.Values.Any(item => item.DeviceTimestampNs.HasValue);
         var deviceTimestampStatus = frame.DeviceTimestampNs is { } ? "available" : deviceTimestampExpected ? "corrupt" : "unsupported";
         if (deviceTimestampStatus == "corrupt")
-            throw new InvalidOperationException($"FrameSet '{frameSet.GroupId}' camera '{cameraId}' is missing deviceTimestampNs although the set uses device timestamps; the acquisition data is corrupted.");
+            throw new InvalidOperationException(
+                $"FrameSet '{frameSet.GroupId}' camera '{cameraId}' is missing deviceTimestampNs although the set uses device timestamps; the acquisition data is corrupted. Available cameras: {availableCameras}.");
+        var timestampSource = ResolveTimestampSource(frameSet);
+        var frameOffsetUs = ComputeFrameOffsetUs(frameSet, frame, timestampSource);
         var warningCount = deviceTimestampStatus == "unsupported" ? 1 : 0;
         var diag = CoordinateValidation.Diagnostics(Type,
             ("groupId", frameSet.GroupId), ("memberCount", frameSet.Images.Count), ("cameraId", cameraId),
             ("sequence", frame.Sequence), ("width", image.Width), ("height", image.Height),
             ("skewUs", frameSet.TriggerSkewUs), ("triggerSkewUs", frameSet.TriggerSkewUs),
-            ("withinTolerance", frameSet.WithinTolerance), ("deviceTimestampStatus", deviceTimestampStatus),
+            ("withinTolerance", frameSet.WithinTolerance), ("timestampSource", timestampSource),
+            ("frameOffsetUs", frameOffsetUs), ("deviceTimestampStatus", deviceTimestampStatus),
             ("memberValidation", memberValidation), ("warningCount", warningCount));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -437,6 +506,7 @@ var frameSet = context.Require<IVisionFrameSet>("frameSet");
                 ["image"] = VisionValue.Image(image),
                 ["sequence"] = VisionValue.Integer(frame.Sequence),
                 ["timestamp"] = VisionValue.String(frame.HostTimestamp.ToString("O")),
+                ["timestampSource"] = VisionValue.String(timestampSource),
                 ["deviceTimestampNs"] = frame.DeviceTimestampNs is { } ns ? VisionValue.Integer(ns) : new VisionValue(VisionDataType.Integer, null),
                 ["triggerId"] = frame.TriggerId is { } triggerId ? VisionValue.Integer(triggerId) : new VisionValue(VisionDataType.Integer, null),
                 ["cameraId"] = VisionValue.String(cameraId),
@@ -450,6 +520,8 @@ var frameSet = context.Require<IVisionFrameSet>("frameSet");
                 ["memberCount"] = frameSet.Images.Count,
                 ["cameraId"] = cameraId,
                 ["sequence"] = frame.Sequence,
+                ["timestampSource"] = timestampSource,
+                ["frameOffsetUs"] = frameOffsetUs,
                 ["deviceTimestampNs"] = frame.DeviceTimestampNs,
                 ["deviceTimestampStatus"] = deviceTimestampStatus,
                 ["triggerId"] = frame.TriggerId,
@@ -460,6 +532,46 @@ var frameSet = context.Require<IVisionFrameSet>("frameSet");
                 ["warningCount"] = warningCount,
                 ["diagnostics"] = diag
             }));
+    }
+
+    private static string ResolveCameraId(NodeExecutionContext context, NodeDefinition node)
+    {
+        if (!context.TryGetValue("cameraId", out var connected))
+            return node.GetString("cameraId", "camera-1").Trim();
+        if (connected.Type != VisionDataType.String)
+            throw new InvalidOperationException(
+                $"frameset.image cameraId input has type {connected.Type}; expected String.");
+        return (connected.Value as string ?? string.Empty).Trim();
+    }
+
+    private static string FormatAvailableCameras(IVisionFrameSet frameSet)
+    {
+        var cameraIds = frameSet.Images.Keys
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        return cameraIds.Length == 0 ? "<none>" : string.Join(", ", cameraIds);
+    }
+
+    private static string ResolveTimestampSource(IVisionFrameSet frameSet)
+        => frameSet.Frames.Count > 0 && frameSet.Frames.Values.All(item => item.DeviceTimestampNs.HasValue)
+            ? "device"
+            : "host";
+
+    private static double? ComputeFrameOffsetUs(IVisionFrameSet frameSet, VisionFrameSetFrameInfo selected, string timestampSource)
+    {
+        // 帧组基准取同钟源下最早帧的时间戳（与 skewUs 的 max-min 口径一致）；
+        // 仅当所有成员都有设备时间戳时按设备时钟计算，否则退回主机到达时间，避免混用两套时钟。
+        if (timestampSource == "device")
+        {
+            if (selected.DeviceTimestampNs is not { } selectedNs) return null;
+            var baselineNs = frameSet.Frames.Values.Min(item => item.DeviceTimestampNs!.Value);
+            return (selectedNs - baselineNs) / 1000d;
+        }
+        var hostTimestamps = frameSet.Frames.Values.Select(item => item.HostTimestamp).ToArray();
+        if (hostTimestamps.Length == 0 || hostTimestamps.Any(item => item == default)) return null;
+        var baseline = hostTimestamps.Min();
+        return (selected.HostTimestamp - baseline).Ticks / 10d;
     }
 
     private static string ValidateMembers(IVisionFrameSet frameSet)

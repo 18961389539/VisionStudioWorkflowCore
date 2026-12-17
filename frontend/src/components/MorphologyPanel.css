@@ -1,0 +1,48 @@
+.morphology-panel { gap: 10px; }
+.morphology-task-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.morphology-task-button {
+  border: 1px solid var(--vs-border-subtle);
+  background: var(--vs-bg-card);
+  color: var(--vs-text-2);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.morphology-task-button:hover:not(:disabled) { border-color: var(--vs-accent); color: var(--vs-text-1); }
+.morphology-task-button.is-active { border-color: var(--vs-accent); background: var(--vs-accent-soft); color: var(--vs-text-1); font-weight: 600; }
+.morphology-task-button:disabled { opacity: .55; cursor: default; }
+.morphology-fill-hint { border-left: 2px solid var(--vs-accent); padding-left: 8px; }
+.morphology-preview { display: grid; gap: 10px; }
+.morphology-kernel-preview { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.morphology-kernel-svg {
+  width: 64px;
+  height: 64px;
+  flex: 0 0 auto;
+  border: 1px solid var(--vs-border-subtle);
+  border-radius: 4px;
+  background: var(--vs-bg-center);
+}
+.morphology-kernel-fill { fill: var(--vs-accent); }
+.morphology-kernel-meta { display: grid; gap: 2px; font-size: 11px; color: var(--vs-text-2); }
+.morphology-kernel-meta strong { color: var(--vs-text-1); font-size: 12px; }
+.morphology-before-after { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.morphology-sample-figure { margin: 0; display: grid; gap: 4px; justify-items: start; }
+.morphology-sample-figure figcaption { font-size: 10px; color: var(--vs-text-3); }
+.morphology-sample-svg {
+  width: 132px;
+  height: 62px;
+  border: 1px solid var(--vs-border-subtle);
+  border-radius: 4px;
+  background: var(--vs-bg-center);
+}
+.morphology-cell-fg { fill: var(--vs-text-1); }
+.morphology-cell-removed { fill: var(--vs-danger); }
+.morphology-cell-added { fill: var(--vs-success); }
+.morphology-legend { display: grid; gap: 3px; font-size: 10px; color: var(--vs-text-3); align-self: center; }
+.morphology-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.morphology-swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.morphology-swatch-fg { background: var(--vs-text-1); }
+.morphology-swatch-removed { background: var(--vs-danger); }
+.morphology-swatch-added { background: var(--vs-success); }

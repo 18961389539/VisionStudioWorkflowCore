@@ -7,21 +7,81 @@ namespace VisionStudio.Engine.Nodes;
 
 internal sealed class OnnxModelSession : IDisposable
 {
+    private sealed class CachedSession : IDisposable
+    {
+        public CachedSession(InferenceSession session, string provider, string? fallbackReason)
+        {
+            Session = session; Provider = provider; FallbackReason = fallbackReason;
+        }
+        public InferenceSession Session { get; }
+        public string Provider { get; }
+        public string? FallbackReason { get; }
+        public void Dispose() => Session.Dispose();
+    }
+
     private readonly JLVisionModelCache.Lease _lease;
     public InferenceSession Session { get; }
     public DenseTensor<float>? Input { get; set; }
-    public OnnxModelSession(string path)
+    public string ExecutionProvider { get; }
+    public string? ProviderFallbackReason { get; }
+    public string ModelPath { get; }
+    public string ModelSha256 { get; }
+    public long ModelSizeBytes { get; }
+    public DateTime ModelLastWriteUtc { get; }
+
+    public OnnxModelSession(string path, string executionProvider = "cpu")
     {
+        ModelPath = path;
         var file = new FileInfo(path);
+        ModelSizeBytes = file.Length;
+        ModelLastWriteUtc = file.LastWriteTimeUtc;
         using var stream = File.OpenRead(file.FullName);
-        var contentHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+        ModelSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+        var provider = string.IsNullOrWhiteSpace(executionProvider) ? "cpu" : executionProvider.Trim().ToLowerInvariant();
         // Metadata alone cannot distinguish an in-place replacement that preserves length and
-        // LastWriteTimeUtc. Bind the cached native session to the bytes that were actually loaded.
+        // LastWriteTimeUtc. Bind the cached native session to the bytes that were actually loaded,
+        // and to the requested execution provider so CPU/GPU sessions never alias.
         _lease = JLVisionModelCache.Acquire(
-            $"onnx:{file.FullName}:{file.Length}:{file.LastWriteTimeUtc.Ticks}:{contentHash}",
-            () => new InferenceSession(path));
-        Session = (InferenceSession)_lease.Model;
+            $"onnx:{file.FullName}:{file.Length}:{file.LastWriteTimeUtc.Ticks}:{ModelSha256}:provider={provider}",
+            () => CreateCachedSession(path, provider));
+        var cached = (CachedSession)_lease.Model;
+        Session = cached.Session;
+        ExecutionProvider = cached.Provider;
+        ProviderFallbackReason = cached.FallbackReason;
     }
+
+    private static CachedSession CreateCachedSession(string path, string requested)
+    {
+        if (requested == "cpu") return new CachedSession(new InferenceSession(path), "cpu", null);
+        var candidates = requested == "auto" ? new[] { "cuda", "dml", "cpu" } : new[] { requested };
+        var errors = new List<string>();
+        foreach (var candidate in candidates)
+        {
+            if (candidate == "cpu")
+                return new CachedSession(new InferenceSession(path), "cpu", requested == "auto" && errors.Count > 0 ? string.Join("; ", errors) : null);
+            var options = new SessionOptions();
+            try
+            {
+                if (candidate == "cuda") options.AppendExecutionProvider_CUDA(0);
+                else if (candidate == "dml") options.AppendExecutionProvider_DML(0);
+                else throw new InvalidOperationException($"unknown provider '{candidate}'");
+                var session = new InferenceSession(path, options);
+                options.Dispose();
+                return new CachedSession(session, candidate, null);
+            }
+            catch (Exception ex)
+            {
+                options.Dispose();
+                errors.Add($"{candidate}: {ex.Message}");
+                if (requested != "auto") break;
+            }
+        }
+        if (requested == "auto")
+            return new CachedSession(new InferenceSession(path), "cpu", string.Join("; ", errors));
+        throw new InvalidOperationException(
+            $"[execution-provider-unavailable] Execution provider '{requested}' is not available in this ONNX Runtime build ({string.Join("; ", errors)}). Use an ONNX Runtime package that ships that provider, or select cpu/auto.");
+    }
+
     public void Dispose() { Input = null; _lease.Dispose(); }
 }
 internal sealed record OnnxPreparedInput(DenseTensor<float> Tensor) : IDisposable { public void Dispose() { } }
@@ -41,7 +101,7 @@ internal static class OnnxInferenceHelpers
         return string.IsNullOrWhiteSpace(labelsCsv) ? [] : labelsCsv.Split(',', StringSplitOptions.TrimEntries);
     }
 
-    public static OnnxModelSession LoadNet(NodeDefinition node)
+    public static OnnxModelSession LoadNet(NodeDefinition node, string executionProvider = "cpu")
     {
         var packagePath = node.GetString("packagePath", string.Empty).Trim();
         if (packagePath.Length > 0)
@@ -49,29 +109,35 @@ internal static class OnnxInferenceHelpers
             var resolvedPackage = VisionStudio.Engine.ExternalTrain.ExternalTrainPackage.ResolveRuntimePaths(packagePath);
             if (resolvedPackage.ModelPath is null)
                 throw new InvalidOperationException($"Node '{node.Type}' packagePath must point to an ONNX external-train package (classification/anomaly/segmentation/instance/pose/obb).");
-            return LoadNetFromPath(resolvedPackage.ModelPath);
+            return LoadNetFromPath(resolvedPackage.ModelPath, executionProvider);
         }
         var path = node.GetString("modelPath", string.Empty).Trim();
         if (path.Length == 0) throw new InvalidOperationException($"Node '{node.Type}' requires modelPath to an ONNX model file (or packagePath to an external-train package).");
-        return LoadNetFromPath(path);
+        return LoadNetFromPath(path, executionProvider);
     }
 
-    public static OnnxModelSession LoadNetFromPath(string path)
+    public static OnnxModelSession LoadNetFromPath(string path, string executionProvider = "cpu")
     {
         var resolved = Path.GetFullPath(path);
-        if (!File.Exists(resolved)) throw new InvalidOperationException($"ONNX model '{resolved}' does not exist.");
-        try { return new OnnxModelSession(resolved); }
-        catch (Exception ex) { throw new InvalidOperationException($"Could not load ONNX model '{resolved}': {ex.Message}", ex); }
+        if (!File.Exists(resolved))
+            throw DetectionReasons.Error(DetectionReasons.ModelNotFound, $"ONNX model '{resolved}' does not exist.");
+        try { return new OnnxModelSession(resolved, executionProvider); }
+        catch (InvalidOperationException ex) when (ex.Message.StartsWith("[execution-provider-unavailable]", StringComparison.Ordinal)) { throw; }
+        catch (Exception ex) { throw DetectionReasons.Error(DetectionReasons.ModelLoadFailed, $"Could not load ONNX model '{resolved}': {ex.Message}"); }
     }
 
     public static (OnnxPreparedInput Blob, string OutputName, int Width, int Height) PrepareInput(
         OnnxModelSession net, Mat source, NodeDefinition node, (int Width, int Height)? inputSize = null,
-        bool? letterbox = null, bool? swapRB = null)
+        bool? letterbox = null, bool? swapRB = null, string inputLayout = "nchw", double? padValue = null)
     {
+        var layout = string.IsNullOrWhiteSpace(inputLayout) ? "nchw" : inputLayout.Trim().ToLowerInvariant();
+        if (layout is not ("nchw" or "nhwc"))
+            throw DetectionReasons.Error(DetectionReasons.UnsupportedLayout, $"ONNX inputLayout must be nchw or nhwc; received '{inputLayout}'.");
         var (width, height) = ResolveInputSize(node, inputSize);
+        var channelsLast = layout == "nhwc";
         var values = new float[checked(3 * width * height)];
-        NormalizeInto(values, 0, source, width, height, node, letterbox, swapRB);
-        var tensor = new DenseTensor<float>(values, new[] { 1, 3, height, width });
+        NormalizeInto(values, 0, source, width, height, node, letterbox, swapRB, channelsLast, padValue);
+        var tensor = new DenseTensor<float>(values, channelsLast ? new[] { 1, height, width, 3 } : new[] { 1, 3, height, width });
         RequireSingleInput(net);
         net.Input = tensor;
         return (new(tensor), node.GetString("outputName", string.Empty).Trim(), width, height);
@@ -142,16 +208,24 @@ internal static class OnnxInferenceHelpers
     }
 
     internal static void NormalizeInto(float[] values, int offset, Mat source, int width, int height, NodeDefinition node,
-        bool? letterbox = null, bool? swapRB = null)
+        bool? letterbox = null, bool? swapRB = null, bool channelsLast = false, double? padValue = null)
     {
-        if (source.Empty()) throw new InvalidOperationException("ONNX inference requires a non-empty image.");
-        if (source.Depth() != MatType.CV_8U) throw new InvalidOperationException("ONNX preprocessing requires byte pixels.");
+        if (source.Empty()) throw DetectionReasons.Error(DetectionReasons.InvalidImage, "ONNX inference requires a non-empty image.");
+        if (source.Depth() != MatType.CV_8U) throw DetectionReasons.Error(DetectionReasons.InvalidImage, "ONNX preprocessing requires byte pixels.");
         var scale = node.GetDouble("scale", 1d / 255);
         var means = new[] { node.GetDouble("meanB", 0), node.GetDouble("meanG", 0), node.GetDouble("meanR", 0) };
+        var pad = padValue ?? node.GetDouble("padValue", 114);
         if (!double.IsFinite(scale) || means.Any(x => !double.IsFinite(x))) throw new InvalidOperationException("ONNX normalization scale and mean values must be finite.");
+        if (!double.IsFinite(pad) || pad < 0 || pad > 255)
+            throw DetectionReasons.Error(DetectionReasons.InvalidParameters, "ONNX padValue must be a finite number within [0,255].");
         using var bgr = new Mat();
         if (source.Channels() == 3) source.CopyTo(bgr);
-        else JLVisionOperators.CvtColor(source, bgr, source.Channels() switch { 1 => ColorConversionCodes.GRAY2BGR, 4 => ColorConversionCodes.BGRA2BGR, _ => throw new InvalidOperationException("ONNX inference supports 1, 3, or 4 channel images.") });
+        else JLVisionOperators.CvtColor(source, bgr, source.Channels() switch
+        {
+            1 => ColorConversionCodes.GRAY2BGR,
+            4 => ColorConversionCodes.BGRA2BGR,
+            _ => throw DetectionReasons.Error(DetectionReasons.InvalidImage, "ONNX inference supports 1, 3, or 4 channel images.")
+        });
         using var resized = new Mat();
         var useLetterbox = letterbox ?? node.GetBool("letterbox", false);
         if (node.GetBool("crop", false))
@@ -166,14 +240,14 @@ internal static class OnnxInferenceHelpers
         }
         else if (useLetterbox)
         {
-            // Ultralytics-style letterbox: preserve aspect, pad with 114 gray, centered.
+            // Ultralytics-style letterbox: preserve aspect, pad with the configured fill value (default 114 gray), centered.
             var factor = Math.Min((double)width / bgr.Width, (double)height / bgr.Height);
             var newW = Math.Max(1, (int)Math.Round(bgr.Width * factor));
             var newH = Math.Max(1, (int)Math.Round(bgr.Height * factor));
             using var scaled = new Mat();
             JLVisionOperators.Resize(bgr, scaled, new Size(newW, newH));
             resized.Create(height, width, MatType.CV_8UC3);
-            resized.SetTo(new Scalar(114, 114, 114));
+            resized.SetTo(new Scalar(pad, pad, pad));
             var padX = (width - newW) / 2;
             var padY = (height - newH) / 2;
             using var roi = new Mat(resized, new Rect(padX, padY, newW, newH));
@@ -193,12 +267,11 @@ internal static class OnnxInferenceHelpers
                 using var normalized = new Mat();
                 plane.ConvertTo(normalized, MatType.CV_32FC1, scale, -means[channel] * scale);
                 normalized.GetArray(out float[] channelValues);
-                var destination = offset + channel * pixels;
                 for (var index = 0; index < pixels; index++)
                 {
                     var value = channelValues[index];
                     if (!float.IsFinite(value)) throw new InvalidOperationException("ONNX normalized input contains a non-finite value.");
-                    values[destination + index] = value;
+                    values[channelsLast ? offset + index * 3 + channel : offset + channel * pixels + index] = value;
                 }
             }
         }

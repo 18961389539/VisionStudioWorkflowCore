@@ -6,13 +6,16 @@
  */
 import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
 import type { Node } from '@xyflow/react';
-import { Alert, Button, Collapse, InputNumber, Segmented, Select, Space, Tag, Tooltip } from 'antd';
+import { Alert, Button, Collapse, InputNumber, Popconfirm, Segmented, Select, Space, Tag, Tooltip } from 'antd';
 import type { VisionRoi, PortDescriptor, NodeCatalogItem } from '../domain/types';
 import NodeDescription from './NodeDescription';
 import NodeUsageHints from './NodeUsageHints';
 import MetrologyObjectEditor from './MetrologyObjectEditor';
 import ImageViewer from './ImageViewer';
 import PropertyPanel from './PropertyPanel';
+import MorphologyPanel from './MorphologyPanel';
+import MetrologyModelPanel from './MetrologyModelPanel';
+import WorldPlanePanel from './WorldPlanePanel';
 import MatchingAutoTunePanel from './MatchingAutoTunePanel';
 import CaliperCircleQuickSettings from './CaliperCircleQuickSettings';
 import CaliperCircleDiagnosticsPanel from './CaliperCircleDiagnosticsPanel';
@@ -40,6 +43,7 @@ export type NodeConfigurationActions = {
   clearCropSelection: () => void;
   undoCropSelectionClear: () => void;
   locateRoi: (key?: string) => void;
+  connectCropRoi: () => void;
 };
 
 export type NodeConfigurationView = ReturnType<typeof useNodeConfigurationDialogModel> & NodeConfigurationActions;
@@ -129,7 +133,7 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
     previewNodeId, setPreviewNodeId, previewBusy, caliperDiagnosticMode, setCaliperDiagnosticMode, regionEditMode,
     roiImageView, setRoiImageView, measurementImageView, setMeasurementImageView, focusTick,
     dirty, changedCount, changedParameterNames, externalChange, locked, roiInputEdge, directCropMaskSource,
-    croppedImageNeedsRoiWarning, connectedInputPorts, modelAssetId, modelAssetVersion, isImageCrop, isPerspective,
+    croppedImageNeedsRoiWarning, connectCropRoiAvailable, cropGuide, connectedInputPorts, modelAssetId, modelAssetVersion, isImageCrop, isPerspective,
     isRoiTransform, isCaliperCircle, isCaliperEdge, isMetrology, connectedRoiImageFrameMismatch, connectedRoiImageFrameMismatchMessage,
     templateSourceNodeId, roiInputConnected, roiMaskInputConnected, cropRoiSourceId, cropRoiInputConnected, legacyCropBoundsPresent,
     cropClearUndoAvailable, measurementFitUndoAvailable, searchLineInputEdge, circleInputEdge, transformInputEdge, directCorrectedCircleTransformConflict,
@@ -144,12 +148,17 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
     measurementImageFrameUnavailable, measurementGeometry, measurementTransformInvalid, measurementTransformSourceNotice, showCurrentMeasurementImage, viewerMeasurementGeometry,
     currentMeasurementGeometryUnavailable, transformedBoundsPreflightUnavailable, updateMeasurementGeometry, fitMeasurementGeometryToImage, undoMeasurementGeometryFit, imageInputSourceId,
     roiSourceNode, resultOverlaysForViewer, showCapturedTrainingImage, showMeasurementReferenceImage, diagnosticImageMatches, edgeDiagnosticGeometry,
-    diagnosticOverlays, diagnosticMarkers, displayImageSource, overlaysWithTrainedContour, showImage, canEditRoi,
+    diagnosticOverlays, diagnosticMarkers, displayImageSource, overlaysWithTrainedContour, showImage, canEditRoi, validRegion,
     canLocateRoiInImage, changeParameter, changeCropRoi, changePerspectiveQuad, runPreview, loadMetrologyImage,
-    captureRoiReference, saveAsAsset, clearCropSelection, undoCropSelectionClear, locateRoi,
+    captureRoiReference, saveAsAsset, clearCropSelection, undoCropSelectionClear, locateRoi, connectCropRoi,
   } = model;
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const validRatioPercent = validRegion.validRatio === undefined ? undefined : (validRegion.validRatio * 100).toFixed(1);
+  const validInvalidPercent = validRegion.validRatio === undefined ? undefined : Math.max(0, (1 - validRegion.validRatio) * 100).toFixed(1);
+  const validUsage = validRegion.usage;
+  const validUsageRoiPercent = validUsage && validUsage.roiSamples > 0 ? (validUsage.roiInvalid / validUsage.roiSamples * 100).toFixed(1) : '0.0';
+  const validUsageGeometryPercent = validUsage && validUsage.geometrySamples > 0 ? (validUsage.geometryInvalid / validUsage.geometrySamples * 100).toFixed(1) : '0.0';
   const switchConnections = useMemo(() => catalogItem.type === 'flow.switch' ? switchBranchConnections(node.id, nodes, edges) : undefined,
     [catalogItem.type, node.id, nodes, edges]);
   const fuseFrameSet = catalogItem.type === 'image.fuse' && String(draft.sourceMode).trim().toLowerCase() === 'frameset';
@@ -204,6 +213,29 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
   } : isRoiTransform ? { ...catalogItem, parameters: catalogItem.parameters.filter(parameter =>
     !(referenceImage && ['baseX', 'baseY', 'baseThetaDeg'].includes(parameter.name))
     && !(poseEdge && ['currentX', 'currentY', 'currentThetaDeg'].includes(parameter.name))) } : catalogItem;
+  const cropStatusDescription = cropGuide && cropGuide.partiallyClipped ? (() => {
+    const clipped = cropGuide.clipped;
+    const sides = [
+      clipped.left > 0 ? text(`左 ${clipped.left} px`, `left ${clipped.left} px`) : undefined,
+      clipped.top > 0 ? text(`上 ${clipped.top} px`, `top ${clipped.top} px`) : undefined,
+      clipped.right > 0 ? text(`右 ${clipped.right} px`, `right ${clipped.right} px`) : undefined,
+      clipped.bottom > 0 ? text(`下 ${clipped.bottom} px`, `bottom ${clipped.bottom} px`) : undefined
+    ].filter((item): item is string => Boolean(item));
+    const kept: string[] = [];
+    if (clipped.left > 0 || clipped.right > 0)
+      kept.push(text(`宽度只保留了 ${cropGuide.actual.width} px（请求 ${cropGuide.requested.width} px）`,
+        `width keeps only ${cropGuide.actual.width} px (requested ${cropGuide.requested.width} px)`));
+    if (clipped.top > 0 || clipped.bottom > 0)
+      kept.push(text(`高度只保留了 ${cropGuide.actual.height} px（请求 ${cropGuide.requested.height} px）`,
+        `height keeps only ${cropGuide.actual.height} px (requested ${cropGuide.requested.height} px)`));
+    if (!kept.length)
+      kept.push(text(`实际只保留 ${cropGuide.actual.width}×${cropGuide.actual.height} px（请求 ${cropGuide.requested.width}×${cropGuide.requested.height} px）`,
+        `only ${cropGuide.actual.width}×${cropGuide.actual.height} px remain (requested ${cropGuide.requested.width}×${cropGuide.requested.height} px)`));
+    const tail = cropGuide.strict
+      ? text('严格边界模式已开启，运行时将失败；请把 ROI 移入图像或改回允许裁切。', 'Strict boundary mode is enabled, so the crop will fail at runtime; move the ROI inside the image or switch back to allow clipping.')
+      : text('若用于尺寸测量，可启用严格边界模式，越界时直接失败。', 'For dimensional measurement, enable strict boundary mode to fail when clipped.');
+    return `${kept.join(text('；', '; '))}。${text('越界截掉：', 'Clipped: ')}${sides.join(text('、', ', '))}。${tail}`;
+  })() : undefined;
   const roiFields = isPerspective ? [] : shapeMode ? trainingMode
     ? [
       { key: 'roi', label: text('模型区域', 'Model region'), emptyText: text('未设置 · 使用整幅训练图像', 'Not set · the whole training image is used'), showEmpty: true },
@@ -306,7 +338,16 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
         description={connectedRoiImageFrameMismatchMessage} />}
       {croppedImageNeedsRoiWarning && <Alert showIcon type="warning" title={text('上游裁剪可能形成伪边缘', 'Upstream crop may create false edges')}
         description={directCropMaskSource
-          ? <span>{text(`如果裁剪使用圆形、多边形或笔刷 ROI，选区外像素会清零，可能形成伪边缘。请将“${nodeLabels[directCropMaskSource.id] ?? directCropMaskSource.id}”的 croppedRoi 输出接到本节点 roi 输入，以屏蔽选区外采样；灰度转换等不改变坐标的处理可以放在两者之间，模糊等邻域滤波后请避开 ROI 边界测量。`, `If the crop uses a circular, polygon, or brush ROI, pixels outside the selection are cleared and can create false edges. Connect the croppedRoi output of "${nodeLabels[directCropMaskSource.id] ?? directCropMaskSource.id}" to this node roi input to mask out sampling outside the selection. Steps that keep coordinates, such as grayscale conversion, may sit in between; after neighborhood filtering such as blur, avoid measuring at the ROI border.`)}</span>
+          ? <Space orientation="vertical" size={8}>
+            <span>{text(`如果裁剪使用圆形、多边形或笔刷 ROI，选区外像素会清零，可能形成伪边缘。请将“${nodeLabels[directCropMaskSource.id] ?? directCropMaskSource.id}”的 croppedRoi 输出接到本节点 roi 输入，以屏蔽选区外采样；灰度转换等不改变坐标的处理可以放在两者之间，模糊等邻域滤波后请避开 ROI 边界测量。`, `If the crop uses a circular, polygon, or brush ROI, pixels outside the selection are cleared and can create false edges. Connect the croppedRoi output of "${nodeLabels[directCropMaskSource.id] ?? directCropMaskSource.id}" to this node roi input to mask out sampling outside the selection. Steps that keep coordinates, such as grayscale conversion, may sit in between; after neighborhood filtering such as blur, avoid measuring at the ROI border.`)}</span>
+            {connectCropRoiAvailable && <Popconfirm
+              title={text(`确认将“${nodeLabels[directCropMaskSource.id] ?? directCropMaskSource.id}”的 croppedRoi 连接到本节点 roi？连接后会屏蔽选区外采样，且不会覆盖已有接线。`,
+                `Connect the croppedRoi output of "${nodeLabels[directCropMaskSource.id] ?? directCropMaskSource.id}" to this node roi? This masks sampling outside the selection and does not overwrite existing wiring.`)}
+              okText={text('确认连接', 'Connect')} cancelText={text('取消', 'Cancel')} disabled={locked}
+              onConfirm={connectCropRoi}>
+              <Button size="small" type="primary" disabled={locked}>{text('连接 croppedRoi → roi', 'Connect croppedRoi → roi')}</Button>
+            </Popconfirm>}
+          </Space>
           : <span>{text('图像处理链中存在非矩形裁剪，选区外像素会清零，可能形成伪边缘；多次裁剪或坐标变换后，单个 croppedRoi 可能无法直接覆盖当前图像。请在当前图像坐标系提供完整 ROI 掩膜，或调整流程避免将裁剪边界当作真实边缘。', 'The image-processing chain contains a non-rectangular crop, so pixels outside the selection are cleared and can create false edges; after several crops or coordinate transforms a single croppedRoi may not cover the current image. Provide a complete ROI mask in the current image frame, or restructure the workflow so the crop border is not treated as a real edge.')}</span>} />}
       {circleSamplingNotice && <Alert showIcon type="info" title={text('圆卡尺实际步长已自动调整', 'Circle caliper step was adjusted automatically')} description={circleSamplingNotice} />}
       {circleFitConditionNotice && <Alert showIcon type="warning" title={text('圆弧覆盖可能不足以稳定拟合', 'Arc coverage may be too small for a stable fit')} description={circleFitConditionNotice} />}
@@ -372,6 +413,8 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
         comparisonWidth={comparisonImageSource?.width} comparisonHeight={comparisonImageSource?.height} comparisonLabel={comparisonImageSource?.label}
         imageWidth={displayImageSource.width} imageHeight={displayImageSource.height}
         overlays={showCaliperDiagnostics ? diagnosticOverlays : overlaysWithTrainedContour}
+        cropGuide={isImageCrop && imageSource === 'input' && previewNodeId === node.id ? cropGuide : undefined}
+        validMaskOverlay={validRegion.overlay}
         roi={showCaliperDiagnostics ? undefined : canEditRoi ? (isImageCrop ? cropRoiForImage : isPerspective ? perspectiveRoi : shapeMode === 'search' ? draft.searchRoi as VisionRoi | undefined
           : regionEditMode === 'clutter' ? draft.clutterRoi as VisionRoi | undefined : draft.roi as VisionRoi | undefined)
           : showConnectedRoiPreview ? connectedRoiPreviewGeometry : undefined} showRoiTools={!showCaliperDiagnostics && (canEditRoi || isRoiTransform)}
@@ -515,12 +558,48 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
         {cropRoiInputConnected && <Alert showIcon type="info" title={text(`裁剪区域来自上游：${nodeLabels[cropRoiSourceId!] ?? cropRoiSourceId}`, `Crop region comes from upstream: ${nodeLabels[cropRoiSourceId!] ?? cropRoiSourceId}`)}
           description={text('已连接的 roi 输入会覆盖本节点的本地选区。请在上游 ROI 节点编辑；本地选区不会参与本次裁剪。有效运行报告且坐标系匹配时，轮廓会在输入图像上只读显示。', 'The connected roi input overrides the local selection of this node. Edit it in the upstream ROI node; the local selection is not used for this crop. With a valid run report and matching frames, the contour is shown read-only on the input image.')}
           style={{ marginBlock: 10 }} />}
+        {cropGuide?.wholeImage && <Alert showIcon type="info" style={{ marginBlock: 10 }}
+          title={text('未设置 ROI，使用整图', 'No ROI set; using the whole image')}
+          description={text(`当前没有连接 roi 输入，也没有绘制本地选区；将输出完整输入图像（${cropGuide.tightWidth}×${cropGuide.tightHeight}）。在输入图像上绘制选区即可按需裁剪。`,
+            `No roi input is connected and no local selection is drawn, so the whole input image (${cropGuide.tightWidth}×${cropGuide.tightHeight}) is output. Draw a selection on the input image to crop it.`)} />}
+        {cropGuide?.partiallyClipped && cropStatusDescription && <Alert showIcon type={cropGuide.strict ? 'error' : 'warning'} style={{ marginBlock: 10 }}
+          title={text('部分越界', 'Partially clipped')}
+          description={cropStatusDescription} />}
+        {cropGuide?.fixed && <Alert showIcon type={cropGuide.paddedPixels > 0 ? 'warning' : 'info'} style={{ marginBlock: 10 }}
+          title={text(`固定尺寸输出 ${cropGuide.output?.width ?? cropGuide.tightWidth}×${cropGuide.output?.height ?? cropGuide.tightHeight}`,
+            `Fixed-size output ${cropGuide.output?.width ?? cropGuide.tightWidth}×${cropGuide.output?.height ?? cropGuide.tightHeight}`)}
+          description={cropGuide.paddedPixels > 0
+            ? text(`实际裁剪 ${cropGuide.tightWidth}×${cropGuide.tightHeight}；右 ${cropGuide.paddedRight} px、下 ${cropGuide.paddedBottom} px 补零，补边像素在 roiMask 中标记为无效；不缩放。`,
+              `Tight crop ${cropGuide.tightWidth}×${cropGuide.tightHeight}; ${cropGuide.paddedRight} px right and ${cropGuide.paddedBottom} px bottom are zero-padded and marked invalid in roiMask; no scaling.`)
+            : text(`实际裁剪 ${cropGuide.tightWidth}×${cropGuide.tightHeight}；按固定画布输出，不缩放。`,
+              `Tight crop ${cropGuide.tightWidth}×${cropGuide.tightHeight}; output on a fixed canvas without scaling.`)} />}
+        {cropGuide && imageSource === 'input' && <p>{text('原图上红色虚线为请求 ROI，绿色实线为实际裁剪框；橙色区域为越界截掉部分，紫色区域为固定尺寸补边（蒙版无效）。',
+          'On the input image, the red dashed outline is the requested ROI and the green solid frame is the actual crop box; orange areas are clipped parts and purple areas are fixed-size padding (invalid in the mask).')}</p>}
         {!cropRoiInputConnected && (draft.roi || legacyCropBoundsPresent) && <Button size="small" disabled={locked} onClick={clearCropSelection}>{text('清除选区（使用整图）', 'Clear selection (use the whole image)')}</Button>}
         {cropClearUndoAvailable && <Button size="small" disabled={locked} onClick={undoCropSelectionClear}>{text('撤销清除选区', 'Undo clearing the selection')}</Button>}
         <Button type="primary" size="small" onClick={() => void runPreview()} loading={previewBusy}
           disabled={locked || issues.length > 0 || externalChange || Boolean(previewBlockedReason) || connectedRoiImageFrameMismatch}
           title={connectedRoiImageFrameMismatchMessage || previewBlockedReason || text('按当前 ROI 预览裁剪图像与 ROI 蒙版', 'Preview the cropped image and ROI mask for the current ROI')}>{text('预览裁剪结果', 'Preview crop result')}</Button>
       </div>}
+      {catalogItem.type === 'image.undistort' && validRegion.validRatio !== undefined && validRegion.validRatio < 0.9999 && <Alert showIcon type="info" style={{ marginBlock: 10 }}
+        title={text(`去畸变输出有效区 ${validRatioPercent}%，黑边/无效区 ${validInvalidPercent}%`,
+          `Undistorted valid region ${validRatioPercent}%, black border / invalid ${validInvalidPercent}%`)}
+        description={text('validMask 只标记插值采样完全落在源图内的像素（包含边界插值的支撑像素）；validMeanIntensity / validMinIntensity / validMaxIntensity 仅统计有效区，meanIntensity / minIntensity / maxIntensity 仍按整图计算。测量 ROI 与卡尺几何请保持在有效区内。',
+          'validMask marks only pixels whose interpolation samples lie fully inside the source image (including the interpolation footprint at the border); validMeanIntensity / validMinIntensity / validMaxIntensity cover the valid region only, while meanIntensity / minIntensity / maxIntensity keep the whole-image behavior. Keep measurement ROIs and caliper geometry inside the valid region.')} />}
+      {validUsage?.hasOverlap && <Alert showIcon type="warning" style={{ marginBlock: 10 }}
+        title={text('测量区域压到去畸变无效区', 'Measurement region overlaps the invalid undistortion border')}
+        description={text(`有效区外采样：ROI ${validUsageRoiPercent}%，搜索/测量几何 ${validUsageGeometryPercent}%。请把 ROI 或卡尺几何移入有效区，或调整去畸变视场（如 fisheyeBalance）后重新建立基准。`,
+          `Samples outside the valid region: ROI ${validUsageRoiPercent}%, search/measurement geometry ${validUsageGeometryPercent}%. Move the ROI or caliper geometry into the valid region, or adjust the undistortion field (for example fisheyeBalance) and re-capture the reference.`)} />}
+      {catalogItem.type === 'image.morphology' && <MorphologyPanel parameters={draft as Record<string, unknown>}
+        disabled={locked || referenceMismatch} onChange={changeParameter} />}
+      {catalogItem.type === 'measure.metrologyModel' && <MetrologyModelPanel modelJson={String(draft.modelJson ?? '')}
+        reportJson={typeof displayedResult?.nodeReports.filter(item => item.nodeId === node.id).slice(-1)[0]?.outputs?.report?.value === 'string'
+          ? displayedResult.nodeReports.filter(item => item.nodeId === node.id).slice(-1)[0]?.outputs?.report?.value as string : undefined}
+        disabled={locked || referenceMismatch} running={previewBusy} onRun={() => void runPreview()} />}
+      {['jlvision.worldPlaneDirect', 'jlvision.worldPlaneMap', 'jlvision.worldPlaneApply', 'jlvision.worldPlaneContour'].includes(catalogItem.type)
+        && <WorldPlanePanel nodeType={catalogItem.type} parameters={draft as Record<string, unknown>}
+          disabled={locked || referenceMismatch} onChange={changeParameter}
+          validRatio={validRegion.validRatio} validLabel={validRegion.overlay?.label} />}
       {issues.length > 0 && <Alert type="error" title={text('请修正参数后再运行或应用', 'Fix the parameters before running or applying')} description={issues.join(text('；', '; '))} />}
       {(catalogItem.type === 'match.template' || (catalogItem.type === 'match.shape' && shapeMode !== 'search')) && <MatchingAutoTunePanel
         nodeType={catalogItem.type === 'match.template' ? 'match.template' : 'match.shape'}

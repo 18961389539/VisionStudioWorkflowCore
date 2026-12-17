@@ -1,12 +1,11 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const parameterLabelsContour: Record<string, string> = {
-  'contour.mergeLinear.shift': '直线偏移',
-  'contour.mergeLinear.angle': '方向容差',
-  'contour.mergeLinear.gap': '最大断口',
-  'contour.mergeCircular.centerTolerance': '圆心容差',
-  'contour.mergeCircular.radiusTolerance': '半径容差',
-  'contour.mergeCircular.gap': '最大断口',
-  'contour.repair.gap': '最大断口',
+  'contour.merge.mode': '合并方式',
+  'contour.merge.gap': '最大断口',
+  'contour.merge.angle': '方向容差',
+  'contour.merge.shift': '直线偏移',
+  'contour.merge.radiusTolerance': '半径容差',
+  'contour.merge.centerTolerance': '圆心容差',
   'contour.convexity.closed': '闭合轮廓',
   'contour.convexity.index': '轮廓序号（0 起）',
   'contour.convexity.maxDefectDepth': '最大缺陷深度（0=关）',

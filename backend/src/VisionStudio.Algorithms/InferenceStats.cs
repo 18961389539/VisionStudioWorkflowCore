@@ -241,6 +241,13 @@ public static class InferenceStats
         return firstPossible ? (shape[1], shape[2], true) : (shape[2], shape[1], false);
     }
 
+    /// <summary>Number of classes carried by a raw YOLO detection head (channels minus geometry and optional objectness).</summary>
+    public static int ResolveYoloClassCount(IReadOnlyList<int> shape, bool useObjectness = false, string tensorOrder = "auto")
+    {
+        var (channels, _, _) = ResolveYoloTensor(shape, useObjectness ? 6 : 5, tensorOrder, "YOLO detection");
+        return channels - (useObjectness ? 5 : 4);
+    }
+
     public static YoloCandidate[] DecodeYolo(float[] values, IReadOnlyList<int> shape, bool useObjectness = false, string tensorOrder = "auto")
     {
         var (channels, count, channelsFirst) = ResolveYoloTensor(shape, 5, tensorOrder, "YOLO detection");

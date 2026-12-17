@@ -129,6 +129,34 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
       'innernormal': '沿内轮廓法向',
       'shortest': '最短轮廓距离',
     },
+    'thicknessMethod': {
+      'radial': '径向（自内轮廓中心）',
+      'normal': '内轮廓法线',
+      'minimumDistance': '最小距离',
+      'pairedPoint': '对应点配对',
+    },
+    'outlierFilter': {
+      'none': '不过滤',
+      'mad': 'MAD 中位绝对偏差',
+      'huber': 'Huber 稳健估计',
+      'medianWindow': '循环中值窗口',
+    },
+    'regionMode': {
+      'single': '单个轮廓对',
+      'allInnerPairs': '全部内轮廓配对',
+    },
+  },
+  'measure.wallThickness': {
+    'thicknessMode': {
+      'radial': '径向壁厚',
+      'diametral': '直径差',
+    },
+    'outlierFilter': {
+      'none': '不过滤',
+      'mad': 'MAD 中位绝对偏差',
+      'huber': 'Huber 稳健估计',
+      'medianWindow': '循环中值窗口',
+    },
   },
   'measure.fitEllipse': {
     'selectBy': {
@@ -137,6 +165,20 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
       'largest': '最大面积',
       'last': '最后一个',
       'smallest': '最小面积',
+    },
+    'fitMethod': {
+      'auto': '自动（RANSAC + 几何精修）',
+      'ransac': 'RANSAC + 几何精修',
+      'taubin': 'Taubin 代数 + 几何精修',
+      'ams': 'AMS 代数 + 几何精修',
+      'fitzgibbon': 'Fitzgibbon 代数 + 几何精修',
+      'geometric': '仅几何精修',
+      'legacy': '旧版原生拟合',
+    },
+    'loss': {
+      'huber': 'Huber 稳健损失',
+      'tukey': 'Tukey 稳健损失',
+      'none': '最小二乘',
     },
   },
   'measure.fitRectangle': {
@@ -154,6 +196,16 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
     "toleranceMode": {
       "mean": "选项：Mean only",
       "allSamples": "Every 采样",
+    },
+  },
+  'measure.metrologyModel': {
+    mode: {
+      check: '静态检查',
+      evaluate: '执行计量',
+    },
+    propagation: {
+      gum: 'GUM 解析传播',
+      monteCarlo: '蒙特卡洛传播',
     },
   },
   'measure.metrology': {
@@ -235,6 +287,39 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
     "duplicatePointPolicy": {
       "report": "保留并报告重复点",
       "dedupe": "精确去重后拟合",
+    },
+    "fitMethod": {
+      "tls": "普通 TLS（总最小二乘）",
+      "huber": "Huber 鲁棒拟合",
+      "tukey": "Tukey 鲁棒拟合（默认，兼容旧流程）",
+      "ransac": "确定性 RANSAC",
+      "theilSen": "Theil-Sen 中位斜率",
+    },
+  },
+  "measure.fitCircle": {
+    "fitMethod": {
+      "taubin": "Taubin 初始 + 几何精修",
+      "pratt": "Pratt 初始 + 几何精修",
+      "geometric": "Kasa 几何拟合（兼容旧版）",
+      "levenbergMarquardt": "Levenberg-Marquardt 阻尼迭代",
+      "ransacGeometric": "RANSAC + 几何精修",
+    },
+    "outlierMethod": {
+      "mad": "自适应 MAD",
+      "huber": "Huber 迭代加权",
+      "tukey": "Tukey 迭代加权",
+      "ransac": "RANSAC 共识集",
+      "none": "不剔除",
+    },
+    "circleSelection": {
+      "maxSupport": "支持点最多",
+      "largestRadius": "半径最大",
+      "smallestRadius": "半径最小",
+      "leftmost": "圆心最左",
+      "rightmost": "圆心最右",
+      "topmost": "圆心最上",
+      "bottommost": "圆心最下",
+      "bestRms": "RMS 最小",
     },
   },
   "measure.grayHistogram": {

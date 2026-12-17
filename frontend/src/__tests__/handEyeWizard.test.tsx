@@ -50,6 +50,57 @@ const solveResponse = {
   mode: 'eyeInHand'
 };
 
+const improvedSolveResponse = {
+  ...solveResponse,
+  heldOutTranslationRms: 0.03,
+  heldOutAngleRmsDeg: 0.08,
+  heldOutMaxTranslationError: 0.06,
+  heldOutMaxAngleErrorDeg: 0.2,
+  heldOutSampleCount: 4,
+  heldOutValidationMethod: 'leaveOneOut',
+  robustWeightsJson: JSON.stringify([1, 0, 0.5, 1]),
+  outlierSampleIndicesJson: JSON.stringify([1]),
+  sampleResidualsJson: JSON.stringify([0, 1, 2, 3].map((index) => ({
+    index,
+    translationError: index === 0 ? 0.09 : 0.01,
+    angleErrorDeg: index === 1 ? 0.5 : 0.01,
+    robustWeight: index === 1 ? 0 : index === 2 ? 0.5 : 1,
+    excluded: index === 1,
+    heldOutTranslationError: index === 1 ? 0.06 : 0.015,
+    heldOutAngleErrorDeg: index === 1 ? 0.2 : 0.03,
+    robot: { x: index, y: 0, thetaDeg: 0 },
+    vision: { x: 0, y: 0, thetaDeg: 0 }
+  })))
+};
+
+const excludedSolveResponse = {
+  ...solveResponse,
+  pose: { x: 1.1, y: 1.9, thetaDeg: 3.1 },
+  translationRms: 0.005,
+  angleRmsDeg: 0.01,
+  maxTranslationError: 0.02,
+  maxAngleErrorDeg: 0.05,
+  worstSampleIndex: 0,
+  outlierSampleIndex: null,
+  outlierSampleIndicesJson: JSON.stringify([]),
+  usedSampleCount: 3,
+  heldOutTranslationRms: 0.012,
+  heldOutAngleRmsDeg: 0.02,
+  heldOutMaxTranslationError: 0.02,
+  heldOutMaxAngleErrorDeg: 0.04,
+  heldOutSampleCount: 3,
+  heldOutValidationMethod: 'leaveOneOut',
+  robustWeightsJson: JSON.stringify([1, 0.9, 1]),
+  sampleResidualsJson: JSON.stringify([0, 1, 2].map((index) => ({
+    index,
+    translationError: 0.005,
+    angleErrorDeg: 0.01,
+    robustWeight: index === 1 ? 0.9 : 1,
+    robot: { x: index, y: 0, thetaDeg: 0 },
+    vision: { x: 0, y: 0, thetaDeg: 0 }
+  })))
+};
+
 function stubApi(overrides: Record<string, Response | (() => Response)> = {}) {
   return vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input);
@@ -335,6 +386,105 @@ describe('CalibrationHandEyeWizard', () => {
     await screen.findByText(/上次手眼会话已失效/);
     await waitFor(() => expect(window.localStorage.getItem('visionstudio.calibration.handeye.last-session')).toBeNull());
     expect(screen.queryByText(/发现上次未结束的手眼标定/)).toBeNull();
+  });
+
+  it('previews sample distribution, angular span and flags near-coincident poses', async () => {
+    stubBrowserApis();
+    vi.stubGlobal('fetch', stubApi());
+    render(<CalibrationHandEyeWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    await goToSamples();
+    expect(document.querySelector('svg[aria-label="样本分布预览"]')).toBeTruthy();
+    expect(document.querySelector('svg[aria-label="角度跨度预览"]')).toBeTruthy();
+
+    // 添加一个与样本 #0 位置/角度都很接近但不完全相同的机器人位姿 → 应标出近重合而不阻止求解。
+    const draftInputs = screen.getAllByRole('spinbutton');
+    fireEvent.change(draftInputs[0], { target: { value: '0.5' } });
+    fireEvent.change(draftInputs[1], { target: { value: '0.3' } });
+    fireEvent.change(draftInputs[2], { target: { value: '-19.8' } });
+    fireEvent.change(draftInputs[3], { target: { value: '1' } });
+    fireEvent.change(draftInputs[4], { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: /添加位姿对/ }));
+    expect(await screen.findByText(/姿态近重合/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /求解手眼/ })).not.toBeDisabled();
+  });
+
+  it('shows source and target frames with conversion scale side by side before solving', async () => {
+    stubBrowserApis();
+    vi.stubGlobal('fetch', stubApi());
+    render(<CalibrationHandEyeWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    expect(screen.getByText('源坐标系（视觉）')).toBeTruthy();
+    expect(screen.getByText('目标坐标系（机器人）')).toBeTruthy();
+    expect(screen.getByText('换算比例')).toBeTruthy();
+    expect(screen.getByText('1:1（同单位，无需换算）')).toBeTruthy();
+
+    const unitInputs = screen.getAllByDisplayValue('mm');
+    fireEvent.change(unitInputs[unitInputs.length - 1], { target: { value: 'px' } });
+    const spinButtons = screen.getAllByRole('spinbutton');
+    fireEvent.change(spinButtons[0], { target: { value: '0.05' } });
+    expect(await screen.findByText('1 px → 0.05 mm')).toBeTruthy();
+  });
+
+  it('distinguishes fit error from held-out error and shows robust weights with outlier IDs', async () => {
+    stubBrowserApis();
+    vi.stubGlobal('fetch', stubApi({ '/api/calibration/wizard/handeye/solve': json(improvedSolveResponse) }));
+    render(<CalibrationHandEyeWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    await goToSamples();
+    await solve();
+    expect(screen.getByText('拟合误差（参与求解样本）')).toBeTruthy();
+    expect(screen.getByText('留出误差（未参与求解样本，泛化估计）')).toBeTruthy();
+    expect(screen.getByText(/异常样本编号：\[#1\]/)).toBeTruthy();
+    expect(screen.getAllByText('0.000').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('0.500').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/leaveOneOut/)).toBeTruthy();
+  });
+
+  it('excludes selected outlier samples and compares the two solutions side by side', async () => {
+    stubBrowserApis();
+    let solveCalls = 0;
+    const fetchMock = stubApi();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/calibration/wizard/handeye/solve') {
+        solveCalls += 1;
+        return json(solveCalls === 1 ? improvedSolveResponse : excludedSolveResponse);
+      }
+      if (url === '/api/calibration/wizard/handeye/sessions') return json([]);
+      if (url === '/api/hand-eye-calibrations') return json([]);
+      return json({});
+    });
+    render(<CalibrationHandEyeWizard canApplyToSelectedNode={false} onApplyToSelectedNode={() => undefined} />);
+    await goToSamples();
+    // 补一对样本，确保排除 1 对后仍满足至少 4 对位姿的求解条件。
+    const draftInputs = screen.getAllByRole('spinbutton');
+    fireEvent.change(draftInputs[0], { target: { value: '30' } });
+    fireEvent.change(draftInputs[1], { target: { value: '40' } });
+    fireEvent.change(draftInputs[2], { target: { value: '40' } });
+    fireEvent.change(draftInputs[3], { target: { value: '10' } });
+    fireEvent.change(draftInputs[4], { target: { value: '10' } });
+    fireEvent.change(draftInputs[5], { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: /添加位姿对/ }));
+    await solve();
+
+    fireEvent.click(screen.getByRole('button', { name: /勾选异常样本/ }));
+    expect(await screen.findByRole('button', { name: /排除所选（1）并重算对比/ })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /排除所选（1）并重算对比/ }));
+    await screen.findByText(/已排除样本 #1 并重新求解/);
+    expect(await screen.findByText('两次解并排对比')).toBeTruthy();
+    const compare = screen.getByTestId('handeye-solve-compare');
+    expect(within(compare).getByText('排除前（基线）')).toBeTruthy();
+    expect(within(compare).getByText('排除后（本次）')).toBeTruthy();
+    expect(within(compare).getAllByText('#1').length).toBeGreaterThanOrEqual(1);
+    expect(within(compare).getByText('0.0120')).toBeTruthy();
+
+    const solveCallsBodies = fetchMock.mock.calls
+      .filter(([url]) => String(url) === '/api/calibration/wizard/handeye/solve')
+      .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+    expect(solveCallsBodies).toHaveLength(2);
+    expect(JSON.parse(solveCallsBodies[1].samplesJson).samples).toHaveLength(4);
+
+    fireEvent.click(screen.getByRole('button', { name: /恢复排除前样本与解/ }));
+    await waitFor(() => expect(screen.queryByTestId('handeye-solve-compare')).toBeNull());
   });
 
   it('imports JSON pose pairs and exports CSV', async () => {

@@ -16,12 +16,19 @@ namespace VisionStudio.Engine.Nodes;
 ///
 /// 检测本身使用 OpenCV 5 CharucoDetector；质量门限复用 CalibrationViewQuality，保持与
 /// chessboard 检测相同的模糊度/覆盖率语义，避免两条标定入口给出互相矛盾的视图判定。
+///
+/// 2026-12-17 诊断增强：叠加角点 ID / 被跳过的标记 / 未覆盖板区；输出逐项弱视图失败项
+/// （failedChecks 与随视图落库的 Quality）；记录打印板规格与字典内容指纹，并在拼入多视图前
+/// 核对累计视图的板元数据一致性。
 /// </summary>
 public sealed class CharucoBoardNode : IVisionNodeExecutor
 {
     public string Type => "calibration.charuco";
 
+    private const int IntrinsicsMinimumCorners = 6;
+
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions Camel = new(JsonSerializerDefaults.Web);
 
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
@@ -67,9 +74,25 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
             throw new InvalidOperationException("calibration.charuco minCoverage must be within 0..1 (0 disables).");
         var rejectWeak = node.GetBool("rejectWeakViews", false);
 
+        using var dictionary = Cv2.Aruco.GetPredefinedDictionary(dictionaryType);
+        using var board = new CharucoBoard(squaresX, squaresY, (float)squareLength, (float)markerLength, dictionary, null);
+        board.LegacyPattern = legacyPattern;
+        var boardCorners = board.GetChessboardCorners();
+        if (minCorners > boardCorners.Length)
+            throw new InvalidOperationException(
+                $"calibration.charuco minCorners={minCorners} exceeds the {boardCorners.Length} chessboard corners on a {squaresX}x{squaresY} board.");
+
+        // 打印板规格与字典内容指纹随视图落库：后续视图拼入前先核对，防止同名参数不同
+        // 字典内容/版式（或换板）的视图混进同一组内参标定。
+        var spec = CharucoBoardAlgorithms.BuildSpec(
+            dictionary, dictionaryType.ToString(), squaresX, squaresY, squareLength, markerLength, legacyPattern, boardCorners.Length);
+        var boardInfo = new CameraCalibrationBoardInfo(
+            "charuco", squaresX, squaresY, squareLength, markerLength, dictionaryType.ToString(), legacyPattern,
+            spec.DictionaryFingerprint, spec.BoardFingerprint);
+
         var request = new CameraCalibrationRequest(source.Width, source.Height, []);
-        var boardInfo = new CameraCalibrationBoardInfo("charuco", squaresX, squaresY, squareLength, markerLength, dictionaryType.ToString(), legacyPattern);
         var legacyBoardMetadata = false;
+        var legacyFingerprintViews = 0;
         if (context.TryGetValue("calibrationDataJson", out var previous))
         {
             try
@@ -83,7 +106,8 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
             }
             if (request.Views is null || request.Views.Count > 100)
                 throw new InvalidOperationException("Accumulated ChArUco views must contain at most 100 views.");
-            legacyBoardMetadata = CalibrationBoardMetadata.ValidatePrevious(request, boardInfo, source.Width, source.Height, Type);
+            legacyBoardMetadata = CalibrationBoardMetadata.ValidatePrevious(
+                request, boardInfo, source.Width, source.Height, Type, out legacyFingerprintViews);
             request = request with { Views = request.Views.ToList() };
         }
 
@@ -95,102 +119,146 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
         int[] charucoIds;
         Point2f[][] markerCorners;
         int[] markerIds;
-        using (var dictionary = Cv2.Aruco.GetPredefinedDictionary(dictionaryType))
-        using (var board = new CharucoBoard(squaresX, squaresY, (float)squareLength, (float)markerLength, dictionary, null))
+        using (var detector = new CharucoDetector(board))
+        using (var charucoParameters = detector.GetCharucoParameters())
         {
-            board.LegacyPattern = legacyPattern;
-            var boardCorners = board.GetChessboardCorners();
-            if (minCorners > boardCorners.Length)
-                throw new InvalidOperationException(
-                    $"calibration.charuco minCorners={minCorners} exceeds the {boardCorners.Length} chessboard corners on a {squaresX}x{squaresY} board.");
-
-            using var detector = new CharucoDetector(board);
-            using var charucoParameters = detector.GetCharucoParameters();
             charucoParameters.MinMarkers = minMarkers;
             charucoParameters.TryRefineMarkers = refineMarkers;
             charucoParameters.CheckMarkers = true;
             detector.SetCharucoParameters(charucoParameters);
             detector.DetectBoard(gray, out charucoCorners, out charucoIds, out markerCorners, out markerIds);
-            cancellationToken.ThrowIfCancellationRequested();
+        }
+        cancellationToken.ThrowIfCancellationRequested();
 
-            charucoCorners ??= [];
-            charucoIds ??= [];
-            markerCorners ??= [];
-            markerIds ??= [];
+        charucoCorners ??= [];
+        charucoIds ??= [];
+        markerCorners ??= [];
+        markerIds ??= [];
 
-            if (charucoIds.Length != charucoCorners.Length)
-                throw new InvalidOperationException("calibration.charuco detector returned mismatched ChArUco corner and id counts.");
-            if (charucoIds.Any(id => id < 0 || id >= boardCorners.Length) || charucoIds.Distinct().Count() != charucoIds.Length)
-                throw new InvalidOperationException("calibration.charuco detector returned invalid or duplicate ChArUco ids.");
+        if (charucoIds.Length != charucoCorners.Length)
+            throw new InvalidOperationException("calibration.charuco detector returned mismatched ChArUco corner and id counts.");
+        if (charucoIds.Any(id => id < 0 || id >= boardCorners.Length) || charucoIds.Distinct().Count() != charucoIds.Length)
+            throw new InvalidOperationException("calibration.charuco detector returned invalid or duplicate ChArUco ids.");
 
-            CameraCalibrationView? candidateView = null;
-            CameraCalibrationView? acceptedView = null;
-            string? reason = null;
-            CalibrationViewQuality.Report? quality = null;
-            var collinear = false;
-            if (markerIds.Length < minMarkers)
+        // 原始 ArUco 检测与板型角点依赖关系用于识别被跳过的标记：ID 超出当前板型、板型几何
+        // 不符导致无角点，或未参与任何角点插值的标记都会标红，正是打印板配置排查最需要的线索。
+        Point2f[][] rawCorners;
+        int[] rawIds;
+        using (var rawDetector = new ArucoDetector(dictionary, new DetectorParameters(), new RefineParameters(10f, 3f, true)))
+            rawDetector.DetectMarkers(gray, out rawCorners, out rawIds, out _);
+        cancellationToken.ThrowIfCancellationRequested();
+        var markerUsage = CharucoBoardAlgorithms.FindMarkerUsage(
+            board, markerIds, markerCorners, rawIds ?? [], rawCorners ?? [], charucoIds);
+        var collinear = AreCollinear(charucoCorners);
+        var guide = CharucoBoardAlgorithms.AnalyzeBoard(boardCorners, squaresX, squaresY, squareLength, charucoCorners, charucoIds);
+
+        CameraCalibrationView? candidateView = null;
+        string? reason = null;
+        CalibrationViewQuality.Report? quality = null;
+        if (markerIds.Length < minMarkers)
+        {
+            reason = "insufficient-markers";
+        }
+        else if (charucoCorners.Length < minCorners)
+        {
+            reason = "insufficient-charuco-corners";
+        }
+        else if (collinear)
+        {
+            reason = "collinear-charuco-corners";
+        }
+        else
+        {
+            var objects = new List<List<double>>(charucoIds.Length);
+            var images = new List<List<double>>(charucoCorners.Length);
+            for (var index = 0; index < charucoCorners.Length; index++)
             {
-                reason = "insufficient-markers";
+                var objectPoint = boardCorners[charucoIds[index]];
+                objects.Add([objectPoint.X, objectPoint.Y, objectPoint.Z]);
+                images.Add([charucoCorners[index].X, charucoCorners[index].Y]);
             }
-            else if (charucoCorners.Length < minCorners)
+            candidateView = new CameraCalibrationView(objects, images, source.Width, source.Height, boardInfo);
+            quality = CalibrationViewQuality.Evaluate(images, source.Width, source.Height,
+                boardCorners.Length, blurVariance, minBlur, minCoverage);
+        }
+        quality ??= CalibrationViewQuality.Evaluate(charucoCorners.Select(point => new List<double> { point.X, point.Y }).ToList(),
+            source.Width, source.Height, boardCorners.Length, blurVariance, minBlur, minCoverage);
+
+        var checks = CharucoViewChecks.Evaluate(
+            markerIds.Length, minMarkers, charucoCorners.Length, minCorners, boardCorners.Length, collinear,
+            blurVariance, minBlur, quality.CoverageX, quality.CoverageY, minCoverage, IntrinsicsMinimumCorners);
+        var failedChecks = checks.Where(check => check.Status != "pass").ToArray();
+        var viewQuality = new CameraCalibrationViewQuality(
+            quality.Verdict.ToString(), quality.Reason, quality.Guidance,
+            charucoCorners.Length, boardCorners.Length, quality.CoverageX, quality.CoverageY, blurVariance,
+            failedChecks.Select(check => new CameraCalibrationViewIssue(
+                check.Id, check.Status, check.Reason ?? check.Id, check.Actual, check.Threshold, check.Message)).ToList());
+
+        CameraCalibrationView? acceptedView = null;
+        if (candidateView is not null)
+        {
+            var finalView = candidateView with { Quality = viewQuality };
+            candidateView = finalView;
+            if (rejectWeak && quality.Verdict == CalibrationViewQuality.Verdict.Fail)
             {
-                reason = "insufficient-charuco-corners";
+                reason = quality.Reason;
             }
             else
             {
-                collinear = AreCollinear(charucoCorners);
-                if (collinear)
-                {
-                    reason = "collinear-charuco-corners";
-                }
-                else
-                {
-                    var objects = new List<List<double>>(charucoIds.Length);
-                    var images = new List<List<double>>(charucoCorners.Length);
-                    for (var index = 0; index < charucoCorners.Length; index++)
-                    {
-                        var objectPoint = boardCorners[charucoIds[index]];
-                        objects.Add([objectPoint.X, objectPoint.Y, objectPoint.Z]);
-                        images.Add([charucoCorners[index].X, charucoCorners[index].Y]);
-                    }
-                    candidateView = new CameraCalibrationView(objects, images, source.Width, source.Height, boardInfo);
-                    quality = CalibrationViewQuality.Evaluate(images, source.Width, source.Height,
-                        boardCorners.Length, blurVariance, minBlur, minCoverage);
-                    if (rejectWeak && quality.Verdict == CalibrationViewQuality.Verdict.Fail)
-                    {
-                        reason = quality.Reason;
-                    }
-                    else
-                    {
-                        if (request.Views.Count >= 100)
-                            throw new InvalidOperationException("Calibration view budget exceeded (100).");
-                        request.Views.Add(candidateView);
-                        acceptedView = candidateView;
-                    }
-                }
+                if (request.Views.Count >= 100)
+                    throw new InvalidOperationException("Calibration view budget exceeded (100).");
+                request.Views.Add(finalView);
+                acceptedView = finalView;
             }
-            quality ??= CalibrationViewQuality.Evaluate(charucoCorners.Select(point => new List<double> { point.X, point.Y }).ToList(),
-                source.Width, source.Height, boardCorners.Length, blurVariance, minBlur, minCoverage);
-            cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult(BuildResult(candidateView, acceptedView, reason, quality,
-                charucoCorners, charucoIds, markerIds, markerCorners, gray, request, blurVariance,
-                dictionaryType, squaresX, squaresY, collinear, rejectWeak, legacyBoardMetadata, cancellationToken));
         }
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return ValueTask.FromResult(BuildResult(candidateView, acceptedView, reason, quality,
+            charucoCorners, charucoIds, markerIds, markerCorners, markerUsage, guide, failedChecks, gray,
+            request, blurVariance, spec, dictionaryType, collinear, rejectWeak, legacyBoardMetadata, legacyFingerprintViews,
+            cancellationToken));
     }
 
     private NodeExecutorResult BuildResult(
         CameraCalibrationView? candidate, CameraCalibrationView? accepted, string? failReason, CalibrationViewQuality.Report quality,
         Point2f[] charucoCorners, int[] charucoIds, int[] markerIds, Point2f[][] markerCorners,
-        Mat gray, CameraCalibrationRequest request, double blurVariance, PredefinedDictionaryType dictionaryType,
-        int squaresX, int squaresY, bool collinear, bool rejectWeak, bool legacyMetadata, CancellationToken cancellationToken)
+        CharucoMarkerUsage markerUsage, CharucoBoardGuide guide, IReadOnlyList<CharucoViewCheck> failedChecks,
+        Mat gray, CameraCalibrationRequest request, double blurVariance, CharucoBoardSpec spec,
+        PredefinedDictionaryType dictionaryType, bool collinear, bool rejectWeak, bool legacyMetadata,
+        int legacyFingerprintViews, CancellationToken cancellationToken)
     {
         // Keep the candidate/viewJson available for diagnostics, but found means a usable
         // view was accepted. A weak-view rejection must not report success to flow consumers.
         var found = accepted is not null;
         // 内参标定至少需要 6 个角点；3..5 点视图可以积累，但不能被当作完整可用的标定视图。
-        const int intrinsicsMinimumCorners = 6;
         var acceptedCornerCount = candidate?.ImagePoints.Count ?? charucoCorners.Length;
-        var insufficientForIntrinsics = acceptedCornerCount is >= 3 and < intrinsicsMinimumCorners;
+        var insufficientForIntrinsics = acceptedCornerCount is >= 3 and < IntrinsicsMinimumCorners;
+        var skippedIds = markerUsage.Skipped.Select(marker => marker.Id).ToArray();
+        var failedCheckPayload = failedChecks.Select(check => new
+        {
+            id = check.Id,
+            severity = check.Status,
+            reason = check.Reason,
+            actual = check.Actual,
+            threshold = check.Threshold,
+            message = check.Message
+        }).ToArray();
+        var boardSpecJson = JsonSerializer.Serialize(new
+        {
+            kind = spec.Kind,
+            squaresX = spec.SquaresX,
+            squaresY = spec.SquaresY,
+            squareLengthMm = spec.SquareLengthMm,
+            markerLengthMm = spec.MarkerLengthMm,
+            boardWidthMm = spec.BoardWidthMm,
+            boardHeightMm = spec.BoardHeightMm,
+            dictionary = spec.Dictionary,
+            legacyPattern = spec.LegacyPattern,
+            expectedMarkerCount = spec.ExpectedMarkerCount,
+            expectedCornerCount = spec.ExpectedCornerCount,
+            dictionaryFingerprint = spec.DictionaryFingerprint,
+            boardFingerprint = spec.BoardFingerprint
+        }, Camel);
         var outputs = new Dictionary<string, VisionValue>
         {
             ["found"] = VisionValue.Boolean(found),
@@ -204,30 +272,57 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
             ["coverageX"] = VisionValue.Double(quality.CoverageX),
             ["coverageY"] = VisionValue.Double(quality.CoverageY),
             ["quality"] = VisionValue.String(quality.Verdict.ToString()),
+            ["failedChecks"] = VisionValue.String(JsonSerializer.Serialize(failedCheckPayload, Camel)),
+            ["skippedMarkerIds"] = VisionValue.String(JsonSerializer.Serialize(skippedIds)),
+            ["skippedMarkerCount"] = VisionValue.Integer(skippedIds.Length),
+            ["uncoveredCellCount"] = VisionValue.Integer(guide.UncoveredCellCount),
+            ["missingCornerIds"] = VisionValue.String(JsonSerializer.Serialize(guide.MissingCornerIds)),
+            ["dictionaryFingerprint"] = VisionValue.String(spec.DictionaryFingerprint),
+            ["boardFingerprint"] = VisionValue.String(spec.BoardFingerprint),
+            ["boardSpec"] = VisionValue.String(boardSpecJson),
             ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(
                 Type,
                 ("found", found),
                 ("accepted", accepted is not null),
                 ("count", candidate?.ImagePoints.Count ?? charucoCorners.Length),
-                ("intrinsicsMinimumCorners", intrinsicsMinimumCorners),
+                ("intrinsicsMinimumCorners", IntrinsicsMinimumCorners),
                 ("insufficientForIntrinsics", insufficientForIntrinsics),
-                ("intrinsicsWarning", insufficientForIntrinsics ? $"only {acceptedCornerCount} corners; intrinsic calibration needs at least {intrinsicsMinimumCorners}" : null),
+                ("intrinsicsWarning", insufficientForIntrinsics ? $"only {acceptedCornerCount} corners; intrinsic calibration needs at least {IntrinsicsMinimumCorners}" : null),
                 ("markerCount", markerIds.Length),
+                ("skippedMarkerCount", skippedIds.Length),
+                ("skippedMarkerIds", skippedIds),
                 ("views", request.Views.Count),
                 ("dictionary", dictionaryType.ToString()),
-                ("board", $"{squaresX}x{squaresY}"),
+                ("board", $"{spec.SquaresX}x{spec.SquaresY}"),
                 ("blurVariance", blurVariance),
                 ("coverageX", quality.CoverageX),
                 ("coverageY", quality.CoverageY),
                 ("quality", quality.Verdict.ToString()),
                 ("qualityReason", quality.Reason),
+                ("failedChecks", failedChecks.Select(check => new { id = check.Id, severity = check.Status, reason = check.Reason, actual = check.Actual, threshold = check.Threshold }).ToArray()),
+                ("weakView", failedChecks.Count > 0),
+                ("uncoveredCellCount", guide.UncoveredCellCount),
+                ("partialCellCount", guide.PartialCellCount),
+                ("missingCornerIds", guide.MissingCornerIds),
+                ("boardProjectionAvailable", guide.ProjectionAvailable),
                 ("collinear", collinear),
                 ("reason", failReason),
-                ("legacyBoardMetadata", legacyMetadata)))
+                ("boardWidthMm", spec.BoardWidthMm),
+                ("boardHeightMm", spec.BoardHeightMm),
+                ("dictionaryFingerprint", spec.DictionaryFingerprint),
+                ("boardFingerprint", spec.BoardFingerprint),
+                ("legacyBoardMetadata", legacyMetadata),
+                ("legacyFingerprintViews", legacyFingerprintViews)))
         };
         if (candidate is not null) outputs["viewJson"] = VisionValue.String(JsonSerializer.Serialize(candidate));
 
-        var overlay = MarkerOverlayAlgorithms.Charuco(gray, charucoCorners, charucoIds, markerCorners, markerIds);
+        var legend = new List<string>
+        {
+            $"ChArUco {spec.SquaresX}x{spec.SquaresY} {dictionaryType}  corners {charucoCorners.Length}/{spec.ExpectedCornerCount}  markers {markerUsage.Active.Count}/{spec.ExpectedMarkerCount}",
+            $"skipped {skippedIds.Length}  uncovered {guide.UncoveredCellCount}  partial {guide.PartialCellCount}  quality {quality.Verdict}: {quality.Reason}"
+        };
+        var overlay = CharucoBoardAlgorithms.RenderOverlay(new CharucoOverlayRequest(
+            gray, charucoCorners, charucoIds, markerUsage.Active, markerUsage.Skipped, guide, legend));
         try
         {
             var image = VisionImage.Own(overlay);
@@ -243,9 +338,17 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
                     ["intrinsicsReady"] = !insufficientForIntrinsics,
                     ["insufficientForIntrinsics"] = insufficientForIntrinsics,
                     ["markerCount"] = markerIds.Length,
+                    ["skippedMarkerCount"] = skippedIds.Length,
+                    ["uncoveredCellCount"] = guide.UncoveredCellCount,
+                    ["failedCheckCount"] = failedChecks.Count,
+                    ["failedChecks"] = failedChecks.Select(check => check.Reason ?? check.Id).ToArray(),
+                    ["weakView"] = failedChecks.Count > 0,
                     ["views"] = request.Views.Count,
                     ["dictionary"] = dictionaryType.ToString(),
-                    ["board"] = $"{squaresX}x{squaresY}",
+                    ["board"] = $"{spec.SquaresX}x{spec.SquaresY}",
+                    ["dictionaryFingerprint"] = spec.DictionaryFingerprint,
+                    ["boardFingerprint"] = spec.BoardFingerprint,
+                    ["legacyFingerprintViews"] = legacyFingerprintViews,
                     ["reason"] = failReason,
                     ["blurVariance"] = blurVariance,
                     ["coverageX"] = quality.CoverageX,
@@ -288,5 +391,4 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
         }
         return true;
     }
-
 }

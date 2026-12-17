@@ -191,11 +191,11 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     const y = Math.max(area.top, Math.min(area.bottom - height, area.top + gap + cascade * 20));
     return toFlow({ x, y });
   }, []);
-  const addNode = useCallback((typeKey: string, position?: { x: number; y: number }, attachment?: NodeAttachment) => {
+  const addNode = useCallback((typeKey: string, position?: { x: number; y: number }, attachment?: NodeAttachment, preset?: Record<string, unknown>) => {
     const { nodesRef, edgesRef } = refsRef.current;
     const item = catalog.find((x) => x.type === typeKey);
     if (!item) return;
-    const defaults = makeDefaultParameters(item);
+    const defaults = { ...makeDefaultParameters(item), ...preset };
     const nodeItem = withSwitchPorts(item, defaults);
     if (attachment) {
       const existing = nodesRef.current.find((node) => node.id === attachment.nodeId);

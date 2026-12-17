@@ -65,11 +65,7 @@ export const optionLabelsJlvision: Record<string, Record<string, Record<string, 
       'unionStraightContoursHistoXld': '直线轮廓合并（直方图） (unionStraightContoursHistoXld)',
     },
   },
-  'jlvision.dxf': {
-    'operator': {
-      'read': '导入轮廓',
-      'write': '导出轮廓',
-    },
+  'jlvision.dxfImport': {
     'unit': {
       'cm': '厘米',
       'm': '米',
@@ -554,13 +550,23 @@ export const optionLabelsJlvision: Record<string, Record<string, Record<string, 
       'varThreshold': '方差阈值 (varThreshold)',
     },
   },
-  'jlvision.worldPlane': {
-    'operator': {
-      'applyMap': '应用映射图',
-      'contour': '轮廓转换到平面',
-      'image': '图像映射到平面',
-      'map': '生成映射图',
+  'jlvision.worldPlaneDirect': {
+    'unit': {
+      'cm': '厘米',
+      'm': '米',
+      'mm': '毫米',
+      'um': '微米',
     },
+  },
+  'jlvision.worldPlaneMap': {
+    'unit': {
+      'cm': '厘米',
+      'm': '米',
+      'mm': '毫米',
+      'um': '微米',
+    },
+  },
+  'jlvision.worldPlaneContour': {
     'unit': {
       'cm': '厘米',
       'm': '米',

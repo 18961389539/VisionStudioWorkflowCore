@@ -109,6 +109,7 @@ public static class VisionAlgorithmRuntime
         new("measure.caliperArray", "jlvision"),
         new("measure.contourThickness", "jlvision"),
         new("measure.metrology", "jlvision"),
+        new("measure.metrologyModel", "managed"),
         new("measure.roundness", "jlvision"),
         new("measure.straightness", "jlvision"),
         new("measure.contourDeviation", "jlvision"),

@@ -5,7 +5,6 @@ namespace VisionStudio.Algorithms;
 
 internal static class PreprocessEnhancementAlgorithms
 {
-    internal sealed record WhiteBalanceResult(Mat Image, double[] Means, double[] Gains);
     internal sealed record QualityMetrics(
         double Brightness, double Contrast, double Sharpness, double NoiseSigma,
         double SaturationRatio, double DarkRatio, double Entropy, long PixelCount);
@@ -211,82 +210,6 @@ internal static class PreprocessEnhancementAlgorithms
             return output;
         }
         finally { full?.Dispose(); }
-    }
-
-    internal static WhiteBalanceResult WhiteBalance(
-        Mat source, Mat? mask, string mode, double percentile, bool preserve, double[] manualGains,
-        bool applyRoi, CancellationToken cancellationToken)
-    {
-        Cv2.Split(source, out var channels);
-        var means = new double[3];
-        var gains = new double[3];
-        try
-        {
-            for (var i = 0; i < 3; i++) means[i] = PreprocessGapMath.MeanOf(channels[i], mask);
-            var meanAll = (means[0] + means[1] + means[2]) / 3;
-            if (meanAll <= 0) throw new InvalidOperationException("image.whiteBalance requires a non-black image.");
-            if (mode == "manual")
-            {
-                Array.Copy(manualGains, gains, gains.Length);
-            }
-            else if (mode == "whitepatch")
-            {
-                var references = new double[3];
-                for (var i = 0; i < 3; i++)
-                {
-                    var histogram = PreprocessGapMath.Histogram(channels[i], mask);
-                    references[i] = Math.Max(1, PreprocessGapMath.Percentile(histogram, histogram.Sum(), percentile));
-                }
-                var reference = references.Max();
-                for (var i = 0; i < 3; i++) gains[i] = reference / references[i];
-            }
-            else
-            {
-                for (var i = 0; i < 3; i++) gains[i] = meanAll / Math.Max(1, means[i]);
-            }
-            for (var i = 0; i < 3; i++)
-            {
-                if (!double.IsFinite(gains[i]) || gains[i] <= 0)
-                    throw new InvalidOperationException($"image.whiteBalance computed an invalid gain for channel {i}.");
-                gains[i] = Math.Clamp(gains[i], .01, 20);
-            }
-            if (preserve)
-            {
-                var adjusted = (means[0] * gains[0] + means[1] * gains[1] + means[2] * gains[2]) / 3;
-                if (adjusted > 1e-9)
-                {
-                    var k = meanAll / adjusted;
-                    for (var i = 0; i < 3; i++) gains[i] = Math.Clamp(gains[i] * k, .01, 20);
-                }
-            }
-            if (!applyRoi)
-            {
-                // estimateOnly：只估计增益，不改任何像素。旧实现把 applyRoi 当成“是否把增益限制在 ROI 内”，
-                // 传 false 时反而对整幅图应用增益，estimateOnly 等于失效。
-                return new WhiteBalanceResult(source.Clone(), means, gains);
-            }
-            for (var i = 0; i < 3; i++)
-            {
-                using var scaled = new Mat();
-                channels[i].ConvertTo(scaled, MatType.CV_8U, gains[i], 0);
-                scaled.CopyTo(channels[i]);
-            }
-            Mat? merged = new Mat();
-            try
-            {
-                Cv2.Merge(channels, merged);
-                var output = PreprocessGapMath.Composite(merged, source, applyRoi ? mask : null);
-                merged = null;
-                try
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return new WhiteBalanceResult(output, means, gains);
-                }
-                catch { output.Dispose(); throw; }
-            }
-            finally { merged?.Dispose(); }
-        }
-        finally { foreach (var channel in channels) channel.Dispose(); }
     }
 
     internal static QualityMetrics MeasureQuality(Mat source, Mat? mask, double saturation, double dark)

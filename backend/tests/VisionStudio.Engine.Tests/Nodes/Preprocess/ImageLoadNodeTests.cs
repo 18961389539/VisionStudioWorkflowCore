@@ -250,7 +250,199 @@ public sealed class ImageLoadNodeTests : IDisposable
         Assert.Contains("reparsePointDenied", error.Message);
     }
 
+    [Fact]
+    public async Task FolderMode_ExtensionWhitelistIgnoresSidecarsAndRestrictsSelection()
+    {
+        WriteImage("img1.png", 1, 1);
+        WriteImage("img2.jpg", 2, 2, channels: 3);
+        File.WriteAllText(Path.Combine(_root, "img1.png.json"), "{}");
+        File.WriteAllText(Path.Combine(_root, "notes.txt"), "sidecar text");
+        File.WriteAllText(Path.Combine(_root, "img1.xmp"), "<xmp/>");
+
+        var defaults = await Run(Node(("index", "0")), S(("path", _root)));
+        using var defaultImage = Image(defaults);
+        Assert.Equal(2L, defaults.Outputs["frameCount"].Require<long>("frameCount"));
+        Assert.Equal("img1.png", defaults.Outputs["fileName"].Require<string>("fileName"));
+
+        var pngOnly = await Run(Node(("allowedExtensions", "png")), S(("path", _root)));
+        using var pngImage = Image(pngOnly);
+        Assert.Equal(1L, pngOnly.Outputs["frameCount"].Require<long>("frameCount"));
+        Assert.Equal("img1.png", pngOnly.Outputs["fileName"].Require<string>("fileName"));
+        Assert.Contains("\"allowedExtensions\":\".png\"", pngOnly.Outputs["diagnostics"].Require<string>("diagnostics"));
+
+        var unsupported = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(Node(("allowedExtensions", ".png,.txt")), S(("path", _root))));
+        Assert.Contains("unsupported extension", unsupported.Message);
+    }
+
+    [Fact]
+    public async Task FolderMode_PreviewsNaturallySortedEndpointsAndEffectiveSequenceAfterWrap()
+    {
+        WriteImage("img10.png", 10, 10);
+        WriteImage("img2.png", 2, 2);
+        WriteImage("img1.png", 1, 1);
+
+        var result = await Run(Node(("index", "4"), ("indexPolicy", "wrap")), S(("path", _root)));
+        using var image = Image(result);
+
+        Assert.Equal(1L, result.Outputs["sequence"].Require<long>("sequence"));
+        Assert.Equal(3L, result.Outputs["frameCount"].Require<long>("frameCount"));
+        Assert.Equal("img1.png", result.Outputs["firstFile"].Require<string>("firstFile"));
+        Assert.Equal("img10.png", result.Outputs["lastFile"].Require<string>("lastFile"));
+        Assert.Equal("img2.png", result.Outputs["fileName"].Require<string>("fileName"));
+        Assert.Equal(2, image.Width);
+        Assert.Equal("img1.png", result.Summary["firstFile"]);
+        Assert.Equal("img10.png", result.Summary["lastFile"]);
+        Assert.Equal(4L, Convert.ToInt64(result.Summary["requestedIndex"]));
+        var diagnostics = result.Outputs["diagnostics"].Require<string>("diagnostics");
+        Assert.Contains("\"firstFile\":\"img1.png\"", diagnostics);
+        Assert.Contains("\"lastFile\":\"img10.png\"", diagnostics);
+        Assert.Contains("\"sequence\":1", diagnostics);
+    }
+
+    [Fact]
+    public async Task ManifestMode_OptionalHashVerificationDetectsReplacementOnlyWhenEnabled()
+    {
+        WriteImage("img1.png", 2, 4);
+        var captured = await Run(Node(("captureManifest", "true")), S(("path", _root)));
+        using var preview = Image(captured);
+        var manifest = captured.Outputs["manifestJson"].Require<string>("manifestJson");
+        WriteImage("img1.png", 7, 4);
+
+        var enforced = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            Run(Node(("pathMode", "manifest"), ("manifestJson", manifest)), S(("path", _root))));
+        Assert.Contains("content changed: 'img1.png'", enforced.Message);
+        Assert.Contains("SHA-256 mismatch", enforced.Message);
+
+        var skipped = await Run(Node(("pathMode", "manifest"), ("manifestJson", manifest), ("verifyManifestHashes", "false")), S(("path", _root)));
+        using var replaced = Image(skipped);
+        Assert.Equal(7, replaced.Width);
+        var diagnostics = skipped.Outputs["diagnostics"].Require<string>("diagnostics");
+        Assert.Contains("\"verifyManifestHashes\":false", diagnostics);
+        Assert.Contains("\"manifestHashesVerified\":false", diagnostics);
+        Assert.Equal(false, skipped.Summary["manifestHashesVerified"]);
+
+        File.Delete(Path.Combine(_root, "img1.png"));
+        var missing = await Assert.ThrowsAsync<FileNotFoundException>(() =>
+            Run(Node(("pathMode", "manifest"), ("manifestJson", manifest), ("verifyManifestHashes", "false")), S(("path", _root))));
+        Assert.Contains("missing: 'img1.png'", missing.Message);
+    }
+
+    [Fact]
+    public void ExifOrientationTransformsMatchStandardExifOrientations()
+    {
+        using var source = new Mat(2, 3, MatType.CV_8UC1);
+        for (var y = 0; y < 2; y++)
+            for (var x = 0; x < 3; x++)
+                source.Set(y, x, (byte)(y * 3 + x));
+        var expected = new Dictionary<int, byte[][]>
+        {
+            [2] = [[2, 1, 0], [5, 4, 3]],
+            [3] = [[5, 4, 3], [2, 1, 0]],
+            [4] = [[3, 4, 5], [0, 1, 2]],
+            [5] = [[0, 3], [1, 4], [2, 5]],
+            [6] = [[3, 0], [4, 1], [5, 2]],
+            [7] = [[5, 2], [4, 1], [3, 0]],
+            [8] = [[2, 5], [1, 4], [0, 3]]
+        };
+        foreach (var (orientation, rows) in expected)
+        {
+            using var transformed = ImageExifOrientation.ApplyOrientation(source.Clone(), orientation);
+            Assert.Equal(rows.Length, transformed.Rows);
+            Assert.Equal(rows[0].Length, transformed.Cols);
+            for (var y = 0; y < rows.Length; y++)
+                for (var x = 0; x < rows[0].Length; x++)
+                    Assert.Equal(rows[y][x], transformed.At<byte>(y, x));
+        }
+    }
+
+    [Fact]
+    public async Task ExifOrientation_ExplicitOptionsControlColorImageRotation()
+    {
+        var path = WriteJpegWithExifOrientation("rot6.jpg", 6);
+        Assert.Equal(6, ImageExifOrientation.Read(File.ReadAllBytes(path), ".jpg"));
+        Assert.Null(ImageExifOrientation.Read([1, 2, 3], ".jpg"));
+
+        var autoColor = await Run(Node(("colorMode", "color")), S(("path", path)));
+        using (var image = Image(autoColor)) Assert.Equal((2, 4), (image.Width, image.Height));
+        var autoPreserve = await Run(Node(("colorMode", "preserve")), S(("path", path)));
+        using (var image = Image(autoPreserve)) Assert.Equal((4, 2), (image.Width, image.Height));
+        var applyPreserve = await Run(Node(("colorMode", "preserve"), ("exifOrientation", "apply")), S(("path", path)));
+        using (var image = Image(applyPreserve)) Assert.Equal((2, 4), (image.Width, image.Height));
+        var applyColor = await Run(Node(("colorMode", "color"), ("exifOrientation", "apply")), S(("path", path)));
+        using (var image = Image(applyColor)) Assert.Equal((2, 4), (image.Width, image.Height));
+        var ignoreColor = await Run(Node(("colorMode", "color"), ("exifOrientation", "ignore")), S(("path", path)));
+        using (var image = Image(ignoreColor)) Assert.Equal((4, 2), (image.Width, image.Height));
+        var ignoreGray = await Run(Node(("colorMode", "gray"), ("exifOrientation", "ignore")), S(("path", path)));
+        using (var image = Image(ignoreGray))
+        {
+            Assert.Equal((4, 2), (image.Width, image.Height));
+            Assert.Equal(1L, ignoreGray.Outputs["channels"].Require<long>("channels"));
+        }
+        Assert.Equal(6L, Convert.ToInt64(applyColor.Summary["exifOrientationTag"]));
+        var diagnostics = applyColor.Outputs["diagnostics"].Require<string>("diagnostics");
+        Assert.Contains("\"exifOrientation\":\"apply\"", diagnostics);
+        Assert.Contains("\"exifOrientationTag\":6", diagnostics);
+    }
+
+    [Fact]
+    public async Task ManifestMode_ExifOrientationApplyWorksForVerifiedBytesPath()
+    {
+        WriteJpegWithExifOrientation("rot6.jpg", 6);
+        var captured = await Run(Node(("captureManifest", "true")), S(("path", _root)));
+        using var preview = Image(captured);
+        Assert.Equal((4, 2), (preview.Width, preview.Height));
+        var manifest = captured.Outputs["manifestJson"].Require<string>("manifestJson");
+
+        var replay = await Run(Node(("pathMode", "manifest"), ("manifestJson", manifest), ("exifOrientation", "apply")), S(("path", _root)));
+        using var image = Image(replay);
+        Assert.Equal((2, 4), (image.Width, image.Height));
+        Assert.Equal(6L, Convert.ToInt64(replay.Summary["exifOrientationTag"]));
+    }
+
+    [Fact]
+    public void Catalog_DeclaresWhitelistHashToggleExifOptionAndEndpointOutputs()
+    {
+        var item = BuiltInNodeCatalog.Require("image.load");
+        Assert.Equal(".png,.bmp,.jpg,.jpeg,.tif,.tiff", Assert.Single(item.Parameters, parameter => parameter.Name == "allowedExtensions").DefaultValue);
+        Assert.Equal(true, Assert.Single(item.Parameters, parameter => parameter.Name == "verifyManifestHashes").DefaultValue);
+        var exif = Assert.Single(item.Parameters, parameter => parameter.Name == "exifOrientation");
+        Assert.Equal("auto", exif.DefaultValue);
+        Assert.NotNull(exif.Options);
+        Assert.Contains(exif.Options!, option => option.Value == "apply");
+        Assert.Contains(exif.Options!, option => option.Value == "ignore");
+        Assert.Contains(item.Outputs, port => port.Name == "firstFile" && port.DataType == VisionDataType.String);
+        Assert.Contains(item.Outputs, port => port.Name == "lastFile" && port.DataType == VisionDataType.String);
+    }
+
     // ===== 夹具 =====
+
+    private string WriteJpegWithExifOrientation(string name, int orientation, int width = 4, int height = 2)
+    {
+        var path = Path.Combine(_root, name);
+        using var mat = new Mat(height, width, MatType.CV_8UC3, new Scalar(40, 120, 200));
+        Assert.True(Cv2.ImEncode(".jpg", mat, out var jpeg, [new ImageEncodingParam(ImwriteFlags.JpegQuality, 100)]));
+        var tiff = new byte[26];
+        tiff[0] = 0x49; tiff[1] = 0x49; tiff[2] = 0x2A; tiff[3] = 0x00;
+        tiff[4] = 8;
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(8, 2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(10, 2), 0x0112);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(12, 2), 3);
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(14, 4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(18, 2), (ushort)orientation);
+        var length = 2 + 6 + tiff.Length;
+        using var output = new MemoryStream();
+        output.Write(jpeg, 0, 2);
+        output.WriteByte(0xFF);
+        output.WriteByte(0xE1);
+        output.WriteByte((byte)(length >> 8));
+        output.WriteByte((byte)(length & 0xFF));
+        output.Write("Exif\0\0"u8);
+        output.Write(tiff);
+        output.Write(jpeg, 2, jpeg.Length - 2);
+        File.WriteAllBytes(path, output.ToArray());
+        return path;
+    }
 
     private string WriteImage(string name, int width, int height, int channels = 1)
     {

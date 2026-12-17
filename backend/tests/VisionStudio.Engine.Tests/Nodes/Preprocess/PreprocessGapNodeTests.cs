@@ -171,16 +171,16 @@ public sealed class PreprocessGapNodeTests
                 Def("image.polarUnwrap", """{"centerX":40,"centerY":40,"innerRadius":20,"outerRadius":10}"""), CancellationToken.None));
     }
 
-    // ── 双边滤波 ────────────────────────────────────────────────────
+    // ── 双边滤波（合并入 image.filter，method=bilateral） ─────────────
     [Fact]
     public async Task Bilateral_DenoisesFlatAreas_AndKeepsTheStepEdge()
     {
         using var source = NoisyStep();
         var noiseBefore = RegionStdDev(source, 4, 24);
         using var vision = VisionImage.Own(source.Clone());
-        var result = await new BilateralFilterNode().ExecuteAsync(
+        var result = await new ImageFilterNode().ExecuteAsync(
             Ctx(new() { ["image"] = VisionValue.Image(vision) }),
-            Def("image.bilateral", """{"diameter":9,"sigmaColor":15,"sigmaSpace":9}"""), CancellationToken.None);
+            Def("image.filter", """{"method":"bilateral","diameter":9,"sigmaColor":15,"sigmaSpace":9}"""), CancellationToken.None);
 
         var filtered = result.Outputs["image"].Require<VisionImage>("image").Mat;
         var noiseAfter = RegionStdDev(filtered, 4, 24);
@@ -190,6 +190,28 @@ public sealed class PreprocessGapNodeTests
         var left = Cv2.Mean(new Mat(filtered, new Rect(4, 4, 20, 56))).Val0;
         var right = Cv2.Mean(new Mat(filtered, new Rect(40, 4, 20, 56))).Val0;
         Assert.True(right - left > 120, $"step edge must survive (left {left:0.#}, right {right:0.#})");
+    }
+
+    [Fact]
+    public async Task Bilateral_LegacyAliasMatchesCanonicalImageFilter()
+    {
+        using var source = NoisyStep();
+        using var canonicalInput = VisionImage.Own(source.Clone());
+        using var legacyInput = VisionImage.Own(source.Clone());
+        var canonical = await new ImageFilterNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(canonicalInput) }),
+            Def("image.filter", """{"method":"bilateral","diameter":9,"sigmaColor":15,"sigmaSpace":9}"""), CancellationToken.None);
+        var legacy = await new BilateralFilterNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(legacyInput) }),
+            Def("image.bilateral", """{"diameter":9,"sigmaColor":15,"sigmaSpace":9}"""), CancellationToken.None);
+
+        using var canonicalImage = canonical.Outputs["image"].Require<VisionImage>("image");
+        using var legacyImage = legacy.Outputs["image"].Require<VisionImage>("image");
+        canonicalImage.Mat.GetArray(out byte[] canonicalBytes);
+        legacyImage.Mat.GetArray(out byte[] legacyBytes);
+        Assert.Equal(legacyBytes, canonicalBytes);
+        Assert.Equal(9L, canonical.Outputs["diameter"].Require<long>("diameter"));
+        Assert.Equal(9L, legacy.Outputs["diameter"].Require<long>("diameter"));
     }
 
     // ── 白平衡 ──────────────────────────────────────────────────────
@@ -261,6 +283,201 @@ public sealed class PreprocessGapNodeTests
         using var output = result.Outputs["image"].Require<VisionImage>("image");
         Assert.Equal(new Vec3b(200, 100, 100), output.Mat.At<Vec3b>(4, 4));
         Assert.Equal(new Vec3b(100, 100, 100), output.Mat.At<Vec3b>(12, 12));
+    }
+
+    [Fact]
+    public async Task WhiteBalance_CatalogDeclaresRoiSupportAndExplicitScopeOptions()
+    {
+        var item = BuiltInNodeCatalog.Require("image.whiteBalance");
+        Assert.True(item.Capabilities?.SupportsRoi);
+        Assert.Contains(item.Parameters, parameter => parameter.Name == "roi" && parameter.Internal);
+        var scope = item.Parameters.Single(parameter => parameter.Name == "roiMode");
+        Assert.Equal("select", scope.Type);
+        Assert.Equal(["estimateOnly", "estimateAndApply", "estimateAndApplyFullImage"],
+            scope.Options!.Select(option => option.Value).ToArray());
+        Assert.Contains(item.Parameters, parameter => parameter.Name == "mode" && parameter.Options!.Any(option => option.Value == "locked"));
+    }
+
+    [Fact]
+    public async Task WhiteBalance_RoiSampleApplyFullImage_ChangesPixelsOutsideTheRoi()
+    {
+        using var source = new Mat(32, 32, MatType.CV_8UC3, new Scalar(60, 80, 100));
+        Cv2.Rectangle(source, new Rect(4, 4, 8, 8), new Scalar(100, 120, 150), -1);
+
+        var input = VisionImage.Own(source.Clone());
+        var result = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new()
+            {
+                ["image"] = VisionValue.Image(input),
+                ["roi"] = VisionValue.Roi(new VisionRoi(VisionRoiType.Rectangle, 4, 4, 8, 8))
+            }),
+            Def("image.whiteBalance", """{"mode":"grayWorld","roiMode":"estimateAndApplyFullImage"}"""),
+            CancellationToken.None);
+
+        // 增益只由 8×8 灰卡（100,120,150）估计，与灰卡外背景色无关。
+        Assert.Equal(123.33333333333333 / 100d, result.Outputs["gainB"].Require<double>("gainB"), 3);
+        Assert.Equal(123.33333333333333 / 150d, result.Outputs["gainR"].Require<double>("gainR"), 3);
+        Assert.Equal("roi", result.Summary["sampleScope"]);
+        Assert.Equal("wholeImage", result.Summary["applyScope"]);
+
+        using var output = result.Outputs["image"].Require<VisionImage>("image");
+        // ROI 内被校正为中性灰；ROI 外也在整图校正范围内发生变化。
+        var inside = output.Mat.At<Vec3b>(6, 6);
+        Assert.InRange(inside.Item0, 122, 124);
+        Assert.InRange(inside.Item1, 122, 124);
+        Assert.InRange(inside.Item2, 122, 124);
+        var outside = output.Mat.At<Vec3b>(20, 20);
+        Assert.NotEqual(source.At<Vec3b>(20, 20), outside);
+        Assert.True(outside.Item0 > 60 && outside.Item2 < 100);
+    }
+
+    [Fact]
+    public async Task WhiteBalance_ClippingReport_SeparatesHighLowAndAddedClipping()
+    {
+        using var source = new Mat(8, 8, MatType.CV_8UC3, Scalar.All(0));
+        Cv2.Rectangle(source, new Rect(0, 4, 8, 2), new Scalar(200, 100, 100), -1);
+        Cv2.Rectangle(source, new Rect(0, 6, 8, 2), new Scalar(200, 249, 249), -1);
+
+        var result = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) }),
+            Def("image.whiteBalance", """{"mode":"grayWorld","preserveBrightness":false,"minValidPixels":16}"""),
+            CancellationToken.None);
+
+        // 黑背景 32 像素（96 通道样本）计入暗部压黑，不应再被算作高光饱和。
+        Assert.Equal(0d, result.Outputs["clippedHighRatioBefore"].Require<double>("clippedHighRatioBefore"), 4);
+        Assert.Equal(0.5d, result.Outputs["clippedLowRatioBefore"].Require<double>("clippedLowRatioBefore"), 4);
+        Assert.Equal(32d / 192d, result.Outputs["clippedHighRatioAfter"].Require<double>("clippedHighRatioAfter"), 4);
+        Assert.Equal(32d / 192d, result.Outputs["clippedHighAddedRatio"].Require<double>("clippedHighAddedRatio"), 4);
+        Assert.Equal(0.5d, result.Outputs["clippedLowRatioAfter"].Require<double>("clippedLowRatioAfter"), 4);
+        Assert.Equal(32d / 192d, Convert.ToDouble(result.Summary["clippedHighRatio"]), 4);
+        Assert.Equal(32L, Convert.ToInt64(result.Summary["clippedHighAddedPixels"]));
+    }
+
+    [Fact]
+    public async Task WhiteBalance_WhitePatch_UsesTheSameReferencePixelsForAllChannels()
+    {
+        using var source = new Mat(16, 16, MatType.CV_8UC3, new Scalar(200, 80, 80));
+        Cv2.Rectangle(source, new Rect(8, 0, 8, 16), new Scalar(20, 80, 180), -1);
+
+        var result = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) }),
+            Def("image.whiteBalance", """{"mode":"whitePatch","percentile":99,"preserveBrightness":false}"""),
+            CancellationToken.None);
+
+        // 旧实现逐通道取 99 分位会把红色参考取到暗区物体的 180，这里必须都来自同一批最亮像素 (200,80,80)。
+        Assert.Equal(1d, result.Outputs["gainB"].Require<double>("gainB"), 3);
+        Assert.Equal(2.5d, result.Outputs["gainG"].Require<double>("gainG"), 3);
+        Assert.Equal(2.5d, result.Outputs["gainR"].Require<double>("gainR"), 3);
+        Assert.Equal(256L, result.Outputs["validSamplePixels"].Require<long>("validSamplePixels"));
+    }
+
+    [Fact]
+    public async Task WhiteBalance_GrayWorld_ExcludesDarkAndSaturatedPixels()
+    {
+        using var source = new Mat(16, 16, MatType.CV_8UC3, Scalar.All(0));
+        Cv2.Rectangle(source, new Rect(4, 4, 8, 8), new Scalar(100, 120, 140), -1);
+        Cv2.Rectangle(source, new Rect(0, 0, 4, 4), new Scalar(255, 255, 255), -1);
+
+        var result = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) }),
+            Def("image.whiteBalance", """{"mode":"grayWorld","preserveBrightness":true}"""),
+            CancellationToken.None);
+
+        Assert.Equal(64L, result.Outputs["validSamplePixels"].Require<long>("validSamplePixels"));
+        Assert.Equal(176L, Convert.ToInt64(result.Summary["excludedDarkPixels"]));
+        Assert.Equal(16L, Convert.ToInt64(result.Summary["excludedSaturatedPixels"]));
+        Assert.True(result.Outputs["qualityPassed"].Require<bool>("qualityPassed"));
+        Assert.Equal(1.2d, result.Outputs["gainB"].Require<double>("gainB"), 3);
+        Assert.Equal(1d, result.Outputs["gainG"].Require<double>("gainG"), 3);
+        Assert.Equal(120d / 140d, result.Outputs["gainR"].Require<double>("gainR"), 3);
+    }
+
+    [Fact]
+    public async Task WhiteBalance_ManualAndLockedGains_AreAppliedAsIsAndReproducePreview()
+    {
+        using var flat = FlatBgr(100, 100, 100, 16);
+        var manual = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(flat.Clone())) }),
+            Def("image.whiteBalance", """{"mode":"manual","manualB":2,"manualG":1.5,"manualR":1,"preserveBrightness":true}"""),
+            CancellationToken.None);
+        Assert.Equal(2d, manual.Outputs["inputGainB"].Require<double>("inputGainB"), 4);
+        Assert.Equal(2d, manual.Outputs["gainB"].Require<double>("gainB"), 4);
+        Assert.False(Convert.ToBoolean(manual.Summary["preserveApplied"]));
+        using (var manualImage = manual.Outputs["image"].Require<VisionImage>("image"))
+        {
+            Cv2.Split(manualImage.Mat, out var channels);
+            try
+            {
+                Assert.InRange(Cv2.Mean(channels[0]).Val0, 199, 201);
+                Assert.InRange(Cv2.Mean(channels[1]).Val0, 149, 151);
+                Assert.InRange(Cv2.Mean(channels[2]).Val0, 99, 101);
+            }
+            finally { foreach (var channel in channels) channel.Dispose(); }
+        }
+
+        // 先用白块 + 保持亮度预览，再把实际应用增益锁定；锁定模式必须逐字节复现预览且不二次缩放。
+        using var colored = FlatBgr(100, 150, 200);
+        var preview = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(colored.Clone())) }),
+            Def("image.whiteBalance", """{"mode":"whitePatch","preserveBrightness":true}"""),
+            CancellationToken.None);
+        var gainB = preview.Outputs["gainB"].Require<double>("gainB");
+        var gainG = preview.Outputs["gainG"].Require<double>("gainG");
+        var gainR = preview.Outputs["gainR"].Require<double>("gainR");
+        Assert.Equal(1.5d, gainB, 3);
+        Vec3b[] previewPixels;
+        using (var previewImage = preview.Outputs["image"].Require<VisionImage>("image"))
+        {
+            previewImage.Mat.GetArray(out previewPixels);
+        }
+
+        var locked = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(colored.Clone())) }),
+            Def("image.whiteBalance", $$"""{"mode":"locked","lockedB":{{gainB}},"lockedG":{{gainG}},"lockedR":{{gainR}},"preserveBrightness":true}"""),
+            CancellationToken.None);
+        Assert.Equal(gainB, locked.Outputs["inputGainB"].Require<double>("inputGainB"), 6);
+        Assert.Equal(gainB, locked.Outputs["gainB"].Require<double>("gainB"), 6);
+        Assert.Equal(gainG, locked.Outputs["gainG"].Require<double>("gainG"), 6);
+        Assert.Equal(gainR, locked.Outputs["gainR"].Require<double>("gainR"), 6);
+        Assert.False(Convert.ToBoolean(locked.Summary["preserveApplied"]));
+        using var lockedImage = locked.Outputs["image"].Require<VisionImage>("image");
+        lockedImage.Mat.GetArray(out Vec3b[] lockedPixels);
+        Assert.Equal(previewPixels, lockedPixels);
+    }
+
+    [Fact]
+    public async Task WhiteBalance_QualityGate_ReportsOrFailsOnInsufficientOrExcessiveSamples()
+    {
+        using var sparse = new Mat(16, 16, MatType.CV_8UC3, Scalar.All(0));
+        Cv2.Rectangle(sparse, new Rect(0, 0, 2, 2), new Scalar(100, 100, 100), -1);
+        var reported = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(sparse.Clone())) }),
+            Def("image.whiteBalance", """{"mode":"grayWorld"}"""), CancellationToken.None);
+        Assert.False(reported.Outputs["qualityPassed"].Require<bool>("qualityPassed"));
+        Assert.True(reported.Outputs["qualityViolationCount"].Require<long>("qualityViolationCount") >= 2);
+        var reportedDiagnostics = reported.Outputs["diagnostics"].Require<string>("diagnostics");
+        Assert.Contains("validSamplePixels 4", reportedDiagnostics);
+        Assert.Contains("minValidPixels 64", reportedDiagnostics);
+
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new WhiteBalanceNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(sparse.Clone())) }),
+                Def("image.whiteBalance", """{"mode":"grayWorld","qualityPolicy":"fail"}"""), CancellationToken.None));
+        Assert.Contains("image.whiteBalance.qualityGateFailed", rejected.Message);
+        Assert.Contains("validSamplePixels", rejected.Message);
+
+        using var reddish = FlatBgr(10, 100, 100);
+        var excessive = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(reddish.Clone())) }),
+            Def("image.whiteBalance", """{"mode":"grayWorld"}"""), CancellationToken.None);
+        Assert.False(excessive.Outputs["qualityPassed"].Require<bool>("qualityPassed"));
+        var excessiveDiagnostics = excessive.Outputs["diagnostics"].Require<string>("diagnostics");
+        Assert.Contains("required gain B 7", excessiveDiagnostics);
+        Assert.Contains("outside [0.25, 4]", excessiveDiagnostics);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new WhiteBalanceNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(reddish.Clone())) }),
+                Def("image.whiteBalance", """{"mode":"grayWorld","qualityPolicy":"fail"}"""), CancellationToken.None));
     }
 
     // ── 质量指标 ────────────────────────────────────────────────────

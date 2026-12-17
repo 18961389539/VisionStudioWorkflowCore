@@ -2,6 +2,7 @@
  * ImageViewer 的 Konva 图形组件与图像加载 Hook；纯几何计算统一来自 ./imageViewerGeometry。
  */
 import type { Point, CaliperDiagnosticSelection } from './imageViewerTypes';
+import type { CropGuide } from '../domain/cropGuide';
 import type { VisionOverlay, VisionRoi, VisionRoiBrushStroke } from '../domain/types';
 import { memo, useEffect, useState } from 'react';
 import { Arrow, Circle, Group, Line, Rect, Shape, Text } from 'react-konva';
@@ -120,6 +121,42 @@ export function RoiShape({ roi, scale, draft = false }: { roi?: VisionRoi; scale
   if (roi.type === 'Brush') return <BrushRoiShape strokes={roi.strokes} stroke={stroke} />;
   const previewPoints = polygonPreviewPoints(roi.points);
   return <Line listening={false} points={flatten(previewPoints)} closed={roi.points.length >= 3 && !draft} stroke={stroke} strokeWidth={sw} dash={[7 / scale, 4 / scale]} />;
+}
+
+export function CropGuideShape({ guide, scale, imageWidth, imageHeight }: {
+  guide: CropGuide; scale: number; imageWidth: number; imageHeight: number;
+}) {
+  const actual = guide.actual;
+  const labelFont = 12 / scale;
+  const lineHeight = 16 / scale;
+  const anchorX = actual.width > 0 ? actual.x : 0;
+  const anchorY = actual.height > 0 ? actual.y : 0;
+  const labels = [
+    guide.labels?.actual ? { text: guide.labels.actual, color: '#52c41a' } : undefined,
+    guide.labels?.clipped ? { text: guide.labels.clipped, color: '#d46b08' } : undefined,
+    guide.labels?.padded ? { text: guide.labels.padded, color: '#531dab' } : undefined
+  ].filter((item): item is { text: string; color: string } => Boolean(item));
+  const labelX = (label: string) => Math.max(4 / scale,
+    Math.min(anchorX + 4 / scale, imageWidth - label.length * labelFont * 0.62 - 4 / scale));
+  const labelY = (index: number) => Math.max(4 / scale,
+    Math.min(anchorY + 4 / scale + index * lineHeight, imageHeight - (labels.length - index) * lineHeight - 4 / scale));
+  return <Group listening={false}>
+    {guide.clippedRects.map((rect, index) => <Rect key={`clipped-${index}`} name="crop-clipped-region"
+      x={rect.x} y={rect.y} width={rect.width} height={rect.height}
+      fill="rgba(250, 173, 20, 0.30)" stroke="#faad14" strokeWidth={1.5 / scale} dash={[5 / scale, 3 / scale]} />)}
+    {guide.paddedRects.map((rect, index) => <Rect key={`padded-${index}`} name="crop-padded-region"
+      x={rect.x} y={rect.y} width={rect.width} height={rect.height}
+      fill="rgba(114, 46, 209, 0.22)" stroke="#722ed1" strokeWidth={1.5 / scale} dash={[5 / scale, 3 / scale]} />)}
+    {guide.output && (guide.output.width !== actual.width || guide.output.height !== actual.height)
+      && <Rect name="crop-output-frame" x={guide.output.x} y={guide.output.y} width={guide.output.width} height={guide.output.height}
+        stroke="#1677ff" strokeWidth={1.5 / scale} dash={[6 / scale, 4 / scale]} />}
+    {actual.width > 0 && actual.height > 0 && <Rect name="crop-actual-frame"
+      x={actual.x} y={actual.y} width={actual.width} height={actual.height}
+      stroke="#52c41a" strokeWidth={2.5 / scale} />}
+    {labels.map((label, index) => <Text key={index} text={label.text} fill={label.color}
+      x={labelX(label.text)} y={labelY(index)}
+      fontSize={labelFont} stroke="#ffffff" strokeWidth={3 / scale} fillAfterStrokeEnabled />)}
+  </Group>;
 }
 
 /** 选区控制点：大型多边形均匀抽样，避免编辑复杂 ROI 时创建数十万个控制点。 */

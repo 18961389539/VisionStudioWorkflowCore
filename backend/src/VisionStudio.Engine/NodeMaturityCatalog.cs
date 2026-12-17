@@ -35,9 +35,7 @@ public static class NodeMaturityCatalog
         new Dictionary<string, Declaration>(StringComparer.OrdinalIgnoreCase)
         {
             ["feature.centerline"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
-            ["contour.repair"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
-            ["contour.mergeCircular"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
-            ["contour.mergeLinear"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
+            ["contour.merge"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
             ["image.inpaint"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
             ["defect.localTexture"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
             ["measure.textureEntropy"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
@@ -83,6 +81,9 @@ public static class NodeMaturityCatalog
 
             ["match.feature"] = new(NodeMaturity.Preview,
                 "目录长描述自述 single-target：只取首个一致变换，不做旋转训练的多目标搜索（多目标用 match.shape）。"),
+
+            ["measure.metrologyModel"] = new(NodeMaturity.Preview,
+                "平面投影口径：圆柱度、平面度和全跳动按二维截面计算，不能替代三坐标计量报告。"),
 
             ["measure.gear"] = new(NodeMaturity.Preview,
                 "纯算量节点（无图像输入）：只做直齿轮，螺旋角按 0，变位系数限 ±2（docs/measurement-gap-nodes.md）。"),

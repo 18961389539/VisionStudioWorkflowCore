@@ -216,6 +216,41 @@ public sealed class RegionFromColorRangeNode : IVisionNodeExecutor
     }
 }
 
+/// <summary>轮廓合并别名（2026-12-17 合并）：旧类型 → contour.merge 的 mode 取值。</summary>
+public sealed class ContourRepairNode : IVisionNodeExecutor
+{
+    public string Type => "contour.repair";
+
+    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken) =>
+        ContourMergeAlias.Execute("repair", context, node, cancellationToken);
+}
+
+public sealed class LinearMergeNode : IVisionNodeExecutor
+{
+    public string Type => "contour.mergeLinear";
+
+    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken) =>
+        ContourMergeAlias.Execute("linear", context, node, cancellationToken);
+}
+
+public sealed class CircularMergeNode : IVisionNodeExecutor
+{
+    public string Type => "contour.mergeCircular";
+
+    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken) =>
+        ContourMergeAlias.Execute("circular", context, node, cancellationToken);
+}
+
+internal static class ContourMergeAlias
+{
+    public static ValueTask<NodeExecutorResult> Execute(string mode, NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (node is null) throw new InvalidOperationException("Merged contour node requires a node definition.");
+        return new ContourMergeNode().ExecuteAsync(context, AliasParameters.With(node, ("mode", mode)), cancellationToken);
+    }
+}
+
 public sealed class LargestBlobNode : IVisionNodeExecutor
 {
     public string Type => "measure.blob";

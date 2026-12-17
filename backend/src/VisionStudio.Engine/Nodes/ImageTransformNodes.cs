@@ -17,19 +17,67 @@ public sealed class ImageCropNode : IVisionNodeExecutor
         var source = context.RequireImage("image").Mat;
         if (source.Empty())
             throw new InvalidOperationException("Image crop requires a non-empty image.");
-        var roi = context.TryGetValue("roi", out var roiValue)
-            ? roiValue.Require<VisionRoi>("roi")
-            : node.GetRoi() ?? new VisionRoi(
+        var boundaryMode = node.GetString("boundaryMode", "clip").Trim().ToLowerInvariant();
+        if (boundaryMode is not ("clip" or "strict"))
+            throw new InvalidOperationException($"image.crop.invalidBoundaryMode: boundaryMode must be clip or strict, got '{boundaryMode}'.");
+        var outputMode = node.GetString("outputMode", "tight").Trim().ToLowerInvariant();
+        if (outputMode is not ("tight" or "fixed"))
+            throw new InvalidOperationException($"image.crop.invalidOutputMode: outputMode must be tight or fixed, got '{outputMode}'.");
+        var fixedOutput = outputMode == "fixed";
+        var fixedWidth = 0;
+        var fixedHeight = 0;
+        var edgePadding = true;
+        if (fixedOutput)
+        {
+            fixedWidth = ReadFixedOutputSize(node, "outputWidth", 256);
+            fixedHeight = ReadFixedOutputSize(node, "outputHeight", 256);
+            var fixedPixels = (long)fixedWidth * fixedHeight;
+            if (fixedPixels > 64_000_000)
+                throw new InvalidOperationException(
+                    $"image.crop.pixelBudgetExceeded: fixed output {fixedWidth}x{fixedHeight} needs {fixedPixels} pixels, above 64000000; reduce outputWidth or outputHeight.");
+            edgePadding = node.GetBool("edgePadding", true);
+        }
+
+        string roiSource;
+        VisionRoi roi;
+        if (context.TryGetValue("roi", out var roiValue))
+        {
+            roi = roiValue.Require<VisionRoi>("roi");
+            roiSource = "roiInput";
+        }
+        else if (node.GetRoi() is { } localRoi)
+        {
+            roi = localRoi;
+            roiSource = "roiParameter";
+        }
+        else
+        {
+            var hasLegacyBounds = HasLegacyRectangle(node);
+            roi = new VisionRoi(
                 VisionRoiType.Rectangle,
                 X: node.GetDouble("x", 0),
                 Y: node.GetDouble("y", 0),
                 Width: node.GetDouble("width", source.Width),
                 Height: node.GetDouble("height", source.Height));
+            roiSource = hasLegacyBounds ? "legacyRectangle" : "wholeImage";
+        }
         ValidateCropRoi(roi, cancellationToken);
+
+        var requested = RequestedRoiBounds(roi, cancellationToken);
+        var clippedLeft = Math.Max(0, -requested.Left);
+        var clippedTop = Math.Max(0, -requested.Top);
+        var clippedRight = Math.Max(0, requested.Right - source.Width);
+        var clippedBottom = Math.Max(0, requested.Bottom - source.Height);
+        var partiallyClipped = clippedLeft > 0 || clippedTop > 0 || clippedRight > 0 || clippedBottom > 0;
 
         var candidateBounds = CandidateRasterBounds(roi, source.Size(), cancellationToken);
         if (candidateBounds.Width <= 0 || candidateBounds.Height <= 0)
             throw NoSelectedPixels(roi, source.Size());
+        if (boundaryMode == "strict" && partiallyClipped)
+            throw new InvalidOperationException(
+                $"image.crop.roiClipped: {roi.Type} ROI bounds ({requested.Left},{requested.Top})-({requested.Right},{requested.Bottom}) exceed the input image {source.Width}x{source.Height} " +
+                $"(clipped left={clippedLeft}, top={clippedTop}, right={clippedRight}, bottom={clippedBottom} px) and boundaryMode=strict forbids partial crops.");
+
         var useLocalRaster = CanRasterizeAtOffset(roi, candidateBounds.X, candidateBounds.Y, cancellationToken);
         var rasterOriginX = useLocalRaster ? candidateBounds.X : 0;
         var rasterOriginY = useLocalRaster ? candidateBounds.Y : 0;
@@ -41,21 +89,69 @@ public sealed class ImageCropNode : IVisionNodeExecutor
         if (selectedPixels == 0)
             throw NoSelectedPixels(roi, source.Size());
         var bounds = new Rect(rasterOriginX + localBounds.X, rasterOriginY + localBounds.Y, localBounds.Width, localBounds.Height);
+        if (fixedOutput && (bounds.Width > fixedWidth || bounds.Height > fixedHeight))
+            throw new InvalidOperationException(
+                $"image.crop.fixedSizeTooSmall: fixed output {fixedWidth}x{fixedHeight} is smaller than the tight crop {bounds.Width}x{bounds.Height}; enlarge outputWidth/outputHeight or shrink the ROI (scaling is never implicit).");
+
+        var outputWidth = fixedOutput ? fixedWidth : bounds.Width;
+        var outputHeight = fixedOutput ? fixedHeight : bounds.Height;
+        var availableWidth = fixedOutput ? Math.Min(outputWidth, Math.Max(0, source.Width - bounds.X)) : bounds.Width;
+        var availableHeight = fixedOutput ? Math.Min(outputHeight, Math.Max(0, source.Height - bounds.Y)) : bounds.Height;
+        var paddingRight = fixedOutput ? outputWidth - availableWidth : 0;
+        var paddingBottom = fixedOutput ? outputHeight - availableHeight : 0;
+        var paddedPixels = fixedOutput
+            ? (long)outputWidth * outputHeight - (long)availableWidth * availableHeight
+            : 0;
+        if (fixedOutput && !edgePadding && paddedPixels > 0)
+            throw new InvalidOperationException(
+                $"image.crop.paddingRequired: fixed output {outputWidth}x{outputHeight} at origin ({bounds.X},{bounds.Y}) needs {paddingRight} px right padding and {paddingBottom} px bottom padding outside the {source.Width}x{source.Height} image; enable edgePadding or reduce the fixed output size.");
+
         cancellationToken.ThrowIfCancellationRequested();
-        using var sourceCrop = new Mat(source, bounds);
-        var croppedImage = new Mat(sourceCrop.Rows, sourceCrop.Cols, sourceCrop.Type(), Scalar.All(0));
-        var maskImage = cropMask.Clone();
+        var croppedImage = new Mat(outputHeight, outputWidth, source.Type(), Scalar.All(0));
+        var maskImage = new Mat(outputHeight, outputWidth, cropMask.Type(), Scalar.All(0));
         try
         {
             // 非矩形 ROI 输出紧包围框；区域外清零。BGRA 输入会同时得到透明外区。
             cancellationToken.ThrowIfCancellationRequested();
-            sourceCrop.CopyTo(croppedImage, cropMask);
+            using (var maskTarget = new Mat(maskImage, new Rect(0, 0, bounds.Width, bounds.Height)))
+                cropMask.CopyTo(maskTarget);
+            if (!fixedOutput)
+            {
+                using var sourceCrop = new Mat(source, bounds);
+                sourceCrop.CopyTo(croppedImage, cropMask);
+            }
+            else if (roi.Type == VisionRoiType.Rectangle)
+            {
+                // 固定尺寸窗口从裁剪原点向右下延伸；窗口内仍落在源图里的像素按真实像素保留，
+                // 超出源图的部分补零，并在 roiMask 中保持 0（无效）。
+                if (availableWidth > 0 && availableHeight > 0)
+                {
+                    using var sourceRegion = new Mat(source, new Rect(bounds.X, bounds.Y, availableWidth, availableHeight));
+                    using var targetRegion = new Mat(croppedImage, new Rect(0, 0, availableWidth, availableHeight));
+                    sourceRegion.CopyTo(targetRegion);
+                    using var validMask = new Mat(maskImage, new Rect(0, 0, availableWidth, availableHeight));
+                    validMask.SetTo(Scalar.All(255));
+                }
+            }
+            else
+            {
+                using var sourceCrop = new Mat(source, bounds);
+                using var targetRegion = new Mat(croppedImage, new Rect(0, 0, bounds.Width, bounds.Height));
+                sourceCrop.CopyTo(targetRegion, cropMask);
+            }
             cancellationToken.ThrowIfCancellationRequested();
             var croppedRoi = TranslateRoiToCrop(roi, bounds.X, bounds.Y, cancellationToken);
             var cropDiag = CoordinateValidation.Diagnostics(Type,
                 ("sourceWidth", source.Width), ("sourceHeight", source.Height),
-                ("x", bounds.X), ("y", bounds.Y), ("width", bounds.Width), ("height", bounds.Height),
-                ("roiType", roi.Type.ToString()), ("roiX", roi.X), ("roiY", roi.Y), ("roiWidth", roi.Width), ("roiHeight", roi.Height),
+                ("x", bounds.X), ("y", bounds.Y), ("width", outputWidth), ("height", outputHeight),
+                ("tightWidth", bounds.Width), ("tightHeight", bounds.Height),
+                ("roiType", roi.Type.ToString()), ("roiSource", roiSource), ("roiX", roi.X), ("roiY", roi.Y), ("roiWidth", roi.Width), ("roiHeight", roi.Height),
+                ("requestedX", requested.Left), ("requestedY", requested.Top),
+                ("requestedWidth", requested.Right - requested.Left), ("requestedHeight", requested.Bottom - requested.Top),
+                ("partiallyClipped", partiallyClipped),
+                ("clippedLeft", clippedLeft), ("clippedTop", clippedTop), ("clippedRight", clippedRight), ("clippedBottom", clippedBottom),
+                ("boundaryMode", boundaryMode), ("outputMode", outputMode), ("outputWidth", outputWidth), ("outputHeight", outputHeight),
+                ("edgePadding", edgePadding), ("paddingRight", paddingRight), ("paddingBottom", paddingBottom), ("paddedPixels", paddedPixels),
                 ("requestedRoi", System.Text.Json.JsonSerializer.Serialize(roi)),
                 ("selectedPixels", selectedPixels), ("coordinateConvention", "pixel centers; crop bounds are half-open [x,x+width)"),
                 ("boundaryRounding", "rectangle ceil(left/top), ceil(right/bottom); circle/polygon/brush nearest plus antialias padding"),
@@ -77,9 +173,20 @@ public sealed class ImageCropNode : IVisionNodeExecutor
                 },
                 new Dictionary<string, object?>
                 {
-                    ["x"] = bounds.X, ["y"] = bounds.Y, ["width"] = bounds.Width, ["height"] = bounds.Height,
+                    ["x"] = bounds.X, ["y"] = bounds.Y, ["width"] = outputWidth, ["height"] = outputHeight,
                     ["cropOriginX"] = bounds.X, ["cropOriginY"] = bounds.Y,
-                    ["roiType"] = roi.Type.ToString(), ["selectedPixels"] = selectedPixels, ["diagnostics"] = cropDiag
+                    ["tightWidth"] = bounds.Width, ["tightHeight"] = bounds.Height,
+                    ["roiType"] = roi.Type.ToString(), ["roiSource"] = roiSource,
+                    ["requestedX"] = requested.Left, ["requestedY"] = requested.Top,
+                    ["requestedWidth"] = requested.Right - requested.Left, ["requestedHeight"] = requested.Bottom - requested.Top,
+                    ["partiallyClipped"] = partiallyClipped,
+                    ["clippedLeft"] = clippedLeft, ["clippedTop"] = clippedTop, ["clippedRight"] = clippedRight, ["clippedBottom"] = clippedBottom,
+                    ["boundaryMode"] = boundaryMode, ["outputMode"] = outputMode,
+                    ["outputWidth"] = outputWidth, ["outputHeight"] = outputHeight,
+                    ["edgePadding"] = edgePadding, ["paddingRight"] = paddingRight, ["paddingBottom"] = paddingBottom,
+                    ["paddedPixels"] = paddedPixels,
+                    ["sourceWidth"] = source.Width, ["sourceHeight"] = source.Height,
+                    ["selectedPixels"] = selectedPixels, ["diagnostics"] = cropDiag
                 }));
         }
         catch
@@ -87,6 +194,109 @@ public sealed class ImageCropNode : IVisionNodeExecutor
             croppedImage.Dispose();
             maskImage.Dispose();
             throw;
+        }
+    }
+
+    private static int ReadFixedOutputSize(NodeDefinition node, string name, int fallback)
+    {
+        if (node.Parameters is null || !node.Parameters.TryGetValue(name, out var value)
+            || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return fallback;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number is >= 1 and <= 16384)
+            return number;
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            var text = value.GetString()?.Trim();
+            if (string.IsNullOrEmpty(text)) return fallback;
+            if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed is >= 1 and <= 16384)
+                return parsed;
+            throw new InvalidOperationException($"image.crop.invalidOutputSize: {name} must be an integer between 1 and 16384; got '{text}'.");
+        }
+        throw new InvalidOperationException($"image.crop.invalidOutputSize: {name} must be an integer between 1 and 16384; got {value.GetRawText()}.");
+    }
+
+    private static bool HasLegacyRectangle(NodeDefinition node)
+    {
+        if (node.Parameters is null) return false;
+        foreach (var name in new[] { "x", "y", "width", "height" })
+            if (node.Parameters.TryGetValue(name, out var value) && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+                return true;
+        return false;
+    }
+
+    private readonly record struct RoiBounds(long Left, long Top, long Right, long Bottom);
+
+    private static RoiBounds RequestedRoiBounds(VisionRoi roi, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        switch (roi.Type)
+        {
+            case VisionRoiType.Rectangle:
+            {
+                var x = roi.X!.Value;
+                var y = roi.Y!.Value;
+                var width = roi.Width!.Value;
+                var height = roi.Height!.Value;
+                return new(
+                    (long)Math.Ceiling(x), (long)Math.Ceiling(y),
+                    (long)Math.Ceiling(x + width), (long)Math.Ceiling(y + height));
+            }
+            case VisionRoiType.Circle:
+            {
+                var centerX = (long)Math.Round(roi.X!.Value);
+                var centerY = (long)Math.Round(roi.Y!.Value);
+                var radius = (long)Math.Round(roi.Radius!.Value);
+                return new(centerX - radius, centerY - radius, centerX + radius + 1, centerY + radius + 1);
+            }
+            case VisionRoiType.Polygon:
+            {
+                var points = roi.Points ?? [];
+                var minX = long.MaxValue;
+                var minY = long.MaxValue;
+                var maxX = long.MinValue;
+                var maxY = long.MinValue;
+                for (var index = 0; index < points.Count; index++)
+                {
+                    if ((index & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+                    var x = (long)Math.Round(points[index].X);
+                    var y = (long)Math.Round(points[index].Y);
+                    minX = Math.Min(minX, x); minY = Math.Min(minY, y);
+                    maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y);
+                }
+                return new(minX, minY, maxX + 1, maxY + 1);
+            }
+            case VisionRoiType.Brush:
+            {
+                var strokes = roi.Strokes ?? [];
+                var minX = long.MaxValue;
+                var minY = long.MaxValue;
+                var maxX = long.MinValue;
+                var maxY = long.MinValue;
+                var pointIndex = 0;
+                foreach (var stroke in strokes)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (stroke.Mode != VisionRoiStrokeMode.Add) continue;
+                    var thickness = Math.Clamp((int)Math.Round(stroke.Width), 1, 1024);
+                    var halfLow = thickness / 2;
+                    foreach (var point in stroke.Points)
+                    {
+                        if ((pointIndex++ & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+                        var x = (long)Math.Round(point.X);
+                        var y = (long)Math.Round(point.Y);
+                        var left = x - halfLow;
+                        var right = left + thickness;
+                        var top = y - halfLow;
+                        var bottom = top + thickness;
+                        minX = Math.Min(minX, left); minY = Math.Min(minY, top);
+                        maxX = Math.Max(maxX, right); maxY = Math.Max(maxY, bottom);
+                    }
+                }
+                if (minX == long.MaxValue) return new(0, 0, 0, 0);
+                return new(minX, minY, maxX, maxY);
+            }
+            default:
+                throw new InvalidOperationException($"Unsupported crop ROI type '{roi.Type}'.");
         }
     }
 

@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesNP: Record<string, string> = {
+  preprocessing: '预处理信息',
   passed: '判定通过',
   pixelsWithFewerReferences: '参考不足像素数',
  outlierSampleIndex: '异常样本序号',
@@ -235,4 +236,16 @@ export const portNamesNP: Record<string, string> = {
   "ppk": "端口：ppk",
   "outOfSpecCount": "端口：outOfSpecCount",
   "positionUncertainty": "位置不确定度（px）",
+  priorHits: '已确认帧数',
+  previousDeviations: '上一帧偏差',
+  profileJson: '边缘剖面 JSON',
+  polarityConsistency: '极性一致性',
+  "nearCoincidentPairCount": "近重合位姿对数",
+  "nearCoincidentPairsJson": "近重合位姿对 JSON",
+  positionStdDev: '位置标准差',
+  nestedValid: '内外轮廓嵌套有效',
+  outerContourValid: '外轮廓有效',
+  outerContourUncertainty: '外轮廓不确定度',
+  p01Thickness: '壁厚 P01',
+  p99Thickness: '壁厚 P99',
 };

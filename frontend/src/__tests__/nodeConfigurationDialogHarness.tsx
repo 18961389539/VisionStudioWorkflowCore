@@ -10,15 +10,18 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
 import NodeConfigurationDialog from '../components/NodeConfigurationDialog';
+import type { CropGuide } from '../domain/cropGuide';
 import type { NodeCatalogItem, RunResult, VisionOverlay, VisionRoi } from '../domain/types';
 
 vi.mock('../components/ImageViewer', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../components/ImageViewer')>();
   return {
     ...actual,
-    default: ({ previewUrl, showRoiTools, roiEnabled, roiTargetLabel, roi, onRoiChange, overlays = [], measurementGeometry, measurementGeometryEditable, onMeasurementGeometryChange }: {
+    default: ({ previewUrl, showRoiTools, roiEnabled, roiTargetLabel, roi, cropGuide, validMaskOverlay, onRoiChange, overlays = [], measurementGeometry, measurementGeometryEditable, onMeasurementGeometryChange }: {
       previewUrl?: string; showRoiTools?: boolean; roiEnabled: boolean; onRoiChange: (roi?: VisionRoi) => void; overlays?: VisionOverlay[];
       roi?: VisionRoi;
+      cropGuide?: CropGuide;
+      validMaskOverlay?: { label?: string; width?: number; height?: number };
       roiTargetLabel?: string;
       measurementGeometry?: { type: 'line'; start: { x: number; y: number }; end: { x: number; y: number }; profileSpan?: number; profileCount?: number; profileWidth?: number; direction?: string }
         | { type: 'circle'; center: { x: number; y: number }; radius: number; band?: number; angleStartDeg?: number; angleEndDeg?: number; profileWidth?: number; searchDirection?: string; centerEditable?: boolean; radiusEditable?: boolean };
@@ -30,7 +33,19 @@ vi.mock('../components/ImageViewer', async (importOriginal) => {
           data-x={roi && 'x' in roi ? roi.x : undefined} data-y={roi && 'y' in roi ? roi.y : undefined}
           data-width={roi && 'width' in roi ? roi.width : undefined} data-height={roi && 'height' in roi ? roi.height : undefined} />
         <span data-testid="roi-target">{roiTargetLabel}</span><span>{showRoiTools ? 'ROI 工具' : '纯图像预览'}</span>
+        <span data-testid="crop-guide" data-present={Boolean(cropGuide)} data-actual-x={cropGuide?.actual.x}
+          data-actual-y={cropGuide?.actual.y} data-actual-width={cropGuide?.actual.width} data-actual-height={cropGuide?.actual.height}
+          data-requested-width={cropGuide?.requested.width} data-requested-height={cropGuide?.requested.height}
+          data-clipped-right={cropGuide?.clipped.right} data-partially-clipped={cropGuide ? String(cropGuide.partiallyClipped) : undefined}
+          data-whole-image={cropGuide ? String(cropGuide.wholeImage) : undefined}
+          data-fixed={cropGuide ? String(cropGuide.fixed) : undefined}
+          data-output-width={cropGuide?.output?.width} data-output-height={cropGuide?.output?.height}
+          data-padded-right={cropGuide?.paddedRight} data-padded-bottom={cropGuide?.paddedBottom}>
+          {cropGuide?.labels?.actual ?? ''}|{cropGuide?.labels?.clipped ?? ''}|{cropGuide?.labels?.padded ?? ''}
+        </span>
         <span data-testid="overlay-ids">{overlays.map(overlay => overlay.id).join(',')}</span>
+        <span data-testid="valid-mask-overlay" data-label={validMaskOverlay?.label ?? ''}
+          data-width={validMaskOverlay?.width} data-height={validMaskOverlay?.height}>{validMaskOverlay?.label ?? ''}</span>
         {measurementGeometry?.type === 'circle' && <span data-testid="circle-geometry" data-center-x={measurementGeometry.center.x}
           data-center-y={measurementGeometry.center.y} data-radius={measurementGeometry.radius} data-band={measurementGeometry.band}
           data-profile-width={measurementGeometry.profileWidth}

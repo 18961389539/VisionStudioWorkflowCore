@@ -25,35 +25,35 @@ internal static class GrayMorphology
             if (emptyPolicy == "fail")
                 throw new InvalidOperationException($"{nodeType} requires a non-empty image.");
             var emptyMat = new Mat(Math.Max(1, source.Height), Math.Max(1, source.Width), MatType.CV_8UC1, Scalar.All(0));
-            var emptyDiag = CoordinateValidation.Diagnostics(nodeType,
-                ("operation", operation), ("emptyPolicy", emptyPolicy), ("emptyResult", true),
-                ("nonZeroCount", 0), ("meanIntensity", 0d), ("maxIntensity", 0d), ("minIntensity", 0d), ("stdIntensity", 0d));
-            return new NodeExecutorResult(
-                new Dictionary<string, VisionValue>
-                {
-                    ["image"] = VisionValue.Image(VisionImage.Own(emptyMat)),
-                    ["meanIntensity"] = VisionValue.Double(0), ["maxIntensity"] = VisionValue.Double(0),
-                    ["minIntensity"] = VisionValue.Double(0), ["stdIntensity"] = VisionValue.Double(0),
-                    ["nonZeroCount"] = VisionValue.Integer(0), ["diagnostics"] = VisionValue.String(emptyDiag)
-                },
-                new Dictionary<string, object?>
-                {
-                    ["operation"] = operation, ["emptyPolicy"] = emptyPolicy, ["emptyResult"] = true,
-                    ["nonZeroCount"] = 0, ["algorithmBackend"] = "jlvision", ["diagnostics"] = emptyDiag
-                });
+            var emptyStats = new MorphologyIntensityStats(0, 0, 0, 0, 0, 0, 0);
+            var emptyDiag = PreprocessP1Diagnostics.Diagnostics(nodeType, "gray-morphology",
+                [
+                    ("operation", operation), ("emptyPolicy", emptyPolicy), ("emptyResult", true),
+                    .. MorphologySupport.StatisticsDiagnosticFields(emptyStats, emptyStats, new Rect(0, 0, 0, 0), false)
+                ]);
+            var emptyOutputs = new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(emptyMat)), ["diagnostics"] = VisionValue.String(emptyDiag) };
+            var emptySummary = new Dictionary<string, object?>
+            {
+                ["operation"] = operation, ["emptyPolicy"] = emptyPolicy, ["emptyResult"] = true,
+                ["algorithmBackend"] = "jlvision", ["diagnostics"] = emptyDiag
+            };
+            MorphologySupport.AddStatisticsOutputs(emptyOutputs, emptySummary, emptyStats, emptyStats);
+            return new NodeExecutorResult(emptyOutputs, emptySummary);
         }
         if (source.Width > 16384 || source.Height > 16384)
             throw new InvalidOperationException($"{nodeType} image must be at most 16384 pixels per axis.");
         PreprocessP1Diagnostics.RequirePixelBudget(node, nodeType, source.Mat);
         if (source.Mat.Depth() != MatType.CV_8U)
-            throw new InvalidOperationException($"{nodeType} requires an 8-bit image (color is converted to gray).");
+            throw new InvalidOperationException($"{nodeType} operation '{operation}' requires an 8-bit image; color input is converted to gray, but 16-bit/float input must be converted first (e.g. image.depthScale).");
         var width = node.GetInt("kernelWidth", 15); var height = node.GetInt("kernelHeight", 15);
         if (width is < 1 or > 255 || height is < 1 or > 255 || width % 2 == 0 || height % 2 == 0)
-            throw new InvalidOperationException($"{nodeType} kernel dimensions must be odd in 1..255.");
+            throw new InvalidOperationException($"{nodeType} kernelWidth/kernelHeight must be odd integers in 1..255; received {width}x{height}. Top-hat/bottom-hat/gradient reject even kernels (binary erode/dilate/open/close adjust even sizes to odd).");
         if (width > source.Width * 2 + 1 || height > source.Height * 2 + 1)
             throw new InvalidOperationException($"{nodeType} kernel is unreasonably large for the image dimensions.");
         if (width > source.Width && height > source.Height)
             throw new InvalidOperationException($"{nodeType} kernel exceeds the image on both axes; choose a smaller structuring element.");
+        var roi = applyRoi ? PreprocessP1Diagnostics.ResolveRoi(context, node) : null;
+        using var mask = roi?.BuildMask(source.Mat.Size(), token);
         using var gray = ColorChannels.Gray(source);
         var started = Stopwatch.StartNew();
         using var first = operation switch
@@ -65,51 +65,42 @@ internal static class GrayMorphology
         using var second = operation == "gradient" ? gray.GrayErosionRect(width, height) : null;
         using var output = operation == "topHat" ? gray.SubImage(first, 1d, 0d) : first.SubImage(second ?? gray, 1d, 0d);
         token.ThrowIfCancellationRequested();
-        var outputMat = JLVisionImages.ToMat(output);
-        outputMat = PreprocessImageHelpers.ApplyRoiMask(outputMat, applyRoi ? PreprocessP1Diagnostics.ResolveRoi(context, node) : null, token);
+        var outputMat = PreprocessImageHelpers.ApplyMask(JLVisionImages.ToMat(output), mask, token);
         if (outputMat.Empty() || outputMat.Width != source.Width || outputMat.Height != source.Height)
             throw new InvalidOperationException($"{nodeType} produced an unexpected empty or resized result.");
-        var total = outputMat.Total();
-        var nonZeroCount = total > 0 ? JLVisionOperators.CountNonZero(outputMat) : 0;
-        var fgRatio = total > 0 ? (double)nonZeroCount / total : 0;
-        JLVisionOperators.MinMax(outputMat, out double minIntensity, out double maxIntensity, out Point minLoc, out Point maxLoc);
-        var meanIntensity = JLVisionOperators.Mean(outputMat, out double stdIntensity);
-        var energy = meanIntensity * total; // sum of intensities (mean * pixel count)
+        var (full, roiStats, roiBounds, roiApplied) = MorphologySupport.Measure(outputMat, mask, token);
+        JLVisionOperators.MinMax(outputMat, out _, out _, out Point minLoc, out Point maxLoc);
+        var total = (long)outputMat.Total();
+        var energy = full.Mean * total; // sum of intensities (mean * pixel count)
         var kernelArea = (long)width * height;
         var diag = PreprocessP1Diagnostics.Diagnostics(nodeType, "gray-morphology",
             [
                 .. PreprocessP1Diagnostics.DepthFields(source.Mat, outputMat, null, 1d),
                 ("processingTimeMs", started.Elapsed.TotalMilliseconds),
                 ("operation", operation), ("kernelWidth", width), ("kernelHeight", height), ("kernelArea", kernelArea),
+                ("kernelShape", "rect"), ("requestedKernelWidth", width), ("requestedKernelHeight", height),
+                ("kernelAdjusted", false), ("kernelParameterSource", "kernelWidthHeight"),
                 ("inputMode", "gray"), ("colorToGray", "BGR(A)->BT.601 gray"), ("kernelAnchor", "center"),
-                ("borderType", "JLVision native default"), ("roiOutsidePreserved", applyRoi),
-                ("statisticsIncludeRoiOutside", !applyRoi),
-                ("nonZeroRatio", fgRatio), ("nonZeroCount", nonZeroCount),
-                ("meanIntensity", meanIntensity), ("maxIntensity", maxIntensity), ("minIntensity", minIntensity), ("stdIntensity", stdIntensity),
-                ("energy", energy), ("peakX", maxLoc.X), ("peakY", maxLoc.Y), ("minX", minLoc.X), ("minY", minLoc.Y),
+                ("borderType", "JLVision native default"),
+                .. MorphologySupport.StatisticsDiagnosticFields(full, roiStats, roiBounds, roiApplied),
+                ("nonZeroRatio", full.ForegroundRatio), ("energy", energy), ("peakX", maxLoc.X), ("peakY", maxLoc.Y), ("minX", minLoc.X), ("minY", minLoc.Y),
                 ("width", outputMat.Width), ("height", outputMat.Height),
                 ("sourceWidth", source.Width), ("sourceHeight", source.Height), ("sourceChannels", source.Mat.Channels()),
-                ("emptyResult", nonZeroCount == 0)
+                ("emptyResult", full.NonZeroCount == 0)
             ]);
-        return new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
-            {
-                ["image"] = VisionValue.Image(VisionImage.Own(outputMat)),
-                ["meanIntensity"] = VisionValue.Double(meanIntensity),
-                ["maxIntensity"] = VisionValue.Double(maxIntensity),
-                ["minIntensity"] = VisionValue.Double(minIntensity),
-                ["stdIntensity"] = VisionValue.Double(stdIntensity),
-                ["nonZeroCount"] = VisionValue.Integer(nonZeroCount),
-                ["diagnostics"] = VisionValue.String(diag)
-            },
-            new Dictionary<string, object?>
-            {
-                ["operation"] = operation, ["kernelWidth"] = width, ["kernelHeight"] = height, ["kernelArea"] = kernelArea,
-                ["meanIntensity"] = meanIntensity, ["maxIntensity"] = maxIntensity, ["minIntensity"] = minIntensity,
-                ["stdIntensity"] = stdIntensity, ["nonZeroCount"] = nonZeroCount, ["nonZeroRatio"] = fgRatio,
-                ["energy"] = energy, ["peakX"] = maxLoc.X, ["peakY"] = maxLoc.Y, ["emptyResult"] = nonZeroCount == 0,
-                ["algorithmBackend"] = "jlvision", ["diagnostics"] = diag
-            });
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["image"] = VisionValue.Image(VisionImage.Own(outputMat)),
+            ["diagnostics"] = VisionValue.String(diag)
+        };
+        var summary = new Dictionary<string, object?>
+        {
+            ["operation"] = operation, ["kernelWidth"] = width, ["kernelHeight"] = height, ["kernelArea"] = kernelArea,
+            ["nonZeroRatio"] = full.ForegroundRatio, ["energy"] = energy, ["peakX"] = maxLoc.X, ["peakY"] = maxLoc.Y,
+            ["emptyResult"] = full.NonZeroCount == 0, ["algorithmBackend"] = "jlvision", ["diagnostics"] = diag
+        };
+        MorphologySupport.AddStatisticsOutputs(outputs, summary, full, roiStats);
+        return new NodeExecutorResult(outputs, summary);
     }
 }
 

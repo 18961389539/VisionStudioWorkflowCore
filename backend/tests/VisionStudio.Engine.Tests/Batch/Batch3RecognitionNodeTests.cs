@@ -422,6 +422,291 @@ public sealed class Batch3RecognitionNodeTests
         Assert.Contains("does not exist", ex.Message);
     }
 
+    [Fact]
+    public async Task DetectionReportsStructuredDecisionAndPreprocessingMapping()
+    {
+        using var source = new Mat(40, 60, MatType.CV_8UC3, Scalar.All(128));
+        var result = await RunOnnx(new OnnxDetectionNode(), "inference.detection", TinyModels.Detection,
+            source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.4, labels = "bolt,nut,screw" });
+        Assert.True(result.Outputs["found"].Require<bool>("found"));
+        Assert.Equal("ok", result.Outputs["reason"].Require<string>("reason"));
+        Assert.Equal(1, Convert.ToInt32(result.Outputs["preNmsCount"].Require<long>("preNmsCount")));
+        using var classCounts = JsonDocument.Parse(result.Outputs["classCounts"].Require<string>("classCounts"));
+        Assert.Equal(1, classCounts.RootElement.GetProperty("2").GetInt32());
+        using var best = JsonDocument.Parse(result.Outputs["bestDetection"].Require<string>("bestDetection"));
+        Assert.Equal("screw", best.RootElement.GetProperty("className").GetString());
+        Assert.Equal(30d, best.RootElement.GetProperty("centerX").GetDouble(), 1);
+        Assert.Equal(20d, best.RootElement.GetProperty("centerY").GetDouble(), 1);
+        Assert.Equal(600d, best.RootElement.GetProperty("area").GetDouble(), 1);
+        using var preprocess = JsonDocument.Parse(result.Outputs["preprocessing"].Require<string>("preprocessing"));
+        Assert.Equal("stretch", preprocess.RootElement.GetProperty("preprocessMode").GetString());
+        Assert.Equal("nchw", preprocess.RootElement.GetProperty("tensorLayout").GetString());
+        Assert.Equal("BGR", preprocess.RootElement.GetProperty("channelOrder").GetString());
+        Assert.Equal(114d, preprocess.RootElement.GetProperty("padValue").GetDouble());
+        Assert.Equal(8d / 60d, preprocess.RootElement.GetProperty("scaleX").GetDouble(), 6);
+        Assert.Equal(8d / 40d, preprocess.RootElement.GetProperty("scaleY").GetDouble(), 6);
+        Assert.Equal(0d, preprocess.RootElement.GetProperty("padX").GetDouble(), 6);
+        Assert.Equal(0d, preprocess.RootElement.GetProperty("padY").GetDouble(), 6);
+        Assert.Equal(4, preprocess.RootElement.GetProperty("inputShape").GetArrayLength());
+        Assert.Equal(3, preprocess.RootElement.GetProperty("inputShape")[1].GetInt32());
+        using var resultJson = JsonDocument.Parse(result.Outputs["result"].Require<string>("result"));
+        Assert.True(resultJson.RootElement.GetProperty("found").GetBoolean());
+        Assert.Equal("ok", resultJson.RootElement.GetProperty("reason").GetString());
+        Assert.Equal(1, resultJson.RootElement.GetProperty("detections").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task DetectionClassRulesGateCountAndArea()
+    {
+        using var source = new Mat(40, 60, MatType.CV_8UC3, Scalar.All(128));
+        var failingRule = await RunOnnx(new OnnxDetectionNode(), "inference.detection", TinyModels.Detection,
+            source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.4, classRules = "{\"rules\":[{\"classId\":2,\"minCount\":2}]}" });
+        Assert.False(failingRule.Outputs["found"].Require<bool>("found"));
+        Assert.Equal("class-count-below-min", failingRule.Outputs["reason"].Require<string>("reason"));
+        using (var counts = JsonDocument.Parse(failingRule.Outputs["classCounts"].Require<string>("classCounts")))
+            Assert.Equal(1, counts.RootElement.GetProperty("2").GetInt32());
+
+        var belowMinCount = await RunOnnx(new OnnxDetectionNode(), "inference.detection", TinyModels.Detection,
+            source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.4, minDetectionCount = 2 });
+        Assert.False(belowMinCount.Outputs["found"].Require<bool>("found"));
+        Assert.Equal("below-min-count", belowMinCount.Outputs["reason"].Require<string>("reason"));
+
+        var areaFiltered = await RunOnnx(new OnnxDetectionNode(), "inference.detection", TinyModels.Detection,
+            source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.4, minAreaPx = 1000 });
+        Assert.Equal(0, Convert.ToInt32(areaFiltered.Outputs["count"].Require<long>("count")));
+        Assert.False(areaFiltered.Outputs["found"].Require<bool>("found"));
+        Assert.Equal("no-detections", areaFiltered.Outputs["reason"].Require<string>("reason"));
+        Assert.Equal(1, Convert.ToInt32(areaFiltered.Summary["filteredByArea"]));
+        Assert.Equal(0, Convert.ToInt32(areaFiltered.Summary["filteredByConfidence"]));
+
+        var classThreshold = await RunOnnx(new OnnxDetectionNode(), "inference.detection", TinyModels.Detection,
+            source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.1, classRules = "{\"rules\":[{\"classId\":2,\"minConfidence\":0.9}]}" });
+        Assert.Equal(0, Convert.ToInt32(classThreshold.Outputs["count"].Require<long>("count")));
+        Assert.Equal(1, Convert.ToInt32(classThreshold.Summary["filteredByConfidence"]));
+    }
+
+    [Fact]
+    public async Task DetectionReportsStableReasonCodes()
+    {
+        using var source = new Mat(40, 60, MatType.CV_8UC3, Scalar.All(128));
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { modelPath = "Z:\\missing-detection-model.onnx" }));
+        Assert.StartsWith("[model-not-found]", missing.Message);
+        var layout = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, nmsVariant = "bogus" }));
+        Assert.StartsWith("[invalid-parameters]", layout.Message);
+        var sizeMismatch = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 16, inputHeight = 8 }));
+        Assert.StartsWith("[input-shape-mismatch]", sizeMismatch.Message);
+        var labelMismatch = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.4, labels = "bolt,nut" }));
+        Assert.StartsWith("[label-count-mismatch]", labelMismatch.Message);
+        var rules = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, classRules = "{bad json" }));
+        Assert.StartsWith("[invalid-class-rules]", rules.Message);
+    }
+
+    [Fact]
+    public void DetectionRulesResolveLabelsAndRejectInvalidThresholds()
+    {
+        var rules = DetectionRules.Parse("{\"rules\":[{\"label\":\"screw\",\"minConfidence\":0.6,\"minAreaPx\":100,\"minCount\":4,\"maxCount\":4}]}", ["bolt", "nut", "screw"]);
+        Assert.Equal(0.6, rules.ConfidenceThreshold(2, 0.25));
+        Assert.Equal(0.25, rules.ConfidenceThreshold(0, 0.25));
+        Assert.False(rules.AcceptsArea(2, 50, 0, 0));
+        Assert.True(rules.AcceptsArea(0, 50, 0, 0));
+        Assert.Throws<InvalidOperationException>(() => DetectionRules.Parse("{\"rules\":[{\"classId\":1,\"minConfidence\":0.2,\"maxCount\":1,\"minCount\":2}]}", []));
+        Assert.Throws<InvalidOperationException>(() => DetectionRules.Parse("{\"rules\":[{\"label\":\"missing\"}]}", ["bolt"]));
+        Assert.Throws<InvalidOperationException>(() => DetectionRules.Parse("{\"rules\":[{\"classId\":0},{\"classId\":0}]}", []));
+        Assert.Throws<InvalidOperationException>(() => DetectionRules.Parse("{\"rules\":[{\"classId\":0,\"minConfidence\":1.2}]}", []));
+    }
+
+    [Fact]
+    public void DetectionRulesGateSpacingAndCounts()
+    {
+        var rules = DetectionRules.Parse("{\"rules\":[{\"classId\":0,\"minCount\":1,\"maxCount\":2}]}", []);
+        var close = new List<DetectionBox>
+        {
+            new(0, 0, 10, 10, 0.9, 0, 0, 0, 10, 10, 0.2),
+            new(12, 0, 22, 10, 0.8, 0, 12, 0, 22, 10, 0.2)
+        };
+        var (found, reason, failures) = rules.Evaluate(close, 0, 15);
+        Assert.False(found);
+        Assert.Equal("spacing-violation", reason);
+        Assert.Single(failures);
+        var (ok, okReason, _) = rules.Evaluate(close, 2, 10);
+        Assert.True(ok);
+        Assert.Equal("ok", okReason);
+        var three = new List<DetectionBox>(close) { new(30, 0, 40, 10, 0.7, 0, 30, 0, 40, 10, 0.2) };
+        var (tooMany, tooManyReason, _) = rules.Evaluate(three, 0, 0);
+        Assert.False(tooMany);
+        Assert.Equal("class-count-above-max", tooManyReason);
+        var (emptyFound, emptyReason, _) = DetectionRules.Empty.Evaluate([], 0, 0);
+        Assert.False(emptyFound);
+        Assert.Equal("no-detections", emptyReason);
+    }
+
+    [Fact]
+    public void DetectionPostprocessSupportsNmsVariantsAndSorting()
+    {
+        static DetectionBox Box(double left, double top, double right, double bottom, double score, int classId, double gate = 0.25) =>
+            new(left, top, right, bottom, score, classId, left, top, right, bottom, gate);
+
+        var sameClass = new List<DetectionBox> { Box(0, 0, 10, 10, 0.9, 0), Box(2, 0, 12, 10, 0.8, 0) };
+        var greedyClassAware = DetectionPostprocess.Suppress(sameClass, 10, true, "greedy", false, 0.45, 0.5, CancellationToken.None);
+        Assert.Single(greedyClassAware.Kept);
+        Assert.Equal(1, greedyClassAware.PostNmsCount);
+
+        var crossClass = new List<DetectionBox> { Box(0, 0, 10, 10, 0.9, 0), Box(2, 0, 12, 10, 0.8, 1) };
+        Assert.Equal(2, DetectionPostprocess.Suppress(crossClass, 10, true, "greedy", false, 0.45, 0.5, CancellationToken.None).Kept.Count);
+        Assert.Single(DetectionPostprocess.Suppress(crossClass, 10, true, "greedy", true, 0.45, 0.5, CancellationToken.None).Kept);
+
+        var soft = DetectionPostprocess.Suppress(sameClass, 10, true, "soft", false, 0.5, 0.5, CancellationToken.None);
+        Assert.Equal(2, soft.Kept.Count);
+        Assert.Equal(0.8 * Math.Exp(-(80d / 120d) * (80d / 120d) / 0.5), soft.Kept[1].Score, 6);
+        var softGate = new List<DetectionBox> { Box(0, 0, 10, 10, 0.9, 0, 0.4), Box(2, 0, 12, 10, 0.8, 0, 0.4) };
+        Assert.Single(DetectionPostprocess.Suppress(softGate, 10, true, "soft", false, 0.5, 0.5, CancellationToken.None).Kept);
+
+        // IoU=0.667: greedy suppresses at 0.66, DIoU (0.667-4/244=0.650) keeps.
+        Assert.Equal(0.666667, DetectionPostprocess.IoU(sameClass[0], sameClass[1]), 5);
+        Assert.True(DetectionPostprocess.Diou(sameClass[0], sameClass[1]) < DetectionPostprocess.IoU(sameClass[0], sameClass[1]));
+        Assert.True(DetectionPostprocess.Ciou(sameClass[0], sameClass[1]) <= DetectionPostprocess.Diou(sameClass[0], sameClass[1]) + 1e-12);
+        Assert.Single(DetectionPostprocess.Suppress(sameClass, 10, true, "greedy", false, 0.66, 0.5, CancellationToken.None).Kept);
+        Assert.Equal(2, DetectionPostprocess.Suppress(sameClass, 10, true, "diou", false, 0.66, 0.5, CancellationToken.None).Kept.Count);
+        Assert.Equal(2, DetectionPostprocess.Suppress(sameClass, 10, true, "ciou", false, 0.66, 0.5, CancellationToken.None).Kept.Count);
+
+        var boxes = new List<DetectionBox>
+        {
+            Box(0, 0, 10, 10, 0.5, 1),
+            Box(20, 0, 40, 10, 0.9, 0),
+            Box(60, 0, 70, 10, 0.9, 2)
+        };
+        Assert.Equal(0, DetectionPostprocess.Sort(boxes, "area", "desc")[0].ClassId);
+        Assert.Equal(1, DetectionPostprocess.Sort(boxes, "centerx", "asc")[0].ClassId);
+        Assert.Equal(0, DetectionPostprocess.Sort(boxes, "score", "desc")[0].ClassId); // 0.9 tie -> tie-breaker classId ascending
+        Assert.Equal(2, DetectionPostprocess.Sort(boxes, "classid", "desc")[0].ClassId);
+    }
+
+    [Fact]
+    public async Task DetectionP1ReportsExecutionTimingAndModelMetadata()
+    {
+        using var source = new Mat(40, 60, MatType.CV_8UC3, Scalar.All(128));
+        var result = await RunOnnx(new OnnxDetectionNode(), "inference.detection", TinyModels.Detection,
+            source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.4, labels = "bolt,nut,screw",
+                modelMetadataJson = "{\"trainingDataVersion\":\"ds-2026-12\",\"version\":\"1.4.2\",\"calibrationVersion\":\"cal-3\"}" });
+        Assert.Equal("cpu", result.Outputs["executionProvider"].Require<string>("executionProvider"));
+        Assert.Contains("CPU", result.Outputs["deviceName"].Require<string>("deviceName"));
+        Assert.True(result.Outputs["inferenceTimeMs"].Require<double>("inferenceTimeMs") >= 0);
+        Assert.True(result.Outputs["preprocessTimeMs"].Require<double>("preprocessTimeMs") >= 0);
+        Assert.True(result.Outputs["postprocessTimeMs"].Require<double>("postprocessTimeMs") >= 0);
+        Assert.True(result.Outputs["memoryUsageMb"].Require<double>("memoryUsageMb") > 0);
+        using var metadata = JsonDocument.Parse(result.Outputs["modelMetadata"].Require<string>("modelMetadata"));
+        var root = metadata.RootElement;
+        Assert.Equal(64, root.GetProperty("modelSha256").GetString()!.Length);
+        Assert.Equal("cpu", root.GetProperty("requestedExecutionProvider").GetString());
+        Assert.Equal("cpu", root.GetProperty("executionProvider").GetString());
+        Assert.Equal(8, root.GetProperty("configuredInput").GetProperty("width").GetInt32());
+        Assert.Equal("nchw", root.GetProperty("configuredInput").GetProperty("layout").GetString());
+        Assert.Equal(3, root.GetProperty("labels").GetArrayLength());
+        Assert.Equal("ds-2026-12", root.GetProperty("userMetadata").GetProperty("trainingDataVersion").GetString());
+        Assert.Equal("1.4.2", root.GetProperty("userMetadata").GetProperty("version").GetString());
+        using var quality = JsonDocument.Parse(result.Outputs["quality"].Require<string>("quality"));
+        Assert.False(quality.RootElement.GetProperty("enabled").GetBoolean());
+        using var preprocessing = JsonDocument.Parse(result.Outputs["preprocessing"].Require<string>("preprocessing"));
+        Assert.False(preprocessing.RootElement.GetProperty("roi").GetProperty("active").GetBoolean());
+        Assert.False(preprocessing.RootElement.GetProperty("tiles").GetProperty("enabled").GetBoolean());
+        Assert.Equal("none", preprocessing.RootElement.GetProperty("enhance").GetString());
+
+        var badMetadata = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, modelMetadataJson = "[1,2]" }));
+        Assert.StartsWith("[invalid-parameters]", badMetadata.Message);
+        var badProvider = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, executionProvider = "bogus" }));
+        Assert.StartsWith("[invalid-parameters]", badProvider.Message);
+        var badTile = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, tileSize = 1, tileOverlap = 0 }));
+        Assert.StartsWith("[invalid-parameters]", badTile.Message);
+    }
+
+    [Fact]
+    public async Task DetectionP1RoiMapsDetectionsBackToFullImage()
+    {
+        using var source = new Mat(40, 60, MatType.CV_8UC3, Scalar.All(128));
+        var result = await RunOnnx(new OnnxDetectionNode(), "inference.detection", TinyModels.Detection,
+            source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.4,
+                roi = new { type = "Rectangle", x = 10, y = 5, width = 30, height = 20 } });
+        Assert.True(result.Summary["roiActive"] is true);
+        var detections = result.Outputs["detections"].Require<IReadOnlyList<VisionDetection>>("detections");
+        Assert.Single(detections);
+        Assert.Equal(17.5, detections[0].X, 1);
+        Assert.Equal(10, detections[0].Y, 1);
+        Assert.Equal(15, detections[0].Width, 1);
+        Assert.Equal(10, detections[0].Height, 1);
+        using var preprocessing = JsonDocument.Parse(result.Outputs["preprocessing"].Require<string>("preprocessing"));
+        var roi = preprocessing.RootElement.GetProperty("roi");
+        Assert.True(roi.GetProperty("active").GetBoolean());
+        Assert.Equal(10, roi.GetProperty("x").GetInt32());
+        Assert.Equal(5, roi.GetProperty("y").GetInt32());
+        Assert.Equal(30, roi.GetProperty("width").GetInt32());
+        Assert.Equal(20, roi.GetProperty("height").GetInt32());
+
+        var circle = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, roi = new { type = "Circle", x = 1, y = 1, radius = 5 } }));
+        Assert.Contains("Rectangle ROI", circle.Message);
+    }
+
+    [Fact]
+    public async Task DetectionP1SlidingWindowRunsTilesAndMapsWindowCount()
+    {
+        using var source = new Mat(20, 30, MatType.CV_8UC3, Scalar.All(128));
+        // 30x20 region, tile 16px, overlap 0.5 -> xs=[0,8,14] (3) x ys=[0,4] (2) = 6 windows.
+        var result = await RunOnnx(new OnnxDetectionNode(), "inference.detection", TinyModels.Detection,
+            source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.4, tileSize = 16, tileOverlap = 0.5, nmsThreshold = 0.3 });
+        Assert.True(result.Summary["tileMode"] is true);
+        Assert.Equal(6, Convert.ToInt32(result.Summary["tileWindowCount"]));
+        Assert.Equal(6, Convert.ToInt32(result.Summary["decodedCandidates"]));
+        var detections = result.Outputs["detections"].Require<IReadOnlyList<VisionDetection>>("detections");
+        Assert.NotEmpty(detections);
+        Assert.All(detections, d => Assert.InRange(d.X, 0, 30));
+        Assert.All(detections, d => Assert.InRange(d.X + d.Width, 0, 30));
+        using var preprocessing = JsonDocument.Parse(result.Outputs["preprocessing"].Require<string>("preprocessing"));
+        var tiles = preprocessing.RootElement.GetProperty("tiles");
+        Assert.True(tiles.GetProperty("enabled").GetBoolean());
+        Assert.Equal(6, tiles.GetProperty("windowCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task DetectionP1EnhancementCalibrationAndQualityDiagnostics()
+    {
+        using var source = new Mat(40, 60, MatType.CV_8UC3, new Scalar(40, 90, 200));
+        var result = await RunOnnx(new OnnxDetectionNode(), "inference.detection", TinyModels.Detection,
+            source, new { inputWidth = 8, inputHeight = 8, confidenceThreshold = 0.1, enhance = "gamma", enhanceGamma = 0.5,
+                confidenceTemperature = 2.0, uncertainThreshold = 1.0, qualityDiagnostics = true });
+        using var preprocessing = JsonDocument.Parse(result.Outputs["preprocessing"].Require<string>("preprocessing"));
+        Assert.Equal("gamma", preprocessing.RootElement.GetProperty("enhance").GetString());
+        Assert.Equal(0.5, preprocessing.RootElement.GetProperty("enhanceGamma").GetDouble(), 3);
+        using var quality = JsonDocument.Parse(result.Outputs["quality"].Require<string>("quality"));
+        Assert.True(quality.RootElement.GetProperty("enabled").GetBoolean());
+        var score = quality.RootElement.GetProperty("qualityScore").GetDouble();
+        Assert.InRange(score, 0, 1);
+        Assert.True(quality.RootElement.GetProperty("brightness").GetDouble() > 0);
+        Assert.Equal(0, quality.RootElement.GetProperty("edgeClippedCount").GetInt32());
+        Assert.Equal(0, quality.RootElement.GetProperty("smallTargetCount").GetInt32());
+        using var best = JsonDocument.Parse(result.Outputs["bestDetection"].Require<string>("bestDetection"));
+        Assert.True(best.RootElement.GetProperty("uncertain").GetBoolean());
+        Assert.Equal("low", best.RootElement.GetProperty("confidenceLevel").GetString());
+        var calibrated = best.RootElement.GetProperty("confidenceCalibrated").GetDouble();
+        Assert.InRange(calibrated, 0, 1);
+        using var resultJson = JsonDocument.Parse(result.Outputs["result"].Require<string>("result"));
+        Assert.Equal(2.0, resultJson.RootElement.GetProperty("calibration").GetProperty("temperature").GetDouble());
+
+        var badEnhance = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, enhance = "bogus" }));
+        Assert.StartsWith("[invalid-parameters]", badEnhance.Message);
+        var badTimeout = await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnnx(new OnnxDetectionNode(), "inference.detection",
+            TinyModels.Detection, source, new { inputWidth = 8, inputHeight = 8, inferenceTimeoutMs = -1 }));
+        Assert.StartsWith("[invalid-parameters]", badTimeout.Message);
+    }
+
     private static Dictionary<string, VisionValue> Inputs(Mat source) => new() { ["image"] = VisionValue.Image(VisionImage.Own(source.Clone())) };
     private static NodeDefinition Definition(string type, string json) => new("test", type, null, null, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json));
 

@@ -32,6 +32,13 @@ export const optionLabelsContour: Record<string, Record<string, Record<string, s
       'external': '仅外轮廓',
     },
   },
+  'contour.merge': {
+    'mode': {
+      'repair': '断口连接',
+      'linear': '共线合并',
+      'circular': '共圆合并',
+    },
+  },
   'contour.properties': {
     'selectBy': {
       'first': '第一个',

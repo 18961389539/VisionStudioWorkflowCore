@@ -374,6 +374,171 @@ public sealed class P1CompletionNodeTests
         Assert.Contains("nonFiniteTarget", error.Message);
     }
 
+    // ------------------------------------------------------------ calibration.conveyor · 可靠性回放
+
+    [Fact]
+    public async Task Conveyor_TimelineAlignsLatchTriggerAndCompensationAndReportsSampleAge()
+    {
+        // 锁存 10:00:00.000，触发 10:00:00.020，延迟 50ms → 补偿 10:00:00.070。
+        // encoderAge=20ms，sampleAge=70ms（抓取那一刻样本已经 70ms 旧）。
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["encoder"] = VisionValue.Double(2500),
+            ["encoderLatchedAt"] = VisionValue.String("2026-12-17T10:00:00.000Z"),
+            ["triggeredAt"] = VisionValue.String("2026-12-17T10:00:00.020Z")
+        };
+        var result = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", inputs,
+            """{"countsPerUnit":1000,"lineSpeedUnitPerSec":100,"triggerDelayMs":50,"lineDirection":"forward","speedDirection":"forward","motionState":"steady"}""");
+
+        Assert.Equal(20d, result.Outputs["encoderAgeMs"].Require<double>("encoderAgeMs"), 6);
+        Assert.Equal(70d, result.Outputs["sampleAgeMs"].Require<double>("sampleAgeMs"), 6);
+        var compensatedAt = DateTimeOffset.Parse(result.Outputs["compensatedAt"].Require<string>("compensatedAt"));
+        Assert.Equal(DateTimeOffset.Parse("2026-12-17T10:00:00.070Z"), compensatedAt);
+        using var timeline = JsonDocument.Parse(result.Outputs["timelineJson"].Require<string>("timelineJson"));
+        Assert.Equal(DateTimeOffset.Parse("2026-12-17T10:00:00.000Z"),
+            DateTimeOffset.Parse(timeline.RootElement.GetProperty("latchedAt").GetString()!));
+        Assert.Equal(compensatedAt, DateTimeOffset.Parse(timeline.RootElement.GetProperty("compensatedAt").GetString()!));
+        Assert.Equal(70d, timeline.RootElement.GetProperty("sampleAgeMs").GetDouble(), 6);
+    }
+
+    [Fact]
+    public async Task Conveyor_MaxSampleAgeBlocksTargetWhenSampleTooOldAtCompensation()
+    {
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["encoderLatchedAt"] = VisionValue.String("2026-12-17T10:00:00.000Z"),
+            ["triggeredAt"] = VisionValue.String("2026-12-17T10:00:00.020Z")
+        };
+        var blocked = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", inputs,
+            """{"lineDirection":"forward","speedDirection":"forward","motionState":"steady","triggerDelayMs":50,"maxSampleAgeMs":50}""");
+        Assert.False(blocked.Outputs["targetAllowed"].Require<bool>("targetAllowed"));
+        Assert.Contains("sample age", blocked.Outputs["reason"].Require<string>("reason"));
+        Assert.False(blocked.Outputs.ContainsKey("compensatedPosition"));
+
+        var allowed = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", inputs,
+            """{"lineDirection":"forward","speedDirection":"forward","motionState":"steady","triggerDelayMs":50,"maxSampleAgeMs":100}""");
+        Assert.True(allowed.Outputs["targetAllowed"].Require<bool>("targetAllowed"));
+    }
+
+    [Fact]
+    public async Task Conveyor_StrictPolicyStillFailsOnSampleIdRollback()
+    {
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["encoderSampleId"] = VisionValue.Integer(10),
+            ["previousEncoderSampleId"] = VisionValue.Integer(11)
+        };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ConveyorCalibrationNode(), "calibration.conveyor", inputs,
+                """{"lineDirection":"forward","speedDirection":"forward","motionState":"steady"}"""));
+        Assert.Contains("re-latch", error.Message);
+    }
+
+    [Fact]
+    public async Task Conveyor_WrapPolicyDistinguishesRolloverFromDeviceReset()
+    {
+        var safe = """{"lineDirection":"forward","speedDirection":"forward","motionState":"steady","counterPolicy":"wrap","counterModulus":100,"wrapGuard":5}""";
+        // 正常回绕：previous=98 接近量程 100（>=100-5），current=2 落在低端（<=5）→ wrap，放行，delta=100-(98-2)=4。
+        var wrapInputs = new Dictionary<string, VisionValue>
+        {
+            ["encoderSampleId"] = VisionValue.Integer(2),
+            ["previousEncoderSampleId"] = VisionValue.Integer(98)
+        };
+        var wrap = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", wrapInputs, safe);
+        Assert.Equal("wrap", wrap.Outputs["counterEvent"].Require<string>("counterEvent"));
+        Assert.Equal(4L, wrap.Outputs["sampleDelta"].Require<long>("sampleDelta"));
+        Assert.True(wrap.Outputs["targetAllowed"].Require<bool>("targetAllowed"));
+
+        // 设备重置：previous=50 不在量程高端、current=3，不符合回绕形态 → reset，阻断。
+        var resetInputs = new Dictionary<string, VisionValue>
+        {
+            ["encoderSampleId"] = VisionValue.Integer(3),
+            ["previousEncoderSampleId"] = VisionValue.Integer(50)
+        };
+        var reset = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", resetInputs, safe);
+        Assert.Equal("reset", reset.Outputs["counterEvent"].Require<string>("counterEvent"));
+        Assert.False(reset.Outputs["targetAllowed"].Require<bool>("targetAllowed"));
+        Assert.Contains("reset", reset.Outputs["reason"].Require<string>("reason"));
+        Assert.False(reset.Outputs.ContainsKey("compensatedPosition"));
+
+        // 迟到样本：id 未前进 → stale，阻断。
+        var staleInputs = new Dictionary<string, VisionValue>
+        {
+            ["encoderSampleId"] = VisionValue.Integer(50),
+            ["previousEncoderSampleId"] = VisionValue.Integer(50)
+        };
+        var stale = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", staleInputs, safe);
+        Assert.Equal("stale", stale.Outputs["counterEvent"].Require<string>("counterEvent"));
+        Assert.False(stale.Outputs["targetAllowed"].Require<bool>("targetAllowed"));
+    }
+
+    [Fact]
+    public async Task Conveyor_IgnorePolicyReportsCounterEventButNeverBlocks()
+    {
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["encoderSampleId"] = VisionValue.Integer(3),
+            ["previousEncoderSampleId"] = VisionValue.Integer(50)
+        };
+        var result = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", inputs,
+            """{"lineDirection":"forward","speedDirection":"forward","motionState":"steady","counterPolicy":"ignore"}""");
+        Assert.Equal("reset", result.Outputs["counterEvent"].Require<string>("counterEvent"));
+        Assert.True(result.Outputs["targetAllowed"].Require<bool>("targetAllowed"));
+    }
+
+    [Fact]
+    public async Task Conveyor_OffsetBracketAndSpeedChangeGate()
+    {
+        var baseParams = """{"lineDirection":"forward","speedDirection":"forward","motionState":"steady","lineSpeedUnitPerSec":100,"triggerDelayMs":100,"speedToleranceRatio":0.1}""";
+        // 无目标速度：恒速推算，offsetBasis=constant-speed-estimate，不确定度 0。
+        var constant = await Run(new ConveyorCalibrationNode(), "calibration.conveyor",
+            new Dictionary<string, VisionValue>(), baseParams);
+        Assert.Equal("constant-speed-estimate", constant.Outputs["offsetBasis"].Require<string>("offsetBasis"));
+        Assert.Equal(0d, constant.Outputs["offsetUncertainty"].Require<double>("offsetUncertainty"), 6);
+
+        // 目标速度 110（+10% 等于容差）：区间 [10, 11]，不确定度 1，判定稳定，放行。
+        var stableInputs = new Dictionary<string, VisionValue> { ["lineSpeedAtTarget"] = VisionValue.Double(110) };
+        var stable = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", stableInputs, baseParams);
+        Assert.Equal("speed-bracketed", stable.Outputs["offsetBasis"].Require<string>("offsetBasis"));
+        Assert.Equal(1d, stable.Outputs["offsetUncertainty"].Require<double>("offsetUncertainty"), 6);
+        Assert.True(stable.Outputs["speedStable"].Require<bool>("speedStable"));
+        Assert.True(stable.Outputs["targetAllowed"].Require<bool>("targetAllowed"));
+
+        // 目标速度 140（+40% 超过容差）：速度突变，阻断目标，绝不把推算当实测。
+        var jumpInputs = new Dictionary<string, VisionValue> { ["lineSpeedAtTarget"] = VisionValue.Double(140) };
+        var jump = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", jumpInputs, baseParams);
+        Assert.Equal("speed-change-unstable", jump.Outputs["offsetBasis"].Require<string>("offsetBasis"));
+        Assert.False(jump.Outputs["speedStable"].Require<bool>("speedStable"));
+        Assert.False(jump.Outputs["targetAllowed"].Require<bool>("targetAllowed"));
+        Assert.Contains("speed changed", jump.Outputs["reason"].Require<string>("reason"));
+        Assert.False(jump.Outputs.ContainsKey("compensatedPosition"));
+    }
+
+    [Theory]
+    [InlineData("forward", "add", "steady", 100, true)]      // 正转 + 稳态 → 放行
+    [InlineData("reverse", "subtract", "steady", 100, true)] // 反转 + 相减 → 放行
+    [InlineData("forward", "subtract", "steady", 100, false)] // 符号与方向冲突 → 阻断
+    [InlineData("forward", "add", "stopped", 0, true)]        // 零速停止 → 放行（offset=0）
+    [InlineData("reverse", "subtract", "reversing", 100, false)] // 换向中 → 阻断
+    [InlineData("unconfirmed", "add", "steady", 100, false)] // 方向未确认 → 阻断
+    public async Task Conveyor_ReplayMotionConditionsGateTargetAllowed(
+        string direction, string sign, string motion, double speed, bool allowed)
+    {
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["encoder"] = VisionValue.Double(1000),
+            ["speedDirection"] = VisionValue.String(direction == "unconfirmed" ? "forward" : direction)
+        };
+        var pars = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["countsPerUnit"] = 1000, ["lineSpeedUnitPerSec"] = speed, ["triggerDelayMs"] = 50,
+            ["compensationSign"] = sign, ["lineDirection"] = direction, ["motionState"] = motion
+        });
+        var result = await Run(new ConveyorCalibrationNode(), "calibration.conveyor", inputs, pars);
+        Assert.Equal(allowed, result.Outputs["targetAllowed"].Require<bool>("targetAllowed"));
+        Assert.Equal(allowed, result.Outputs.ContainsKey("compensatedPosition"));
+    }
+
     // ------------------------------------------------------------ tolerance.profile
 
     [Fact]

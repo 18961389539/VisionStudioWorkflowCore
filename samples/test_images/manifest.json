@@ -3,6 +3,24 @@
   "description": "samples/test_images 数据集的期望结果清单，供 TestImageDatasetTests 做回归校验。",
   "files": [
     {
+      "path": "calibration/Unlabeled/board-replay-near-edge.png",
+      "category": "calibration",
+      "expected": {},
+      "note": "detectBoard 回放：标定板贴右边缘，被裁掉的列不能误提交为视图"
+    },
+    {
+      "path": "calibration/Unlabeled/board-replay-local-highlight.png",
+      "category": "calibration",
+      "expected": {},
+      "note": "detectBoard 回放：局部高光遮住中间圆点，缺点不能被误提交"
+    },
+    {
+      "path": "calibration/Unlabeled/board-replay-equidistant-decoys.png",
+      "category": "calibration",
+      "expected": {},
+      "note": "detectBoard 回放：半间距等距伪点，候选数翻倍不能被误提交"
+    },
+    {
       "path": "calibration/Unlabeled/aruco-6x6-id23.png",
       "category": "calibration",
       "expected": {
@@ -32,6 +50,63 @@
         }
       },
       "note": "ChArUco 5x7 标定板"
+    },
+    {
+      "path": "calibration/Unlabeled/charuco-5x7-occluded.png",
+      "category": "calibration",
+      "expected": {
+        "charuco": {
+          "columns": 5,
+          "rows": 7,
+          "dictionary": "Dict6X6_250",
+          "minCorners": 12,
+          "maxCorners": 23,
+          "minMarkers": 10,
+          "minUncoveredCells": 1,
+          "failedCheckReasons": [
+            "incomplete-grid"
+          ]
+        }
+      },
+      "note": "ChArUco 5x7 板右下角被遮挡（部分角点/标记缺失，板区未覆盖）"
+    },
+    {
+      "path": "calibration/Unlabeled/charuco-5x7-small-tilted.png",
+      "category": "calibration",
+      "expected": {
+        "charuco": {
+          "columns": 5,
+          "rows": 7,
+          "dictionary": "Dict6X6_250",
+          "minCorners": 20,
+          "maxCorners": 24,
+          "minMarkers": 15,
+          "minUncoveredCells": 0,
+          "failedCheckReasons": [
+            "marginal-coverage"
+          ]
+        }
+      },
+      "note": "ChArUco 5x7 倾斜小板（远距离低覆盖，触发覆盖不足弱视图告警）"
+    },
+    {
+      "path": "calibration/Unlabeled/charuco-5x7-specular.png",
+      "category": "calibration",
+      "expected": {
+        "charuco": {
+          "columns": 5,
+          "rows": 7,
+          "dictionary": "Dict6X6_250",
+          "minCorners": 12,
+          "maxCorners": 23,
+          "minMarkers": 10,
+          "minUncoveredCells": 1,
+          "failedCheckReasons": [
+            "incomplete-grid"
+          ]
+        }
+      },
+      "note": "ChArUco 5x7 板局部镜面反光（高光区标记失效，板区未覆盖）"
     },
     {
       "path": "calibration/Unlabeled/checkerboard-9x6-perspective-strong.png",

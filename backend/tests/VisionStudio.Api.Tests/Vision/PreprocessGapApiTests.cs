@@ -20,7 +20,7 @@ public sealed class PreprocessGapApiTests(VisionStudioApiFactory factory) : ICla
         var catalog = await _client.GetFromJsonAsync<JsonElement>("/api/catalog");
         var registry = factory.Services.GetRequiredService<VisionNodeRegistry>();
 
-        Assert.Equal(7, PreprocessGapCatalog.Items.Count);
+        Assert.Equal(6, PreprocessGapCatalog.Items.Count);
         foreach (var item in PreprocessGapCatalog.Items)
         {
             var actual = Assert.Single(catalog.EnumerateArray(), entry => entry.GetProperty("type").GetString() == item.Type);

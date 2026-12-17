@@ -47,7 +47,7 @@ describe('frontend frame semantics follow the catalog declaration', () => {
   it('drives built-in nodes from their generated declarations', () => {
     const types = [
       'image.crop', 'image.resize', 'image.rotate', 'image.perspective', 'image.warpAffine',
-      'image.undistort', 'jlvision.worldPlane'
+      'image.undistort', 'jlvision.worldPlaneDirect', 'jlvision.worldPlaneApply'
     ];
     for (const type of types) {
       const item = fallbackCatalogRaw.find((candidate) => candidate.type === type)!;

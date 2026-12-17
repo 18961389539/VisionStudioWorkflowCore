@@ -22,7 +22,8 @@ describe('node icon mapping', () => {
   });
   it('maps every advanced JLVision and defect node to a purpose-specific icon', () => {
     expect(iconForNodeType('jlvision.contourOp')).toBe('contour');
-    expect(iconForNodeType('jlvision.dxf')).toBe('file');
+    expect(iconForNodeType('jlvision.dxfImport')).toBe('file');
+    expect(iconForNodeType('jlvision.dxfExport')).toBe('file');
     expect(iconForNodeType('jlvision.featureExtract')).toBe('edge');
     expect(iconForNodeType('defect.referenceCompare')).toBe('compare');
     expect(iconForNodeType('jlvision.geometry')).toBe('corner');
@@ -38,7 +39,10 @@ describe('node icon mapping', () => {
     expect(iconForNodeType('jlvision.regionOp')).toBe('region');
     expect(iconForNodeType('jlvision.regionAnalysis')).toBe('detections');
     expect(iconForNodeType('jlvision.segmentation')).toBe('mask');
-    expect(iconForNodeType('jlvision.worldPlane')).toBe('perspective');
+    expect(iconForNodeType('jlvision.worldPlaneDirect')).toBe('perspective');
+    expect(iconForNodeType('jlvision.worldPlaneMap')).toBe('grid');
+    expect(iconForNodeType('jlvision.worldPlaneApply')).toBe('perspective');
+    expect(iconForNodeType('jlvision.worldPlaneContour')).toBe('contour');
   });
   it('never falls back to the plugin icon for a builtin catalog node', () => {
     const pluginFallbacks = fallbackCatalogRaw
@@ -47,11 +51,11 @@ describe('node icon mapping', () => {
     expect(pluginFallbacks).toEqual([]);
   });
   it('gives advanced JLVision and defect nodes a real category presentation', () => {
-    for (const type of ['jlvision.worldPlane', 'jlvision.geometry', 'jlvision.measure1d', 'jlvision.imageOp',
+    for (const type of ['jlvision.worldPlaneDirect', 'jlvision.geometry', 'jlvision.measure1d', 'jlvision.imageOp',
       'jlvision.contourOp', 'jlvision.regionOp', 'defect.referenceCompare']) {
       expect(nodeCategory(type)).not.toBe('plugin');
     }
-    expect(nodeCategory('jlvision.worldPlane')).toBe('calibration');
+    expect(nodeCategory('jlvision.worldPlaneDirect')).toBe('calibration');
     expect(nodeCategory('jlvision.geometry')).toBe('geometry');
     expect(nodeCategory('jlvision.measure1d')).toBe('measurement');
     expect(nodeCategory('jlvision.imageOp')).toBe('preprocess');
@@ -77,7 +81,8 @@ describe('node icon mapping', () => {
     expect(iconForNodeType('device.readTable')).toBe('grid');
     // 保留的同义复用：写 PLC 仍是写设备、卷积核/矩阵/读表仍是网格、DXF 仍是文件。
     expect(iconForNodeType('device.writeTag')).toBe('deviceWrite');
-    expect(iconForNodeType('jlvision.dxf')).toBe('file');
+    expect(iconForNodeType('jlvision.dxfImport')).toBe('file');
+    expect(iconForNodeType('jlvision.dxfExport')).toBe('file');
   });
   // 标定域曾有四个节点全落 grid（detectBoard/charuco/planar/dualCamera 走前缀兜底），扫视时无法区分。
   it('tells calibration board detection, dual-camera extrinsics and planar calibration apart', () => {

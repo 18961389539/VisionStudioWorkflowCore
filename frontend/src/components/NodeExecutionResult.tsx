@@ -172,6 +172,26 @@ function executionErrorMessage(catalog: NodeCatalogItem, error: string, lang: La
   const exact = messages[type]?.[error];
   if (exact) return exact;
 
+  if (type === 'image.crop') {
+    if (error.startsWith('image.crop.roiClipped:'))
+      return text('裁剪区域越出输入图像边界，严格边界模式已阻止本次裁剪。请将 ROI 移入图像，或把边界模式改回“允许裁切”。',
+        'The crop region extends beyond the input image, and strict boundary mode blocked this crop. Move the ROI inside the image or switch boundary mode back to "Allow clipping".');
+    if (error.startsWith('image.crop.fixedSizeTooSmall:'))
+      return text('固定尺寸小于实际裁剪范围，为避免隐式缩放或截掉目标已停止。请增大输出宽高或缩小 ROI。',
+        'The fixed output size is smaller than the tight crop. It stopped instead of scaling or truncating the target; enlarge output width/height or shrink the ROI.');
+    if (error.startsWith('image.crop.paddingRequired:'))
+      return text('固定尺寸输出超出输入图像范围，且未启用贴边补边。请启用“贴边补边”、减小输出宽高或移动 ROI。',
+        'The fixed-size output extends beyond the input image and edge padding is disabled. Enable edge padding, reduce the output size or move the ROI.');
+    if (error.startsWith('image.crop.invalidBoundaryMode:'))
+      return text('边界模式无效，只能是允许裁切或严格边界。', 'Invalid boundary mode; use clip or strict.');
+    if (error.startsWith('image.crop.invalidOutputMode:'))
+      return text('输出模式无效，只能是紧包围框或固定尺寸。', 'Invalid output mode; use tight or fixed.');
+    if (error.startsWith('image.crop.invalidOutputSize:'))
+      return text('固定输出宽高必须为 1 至 16384 之间的整数。', 'Fixed output width and height must be integers between 1 and 16384.');
+    if (error.startsWith('image.crop.pixelBudgetExceeded:'))
+      return text('固定尺寸输出像素数过大，请减小输出宽高。', 'The fixed output contains too many pixels; reduce output width or height.');
+  }
+
   if (type === 'roi.transform') {
     const boundedPose = error.match(/^Base\/current pose coordinates must be within ±([\d.]+) px\.$/);
     if (boundedPose) return text(`基准位姿和当前位姿坐标必须在 ±${boundedPose[1]} px 范围内。`, `The base and current pose coordinates must be within ±${boundedPose[1]} px.`);
@@ -251,6 +271,28 @@ export default function NodeExecutionResult({ nodeId, catalog, result, receivedA
     ? report.summary.cameraIds.filter((id): id is string => typeof id === 'string') : [];
   const notFoundMessage = measurementNotFoundMessage(catalog.type, report?.summary, lang);
   const reportErrorMessage = report?.error ? executionErrorMessage(catalog, report.error, lang) : undefined;
+  const cropSummary = catalog.type === 'image.crop' && report?.success ? report.summary : undefined;
+  const cropNumber = (key: string) => typeof cropSummary?.[key] === 'number' && Number.isFinite(cropSummary[key]) ? cropSummary[key] as number : undefined;
+  const cropClippedDetail = cropSummary?.partiallyClipped === true ? (() => {
+    const requestedWidth = cropNumber('requestedWidth');
+    const requestedHeight = cropNumber('requestedHeight');
+    const actualWidth = cropNumber('tightWidth') ?? cropNumber('width');
+    const actualHeight = cropNumber('tightHeight') ?? cropNumber('height');
+    const sides: string[] = [];
+    const clippedLeft = cropNumber('clippedLeft') ?? 0;
+    const clippedTop = cropNumber('clippedTop') ?? 0;
+    const clippedRight = cropNumber('clippedRight') ?? 0;
+    const clippedBottom = cropNumber('clippedBottom') ?? 0;
+    if (clippedLeft > 0) sides.push(text(`左 ${clippedLeft} px`, `left ${clippedLeft} px`));
+    if (clippedTop > 0) sides.push(text(`上 ${clippedTop} px`, `top ${clippedTop} px`));
+    if (clippedRight > 0) sides.push(text(`右 ${clippedRight} px`, `right ${clippedRight} px`));
+    if (clippedBottom > 0) sides.push(text(`下 ${clippedBottom} px`, `bottom ${clippedBottom} px`));
+    if (requestedWidth === undefined || requestedHeight === undefined || actualWidth === undefined || actualHeight === undefined || sides.length === 0)
+      return text('请求的 ROI 超出输入图像边界，只保留了图像内的部分像素。',
+        'The requested ROI extends beyond the input image, so only pixels inside the image were kept.');
+    return text(`请求 ${requestedWidth}×${requestedHeight} px，实际只保留 ${actualWidth}×${actualHeight} px；越界截掉：${sides.join('、')}。`,
+      `Requested ${requestedWidth}×${requestedHeight} px, only ${actualWidth}×${actualHeight} px kept; clipped: ${sides.join(', ')}.`);
+  })() : undefined;
   const reportSummaryKeys = report && geometryResultNodeTypes.has(catalog.type)
     ? pickSummaryKeys(report.summary, catalog.type,
       ['measure.caliperLine', 'measure.caliperCircle', 'measure.caliper'].includes(catalog.type) ? 5 : 4) : [];
@@ -288,6 +330,9 @@ export default function NodeExecutionResult({ nodeId, catalog, result, receivedA
         ? <Tag color="warning">{text('未找到有效结果', 'No valid result found')}</Tag>
         : <Tag color={report.success ? 'success' : 'error'}><ExecutionStatus status={report.success ? (report.phase === 'Warmup' ? 'warmup' : 'ok') : 'error'} label={`${requestError ? text('上次', 'Previous: ') : ''}${report.success ? (report.phase === 'Warmup' ? text('预热成功', 'warmup succeeded') : text('执行成功', 'run succeeded')) : text('执行失败', 'run failed')}`} /></Tag>}
         {idempotencyConflict && <Tag color="warning">{text('幂等冲突', 'Idempotency conflict')}</Tag>}
+        {cropSummary?.partiallyClipped === true && <Tag color="orange">{text('部分越界', 'Partially clipped')}</Tag>}
+        {cropSummary?.roiSource === 'wholeImage' && <Tag>{text('未设置 ROI，使用整图', 'No ROI set; using the whole image')}</Tag>}
+        {cropSummary?.outputMode === 'fixed' && <Tag color="blue">{text(`固定尺寸 ${cropNumber('width') ?? '—'}×${cropNumber('height') ?? '—'}`, `Fixed ${cropNumber('width') ?? '—'}×${cropNumber('height') ?? '—'}`)}</Tag>}
         <span>{report.durationMs.toFixed(2)} {text('毫秒', 'ms')}</span></>}
       {!result && !requestError && <span>{text('尚无结果', 'No result yet')}</span>}
       {result && !report && <Tag color={result.success ? 'default' : 'error'}>{result.success ? text('本节点未执行', 'This node did not run') : text('运行失败', 'Run failed')}</Tag>}
@@ -302,6 +347,7 @@ export default function NodeExecutionResult({ nodeId, catalog, result, receivedA
       {report?.error && <Alert type="error" showIcon title={reportErrorMessage ? text('节点执行失败', 'Node execution failed') : report.error}
         description={reportErrorMessage && <div><p>{reportErrorMessage}</p><details><summary>{text('查看原始诊断', 'View raw diagnostic')}</summary><pre>{report.error}</pre></details></div>} />}
       {notFoundMessage && <Alert type="warning" showIcon title={text('节点已运行，但未检出目标', 'The node ran but did not detect the target')} description={notFoundMessage} />}
+      {cropClippedDetail && <Alert type="warning" showIcon title={text('裁剪区域部分越界', 'Crop region partially outside the image')} description={cropClippedDetail} />}
       {idempotencyConflict && <Alert type="warning" showIcon title={text('结果落库发生幂等冲突', 'Idempotency conflict while persisting the result')}
         description={text('本次提交的业务键或结果与首条记录不同。已保留并返回首条记录。', 'The business key or result of this submission differs from the first record. The first record was kept and returned.')} />}
       {(catalog.type === 'measure.profileFilter' || catalog.type === 'measure.roughness') && report?.success && report.summary.kernelTruncated === true

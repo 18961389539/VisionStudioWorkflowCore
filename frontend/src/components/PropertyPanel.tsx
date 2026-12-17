@@ -52,6 +52,23 @@ function sameValue(a: unknown, b: unknown) {
   return String(a) === String(b);
 }
 
+function formatCameraRangeValue(value: number | string | null | undefined): string {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return '—';
+  return Number.isInteger(numeric) ? String(numeric) : String(Number(numeric.toFixed(2)));
+}
+
+/** 相机下拉项附带的曝光/增益可设范围：不支持的能力显式标注，避免操作员误填后被设备拒绝。 */
+function cameraCapabilitySummary(capabilities: CameraDescriptor['capabilities'] | undefined, text: (zh: string, en: string) => string): string {
+  const exposure = capabilities?.exposure
+    ? `${text('曝光', 'Exposure')} ${formatCameraRangeValue(capabilities.minExposureUs)}–${formatCameraRangeValue(capabilities.maxExposureUs)} µs`
+    : text('曝光不可设', 'Exposure not adjustable');
+  const gain = capabilities?.gain
+    ? `${text('增益', 'Gain')} ${formatCameraRangeValue(capabilities.minGainDb)}–${formatCameraRangeValue(capabilities.maxGainDb)} dB`
+    : text('增益不可设', 'Gain not adjustable');
+  return `${exposure} · ${gain}`;
+}
+
 function isVisionRoi(value: unknown): value is VisionRoi {
   if (!value || typeof value !== 'object') return false;
   const type = (value as { type?: unknown }).type;
@@ -252,7 +269,10 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
         let options: { label: string; value: string }[];
         if (kind === 'camera') {
           const items: CameraDescriptor[] = await readJsonResponse(response, { errorLabel });
-          options = items.map((item) => ({ label: `${item.name} · ${item.id}`, value: item.id }));
+          options = items.map((item) => ({
+            label: `${item.name} · ${item.id} · ${cameraCapabilitySummary(item.capabilities, text)}`,
+            value: item.id
+          }));
         } else if (kind === 'device') {
           const items: DeviceDescriptor[] = await readJsonResponse(response, { errorLabel });
           if (!controller.signal.aborted) setDeviceDescriptors(items);

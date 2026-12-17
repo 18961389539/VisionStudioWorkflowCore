@@ -24,14 +24,12 @@ describe('node maturity level', () => {
 
   it('marks exactly the audited nodes in the generated catalog', () => {
     const experimental = items.filter((item) => maturityLevel(item) === 'experimental').map((item) => item.type).sort();
-    // 17 个新增轮廓/表面/检测节点（SurfaceNodes / InspectionNodes）等待现场样本验证跨平台精度，
+    // 15 个新增轮廓/表面/检测节点（SurfaceNodes / InspectionNodes）等待现场样本验证跨平台精度，
     // 3 个推理节点没有模型包可跑——两者都在 NodeMaturityCatalog 里显式标为 Experimental。
     // 精确列表是故意的：节点升级为 Preview/Stable 时必须同步改这里，避免降级状态被悄悄绕过。
     expect(experimental).toEqual([
       'calibration.gridRectification',
-      'contour.mergeCircular',
-      'contour.mergeLinear',
-      'contour.repair',
+      'contour.merge',
       'defect.glueBead',
       'defect.localTexture',
       'defect.scratch',
@@ -51,7 +49,8 @@ describe('node maturity level', () => {
     ]);
 
     const preview = items.filter((item) => maturityLevel(item) === 'preview').map((item) => item.type);
-    expect(preview).toHaveLength(16);
+    expect(preview).toHaveLength(17);
+    expect(preview).toContain('measure.metrologyModel');
     expect(preview).toContain('measure.thread');
     expect(preview).toContain('value.counter');
     expect(preview).toContain('script.csharp');

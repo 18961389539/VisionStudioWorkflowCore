@@ -78,6 +78,63 @@ internal static class MetrologyCatalog
             [new("name", "Object Name", "text", "", Description: "Select by unique authored object name. Empty uses the index."),
                 new("index", "Index", "number", 0, 0, 511, 1, VisibleWhen: new("name", [""]), Description: "Zero-based authored object index; failed objects retain their position.")],
             "Select one typed metrology result by name or authored index. resultsJson is versioned as {schemaVersion:1,results:[...]} and previews every authored object with index/name/kind/found/status/selected, compact geometry and failureReasons (including add-failure, quality-unknown and residual-exceeded), so the full result list is auditable before selecting; diagnostics repeat both selectedName and selectedIndex. Names are trimmed and validated on load: blank or duplicate names are listed in conflictsJson and the node returns found=false / status=name-conflict instead of silently taking the first match. Missing or failed objects return found=false, authoredId and status/reason, and geometryValid=false with no geometry ports assigned, so a downstream node cannot reuse stale cached geometry. Reject duplicate object indices, lists over 512 objects, and invalid geometry or residuals in a successful selected result.",
-            "builtin", new VisionToolCapabilities(EmitsOverlay: false))
+            "builtin", new VisionToolCapabilities(EmitsOverlay: false)),
+        new("measure.metrologyModel", "Comprehensive Metrology Model", "Measurement",
+            [new("exec", VisionDataType.Control),
+                new("features", VisionDataType.String, Required: false),
+                new("cache", VisionDataType.String, Required: false),
+                new("history", VisionDataType.String, Required: false),
+                new("previousModel", VisionDataType.String, Required: false)],
+            [new("found", VisionDataType.Boolean), new("computed", VisionDataType.Boolean), new("qualityPassed", VisionDataType.Boolean),
+                new("overallStatus", VisionDataType.String), new("datumStatus", VisionDataType.String),
+                new("remainingDegreesOfFreedom", VisionDataType.Integer), new("coordinateFrame", VisionDataType.String),
+                new("datumDiagnostics", VisionDataType.String), new("items", VisionDataType.String),
+                new("report", VisionDataType.String), new("spc", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), new("cache", VisionDataType.String),
+                new("instanceCount", VisionDataType.Integer), new("next", VisionDataType.Control)],
+            [
+                new("modelJson", "Metrology Model", "textarea",
+                    """{"schemaVersion":1,"modelId":"part","modelVersion":"1.0.0","unit":"mm","frameId":"part","frameFamily":"part","handedness":"right","features":[],"datums":[],"constructions":[],"items":[]}""",
+                    Group: "Model", Description: "Model definition: features, datums, constructions and tolerance items. Measured geometry can also arrive on the features port and is matched by id."),
+                new("mode", "Mode", "select", "evaluate", Options:
+                    [new("Evaluate", "evaluate"), new("Static check", "check")],
+                    Group: "Model", Description: "evaluate computes measured values and tolerances. check validates references, units, frames and the dependency graph without judging a part."),
+                new("propagation", "Uncertainty Propagation", "select", "gum", Options:
+                    [new("GUM analytical", "gum"), new("Monte Carlo", "monteCarlo")],
+                    Group: "Measure", Description: "gum combines feature, datum, calibration, transform and computation uncertainties in root-sum-square. monteCarlo perturbs the same inputs with a fixed seed and uses the sample standard deviation."),
+                new("coverageFactor", "Coverage Factor", "number", 2, 0.1, 10, 0.1, Group: "Measure",
+                    Description: "k in expandedUncertainty = k × uncertainty. 2 is the usual 95% coverage when the combined uncertainty is approximately normal."),
+                new("confidenceLevel", "Confidence Level", "number", 0.95, 0.5, 0.999, 0.001, Group: "Measure",
+                    Description: "Recorded with the result. It does not change the coverage factor; set both so the report states which convention was used."),
+                new("guardBand", "Guard Band", "boolean", true, Group: "Result",
+                    Description: "When the expanded-uncertainty interval lies fully inside the tolerance, the decision is PassWithGuardBand. When it crosses a limit, the decision is Indeterminate instead of Pass. When it lies fully outside, the decision is Fail."),
+                new("requireFullyConstrained", "Require Fully Constrained Datum", "boolean", true, Group: "Result",
+                    Description: "Datum-referenced items keep their measured value but are not released while tx, ty or theta remains free."),
+                new("requireQualityGate", "Require Upstream Quality", "boolean", true, Group: "Result",
+                    Description: "A feature with qualityPassed other than true is unstable: the number is kept and the item cannot pass."),
+                new("maxFitError", "Max Fit Error (0=off)", "number", 0, 0, 1000000, 0.001, Group: "Result",
+                    Description: "Fit error above this value marks the feature unstable. 0 disables the gate."),
+                new("minSupportLength", "Min Support Length (0=off)", "number", 0, 0, 1000000, 0.001, Group: "Result",
+                    Description: "Line, axis and plane features shorter than this are unstable. 0 disables the gate."),
+                new("changedFeatureIds", "Changed Feature Ids", "text", "", Group: "Diagnostics",
+                    Description: "Comma-separated feature ids. With a cache input, only these features and their downstream items are recomputed."),
+                new("goldenJson", "Golden Samples", "textarea", "", Group: "Diagnostics",
+                    Description: "Replay check: [{\"name\":\"HoleDiameter\",\"measured\":10.03,\"tolerance\":0.0001}]. A mismatch is replay-mismatch and blocks a pass."),
+                new ParameterDescriptor("monteCarloSamples", "Monte Carlo Samples", "number", 200, 20, 2000, 1, Group: "Measure",
+                    VisibleWhen: new("propagation", ["monteCarlo"]),
+                    Description: "Deterministic sample count for Monte Carlo propagation. The seed comes from the model id and the item name.")
+                { Integer = true }
+            ],
+            "Comprehensive metrology model for size, datum and tolerance on one part. The pipeline is explicit: input features, preprocessing, datum establishment, coordinate transform, constructed geometry, dimensions, tolerance evaluation and structured output. " +
+            "Datums are point, line, circle, axis, plane or frame, with A/B/C priority. A planar frame has three degrees of freedom (tx, ty, theta); datumStatus, remainingDegreesOfFreedom, coordinateFrame and datumDiagnostics say whether it is fully constrained. " +
+            "Every item uses the same fields: nominal, measured, deviation, lowerTolerance, upperTolerance, evaluationState, pass, reason, plus uncertainty, expandedUncertainty and guardBandResult (Pass, Fail, PassWithGuardBand, Indeterminate). " +
+            "computed means a number exists; qualityPassed means it may be released. An out-of-tolerance or unstable result keeps the measured value. " +
+            "Tolerance kinds: bilateral, unilateral, position, straightness, flatness, roundness, cylindricity, parallelism, perpendicularity, coaxiality, concentricity, circularRunout, totalRunout, profile and datumReference. " +
+            "Flatness, cylindricity and total runout are planar projections (threeDSupported=false) and are not a CMM judgement. " +
+            "Before evaluation the model checks missing features, type, frame, unit, part, handedness, upstream quality, NaN/Infinity and datum support, and returns codes such as missing-feature, type-mismatch, frame-mismatch, unit-mismatch, unstable-datum and insufficient-support. " +
+            "Constructions cover line-from-points, intersection, point-line distance, circle-center distance, circle-line intersection, parallel, perpendicular, midline, symmetry axis, projected point and frame alignment. " +
+            "Instances carry instance, batch, camera and station ids. changedFeatureIds plus the cache port recomputes only the dirty downstream items. " +
+            "modelVersion, calibrationVersion and algorithmVersion are compared with previousModel so a change can require recalibration or regression. history feeds Cp, Cpk, Pp, Ppk and a trend warning. found follows computation, not the tolerance decision.",
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true))
     ];
 }

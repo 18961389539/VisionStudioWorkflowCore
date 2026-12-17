@@ -39,6 +39,7 @@ export const portNamesIK: Record<string, string> = {
   "isEmpty": "列表为空",
   "isFinite": "数值有限",
  isGoodQuality: '质量合格',
+  judgment: '判定',
  isInteger: '为整数',
   "isZero": "数值为零",
  joined: '分支已汇合',
@@ -104,4 +105,8 @@ export const portNamesIK: Record<string, string> = {
   "inputX": "端口：inputX",
   "inputY": "端口：inputY",
   "inputR": "端口：inputR",
+  innerContourValid: '内轮廓有效',
+  innerContourUncertainty: '内轮廓不确定度',
+  intersectionCount: '轮廓交点数',
+  invalidIntervalsJson: '无效区间 JSON',
 };

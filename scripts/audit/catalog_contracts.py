@@ -40,13 +40,22 @@ DEFAULT_DRIFT_EXEMPT = {
     ("measure.caliperCircle", "samplingMode"),
     ("recognition.barcodeQuality", "decodePolicy"),
     ("image.fuse", "alignmentPolicy"),
+    # image.undistort 的目录默认是 strict（新建节点直接要求标定尺寸一致），
+    # 而执行器对"没有该参数的旧配方"保留 scale 回退——旧配方必须继续按整幅缩放工作，
+    # 因此两者有意不同：新节点由目录默认写入 strict，旧配方由执行器回退到 scale。
+    ("image.undistort", "sizeMapping"),
+    # measure.metrologyModel 的目录默认是可编辑的模型 JSON 模板（textarea 起始内容），
+    # 不是可执行的缺省值；执行器的缺省是空串，表示"改从 features 端口接收测量几何"。
+    ("measure.metrologyModel", "modelJson"),
 }
 
 MATCHING_READ_FLOOR = 82
 
 ALLOWED_CV_NODE_CALLS = {
     "ImRead", "ImDecode", "ImEncode", "ImWrite",
-    "Circle", "Rectangle", "Line", "Polylines",
+    # 叠加层绘制原语：与 Circle/Rectangle/Line/Polylines 同属"把结果画到预览图"，
+    # 不构成算法实现细节，因此允许留在节点层。2026-12-17 登记 PutText（缺陷编号标签）。
+    "Circle", "Rectangle", "Line", "Polylines", "PutText",
 }
 
 ALLOWED_CV_NODE_EXCEPTIONS = {
@@ -101,9 +110,9 @@ ALLOWED_CV_NODE_EXCEPTIONS = {
     ("FrequencyFilterNodes.cs", "FftFilterNode", "ExtractChannel"),
     ("FrequencyFilterNodes.cs", "FftFilterNode", "Mean"),
     ("JLVisionAdvancedImageNodes.cs", "JLVisionSurfaceNode", "MinMaxLoc"),
-    ("JLVisionAdvancedImageNodes.cs", "JLVisionWorldPlaneNode", "BitwiseAnd"),
-    ("JLVisionAdvancedImageNodes.cs", "JLVisionWorldPlaneNode", "CountNonZero"),
-    ("JLVisionAdvancedImageNodes.cs", "JLVisionWorldPlaneNode", "InRange"),
+    ("JLVisionWorldPlaneNodes.cs", "JLVisionWorldPlaneOperations", "BitwiseAnd"),
+    ("JLVisionWorldPlaneNodes.cs", "JLVisionWorldPlaneOperations", "CountNonZero"),
+    ("JLVisionWorldPlaneNodes.cs", "JLVisionWorldPlaneOperations", "InRange"),
     ("MaskToVisionNodes.cs", "ContourFromMaskNode", "InRange"),
     ("PreprocessGapNodes.Color.cs", "QualityMetricsNode", "BitwiseAnd"),
     ("PreprocessGapNodes.cs", "ClaheNode", "BitwiseAnd"),

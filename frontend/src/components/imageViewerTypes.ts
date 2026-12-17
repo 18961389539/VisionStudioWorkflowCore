@@ -2,6 +2,7 @@
  * ImageViewer 的类型定义。
  */
 import type { CaliperSpokeDiagnostic } from '../domain/caliperCircleDiagnostics';
+import type { CropGuide } from '../domain/cropGuide';
 import type { VisionOverlay, VisionRoi } from '../domain/types';
 
 export type ToolMode = 'pan' | 'rect' | 'circle' | 'polygon' | 'brush' | 'eraser';
@@ -25,6 +26,14 @@ export type CaliperDiagnosticSelection = {
   onSelect?: (index: number) => void;
 };
 
+/** Tinted invalid-region layer for an undistortion output: invalid pixels are highlighted, valid pixels stay transparent. */
+export type ValidMaskOverlay = {
+  image?: HTMLCanvasElement;
+  width: number;
+  height: number;
+  label?: string;
+};
+
 export type ImageViewerProps = {
   previewUrl?: string;
   comparisonUrl?: string;
@@ -36,6 +45,10 @@ export type ImageViewerProps = {
   overlays: VisionOverlay[];
   roi?: VisionRoi;
   roiEnabled: boolean;
+  /** 裁剪节点在输入图像上的请求 ROI 与实际裁剪框标注（含越界截掉/固定尺寸补边区域）。 */
+  cropGuide?: CropGuide;
+  /** 去畸变有效区叠加：无效区高亮与有效面积比例标签。 */
+  validMaskOverlay?: ValidMaskOverlay;
   /** 纯图像预览时隐藏无关的绘图操作。 */
   showRoiTools?: boolean;
   /** 多边形点数上限；设置后只保留平移/多边形工具，达到点数立即闭合（如透视四角）。 */

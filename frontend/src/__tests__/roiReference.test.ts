@@ -123,6 +123,37 @@ describe('ROI reference capture', () => {
     expect(imageFrameFingerprint('synthetic', [synthetic(base)], [])).toBe(baseline);
   });
 
+  it('invalidates the pixel-frame fingerprint when fisheye balance or explicit frame mapping changes', () => {
+    const undistort = (parameters: Record<string, unknown>): Node => ({ id: 'undistort', position: { x: 0, y: 0 }, data: {
+      typeKey: 'image.undistort',
+      inputs: [{ name: 'image', dataType: 'Image' }, { name: 'calibrationJson', dataType: 'String' }],
+      parameters
+    } });
+    const source = (width: number): Node => ({ id: 'scene', position: { x: 0, y: 0 }, data: {
+      typeKey: 'image.synthetic', parameters: { width, height: 480, centerX: 320, centerY: 240, radius: 80 }
+    } });
+    const imageEdge: Edge = { id: 'scene-undistort', source: 'scene', sourceHandle: 'image', target: 'undistort', targetHandle: 'image' };
+    const calibration = (json: string): Node => ({ id: 'calib', position: { x: 0, y: 0 }, data: {
+      typeKey: 'calibration.cameraIntrinsics', inputs: [{ name: 'calibrationDataJson', dataType: 'String' }],
+      parameters: { calibrationDataJson: json }
+    } });
+    const calibrationEdge: Edge = { id: 'calib-undistort', source: 'calib', sourceHandle: 'calibrationJson', target: 'undistort', targetHandle: 'calibrationJson' };
+    const nodes = (parameters: Record<string, unknown>, calibJson = 'model-a') => [undistort(parameters), source(640), calibration(calibJson)];
+
+    const baseline = imageFrameFingerprint('undistort', nodes({ fisheyeBalance: 0, sizeMapping: 'strict' }), [imageEdge, calibrationEdge]);
+    // Same image size and same connected model, but balance changes the fisheye projection.
+    expect(imageFrameFingerprint('undistort', nodes({ fisheyeBalance: 1, sizeMapping: 'strict' }), [imageEdge, calibrationEdge]))
+      .not.toBe(baseline);
+    expect(imageFrameFingerprint('undistort', nodes({ fisheyeBalance: 0, sizeMapping: 'crop', roiOffsetX: 10 }), [imageEdge, calibrationEdge]))
+      .not.toBe(baseline);
+    expect(imageFrameFingerprint('undistort', nodes({ fisheyeBalance: 0, sizeMapping: 'strict', roiScaleX: 0.5 }), [imageEdge, calibrationEdge]))
+      .not.toBe(baseline);
+    expect(imageFrameFingerprint('undistort', nodes({ fisheyeBalance: 0, sizeMapping: 'strict' }, 'model-b'), [imageEdge, calibrationEdge]))
+      .not.toBe(baseline);
+    expect(imageFrameFingerprint('undistort', nodes({ fisheyeBalance: 0, sizeMapping: 'strict' }), [imageEdge, calibrationEdge]))
+      .toBe(baseline);
+  });
+
   it('tracks image-frame dependencies when imported node and port names use different casing', () => {
     const image = (centerX: number): Node => ({ id: 'scene', position: { x: 0, y: 0 }, data: {
       typeKey: 'image.synthetic', parameters: { width: 640, height: 480, centerX }

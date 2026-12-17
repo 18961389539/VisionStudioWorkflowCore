@@ -45,7 +45,10 @@ public enum VisionDataType
     // 2026-11-10：JSON / 表格 / 文本列表。补齐缺口分析里"列表类型只有 3 个"的结构性缺口。
     StringList,
     Table,
-    Json
+    Json,
+    // 2026-12-17：标定平面映射引用。把同源行/列坐标图与契约元数据封成一个可校验值，
+    // 生成映射与引用映射各用一个端口，避免 mapRows/mapColumns/mapInfo 三路错接。
+    PlaneMap
 }
 
 /// <summary>
@@ -232,6 +235,34 @@ public sealed record VisionTable(IReadOnlyList<string> Columns, IReadOnlyList<IR
 /// <summary>JSON 值：保留原始文本，消费者按需解析。</summary>
 public sealed record VisionJson(string Text);
 
+/// <summary>
+/// 标定平面映射引用：同源的行/列坐标图与契约元数据封成一个可校验值。
+/// 生成映射节点产出它，应用映射节点只接收这一个端口，因此行图、列图与描述无法来自不同映射。
+/// 该值拥有行/列图的释放责任；重复释放是安全的（底层图像句柄幂等释放）。
+/// </summary>
+public sealed class VisionPlaneMap : IDisposable
+{
+    public VisionPlaneMap(IVisionImage rows, IVisionImage columns, string contract)
+    {
+        Rows = rows ?? throw new ArgumentNullException(nameof(rows));
+        Columns = columns ?? throw new ArgumentNullException(nameof(columns));
+        Contract = contract ?? throw new ArgumentNullException(nameof(contract));
+    }
+
+    public IVisionImage Rows { get; }
+    public IVisionImage Columns { get; }
+    /// <summary>版本化 JSON 契约：源尺寸、输出尺寸、单位、像素间距、标定/内容指纹与来源帧。</summary>
+    public string Contract { get; }
+    public int Width => Rows.Width;
+    public int Height => Rows.Height;
+
+    public void Dispose()
+    {
+        (Rows as IDisposable)?.Dispose();
+        (Columns as IDisposable)?.Dispose();
+    }
+}
+
 /// <summary>Runtime payload tagged with its graph-visible type.</summary>
 public sealed record VisionValue
 {
@@ -285,6 +316,9 @@ public sealed record VisionValue
 
     /// <summary>2026-11-10：JSON 文档（保留原始文本）。</summary>
     public static VisionValue Json(VisionJson value) => new(VisionDataType.Json, value);
+
+    /// <summary>2026-12-17：标定平面映射引用（同源行列坐标图 + 契约元数据）。</summary>
+    public static VisionValue PlaneMap(VisionPlaneMap value) => new(VisionDataType.PlaneMap, value);
 
     /// <summary>第五批：轮廓列表（contour.extract / contour.filter 输出）。</summary>
     public static VisionValue Contours(IReadOnlyList<VisionContour> value) => new(VisionDataType.Contour, value);
@@ -343,6 +377,7 @@ public sealed record VisionValue
             VisionDataType.StringList => value is IReadOnlyList<string>,
             VisionDataType.Table => value is VisionTable,
             VisionDataType.Json => value is VisionJson,
+            VisionDataType.PlaneMap => value is VisionPlaneMap,
             _ => false
         };
         if (!valid)
@@ -388,6 +423,7 @@ public sealed record VisionValue
             VisionDataType.StringList => typeof(IReadOnlyList<string>).IsAssignableFrom(typeof(T)),
             VisionDataType.Table => typeof(T) == typeof(VisionTable),
             VisionDataType.Json => typeof(T) == typeof(VisionJson),
+            VisionDataType.PlaneMap => typeof(T) == typeof(VisionPlaneMap),
             _ => false
         };
     }

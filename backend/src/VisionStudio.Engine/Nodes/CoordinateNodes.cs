@@ -187,6 +187,8 @@ List<CalibrationPair> pairs;
         var minHullAreaRatio = node.GetDouble("minHullAreaRatio", 0.0001);
         if (!double.IsFinite(minHullAreaRatio) || minHullAreaRatio is < 0 or > 1)
             throw new InvalidOperationException("calibration.planar minHullAreaRatio must be finite and between 0 and 1.");
+        var scaleChecks = CalibrationPlanarInsights.ParseScaleChecks(node.GetString("scaleCheckJson", "[]"));
+        var maxRelativeScaleError = CoordinateValidation.RequireFinite(node.GetDouble("maxRelativeScaleError", 0), "maxRelativeScaleError");
         var imageDistribution = AnalyzeDistribution(pairs.Select(p => (p.ImageX, p.ImageY)).ToArray(), minHullAreaRatio, "image");
         var worldDistribution = AnalyzeDistribution(pairs.Select(p => (p.WorldX, p.WorldY)).ToArray(), minHullAreaRatio, "world");
         var transform=CalibrationMath.SolveHomography(pairs,source,target,unit,cancellationToken);
@@ -207,11 +209,19 @@ List<CalibrationPair> pairs;
         if (maxRmse < 0 || maxPointError < 0) throw new InvalidOperationException("calibration.planar maxRmse and maxPointError must be >= 0 (0 disables the gate).");
         if (maxRmse > 0 && rmse > maxRmse) throw new InvalidOperationException($"calibration.planar RMSE {rmse:F6} {unit} exceeds maxRmse {maxRmse:F6} {unit}.");
         if (maxPointError > 0 && max > maxPointError) throw new InvalidOperationException($"calibration.planar pair {worst} error {max:F6} {unit} exceeds maxPointError {maxPointError:F6} {unit}.");
+        var scaleCheck = CalibrationPlanarInsights.EvaluateScale(transform, scaleChecks, pairs, maxRelativeScaleError);
+        var imageHull = CalibrationPlanarInsights.ConvexHull(pairs.Select(pair => (pair.ImageX, pair.ImageY)).ToArray());
+        var worldHull = CalibrationPlanarInsights.ConvexHull(pairs.Select(pair => (pair.WorldX, pair.WorldY)).ToArray());
+        var frameSignature = CalibrationPlanarInsights.DescribeFrame(transform);
+        var overlays = CalibrationPlanarInsights.BuildOverlays(
+            residuals.Select(residual => (residual.pairIndex, residual.imageX, residual.imageY, residual.dx, residual.dy)).ToArray(),
+            transform, imageHull, worst);
         var residualsJson=JsonSerializer.Serialize(residuals);
-        var diag=CoordinateValidation.Diagnostics(Type,("pointCount",pairs.Count),("rmse",rmse),("maxError",max),("worstPairIndex",worst),("maxRmse",maxRmse),("maxPointError",maxPointError),("determinant",det),("sourceFrame",source),("targetFrame",target),("unit",unit),("gateUnit",unit),("minHullAreaRatio",minHullAreaRatio),("imageDistribution",imageDistribution),("worldDistribution",worldDistribution));
+        var diag=CoordinateValidation.Diagnostics(Type,("pointCount",pairs.Count),("rmse",rmse),("maxError",max),("worstPairIndex",worst),("maxRmse",maxRmse),("maxPointError",maxPointError),("maxRelativeScaleError",maxRelativeScaleError),("determinant",det),("sourceFrame",source),("targetFrame",target),("unit",unit),("gateUnit",unit),("minHullAreaRatio",minHullAreaRatio),("imageDistribution",imageDistribution),("worldDistribution",worldDistribution),("extrapolationPolicy","outside-coverage-is-extrapolation"),("imageCoverage",CalibrationPlanarInsights.CoveragePayload(imageHull)),("worldCoverage",CalibrationPlanarInsights.CoveragePayload(worldHull)),("frameSignature",CalibrationPlanarInsights.FramePayload(frameSignature)),("scaleCheck",CalibrationPlanarInsights.ScalePayload(scaleCheck)));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(transform)},{"rmse",VisionValue.Double(rmse)},{"maxError",VisionValue.Double(max)},{"pointCount",VisionValue.Integer(pairs.Count)},{"worstPairIndex",VisionValue.Integer(worst)},{"residualsJson",VisionValue.String(residualsJson)},{"diagnostics",VisionValue.String(diag)}},
-            new Dictionary<string,object?>{{"points",pairs.Count},{"sourceFrame",source},{"targetFrame",target},{"unit",unit},{"gateUnit",unit},{"minHullAreaRatio",minHullAreaRatio},{"imageDistribution",imageDistribution},{"worldDistribution",worldDistribution},{"assetId",string.IsNullOrWhiteSpace(node.GetString("assetId",""))?null:node.GetString("assetId","")},{"assetVersion",assetVersion>0?assetVersion:null},{"rmse",Math.Round(rmse,6)},{"maxError",Math.Round(max,6)},{"worstPairIndex",worst},{"residualsJson",residualsJson},{"diagnostics",diag}}));
+            new Dictionary<string,object?>{{"points",pairs.Count},{"sourceFrame",source},{"targetFrame",target},{"unit",unit},{"gateUnit",unit},{"minHullAreaRatio",minHullAreaRatio},{"imageDistribution",imageDistribution},{"worldDistribution",worldDistribution},{"assetId",string.IsNullOrWhiteSpace(node.GetString("assetId",""))?null:node.GetString("assetId","")},{"assetVersion",assetVersion>0?assetVersion:null},{"rmse",Math.Round(rmse,6)},{"maxError",Math.Round(max,6)},{"worstPairIndex",worst},{"scaleCheck",scaleCheck is null ? null : new { scaleCheck.IndependentCount, scaleCheck.ReusedFitCount, scaleCheck.MaxRelativeError, scaleCheck.WorstIndex }},{"residualsJson",residualsJson},{"diagnostics",diag}},
+            overlays));
     }
     private static object AnalyzeDistribution((double X, double Y)[] points, double minHullAreaRatio, string space)
     {
@@ -233,35 +243,7 @@ List<CalibrationPair> pairs;
     }
 
     private static double ConvexHullArea((double X, double Y)[] points)
-    {
-        var ordered = points.Distinct().OrderBy(point => point.X).ThenBy(point => point.Y).ToArray();
-        if (ordered.Length < 3) return 0;
-        var lower = new List<(double X, double Y)>();
-        foreach (var point in ordered)
-        {
-            while (lower.Count >= 2 && Cross(lower[^2], lower[^1], point) <= 0) lower.RemoveAt(lower.Count - 1);
-            lower.Add(point);
-        }
-        var upper = new List<(double X, double Y)>();
-        for (var i = ordered.Length - 1; i >= 0; i--)
-        {
-            var point = ordered[i];
-            while (upper.Count >= 2 && Cross(upper[^2], upper[^1], point) <= 0) upper.RemoveAt(upper.Count - 1);
-            upper.Add(point);
-        }
-        lower.RemoveAt(lower.Count - 1); upper.RemoveAt(upper.Count - 1);
-        var hull = lower.Concat(upper).ToArray();
-        double area = 0;
-        for (var i = 0; i < hull.Length; i++)
-        {
-            var next = hull[(i + 1) % hull.Length];
-            area += hull[i].X * next.Y - next.X * hull[i].Y;
-        }
-        return Math.Abs(area) / 2;
-    }
-
-    private static double Cross((double X, double Y) a, (double X, double Y) b, (double X, double Y) c)
-        => (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+        => CalibrationPlanarInsights.HullArea(CalibrationPlanarInsights.ConvexHull(points));
 }
 public sealed class TransformPointNode : IVisionNodeExecutor
 {

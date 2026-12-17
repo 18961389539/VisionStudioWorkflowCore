@@ -38,10 +38,49 @@ export const optionLabelsDefect: Record<string, Record<string, Record<string, st
     },
   },
   'defect.edgeDefect': {
+    'edgeDetector': {
+      'canny': 'Canny 边缘',
+      'gradientPeak': '梯度峰值',
+      'profileFit': '灰度剖面拟合',
+      'scharr': 'Scharr 梯度',
+      'sobel': 'Sobel 梯度',
+      'subpixel': '亚像素抛物线',
+    },
+    'edgePolarity': {
+      'any': '任意过渡',
+      'brightToDark': '由亮到暗',
+      'darkToBright': '由暗到亮',
+    },
+    'fittedShape': {
+      'auto': '直线或圆，取拟合更好者',
+      'circle': '圆',
+      'ellipse': '椭圆',
+      'line': '直线',
+      'polyline': '参考点折线',
+    },
+    'measurementUnit': {
+      'mm': '毫米',
+      'px': '像素',
+      'um': '微米',
+    },
     'polarity': {
       'both': '两侧（崩边与毛刺）',
       'excess': '材料多出（毛刺）',
       'short': '材料缺失（崩边）',
+    },
+    'referenceMode': {
+      'cad': 'CAD 轮廓',
+      'fittedGeometry': '稳健拟合几何',
+      'goldenImage': '黄金样本轮廓',
+      'nominal': '名义直线或圆',
+      'previousFrame': '上一帧轮廓',
+    },
+    'sortBy': {
+      'confidence': '按置信度',
+      'depth': '按深度',
+      'length': '按长度',
+      'position': '按轮廓顺序',
+      'severity': '按严重度',
     },
   },
   "defect.geometry": {
@@ -79,6 +118,50 @@ export const optionLabelsDefect: Record<string, Record<string, Record<string, st
       'both': '亮暗缺陷',
       'bright': '亮缺陷',
       'dark': '暗缺陷',
+    },
+    'registrationMode': {
+      'translation': '平移',
+      'euclidean': '平移 + 旋转',
+      'affine': '仿射（旋转 / 缩放 / 剪切）',
+      'homography': '透视（单应）',
+      'features': '特征点（ORB）',
+      'edges': '边缘 / 梯度',
+    },
+    'normalization': {
+      'none': '无',
+      'meanStd': '均值方差匹配',
+      'histogramMatch': '直方图匹配',
+      'gamma': 'Gamma 校正',
+      'flatField': '平场背景去除',
+    },
+    'compareMode': {
+      'absoluteDifference': '绝对灰度差',
+      'squaredDifference': '平方差',
+      'normalizedDifference': '相对差（%）',
+      'gradientDifference': '梯度差',
+      'structuralDifference': '结构差异（1-SSIM）',
+      'edgeDifference': '边缘差异（Canny）',
+      'textureDifference': '局部纹理差异',
+    },
+    'referenceAggregation': {
+      'mean': '多张均值',
+      'median': '多张中位数',
+    },
+  },
+  'defect.scratch': {
+    'polarity': {
+      'dark': '暗划痕',
+      'bright': '亮划痕',
+      'both': '暗亮双向',
+    },
+    'orientationMode': {
+      'full': '全方向搜索',
+      'range': '指定方向范围',
+    },
+    'enhanceMethod': {
+      'hessian': '多尺度 Hessian 脊线',
+      'tophat': '线形 Top-hat',
+      'log': '多尺度 LoG',
     },
   },
   'defect.trend': {

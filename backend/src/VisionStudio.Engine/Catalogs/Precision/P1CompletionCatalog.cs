@@ -103,11 +103,19 @@ internal static class P1CompletionCatalog
 
         new("calibration.conveyor", "Conveyor Tracking", "Calibration",
             [Exec, new("encoder", VisionDataType.Double, Required: false),
-             new("speedDirection", VisionDataType.String, Required: false), new("motionState", VisionDataType.String, Required: false)],
+             new("speedDirection", VisionDataType.String, Required: false), new("motionState", VisionDataType.String, Required: false),
+             new("lineSpeedAtTarget", VisionDataType.Double, Required: false)],
             [
                 new("position", VisionDataType.Double), new("triggerOffset", VisionDataType.Double),
                 new("compensatedPosition", VisionDataType.Double, Required: false), new("targetAllowed", VisionDataType.Boolean),
-                new("unit", VisionDataType.String), new("encoderSampleId", VisionDataType.Integer), new("diagnostics", VisionDataType.String), Next
+                new("unit", VisionDataType.String), new("encoderSampleId", VisionDataType.Integer),
+                new("encoderAgeMs", VisionDataType.Double, Required: false),
+                new("compensatedAt", VisionDataType.String, Required: false), new("sampleAgeMs", VisionDataType.Double, Required: false),
+                new("timelineJson", VisionDataType.String, Required: false),
+                new("counterEvent", VisionDataType.String, Required: false), new("sampleDelta", VisionDataType.Integer, Required: false),
+                new("offsetUncertainty", VisionDataType.Double, Required: false), new("offsetBasis", VisionDataType.String, Required: false),
+                new("speedStable", VisionDataType.Boolean, Required: false), new("reason", VisionDataType.String, Required: false),
+                new("diagnostics", VisionDataType.String), Next
             ],
             [
                 new("encoder", "Encoder Count", "number", 0, -1e15, 1e15, 1, Group: "Encoder",
@@ -143,8 +151,26 @@ internal static class P1CompletionCatalog
                 new("encoderSampleId", "Encoder Sample Id", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },
                 new("maxEncoderAgeMs", "Max Encoder Age Ms", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
                 new("previousEncoderSampleId", "Previous Encoder Sample Id", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },
-                new("triggeredAt", "Triggered At", "text", "", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
-            "Conveyor tracking math: encoder counts to engineering position, plus the travel distance accumulated during the trigger delay. Wire: encoder -> position/triggerOffset/compensatedPosition/unit. compensatedPosition is emitted only when the configured line direction is confirmed, the observed direction matches, motion is steady (or stopped at zero speed), and compensationSign agrees with the line direction; otherwise targetAllowed=false and no robot target is published. This node reads no hardware: the host latches the encoder count and direction state, which keeps the calibration in the recipe and out of the camera driver. Failures: countsPerUnit <= 0, negative delay or speed.",
+                new("triggeredAt", "Triggered At", "text", "", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                new("counterPolicy", "Counter Policy", "select", "strict", Group: "Timeline Counter", Options:
+                [
+                    new("Strict (any id rollback fails)", "strict"),
+                    new("Wrap-aware (range rollover vs device reset)", "wrap"),
+                    new("Ignore (report only, never blocks)", "ignore")
+                ], Description: "How to interpret an encoder sample id that is not newer than the previous one. Strict keeps the legacy behaviour (fail). Wrap-aware uses counterModulus to tell a normal range rollover (allowed, delta unwrapped) from a device reset or stale sample (blocks the robot target). Ignore only reports counterEvent and never blocks."),
+                new("counterModulus", "Counter Modulus (0=off)", "number", 0, 0, 1000000000000000, 1, Group: "Timeline Counter",
+                    Description: "Modulus of the encoder sample-id counter, e.g. 65536 for a 16-bit counter, 4294967296 for 32-bit. 0 disables wrap detection. Only used when counterPolicy=wrap."),
+                new("wrapGuard", "Wrap Guard (counts)", "number", 0, 0, 1000000000, 1, Group: "Timeline Counter",
+                    Description: "End-zone width for recognizing a rollover: previous >= counterModulus - wrapGuard AND current <= wrapGuard counts as wrap. Narrower is stricter. Only used when counterPolicy=wrap."),
+                new("maxSampleAgeMs", "Max Sample Age Ms (0=off)", "number", 0, 0, 60000, 1, Unit: "ms", Group: "Timeline Counter",
+                    Description: "Maximum allowed age of the encoder sample at the compensation moment (encoderAgeMs + triggerDelayMs). Beyond it the robot target is blocked. 0 disables this gate."),
+                new("speedToleranceRatio", "Speed Tolerance Ratio (0=off)", "number", 0, 0, 1, 0.01, Group: "Speed Uncertainty",
+                    Description: "Allowed relative speed change between the latched line speed and lineSpeedAtTarget, e.g. 0.1 for 10%. 0 disables the stability gate. When a target speed is supplied, triggerOffset is reported as a bracket [offsetLow, offsetHigh] with offsetUncertainty, never as a measured value."),
+                new("useTargetSpeed", "Use Target Speed Parameter", "boolean", false, Group: "Speed Uncertainty",
+                    Description: "When no lineSpeedAtTarget port is connected, read the speed at the compensation moment from lineSpeedAtTargetUnitPerSec instead. A connected port always wins."),
+                new("lineSpeedAtTargetUnitPerSec", "Target Speed (unit/s)", "number", 0, 0, 1000000, 0.1, Unit: "unit/s", Group: "Speed Uncertainty",
+                    Description: "Fallback speed at the compensation moment when useTargetSpeed is on and no port is connected. Enables offset bracketing and the speed-change gate."),],
+            "Conveyor tracking math: encoder counts to engineering position, plus the travel distance accumulated during the trigger delay. Wire: encoder -> position/triggerOffset/compensatedPosition/unit. compensatedPosition is emitted only when the configured line direction is confirmed, the observed direction matches, motion is steady (or stopped at zero speed), compensationSign agrees with the line direction, the counter sample is acceptable, sampleAgeMs is within maxSampleAgeMs, and the speed is stable; otherwise targetAllowed=false and no robot target is published. Timeline: encoderLatchedAt -> triggeredAt -> compensatedAt (triggeredAt + triggerDelayMs) are exported with encoderAgeMs (latch->trigger) and sampleAgeMs (latch->compensate, i.e. how old the sample is when used), plus a timelineJson for display. Counter: counterPolicy=strict (legacy, any id rollback fails) / wrap (counterModulus distinguishes a normal range rollover, which is allowed with an unwrapped sampleDelta, from a device reset or stale sample, which blocks) / ignore (report only). Speed: triggerOffset is a constant-speed estimate; with a lineSpeedAtTarget port (or useTargetSpeed) it becomes a bracket [offsetLow, offsetHigh] with offsetUncertainty and offsetBasis, and a change beyond speedToleranceRatio blocks the target instead of treating the estimate as measured. This node reads no hardware: the host latches the encoder count and direction state, which keeps the calibration in the recipe and out of the camera driver. Failures: countsPerUnit <= 0, negative delay or speed, non-finite target.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: []),
 

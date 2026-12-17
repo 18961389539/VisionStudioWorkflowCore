@@ -374,6 +374,151 @@ public sealed class Batch2ImageNodeTests
     }
 
     [Fact]
+    public async Task CropReportsRequestedBoundsAndPartialClipping()
+    {
+        using var source = new Mat(120, 640, MatType.CV_8UC1, Scalar.All(90));
+
+        var result = await RunImage(new ImageCropNode(), Image(source),
+            """{"roi":{"type":"Rectangle","x":620,"y":10,"width":40,"height":50}}""");
+
+        using var image = ImageFrom(result);
+        Assert.Equal((20, 50), (image.Width, image.Height));
+        Assert.Equal("roiParameter", result.Summary["roiSource"]);
+        Assert.Equal(true, result.Summary["partiallyClipped"]);
+        Assert.Equal(620L, Convert.ToInt64(result.Summary["requestedX"]));
+        Assert.Equal(10L, Convert.ToInt64(result.Summary["requestedY"]));
+        Assert.Equal(40L, Convert.ToInt64(result.Summary["requestedWidth"]));
+        Assert.Equal(50L, Convert.ToInt64(result.Summary["requestedHeight"]));
+        Assert.Equal(20L, Convert.ToInt64(result.Summary["clippedRight"]));
+        Assert.Equal(0L, Convert.ToInt64(result.Summary["clippedLeft"]));
+        Assert.Equal(0L, Convert.ToInt64(result.Summary["clippedTop"]));
+        Assert.Equal(0L, Convert.ToInt64(result.Summary["clippedBottom"]));
+        Assert.Equal(20L, Convert.ToInt64(result.Summary["tightWidth"]));
+        Assert.Equal(50L, Convert.ToInt64(result.Summary["tightHeight"]));
+        Assert.Equal(20, Convert.ToInt32(result.Summary["width"]));
+        Assert.Equal(50, Convert.ToInt32(result.Summary["height"]));
+        (result.Outputs["roiMask"].Value as IDisposable)?.Dispose();
+    }
+
+    [Fact]
+    public async Task CropReportsNoRoiFallbackAndLegacyRoiSource()
+    {
+        using var source = new Mat(12, 16, MatType.CV_8UC1, Scalar.All(90));
+
+        var whole = await RunImage(new ImageCropNode(), Image(source), "{}");
+        using var wholeImage = ImageFrom(whole);
+        Assert.Equal((16, 12), (wholeImage.Width, wholeImage.Height));
+        Assert.Equal("wholeImage", whole.Summary["roiSource"]);
+        Assert.Equal(false, whole.Summary["partiallyClipped"]);
+        Assert.Equal(16L, Convert.ToInt64(whole.Summary["requestedWidth"]));
+        Assert.Equal(12L, Convert.ToInt64(whole.Summary["requestedHeight"]));
+        (whole.Outputs["roiMask"].Value as IDisposable)?.Dispose();
+
+        var legacy = await RunImage(new ImageCropNode(), Image(source), """{"x":2,"y":3,"width":5,"height":4}""");
+        using var legacyImage = ImageFrom(legacy);
+        Assert.Equal((5, 4), (legacyImage.Width, legacyImage.Height));
+        Assert.Equal("legacyRectangle", legacy.Summary["roiSource"]);
+        (legacy.Outputs["roiMask"].Value as IDisposable)?.Dispose();
+    }
+
+    [Fact]
+    public async Task CropStrictBoundaryFailsWithMachineReadableReasonWhenClipped()
+    {
+        using var source = new Mat(10, 100, MatType.CV_8UC1, Scalar.All(90));
+
+        var clipped = await Assert.ThrowsAsync<InvalidOperationException>(() => RunImage(new ImageCropNode(), Image(source),
+            """{"boundaryMode":"strict","roi":{"type":"Rectangle","x":90,"y":0,"width":20,"height":10}}"""));
+        Assert.StartsWith("image.crop.roiClipped:", clipped.Message);
+        Assert.Contains("right=10", clipped.Message);
+        Assert.Contains("boundaryMode=strict", clipped.Message);
+
+        var inside = await RunImage(new ImageCropNode(), Image(source),
+            """{"boundaryMode":"strict","roi":{"type":"Rectangle","x":80,"y":0,"width":20,"height":10}}""");
+        using var insideImage = ImageFrom(inside);
+        Assert.Equal((20, 10), (insideImage.Width, insideImage.Height));
+        Assert.Equal(false, inside.Summary["partiallyClipped"]);
+        Assert.Equal("strict", inside.Summary["boundaryMode"]);
+        (inside.Outputs["roiMask"].Value as IDisposable)?.Dispose();
+    }
+
+    [Fact]
+    public async Task CropFixedOutputPadsBeyondImageEdgeAndMarksMaskInvalid()
+    {
+        using var source = new Mat(12, 16, MatType.CV_8UC1, Scalar.All(90));
+
+        var result = await RunImage(new ImageCropNode(), Image(source),
+            """{"outputMode":"fixed","outputWidth":10,"outputHeight":8,"roi":{"type":"Rectangle","x":10,"y":8,"width":10,"height":6}}""");
+
+        using var image = ImageFrom(result);
+        using var mask = result.Outputs["roiMask"].Require<VisionImage>("roiMask");
+        Assert.Equal((10, 8), (image.Width, image.Height));
+        Assert.Equal((10, 8), (mask.Width, mask.Height));
+        Assert.Equal("fixed", result.Summary["outputMode"]);
+        Assert.Equal(10, Convert.ToInt32(result.Summary["width"]));
+        Assert.Equal(8, Convert.ToInt32(result.Summary["height"]));
+        Assert.Equal(6, Convert.ToInt32(result.Summary["tightWidth"]));
+        Assert.Equal(4, Convert.ToInt32(result.Summary["tightHeight"]));
+        Assert.Equal(4, Convert.ToInt32(result.Summary["paddingRight"]));
+        Assert.Equal(4, Convert.ToInt32(result.Summary["paddingBottom"]));
+        Assert.Equal(56L, Convert.ToInt64(result.Summary["paddedPixels"]));
+        Assert.Equal(4L, Convert.ToInt64(result.Summary["clippedRight"]));
+        Assert.Equal(2L, Convert.ToInt64(result.Summary["clippedBottom"]));
+        for (var row = 0; row < image.Height; row++)
+            for (var column = 0; column < image.Width; column++)
+            {
+                var insideCopiedRegion = column < 6 && row < 4;
+                Assert.Equal(insideCopiedRegion ? (byte)90 : (byte)0, image.Mat.At<byte>(row, column));
+                Assert.Equal(insideCopiedRegion ? (byte)255 : (byte)0, mask.Mat.At<byte>(row, column));
+            }
+    }
+
+    [Fact]
+    public async Task CropFixedOutputCopiesRealWindowPixelsInsideImage()
+    {
+        using var source = new Mat(20, 20, MatType.CV_8UC1);
+        Cv2.Randu(source, Scalar.All(1), Scalar.All(250));
+        using var expected = new Mat(source, new Rect(5, 4, 10, 8));
+
+        var result = await RunImage(new ImageCropNode(), Image(source),
+            """{"outputMode":"fixed","outputWidth":10,"outputHeight":8,"roi":{"type":"Rectangle","x":5,"y":4,"width":6,"height":5}}""");
+
+        using var image = ImageFrom(result);
+        using var mask = result.Outputs["roiMask"].Require<VisionImage>("roiMask");
+        Assert.Equal((10, 8), (image.Width, image.Height));
+        Assert.Equal(0d, Cv2.Norm(expected, image.Mat, NormTypes.INF));
+        Assert.Equal(10 * 8, Cv2.CountNonZero(mask.Mat));
+        Assert.Equal(255, mask.Mat.At<byte>(0, 0));
+        Assert.Equal(6, Convert.ToInt32(result.Summary["tightWidth"]));
+        Assert.Equal(5, Convert.ToInt32(result.Summary["tightHeight"]));
+        Assert.Equal(0L, Convert.ToInt64(result.Summary["paddedPixels"]));
+    }
+
+    [Fact]
+    public async Task CropFixedOutputRejectsTooSmallOutputAndDisabledPadding()
+    {
+        using var source = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(90));
+
+        var tooSmall = await Assert.ThrowsAsync<InvalidOperationException>(() => RunImage(new ImageCropNode(), Image(source),
+            """{"outputMode":"fixed","outputWidth":20,"outputHeight":20,"roi":{"type":"Rectangle","x":10,"y":10,"width":40,"height":30}}"""));
+        Assert.StartsWith("image.crop.fixedSizeTooSmall:", tooSmall.Message);
+
+        var needsPadding = await Assert.ThrowsAsync<InvalidOperationException>(() => RunImage(new ImageCropNode(), Image(source),
+            """{"outputMode":"fixed","outputWidth":10,"outputHeight":10,"edgePadding":false,"roi":{"type":"Rectangle","x":60,"y":0,"width":4,"height":10}}"""));
+        Assert.StartsWith("image.crop.paddingRequired:", needsPadding.Message);
+
+        var padded = await RunImage(new ImageCropNode(), Image(source),
+            """{"outputMode":"fixed","outputWidth":10,"outputHeight":10,"edgePadding":true,"roi":{"type":"Rectangle","x":60,"y":0,"width":4,"height":10}}""");
+        using var paddedImage = ImageFrom(padded);
+        using var paddedMask = padded.Outputs["roiMask"].Require<VisionImage>("roiMask");
+        Assert.Equal((10, 10), (paddedImage.Width, paddedImage.Height));
+        Assert.Equal(6, Convert.ToInt32(padded.Summary["paddingRight"]));
+        Assert.Equal(0, Convert.ToInt32(padded.Summary["paddingBottom"]));
+        Assert.Equal(4 * 10, Cv2.CountNonZero(paddedMask.Mat));
+        Assert.Equal(255, paddedMask.Mat.At<byte>(0, 3));
+        Assert.Equal(0, paddedMask.Mat.At<byte>(0, 9));
+    }
+
+    [Fact]
     public async Task CropLocalRasterMatchesFullCanvasForDeterministicMixedRois()
     {
         const int width = 120;

@@ -1,13 +1,14 @@
-using VisionStudio.Algorithms;
-using OpenCvSharp;
 using VisionStudio.Abstractions;
+using VisionStudio.Algorithms;
+using System.Text.Json;
 
 namespace VisionStudio.Engine.Nodes;
 
 /// <summary>
-/// 5B-4 · measure.fitEllipse：对轮廓做椭圆拟合（OpenCV FitEllipse），
-/// 按面积/索引选中轮廓；输出旋转矩形（中心/长宽/角度）与位姿。
-/// 点数不足 5 或退化（共线）时明确报错——这是参数/数据错误，不是"未找到"。
+/// measure.fitEllipse: deterministic RANSAC seed → Taubin algebraic fit → geometric-distance IRLS
+/// refinement with Huber/Tukey loss, coverage/arc diagnostics, uncertainty and stable failure reasons.
+/// Quality-gate failures keep the fitted geometry so the caller can inspect residuals; degenerate
+/// inputs return found=false with a machine-readable reason instead of throwing.
 /// </summary>
 public sealed class FitEllipseNode : IVisionNodeExecutor
 {
@@ -16,31 +17,14 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-var contours = context.Require<IReadOnlyList<VisionContour>>("contours");
+        var contours = context.Require<IReadOnlyList<VisionContour>>("contours");
         if (contours.Count == 0)
             throw new InvalidOperationException("Ellipse fitting requires at least one contour; the input list is empty.");
 
         var selectBy = node.GetString("selectBy", "largest").Trim().ToLowerInvariant();
         var index = node.GetInt("index", 0);
-        var maxRms = node.GetDouble("maxRmsError", 0);
-        if (!double.IsFinite(maxRms) || maxRms is < 0 or > 100000)
-            throw new InvalidOperationException("measure.fitEllipse maxRmsError must be finite within 0..100000 (0 disables the gate).");
-        var maxRadial = node.GetDouble("maxRadialError", 0);
-        if (!double.IsFinite(maxRadial) || maxRadial is < 0 or > 100000)
-            throw new InvalidOperationException("measure.fitEllipse maxRadialError must be finite within 0..100000 (0 disables the gate).");
-        var minAngleCoverage = node.GetDouble("minAngleCoverageDeg", 0);
-        if (!double.IsFinite(minAngleCoverage) || minAngleCoverage is < 0 or > 359)
-            throw new InvalidOperationException("measure.fitEllipse minAngleCoverageDeg must be within 0..359 (0 disables).");
-        var maxEccentricity = node.GetDouble("maxEccentricity", 0);
-        if (!double.IsFinite(maxEccentricity) || maxEccentricity is < 0 or > 1)
-            throw new InvalidOperationException("measure.fitEllipse maxEccentricity must be within 0..1 (0 disables).");
-        var robustFit = node.GetBool("robustFit", false);
-        var minInlierRatio = node.GetDouble("minInlierRatio", 0.5);
-        if (!double.IsFinite(minInlierRatio) || minInlierRatio is <= 0 or > 1)
-            throw new InvalidOperationException("measure.fitEllipse minInlierRatio must be within (0,1].");
         if (selectBy is not ("largest" or "smallest" or "first" or "last" or "index"))
             throw new InvalidOperationException("measure.fitEllipse selectBy must be largest, smallest, first, last or index.");
         if (selectBy == "index" && (index < 0 || index >= contours.Count))
@@ -54,162 +38,214 @@ var contours = context.Require<IReadOnlyList<VisionContour>>("contours");
             _ => IndexOfExtreme(contours, x => x.Area, ascending: false)
         };
         var contour = contours[selectedIndex];
-        if (contour.Points.Count < 5)
-            throw new InvalidOperationException(
-                $"Ellipse fitting needs at least 5 contour points; selected contour #{selectedIndex} has {contour.Points.Count}.");
 
-        var normalized = Fit(contour.Points, selectedIndex);
-        var sourcePointCount = contour.Points.Count;
-        var rejectedPointIndices = new List<int>();
-        if (robustFit)
-        {
-            // 迭代 MAD 剔除：邻边点和毛刺会把最小二乘椭圆拉成"平均形状"，先稳健化再最终拟合。
-            var working = contour.Points.Select((point, index) => (Point: point, Index: index)).ToList();
-            for (var iteration = 0; iteration < 3 && working.Count >= 5; iteration++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var candidate = Fit(working.Select(item => item.Point).ToArray(), selectedIndex);
-                var distances = working.Select(item => ExactEllipseDistance(item.Point, candidate)).ToArray();
-                var median = Median(distances);
-                var mad = Median(distances.Select(value => Math.Abs(value - median)).ToArray());
-                var limit = Math.Max(1e-6, 3 * 1.4826 * mad);
-                var inliers = working.Where((item, index) => Math.Abs(distances[index] - median) <= limit).ToList();
-                if (inliers.Count == working.Count) break;
-                foreach (var removed in working.Where(item => !inliers.Contains(item))) rejectedPointIndices.Add(removed.Index);
-                working = inliers;
-            }
-            if (working.Count < 5)
-                throw new InvalidOperationException($"measure.fitEllipse robust fit left fewer than 5 inliers for contour #{selectedIndex}; rejected={rejectedPointIndices.Count}.");
-            var inlierRatio = working.Count / (double)sourcePointCount;
-            if (inlierRatio + 1e-9 < minInlierRatio)
-                throw new InvalidOperationException($"measure.fitEllipse robust fit inlier ratio {inlierRatio:0.###} is below minInlierRatio={minInlierRatio:0.###} (contour #{selectedIndex}).");
-            normalized = Fit(working.Select(item => item.Point).ToArray(), selectedIndex);
-        }
+        var maxRms = Gate(node, "maxRmsError", 0, 100000);
+        var maxRadial = Gate(node, "maxRadialError", 0, 100000);
+        var minCoverage = Gate(node, "minCoverageDeg", 0, 359);
+        var legacyCoverage = Gate(node, "minAngleCoverageDeg", 0, 359);
+        if (minCoverage <= 0) minCoverage = legacyCoverage;
+        var maxGap = Gate(node, "maxAngularGapDeg", 0, 359);
+        var minMajorAxis = Gate(node, "minMajorAxis", 0, 100000);
+        var minMinorAxis = Gate(node, "minMinorAxis", 0, 100000);
+        var minAxisRatio = Gate(node, "minAxisRatio", 0, 100000);
+        var maxAxisRatio = Gate(node, "maxAxisRatio", 0, 100000);
+        // Legacy eccentricity gate: e = sqrt(1 - (b/a)^2) => a/b = 1/sqrt(1-e^2).
+        var legacyEccentricity = Gate(node, "maxEccentricity", 0, 1);
+        if (maxAxisRatio <= 0 && legacyEccentricity > 0)
+            maxAxisRatio = legacyEccentricity >= 1 ? 100000 : 1 / Math.Sqrt(1 - legacyEccentricity * legacyEccentricity);
+        var minPointSpan = Gate(node, "minPointSpan", 0, 100000);
+        var minInlierRatio = node.GetDouble("minInlierRatio", 0.5);
+        if (!double.IsFinite(minInlierRatio) || minInlierRatio is <= 0 or > 1)
+            throw new InvalidOperationException("measure.fitEllipse minInlierRatio must be within (0,1].");
+        var fitMethod = node.GetString("fitMethod", "auto").Trim().ToLowerInvariant();
+        if (fitMethod is not ("auto" or "ransac" or "taubin" or "ams" or "fitzgibbon" or "geometric" or "legacy"))
+            throw new InvalidOperationException("measure.fitEllipse fitMethod must be auto, ransac, taubin, ams, fitzgibbon, geometric or legacy.");
+        var loss = node.GetString("loss", "huber").Trim().ToLowerInvariant();
+        if (loss is not ("huber" or "tukey" or "none"))
+            throw new InvalidOperationException("measure.fitEllipse loss must be huber, tukey or none.");
+        var iterations = node.GetInt("maxIterations", 60);
+        if (iterations is < 1 or > 1000) throw new InvalidOperationException("measure.fitEllipse maxIterations must be within 1..1000.");
+        var ransacIterations = node.GetInt("ransacIterations", 100);
+        if (ransacIterations is < 1 or > 2000) throw new InvalidOperationException("measure.fitEllipse ransacIterations must be within 1..2000.");
+        var outlierThreshold = Gate(node, "outlierThreshold", 0, 100000);
+        var minInlierCount = node.GetInt("minInlierCount", 5);
+        if (minInlierCount is < 5 or > 100000) throw new InvalidOperationException("measure.fitEllipse minInlierCount must be within 5..100000.");
+        var nearCircleMinorRatio = node.GetDouble("nearCircleMinorRatio", 0.98);
+        if (!double.IsFinite(nearCircleMinorRatio) || nearCircleMinorRatio is < 0.5 or > 1)
+            throw new InvalidOperationException("measure.fitEllipse nearCircleMinorRatio must be within 0.5..1.");
+        var weightSource = node.GetString("weightSource", "").Trim();
+        var showOverlays = node.GetBool("showPointOverlays", true);
 
-        var (center, width, height, angle) = normalized;
-        var rectangle = new VisionRectangle2D(center.X, center.Y, width, height, angle);
+        var weights = string.IsNullOrEmpty(weightSource) ? null : ReadWeights(contour, weightSource);
+        var options = new EllipseFitOptions(fitMethod, loss, iterations, ransacIterations, outlierThreshold,
+            minInlierCount, minInlierRatio, nearCircleMinorRatio, minPointSpan, weights);
+        var fit = EllipseFitAlgorithms.Fit(contour.Points, options, cancellationToken);
+        var geometry = fit.Geometry ?? new EllipseGeometry(0, 0, 0, 0, 0);
+        var width = geometry.SemiMajor * 2;
+        var height = geometry.SemiMinor * 2;
+        var angle = geometry.AngleDeg;
+        var angleMod180 = NormalizeMod180(angle);
+        var axisRatio = height > 0 ? width / height : 0;
+        var rectangle = new VisionRectangle2D(geometry.CenterX, geometry.CenterY, width, height, angle);
+        var arc = fit.Arc;
+        var ellipse = new EllipseGeometry(geometry.CenterX, geometry.CenterY, width / 2, height / 2, angle);
+        var residuals = fit.Residuals;
+        var rmsError = residuals.Count == 0 || !fit.Fitted ? 0 : Math.Sqrt(residuals.Sum(value => value * value) / residuals.Count);
+        var maxRadialError = residuals.Count == 0 || !fit.Fitted ? 0 : residuals.Max();
 
-        var overlays = new[]
-        {
-            new VisionOverlay("fit-ellipse-rect", VisionOverlayType.Rectangle,
-                Label: $"{width:0.#}x{height:0.#}@{angle:0.#}deg",
-                X: rectangle.X, Y: rectangle.Y, Width: width, Height: height, AngleDeg: angle,
-                Stroke: "#722ed1", StrokeWidth: 2)
-        };
-
-        var axisRatio = width / height;
-        var semiMajor = width / 2;
-        var semiMinor = height / 2;
-        // 真实最近椭圆距离（主轴坐标系 Newton 迭代），不再用 (r-1)|p-c| 近似；
-        // 高椭圆比/短弧时近似值会系统性放大，导致 maxRadialError 门限失效。
-        var residuals = new double[contour.Points.Count];
-        var sumSquares = 0d;
-        var maxRadialError = 0d;
-        var radians = angle * Math.PI / 180;
-        var cos = Math.Cos(radians);
-        var sin = Math.Sin(radians);
-        var localAngles = new double[contour.Points.Count];
-        for (var i = 0; i < contour.Points.Count; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var dx = contour.Points[i].X - center.X;
-            var dy = contour.Points[i].Y - center.Y;
-            var localX = dx * cos + dy * sin;
-            var localY = -dx * sin + dy * cos;
-            localAngles[i] = Math.Atan2(localY, localX) * 180 / Math.PI;
-            var residual = NearestEllipseDistance(localX, localY, Math.Max(semiMajor, 1e-9), Math.Max(semiMinor, 1e-9));
-            residuals[i] = residual;
-            sumSquares += residual * residual;
-            if (residual > maxRadialError) maxRadialError = residual;
-        }
-        var rmsError = Math.Sqrt(sumSquares / residuals.Length);
-        var angleCoverageDeg = AngularCoverage(localAngles);
-        var eccentricity = Math.Sqrt(Math.Max(0, 1 - (semiMinor * semiMinor) / Math.Max(1e-18, semiMajor * semiMajor)));
         var rmsPassed = maxRms <= 0 || rmsError <= maxRms;
         var radialPassed = maxRadial <= 0 || maxRadialError <= maxRadial;
-        var coveragePassed = minAngleCoverage <= 0 || angleCoverageDeg + 1e-9 >= minAngleCoverage;
-        var eccentricityPassed = maxEccentricity <= 0 || eccentricity <= maxEccentricity + 1e-9;
-        var gatesEnabled = maxRms > 0 || maxRadial > 0 || minAngleCoverage > 0 || maxEccentricity > 0;
-        var found = rmsPassed && radialPassed && coveragePassed && eccentricityPassed;
-        var reason = !rmsPassed ? "rms-exceeded"
+        var coveragePassed = minCoverage <= 0 || arc.CoverageDeg + 1e-9 >= minCoverage;
+        var gapPassed = maxGap <= 0 || arc.MaxAngularGapDeg <= maxGap + 1e-9;
+        var majorPassed = minMajorAxis <= 0 || width + 1e-9 >= minMajorAxis;
+        var minorPassed = minMinorAxis <= 0 || height + 1e-9 >= minMinorAxis;
+        var ratioPassed = minAxisRatio <= 0 || axisRatio + 1e-9 >= minAxisRatio;
+        var maxRatioPassed = maxAxisRatio <= 0 || axisRatio <= maxAxisRatio + 1e-9;
+        var gatesEnabled = maxRms > 0 || maxRadial > 0 || minCoverage > 0 || maxGap > 0 || minMajorAxis > 0 ||
+                           minMinorAxis > 0 || minAxisRatio > 0 || maxAxisRatio > 0;
+        var gateFound = rmsPassed && radialPassed && coveragePassed && gapPassed && majorPassed && minorPassed && ratioPassed && maxRatioPassed;
+        var found = fit.Fitted && gateFound;
+        var reason = !fit.Fitted ? fit.Reason
+            : !rmsPassed ? "rms-exceeded"
             : !radialPassed ? "radial-error-exceeded"
-            : !coveragePassed ? "angle-coverage-insufficient"
-            : !eccentricityPassed ? "eccentricity-exceeded" : "ok";
-        var evaluationState = !gatesEnabled ? "not-evaluated" : found ? "pass" : "fail";
-        // 长轴方向无极性：反向点序只会让 angle 相差 180°，angleMod180 保持稳定。
-        var angleMod180 = VisionTransform2D.NormalizeAngleDeg(angle) % 180;
-        if (angleMod180 < 0) angleMod180 += 180;
+            : !coveragePassed ? "insufficient-coverage"
+            : !gapPassed ? "max-angular-gap-exceeded"
+            : !majorPassed ? "major-axis-below-minimum"
+            : !minorPassed ? "minor-axis-below-minimum"
+            : !ratioPassed || !maxRatioPassed ? "axis-ratio-out-of-range" : "ok";
+        var evaluationState = !fit.Fitted || gatesEnabled ? (found ? "pass" : "fail") : "not-evaluated";
+        var inlierIndices = Enumerable.Range(0, residuals.Count).Where(i => fit.InlierMask[i]).ToArray();
+        var outlierIndices = Enumerable.Range(0, residuals.Count).Where(i => !fit.InlierMask[i]).ToArray();
+        var uncertainty = fit.Uncertainty ?? new EllipseUncertainty(0, 0, 0, 0, 90, "unavailable", "[[0,0],[0,0]]", "[[0,0],[0,0]]", 0);
 
+        var overlays = BuildOverlays(contour.Points, rectangle, ellipse, arc, fit.InlierMask, uncertainty,
+            showOverlays, fit.IsNearCircle);
         var diag = CoordinateValidation.Diagnostics(Type,
-            ("selectedIndex", selectedIndex), ("candidateCount", contours.Count), ("selectBy", selectBy), ("selectionMetric", "contour-area"),
-            ("pointCount", contour.Points.Count),
-            ("width", width), ("height", height), ("angleDeg", angle), ("angleMod180", angleMod180), ("axisRatio", axisRatio),
-            ("rmsError", rmsError), ("maxRadialError", maxRadialError),
+            ("selectedIndex", selectedIndex), ("candidateCount", contours.Count), ("selectBy", selectBy),
+            ("selectionMetric", "contour-area"), ("pointCount", contour.Points.Count),
+            ("fitMethod", fit.MethodUsed), ("loss", loss), ("maxIterations", iterations),
+            ("ransacIterations", fit.RansacIterations), ("refinementIterations", fit.RefinementIterations),
+            ("outlierThreshold", outlierThreshold), ("minInlierCount", minInlierCount), ("minInlierRatio", minInlierRatio),
+            ("weightSource", weightSource), ("duplicateCount", fit.DuplicateCount), ("uniquePointCount", fit.UniquePointCount),
+            ("dataSpan", fit.DataSpan), ("inlierCount", inlierIndices.Length), ("outlierCount", outlierIndices.Length),
+            ("center", $"{geometry.CenterX:0.###},{geometry.CenterY:0.###}"),
+            ("width", width), ("height", height), ("angleDeg", angle), ("angleMod180", angleMod180),
+            ("axisRatio", axisRatio), ("rmsError", rmsError), ("maxRadialError", maxRadialError),
             ("residualDefinition", "newton-nearest-ellipse-distance"),
             ("maxRmsError", maxRms), ("maxRadialErrorLimit", maxRadial),
-            ("angleCoverageDeg", angleCoverageDeg), ("minAngleCoverageDeg", minAngleCoverage), ("coveragePassed", coveragePassed),
-            ("eccentricity", eccentricity), ("maxEccentricity", maxEccentricity), ("eccentricityPassed", eccentricityPassed),
-            ("robustFit", robustFit), ("sourcePointCount", sourcePointCount),
-            ("rejectedPointCount", rejectedPointIndices.Count),
-            ("rejectedPointIndicesJson", System.Text.Json.JsonSerializer.Serialize(rejectedPointIndices)),
+            ("coverageDeg", arc.CoverageDeg), ("maxAngularGapDeg", arc.MaxAngularGapDeg),
+            ("startAngleDeg", arc.StartAngleDeg), ("endAngleDeg", arc.EndAngleDeg), ("arcDirection", arc.ArcDirection),
+            ("minCoverageDeg", minCoverage), ("maxAngularGapDegLimit", maxGap),
+            ("coveragePassed", coveragePassed), ("gapPassed", gapPassed),
+            ("isNearCircle", fit.IsNearCircle), ("angleValid", fit.AngleValid), ("shape", fit.Shape),
+            ("nearCircleMinorRatio", nearCircleMinorRatio), ("angleUncertainty", uncertainty.AngleUncertainty),
+            ("centerStdDevX", uncertainty.CenterStdDevX), ("centerStdDevY", uncertainty.CenterStdDevY),
+            ("majorAxisStdDev", uncertainty.MajorAxisStdDev), ("minorAxisStdDev", uncertainty.MinorAxisStdDev),
+            ("angleStdDev", uncertainty.AngleStdDev), ("confidence", uncertainty.Confidence),
+            ("centerCovariance", uncertainty.CenterCovariance), ("axisCovariance", uncertainty.AxisCovariance),
             ("gatesEnabled", gatesEnabled), ("found", found), ("reason", reason), ("evaluationState", evaluationState),
             ("count", contours.Count));
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
-            {
-                ["contours"] = VisionValue.Contours(contours),
-                ["rectangle"] = VisionValue.Rectangle(rectangle),
-                ["center"] = VisionValue.Point(center),
-                ["pose"] = VisionValue.Pose(new VisionPose2D(center.X, center.Y, angle)),
-                ["width"] = VisionValue.Double(width),
-                ["height"] = VisionValue.Double(height),
-                ["angle"] = VisionValue.Double(angle),
-                ["angleMod180"] = VisionValue.Double(angleMod180),
-                ["semiMajor"] = VisionValue.Double(semiMajor),
-                ["semiMinor"] = VisionValue.Double(semiMinor),
-                ["axisPolarityKnown"] = VisionValue.Boolean(false),
-                ["axisRatio"] = VisionValue.Double(axisRatio),
-                ["rmsError"] = VisionValue.Double(rmsError),
-                ["maxRadialError"] = VisionValue.Double(maxRadialError),
-                ["angleCoverageDeg"] = VisionValue.Double(angleCoverageDeg),
-                ["eccentricity"] = VisionValue.Double(eccentricity),
-                ["coveragePassed"] = VisionValue.Boolean(coveragePassed),
-                ["eccentricityPassed"] = VisionValue.Boolean(eccentricityPassed),
-                ["rejectedPointCount"] = VisionValue.Integer(rejectedPointIndices.Count),
-                ["rejectedPointIndicesJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(rejectedPointIndices)),
-                ["selectedIndex"] = VisionValue.Integer(selectedIndex),
-                ["candidateCount"] = VisionValue.Integer(contours.Count),
-                ["selectionMetric"] = VisionValue.String("contour-area"),
-                ["found"] = VisionValue.Boolean(found),
-                ["reason"] = VisionValue.String(reason),
-                ["evaluationState"] = VisionValue.String(evaluationState),
-                ["count"] = VisionValue.Integer(contours.Count),
-                ["diagnostics"] = VisionValue.String(diag)
-            },
-            new Dictionary<string, object?>
-            {
-                ["selectedIndex"] = selectedIndex,
-                ["selectBy"] = selectBy,
-                ["selectionMetric"] = "contour-area",
-                ["candidateCount"] = contours.Count,
-                ["center"] = $"{center.X:0.###},{center.Y:0.###}",
-                ["width"] = Math.Round(width, 3),
-                ["height"] = Math.Round(height, 3),
-                ["angleDeg"] = Math.Round(angle, 3),
-                ["angleMod180"] = Math.Round(angleMod180, 3),
-                ["axisRatio"] = Math.Round(axisRatio, 4),
-                ["rmsError"] = Math.Round(rmsError, 4),
-                ["maxRadialError"] = Math.Round(maxRadialError, 4),
-                ["angleCoverageDeg"] = Math.Round(angleCoverageDeg, 3),
-                ["eccentricity"] = Math.Round(eccentricity, 5),
-                ["rejectedPointCount"] = rejectedPointIndices.Count,
-                ["residualDefinition"] = "newton-nearest-ellipse-distance",
-                ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState,
-                ["pointCount"] = contour.Points.Count,
-                ["diagnostics"] = diag
-            },
-            overlays));
+
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["contours"] = VisionValue.Contours(contours),
+            ["rectangle"] = VisionValue.Rectangle(rectangle),
+            ["center"] = VisionValue.Point(new VisionPoint2D(geometry.CenterX, geometry.CenterY)),
+            ["pose"] = VisionValue.Pose(new VisionPose2D(geometry.CenterX, geometry.CenterY, angle)),
+            ["width"] = VisionValue.Double(width),
+            ["height"] = VisionValue.Double(height),
+            ["angle"] = VisionValue.Double(angle),
+            ["angleMod180"] = VisionValue.Double(angleMod180),
+            ["semiMajor"] = VisionValue.Double(geometry.SemiMajor),
+            ["semiMinor"] = VisionValue.Double(geometry.SemiMinor),
+            ["axisPolarityKnown"] = VisionValue.Boolean(false),
+            ["axisRatio"] = VisionValue.Double(axisRatio),
+            ["rmsError"] = VisionValue.Double(rmsError),
+            ["maxRadialError"] = VisionValue.Double(maxRadialError),
+            ["angleCoverageDeg"] = VisionValue.Double(arc.CoverageDeg),
+            ["coverageDeg"] = VisionValue.Double(arc.CoverageDeg),
+            ["startAngleDeg"] = VisionValue.Double(arc.StartAngleDeg),
+            ["endAngleDeg"] = VisionValue.Double(arc.EndAngleDeg),
+            ["maxAngularGapDeg"] = VisionValue.Double(arc.MaxAngularGapDeg),
+            ["arcDirection"] = VisionValue.String(arc.ArcDirection),
+            ["gapStartDeg"] = VisionValue.Double(arc.GapStartDeg),
+            ["gapEndDeg"] = VisionValue.Double(arc.GapEndDeg),
+            ["supportPointCount"] = VisionValue.Integer(arc.SupportPointCount),
+            ["inlierCount"] = VisionValue.Integer(inlierIndices.Length),
+            ["outlierCount"] = VisionValue.Integer(outlierIndices.Length),
+            ["inlierPointIndicesJson"] = VisionValue.String(Json(indices: inlierIndices)),
+            ["outlierPointIndicesJson"] = VisionValue.String(Json(indices: outlierIndices)),
+            ["isNearCircle"] = VisionValue.Boolean(fit.IsNearCircle),
+            ["angleValid"] = VisionValue.Boolean(fit.AngleValid),
+            ["shape"] = VisionValue.String(fit.Shape),
+            ["angleUncertainty"] = VisionValue.String(uncertainty.AngleUncertainty),
+            ["centerStdDevX"] = VisionValue.Double(uncertainty.CenterStdDevX),
+            ["centerStdDevY"] = VisionValue.Double(uncertainty.CenterStdDevY),
+            ["majorAxisStdDev"] = VisionValue.Double(uncertainty.MajorAxisStdDev),
+            ["minorAxisStdDev"] = VisionValue.Double(uncertainty.MinorAxisStdDev),
+            ["angleStdDev"] = VisionValue.Double(uncertainty.AngleStdDev),
+            ["centerCovariance"] = VisionValue.String(uncertainty.CenterCovariance),
+            ["axisCovariance"] = VisionValue.String(uncertainty.AxisCovariance),
+            ["confidence"] = VisionValue.Double(uncertainty.Confidence),
+            ["coveragePassed"] = VisionValue.Boolean(coveragePassed),
+            ["gapPassed"] = VisionValue.Boolean(gapPassed),
+            ["eccentricity"] = VisionValue.Double(Math.Sqrt(Math.Max(0, 1 - (height * height) / Math.Max(1e-18, width * width)))),
+            ["eccentricityPassed"] = VisionValue.Boolean(ratioPassed && maxRatioPassed),
+            ["rejectedPointCount"] = VisionValue.Integer(outlierIndices.Length),
+            ["rejectedPointIndicesJson"] = VisionValue.String(Json(indices: outlierIndices)),
+            ["selectedIndex"] = VisionValue.Integer(selectedIndex),
+            ["candidateCount"] = VisionValue.Integer(contours.Count),
+            ["selectionMetric"] = VisionValue.String("contour-area"),
+            ["fitMethod"] = VisionValue.String(fit.MethodUsed),
+            ["fitIterations"] = VisionValue.Integer(fit.RefinementIterations),
+            ["duplicateCount"] = VisionValue.Integer(fit.DuplicateCount),
+            ["found"] = VisionValue.Boolean(found),
+            ["reason"] = VisionValue.String(reason),
+            ["evaluationState"] = VisionValue.String(evaluationState),
+            ["count"] = VisionValue.Integer(contours.Count),
+            ["diagnostics"] = VisionValue.String(diag)
+        };
+        var summary = new Dictionary<string, object?>
+        {
+            ["selectedIndex"] = selectedIndex, ["selectBy"] = selectBy, ["selectionMetric"] = "contour-area",
+            ["candidateCount"] = contours.Count, ["center"] = $"{geometry.CenterX:0.###},{geometry.CenterY:0.###}",
+            ["width"] = Math.Round(width, 3), ["height"] = Math.Round(height, 3),
+            ["angleDeg"] = Math.Round(angle, 3), ["angleMod180"] = Math.Round(angleMod180, 3),
+            ["axisRatio"] = Math.Round(axisRatio, 4), ["rmsError"] = Math.Round(rmsError, 4),
+            ["maxRadialError"] = Math.Round(maxRadialError, 4), ["coverageDeg"] = Math.Round(arc.CoverageDeg, 3),
+            ["maxAngularGapDeg"] = Math.Round(arc.MaxAngularGapDeg, 3),
+            ["isNearCircle"] = fit.IsNearCircle, ["angleValid"] = fit.AngleValid,
+            ["inlierCount"] = inlierIndices.Length, ["outlierCount"] = outlierIndices.Length,
+            ["confidence"] = Math.Round(uncertainty.Confidence, 4),
+            ["fitMethod"] = fit.MethodUsed, ["residualDefinition"] = "newton-nearest-ellipse-distance",
+            ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState,
+            ["pointCount"] = contour.Points.Count, ["diagnostics"] = diag
+        };
+        return ValueTask.FromResult(new NodeExecutorResult(outputs, summary, overlays));
     }
+
+    private static double Gate(NodeDefinition node, string key, double minimum, double maximum)
+    {
+        var value = node.GetDouble(key, 0);
+        if (!double.IsFinite(value) || value < minimum || value > maximum)
+            throw new InvalidOperationException($"measure.fitEllipse {key} must be finite within {minimum}..{maximum} (0 disables).");
+        return value;
+    }
+
+    private static IReadOnlyList<double>? ReadWeights(VisionContour contour, string source)
+    {
+        if (contour.Attributes is not null && contour.Attributes.TryGetValue(source, out var values) && values.Count == contour.Points.Count)
+            return values;
+        throw new InvalidOperationException($"measure.fitEllipse weightSource '{source}' is missing or has a different length than the contour.");
+    }
+
+    private static double NormalizeMod180(double angle)
+    {
+        var value = angle % 180;
+        return value < 0 ? value + 180 : value;
+    }
+
+    private static string Json(int[] indices) => JsonSerializer.Serialize(indices);
 
     private static int IndexOfExtreme(IReadOnlyList<VisionContour> contours, Func<VisionContour, double> key, bool ascending)
     {
@@ -222,71 +258,68 @@ var contours = context.Require<IReadOnlyList<VisionContour>>("contours");
         return best;
     }
 
-    private static (VisionPoint2D Center, double Width, double Height, double Angle) Fit(IReadOnlyList<VisionPoint2D> source, int selectedIndex)
+    private static List<VisionOverlay> BuildOverlays(
+        IReadOnlyList<VisionPoint2D> points, VisionRectangle2D rectangle, EllipseGeometry ellipse,
+        EllipseArcInfo arc, IReadOnlyList<bool> mask, EllipseUncertainty uncertainty, bool showPoints, bool nearCircle)
     {
-        var points = source.Select(p => new Point2f((float)p.X, (float)p.Y)).ToArray();
-        RotatedRect ellipse;
-        try { ellipse = JLVisionOperators.FitEllipse(points); }
-        catch (Exception ex)
+        var overlays = new List<VisionOverlay>
         {
-            throw new InvalidOperationException(
-                $"Ellipse fit is degenerate for contour #{selectedIndex} (points may be collinear): {ex.Message}");
-        }
-        if (!double.IsFinite(ellipse.Center.X) || !double.IsFinite(ellipse.Center.Y) ||
-            !double.IsFinite(ellipse.Size.Width) || !double.IsFinite(ellipse.Size.Height) ||
-            ellipse.Size.Width <= 0 || ellipse.Size.Height <= 0)
-            throw new InvalidOperationException("Ellipse fit produced an invalid rectangle.");
-        double width = ellipse.Size.Width; double height = ellipse.Size.Height; double angle = ellipse.Angle;
-        if (width < height) { (width, height) = (height, width); angle += 90; }
-        return (new VisionPoint2D(ellipse.Center.X, ellipse.Center.Y), width, height, VisionTransform2D.NormalizeAngleDeg(angle));
-    }
-
-    private static double ExactEllipseDistance(VisionPoint2D point, (VisionPoint2D Center, double Width, double Height, double Angle) ellipse)
-    {
-        var radians = ellipse.Angle * Math.PI / 180;
-        var dx = point.X - ellipse.Center.X; var dy = point.Y - ellipse.Center.Y;
-        var localX = dx * Math.Cos(radians) + dy * Math.Sin(radians);
-        var localY = -dx * Math.Sin(radians) + dy * Math.Cos(radians);
-        return NearestEllipseDistance(localX, localY, Math.Max(ellipse.Width / 2, 1e-9), Math.Max(ellipse.Height / 2, 1e-9));
-    }
-
-    /// <summary>主轴坐标系下的最近椭圆距离：对 θ 求最近点的 Newton 迭代，10 次内收敛。</summary>
-    private static double NearestEllipseDistance(double x, double y, double semiMajor, double semiMinor)
-    {
-        var theta = Math.Atan2(y / semiMinor, x / semiMajor);
-        for (var iteration = 0; iteration < 12; iteration++)
+            new("fit-ellipse-rect", VisionOverlayType.Rectangle,
+                Label: $"{rectangle.Width:0.#}x{rectangle.Height:0.#}@{rectangle.AngleDeg:0.#}deg{(nearCircle ? " near-circle" : "")}",
+                X: rectangle.X, Y: rectangle.Y, Width: rectangle.Width, Height: rectangle.Height,
+                AngleDeg: rectangle.AngleDeg, Stroke: "#722ed1", StrokeWidth: 2),
+            new("fit-ellipse-center", VisionOverlayType.Point,
+                Label: "center", X: ellipse.CenterX, Y: ellipse.CenterY, Stroke: "#722ed1", StrokeWidth: 2)
+        };
+        var radians = ellipse.AngleDeg * Math.PI / 180;
+        var cos = Math.Cos(radians); var sin = Math.Sin(radians);
+        var majorX = ellipse.SemiMajor * cos; var majorY = ellipse.SemiMajor * sin;
+        var minorX = -ellipse.SemiMinor * sin; var minorY = ellipse.SemiMinor * cos;
+        overlays.Add(new VisionOverlay("fit-ellipse-major-axis", VisionOverlayType.Line,
+            X: ellipse.CenterX - majorX, Y: ellipse.CenterY - majorY,
+            X2: ellipse.CenterX + majorX, Y2: ellipse.CenterY + majorY, Stroke: "#722ed1", StrokeWidth: 1.5));
+        overlays.Add(new VisionOverlay("fit-ellipse-minor-axis", VisionOverlayType.Line,
+            X: ellipse.CenterX - minorX, Y: ellipse.CenterY - minorY,
+            X2: ellipse.CenterX + minorX, Y2: ellipse.CenterY + minorY, Stroke: "#597ef7", StrokeWidth: 1.5));
+        overlays.Add(new VisionOverlay("fit-ellipse-angle", VisionOverlayType.Text,
+            X: ellipse.CenterX + majorX * 1.1, Y: ellipse.CenterY + majorY * 1.1,
+            Label: nearCircle ? $"angle invalid ({ellipse.AngleDeg:0.#}deg, near circle)" : $"{ellipse.AngleDeg:0.#}deg",
+            Stroke: "#722ed1"));
+        overlays.Add(SampleArc("fit-ellipse-support-arc", ellipse, arc.StartAngleDeg, arc.EndAngleDeg, "#52c41a", 1.5));
+        if (arc.MaxAngularGapDeg > 1)
+            overlays.Add(SampleArc("fit-ellipse-gap-arc", ellipse, arc.GapEndDeg, arc.GapStartDeg, "#faad14", 1.5));
+        if (uncertainty.MajorAxisStdDev > 0 && uncertainty.MinorAxisStdDev > 0)
+            overlays.Add(new VisionOverlay("fit-ellipse-error-band", VisionOverlayType.Rectangle,
+                X: ellipse.CenterX, Y: ellipse.CenterY, Width: rectangle.Width + 2 * uncertainty.MajorAxisStdDev,
+                Height: rectangle.Height + 2 * uncertainty.MinorAxisStdDev, AngleDeg: ellipse.AngleDeg,
+                Stroke: "#d3adf7", StrokeWidth: 1));
+        if (showPoints)
         {
-            var cos = Math.Cos(theta); var sin = Math.Sin(theta);
-            var ex = semiMajor * cos - x; var ey = semiMinor * sin - y;
-            var f = ex * -semiMajor * sin + ey * semiMinor * cos;
-            var derivative = semiMajor * semiMajor * sin * sin + semiMinor * semiMinor * cos * cos
-                + ex * -semiMajor * cos + ey * -semiMinor * sin;
-            if (Math.Abs(derivative) < 1e-15) break;
-            var next = theta - f / derivative;
-            if (!double.IsFinite(next)) break;
-            if (Math.Abs(next - theta) < 1e-12) { theta = next; break; }
-            theta = next;
+            const int limit = 256;
+            for (var i = 0; i < points.Count && i < limit; i++)
+            {
+                var inlier = i < mask.Count && mask[i];
+                overlays.Add(new VisionOverlay($"fit-ellipse-{(inlier ? "inlier" : "outlier")}-{i}", VisionOverlayType.Point,
+                    X: points[i].X, Y: points[i].Y, Stroke: inlier ? "#52c41a" : "#f5222d", StrokeWidth: 1.5));
+            }
         }
-        var nearestX = semiMajor * Math.Cos(theta) - x;
-        var nearestY = semiMinor * Math.Sin(theta) - y;
-        return Math.Sqrt(nearestX * nearestX + nearestY * nearestY);
+        return overlays;
     }
 
-    private static double Median(double[] values)
+    private static VisionOverlay SampleArc(string id, EllipseGeometry ellipse, double fromDeg, double toDeg, string stroke, double width)
     {
-        if (values.Length == 0) return 0;
-        var copy = (double[])values.Clone();
-        Array.Sort(copy);
-        return copy.Length % 2 == 1 ? copy[copy.Length / 2] : (copy[copy.Length / 2 - 1] + copy[copy.Length / 2]) / 2;
-    }
-
-    private static double AngularCoverage(double[] angles)
-    {
-        if (angles.Length < 2) return 0;
-        var sorted = angles.OrderBy(value => value).ToArray();
-        var largestGap = sorted[0] + 360 - sorted[^1];
-        for (var index = 1; index < sorted.Length; index++)
-            largestGap = Math.Max(largestGap, sorted[index] - sorted[index - 1]);
-        return Math.Max(0, 360 - largestGap);
+        var span = toDeg - fromDeg;
+        while (span < 0) span += 360;
+        var steps = Math.Clamp((int)Math.Ceiling(span / 5), 2, 96);
+        var points = Enumerable.Range(0, steps + 1).Select(index =>
+        {
+            var t = (fromDeg + span * index / (double)steps) * Math.PI / 180;
+            var x = ellipse.SemiMajor * Math.Cos(t); var y = ellipse.SemiMinor * Math.Sin(t);
+            var radians = ellipse.AngleDeg * Math.PI / 180;
+            return new VisionOverlayPoint(
+                ellipse.CenterX + x * Math.Cos(radians) - y * Math.Sin(radians),
+                ellipse.CenterY + x * Math.Sin(radians) + y * Math.Cos(radians));
+        }).ToArray();
+        return new VisionOverlay(id, VisionOverlayType.Polyline, Points: points, Stroke: stroke, StrokeWidth: width);
     }
 }

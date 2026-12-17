@@ -15,9 +15,22 @@ export const categories: Record<string, string> = {
 };
 
 export const parameterGroups: Record<string, string> = {
+  'Working Profile': '工作模式',
+  'Timeline Counter': '时序与计数',
+  'Speed Uncertainty': '速度不确定度',
 };
 
 export const portNames: Record<string, string> = {
+  compensatedAt: '补偿时间戳',
+  counterEvent: '计数事件',
+  encoderAgeMs: '编码器数据时延',
+  lineSpeedAtTarget: '目标位置线速度',
+  offsetBasis: '偏移基准',
+  offsetUncertainty: '偏移不确定度',
+  sampleAgeMs: '采样时延',
+  sampleDelta: '采样增量',
+  speedStable: '速度是否稳定',
+  timelineJson: '时序 JSON',
 };
 
 export const descriptions: Record<string, string> = {
@@ -25,11 +38,11 @@ export const descriptions: Record<string, string> = {
   'calibration.dualCameraExtrinsics': '求相机 A→B 的刚体 SE(3) 外参（algorithmBackend=opencv；库无 JL 立体外参 API）。接线：pairsJson 同步共板观测 → transform/matrixJson/baseline，可供 coordinate.transformPoint3D / 坐标框架。关键参数：inputMode=poses|points；method 仅用于 points（average|stereoCalibrate），poses 模式固定使用刚体平均；残差门限与坐标系名。诚实限制：无 N 相机光束法、无在线多机采集会话、平均模式不重估畸变、不生成立体校正映射。失败：配对过少、内参缺失（stereoCalibrate）、残差超门限。',
   'calibration.detectBoard': '使用 JLVision 提取完整孤立棋盘格内角点或对称圆点阵，并验证投影格子。报告清晰度（Laplacian 方差）、覆盖率与 Pass/Warn/Fail 质量结论及采集建议；可选 minBlurVariance/minCoverage，开启 rejectWeakViews 时不追加失败视图。可累积最多 100 张视图供内参标定或标定向导使用。',
   'calibration.planar': '使用坐标归一化和秩检查拟合平面单应性，将图像坐标转换到指定目标系；输出逐点残差，并可设置 RMSE 和单点误差门限。',
-  'calibration.cameraIntrinsics': '相机内参标定。接线：calibrationDataJson（或检测板节点累积的视图）→ 输出 calibrationJson/rms/viewStats，供 image.undistort 与外参/手眼。关键参数：cameraModel=pinhole（JLVision 多项式）/fisheye（OpenCV Kannala-Brandt）/telecentric（JLVision 物方远心）；maxViewRms/maxPoseViewRms/maxRms 质量门限。至少 3 个姿态差异大的视图；远心需种子放大倍率与像元尺寸。标定失败：视图不足、点退化或 RMS 超门限。',
-  'calibration.handEye2D': '平面 SE(2) 手眼标定（algorithmBackend=managed，非 OpenCV/JLVision）。填写或连线 samplesJson 机器人与视觉位姿对（连线优先）→ pose/transform/calibrationJson；眼在手上或眼在手外。关键参数：visionScale（px→mm）、angularWeight（仅排序与门限）、robustLoss none/tukey、平移/角度残差门限、maxConditionNumber 可观测性门限、handEyeAssetId/Version 版本锁定（发布时复核）。输出逐样本残差、outlierSampleIndex（3×中位数标记）、尺度无关条件数、参数标准差、converged/iterations 与 AX=XB 代数交叉验证差值；sourceUnit 与 unit 不同且 visionScale=1 时给出 unitWarning 并置 warningCount=1。要求双方旋转覆盖至少 8°、平移跨度至少 0.001；拒绝重复机器人位姿；不含三维手眼（请用 handEye3D）。失败：样本多样性不够、残差超门限、条件数超门限、几乎纯平移、资产不匹配。',
+  'calibration.cameraIntrinsics': '相机内参标定。接线：calibrationDataJson（或检测板节点累积的视图）→ 输出 calibrationJson/rms/viewStats，供 image.undistort 与外参/手眼。关键参数：cameraModel=pinhole（JLVision 多项式）/fisheye（OpenCV Kannala-Brandt）/telecentric（JLVision 物方远心）；maxViewRms/maxPoseViewRms/maxRms 质量门限；coverageHeatmapJson 报告传感器覆盖热图与边缘盲区；heldOutViewIndices 指定留出视图并输出中心/边缘分区残差（可选 maxHeldOutEdgeRms 门限）；compareCandidates 仅报告针孔/鱼眼/远心候选误差与视场覆盖，不自动替换镜头模型；workingProfileJson 记录工作模式、ROI/裁切、分辨率与镜头设置并随模型保存（发布内参资产前必填）。至少 3 个姿态差异大的视图；远心需种子放大倍率与像元尺寸。标定失败：视图不足、点退化或 RMS 超门限。',
+  'calibration.handEye2D': '平面 SE(2) 手眼标定（algorithmBackend=managed，非 OpenCV/JLVision）。填写或连线 samplesJson 机器人与视觉位姿对（连线优先）→ pose/transform/calibrationJson；眼在手上或眼在手外。关键参数：visionScale（px→mm）、angularWeight（仅排序与门限）、robustLoss none/tukey、平移/角度残差门限、maxConditionNumber 可观测性门限、handEyeAssetId/Version 版本锁定（发布时复核）。输出逐样本残差、robustWeightsJson（逐样本鲁棒权重，含在 sampleResidualsJson 中）、outlierSampleIndex（3×中位数标记）、outlierSampleIndicesJson（Tukey 剔除）、nearCoincidentPairsJson（重复/近重合位姿对，按跨度 1% 与 1° 判定）、留出交叉验证指标 heldOutTranslationRms/heldOutAngleRmsDeg（最多 50 对用留一法，否则 5 折，区分拟合误差与泛化误差）、尺度无关条件数、参数标准差、converged/iterations 与 AX=XB 代数交叉验证差值；sourceUnit 与 unit 不同且 visionScale=1 时给出 unitWarning 并置 warningCount=1。要求双方旋转覆盖至少 8°、平移跨度至少 0.001；拒绝重复机器人位姿；不含三维手眼（请用 handEye3D）。失败：样本多样性不够、残差超门限、条件数超门限、几乎纯平移、资产不匹配。',
   'calibration.handEye3D': '完整 SE(3) 手眼标定（algorithmBackend=opencv，Cv2.CalibrateHandEye；库无 JL 手眼 API）。填写或连线 samplesJson 中 robotToBase 与 targetToCamera 行优先 4×4（连线优先）→ Transform3D/calibrationJson。关键参数：mode、method、outlierRejection none/iterative（含 maxRejections 与 minRmsImprovement）、crossCheckMethod、残差门限、minTranslationSpan、坐标系名与单位、handEye3DAssetId/Version 版本锁定（发布时复核）。输出逐样本残差、outlierSampleIndex（3×中位数标记）、被剔除索引、使用样本数、第二方法交叉验证差值；残差相对机器人平移跨度过大时给出 unitWarning 并置 warningCount=1（提示单位不一致或标定板非刚性）。至少六组样本且含两个非平行旋转轴。失败：矩阵非刚体、单轴/纯平移运动、残差超门限、资产不匹配。',
-  'calibration.charuco': '用 OpenCV 5 CharucoDetector 检测 ChArUco 标定板：ArUco 标记定位棋盘格角点，角点插值后按 ID 映射到板坐标。接线：image + 可选累计 calibrationDataJson → charucoCorners/charucoIds、markerCount、viewJson，并把当前视图追加到 calibrationDataJson 供 calibration.cameraIntrinsics 使用。质量门限与 calibration.detectBoard 一致。失败：板尺寸非法、标记边长不小于方格边长、角点不足、角点共线或累计超过 100 个视图。algorithmBackend=opencv。',
-  'calibration.conveyor': '传送带跟踪换算：编码器计数 → 工程位置，并补上触发延迟期间工件继续前进的距离。position = counts/countsPerUnit；triggerOffset = 线速度 × 触发延迟；compensatedPosition = position ± offset（反向线体用 subtract）。本节点不读任何硬件：编码器计数由宿主锁存，标定参数因此能进配方、能追溯，也不会因为换相机品牌而重写。countsPerUnit ≤ 0、延迟或线速为负都会报错。',
+  'calibration.charuco': '用 OpenCV 5 CharucoDetector 检测 ChArUco 标定板：ArUco 标记定位棋盘格角点，角点插值后按 ID 映射到板坐标。接线：image + 可选累计 calibrationDataJson → charucoCorners/charucoIds、markerCount、viewJson，并把当前视图追加到 calibrationDataJson 供 calibration.cameraIntrinsics 使用。结果图叠加角点 ID、被板型检查跳过的标记（skippedMarkerIds/skippedMarkerCount）和未覆盖/部分覆盖板区（uncoveredCellCount/missingCornerIds）；failedChecks 列出弱视图的全部失败项（角点数/标记数、完整度、共线、模糊、覆盖不足、内参最少角点），逐视图质量同时写入 calibrationDataJson 的 Quality。boardSpec 记录打印板规格、字典内容指纹与板型指纹，追加视图前会核对累计视图的板元数据与指纹一致性（无指纹的旧视图记入 legacyFingerprintViews）。质量门限与 calibration.detectBoard 一致。失败：板尺寸非法、标记边长不小于方格边长、角点不足、角点共线、跨视图板元数据/指纹不一致或累计超过 100 个视图。algorithmBackend=opencv。',
+  'calibration.conveyor': '传送带跟踪换算：编码器计数 → 工程位置，并补上触发延迟期间工件继续前进的距离。position = counts/countsPerUnit；triggerOffset = 线速度 × 触发延迟；compensatedPosition = position ± offset（反向线体用 subtract）。时间线：encoderLatchedAt → triggeredAt → compensatedAt（触发+延迟），并输出 encoderAgeMs（锁存到触发）与 sampleAgeMs（锁存到补偿，即抓取那一刻样本的年龄）及 timelineJson。计数器：counterPolicy=strict（旧行为，样本 id 回退即报错）/ wrap（用 counterModulus 区分正常回绕——放行并给出解缠后的 sampleDelta——与设备重置/迟到样本——阻断机器人目标）/ ignore（仅报告不阻断）。速度：triggerOffset 是恒速推算；接入 lineSpeedAtTarget（或开启 useTargetSpeed）后变为区间 [offsetLow, offsetHigh] 并给出 offsetUncertainty/offsetBasis，变化超过 speedToleranceRatio 会阻断目标，绝不把推算当实测。本节点不读任何硬件：编码器计数由宿主锁存，标定参数因此能进配方、能追溯。countsPerUnit ≤ 0、延迟或线速为负、目标非有限都会报错。',
 };
 
 export const parameterDescriptions: Record<string, string> = {
@@ -51,6 +64,13 @@ export const parameterDescriptions: Record<string, string> = {
   'calibration.cameraIntrinsics.maxViewRms': '逐视图 RMS 上限（0 关闭）；针孔和远心模型使用平面单应性预检，鱼眼模型使用拟合鱼眼模型重投影误差。',
   'calibration.cameraIntrinsics.maxPoseViewRms': '拟合模型逐视图 RMS 上限（0 关闭）；远心投影或原生多项式畸变启用时无法准确计算，因此会拒绝此门限。',
   'calibration.cameraIntrinsics.maxRms': '模型 RMS 上限（0 关闭）；整体标定误差超限时拒绝该模型。',
+  'calibration.cameraIntrinsics.coverageGridColumns': '传感器覆盖热图的列数；网格越细越容易看出边缘盲区。',
+  'calibration.cameraIntrinsics.coverageGridRows': '传感器覆盖热图的行数；与列数共同决定盲区单元格粒度。',
+  'calibration.cameraIntrinsics.heldOutViewIndices': '留出视图索引（从 0 开始，逗号分隔或 JSON 数组）；这些视图不参与拟合，只用拟合模型计算中心区/边缘区残差，至少保留 3 个训练视图。',
+  'calibration.cameraIntrinsics.zoneEdgeRatio': '归一化传感器中心距离（切比雪夫，0=中心，1=图像边缘）大于等于该值的点计入边缘区，用于中心/边缘残差拆分。',
+  'calibration.cameraIntrinsics.maxHeldOutEdgeRms': '留出视图边缘区合并重投影 RMS 上限；超过时拒绝该标定结果，0 关闭该门限。',
+  'calibration.cameraIntrinsics.compareCandidates': '在同一组视图上分别运行针孔、鱼眼和远心候选，报告误差、中心/边缘残差与视场覆盖。仅报告，不会自动替换配置的 cameraModel 输出。',
+  'calibration.cameraIntrinsics.workingProfileJson': '可选相机工作配置 JSON：{workingMode,roiMode,roiOffsetX,roiOffsetY,roiWidth,roiHeight,imageWidth,imageHeight,lensType,lensSetting,...}。会按标定分辨率与镜头类型校验并写入 calibrationJson；发布内参资产前必填。',
   'calibration.detectBoard.minBlurVariance': 'Laplacian 方差低于该值时质量结论为 Fail（0 关闭）；是否不追加该视图由“拒绝弱视图”决定。',
   'calibration.detectBoard.minCoverage': '角点包络相对图像宽高的最小覆盖率，任一轴低于该值时质量结论为 Fail（0 关闭）；是否不追加由“拒绝弱视图”决定。',
   'calibration.detectBoard.rejectWeakViews': '开启后，清晰度/覆盖率/角点完整性失败的视图不追加到 calibrationDataJson。',
@@ -142,6 +162,13 @@ export const parameterDescriptions: Record<string, string> = {
   "calibration.conveyor.maxEncoderAgeMs": "执行器读取该参数，用于调优与追溯。原文：Read by the executor; exposed for tuning and traceability.",
   "calibration.conveyor.previousEncoderSampleId": "执行器读取该参数，用于调优与追溯。原文：Read by the executor; exposed for tuning and traceability.",
   "calibration.conveyor.triggeredAt": "执行器读取该参数，用于调优与追溯。原文：Read by the executor; exposed for tuning and traceability.",
+  'calibration.conveyor.counterPolicy': '样本 id 不比上一个新时如何处理。strict 保持旧行为（直接报错）；wrap 用 counterModulus 区分正常量程回绕（放行，给出解缠后的 sampleDelta）与设备重置/迟到样本（阻断目标）；ignore 只在 counterEvent 报告，永不阻断。',
+  'calibration.conveyor.counterModulus': '编码器样本 id 计数器的量程，例如 16 位填 65536、32 位填 4294967296。填 0 关闭回绕判定。仅在 counterPolicy=wrap 时生效。',
+  'calibration.conveyor.wrapGuard': '识别回绕的端点窗口宽度：previous ≥ counterModulus - wrapGuard 且 current ≤ wrapGuard 才判定为回绕。越窄越严格。仅在 counterPolicy=wrap 时生效。',
+  'calibration.conveyor.maxSampleAgeMs': '补偿时刻允许的最大样本年龄（encoderAgeMs + triggerDelayMs），超过则阻断机器人目标。0 关闭该门限。',
+  'calibration.conveyor.speedToleranceRatio': '锁存线速与目标线速之间允许的相对变化，例如 0.1 表示 10%。0 关闭稳定性门限。接入目标速度后 triggerOffset 以区间 [offsetLow, offsetHigh] 和 offsetUncertainty 报告，绝不作为实测值。',
+  'calibration.conveyor.useTargetSpeed': '未接入 lineSpeedAtTarget 端口时，改为从该参数读取补偿时刻的线速。接入端口时端口优先。',
+  'calibration.conveyor.lineSpeedAtTargetUnitPerSec': '开启 useTargetSpeed 且未接端口时，补偿时刻的线速备用值。用于补偿距离区间化与速度突变门控。',
   "calibration.dualCameraExtrinsics.cameraModelA": "执行器读取该参数，用于调优与追溯。原文：Optional model label for camera A; stamped on the result and calibration JSON.",
   "calibration.dualCameraExtrinsics.cameraModelB": "执行器读取该参数，用于调优与追溯。原文：Optional model label for camera B; stamped on the result and calibration JSON.",
   "calibration.dualCameraExtrinsics.intrinsicsVersion": "执行器读取该参数，用于调优与追溯。原文：Version label of the intrinsics used by the solve, for audit and asset pinning.",

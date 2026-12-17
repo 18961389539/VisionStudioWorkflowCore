@@ -8,7 +8,7 @@ import { message } from 'antd';
 import { demos, type DemoKey } from '../demos';
 import { CANVAS_FIT_PADDING, DEMO_LABELS, edgePresentation, hydrateNodesFromCatalog, moduleMetadata } from '../editor/appEditorShared';
 import { isWorkflowDocument } from '../domain/workflowDocument';
-import { migrateNodeType } from '../domain/legacyNodes';
+import { migrateNodeType, migrateWorkflowEdges } from '../domain/legacyNodes';
 import { catalogNodeData } from '../domain/catalog';
 import { withSwitchPorts } from '../domain/switchPorts';
 import type { GraphHistory } from '../editor/history';
@@ -96,9 +96,11 @@ export function useEditorWorkflowDocument(options: EditorWorkflowDocumentOptions
     // A03/A04：整块替换文档即新代次——在途旧响应作废；并发基线失效。
     // 调用方如需绑定"本次实际加载"的修订基线，必须在 restore 之后重新设置（load 即如此）。
     if (!isWorkflowDocument(workflow)) throw new Error('工作流文档结构无效');
+    const migratedTypes = new Map<string, string>();
     const restoredNodes: Node[] = workflow.nodes.map((item) => {
-      // 已合并的旧节点类型在这里改写为规范类型并补齐参数，使旧流程仍可编辑与运行。
+      // 已合并/拆分的旧节点类型在这里改写为规范类型并补齐参数，使旧流程仍可编辑与运行。
       const migrated = migrateNodeType(item.type, item.parameters ?? undefined);
+      migratedTypes.set(item.id, migrated.type);
       const meta = catalog.find((x) => x.type === migrated.type);
       const parameters = migrated.parameters;
       const nodeMeta = meta ? withSwitchPorts(meta, parameters) : undefined;
@@ -121,14 +123,15 @@ export function useEditorWorkflowDocument(options: EditorWorkflowDocumentOptions
         }
       };
     });
-    const restoredEdges: Edge[] = workflow.edges.map((item) => ({
-      id: item.id,
-      source: item.sourceNodeId,
-      sourceHandle: item.sourcePort,
-      target: item.targetNodeId,
-      targetHandle: item.targetPort,
-      ...edgePresentation(item.kind === 'control' ? 'control' : 'data')
-    }));
+    const restoredEdges: Edge[] = migrateWorkflowEdges(workflow.edges, migratedTypes)
+      .map((item) => ({
+        id: item.id,
+        source: item.sourceNodeId,
+        sourceHandle: item.sourcePort,
+        target: item.targetNodeId,
+        targetHandle: item.targetPort,
+        ...edgePresentation(item.kind === 'control' ? 'control' : 'data')
+      }));
     // 先完成图数据构建；无效模块元数据不能造成身份已切换、画布未更新的半应用状态。
     if (options?.preserveDocument) pushHistory(options.editLabel ?? '应用流程编辑');
     if (!options?.preserveDocument) {

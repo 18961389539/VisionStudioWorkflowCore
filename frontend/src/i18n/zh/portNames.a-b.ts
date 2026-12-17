@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesAB: Record<string, string> = {
+  bestDetection: '最佳检测',
   amplitude: '边缘幅值',
  boundingBoxX: '包围盒 X',
  boundingBoxY: '包围盒 Y',
@@ -145,4 +146,9 @@ export const portNamesAB: Record<string, string> = {
   "brushAudit": "端口：brushAudit",
   "angleTolerance": "端口：angleTolerance",
   "autoConnected": "端口：autoConnected",
+  boardSpec: '打印板规格 JSON',
+  boardFingerprint: '打印板指纹',
+  boardAnalysis: '点阵诊断 JSON',
+  angleStdDev: '角度标准差（°）',
+  anomaliesJson: '异常点与离群明细 JSON',
 };

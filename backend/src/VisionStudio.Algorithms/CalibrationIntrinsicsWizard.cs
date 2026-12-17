@@ -41,7 +41,8 @@ public static class CalibrationIntrinsicsWizard
         object? LastSolveSummary,
         string CameraModel = "pinhole",
         double TelecentricMagnification = 0.2,
-        double TelecentricPixelSizeUm = 3.45);
+        double TelecentricPixelSizeUm = 3.45,
+        CameraWorkingProfile? WorkingProfile = null);
 
     /// <summary>Durable export of a wizard session (views with points + optional solve result).</summary>
     public sealed record SessionDocument(
@@ -55,7 +56,8 @@ public static class CalibrationIntrinsicsWizard
         object? LastSolveSummary,
         string CameraModel = "pinhole",
         double TelecentricMagnification = 0.2,
-        double TelecentricPixelSizeUm = 3.45)
+        double TelecentricPixelSizeUm = 3.45,
+        CameraWorkingProfile? WorkingProfile = null)
     {
         public const string CurrentVersion = "intrinsics-wizard-v1";
     }
@@ -72,6 +74,7 @@ public static class CalibrationIntrinsicsWizard
         private string _cameraModel = "pinhole";
         private double _telecentricMagnification = 0.2;
         private double _telecentricPixelSizeUm = 3.45;
+        private CameraWorkingProfile? _workingProfile;
 
         public Session(string sessionId, BoardConfig board)
         {
@@ -97,7 +100,8 @@ public static class CalibrationIntrinsicsWizard
                     _lastSolveSummary,
                     _cameraModel,
                     _telecentricMagnification,
-                    _telecentricPixelSizeUm);
+                    _telecentricPixelSizeUm,
+                    _workingProfile);
             }
         }
 
@@ -154,8 +158,29 @@ public static class CalibrationIntrinsicsWizard
             {
                 if (_views.Count > 0 && (_imageWidth != width || _imageHeight != height))
                     throw new InvalidOperationException("Image size is locked after the first view; create a new session for a different camera.");
+                if (_workingProfile is not null && (_workingProfile.ImageWidth != width || _workingProfile.ImageHeight != height))
+                    throw new InvalidOperationException($"Image size {width}x{height} does not match the recorded working profile resolution {_workingProfile.ImageWidth}x{_workingProfile.ImageHeight}; update the working profile before changing size.");
                 _imageWidth = width;
                 _imageHeight = height;
+                return SnapshotUnlocked();
+            }
+        }
+
+        /// <summary>Record the camera working configuration (mode, ROI/crop, resolution, lens setup).
+        /// Validated against the session resolution and selected camera model; clears any solved model
+        /// because the profile is embedded into the published calibration model.</summary>
+        public SessionState SetWorkingProfile(CameraWorkingProfile? profile)
+        {
+            lock (_gate)
+            {
+                if (profile is not null)
+                {
+                    if (CameraWorkingProfileRules.Validate(profile, _imageWidth ?? 0, _imageHeight ?? 0, _cameraModel) is { } error)
+                        throw new InvalidOperationException(error);
+                }
+                _workingProfile = profile;
+                _model = null;
+                _lastSolveSummary = null;
                 return SnapshotUnlocked();
             }
         }
@@ -220,6 +245,9 @@ public static class CalibrationIntrinsicsWizard
                     _cameraModel = normalized;
                     _model = null;
                     _lastSolveSummary = null;
+                    if (_workingProfile is not null
+                        && !string.Equals((_workingProfile.LensType ?? "").Trim(), normalized, StringComparison.OrdinalIgnoreCase))
+                        _workingProfile = null;
                 }
                 return SnapshotUnlocked();
             }
@@ -260,7 +288,8 @@ public static class CalibrationIntrinsicsWizard
                     _lastSolveSummary,
                     _cameraModel,
                     _telecentricMagnification,
-                    _telecentricPixelSizeUm);
+                    _telecentricPixelSizeUm,
+                    _workingProfile);
             }
         }
 
@@ -299,7 +328,8 @@ public static class CalibrationIntrinsicsWizard
             _lastSolveSummary,
             _cameraModel,
             _telecentricMagnification,
-            _telecentricPixelSizeUm);
+            _telecentricPixelSizeUm,
+            _workingProfile);
 
         private static ViewEntry CloneEntry(ViewEntry e) => e with { View = CloneView(e.View) };
 
@@ -360,6 +390,7 @@ public static class CalibrationIntrinsicsWizard
                     : string.IsNullOrWhiteSpace(document.CameraModel) ? "pinhole" : document.CameraModel;
             session.SetCameraModel(cameraModel);
             session.SetTelecentricParameters(document.TelecentricMagnification, document.TelecentricPixelSizeUm);
+            if (document.WorkingProfile is not null) session.SetWorkingProfile(document.WorkingProfile);
             session.ImportViews(document.Views ?? Array.Empty<ViewEntry>(), document.Model, document.LastSolveSummary);
             return session;
         }

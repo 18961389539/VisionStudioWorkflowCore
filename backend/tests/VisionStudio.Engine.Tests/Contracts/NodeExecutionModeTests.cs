@@ -51,7 +51,9 @@ public sealed class NodeExecutionModeTests
             .Select(item => $"{item.Type}={VisionExecutionPolicy.Resolve(item)}");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines)))).ToLowerInvariant();
 
-        Assert.Equal("6718a3f184393eca9505c5a366208135a6af4b3257d4c5026ed5d8dd9762f8e1", hash);
+        // 2026-12-17：jlvision.worldPlane 拆分为 Direct/Map/Apply/Contour 四个入口；
+        // 四个节点都留在 WorkflowCore 侧，旧单节点的值也是 WorkflowCore。
+        Assert.Equal("9738a8d99f86e28591dd29b7731c74df22fdae1c11b45a66047af37745521589", hash);
     }
 
     [Fact]

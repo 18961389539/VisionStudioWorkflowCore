@@ -10,11 +10,12 @@ import { maturityLabel, maturityLevel, maturityTitle } from '../domain/nodeMatur
 import NodeCategoryIcon from './NodeCategoryIcon';
 import NodeDescription from './NodeDescription';
 import NodeUsageHints from './NodeUsageHints';
+import { morphologySearchPreset } from '../i18n/labels/morphologyTasks';
 
 type Props = {
   catalog: NodeCatalogItem[];
   recentTypes: string[];
-  onAddNode: (typeKey: string, portName?: string) => void;
+  onAddNode: (typeKey: string, portName?: string, preset?: Record<string, unknown>) => void;
   connection?: PortRecommendation;
   onClose?: () => void;
 };
@@ -131,7 +132,8 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       setFeedback(text('请选择要连接的端口', 'Choose a port to connect'));
       return;
     }
-    onAddNode(item.type, port);
+    const preset = item.type === 'image.morphology' ? morphologySearchPreset(query) : undefined;
+    if (preset) onAddNode(item.type, port, preset); else onAddNode(item.type, port);
     setFeedback(text(`已添加「${item.displayName}」`, `Added ${item.displayName}`));
   };
   const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {

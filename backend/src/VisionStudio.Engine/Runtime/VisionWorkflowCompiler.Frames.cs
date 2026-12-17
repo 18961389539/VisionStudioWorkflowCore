@@ -8,15 +8,15 @@ public sealed partial class VisionWorkflowCompiler
 {
     private void ValidatePlaneMapInputs(WorkflowDefinition workflow, IReadOnlyDictionary<string, NodeDefinition> byId)
     {
-        foreach (var node in workflow.Nodes.Where(n => BuiltInNodeTypes.Is(n, BuiltInNodeTypes.JlVisionWorldPlane) && n.GetString("operator", "image") == "applyMap"))
+        foreach (var node in workflow.Nodes.Where(n => BuiltInNodeTypes.Is(n, BuiltInNodeTypes.JlVisionWorldPlaneApply)))
         {
-            var bindings = new[] { "mapRows", "mapColumns", "mapInfo" }.Select(port => FindInputEdge(workflow.Edges, node.Id, port)).ToArray();
-            if (bindings.Any(edge => edge is null))
-                throw new InvalidOperationException($"Node '{node.Id}': 应用映射需配套连接 mapRows/mapColumns/mapInfo，请重新生成并连接映射。");
-            var producerId = bindings[0]!.SourceNodeId;
-            if (bindings.Any(edge => !edge!.SourceNodeId.Equals(producerId, StringComparison.OrdinalIgnoreCase) || edge.SourcePort != edge.TargetPort) ||
-                !byId.TryGetValue(producerId, out var producer) || !BuiltInNodeTypes.Is(producer, BuiltInNodeTypes.JlVisionWorldPlane) || producer.GetString("operator", "image") != "map")
-                throw new InvalidOperationException($"Node '{node.Id}': 映射行图、列图和描述必须来自同一个映射生成节点的对应端口。");
+            var binding = FindInputEdge(workflow.Edges, node.Id, "mapRef");
+            if (binding is null)
+                throw new InvalidOperationException($"Node '{node.Id}': 应用映射需连接生成映射表节点输出的 mapRef 引用。");
+            if (!byId.TryGetValue(binding.SourceNodeId, out var producer)
+                || !BuiltInNodeTypes.Is(producer, BuiltInNodeTypes.JlVisionWorldPlaneMap)
+                || !binding.SourcePort.Equals("mapRef", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Node '{node.Id}': mapRef 必须来自生成映射表节点的 mapRef 输出；行列映射与元数据随引用一起传递，不能分别接线。");
             var original = ResolveImageInputFrame(producer.Id, "image", workflow, byId);
             var actual = ResolveImageInputFrame(node.Id, "image", workflow, byId);
             if (original is null || actual is null || !original.Key.Equals(actual.Key, StringComparison.OrdinalIgnoreCase))
@@ -367,8 +367,8 @@ public sealed partial class VisionWorkflowCompiler
     private CoordinateFrame? ResolveContourFrame(string nodeId, WorkflowDefinition workflow, IReadOnlyDictionary<string, NodeDefinition> byId, HashSet<string> visited)
     {
         if (!visited.Add(nodeId) || !byId.TryGetValue(nodeId, out var node)) return null;
-        if (BuiltInNodeTypes.Is(node, BuiltInNodeTypes.JlVisionWorldPlane)) return new($"world:{nodeId}:plane:{node.GetString("unit", "mm")}", $"{nodeId}.contours (world plane)");
-        if (BuiltInNodeTypes.Is(node, BuiltInNodeTypes.JlVisionDxf) && node.GetString("operator", "read") == "read") return new($"cad:{nodeId}:{node.GetString("unit", "unspecified")}", $"{nodeId}.contours (CAD coordinates)");
+        if (BuiltInNodeTypes.Is(node, BuiltInNodeTypes.JlVisionWorldPlaneContour)) return new($"world:{nodeId}:plane:{node.GetString("unit", "mm")}", $"{nodeId}.contours (world plane)");
+        if (BuiltInNodeTypes.Is(node, BuiltInNodeTypes.JlVisionDxfImport)) return new($"cad:{nodeId}:{node.GetString("unit", "unspecified")}", $"{nodeId}.contours (CAD coordinates)");
         var catalog = registry.Require(node.Type).Catalog;
         if (catalog.Inputs.Any(p => p.Name == "image")) return ResolveImageInputFrame(nodeId, "image", workflow, byId);
         var input = workflow.Edges.FirstOrDefault(e => e.TargetNodeId == nodeId && !WorkflowGraph.IsControlEdge(e) && catalog.Inputs.Any(p => p.Name == e.TargetPort && p.DataType == VisionDataType.Contour));

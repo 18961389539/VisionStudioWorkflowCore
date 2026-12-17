@@ -17,11 +17,22 @@ describe('merged node entries', () => {
     expect(visibleTypes).toContain('image.channel');
     expect(visibleTypes).toContain('region.fromRange');
     expect(visibleTypes).toContain('measure.blobs');
+    expect(visibleTypes).toContain('contour.merge');
+    expect(visibleTypes).not.toContain('contour.repair');
+    expect(visibleTypes).not.toContain('contour.mergeLinear');
+    expect(visibleTypes).not.toContain('contour.mergeCircular');
     expect(visibleTypes).not.toContain('image.blur.gaussian');
     expect(visibleTypes).not.toContain('image.blur.median');
+    expect(visibleTypes).not.toContain('image.bilateral');
     expect(visibleTypes).not.toContain('image.topHat');
     expect(visibleTypes).not.toContain('text.match');
     expect(visibleTypes).not.toContain('text.regex');
+    expect(visibleTypes).toContain('jlvision.dxfImport');
+    expect(visibleTypes).toContain('jlvision.dxfExport');
+    expect(visibleTypes).not.toContain('jlvision.dxf');
+    expect(visibleTypes).not.toContain('jlvision.worldPlane');
+    for (const type of ['jlvision.worldPlaneDirect', 'jlvision.worldPlaneMap', 'jlvision.worldPlaneApply', 'jlvision.worldPlaneContour'])
+      expect(visibleTypes).toContain(type);
     for (const type of ['image.threshold.adaptive', 'image.threshold.otsu', 'image.grayscale', 'region.fromThreshold', 'region.fromColorRange', 'measure.blob']) {
       expect(visibleTypes).not.toContain(type);
     }
@@ -31,9 +42,13 @@ describe('merged node entries', () => {
       expect(catalog.some((item) => item.type === type), type).toBe(false);
     }
     expect(searchTools(catalog, '中值滤波')[0].type).toBe('image.filter');
+    expect(searchTools(catalog, '双边滤波')[0].type).toBe('image.filter');
+    expect(searchTools(catalog, '保边降噪')[0].type).toBe('image.filter');
     expect(searchTools(catalog, '文本校验')[0].type).toBe('text.validate');
     expect(searchTools(catalog, 'Otsu')[0].type).toBe('image.threshold');
     expect(searchTools(catalog, '灰度范围')[0].type).toBe('region.fromRange');
+    expect(searchTools(catalog, '共线轮廓合并')[0].type).toBe('contour.merge');
+    expect(searchTools(catalog, '断裂轮廓修复')[0].type).toBe('contour.merge');
   });
 
   it('shows and validates only the parameters for the selected mode', () => {
@@ -43,6 +58,12 @@ describe('merged node entries', () => {
     expect(isParameterVisible(sigmaX, filter.parameters, { method: 'median' })).toBe(false);
     expect(validateParameterValues(filter.parameters, { method: 'median', kernelSize: 5, sigmaX: 'inactive' }))
       .not.toContainEqual(expect.objectContaining({ name: 'sigmaX' }));
+    const diameter = filter.parameters.find((parameter) => parameter.name === 'diameter')!;
+    const kernelSize = filter.parameters.find((parameter) => parameter.name === 'kernelSize')!;
+    expect(isParameterVisible(diameter, filter.parameters, { method: 'bilateral' })).toBe(true);
+    expect(isParameterVisible(diameter, filter.parameters, { method: 'gaussian' })).toBe(false);
+    expect(isParameterVisible(kernelSize, filter.parameters, { method: 'bilateral' })).toBe(false);
+    expect(isParameterVisible(kernelSize, filter.parameters, { method: 'median' })).toBe(true);
 
     const text = catalog.find((item) => item.type === 'text.validate')!;
     const pattern = text.parameters.find((parameter) => parameter.name === 'pattern')!;
@@ -73,5 +94,13 @@ describe('merged node entries', () => {
     expect(isParameterVisible(maxArea, blobs.parameters, { mode: 'largest' })).toBe(true);
     expect(isParameterVisible(maxCount, blobs.parameters, { mode: 'all' })).toBe(true);
     expect(isParameterVisible(maxCount, blobs.parameters, { mode: 'largest' })).toBe(false);
+
+    const merge = catalog.find((item) => item.type === 'contour.merge')!;
+    const angle = merge.parameters.find((parameter) => parameter.name === 'angle')!;
+    const radiusTolerance = merge.parameters.find((parameter) => parameter.name === 'radiusTolerance')!;
+    expect(isParameterVisible(angle, merge.parameters, { mode: 'linear' })).toBe(true);
+    expect(isParameterVisible(angle, merge.parameters, { mode: 'circular' })).toBe(false);
+    expect(isParameterVisible(radiusTolerance, merge.parameters, { mode: 'circular' })).toBe(true);
+    expect(isParameterVisible(radiusTolerance, merge.parameters, { mode: 'repair' })).toBe(false);
   });
 });

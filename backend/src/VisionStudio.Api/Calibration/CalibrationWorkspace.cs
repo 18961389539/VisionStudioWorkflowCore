@@ -36,6 +36,15 @@ public sealed record CalibrationResidual(
 
 public sealed record CalibrationHeatCell(int Column, int Row, double X, double Y, double Error);
 
+public sealed record CalibrationScaleCheckPair(
+    int Index,
+    double ImageAx,
+    double ImageAy,
+    double ImageBx,
+    double ImageBy,
+    double KnownLength,
+    bool Enabled = true);
+
 public sealed record CalibrationWorkspaceRequest(
     string SourceFrame,
     string TargetFrame,
@@ -45,7 +54,11 @@ public sealed record CalibrationWorkspaceRequest(
     int HeatmapColumns = 5,
     int HeatmapRows = 5,
     double MaxRmse = 0,
-    double MaxPointError = 0);
+    double MaxPointError = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<CalibrationScaleCheckPair>? ScaleCheckPairs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    double? MaxRelativeScaleError = null);
 
 public sealed record CalibrationWorkspaceResult(
     VisionTransform2D Transform,
@@ -57,7 +70,9 @@ public sealed record CalibrationWorkspaceResult(
     IReadOnlyList<CalibrationResidual> VerificationResiduals,
     IReadOnlyList<CalibrationHeatCell> Heatmap,
     int UsedPointCount,
-    int VerificationPointCount);
+    int VerificationPointCount,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    PlanarScaleCheckReport? ScaleCheck = null);
 
 public sealed record CalibrationGridCaptureRequest(
     string ProviderId = "virtual",
@@ -120,6 +135,7 @@ public sealed class CalibrationWorkspaceService
     {
         if (request.Points.Count > 10000) throw new ApiValidationException("At most 10000 calibration points are allowed.");
         if ((request.VerificationPoints?.Count ?? 0) > 10000) throw new ApiValidationException("At most 10000 verification points are allowed.");
+        if ((request.ScaleCheckPairs?.Count ?? 0) > 1000) throw new ApiValidationException("At most 1000 held-out scale checks are allowed.");
         var sourceFrame = CoordinateValidation.RequireFrame(request.SourceFrame, "sourceFrame");
         var targetFrame = CoordinateValidation.RequireFrame(request.TargetFrame, "targetFrame");
         var targetUnit = CoordinateValidation.RequireUnit(request.TargetUnit, "targetUnit", "mm", "cm", "m", "px");
@@ -140,6 +156,21 @@ public sealed class CalibrationWorkspaceService
             throw new ApiValidationException($"Calibration point {worst.Index} error {max:F6} {targetUnit} exceeds maxPointError {request.MaxPointError:F6} {targetUnit}.");
         }
 
+        var scaleGate = request.MaxRelativeScaleError ?? 0;
+        if (!double.IsFinite(scaleGate) || scaleGate < 0)
+            throw new ApiValidationException("maxRelativeScaleError must be finite and >= 0 (0 disables the gate).");
+        var scalePairs = (request.ScaleCheckPairs ?? []).Select(pair => new PlanarScaleCheckPair(
+            pair.ImageAx, pair.ImageAy, pair.ImageBx, pair.ImageBy, pair.KnownLength, pair.Index, pair.Enabled)).ToArray();
+        PlanarScaleCheckReport? scaleCheck;
+        try
+        {
+            scaleCheck = CalibrationPlanarInsights.EvaluateScale(transform, scalePairs, pairs, scaleGate);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiValidationException(ex.Message);
+        }
+
         var verificationPoints = (request.VerificationPoints ?? []).Where(x => x.Enabled).OrderBy(x => x.Index).ToArray();
         var verificationResiduals = Evaluate(transform, verificationPoints);
         double? verificationRmse = verificationResiduals.Count == 0 ? null : CalibrationMath.RootMeanSquare(verificationResiduals.Select(x => x.Error));
@@ -147,7 +178,7 @@ public sealed class CalibrationWorkspaceService
 
         var heatmapSource = verificationResiduals.Count > 0 ? verificationResiduals : residuals;
         var heatmap = BuildHeatmap(heatmapSource, Math.Clamp(request.HeatmapColumns, 2, 20), Math.Clamp(request.HeatmapRows, 2, 20));
-        return new CalibrationWorkspaceResult(transform, rmse, max, residuals, verificationRmse, verificationMax, verificationResiduals, heatmap, used.Length, verificationPoints.Length);
+        return new CalibrationWorkspaceResult(transform, rmse, max, residuals, verificationRmse, verificationMax, verificationResiduals, heatmap, used.Length, verificationPoints.Length, scaleCheck);
     }
 
     private static IReadOnlyList<CalibrationResidual> Evaluate(VisionTransform2D transform, IReadOnlyList<CalibrationWorkspacePoint> points)

@@ -14,6 +14,56 @@
 
 ### 新增
 
+- **标定平面映射拆分为四个独立节点（`jlvision.worldPlaneDirect` / `jlvision.worldPlaneMap` /
+  `jlvision.worldPlaneApply` / `jlvision.worldPlaneContour`）**：原 `jlvision.worldPlane` 单节点按
+  `operator` 一分为四——直接映射、生成映射表、应用映射表、轮廓投影各自成为可单独放置的入口，
+  直接映射与应用映射表各自声明固定的 `worldPlane` 坐标帧，轮廓投影输出物理平面坐标帧
+  `world:{nodeId}:plane:{unit}`。**映射表封装为单一可校验引用 `mapRef`（`PlaneMap` 类型）**：
+  行列映射与源尺寸、标定指纹、标定版本、行列 SHA-256 指纹同源绑定，应用映射表时逐一校验，
+  行列取自不同来源、标定被换过或引用被篡改都会直接报错，不再出现三路 `mapRows`/`mapColumns`/
+  `mapInfo` 错接还静默出图的情况。直接映射与应用映射表新增 `validMask` 有效掩膜输出与
+  `validPixelCount`/`invalidPixelCount`/`validRatio` 统计。配置页新增平面网格预览：按当前平面单位
+  绘制网格、叠加有效区（无效像素标注为「源图外」）并显示有效占比，同时明确区分**图像采样间距**
+  （`pixelSize`，每个输出像素代表的平面长度）与**轮廓物理坐标**（轮廓输出的是平面单位下的实际坐标）。
+  输出像素与视场联动预估：宽度×高度超过 80 MP 提示、超过 100 MP 直接拦截，并给出保持视场不变的
+  像素间距与宽高调整建议。**升级注意**：保存的旧流程在打开时会按原 `operator` 自动迁移到对应新节点，
+  原三路映射连线折叠为一条 `mapRef` 连线，旧 `operator` 参数不再保留；旧节点类型仍作为兼容别名存在。
+
+- **多点拟合直线（`measure.fitLine`）新增拟合方法与几何可靠性诊断**：`fitMethod` 支持
+  `tls`（普通总最小二乘）、`huber`、`tukey`（默认，沿用原 pair-consensus + JLVision TLS +
+  MAD/Tukey 流程，旧工作流结果不变）、`ransac` 与 `theilSen`；可选 `points: PointList` 与
+  `weights: NumberList` 输入（与 point1..point12 互斥，旧接口保留）。新增单位无关的
+  `seedInlierThreshold` / `residualUnit`，旧 `seedInlierThresholdPx` 仍兼容；未设置时从点坐标
+  噪声自动估计阈值并在诊断中记录单位与来源。新增几何门 `minSpan` / `maxError` /
+  `maxOutlierRatio` / `minDirectionConfidence` / `maxConditionNumber`（失败仍保留拟合线与稳定
+  `reason`），以及 `angleStdDev`（度）、`directionStdDev`（弧度）、`lineOffsetStdDev`、
+  `positionStdDev`、`confidence`、`covarianceJson`、`effectivePointCount`、`supportSpan`、
+  `conditionNumber`、`fitIterations`、`fitElapsedMs` 输出。结果叠加层区分内点（绿）、异常点
+  （红）、拟合线、有效跨度、最大残差点、RMS 误差带和 95% 置信带。RANSAC/IRLS/Theil-Sen
+  支持 `maxIterations` / `ransacConfidence` / `randomSeed` 与取消令牌检查。
+
+- **相机内参标定可信度改进（`calibration.cameraIntrinsics`）**：新增传感器角点覆盖热图与边缘盲区报告（`coverageHeatmapJson`，含逐视图网格、边缘覆盖率与盲区单元坐标）；`heldOutViewIndices` 可把视图排除在拟合之外，仅用拟合模型计算中心/边缘分区残差（`heldOutReportJson`、`heldOutRms`/`heldOutCenterRms`/`heldOutEdgeRms`，可选 `maxHeldOutEdgeRms` 门限），`viewStats` 同步标记 `heldOut` 且最差/离群视图只在拟合集上统计；`compareCandidates` 在同一组视图上对比针孔/鱼眼/远心的误差与视场覆盖（`candidateComparisonJson`），仅报告、绝不自动替换所选镜头模型；`workingProfileJson` 记录工作模式、ROI/裁切、分辨率与镜头设置并写入 `calibrationJson`，内参资产发布前必须校验通过。标定向导相应增加覆盖热图/盲区、留出视图输入与分区残差、候选对比表和发布前工作配置表单及校验提示。旧工作流在未设置新参数时行为不变，但未记录工作配置的既有资产版本不能直接发布，需先补全工作配置并重新求解保存新版本。
+- **ChArUco 标定板诊断增强（`calibration.charuco`）**：结果图新增叠加角点 ID、被板型检查跳过的
+  ArUco 标记（红色 `SKIP M{id}`，`skippedMarkerCount` / `skippedMarkerIds`）和未覆盖/部分覆盖板区
+  （整板轮廓投影 + 板区着色，`uncoveredCellCount` / `missingCornerIds`）。弱视图改为输出
+  `failedChecks` 明细（每项含 id / severity: fail|warn / reason / actual / threshold / message；
+  覆盖不足、模糊、角点数/标记数不足、板面不完整、共线、内参最少角点等逐项列出，不再只报第一个
+  `qualityReason`），并把同一份失败项随视图写入 `calibrationDataJson` 的 `Quality` 字段。
+  新增 `boardSpec`（打印尺寸、板型、预期角点/标记数）、`dictionaryFingerprint`（字典字节矩阵
+  SHA-256）与 `boardFingerprint`，累计多视图前核对每张视图保存的板元数据与指纹，不一致直接报错；
+  升级前落库的无指纹旧视图允许继续累计并计入 `legacyFingerprintViews`。
+  新增 3 张边界回放样本（`charuco-5x7-specular.png` / `charuco-5x7-occluded.png` /
+  `charuco-5x7-small-tilted.png`）与 `samples/test_images/charuco-replay-manifest.json` 录制清单
+  （含 SHA-256，可配 `image.load` 的 `pathMode=manifest` 回放）。原有参数与 `found`/`quality` 语义不变。
+- **标定板点阵检测诊断增强（`calibration.detectBoard`）**：结果图现在叠加全部原始候选点，
+  最终行列点用 `r{行}c{列}` 编号标注；被剔除点为红色、`NearLimit` 点为黄色、缺失格位在预测位置
+  画橙色 `?r{行}c{列}`。对称点阵新增可见原点确认（`O(r0c0)` + `col+` / `row+` 方向箭头），近等残差
+  时固定采用同一绕序避免多张图行列方向相反，`directionAmbiguous` / `originConfirmed` 暴露确认状态。
+  质量失败项改为逐项输出 `qualityIssues`（清晰度、X/Y 覆盖率、网格误差、角点完整性，每项含
+  measured/limit/unit/guidance），内参标定向导的审核表新增「未通过项」列。新增输出端口
+  `boardAnalysis`（逐候选状态、缺失格位、原点与轴向量）、`gridErrorPx`、`originConfirmed`。
+  新增 3 张回放样本（近边缘 / 局部高光 / 半间距等距伪点）验证候选不会被误提交为标定视图。
+  原有参数与 `found` / `accepted` 语义不变。
 - **PP-OCR 文字识别插件（`recognition.ppocr`）**：以 WorkerProcess 隔离加载的插件包，内置
   PaddleOCR PP-OCRv3 mobile 的检测（DB）与识别（CTC）两个 ONNX 模型，纯 CPU 推理，不依赖
   Tesseract 语言包。节点输出 `text`（按阅读顺序换行拼接）、`found` / `count` / `confidence` /
@@ -31,6 +81,23 @@
 
 ### 变更
 
+- **椭圆拟合（`measure.fitEllipse`）改为鲁棒拟合（行为变更）**：默认 `fitMethod=auto` 使用确定性
+  RANSAC 种子 → Taubin 代数拟合 → 几何距离 Levenberg-Marquardt 精修（Huber/Tukey 损失），
+  不再只做单次原生代数拟合；离群点由 `outlierThreshold`（0 为按数据尺度自动确定）标为
+  `outlierCount` / `outlierPointIndicesJson`，并用红/绿预览内外点。新增弧诊断 `coverageDeg` /
+  `maxAngularGapDeg` / `startAngleDeg` / `endAngleDeg` / `arcDirection`（以椭圆参数角计，图像坐标
+  y 向下，递增为 cw）、轴门限 `minMajorAxis` / `minMinorAxis` / `minAxisRatio` / `maxAxisRatio`，
+  以及中心/轴长标准差、2×2 协方差 JSON 与 `confidence`。轴语义固定为 `width >= height`、
+  `axisRatio = width / height`、`angle` 为长轴方向并归一到 `[0,180)`；`minor/major >= nearCircleMinorRatio`
+  （默认 0.98）时输出 `isNearCircle=true` / `angleValid=false` / `shape=circle-like`，
+  `angleStdDev=90` 表示方向未定义，不再给出看似精确的近圆角度。
+  **行为变更**：点数不足、重复点过多、近共线、病态或 NaN 结果现在返回 `found=false` 与稳定
+  `reason`（`insufficient-points` / `duplicate-points` / `near-collinear` / `ill-conditioned` /
+  `non-finite-result` / `axis-degenerate`），不再对点数不足抛异常；旧参数 `robustFit` 保留兼容但不再参与计算，
+  `maxEccentricity` 作为 `maxAxisRatio = 1/sqrt(1-e²)` 的旧别名继续生效（显式设置 `maxAxisRatio` 时忽略）。
+  镜头畸变不会在本节点内校正，需在上游使用 `image.undistort`；多候选椭圆仍由 `feature.ellipse` 提供。
+- **畸变校正（`image.undistort`）尺寸映射改为显式声明（行为变更）**：此前只要输入图像与标定图像尺寸不同，节点一律按宽高比例缩放内参，整图缩放与居中裁切/相机 ROI 会产生相同的尺寸却对应不同的内参，图像看似正常但测量位置会偏。现在新增 `sizeMapping`：`strict` 要求输入尺寸与标定尺寸一致（不匹配时报 `image.undistort.sizeMismatch`）；`scale` 保留旧的整图等比缩放行为（旧配方没有该参数时仍按 `scale` 兼容，不改变既有流程行为）；`crop` / `cameraRoi` 通过显式 `roiOffsetX`/`roiOffsetY` 与 `roiScaleX`/`roiScaleY`（源像素/标定像素，纯裁切填 1，Binning 填 1/binning）描述裁切或传感器 ROI，并校验映射范围不超出标定图像。**新建节点默认 `strict`**，升级后旧流程打开编辑时会回填 `scale`，未重新编辑的旧流程在运行时仍按 `scale` 兼容；需要裁切/相机 ROI 的配方请显式选择 `crop` 或 `cameraRoi`。
+  同时新增 `validMask` 语义与有效区统计：`validMask` 只把插值采样完全落在源图内的像素标为 255（边界混合像素不算有效，且不依赖像素是否非黑）；新增 `validPixelCount`/`validRatio` 与仅统计有效区的 `validMeanIntensity`/`validMinIntensity`/`validMaxIntensity` 输出，旧 `meanIntensity`/`minIntensity`/`maxIntensity` 仍按整图计算不变。新增 `outputIntrinsics` 输出实际校正后使用的相机内参（鱼眼会随 `fisheyeBalance` 变化，不等同于诊断里的 `scaledIntrinsics`）；新增可选 `points`（PointList，源图畸变坐标系）输入与 `mappedPoints` 输出，按镜头模型逐点映射到校正输出坐标系，不用仿射近似。前端配置页会在预览上叠加有效区/黑边并显示有效占比，测量 ROI 或卡尺几何压到无效区时给出告警；`fisheyeBalance` 与尺寸映射参数已纳入像素坐标指纹，变更后下游已保存的 ROI 基准会提示重新复核。
 - **条码解码默认改用 zxing-cpp 原生引擎（行为变更）**：`recognition.barcode` 新增 `engine` 参数
   （`auto` / `zxingcpp` / `zxingnet`，默认 `auto`）。`auto` 先用 zxing-cpp 单次解码——降采样、旋转、
   反色极性重试都在库内完成——只有整图解不出任何码时才回退到原来的 ZXing.Net 多变体 + tile 恢复链路。

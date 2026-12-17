@@ -13,7 +13,7 @@ export function formatScalar(value: string | number | boolean | null) {
 /** 各节点类型的“关键结果”字段顺序：先展示用户真正关心的测量量，而不是摘要里的前 N 个键。
  *  键取自后端各节点 Summary（backend/src/VisionStudio.Engine/Nodes/*.cs）；未列出的类型走通用排序。 */
 const PRIMARY_SUMMARY_KEYS: Record<string, string[]> = {
-  'image.filter': ['method', 'kernelSize', 'sigmaX', 'sigmaY'], 'image.morphology': ['operation', 'kernelSize', 'kernelWidth', 'kernelHeight'],
+  'image.filter': ['method', 'kernelSize', 'sigmaX', 'sigmaY'], 'image.morphology': ['operation', 'kernelWidth', 'kernelHeight', 'kernelShape'],
   'image.topHat': ['kernelWidth', 'kernelHeight'], 'image.bottomHat': ['kernelWidth', 'kernelHeight'],
   'image.morphGradient': ['kernelWidth', 'kernelHeight'], 'measure.grayHistogram': ['found', 'pixelCount', 'entropy'],
   'region.fromRoi': ['found', 'area', 'count'], 'region.convexHull': ['area', 'count'],
@@ -40,7 +40,8 @@ const PRIMARY_SUMMARY_KEYS: Record<string, string[]> = {
   'contour.properties': ['area', 'circularity', 'selectedIndex'],
   'feature.edgeSubpixel': ['found', 'edgeX', 'edgeY'],
   'measure.caliperLine': ['found', 'sampleCount', 'rejectedCalipers', 'ignoredByFit', 'fitError'],
-  'measure.caliperCircle': ['found', 'fittedRadius', 'radiusDelta', 'radiusSpread', 'fitError'], 'measure.fitEllipse': ['width', 'height', 'angleDeg'],
+  'measure.caliperCircle': ['found', 'fittedRadius', 'radiusDelta', 'radiusSpread', 'fitError'],
+  'measure.fitEllipse': ['width', 'height', 'angleMod180', 'coverageDeg', 'angleValid', 'reason'],
   'match.shape': ['found', 'bestScore', 'matchedAngle'], 'roi.transform': ['roiType', 'thetaDeg', 'basePose', 'currentPose'],
   'measure.blobs': ['count', 'truncated', 'totalArea'], 'match.template': ['found', 'score', 'angle'],
   'value.arithmetic': ['result'], 'value.range': ['pass', 'value'], 'logic.boolean': ['result'],
@@ -50,7 +51,8 @@ const PRIMARY_SUMMARY_KEYS: Record<string, string[]> = {
   'recognition.barcode': ['count'], 'recognition.ocr': ['text', 'confidence'],
   'recognition.barcodeQuality': ['decodeStatus', 'grade', 'symbolContrast'],
   'image.acquire': ['size', 'camera', 'sequence'],
-  'frameset.image': ['cameraId', 'sequence', 'triggerSkewUs'],
+  'image.load': ['firstFile', 'lastFile', 'sequence', 'frameCount', 'source'],
+  'frameset.image': ['cameraId', 'sequence', 'frameOffsetUs', 'skewUs'],
   'camera.syncCapture': ['withinTolerance', 'triggerSkewUs', 'cameraCount'],
   'image.synthetic': ['size', 'circle'],
   'image.crop': ['width', 'height', 'cropOriginX', 'cropOriginY'],

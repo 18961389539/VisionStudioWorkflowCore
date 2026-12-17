@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RunResult, VisionOverlay, VisionRoi } from '../domain/types';
+import { buildCropGuide, type CropGuide } from '../domain/cropGuide';
 import type { ScriptPreviewReport } from './ScriptEditor';
 import { runImageEntryForPort, useRunImages } from '../hooks/useRunImages';
 import {
@@ -18,6 +19,7 @@ import { imageFrameFingerprint, poseSourceFingerprint } from '../domain/roiRefer
 import { maturityLevel } from '../domain/nodeMaturity';
 import { useShapeMatchWorkspace } from './useShapeMatchWorkspace';
 import { useNodeMeasurementGeometry } from './useNodeMeasurementGeometry';
+import { useValidRegionOverlay } from './useValidRegionOverlay';
 import { classifyMeasurementNode, MEASUREMENT_NODE_TYPES, resolveMeasurementConnections } from './nodeConfigurationMeasurementConflicts';
 import { apiJson } from '../services/apiClient';
 import { diagnostics, runs } from '../services/endpoints';
@@ -33,6 +35,22 @@ import { fallbackCatalogRaw } from '../domain/catalog';
 import { parseNodeDuration, type NodeDurationHint } from './nodeConfigurationDialogModel';
 import type { Props } from './NodeConfigurationDialog';
 import { useI18n } from '../i18n/provider';
+
+const text = (lang: string, zh: string, en: string) => (lang === 'en' ? en : zh);
+function cropSideList(clipped: { left: number; top: number; right: number; bottom: number }, lang: string) {
+  const parts: string[] = [];
+  if (clipped.left > 0) parts.push(text(lang, `左 ${clipped.left} px`, `left ${clipped.left} px`));
+  if (clipped.top > 0) parts.push(text(lang, `上 ${clipped.top} px`, `top ${clipped.top} px`));
+  if (clipped.right > 0) parts.push(text(lang, `右 ${clipped.right} px`, `right ${clipped.right} px`));
+  if (clipped.bottom > 0) parts.push(text(lang, `下 ${clipped.bottom} px`, `bottom ${clipped.bottom} px`));
+  return parts.join(text(lang, '、', ', '));
+}
+function cropPaddingList(right: number, bottom: number, lang: string) {
+  const parts: string[] = [];
+  if (right > 0) parts.push(text(lang, `右 ${right} px`, `right ${right} px`));
+  if (bottom > 0) parts.push(text(lang, `下 ${bottom} px`, `bottom ${bottom} px`));
+  return parts.join(text(lang, '、', ', '));
+}
 
 export function useNodeConfigurationDialogModel(props: Props) {
   const {
@@ -149,6 +167,8 @@ export function useNodeConfigurationDialogModel(props: Props) {
     && outputPortMatches(roiInputEdge, directCropMaskSource.id, 'croppedRoi'));
   const croppedImageNeedsRoiWarning = Boolean(kind.isMeasurement
     && cropMaskSources.length > 0 && !croppedRoiConnected);
+  const connectCropRoiAvailable = Boolean(kind.isMeasurement && directCropMaskSource
+    && !roiInputEdge && props.onConnectCropRoi);
   const connectedInputPorts = catalogItem.inputs.filter((input) => hasInputEdge(edges, node.id, input.name)).map((input) => input.name);
   const connectedRoiInput = Boolean(roiInputEdge && connectedInputPorts.some((port) => port.toLowerCase() === 'roi'));
   const modelAssetId = typeof draft.modelAssetId === 'string' ? draft.modelAssetId.trim() : '';
@@ -338,6 +358,45 @@ export function useNodeConfigurationDialogModel(props: Props) {
     const imageExtentIssue = measurementRoiOutsideImageIssue(draft.roi, imageViewerSource.width ?? 0, imageViewerSource.height ?? 0, lang);
     if (imageExtentIssue) issues.push(imageExtentIssue);
   }
+  // 裁剪引导：用最近一次成功结果（仅在参数未变时采信）或当前草稿 ROI 计算请求范围/实际裁剪框/越界与补边。
+  const lastCropReport = isImageCrop
+    ? displayedResult?.nodeReports.filter((report) => report.nodeId === node.id).slice(-1)[0]
+    : undefined;
+  const cropSummary = lastCropReport?.success ? lastCropReport.summary : undefined;
+  const cropSourceWidth = typeof cropSummary?.sourceWidth === 'number' && Number.isFinite(cropSummary.sourceWidth)
+    ? cropSummary.sourceWidth : imageViewerSource.width;
+  const cropSourceHeight = typeof cropSummary?.sourceHeight === 'number' && Number.isFinite(cropSummary.sourceHeight)
+    ? cropSummary.sourceHeight : imageViewerSource.height;
+  const cropGuideRoi = cropRoiInputConnected ? connectedRoiPreviewGeometry : cropRoiForImage;
+  const cropWholeImage = Boolean(isImageCrop && !cropRoiInputConnected && !draft.roi && !legacyCropBoundsPresent);
+  const summaryHasCropGeometry = typeof cropSummary?.requestedX === 'number' && typeof cropSummary?.cropOriginX === 'number';
+  const effectiveCropSummary = isImageCrop && cropSummary && (!stale || cropRoiInputConnected && !connectedRoiPreviewGeometry && summaryHasCropGeometry)
+    ? cropSummary : undefined;
+  const rawCropGuide: CropGuide | undefined = isImageCrop
+    ? buildCropGuide({
+      roi: cropGuideRoi, wholeImage: cropWholeImage,
+      imageWidth: cropSourceWidth ?? 0, imageHeight: cropSourceHeight ?? 0,
+      summary: effectiveCropSummary,
+      boundaryMode: draft.boundaryMode ?? cropSummary?.boundaryMode,
+      outputMode: draft.outputMode ?? cropSummary?.outputMode,
+      outputWidth: draft.outputWidth ?? cropSummary?.outputWidth,
+      outputHeight: draft.outputHeight ?? cropSummary?.outputHeight
+    })
+    : undefined;
+  const cropGuide: CropGuide | undefined = rawCropGuide ? {
+    ...rawCropGuide,
+    labels: {
+      actual: text(lang, `实际裁剪 ${rawCropGuide.tightWidth}×${rawCropGuide.tightHeight}`,
+        `Actual crop ${rawCropGuide.tightWidth}×${rawCropGuide.tightHeight}`),
+      clipped: rawCropGuide.partiallyClipped
+        ? text(lang, `越界截掉：${cropSideList(rawCropGuide.clipped, lang)}`, `Clipped: ${cropSideList(rawCropGuide.clipped, 'en')}`)
+        : undefined,
+      padded: rawCropGuide.fixed && rawCropGuide.paddedPixels > 0
+        ? text(lang, `补边：${cropPaddingList(rawCropGuide.paddedRight, rawCropGuide.paddedBottom, lang)}（蒙版无效）`,
+          `Padded: ${cropPaddingList(rawCropGuide.paddedRight, rawCropGuide.paddedBottom, 'en')} (invalid in mask)`)
+        : undefined
+    }
+  } : undefined;
   const {
     measurementInputImageEntry, measurementCurrentImageAvailable,
     measurementGeometryType, measurementGeometryFrameKind, circleInputSnapshot, connectedCircle, circleSourceReport,
@@ -467,6 +526,21 @@ export function useNodeConfigurationDialogModel(props: Props) {
   const canLocateRoiInImage = showImage && supportsRoi && !cropRoiInputConnected && !roiMaskInputConnected
     && !roiInputConnected && !referenceMismatch && !showMeasurementReferenceImage
     && (isShapeMatch || (isRoiTransform ? Boolean(referenceImage) : selectedInputAvailable));
+  // Undistortion valid region: overlay invalid (black-border) pixels on the preview, report valid
+  // ratio/stats, and warn when measurement ROI/search geometry reaches outside the valid mask.
+  // Calibrated-plane outputs use the same mask contract; their invalid pixels are outside source.
+  const previewNodeType = String(nodes.find((item) => item.id === imageViewerSource.nodeId)?.data.typeKey ?? '').toLowerCase();
+  const worldPlanePreview = previewNodeType === 'jlvision.worldplanedirect' || previewNodeType === 'jlvision.worldplaneapply';
+  const validRegion = useValidRegionOverlay({
+    enabled: open && !showCaliperDiagnostics && displayImageSource === imageViewerSource && Boolean(imageViewerSource.nodeId),
+    displayedSource: imageViewerSource, nodes, edges, preservingTypes: cropMaskFramePreservingNodeTypes,
+    result: displayedResult, runImageCatalog, lang,
+    invalidLabel: worldPlanePreview ? text(lang, '源图外', 'outside source') : undefined,
+    roi: measurementNodeTypes.includes(catalogItem.type)
+      ? (connectedRoiInput ? connectedRoiPreviewGeometry : draft.roi as VisionRoi | undefined) : undefined,
+    geometry: viewerMeasurementGeometry,
+    checkUsage: measurementNodeTypes.includes(catalogItem.type)
+  });
   return {
     node, catalogItem, catalogItems, nodes, edges, open, disabled, onPreview, previewBlockedReason,
     initialTab, result, resultReceivedAt, resultStale, circleSamplingNotice, circleFitConditionNotice,
@@ -492,7 +566,7 @@ export function useNodeConfigurationDialogModel(props: Props) {
     setPreviewError, preview, setPreview, searchPreview, setSearchPreview, focusTick,
     setFocusTick, draftFingerprint, dirty, changedCount, changedParameterNames, discardOpen, setDiscardOpen,
     externalChange, locked, roiInputEdge, measurementNodeTypes, measurementImageInputEdge, measurementImageSource,
-    cropMaskSources, directCropMaskSource, croppedRoiConnected, croppedImageNeedsRoiWarning, connectedInputPorts, connectedRoiInput,
+    cropMaskSources, directCropMaskSource, croppedRoiConnected, croppedImageNeedsRoiWarning, connectCropRoiAvailable, cropGuide, connectedInputPorts, connectedRoiInput,
     isShapeMatch, modelAssetId, modelAssetVersion, hydratedAssetRef, isImageCrop, isPerspective,
     isRoiTransform, isCaliperCircle, isCaliperEdge, isMetrology, roiImageInputPort, roiImageInputEdge,
     roiSourceImageFrameNodeIds, roiImageInputSourceNode, connectedRoiImageFrameMismatch, connectedRoiImageFrameMismatchMessage, templateSourceNodeId, trainingSourceKey,
@@ -518,6 +592,6 @@ export function useNodeConfigurationDialogModel(props: Props) {
     imageInputSourceId, roiSourceNode, roiSourceDebugImageId, roiOverlayFrameMatchesInput, connectedRoiInputOverlays, sameFrameMeasurementOverlays,
     resultOverlaysForViewer, trainingContours, showCapturedTrainingImage, shapeImageMatchesTab, showMeasurementReferenceImage, diagnosticSnapshot,
     diagnosticImageEntry, diagnosticImageMatches, edgeDiagnosticGeometry, diagnosticOverlays, diagnosticMarkers, displayImageSource,
-    overlaysWithTrainedContour, imagePorts, showImage, supportsRoi, canEditRoi, canLocateRoiInImage,
+    overlaysWithTrainedContour, imagePorts, showImage, supportsRoi, canEditRoi, canLocateRoiInImage, validRegion,
   };
 }

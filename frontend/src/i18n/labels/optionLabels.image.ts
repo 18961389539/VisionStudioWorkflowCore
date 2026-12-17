@@ -47,6 +47,24 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
       'passthrough': '透传',
     },
   },
+  'image.crop': {
+    'boundaryMode': {
+      'clip': '允许裁切（默认）',
+      'strict': '严格边界（越界即失败）',
+    },
+    'outputMode': {
+      'fixed': '固定尺寸',
+      'tight': '紧包围框',
+    },
+  },
+  'image.undistort': {
+    'sizeMapping': {
+      'strict': '严格匹配标定尺寸',
+      'scale': '等比缩放（旧配方兼容）',
+      'crop': '裁切偏移',
+      'cameraRoi': '相机 ROI / Binning',
+    },
+  },
   'image.convolve': {
     'borderType': {
       'constant': '常数 0',
@@ -138,6 +156,7 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
       'wrap': '环绕',
     },
     'method': {
+      'bilateral': '双边',
       'gaussian': '高斯',
       'median': '中值',
     },
@@ -206,6 +225,11 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
       'gray': '灰度',
       'preserve': '保持原样',
     },
+    'exifOrientation': {
+      'auto': '自动（沿用原有行为）',
+      'apply': '按 EXIF 方向校正',
+      'ignore': '忽略 EXIF 方向',
+    },
     'indexPolicy': {
       'fail': '失败',
       'wrap': '环绕',
@@ -218,6 +242,14 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
     },
   },
   'image.morphology': {
+    'inputMode': {
+      'auto': '保留灰度值',
+      'binary': '严格二值（归一到 0/255）',
+    },
+    'maskSemantics': {
+      'binaryOnly': '严格二值（最多一个非零值）',
+      'nonzero': '非零语义（不校验二值）',
+    },
     'operation': {
       'blackBottomHat': '黑底帽（暗特征）',
       'close': '闭运算（先膨胀后腐蚀）',
@@ -315,8 +347,18 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
   'image.whiteBalance': {
     'mode': {
       'grayWorld': '灰度世界（通道均值）',
+      'locked': '锁定增益（原样套用）',
       'manual': '手动增益',
-      'whitePatch': '白块（亮部分位）',
+      'whitePatch': '白块（亮参考像素）',
+    },
+    'roiMode': {
+      'estimateAndApply': 'ROI 取样，仅校正 ROI',
+      'estimateAndApplyFullImage': 'ROI 取样，校正整图',
+      'estimateOnly': '只估算，不改图',
+    },
+    'qualityPolicy': {
+      'fail': '质量不合格则失败',
+      'report': '只记录提示，不中断',
     },
   },
   "image.qualityMetrics": {

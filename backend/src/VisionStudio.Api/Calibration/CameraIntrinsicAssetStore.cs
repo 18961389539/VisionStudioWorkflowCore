@@ -167,8 +167,11 @@ public sealed class CameraIntrinsicAssetStore(IVisionStudioDbFactory dbFactory)
         await using var transaction = await dbFactory.BeginImmediateTransactionAsync(db, ct);
         var row = await db.CameraIntrinsicAssets.AsTracking().FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new ApiNotFoundException($"Camera calibration asset '{id}' does not exist.");
-        if (await ReadVersionAsync(db, id, version, ct) is null)
-            throw new ApiNotFoundException($"Camera calibration version {version} does not exist for '{id}'.");
+        var snapshot = await ReadVersionAsync(db, id, version, ct)
+            ?? throw new ApiNotFoundException($"Camera calibration version {version} does not exist for '{id}'.");
+        var publishProfileError = CameraWorkingProfileRules.Validate(snapshot.Model.WorkingProfile, snapshot.Model.ImageWidth, snapshot.Model.ImageHeight, CameraWorkingProfileRules.ExpectedLensType(snapshot.Model));
+        if (publishProfileError is not null)
+            throw new ApiConflictException($"Cannot publish camera intrinsic version {version} for '{id}': {publishProfileError}");
         var now = DateTimeOffset.UtcNow;
         row.PublishedVersion = version;
         row.UpdatedAt = now;
@@ -279,6 +282,12 @@ public sealed class CameraIntrinsicAssetStore(IVisionStudioDbFactory dbFactory)
             model.NativeCameraParameters?.Any(value => !double.IsFinite(value)) == true ||
             !HasValidLensModel(model))
             throw new ApiValidationException("Camera intrinsic model must contain valid dimensions, a finite normalized camera matrix, positive focal lengths, finite distortion coefficients, and a non-negative finite RMS.");
+        if (model.WorkingProfile is not null)
+        {
+            var profileError = CameraWorkingProfileRules.Validate(model.WorkingProfile, model.ImageWidth, model.ImageHeight, CameraWorkingProfileRules.ExpectedLensType(model));
+            if (profileError is not null)
+                throw new ApiValidationException($"Camera intrinsic working profile is invalid: {profileError}");
+        }
     }
 
     private static bool HasValidLensModel(CameraCalibrationModel model)

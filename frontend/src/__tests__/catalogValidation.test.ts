@@ -23,7 +23,8 @@ const parameter = (name: string, extra: Record<string, unknown> = {}) =>
 
 describe('离线目录校验', () => {
   it('接受真实生成的目录', () => {
-    expect(validateCatalog(fallbackCatalogRaw)).toHaveLength(259);
+    // 2026-12-17：jlvision.worldPlane 拆分为 Direct/Map/Apply/Contour 四个入口（净增 3 个节点）。
+    expect(validateCatalog(fallbackCatalogRaw)).toHaveLength(261);
   });
 
   it('拒绝空/非数组/缺身份字段/端口非数组', () => {

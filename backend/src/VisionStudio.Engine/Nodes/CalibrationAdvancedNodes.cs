@@ -11,291 +11,6 @@ namespace VisionStudio.Engine.Nodes;
 // JLVisionCalibration）也消费它们，不应为了 3 个 DTO 反向引用引擎。
 
 /// <summary>Intrinsic pinhole, fisheye, or object-side telecentric calibration from corresponding object/image points.</summary>
-public sealed class CameraIntrinsicCalibrationNode : IVisionNodeExecutor
-{
-    public string Type => "calibration.cameraIntrinsics";
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-var json = context.TryGetValue("calibrationDataJson", out var connectedViews)
-            ? connectedViews.Require<string>("calibrationDataJson")
-            : node.GetString("calibrationDataJson", "{}");
-        CameraCalibrationRequest request;
-        try { request = JsonSerializer.Deserialize<CameraCalibrationRequest>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new JsonException("empty payload"); }
-        catch (JsonException ex) { throw new InvalidOperationException($"Invalid calibrationDataJson: {ex.Message}", ex); }
-        var cameraModel = node.GetString("cameraModel", "pinhole").Trim().ToLowerInvariant();
-        if (cameraModel is not ("pinhole" or "fisheye" or "telecentric")) throw new InvalidOperationException("cameraModel must be pinhole, fisheye, or telecentric.");
-        var telecentricMagnification = node.GetDouble("telecentricMagnification", 0.2);
-        var telecentricPixelSizeUm = node.GetDouble("telecentricPixelSizeUm", 3.45);
-        var telecentricParameterSource = node.GetString("telecentricParameterSource", "datasheet").Trim();
-        var maxTelecentricDriftPercent = node.GetDouble("maxTelecentricDriftPercent", 25);
-        if (telecentricParameterSource.Length is < 1 or > 128)
-            throw new InvalidOperationException("telecentricParameterSource must be 1..128 characters.");
-        if (!double.IsFinite(maxTelecentricDriftPercent) || maxTelecentricDriftPercent is < 0 or > 1000)
-            throw new InvalidOperationException("maxTelecentricDriftPercent must be finite and between 0 and 1000 (0 disables).");
-        if (cameraModel == "telecentric" && (!double.IsFinite(telecentricMagnification) || telecentricMagnification is < 0.001 or > 10))
-            throw new InvalidOperationException("telecentricMagnification must be finite and between 0.001 and 10.");
-        if (cameraModel == "telecentric" && (!double.IsFinite(telecentricPixelSizeUm) || telecentricPixelSizeUm is < 0.1 or > 100))
-            throw new InvalidOperationException("telecentricPixelSizeUm must be finite and between 0.1 and 100.");
-        if (request.ImageWidth is < 16 or > 32768 || request.ImageHeight is < 16 or > 32768) throw new InvalidOperationException("ImageWidth and ImageHeight must each be between 16 and 32768 pixels.");
-        if (request.Views is null || request.Views.Count < 3) throw new InvalidOperationException("Intrinsic calibration requires at least three views; use varied board orientations and positions.");
-        if (request.Views.Count > 500) throw new InvalidOperationException("Intrinsic calibration accepts at most 500 views.");
-        var objects = new List<IEnumerable<Point3f>>(); var images = new List<IEnumerable<Point2f>>();
-        var totalPointCount = 0;
-        foreach (var (view, index) in request.Views.Select((v, i) => (v, i)))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (view is null || view.ObjectPoints is null || view.ImagePoints is null || view.ObjectPoints.Count < 6 || view.ObjectPoints.Count != view.ImagePoints.Count)
-                throw new InvalidOperationException($"View {index} must have matching object/image point arrays with at least six points.");
-            if (view.ImageWidth is { } viewWidth && viewWidth != request.ImageWidth)
-                throw new InvalidOperationException($"View {index} imageWidth {viewWidth} does not match request imageWidth {request.ImageWidth}.");
-            if (view.ImageHeight is { } viewHeight && viewHeight != request.ImageHeight)
-                throw new InvalidOperationException($"View {index} imageHeight {viewHeight} does not match request imageHeight {request.ImageHeight}.");
-            if (view.ObjectPoints.Count > 5000) throw new InvalidOperationException($"View {index} exceeds the 5000-point limit.");
-            totalPointCount = checked(totalPointCount + view.ObjectPoints.Count);
-            if (totalPointCount > 100000) throw new InvalidOperationException("Intrinsic calibration accepts at most 100000 total correspondence points.");
-            if (view.ObjectPoints.Any(p => p is null || p.Count != 3 || p.Any(v => !double.IsFinite(v) || !float.IsFinite((float)(v * 0.001)))) || view.ImagePoints.Any(p => p is null || p.Count != 2 || p.Any(v => !double.IsFinite(v))))
-                throw new InvalidOperationException($"View {index} points must be finite [X,Y,Z] and [u,v] arrays.");
-            var ip = view.ImagePoints.Select(p => new Point2f((float)p[0], (float)p[1])).ToArray();
-            if (ip.Any(p => p.X < 0 || p.Y < 0 || p.X >= request.ImageWidth || p.Y >= request.ImageHeight)) throw new InvalidOperationException($"View {index} contains image points outside the declared image size.");
-            var mx=ip.Average(p=>(double)p.X); var my=ip.Average(p=>(double)p.Y);
-            var xx=ip.Sum(p=>Math.Pow(p.X-mx,2)); var yy=ip.Sum(p=>Math.Pow(p.Y-my,2)); var xy=ip.Sum(p=>(p.X-mx)*(p.Y-my));
-            if (xx*yy-xy*xy < request.ImageWidth * request.ImageHeight * 1e-5) throw new InvalidOperationException($"View {index} image points are degenerate or nearly collinear.");
-            objects.Add(view.ObjectPoints.Select(p => new Point3f((float)p[0], (float)p[1], (float)p[2])).ToArray());
-            images.Add(ip);
-        }
-        // Per-view quality reporting before trusting the model: point coverage plus,
-        // for planar boards, a homography reprojection error per view. A single bad
-        // view (mis-detected corners) is the most common cause of a poor calibration,
-        // and a global RMS alone hides it.
-        var viewStats = request.Views.Select((view, index) =>
-        {
-            var stat = CalibrationViewAnalysis.Analyze(view.ObjectPoints, view.ImagePoints, request.ImageWidth, request.ImageHeight);
-            return new { index, pointCount = stat.PointCount, coverageX = Math.Round(stat.CoverageX, 4), coverageY = Math.Round(stat.CoverageY, 4), reprojectionRms = stat.ReprojectionRms, reprojectionMax = stat.ReprojectionMax };
-        }).ToArray();
-        var maxViewRms = node.GetDouble("maxViewRms", 0);
-        if (!double.IsFinite(maxViewRms) || maxViewRms is < 0 or > 100) throw new InvalidOperationException("maxViewRms must be finite and between 0 and 100 (0 disables the per-view gate).");
-        if (maxViewRms > 0 && (cameraModel is "pinhole" or "telecentric"))
-        {
-            var bad = viewStats.FirstOrDefault(v => v.reprojectionRms is not null && v.reprojectionRms > maxViewRms);
-            if (bad is not null) throw new InvalidOperationException($"Calibration view {bad.index} has planar reprojection RMS {bad.reprojectionRms:0.###} px above maxViewRms {maxViewRms:0.###}; check that view's detected points.");
-        }
-        CameraCalibrationModel model;
-        FisheyeCalibrationResult? fisheyeResult = null;
-        try
-        {
-            if (cameraModel == "fisheye")
-            {
-                fisheyeResult = JLVisionCalibration.CalibrateFisheye(request, cancellationToken);
-                model = fisheyeResult.Model;
-            }
-            else model = JLVisionCalibration.Calibrate(request, cancellationToken,
-                cameraModel == "telecentric" ? "area_scan_telecentric_polynomial" : "area_scan_polynomial",
-                telecentricMagnification, telecentricPixelSizeUm);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { throw new InvalidOperationException($"{(cameraModel == "fisheye" ? "OpenCV fisheye" : "JLVision")} intrinsic calibration failed: {ex.Message}", ex); }
-        string? telecentricReportJson = null;
-        if (cameraModel == "telecentric")
-        {
-            var parameters = model.NativeCameraParameters ?? throw new InvalidOperationException("Telecentric calibration returned no native camera parameters.");
-            var calibratedMagnification = parameters[0];
-            var calibratedPixelSizeUm = parameters[6] * 1e6;
-            var magnificationDriftPercent = Math.Abs(calibratedMagnification - telecentricMagnification) / telecentricMagnification * 100d;
-            var pixelSizeDriftPercent = Math.Abs(calibratedPixelSizeUm - telecentricPixelSizeUm) / telecentricPixelSizeUm * 100d;
-            if (!double.IsFinite(calibratedMagnification) || !double.IsFinite(calibratedPixelSizeUm) ||
-                calibratedMagnification is < 0.001 or > 10 || calibratedPixelSizeUm is < 0.1 or > 100)
-                throw new InvalidOperationException($"Telecentric calibration produced implausible magnification/pixel size ({calibratedMagnification:0.###}, {calibratedPixelSizeUm:0.###} um).");
-            if (maxTelecentricDriftPercent > 0 && (magnificationDriftPercent > maxTelecentricDriftPercent || pixelSizeDriftPercent > maxTelecentricDriftPercent))
-                throw new InvalidOperationException($"Telecentric parameters drifted beyond maxTelecentricDriftPercent={maxTelecentricDriftPercent:0.###}% (magnification {magnificationDriftPercent:0.###}%, pixel size {pixelSizeDriftPercent:0.###}%). Verify the datasheet source and view geometry.");
-            telecentricReportJson = JsonSerializer.Serialize(new
-            {
-                source = telecentricParameterSource,
-                before = new { magnification = telecentricMagnification, pixelSizeUm = telecentricPixelSizeUm },
-                after = new { magnification = calibratedMagnification, pixelSizeUm = calibratedPixelSizeUm },
-                magnificationDriftPercent,
-                pixelSizeDriftPercent,
-                maxTelecentricDriftPercent
-            });
-        }
-        var rms = model.Rms;
-        // 原生返回值可能带 NaN/Inf 或荒谬焦距；这类模型一旦写进 calibrationJson，
-        // 下游畸变校正会把整幅图映射到图外，且错误归因很难回溯到标定节点。
-        if (!double.IsFinite(rms)
-            || model.CameraMatrix is not { Length: 3 }
-            || model.CameraMatrix.Any(row => row is not { Length: 3 } || row.Any(value => !double.IsFinite(value)))
-            || model.DistCoeffs is null || model.DistCoeffs.Any(value => !double.IsFinite(value))
-            || model.NativeCameraParameters is { } nativeParameters && nativeParameters.Any(value => !double.IsFinite(value)))
-            throw new InvalidOperationException("calibration.cameraIntrinsics.invalidModel: the calibration result contains NaN/Inf in RMS, camera matrix, distortion coefficients or native parameters.");
-        var calibratedFx = model.CameraMatrix[0][0];
-        var calibratedFy = model.CameraMatrix[1][1];
-        var calibratedCx = model.CameraMatrix[0][2];
-        var calibratedCy = model.CameraMatrix[1][2];
-        var principalToleranceX = Math.Max(2.0 * request.ImageWidth, 16);
-        var principalToleranceY = Math.Max(2.0 * request.ImageHeight, 16);
-        if (calibratedFx is <= 0 or > 1e7 || calibratedFy is <= 0 or > 1e7
-            || !double.IsFinite(calibratedCx) || !double.IsFinite(calibratedCy)
-            || Math.Abs(calibratedCx) > principalToleranceX || Math.Abs(calibratedCy) > principalToleranceY)
-            throw new InvalidOperationException(
-                $"calibration.cameraIntrinsics.invalidModel: implausible intrinsics fx={calibratedFx:0.###}, fy={calibratedFy:0.###}, cx={calibratedCx:0.###}, cy={calibratedCy:0.###} for a {request.ImageWidth}x{request.ImageHeight} image. Verify the board geometry and view coverage.");
-        var maxRms = node.GetDouble("maxRms", 0);
-        if (!double.IsFinite(maxRms) || maxRms is < 0 or > 1000) throw new InvalidOperationException("maxRms must be finite and between 0 and 1000 (0 disables the model gate).");
-        if (maxRms > 0 && rms > maxRms) throw new InvalidOperationException($"Intrinsic calibration RMS {rms:0.###} exceeds maxRms {maxRms:0.###}; collect better-distributed views or remove the worst view (see viewStats).");
-        var resultJson = JsonSerializer.Serialize(model);
-        var nativePolynomialDistortionActive = (model.NativeCameraType is "area_scan_polynomial" or "area_scan_telecentric_polynomial")
-            && model.NativeCameraParameters is { Length: 12 }
-            && model.NativeCameraParameters.Skip(1).Take(5).Any(value => Math.Abs(value) > 1e-12);
-        var telecentricModelActive = model.NativeCameraType == "area_scan_telecentric_polynomial";
-        // Fuller per-view reprojection through the fitted camera matrix itself:
-        // recover each planar view's pose from K^-1 H and reproject (homography alone
-        // absorbs pose error, so this is the stricter, model-based number).
-        var fx = model.CameraMatrix[0][0]; var fy = model.CameraMatrix[1][1];
-        var cx = model.CameraMatrix[0][2]; var cy = model.CameraMatrix[1][2];
-        var fullViewStats = request.Views.Select((view, index) =>
-        {
-            var pose = fisheyeResult is null && !nativePolynomialDistortionActive && !telecentricModelActive
-                ? CalibrationViewAnalysis.AnalyzeWithCamera(view.ObjectPoints, view.ImagePoints, request.ImageWidth, request.ImageHeight, fx, fy, cx, cy, model.DistCoeffs)
-                : null;
-            var homography = viewStats[index];
-            var fittedRms = fisheyeResult is not null ? fisheyeResult.ViewErrors[index].Rms : pose?.ReprojectionRms == homography.reprojectionRms ? null : pose?.ReprojectionRms;
-            var fittedMax = fisheyeResult is not null ? fisheyeResult.ViewErrors[index].Max : pose?.ReprojectionRms == homography.reprojectionRms ? null : pose?.ReprojectionMax;
-            return new
-            {
-                homography.index, homography.pointCount, homography.coverageX, homography.coverageY,
-                homographyRms = homography.reprojectionRms, homographyMax = homography.reprojectionMax,
-                poseReprojectionRms = fittedRms,
-                poseReprojectionMax = fittedMax
-            };
-        }).ToArray();
-        var worstView = cameraModel == "fisheye"
-            ? fullViewStats.Where(v => v.poseReprojectionRms is not null).OrderByDescending(v => v.poseReprojectionRms!.Value).FirstOrDefault()
-            : fullViewStats.Where(v => v.homographyRms is not null).OrderByDescending(v => v.homographyRms!.Value).FirstOrDefault();
-        var worstViewRms = worstView is null ? 0 : cameraModel == "fisheye" ? worstView.poseReprojectionRms!.Value : worstView.homographyRms!.Value;
-        var worstViewIndex = worstView is null ? (int?)null : worstView.index;
-        var worstPoseViewRms = fullViewStats.Where(v => v.poseReprojectionRms is not null).Select(v => v.poseReprojectionRms!.Value).DefaultIfEmpty(0).Max();
-        var worstPoseViewIndex = fullViewStats.Where(v => v.poseReprojectionRms is not null).OrderByDescending(v => v.poseReprojectionRms!.Value).Select(v => (int?)v.index).FirstOrDefault();
-        var poseRmsValues = fullViewStats.Where(v => v.poseReprojectionRms is not null).Select(v => v.poseReprojectionRms!.Value).OrderBy(v => v).ToArray();
-        var medianPoseRms = poseRmsValues.Length == 0 ? 0d : poseRmsValues.Length % 2 == 1 ? poseRmsValues[poseRmsValues.Length / 2] : (poseRmsValues[poseRmsValues.Length / 2 - 1] + poseRmsValues[poseRmsValues.Length / 2]) / 2d;
-        var fisheyeModelActive = model.LensModel == "opencv_fisheye";
-        var maxPoseViewRms = node.GetDouble("maxPoseViewRms", 0);
-        if (!double.IsFinite(maxPoseViewRms) || maxPoseViewRms is < 0 or > 100) throw new InvalidOperationException("maxPoseViewRms must be finite and between 0 and 100 (0 disables the fitted-model per-view gate).");
-        if (maxPoseViewRms > 0 && (nativePolynomialDistortionActive || telecentricModelActive))
-            throw new InvalidOperationException("maxPoseViewRms cannot accurately score the selected native camera model. Use maxViewRms and maxRms or disable this gate.");
-        if (maxPoseViewRms > 0)
-        {
-            var bad = fullViewStats.FirstOrDefault(v => v.poseReprojectionRms is not null && v.poseReprojectionRms > maxPoseViewRms);
-            if (bad is not null) throw new InvalidOperationException($"Calibration view {bad.index} has fitted-model reprojection RMS {bad.poseReprojectionRms:0.###} px above maxPoseViewRms {maxPoseViewRms:0.###}; check or disable that view.");
-        }
-        if (cameraModel == "fisheye" && maxViewRms > 0)
-        {
-            var bad = fullViewStats.FirstOrDefault(v => v.poseReprojectionRms is not null && v.poseReprojectionRms > maxViewRms);
-            if (bad is not null) throw new InvalidOperationException($"Calibration view {bad.index} has fitted fisheye reprojection RMS {bad.poseReprojectionRms:0.###} px above maxViewRms {maxViewRms:0.###}; check or disable that view.");
-        }
-        // Outlier view: pose RMS more than 3x the median (and above 0.5 px) - the view
-        // to inspect/remove first, as mature calibrators flag suspect views.
-        var outlierViewIndex = !nativePolynomialDistortionActive && !telecentricModelActive && medianPoseRms > 0 && worstPoseViewRms > Math.Max(0.5, 3 * medianPoseRms) ? worstPoseViewIndex : null;
-        var outputs = new Dictionary<string, VisionValue>
-        {
-            ["calibrationJson"] = VisionValue.String(resultJson), ["rms"] = VisionValue.Double(rms),
-            ["viewStats"] = VisionValue.String(JsonSerializer.Serialize(fullViewStats)),
-            ["meanCoverageX"] = VisionValue.Double(viewStats.Average(v => v.coverageX)),
-            ["meanCoverageY"] = VisionValue.Double(viewStats.Average(v => v.coverageY)),
-            ["nativePolynomialDistortionActive"] = VisionValue.Boolean(nativePolynomialDistortionActive),
-            ["fisheyeModelActive"] = VisionValue.Boolean(fisheyeModelActive),
-            ["telecentricModelActive"] = VisionValue.Boolean(telecentricModelActive)
-        };
-        if (fullViewStats.Any(v => v.homographyRms is not null || v.poseReprojectionRms is not null)) outputs["worstViewRms"] = VisionValue.Double(worstViewRms);
-        if (worstViewIndex is not null) outputs["worstViewIndex"] = VisionValue.Integer(worstViewIndex.Value);
-        if (worstPoseViewRms > 0) outputs["worstPoseViewRms"] = VisionValue.Double(worstPoseViewRms);
-        if (worstPoseViewIndex is not null) outputs["worstPoseViewIndex"] = VisionValue.Integer(worstPoseViewIndex.Value);
-        if (outlierViewIndex is not null) outputs["outlierViewIndex"] = VisionValue.Integer(outlierViewIndex.Value);
-        if (telecentricReportJson is not null) outputs["telecentricReportJson"] = VisionValue.String(telecentricReportJson);
-        var diag = CoordinateValidation.Diagnostics(Type,
-            ("views", request.Views.Count), ("rms", rms), ("cameraModel", cameraModel),
-            ("imageWidth", request.ImageWidth), ("imageHeight", request.ImageHeight),
-            ("telecentricParameterSource", cameraModel == "telecentric" ? telecentricParameterSource : null),
-            ("telecentricReportJson", telecentricReportJson),
-            ("worstViewRms", worstViewRms), ("worstPoseViewRms", worstPoseViewRms),
-            ("medianPoseRms", medianPoseRms), ("outlierViewIndex", outlierViewIndex),
-            ("meanCoverageX", viewStats.Average(v => v.coverageX)), ("meanCoverageY", viewStats.Average(v => v.coverageY)),
-            ("nativePolynomialDistortionActive", nativePolynomialDistortionActive),
-            ("fisheyeModelActive", fisheyeModelActive), ("telecentricModelActive", telecentricModelActive));
-        outputs["diagnostics"] = VisionValue.String(diag);
-        return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?> { ["diagnostics"] = diag, ["views"] = request.Views.Count, ["imageSize"] = $"{request.ImageWidth}x{request.ImageHeight}", ["rms"] = rms, ["cameraModel"] = cameraModel, ["telecentricMagnification"] = cameraModel == "telecentric" ? telecentricMagnification : null, ["telecentricPixelSizeUm"] = cameraModel == "telecentric" ? telecentricPixelSizeUm : null, ["telecentricParameterSource"] = cameraModel == "telecentric" ? telecentricParameterSource : null, ["telecentricReportJson"] = telecentricReportJson, ["maxTelecentricDriftPercent"] = cameraModel == "telecentric" ? maxTelecentricDriftPercent : null, ["maxViewRms"] = maxViewRms, ["maxPoseViewRms"] = maxPoseViewRms, ["maxRms"] = maxRms, ["worstViewRms"] = worstViewRms, ["worstPoseViewRms"] = worstPoseViewRms, ["worstPoseViewIndex"] = worstPoseViewIndex, ["medianPoseRms"] = medianPoseRms, ["outlierViewIndex"] = outlierViewIndex, ["nativePolynomialDistortionActive"] = nativePolynomialDistortionActive, ["fisheyeModelActive"] = fisheyeModelActive, ["telecentricModelActive"] = telecentricModelActive, ["poseRmsModel"] = telecentricModelActive ? "not available for telecentric projection model" : nativePolynomialDistortionActive ? "not available for native polynomial distortion" : fisheyeModelActive ? "OpenCV fisheye fitted model" : "pinhole", ["meanCoverageX"] = viewStats.Average(v => v.coverageX), ["meanCoverageY"] = viewStats.Average(v => v.coverageY), ["model"] = model.LensModel ?? model.NativeCameraType ?? "brown_conrady", ["algorithmBackend"] = fisheyeModelActive ? "opencv" : "jlvision", ["calibrationBackend"] = fisheyeModelActive ? "opencv" : "jlvision" }));
-    }
-}
-
-public sealed class ImageUndistortNode : IVisionNodeExecutor
-{
-    public string Type => "image.undistort";
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-var intrinsicAssetId = node.GetString("intrinsicsAssetId", "").Trim();
-        var intrinsicAssetVersion = node.GetInt("intrinsicsAssetVersion", 0);
-        var fisheyeBalance = node.GetDouble("fisheyeBalance", 0);
-        if (intrinsicAssetVersion < 0 || (intrinsicAssetId.Length > 0) != (intrinsicAssetVersion > 0))
-            throw new InvalidOperationException("intrinsicsAssetId and a positive intrinsicsAssetVersion must be provided together, or both left unset.");
-        if (!double.IsFinite(fisheyeBalance) || fisheyeBalance is < 0 or > 1)
-            throw new InvalidOperationException("fisheyeBalance must be finite and between 0 and 1.");
-        var source = context.RequireImage("image").Mat;
-        CameraCalibrationModel model;
-        var calibrationJson = context.TryGetValue("calibrationJson", out var connectedCalibration)
-            ? connectedCalibration.Require<string>("calibrationJson")
-            : node.GetString("calibrationJson", "{}");
-        try { model = JsonSerializer.Deserialize<CameraCalibrationModel>(calibrationJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new JsonException("empty payload"); }
-        catch (JsonException ex) { throw new InvalidOperationException($"Invalid camera calibration JSON: {ex.Message}", ex); }
-        if (model.ImageWidth < 1 || model.ImageHeight < 1 || model.CameraMatrix is not { Length: 3 } || model.CameraMatrix.Any(r => r is not { Length: 3 } || r.Any(x => !double.IsFinite(x))) || model.DistCoeffs is null || model.DistCoeffs.Length is not (4 or 5 or 8 or 12 or 14) || model.DistCoeffs.Any(x => !double.IsFinite(x)) || model.CameraMatrix[0][0] <= 0 || model.CameraMatrix[1][1] <= 0 || Math.Abs(model.CameraMatrix[2][0]) > 1e-12 || Math.Abs(model.CameraMatrix[2][1]) > 1e-12 || Math.Abs(model.CameraMatrix[2][2]-1) > 1e-9 || !HasValidLensModel(model))
-            throw new InvalidOperationException("Calibration JSON must contain a finite 3x3 cameraMatrix, positive focal lengths, and 4/5/8/12/14 finite distCoeffs.");
-        if (fisheyeBalance != 0 && model.LensModel != "opencv_fisheye")
-            throw new InvalidOperationException("fisheyeBalance is only available for OpenCV fisheye calibration models.");
-        Mat output;
-        Mat validMask;
-        try { (output, validMask) = JLVisionCalibration.UndistortWithMask(source, model, cancellationToken, fisheyeBalance); }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { throw new InvalidOperationException($"{(model.LensModel == "opencv_fisheye" ? "OpenCV fisheye" : "JLVision")} undistortion failed: {ex.Message}", ex); }
-        var scaleX = (double)source.Width / model.ImageWidth;
-        var scaleY = (double)source.Height / model.ImageHeight;
-        var scaledFx = model.CameraMatrix[0][0] * scaleX;
-        var scaledFy = model.CameraMatrix[1][1] * scaleY;
-        var scaledCx = model.CameraMatrix[0][2] * scaleX;
-        var scaledCy = model.CameraMatrix[1][2] * scaleY;
-        JLVisionOperators.MinMax(output, out double undistMin, out double undistMax);
-        var undistMean = JLVisionOperators.Mean(output);
-        var validPixelCount = JLVisionOperators.CountNonZero(validMask);
-        var undistDiag = CoordinateValidation.Diagnostics(Type, ("lensModel", model.LensModel ?? model.NativeCameraType ?? "brown_conrady"), ("fisheyeBalance", fisheyeBalance),
-            ("modelFamily", model.LensModel ?? model.NativeCameraType ?? "brown_conrady"), ("distCoeffCount", model.DistCoeffs.Length),
-            ("sourceWidth", source.Width), ("sourceHeight", source.Height), ("calibrationWidth", model.ImageWidth), ("calibrationHeight", model.ImageHeight),
-            ("scaledIntrinsics", new { fx = scaledFx, fy = scaledFy, cx = scaledCx, cy = scaledCy }),
-            ("intrinsicsAssetId", intrinsicAssetId.Length == 0 ? null : intrinsicAssetId), ("intrinsicsAssetVersion", intrinsicAssetVersion == 0 ? null : intrinsicAssetVersion),
-            ("validPixelCount", validPixelCount), ("validRatio", validPixelCount / (double)(source.Width * source.Height)),
-            ("mapReuse", "image and validMask share one undistortion map"),
-            ("width", output.Width), ("height", output.Height), ("channels", output.Channels()), ("meanIntensity", undistMean), ("minIntensity", undistMin), ("maxIntensity", undistMax));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(output)), ["validMask"] = VisionValue.Image(VisionImage.Own(validMask)), ["meanIntensity"] = VisionValue.Double(undistMean), ["minIntensity"] = VisionValue.Double(undistMin), ["maxIntensity"] = VisionValue.Double(undistMax), ["diagnostics"] = VisionValue.String(undistDiag) }, new Dictionary<string, object?> { ["lensModel"] = model.LensModel ?? model.NativeCameraType ?? "brown_conrady", ["fisheyeBalance"] = fisheyeBalance, ["sourceSize"] = $"{source.Width}x{source.Height}", ["calibrationSize"] = $"{model.ImageWidth}x{model.ImageHeight}", ["scaledIntrinsics"] = new { fx = scaledFx, fy = scaledFy, cx = scaledCx, cy = scaledCy }, ["validPixelCount"] = validPixelCount, ["intrinsicsAssetId"] = intrinsicAssetId.Length == 0 ? null : intrinsicAssetId, ["intrinsicsAssetVersion"] = intrinsicAssetVersion == 0 ? null : intrinsicAssetVersion, ["calibrationBackend"] = model.LensModel == "opencv_fisheye" ? "opencv" : "jlvision", ["algorithmBackend"] = model.LensModel == "opencv_fisheye" ? "opencv" : "jlvision" }));
-    }
-
-    private static bool HasValidLensModel(CameraCalibrationModel model)
-    {
-        if (model.NativeCameraType is not null && (model.NativeCameraType is not ("area_scan_polynomial" or "area_scan_telecentric_polynomial") || model.NativeCameraParameters is not { Length: 12 })) return false;
-        if (model.NativeCameraType is null && model.NativeCameraParameters is not null) return false;
-        return model.LensModel switch
-        {
-            "opencv_fisheye" => model.DistCoeffs.Length == 4 && model.NativeCameraType is null && model.NativeCameraParameters is null,
-            "area_scan_polynomial" => model.NativeCameraType == "area_scan_polynomial" && model.NativeCameraParameters is { Length: 12 },
-            "area_scan_telecentric_polynomial" => model.NativeCameraType == "area_scan_telecentric_polynomial" && model.NativeCameraParameters is { Length: 12 },
-            "brown_conrady" => model.NativeCameraType is null,
-            null => true,
-            _ => false
-        };
-    }
-}
-
 public sealed record HandEyeSample(VisionPose2D Robot, VisionPose2D Vision);
 public sealed record HandEyeRequest(List<HandEyeSample> Samples);
 public sealed record HandEyeCalibrationModel(
@@ -365,6 +80,218 @@ public sealed class PlanarHandEyeCalibrationNode : IVisionNodeExecutor
         var visionTranslationSpan = TranslationSpan(work.Select(s => s.Vision));
         if (robotRotationCoverage < 8 || visionRotationCoverage < 8 || robotTranslationSpan < 1e-3 || visionTranslationSpan < 1e-3)
             throw new InvalidOperationException("Hand-eye poses are degenerate: robot and vision samples must each span at least 8 degrees of rotation and 0.001 coordinate units of translation.");
+        var fit = FitSe2(work, mode, angularWeight, robustLoss, cancellationToken);
+        var x = fit.X;
+        var converged = fit.Converged;
+        var iterationsUsed = fit.Iterations;
+        cancellationToken.ThrowIfCancellationRequested();
+        var observability = CheckObservability(work,x,mode,angularWeight);
+        var errors = Residuals(work,x,mode,angularWeight); var translationRms = Math.Sqrt(Enumerable.Range(0,work.Count).Average(i=>errors[3*i]*errors[3*i]+errors[3*i+1]*errors[3*i+1])); var angleRms = Math.Sqrt(Enumerable.Range(0,work.Count).Average(i=>errors[3*i+2]*errors[3*i+2]))/angularWeight;
+        if (x.Any(value => !double.IsFinite(value)) || !double.IsFinite(translationRms) || !double.IsFinite(angleRms) || translationRms > 1e6)
+            throw new InvalidOperationException("Hand-eye solve did not converge to a finite solution.");
+        var allowUnconverged = node.GetBool("allowUnconverged", false);
+        if (!converged && !allowUnconverged)
+            throw new InvalidOperationException(
+                $"calibration.handEye2D.unconverged: solver stopped after {iterationsUsed} iterations without meeting the step tolerance (translationRms={translationRms:0.####}, angleRmsDeg={angleRms * 180 / Math.PI:0.####}). Collect better-conditioned pose pairs or set allowUnconverged=true only for diagnostics.");
+        // Parameter uncertainty from sigma^2 * (J^T J)^-1 plus the conditioning of J^T J,
+        // so operators can judge how trustworthy the solved transform is.
+        var conditionNumber = ScaleInvariantCondition(observability);
+        if (maxConditionNumber > 0 && !(conditionNumber < maxConditionNumber))
+            throw new InvalidOperationException($"Hand-eye observability is poor: scale-invariant condition number {conditionNumber:0.###e+0} is not below maxConditionNumber {maxConditionNumber:0.###e+0}; move the robot through a wider, better-conditioned pose set.");
+        var stdDevX = 0d; var stdDevY = 0d; var angleStdDevDeg = 0d;
+        var dof = errors.Length - 3;
+        // Tukey runs reweight the residual vector; using the unweighted vector here would let the very
+        // outliers the robust loss rejected inflate sigma^2 (and therefore every reported std dev).
+        var sigmaErrors = errors;
+        var robustWeights = new double[work.Count];
+        Array.Fill(robustWeights, 1.0);
+        var robustOutlierIndices = Array.Empty<int>();
+        var robustUsedSampleCount = work.Count;
+        if (robustLoss == "tukey")
+        {
+            var finalSqrtWeights = new double[work.Count];
+            UpdateRobustWeights(errors, finalSqrtWeights);
+            for (var i = 0; i < work.Count; i++) robustWeights[i] = finalSqrtWeights[i] * finalSqrtWeights[i];
+            robustOutlierIndices = Enumerable.Range(0, work.Count).Where(i => finalSqrtWeights[i] <= 0).ToArray();
+            robustUsedSampleCount = work.Count - robustOutlierIndices.Length;
+            sigmaErrors = Weighted(errors, finalSqrtWeights);
+            if (robustUsedSampleCount < minRobustSamples)
+                throw new InvalidOperationException($"Tukey robust fit left {robustUsedSampleCount} effective samples, below minRobustSamples={minRobustSamples}; outlierSampleIndex=[{string.Join(",", robustOutlierIndices)}].");
+            var robustOutlierRatio = (double)robustOutlierIndices.Length / work.Count;
+            if (robustOutlierRatio > maxOutlierRatio)
+                throw new InvalidOperationException($"Tukey robust fit rejected {robustOutlierIndices.Length}/{work.Count} samples ({robustOutlierRatio:0.0%}), above maxOutlierRatio={maxOutlierRatio:0.0%}; outlierSampleIndex=[{string.Join(",", robustOutlierIndices)}].");
+        }
+        var sigma2 = dof > 0 ? sigmaErrors.Sum(v => v * v) / dof : 0;
+        var det = observability[0,0]*(observability[1,1]*observability[2,2]-observability[1,2]*observability[2,1])
+            - observability[0,1]*(observability[1,0]*observability[2,2]-observability[1,2]*observability[2,0])
+            + observability[0,2]*(observability[1,0]*observability[2,1]-observability[1,1]*observability[2,0]);
+        if (sigma2 > 0 && double.IsFinite(det) && Math.Abs(det) > 1e-30)
+        {
+            stdDevX = Math.Sqrt(Math.Max(0, (observability[1,1]*observability[2,2]-observability[1,2]*observability[2,1]) / det * sigma2));
+            stdDevY = Math.Sqrt(Math.Max(0, (observability[0,0]*observability[2,2]-observability[0,2]*observability[2,0]) / det * sigma2));
+            angleStdDevDeg = Math.Sqrt(Math.Max(0, (observability[0,0]*observability[1,1]-observability[0,1]*observability[1,0]) / det * sigma2)) * 180 / Math.PI;
+        }
+        // Held-out cross-validation separates the in-sample fit residual (which always decreases
+        // with more free parameters) from the generalization error on samples the transform did
+        // not see. Leave-one-out for small sets; deterministic 5-fold for large sets.
+        var heldOut = EvaluateHeldOut(work, mode, angularWeight, robustLoss, cancellationToken);
+        var nearCoincidentPairs = FindNearCoincidentPairs(work, robotTranslationSpan, visionTranslationSpan);
+        var nearCoincidentPairsJson = JsonSerializer.Serialize(nearCoincidentPairs);
+        var robustWeightsJson = JsonSerializer.Serialize(robustWeights);
+        // Per-sample residual report (translation hypot + angle degrees) so operators can
+        // drop a bad pose pair the way mature hand-eye tools highlight worst samples.
+        // Robust weights and held-out residuals are included so the wizard can show which
+        // pairs the robust loss down-weighted and how well each pair generalizes.
+        var sampleResiduals = Enumerable.Range(0, samples.Count).Select(i => new
+        {
+            index = i,
+            translationError = Math.Sqrt(errors[3 * i] * errors[3 * i] + errors[3 * i + 1] * errors[3 * i + 1]),
+            angleErrorDeg = Math.Abs(errors[3 * i + 2] / angularWeight) * 180 / Math.PI,
+            robustWeight = robustWeights[i],
+            excluded = robustWeights[i] <= 1e-12,
+            heldOutTranslationError = heldOut is null ? (double?)null : heldOut.TranslationErrors[i],
+            heldOutAngleErrorDeg = heldOut is null ? (double?)null : heldOut.AngleErrors[i],
+            robot = new { x = samples[i].Robot.X, y = samples[i].Robot.Y, thetaDeg = samples[i].Robot.ThetaDeg },
+            vision = new { x = samples[i].Vision.X, y = samples[i].Vision.Y, thetaDeg = samples[i].Vision.ThetaDeg }
+        }).ToArray();
+        var maxTranslationError = sampleResiduals.Max(s => s.translationError);
+        var maxAngleErrorDeg = sampleResiduals.Max(s => s.angleErrorDeg);
+        var worstTranslationSampleIndex = sampleResiduals.OrderByDescending(s => s.translationError).Select(s => s.index).First();
+        var worstAngleSampleIndex = sampleResiduals.OrderByDescending(s => s.angleErrorDeg).Select(s => s.index).First();
+        var worstSampleIndex = sampleResiduals.OrderByDescending(s => Hypot(s.translationError, s.angleErrorDeg * Math.PI / 180 * angularWeight)).Select(s => s.index).First();
+        // Outlier sample: combined residual more than 3x the median, above a span-relative
+        // floor so numerically exact data is never flagged. Report-only, like outlierViewIndex.
+        var combined = sampleResiduals.Select(s => Hypot(s.translationError, s.angleErrorDeg * Math.PI / 180 * angularWeight)).ToArray();
+        var medianCombined = Median(combined);
+        var maxCombined = combined.Max();
+        var outlierFloor = 1e-6 * Math.Max(1, Math.Max(robotTranslationSpan, visionTranslationSpan));
+        var outlierSampleIndex = medianCombined > 0 && maxCombined > 3 * medianCombined && maxCombined > outlierFloor ? worstSampleIndex : (int?)null;
+        var crossCheck = AlgebraicCrossCheck(work, mode, x);
+        if (maxTranslation > 0 && maxTranslationError > maxTranslation)
+            throw new InvalidOperationException($"Hand-eye sample {worstTranslationSampleIndex} translation residual {maxTranslationError:0.####} exceeds maxTranslationError {maxTranslation:0.####}; remove or re-teach that pose pair.");
+        if (maxAngle > 0 && maxAngleErrorDeg > maxAngle)
+            throw new InvalidOperationException($"Hand-eye sample {worstAngleSampleIndex} angle residual {maxAngleErrorDeg:0.####} deg exceeds maxAngleErrorDeg {maxAngle:0.####}; remove or re-teach that pose pair.");
+        var theta=Normalize(x[2]*180/Math.PI); var pose = new VisionPose2D(x[0],x[1],theta);
+        var radians=theta*Math.PI/180; var sourceFrame=CoordinateValidation.RequireFrame(node.GetString("sourceFrame","Camera"),"sourceFrame");
+        var defaultTargetFrame=mode.Equals("eyeInHand",StringComparison.OrdinalIgnoreCase)?"RobotTool":"RobotBase";
+        var targetFrame=node.GetString("targetFrame",defaultTargetFrame); if(string.IsNullOrWhiteSpace(targetFrame))targetFrame=defaultTargetFrame;
+        targetFrame=CoordinateValidation.RequireFrame(targetFrame,"targetFrame");
+        var unitWarning = unitScaleConfirmed ? "sourceUnit/unit mismatch with visionScale=1 was explicitly confirmed; verify the recorded scale source before production use." : null;
+        var transform=new VisionTransform2D(sourceFrame,targetFrame,unit,Math.Cos(radians),-Math.Sin(radians),x[0],Math.Sin(radians),Math.Cos(radians),x[1],0,0,1,sourceUnit);
+        var canonicalMode = mode.Equals("eyeInHand", StringComparison.OrdinalIgnoreCase) ? "eyeInHand" : "eyeToHand";
+        var calibrationModel = new HandEyeCalibrationModel(canonicalMode, sourceFrame, targetFrame, unit, sourceUnit, x[0], x[1], theta, angularWeight, visionScale, robustLoss);
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["pose"] = VisionValue.Pose(pose), ["transform"] = VisionValue.Transform(transform),
+            ["calibrationJson"] = VisionValue.String(JsonSerializer.Serialize(calibrationModel)),
+            ["translationRms"] = VisionValue.Double(translationRms), ["angleRmsDeg"] = VisionValue.Double(angleRms*180/Math.PI),
+            ["maxTranslationError"] = VisionValue.Double(maxTranslationError), ["maxAngleErrorDeg"] = VisionValue.Double(maxAngleErrorDeg),
+            ["worstSampleIndex"] = VisionValue.Integer(worstSampleIndex),
+            ["worstTranslationSampleIndex"] = VisionValue.Integer(worstTranslationSampleIndex),
+            ["worstAngleSampleIndex"] = VisionValue.Integer(worstAngleSampleIndex),
+            ["robotRotationCoverageDeg"] = VisionValue.Double(robotRotationCoverage),
+            ["visionRotationCoverageDeg"] = VisionValue.Double(visionRotationCoverage),
+            ["robotTranslationSpan"] = VisionValue.Double(robotTranslationSpan),
+            ["visionTranslationSpan"] = VisionValue.Double(visionTranslationSpan),
+            ["sampleResidualsJson"] = VisionValue.String(JsonSerializer.Serialize(sampleResiduals)),
+            ["robustWeightsJson"] = VisionValue.String(robustWeightsJson),
+            ["nearCoincidentPairsJson"] = VisionValue.String(nearCoincidentPairsJson),
+            ["nearCoincidentPairCount"] = VisionValue.Integer(nearCoincidentPairs.Count),
+            ["usedSampleCount"] = VisionValue.Integer(robustUsedSampleCount),
+            ["outlierSampleIndicesJson"] = VisionValue.String(JsonSerializer.Serialize(robustOutlierIndices)),
+            ["outlierRatio"] = VisionValue.Double(robustOutlierIndices.Length == 0 ? 0 : (double)robustOutlierIndices.Length / work.Count),
+            ["converged"] = VisionValue.Boolean(converged),
+            ["allowUnconverged"] = VisionValue.Boolean(allowUnconverged),
+            ["iterations"] = VisionValue.Integer(iterationsUsed),
+            ["stdDevX"] = VisionValue.Double(stdDevX),
+            ["stdDevY"] = VisionValue.Double(stdDevY),
+            ["angleStdDevDeg"] = VisionValue.Double(angleStdDevDeg),
+            ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type,
+                ("mode", mode), ("samples", samples.Count), ("translationRms", translationRms),
+                ("angleRmsDeg", angleRms * 180 / Math.PI), ("maxTranslationError", maxTranslationError),
+                ("maxAngleErrorDeg", maxAngleErrorDeg), ("worstSampleIndex", worstSampleIndex),
+                ("outlierSampleIndex", outlierSampleIndex),
+                ("robotRotationCoverageDeg", robotRotationCoverage), ("visionRotationCoverageDeg", visionRotationCoverage),
+                ("robustLoss", robustLoss), ("visionScale", visionScale),
+                ("usedSampleCount", robustUsedSampleCount), ("outlierSampleIndices", robustOutlierIndices),
+                ("outlierRatio", robustOutlierIndices.Length == 0 ? 0 : (double)robustOutlierIndices.Length / work.Count),
+                ("minRobustSamples", minRobustSamples), ("maxOutlierRatio", maxOutlierRatio),
+                ("unitScaleConfirmed", unitScaleConfirmed),
+                ("converged", converged), ("iterations", iterationsUsed),
+                ("conditionNumber", double.IsFinite(conditionNumber) ? conditionNumber : null),
+                ("stdDevX", stdDevX), ("stdDevY", stdDevY), ("angleStdDevDeg", angleStdDevDeg),
+                ("crossCheckTranslationDelta", crossCheck?.TranslationDelta), ("crossCheckAngleDeltaDeg", crossCheck?.AngleDeltaDeg),
+                ("heldOutValidationMethod", heldOut?.Method), ("heldOutSampleCount", heldOut?.SampleCount),
+                ("heldOutTranslationRms", heldOut?.TranslationRms), ("heldOutAngleRmsDeg", heldOut?.AngleRmsDeg),
+                ("heldOutMaxTranslationError", heldOut?.MaxTranslationError), ("heldOutMaxAngleErrorDeg", heldOut?.MaxAngleErrorDeg),
+                ("nearCoincidentPairCount", nearCoincidentPairs.Count), ("robustWeights", robustWeights),
+                ("unitWarning", unitWarning),
+                ("sourceFrame", sourceFrame), ("targetFrame", targetFrame), ("unit", unit), ("sourceUnit", sourceUnit)))
+        };
+        if (heldOut is not null)
+        {
+            outputs["heldOutTranslationRms"] = VisionValue.Double(heldOut.TranslationRms);
+            outputs["heldOutAngleRmsDeg"] = VisionValue.Double(heldOut.AngleRmsDeg);
+            outputs["heldOutMaxTranslationError"] = VisionValue.Double(heldOut.MaxTranslationError);
+            outputs["heldOutMaxAngleErrorDeg"] = VisionValue.Double(heldOut.MaxAngleErrorDeg);
+            outputs["heldOutSampleCount"] = VisionValue.Integer(heldOut.SampleCount);
+            outputs["heldOutValidationMethod"] = VisionValue.String(heldOut.Method);
+        }
+        if (double.IsFinite(conditionNumber)) outputs["conditionNumber"] = VisionValue.Double(conditionNumber);
+        if (outlierSampleIndex is not null) outputs["outlierSampleIndex"] = VisionValue.Integer(outlierSampleIndex.Value);
+        if (crossCheck is not null)
+        {
+            outputs["crossCheckTranslationDelta"] = VisionValue.Double(crossCheck.Value.TranslationDelta);
+            outputs["crossCheckAngleDeltaDeg"] = VisionValue.Double(crossCheck.Value.AngleDeltaDeg);
+        }
+        return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
+        {
+            ["mode"] = mode, ["samples"] = samples.Count, ["transform2D"] = "SE(2)", ["sourceFrame"] = sourceFrame, ["targetFrame"] = targetFrame, ["unit"] = unit, ["sourceUnit"] = sourceUnit,
+            ["handEyeAssetId"] = handEyeAssetId.Length == 0 ? null : handEyeAssetId,
+            ["handEyeAssetVersion"] = handEyeAssetVersion == 0 ? null : handEyeAssetVersion,
+            ["translationRms"] = translationRms, ["angleRmsDeg"] = angleRms*180/Math.PI,
+            ["calibrationBackend"] = "managed", ["algorithmBackend"] = "managed",
+            ["maxTranslationError"] = maxTranslationError, ["maxAngleErrorDeg"] = maxAngleErrorDeg, ["worstSampleIndex"] = worstSampleIndex,
+            ["worstTranslationSampleIndex"] = worstTranslationSampleIndex, ["worstAngleSampleIndex"] = worstAngleSampleIndex,
+            ["outlierSampleIndex"] = outlierSampleIndex,
+            ["robotRotationCoverageDeg"] = robotRotationCoverage, ["visionRotationCoverageDeg"] = visionRotationCoverage,
+            ["robotTranslationSpan"] = robotTranslationSpan, ["visionTranslationSpan"] = visionTranslationSpan, ["angularWeight"] = angularWeight,
+            ["maxConditionNumber"] = maxConditionNumber,
+            ["robustLoss"] = robustLoss, ["visionScale"] = visionScale,
+            ["usedSampleCount"] = robustUsedSampleCount, ["outlierSampleIndices"] = robustOutlierIndices,
+            ["outlierRatio"] = robustOutlierIndices.Length == 0 ? 0 : (double)robustOutlierIndices.Length / work.Count,
+            ["minRobustSamples"] = minRobustSamples, ["maxOutlierRatio"] = maxOutlierRatio,
+            ["unitScaleConfirmed"] = unitScaleConfirmed,
+            ["converged"] = converged, ["iterations"] = iterationsUsed,
+            ["conditionNumber"] = double.IsFinite(conditionNumber) ? conditionNumber : null,
+            ["stdDevX"] = stdDevX, ["stdDevY"] = stdDevY, ["angleStdDevDeg"] = angleStdDevDeg,
+            ["crossCheckTranslationDelta"] = crossCheck?.TranslationDelta, ["crossCheckAngleDeltaDeg"] = crossCheck?.AngleDeltaDeg,
+            ["heldOutValidationMethod"] = heldOut?.Method,
+            ["heldOutSampleCount"] = heldOut?.SampleCount ?? 0,
+            ["heldOutTranslationRms"] = heldOut?.TranslationRms,
+            ["heldOutAngleRmsDeg"] = heldOut?.AngleRmsDeg,
+            ["heldOutMaxTranslationError"] = heldOut?.MaxTranslationError,
+            ["heldOutMaxAngleErrorDeg"] = heldOut?.MaxAngleErrorDeg,
+            ["robustWeights"] = robustWeights,
+            ["nearCoincidentPairCount"] = nearCoincidentPairs.Count,
+            ["nearCoincidentPairsJson"] = nearCoincidentPairsJson,
+            ["unitWarning"] = unitWarning,
+            // A differing sourceUnit with visionScale=1 is a silent 1000x-class error; surface it as a warning
+            // (not a failure) so failOnWarning can gate it per workflow.
+            ["warningCount"] = unitWarning is null ? 0 : 1,
+            ["scope"] = "planar only; no 3D hand-eye"
+        }));
+    }
+    private static bool Finite(VisionPose2D p) => double.IsFinite(p.X)&&double.IsFinite(p.Y)&&Math.Abs(p.X)<=1e9&&Math.Abs(p.Y)<=1e9&&double.IsFinite(p.ThetaDeg);
+    private readonly record struct FitSolution(double[] X, bool Converged, int Iterations);
+    private sealed record HeldOutEvaluation(
+        string Method, int SampleCount,
+        double TranslationRms, double AngleRmsDeg,
+        double MaxTranslationError, double MaxAngleErrorDeg,
+        double?[] TranslationErrors, double?[] AngleErrors);
+
+    private static FitSolution FitSe2(List<HandEyeSample> work, string mode, double angularWeight, string robustLoss, CancellationToken cancellationToken)
+    {
         var x = new double[3];
         // Damped finite-difference Gauss-Newton over the unknown SE(2) hand-eye transform.
         // Tukey mode reweights per-sample blocks each iteration (IRLS); weights stay frozen
@@ -416,164 +343,115 @@ public sealed class PlanarHandEyeCalibrationNode : IVisionNodeExecutor
             }
             else damping = Math.Min(1e9,damping*10);
         }
-        cancellationToken.ThrowIfCancellationRequested();
-        var observability = CheckObservability(work,x,mode,angularWeight);
-        var errors = Residuals(work,x,mode,angularWeight); var translationRms = Math.Sqrt(Enumerable.Range(0,work.Count).Average(i=>errors[3*i]*errors[3*i]+errors[3*i+1]*errors[3*i+1])); var angleRms = Math.Sqrt(Enumerable.Range(0,work.Count).Average(i=>errors[3*i+2]*errors[3*i+2]))/angularWeight;
-        if (x.Any(value => !double.IsFinite(value)) || !double.IsFinite(translationRms) || !double.IsFinite(angleRms) || translationRms > 1e6)
-            throw new InvalidOperationException("Hand-eye solve did not converge to a finite solution.");
-        var allowUnconverged = node.GetBool("allowUnconverged", false);
-        if (!converged && !allowUnconverged)
-            throw new InvalidOperationException(
-                $"calibration.handEye2D.unconverged: solver stopped after {iterationsUsed} iterations without meeting the step tolerance (translationRms={translationRms:0.####}, angleRmsDeg={angleRms * 180 / Math.PI:0.####}). Collect better-conditioned pose pairs or set allowUnconverged=true only for diagnostics.");
-        // Parameter uncertainty from sigma^2 * (J^T J)^-1 plus the conditioning of J^T J,
-        // so operators can judge how trustworthy the solved transform is.
-        var conditionNumber = ScaleInvariantCondition(observability);
-        if (maxConditionNumber > 0 && !(conditionNumber < maxConditionNumber))
-            throw new InvalidOperationException($"Hand-eye observability is poor: scale-invariant condition number {conditionNumber:0.###e+0} is not below maxConditionNumber {maxConditionNumber:0.###e+0}; move the robot through a wider, better-conditioned pose set.");
-        var stdDevX = 0d; var stdDevY = 0d; var angleStdDevDeg = 0d;
-        var dof = errors.Length - 3;
-        // Tukey runs reweight the residual vector; using the unweighted vector here would let the very
-        // outliers the robust loss rejected inflate sigma^2 (and therefore every reported std dev).
-        var sigmaErrors = errors;
-        var robustOutlierIndices = Array.Empty<int>();
-        var robustUsedSampleCount = work.Count;
-        if (robustLoss == "tukey")
-        {
-            var finalWeights = new double[work.Count];
-            UpdateRobustWeights(errors, finalWeights);
-            robustOutlierIndices = Enumerable.Range(0, work.Count).Where(i => finalWeights[i] <= 0).ToArray();
-            robustUsedSampleCount = work.Count - robustOutlierIndices.Length;
-            sigmaErrors = Weighted(errors, finalWeights);
-            if (robustUsedSampleCount < minRobustSamples)
-                throw new InvalidOperationException($"Tukey robust fit left {robustUsedSampleCount} effective samples, below minRobustSamples={minRobustSamples}; outlierSampleIndex=[{string.Join(",", robustOutlierIndices)}].");
-            var robustOutlierRatio = (double)robustOutlierIndices.Length / work.Count;
-            if (robustOutlierRatio > maxOutlierRatio)
-                throw new InvalidOperationException($"Tukey robust fit rejected {robustOutlierIndices.Length}/{work.Count} samples ({robustOutlierRatio:0.0%}), above maxOutlierRatio={maxOutlierRatio:0.0%}; outlierSampleIndex=[{string.Join(",", robustOutlierIndices)}].");
-        }
-        var sigma2 = dof > 0 ? sigmaErrors.Sum(v => v * v) / dof : 0;
-        var det = observability[0,0]*(observability[1,1]*observability[2,2]-observability[1,2]*observability[2,1])
-            - observability[0,1]*(observability[1,0]*observability[2,2]-observability[1,2]*observability[2,0])
-            + observability[0,2]*(observability[1,0]*observability[2,1]-observability[1,1]*observability[2,0]);
-        if (sigma2 > 0 && double.IsFinite(det) && Math.Abs(det) > 1e-30)
-        {
-            stdDevX = Math.Sqrt(Math.Max(0, (observability[1,1]*observability[2,2]-observability[1,2]*observability[2,1]) / det * sigma2));
-            stdDevY = Math.Sqrt(Math.Max(0, (observability[0,0]*observability[2,2]-observability[0,2]*observability[2,0]) / det * sigma2));
-            angleStdDevDeg = Math.Sqrt(Math.Max(0, (observability[0,0]*observability[1,1]-observability[0,1]*observability[1,0]) / det * sigma2)) * 180 / Math.PI;
-        }
-        // Per-sample residual report (translation hypot + angle degrees) so operators can
-        // drop a bad pose pair the way mature hand-eye tools highlight worst samples.
-        var sampleResiduals = Enumerable.Range(0, samples.Count).Select(i => new
-        {
-            index = i,
-            translationError = Math.Sqrt(errors[3 * i] * errors[3 * i] + errors[3 * i + 1] * errors[3 * i + 1]),
-            angleErrorDeg = Math.Abs(errors[3 * i + 2] / angularWeight) * 180 / Math.PI,
-            robot = new { x = samples[i].Robot.X, y = samples[i].Robot.Y, thetaDeg = samples[i].Robot.ThetaDeg },
-            vision = new { x = samples[i].Vision.X, y = samples[i].Vision.Y, thetaDeg = samples[i].Vision.ThetaDeg }
-        }).ToArray();
-        var maxTranslationError = sampleResiduals.Max(s => s.translationError);
-        var maxAngleErrorDeg = sampleResiduals.Max(s => s.angleErrorDeg);
-        var worstTranslationSampleIndex = sampleResiduals.OrderByDescending(s => s.translationError).Select(s => s.index).First();
-        var worstAngleSampleIndex = sampleResiduals.OrderByDescending(s => s.angleErrorDeg).Select(s => s.index).First();
-        var worstSampleIndex = sampleResiduals.OrderByDescending(s => Hypot(s.translationError, s.angleErrorDeg * Math.PI / 180 * angularWeight)).Select(s => s.index).First();
-        // Outlier sample: combined residual more than 3x the median, above a span-relative
-        // floor so numerically exact data is never flagged. Report-only, like outlierViewIndex.
-        var combined = sampleResiduals.Select(s => Hypot(s.translationError, s.angleErrorDeg * Math.PI / 180 * angularWeight)).ToArray();
-        var medianCombined = Median(combined);
-        var maxCombined = combined.Max();
-        var outlierFloor = 1e-6 * Math.Max(1, Math.Max(robotTranslationSpan, visionTranslationSpan));
-        var outlierSampleIndex = medianCombined > 0 && maxCombined > 3 * medianCombined && maxCombined > outlierFloor ? worstSampleIndex : (int?)null;
-        var crossCheck = AlgebraicCrossCheck(work, mode, x);
-        if (maxTranslation > 0 && maxTranslationError > maxTranslation)
-            throw new InvalidOperationException($"Hand-eye sample {worstTranslationSampleIndex} translation residual {maxTranslationError:0.####} exceeds maxTranslationError {maxTranslation:0.####}; remove or re-teach that pose pair.");
-        if (maxAngle > 0 && maxAngleErrorDeg > maxAngle)
-            throw new InvalidOperationException($"Hand-eye sample {worstAngleSampleIndex} angle residual {maxAngleErrorDeg:0.####} deg exceeds maxAngleErrorDeg {maxAngle:0.####}; remove or re-teach that pose pair.");
-        var theta=Normalize(x[2]*180/Math.PI); var pose = new VisionPose2D(x[0],x[1],theta);
-        var radians=theta*Math.PI/180; var sourceFrame=CoordinateValidation.RequireFrame(node.GetString("sourceFrame","Camera"),"sourceFrame");
-        var defaultTargetFrame=mode.Equals("eyeInHand",StringComparison.OrdinalIgnoreCase)?"RobotTool":"RobotBase";
-        var targetFrame=node.GetString("targetFrame",defaultTargetFrame); if(string.IsNullOrWhiteSpace(targetFrame))targetFrame=defaultTargetFrame;
-        targetFrame=CoordinateValidation.RequireFrame(targetFrame,"targetFrame");
-        var unitWarning = unitScaleConfirmed ? "sourceUnit/unit mismatch with visionScale=1 was explicitly confirmed; verify the recorded scale source before production use." : null;
-        var transform=new VisionTransform2D(sourceFrame,targetFrame,unit,Math.Cos(radians),-Math.Sin(radians),x[0],Math.Sin(radians),Math.Cos(radians),x[1],0,0,1,sourceUnit);
-        var canonicalMode = mode.Equals("eyeInHand", StringComparison.OrdinalIgnoreCase) ? "eyeInHand" : "eyeToHand";
-        var calibrationModel = new HandEyeCalibrationModel(canonicalMode, sourceFrame, targetFrame, unit, sourceUnit, x[0], x[1], theta, angularWeight, visionScale, robustLoss);
-        var outputs = new Dictionary<string, VisionValue>
-        {
-            ["pose"] = VisionValue.Pose(pose), ["transform"] = VisionValue.Transform(transform),
-            ["calibrationJson"] = VisionValue.String(JsonSerializer.Serialize(calibrationModel)),
-            ["translationRms"] = VisionValue.Double(translationRms), ["angleRmsDeg"] = VisionValue.Double(angleRms*180/Math.PI),
-            ["maxTranslationError"] = VisionValue.Double(maxTranslationError), ["maxAngleErrorDeg"] = VisionValue.Double(maxAngleErrorDeg),
-            ["worstSampleIndex"] = VisionValue.Integer(worstSampleIndex),
-            ["worstTranslationSampleIndex"] = VisionValue.Integer(worstTranslationSampleIndex),
-            ["worstAngleSampleIndex"] = VisionValue.Integer(worstAngleSampleIndex),
-            ["robotRotationCoverageDeg"] = VisionValue.Double(robotRotationCoverage),
-            ["visionRotationCoverageDeg"] = VisionValue.Double(visionRotationCoverage),
-            ["robotTranslationSpan"] = VisionValue.Double(robotTranslationSpan),
-            ["visionTranslationSpan"] = VisionValue.Double(visionTranslationSpan),
-            ["sampleResidualsJson"] = VisionValue.String(JsonSerializer.Serialize(sampleResiduals)),
-            ["usedSampleCount"] = VisionValue.Integer(robustUsedSampleCount),
-            ["outlierSampleIndicesJson"] = VisionValue.String(JsonSerializer.Serialize(robustOutlierIndices)),
-            ["outlierRatio"] = VisionValue.Double(robustOutlierIndices.Length == 0 ? 0 : (double)robustOutlierIndices.Length / work.Count),
-            ["converged"] = VisionValue.Boolean(converged),
-            ["allowUnconverged"] = VisionValue.Boolean(allowUnconverged),
-            ["iterations"] = VisionValue.Integer(iterationsUsed),
-            ["stdDevX"] = VisionValue.Double(stdDevX),
-            ["stdDevY"] = VisionValue.Double(stdDevY),
-            ["angleStdDevDeg"] = VisionValue.Double(angleStdDevDeg),
-            ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type,
-                ("mode", mode), ("samples", samples.Count), ("translationRms", translationRms),
-                ("angleRmsDeg", angleRms * 180 / Math.PI), ("maxTranslationError", maxTranslationError),
-                ("maxAngleErrorDeg", maxAngleErrorDeg), ("worstSampleIndex", worstSampleIndex),
-                ("outlierSampleIndex", outlierSampleIndex),
-                ("robotRotationCoverageDeg", robotRotationCoverage), ("visionRotationCoverageDeg", visionRotationCoverage),
-                ("robustLoss", robustLoss), ("visionScale", visionScale),
-                ("usedSampleCount", robustUsedSampleCount), ("outlierSampleIndices", robustOutlierIndices),
-                ("outlierRatio", robustOutlierIndices.Length == 0 ? 0 : (double)robustOutlierIndices.Length / work.Count),
-                ("minRobustSamples", minRobustSamples), ("maxOutlierRatio", maxOutlierRatio),
-                ("unitScaleConfirmed", unitScaleConfirmed),
-                ("converged", converged), ("iterations", iterationsUsed),
-                ("conditionNumber", double.IsFinite(conditionNumber) ? conditionNumber : null),
-                ("stdDevX", stdDevX), ("stdDevY", stdDevY), ("angleStdDevDeg", angleStdDevDeg),
-                ("crossCheckTranslationDelta", crossCheck?.TranslationDelta), ("crossCheckAngleDeltaDeg", crossCheck?.AngleDeltaDeg),
-                ("unitWarning", unitWarning),
-                ("sourceFrame", sourceFrame), ("targetFrame", targetFrame), ("unit", unit)))
-        };
-        if (double.IsFinite(conditionNumber)) outputs["conditionNumber"] = VisionValue.Double(conditionNumber);
-        if (outlierSampleIndex is not null) outputs["outlierSampleIndex"] = VisionValue.Integer(outlierSampleIndex.Value);
-        if (crossCheck is not null)
-        {
-            outputs["crossCheckTranslationDelta"] = VisionValue.Double(crossCheck.Value.TranslationDelta);
-            outputs["crossCheckAngleDeltaDeg"] = VisionValue.Double(crossCheck.Value.AngleDeltaDeg);
-        }
-        return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
-        {
-            ["mode"] = mode, ["samples"] = samples.Count, ["transform2D"] = "SE(2)", ["sourceFrame"] = sourceFrame, ["targetFrame"] = targetFrame, ["unit"] = unit,
-            ["handEyeAssetId"] = handEyeAssetId.Length == 0 ? null : handEyeAssetId,
-            ["handEyeAssetVersion"] = handEyeAssetVersion == 0 ? null : handEyeAssetVersion,
-            ["translationRms"] = translationRms, ["angleRmsDeg"] = angleRms*180/Math.PI,
-            ["calibrationBackend"] = "managed", ["algorithmBackend"] = "managed",
-            ["maxTranslationError"] = maxTranslationError, ["maxAngleErrorDeg"] = maxAngleErrorDeg, ["worstSampleIndex"] = worstSampleIndex,
-            ["worstTranslationSampleIndex"] = worstTranslationSampleIndex, ["worstAngleSampleIndex"] = worstAngleSampleIndex,
-            ["outlierSampleIndex"] = outlierSampleIndex,
-            ["robotRotationCoverageDeg"] = robotRotationCoverage, ["visionRotationCoverageDeg"] = visionRotationCoverage,
-            ["robotTranslationSpan"] = robotTranslationSpan, ["visionTranslationSpan"] = visionTranslationSpan, ["angularWeight"] = angularWeight,
-            ["maxConditionNumber"] = maxConditionNumber,
-            ["robustLoss"] = robustLoss, ["visionScale"] = visionScale,
-            ["usedSampleCount"] = robustUsedSampleCount, ["outlierSampleIndices"] = robustOutlierIndices,
-            ["outlierRatio"] = robustOutlierIndices.Length == 0 ? 0 : (double)robustOutlierIndices.Length / work.Count,
-            ["minRobustSamples"] = minRobustSamples, ["maxOutlierRatio"] = maxOutlierRatio,
-            ["unitScaleConfirmed"] = unitScaleConfirmed,
-            ["converged"] = converged, ["iterations"] = iterationsUsed,
-            ["conditionNumber"] = double.IsFinite(conditionNumber) ? conditionNumber : null,
-            ["stdDevX"] = stdDevX, ["stdDevY"] = stdDevY, ["angleStdDevDeg"] = angleStdDevDeg,
-            ["crossCheckTranslationDelta"] = crossCheck?.TranslationDelta, ["crossCheckAngleDeltaDeg"] = crossCheck?.AngleDeltaDeg,
-            ["unitWarning"] = unitWarning,
-            // A differing sourceUnit with visionScale=1 is a silent 1000x-class error; surface it as a warning
-            // (not a failure) so failOnWarning can gate it per workflow.
-            ["warningCount"] = unitWarning is null ? 0 : 1,
-            ["scope"] = "planar only; no 3D hand-eye"
-        }));
+        return new FitSolution(x, converged, iterationsUsed);
     }
-    private static bool Finite(VisionPose2D p) => double.IsFinite(p.X)&&double.IsFinite(p.Y)&&Math.Abs(p.X)<=1e9&&Math.Abs(p.Y)<=1e9&&double.IsFinite(p.ThetaDeg);
+
+    private static (double X, double Y, double Theta) Closure(HandEyeSample sample, double[] x, string mode)
+        => mode.Equals("eyeInHand", StringComparison.OrdinalIgnoreCase)
+            ? Mul(Mul(sample.Robot, x), sample.Vision)
+            : Mul(Mul(Inv(sample.Robot), x), sample.Vision);
+
+    private static (double X, double Y, double Theta) MeanClosure(List<HandEyeSample> samples, double[] x, string mode)
+    {
+        double sx = 0, sy = 0, ssin = 0, scos = 0;
+        foreach (var sample in samples)
+        {
+            var closure = Closure(sample, x, mode);
+            sx += closure.X; sy += closure.Y;
+            ssin += Math.Sin(closure.Theta); scos += Math.Cos(closure.Theta);
+        }
+        var count = samples.Count;
+        return (sx / count, sy / count, Math.Atan2(ssin / count, scos / count));
+    }
+
+    private static HeldOutEvaluation? EvaluateHeldOut(List<HandEyeSample> work, string mode, double angularWeight, string robustLoss, CancellationToken cancellationToken)
+    {
+        var count = work.Count;
+        if (count < 5) return null;
+        string method;
+        var folds = new List<int[]>();
+        if (count <= 50)
+        {
+            method = "leaveOneOut";
+            for (var i = 0; i < count; i++) folds.Add(new[] { i });
+        }
+        else
+        {
+            const int k = 5;
+            method = "kFold5";
+            for (var f = 0; f < k; f++)
+            {
+                var members = Enumerable.Range(0, count).Where(i => i % k == f).ToArray();
+                if (members.Length > 0) folds.Add(members);
+            }
+        }
+        var translationErrors = new double?[count];
+        var angleErrors = new double?[count];
+        var evaluated = 0;
+        foreach (var fold in folds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var heldOut = new HashSet<int>(fold);
+            var train = new List<HandEyeSample>(count - fold.Length);
+            for (var i = 0; i < count; i++) if (!heldOut.Contains(i)) train.Add(work[i]);
+            if (train.Count < 4) continue;
+            FitSolution fit;
+            try { fit = FitSe2(train, mode, angularWeight, robustLoss, cancellationToken); }
+            catch (InvalidOperationException) { continue; }
+            if (fit.X.Any(value => !double.IsFinite(value))) continue;
+            var mean = MeanClosure(train, fit.X, mode);
+            foreach (var index in fold)
+            {
+                var closure = Closure(work[index], fit.X, mode);
+                translationErrors[index] = Hypot(closure.X - mean.X, closure.Y - mean.Y);
+                angleErrors[index] = Math.Abs(Wrap(closure.Theta - mean.Theta)) * 180 / Math.PI;
+                evaluated++;
+            }
+        }
+        if (evaluated == 0) return null;
+        double t2 = 0, a2 = 0, maxTranslation = 0, maxAngle = 0;
+        foreach (var value in translationErrors)
+            if (value is { } t) { t2 += t * t; maxTranslation = Math.Max(maxTranslation, t); }
+        foreach (var value in angleErrors)
+            if (value is { } a) { a2 += a * a; maxAngle = Math.Max(maxAngle, a); }
+        return new HeldOutEvaluation(method, evaluated,
+            Math.Sqrt(t2 / evaluated), Math.Sqrt(a2 / evaluated), maxTranslation, maxAngle,
+            translationErrors, angleErrors);
+    }
+
+    private static List<object> FindNearCoincidentPairs(List<HandEyeSample> work, double robotSpan, double visionSpan)
+    {
+        const double angleToleranceDeg = 1.0;
+        var robotTolerance = Math.Max(1e-9, 0.01 * robotSpan);
+        var visionTolerance = Math.Max(1e-9, 0.01 * visionSpan);
+        var pairs = new List<object>();
+        for (var i = 0; i < work.Count; i++)
+        for (var j = i + 1; j < work.Count; j++)
+        {
+            var a = work[i]; var b = work[j];
+            var robotDistance = Hypot(a.Robot.X - b.Robot.X, a.Robot.Y - b.Robot.Y);
+            var robotAngleDiffDeg = Math.Abs(Normalize(a.Robot.ThetaDeg - b.Robot.ThetaDeg));
+            if (robotDistance < 1e-9 && robotAngleDiffDeg < 1e-6) continue;
+            var visionDistance = Hypot(a.Vision.X - b.Vision.X, a.Vision.Y - b.Vision.Y);
+            var visionAngleDiffDeg = Math.Abs(Normalize(a.Vision.ThetaDeg - b.Vision.ThetaDeg));
+            var robotNear = robotDistance <= robotTolerance && robotAngleDiffDeg <= angleToleranceDeg;
+            var visionNear = visionDistance <= visionTolerance && visionAngleDiffDeg <= angleToleranceDeg;
+            if (!robotNear && !visionNear) continue;
+            pairs.Add(new
+            {
+                indexA = i,
+                indexB = j,
+                robotDistance = Math.Round(robotDistance, 6),
+                robotAngleDiffDeg = Math.Round(robotAngleDiffDeg, 6),
+                visionDistance = Math.Round(visionDistance, 6),
+                visionAngleDiffDeg = Math.Round(visionAngleDiffDeg, 6),
+                robotNear,
+                visionNear
+            });
+        }
+        return pairs;
+    }
+
     private static double[] Residuals(List<HandEyeSample> s, double[] x, string mode, double angularWeight, double[]? sqrtWeights = null)
     {
         var result = new double[s.Count*3]; var closures = s.Select(v => mode.Equals("eyeInHand",StringComparison.OrdinalIgnoreCase) ? Mul(Mul(v.Robot,x),v.Vision) : Mul(Mul(Inv(v.Robot),x),v.Vision)).ToArray();

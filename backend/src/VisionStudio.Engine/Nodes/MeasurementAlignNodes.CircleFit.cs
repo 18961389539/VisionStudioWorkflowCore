@@ -1,15 +1,15 @@
 using System.Diagnostics;
 using System.Text.Json;
 using VisionStudio.Abstractions;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Engine.Nodes;
 
 /// <summary>
-/// 最佳拟合对齐与固定半径拟合的算法核心（2026-10-28）。
-/// 两者都是纯 managed 二维闭式解：不迭代随机初值、不依赖 SVD，同样输入必得同样输出，
-/// 这是计量节点能被复现的前提。
+/// 固定半径拟合（measure.fitCircleFixedRadius）：半径已知，只解圆心。
+/// 在归一化坐标下用加权 Späth 定点迭代最小化 Σw(‖p−c‖−R)²，半径全程不参与优化；
+/// 额外输出圆心协方差、半径偏差/系统性误差、最大角间隙与自由拟合对照指标。
 /// </summary>
-
 public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
 {
     public string Type => "measure.fitCircleFixedRadius";
@@ -44,6 +44,9 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
         var minArcCoverage = node.GetDouble("minArcCoverageDeg", 0);
         if (!double.IsFinite(minArcCoverage) || minArcCoverage is < 0 or > 359)
             throw new InvalidOperationException("measure.fitCircleFixedRadius minArcCoverageDeg must be within 0..359 (0 disables).");
+        var maxAngularGapLimit = node.GetDouble("maxAngularGapDeg", 0);
+        if (!double.IsFinite(maxAngularGapLimit) || maxAngularGapLimit is < 0 or > 360)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius maxAngularGapDeg must be within 0..360 (0 disables).");
         var maxCenterUncertainty = node.GetDouble("maxCenterUncertainty", 0);
         if (!double.IsFinite(maxCenterUncertainty) || maxCenterUncertainty is < 0 or > 1_000_000)
             throw new InvalidOperationException("measure.fitCircleFixedRadius maxCenterUncertainty must be within 0..1000000 (0 disables).");
@@ -59,198 +62,223 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
                 $"fixed-radius fit needs at least 3 points, got {points.Count}", points.Count, radius, timer));
         }
 
-        double cx = 0, cy = 0;
-        foreach (var point in points) { cx += point.X; cy += point.Y; }
-        cx /= points.Count; cy /= points.Count;
-
-        double bestX = cx, bestY = cy, bestRms = ResidualRms(points, cx, cy, radius);
-        var iterations = 0;
-        var converged = false;
-
-        for (var iteration = 1; iteration <= maxIterations; iteration++)
+        double[]? inputWeights = null;
+        if (context.TryGetValue("weights", out var weightsValue))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            iterations = iteration;
-            double sumX = 0, sumY = 0;
-            var used = 0;
-            for (var index = 0; index < points.Count; index++)
+            var weightList = weightsValue.Require<IReadOnlyList<double>>("weights");
+            if (weightList.Count != points.Count)
+                throw new InvalidOperationException(
+                    $"measure.fitCircleFixedRadius weights length ({weightList.Count}) must match the number of fit points ({points.Count}).");
+            inputWeights = new double[weightList.Count];
+            for (var i = 0; i < weightList.Count; i++)
             {
-                var dx = points[index].X - cx;
-                var dy = points[index].Y - cy;
-                var distance = Math.Sqrt(dx * dx + dy * dy);
-                if (distance < 1e-12) continue;
-                // Späth 定点迭代：把每个点沿径向外推 R 后取平均，等价于一步高斯-牛顿。
-                sumX += points[index].X - radius * dx / distance;
-                sumY += points[index].Y - radius * dy / distance;
-                used++;
+                var weight = weightList[i];
+                if (!double.IsFinite(weight) || weight < 0)
+                    throw new InvalidOperationException("measure.fitCircleFixedRadius weights must be finite and >= 0.");
+                inputWeights[i] = weight;
             }
-            if (used < 3)
-            {
-                timer.Stop();
-                return ValueTask.FromResult(Missing(
-                    "fixed-radius fit degenerate: fewer than 3 distinct points around the centre",
-                    points.Count, radius, timer));
-            }
+        }
+        var fitPoints = new CircleFitting.CirclePoint[points.Count];
+        for (var i = 0; i < points.Count; i++)
+            fitPoints[i] = new CircleFitting.CirclePoint(points[i].X, points[i].Y, inputWeights is null ? 1d : inputWeights[i]);
 
-            var moved = Math.Sqrt((sumX / used - cx) * (sumX / used - cx) + (sumY / used - cy) * (sumY / used - cy));
-            cx = sumX / used;
-            cy = sumY / used;
-            var rms = ResidualRms(points, cx, cy, radius);
-            if (rms < bestRms) { bestRms = rms; bestX = cx; bestY = cy; }
-            if (moved < tolerance) { converged = true; break; }
+        CircleFitting.FixedRadiusFitResult result;
+        try
+        {
+            result = CircleFitting.FitFixedRadius(fitPoints, radius, new CircleFitting.FixedRadiusFitOptions
+            {
+                MaxIterations = maxIterations,
+                TolerancePx = tolerance
+            }, cancellationToken);
+        }
+        catch (InvalidOperationException ex)
+        {
+            timer.Stop();
+            return ValueTask.FromResult(Missing(ex.Message, points.Count, radius, timer));
         }
 
-        // 迭代可能振荡：始终交出历史最优圆心，而不是最后一次。
-        cx = bestX; cy = bestY;
-        var residuals = new double[points.Count];
-        var angles = new double[points.Count];
-        var maxError = 0d;
-        var minSigned = 0d;
-        var maxSigned = 0d;
+        var circle = result.Circle;
+        var residuals = result.SignedResiduals;
         var tooCloseCount = 0;
         var tooFarCount = 0;
-        for (var index = 0; index < points.Count; index++)
+        if (maxRadial > 0)
         {
-            var dx = points[index].X - cx;
-            var dy = points[index].Y - cy;
-            var signed = Math.Sqrt(dx * dx + dy * dy) - radius;
-            residuals[index] = signed;
-            var error = Math.Abs(signed);
-            if (error > maxError) maxError = error;
-            if (signed < minSigned) minSigned = signed;
-            if (signed > maxSigned) maxSigned = signed;
-            // 正负分开计数：局部碰伤（偏近）与毛刺（偏远）修法不同，不能只报一个超差总数。
-            if (maxRadial > 0)
+            foreach (var signed in residuals)
             {
                 if (signed < -maxRadial) tooCloseCount++;
                 else if (signed > maxRadial) tooFarCount++;
             }
-            angles[index] = Math.Atan2(dy, dx) * 180 / Math.PI;
         }
-        var arcCoverageDeg = ArcCoverageDeg(angles);
-        // 短弧的可观测性：圆心沿角平分线的约束随覆盖角减小而变弱，用与 arcFit 相同的杠杆倍率表述。
-        var halfSweepRad = Math.Max(1e-9, arcCoverageDeg / 2 * Math.PI / 180);
+        var halfSweepRad = Math.Max(1e-9, result.AngleCoverageDeg / 2 * Math.PI / 180);
         var lever = Math.Max(1e-9, 1 - Math.Cos(halfSweepRad));
-        var centerUncertaintyPx = bestRms / lever;
-        var arcCoverageOk = minArcCoverage <= 0 || arcCoverageDeg + 1e-9 >= minArcCoverage;
+        var centerUncertaintyPx = result.RmsError / lever;
+        var arcCoverageOk = minArcCoverage <= 0 || result.AngleCoverageDeg + 1e-9 >= minArcCoverage;
+        var angularGapOk = maxAngularGapLimit <= 0 || result.MaxAngularGapDeg + 1e-9 <= maxAngularGapLimit;
         var observabilityOk = maxCenterUncertainty <= 0 || centerUncertaintyPx <= maxCenterUncertainty;
-        var rmsPassed = maxRms <= 0 || bestRms <= maxRms;
+        var rmsPassed = maxRms <= 0 || result.RmsError <= maxRms + 1e-12;
         var radialPassed = maxRadial <= 0 || tooCloseCount == 0 && tooFarCount == 0;
-        var gatesEnabled = maxRms > 0 || maxRadial > 0 || minArcCoverage > 0 || maxCenterUncertainty > 0;
-        var withinTolerance = rmsPassed && radialPassed && arcCoverageOk && observabilityOk;
+        var gatesEnabled = maxRms > 0 || maxRadial > 0 || minArcCoverage > 0 || maxAngularGapLimit > 0 || maxCenterUncertainty > 0;
+        var withinTolerance = rmsPassed && radialPassed && arcCoverageOk && angularGapOk && observabilityOk;
         // 未收敛的圆心只是迭代历史最优，不能参与判定；收敛后才看公差。
-        var found = converged && withinTolerance;
-        var reason = !converged ? "not-converged"
+        var fitFound = result.Converged;
+        var qualityPassed = withinTolerance;
+        var found = fitFound && withinTolerance;
+        var reason = !result.Converged ? "not-converged"
             : !arcCoverageOk ? "arc-coverage-insufficient"
+            : !angularGapOk ? "angular-gap-exceeded"
             : !observabilityOk ? "center-observability-weak"
             : !rmsPassed ? "rms-exceeded"
             : !radialPassed ? "radial-error-exceeded" : "ok";
-        var evaluationState = !converged ? "fail" : !gatesEnabled ? "not-evaluated" : withinTolerance ? "pass" : "fail";
+        var evaluationState = !result.Converged ? "fail" : !gatesEnabled ? "not-evaluated" : withinTolerance ? "pass" : "fail";
+        var centerCovarianceJson = JsonSerializer.Serialize(new
+        {
+            xx = Math.Round(result.CenterCovarianceXX, 9),
+            xy = Math.Round(result.CenterCovarianceXY, 9),
+            yy = Math.Round(result.CenterCovarianceYY, 9)
+        });
+        var freeAvailable = result.FittedFreeRadius.HasValue;
+        var fittedFreeRadius = result.FittedFreeRadius ?? 0;
+        var fixedRadiusDeviation = result.FixedRadiusDeviation ?? 0;
+        var radiusConsistency = result.RadiusConsistency ?? 0;
         timer.Stop();
 
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
-            ("radius", radius), ("centerX", cx), ("centerY", cy),
-            ("rmsError", bestRms), ("maxError", maxError), ("pointCount", points.Count),
-            ("iterations", iterations), ("converged", converged), ("withinTolerance", withinTolerance),
+            ("radius", radius), ("centerX", circle.X), ("centerY", circle.Y),
+            ("rmsError", result.RmsError), ("maxError", result.MaxError), ("pointCount", points.Count),
+            ("iterations", result.Iterations), ("converged", result.Converged), ("withinTolerance", withinTolerance),
             ("maxRmsError", maxRms), ("maxAllowedRadialError", maxRadial),
             ("tooCloseCount", tooCloseCount), ("tooFarCount", tooFarCount),
-            ("minSignedError", minSigned), ("maxSignedError", maxSigned), ("arcCoverageDeg", arcCoverageDeg),
-            ("minArcCoverageDeg", minArcCoverage), ("arcCoverageOk", arcCoverageOk),
+            ("minSignedError", result.MinSignedError), ("maxSignedError", result.MaxSignedError),
+            ("radiusBias", result.MeanSignedError), ("radiusBiasStdError", result.RadiusBiasStdError),
+            ("radiusSystematicError", result.RadiusSystematicError),
+            ("fittedFreeRadius", fittedFreeRadius), ("fixedRadiusDeviation", fixedRadiusDeviation),
+            ("radiusConsistency", radiusConsistency), ("freeFitAvailable", freeAvailable),
+            ("arcCoverageDeg", result.AngleCoverageDeg), ("minArcCoverageDeg", minArcCoverage), ("arcCoverageOk", arcCoverageOk),
+            ("maxAngularGapDeg", result.MaxAngularGapDeg), ("maxAngularGapDegLimit", maxAngularGapLimit), ("angularGapOk", angularGapOk),
             ("centerUncertaintyPx", centerUncertaintyPx), ("maxCenterUncertainty", maxCenterUncertainty),
             ("observabilityOk", observabilityOk), ("observabilityModel", "rms/(1-cos(coverage/2))"),
+            ("centerStdDevX", result.CenterStdDevX), ("centerStdDevY", result.CenterStdDevY),
+            ("centerRmsError", result.CenterRmsError), ("centerMaxDeviation", result.CenterMaxDeviation),
+            ("centerCovariance", centerCovarianceJson), ("maxCenterStep", result.MaxCenterStep),
+            ("conditionNumber", result.ConditionNumber), ("pointSpan", result.PointSpan),
+            ("weightedFit", result.WeightedFit), ("weightedPointCount", result.WeightedPointCount), ("weightSum", result.WeightSum),
+            ("fitFound", fitFound), ("qualityPassed", qualityPassed),
             ("found", found), ("reason", reason), ("evaluationState", evaluationState),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
 
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["circle"] = VisionValue.Circle(new VisionCircle(cx, cy, radius)),
-                ["centerX"] = VisionValue.Double(cx),
-                ["centerY"] = VisionValue.Double(cy),
-                ["radius"] = VisionValue.Double(radius),
-                ["rmsError"] = VisionValue.Double(bestRms),
-                ["maxError"] = VisionValue.Double(maxError),
-                ["maxRadialError"] = VisionValue.Double(maxError),
-                ["pointCount"] = VisionValue.Integer(points.Count),
-                ["iterations"] = VisionValue.Integer(iterations),
-                ["converged"] = VisionValue.Boolean(converged),
-                ["withinTolerance"] = VisionValue.Boolean(withinTolerance),
-                ["tooCloseCount"] = VisionValue.Integer(tooCloseCount),
-                ["tooFarCount"] = VisionValue.Integer(tooFarCount),
-                ["minSignedError"] = VisionValue.Double(minSigned),
-                ["maxSignedError"] = VisionValue.Double(maxSigned),
-                ["arcCoverageDeg"] = VisionValue.Double(arcCoverageDeg),
-                ["minArcCoverageDeg"] = VisionValue.Double(minArcCoverage),
-                ["arcCoverageOk"] = VisionValue.Boolean(arcCoverageOk),
-                ["centerUncertaintyPx"] = VisionValue.Double(centerUncertaintyPx),
-                ["maxCenterUncertainty"] = VisionValue.Double(maxCenterUncertainty),
-                ["observabilityOk"] = VisionValue.Boolean(observabilityOk),
-                ["residualsJson"] = VisionValue.String(JsonSerializer.Serialize(residuals.Select(value => Math.Round(value, 6)).ToArray())),
-                ["found"] = VisionValue.Boolean(found),
-                ["reason"] = VisionValue.String(reason),
-                ["evaluationState"] = VisionValue.String(evaluationState),
-                ["diagnostics"] = VisionValue.String(diagnostics)
-            },
-            new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["radius"] = radius, ["centerX"] = cx, ["centerY"] = cy,
-                ["rmsError"] = bestRms, ["maxError"] = maxError, ["pointCount"] = points.Count,
-                ["iterations"] = iterations, ["converged"] = converged,
-                ["withinTolerance"] = withinTolerance, ["maxRmsError"] = maxRms, ["maxAllowedRadialError"] = maxRadial,
-                ["tooCloseCount"] = tooCloseCount, ["tooFarCount"] = tooFarCount,
-                ["minSignedError"] = minSigned, ["maxSignedError"] = maxSigned, ["arcCoverageDeg"] = arcCoverageDeg,
-                ["minArcCoverageDeg"] = minArcCoverage, ["arcCoverageOk"] = arcCoverageOk,
-                ["centerUncertaintyPx"] = centerUncertaintyPx, ["observabilityOk"] = observabilityOk,
-                ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState,
-                ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
-                ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
-            }));
-    }
-
-    /// <summary>圆弧覆盖角：360° 减去相邻采样角之间的最大空隙。</summary>
-    private static double ArcCoverageDeg(double[] angles)
-    {
-        if (angles.Length < 2) return 0;
-        var sorted = angles.OrderBy(value => value).ToArray();
-        var largestGap = sorted[0] + 360 - sorted[^1];
-        for (var index = 1; index < sorted.Length; index++)
+        var outputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
         {
-            var gap = sorted[index] - sorted[index - 1];
-            if (gap > largestGap) largestGap = gap;
-        }
-        return Math.Max(0, 360 - largestGap);
-    }
-
-    private static double ResidualRms(IReadOnlyList<VisionPoint2D> points, double cx, double cy, double radius)
-    {
-        var sum = 0d;
-        foreach (var point in points)
+            ["circle"] = VisionValue.Circle(circle),
+            ["centerX"] = VisionValue.Double(circle.X),
+            ["centerY"] = VisionValue.Double(circle.Y),
+            ["radius"] = VisionValue.Double(radius),
+            ["rmsError"] = VisionValue.Double(result.RmsError),
+            ["maxError"] = VisionValue.Double(result.MaxError),
+            ["maxRadialError"] = VisionValue.Double(result.MaxError),
+            ["pointCount"] = VisionValue.Integer(points.Count),
+            ["iterations"] = VisionValue.Integer(result.Iterations),
+            ["converged"] = VisionValue.Boolean(result.Converged),
+            ["withinTolerance"] = VisionValue.Boolean(withinTolerance),
+            ["tooCloseCount"] = VisionValue.Integer(tooCloseCount),
+            ["tooFarCount"] = VisionValue.Integer(tooFarCount),
+            ["minSignedError"] = VisionValue.Double(result.MinSignedError),
+            ["maxSignedError"] = VisionValue.Double(result.MaxSignedError),
+            ["arcCoverageDeg"] = VisionValue.Double(result.AngleCoverageDeg),
+            ["minArcCoverageDeg"] = VisionValue.Double(minArcCoverage),
+            ["arcCoverageOk"] = VisionValue.Boolean(arcCoverageOk),
+            ["maxAngularGapDeg"] = VisionValue.Double(result.MaxAngularGapDeg),
+            ["angularGapOk"] = VisionValue.Boolean(angularGapOk),
+            ["centerUncertaintyPx"] = VisionValue.Double(centerUncertaintyPx),
+            ["maxCenterUncertainty"] = VisionValue.Double(maxCenterUncertainty),
+            ["observabilityOk"] = VisionValue.Boolean(observabilityOk),
+            ["centerStdDevX"] = VisionValue.Double(result.CenterStdDevX),
+            ["centerStdDevY"] = VisionValue.Double(result.CenterStdDevY),
+            ["centerRmsError"] = VisionValue.Double(result.CenterRmsError),
+            ["centerCovariance"] = VisionValue.String(centerCovarianceJson),
+            ["centerMaxDeviation"] = VisionValue.Double(result.CenterMaxDeviation),
+            ["maxCenterStep"] = VisionValue.Double(result.MaxCenterStep),
+            ["conditionNumber"] = VisionValue.Double(result.ConditionNumber),
+            ["pointSpan"] = VisionValue.Double(result.PointSpan),
+            ["radiusBias"] = VisionValue.Double(result.MeanSignedError),
+            ["radiusBiasStdError"] = VisionValue.Double(result.RadiusBiasStdError),
+            ["radiusSystematicError"] = VisionValue.Boolean(result.RadiusSystematicError),
+            ["fittedFreeRadius"] = VisionValue.Double(fittedFreeRadius),
+            ["fixedRadiusDeviation"] = VisionValue.Double(fixedRadiusDeviation),
+            ["radiusConsistency"] = VisionValue.Double(radiusConsistency),
+            ["freeFitAvailable"] = VisionValue.Boolean(freeAvailable),
+            ["weightedFit"] = VisionValue.Boolean(result.WeightedFit),
+            ["weightedPointCount"] = VisionValue.Integer(result.WeightedPointCount),
+            ["weightSum"] = VisionValue.Double(result.WeightSum),
+            ["residualsJson"] = VisionValue.String(JsonSerializer.Serialize(residuals.Select(value => Math.Round(value, 6)).ToArray())),
+            ["fitFound"] = VisionValue.Boolean(fitFound),
+            ["qualityPassed"] = VisionValue.Boolean(qualityPassed),
+            ["found"] = VisionValue.Boolean(found),
+            ["reason"] = VisionValue.String(reason),
+            ["evaluationState"] = VisionValue.String(evaluationState),
+            ["diagnostics"] = VisionValue.String(diagnostics)
+        };
+        var summary = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
-            var dx = point.X - cx;
-            var dy = point.Y - cy;
-            var error = Math.Sqrt(dx * dx + dy * dy) - radius;
-            sum += error * error;
-        }
-        return Math.Sqrt(sum / points.Count);
+            ["radius"] = radius, ["centerX"] = Math.Round(circle.X, 6), ["centerY"] = Math.Round(circle.Y, 6),
+            ["rmsError"] = Math.Round(result.RmsError, 6), ["maxError"] = Math.Round(result.MaxError, 6),
+            ["pointCount"] = points.Count, ["iterations"] = result.Iterations, ["converged"] = result.Converged,
+            ["withinTolerance"] = withinTolerance, ["maxRmsError"] = maxRms, ["maxAllowedRadialError"] = maxRadial,
+            ["tooCloseCount"] = tooCloseCount, ["tooFarCount"] = tooFarCount,
+            ["minSignedError"] = Math.Round(result.MinSignedError, 6), ["maxSignedError"] = Math.Round(result.MaxSignedError, 6),
+            ["radiusBias"] = Math.Round(result.MeanSignedError, 6),
+            ["radiusBiasStdError"] = Math.Round(result.RadiusBiasStdError, 6),
+            ["radiusSystematicError"] = result.RadiusSystematicError,
+            ["fittedFreeRadius"] = Math.Round(fittedFreeRadius, 6),
+            ["fixedRadiusDeviation"] = Math.Round(fixedRadiusDeviation, 6),
+            ["radiusConsistency"] = Math.Round(radiusConsistency, 6),
+            ["arcCoverageDeg"] = Math.Round(result.AngleCoverageDeg, 4),
+            ["minArcCoverageDeg"] = minArcCoverage, ["arcCoverageOk"] = arcCoverageOk,
+            ["maxAngularGapDeg"] = Math.Round(result.MaxAngularGapDeg, 4), ["angularGapOk"] = angularGapOk,
+            ["centerUncertaintyPx"] = Math.Round(centerUncertaintyPx, 6), ["maxCenterUncertainty"] = maxCenterUncertainty,
+            ["observabilityOk"] = observabilityOk,
+            ["centerStdDevX"] = Math.Round(result.CenterStdDevX, 6),
+            ["centerStdDevY"] = Math.Round(result.CenterStdDevY, 6),
+            ["centerRmsError"] = Math.Round(result.CenterRmsError, 6),
+            ["centerMaxDeviation"] = Math.Round(result.CenterMaxDeviation, 6),
+            ["conditionNumber"] = Math.Round(result.ConditionNumber, 6),
+            ["fitFound"] = fitFound, ["qualityPassed"] = qualityPassed,
+            ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState,
+            ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
+            ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
+        };
+        var overlays = new List<VisionOverlay>
+        {
+            new("fixed-radius-circle", VisionOverlayType.Circle,
+                X: circle.X, Y: circle.Y, Radius: circle.Radius, Stroke: "#52c41a", StrokeWidth: 2.5,
+                Label: $"R={circle.Radius:0.###}"),
+            new("fixed-radius-center", VisionOverlayType.Point,
+                X: circle.X, Y: circle.Y, Stroke: "#ff4d4f", StrokeWidth: 2)
+        };
+        return ValueTask.FromResult(new NodeExecutorResult(outputs, summary, overlays));
     }
 
     private static NodeExecutorResult Missing(string reason, int count, double radius, Stopwatch timer)
     {
         var diagnostics = CoordinateValidation.Diagnostics(
-            "measure.fitCircleFixedRadius", ("found", false), ("reason", reason), ("pointCount", count), ("radius", radius),
+            "measure.fitCircleFixedRadius", ("found", false), ("fitFound", false), ("qualityPassed", false),
+            ("reason", reason), ("pointCount", count), ("radius", radius),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
         return new NodeExecutorResult(
             new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
             {
                 ["found"] = VisionValue.Boolean(false),
+                ["fitFound"] = VisionValue.Boolean(false),
+                ["qualityPassed"] = VisionValue.Boolean(false),
                 ["pointCount"] = VisionValue.Integer(count),
                 ["iterations"] = VisionValue.Integer(0),
+                ["reason"] = VisionValue.String(reason),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["found"] = false, ["reason"] = reason, ["pointCount"] = count, ["radius"] = radius,
+                ["found"] = false, ["fitFound"] = false, ["qualityPassed"] = false,
+                ["reason"] = reason, ["pointCount"] = count, ["radius"] = radius,
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             });
     }

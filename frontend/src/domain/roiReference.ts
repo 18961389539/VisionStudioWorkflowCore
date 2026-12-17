@@ -6,7 +6,10 @@ import { normalizeCaliperCircleArc } from './caliperCircleSampling';
 
 const coordinateParameters: Record<string, string[]> = {
   'jlvision.restoration': ['operator', 'width', 'height'],
-  'jlvision.worldPlane': ['operator', 'cameraParameters', 'worldPoseJson', 'unit', 'pixelSize', 'width', 'height'],
+  'jlvision.worldPlaneDirect': ['cameraParameters', 'worldPoseJson', 'unit', 'pixelSize', 'width', 'height', 'calibrationVersion'],
+  'jlvision.worldPlaneMap': ['cameraParameters', 'worldPoseJson', 'unit', 'pixelSize', 'width', 'height', 'calibrationVersion'],
+  'jlvision.worldPlaneApply': ['cameraParameters', 'calibrationVersion'],
+  'jlvision.worldPlaneContour': ['cameraParameters', 'worldPoseJson', 'unit', 'calibrationVersion'],
   'image.acquire': ['cameraId'],
   'camera.syncCapture': ['groupId'],
   'frameset.image': ['cameraId'],
@@ -16,7 +19,7 @@ const coordinateParameters: Record<string, string[]> = {
   'image.resize': ['width', 'height'],
   'image.rotate': ['angleDeg', 'expand'],
   'image.perspective': ['x1', 'y1', 'x2', 'y2', 'x3', 'y3', 'x4', 'y4', 'width', 'height'],
-  'image.undistort': ['calibrationJson'],
+  'image.undistort': ['calibrationJson', 'fisheyeBalance', 'sizeMapping', 'roiOffsetX', 'roiOffsetY', 'roiScaleX', 'roiScaleY', 'intrinsicsAssetId', 'intrinsicsAssetVersion'],
   'image.warpAffine': ['width', 'height'],
   'image.register': ['x', 'y', 'width', 'height', 'angleRangeDeg', 'angleStepDeg', 'minScore'],
   'calibration.detectBoard': ['pattern', 'columns', 'rows', 'spacingMm', 'threshold', 'darkObjects', 'minArea', 'maxArea', 'minCircularity', 'maxGridError', 'saddleThreshold'],
@@ -34,9 +37,12 @@ const coordinateParameters: Record<string, string[]> = {
 };
 
 const coordinateInputPorts: Record<string, string[]> = {
-  'jlvision.worldPlane': ['calibration', 'worldPose', 'mapInfo'],
+  'jlvision.worldPlaneDirect': ['calibration', 'worldPose'],
+  'jlvision.worldPlaneMap': ['calibration', 'worldPose'],
+  'jlvision.worldPlaneApply': ['mapRef', 'calibration'],
+  'jlvision.worldPlaneContour': ['calibration', 'worldPose'],
   'frameset.image': ['frameSet'],
-  'image.undistort': ['calibrationJson'],
+  'image.undistort': ['calibrationJson', 'fisheyeBalance', 'sizeMapping', 'roiOffsetX', 'roiOffsetY', 'roiScaleX', 'roiScaleY', 'intrinsicsAssetId', 'intrinsicsAssetVersion'],
   'image.warpAffine': ['transform'],
   'coordinate.transformInverse': ['transform'],
   'coordinate.transformCompose': ['transformA', 'transformB'],

@@ -687,7 +687,8 @@ public sealed class Batch1NodeTests
                      "image.blur.gaussian", "image.blur.median", "image.topHat", "image.bottomHat", "image.morphGradient",
                      "region.fromThreshold", "region.fromColorRange", "measure.perpendicularity",
                      "image.grayscale", "image.threshold.adaptive", "image.threshold.otsu",
-                     "text.match", "text.regex", "measure.blob"
+                     "text.match", "text.regex", "measure.blob",
+                     "contour.repair", "contour.mergeLinear", "contour.mergeCircular"
                  })
             Assert.Null(BuiltInNodeCatalog.Items.FirstOrDefault(x => x.Type == merged));
     }

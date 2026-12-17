@@ -50,7 +50,8 @@ internal sealed record ReplayImageManifest(int Version, ReplayImageEntry[] Files
     }
 
     public static async Task ValidateAsync(
-        string root, ReplayImageManifest manifest, IReplayInputResolver authorization, int maxMegabytes, CancellationToken ct)
+        string root, ReplayImageManifest manifest, IReplayInputResolver authorization, int maxMegabytes, CancellationToken ct,
+        bool verifyHashes = true)
     {
         // Resolve the complete set before hashing. Missing/unsafe entries retain their
         // actionable exception and take precedence over an earlier file's content change.
@@ -60,6 +61,7 @@ internal sealed record ReplayImageManifest(int Version, ReplayImageEntry[] Files
             ct.ThrowIfCancellationRequested();
             paths[i] = ResolveFile(root, manifest.Files[i].Path, authorization);
         }
+        if (!verifyHashes) return;
 
         for (var i = 0; i < manifest.Files.Length; i++)
         {

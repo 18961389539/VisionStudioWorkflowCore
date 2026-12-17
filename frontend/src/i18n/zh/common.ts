@@ -134,6 +134,10 @@ export const parameterGroups: Record<string, string> = {
  Board: '标定板',
  Lattice: '点阵',
  Quality: '质量',
+  'Gap Continuity': '缺口与连续性',
+  'Robust Statistics': '鲁棒统计',
+  Uncertainty: '不确定度',
+  Regions: '多区域',
  'Managed Chamfer': '托管 Chamfer',
   Coordinates: '坐标',
  Difference: '差分',
@@ -144,6 +148,7 @@ export const parameterGroups: Record<string, string> = {
  'Sort Keys': '排序字段',
  'Binary Kernel': '二值核',
  'Gray Kernel': '灰度核',
+ 'Structuring Element': '结构元素',
  Hysteresis: '迟滞',
   Datum: '基准',
  'Basic Dimension': '基本尺寸',
@@ -248,7 +253,6 @@ export const parameterGroups: Record<string, string> = {
   "Budget": "预算",
   "Coverage": "覆盖",
   "Relation": "分组：Relation",
-  "Uncertainty": "分组：Uncertainty",
   "Color": "颜色",
   "Seed": "分组：Seed",
   "Units": "单位",
@@ -256,6 +260,7 @@ export const parameterGroups: Record<string, string> = {
   "UInt16": "分组：UInt16",
   "Freshness": "分组：Freshness",
   "Persistence": "持久化",
+  Performance: '性能',
 };
 
 import { portNamesAB } from './portNames.a-b';

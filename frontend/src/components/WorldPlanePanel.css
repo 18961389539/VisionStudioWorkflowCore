@@ -1,0 +1,14 @@
+.world-plane-panel { display: grid; gap: 8px; }
+.world-plane-panel p { margin: 0; font-size: 11px; color: var(--vs-text-2); }
+.world-plane-grid { display: grid; gap: 4px; justify-items: start; }
+.world-plane-grid svg {
+  width: 260px;
+  max-width: 100%;
+  border: 1px solid var(--vs-border-subtle);
+  border-radius: 4px;
+  background: var(--vs-bg-center);
+}
+.world-plane-grid span { font-size: 10px; color: var(--vs-text-3); }
+.world-plane-grid-frame { fill: none; stroke: var(--vs-text-2); stroke-width: 1.2; }
+.world-plane-grid-line { stroke: var(--vs-border-subtle); stroke-width: .6; }
+.world-plane-grid-axis { stroke: var(--vs-accent); stroke-width: 1; }

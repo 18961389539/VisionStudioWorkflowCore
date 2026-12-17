@@ -256,7 +256,7 @@ function EditorCanvasArea() {
             <div className="connection-node-picker" ref={connectionPickerRef} style={{ left: connectionPicker.x, top: connectionPicker.y }} role="dialog" aria-modal="true" aria-label="添加兼容节点">
               <Toolbox catalog={catalog} recentTypes={recentNodeTypes} connection={connectionPicker}
                 onClose={() => setConnectionPicker(undefined)}
-                onAddNode={(type, port) => { if (port) addNode(type, connectionPicker.position, { ...connectionPicker, newPort: port }); }} />
+                onAddNode={(type, port, preset) => { if (port) addNode(type, connectionPicker.position, { ...connectionPicker, newPort: port }, preset); }} />
             </div>
           )}
           {nodeContextMenu && (

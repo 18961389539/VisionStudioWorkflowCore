@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type Konva from 'konva';
 import { roiConfigurationIssue } from '../editor/nodeConfigurationState';
 import { useImagePixelSampler } from './useImagePixelSampler';
@@ -12,6 +12,7 @@ import { ImageViewerStage } from './ImageViewerStage';
 import { ImageViewerReadout } from './ImageViewerReadout';
 import { ImageViewerDrawingHint } from './ImageViewerDrawingHint';
 import { useI18n } from '../i18n/provider';
+import { handleViewerKeyDown } from './imageViewerKeyboard';
 export type { MeasurementGeometry } from './imageViewerUtils';
 export { buildCaliperCircleAngles } from '../domain/caliperCircleSampling';
 
@@ -24,6 +25,8 @@ export default function ImageViewer({
   imageWidth,
   imageHeight,
   overlays,
+  cropGuide,
+  validMaskOverlay,
   roi: inputRoi,
   roiEnabled,
   showRoiTools = true,
@@ -78,21 +81,6 @@ export default function ImageViewer({
   const { size, view, setView, fit, oneToOne, zoomBy, focusSearchLine } = useViewerViewport({
     hostRef, actualWidth, actualHeight, roi, focusTick, measurementGeometry
   });
-  // + / - / 0 只在查看器自身聚焦时接管；输入框与下拉框仍保留原生编辑行为。
-  const onViewerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, select, [contenteditable="true"], .ant-select-dropdown')) return;
-    if (event.key === '+' || event.key === '=') {
-      event.preventDefault(); event.stopPropagation(); zoomBy(1.2);
-    } else if (event.key === '-' || event.key === '_') {
-      event.preventDefault(); event.stopPropagation(); zoomBy(1 / 1.2);
-    } else if (event.key === '0') {
-      event.preventDefault(); event.stopPropagation(); fit();
-    } else if (event.key === '1') {
-      event.preventDefault(); event.stopPropagation(); oneToOne();
-    }
-  };
   const canDrawMeasurementGeometry = Boolean(!comparisonActive && measurementGeometryEditable && measurementGeometry && (measurementGeometry.type === 'line'
     || measurementGeometry.centerEditable !== false && measurementGeometry.radiusEditable !== false));
   const {
@@ -156,7 +144,8 @@ export default function ImageViewer({
   return (
     <div className={'vision-viewer' + (showDrawingHint ? ' is-drawing' : '')}
       role="group" aria-label={text('图像查看器', 'Image viewer')} tabIndex={0}
-      aria-keyshortcuts="+ - 0 1" onKeyDown={onViewerKeyDown}>
+      aria-keyshortcuts="+ - 0 1"
+      onKeyDown={(event) => handleViewerKeyDown(event, { zoomBy, fit, oneToOne })}>
       <ImageViewerToolbar
         showRoiTools={showRoiTools}
         roiEnabled={roiEnabled}
@@ -226,6 +215,8 @@ export default function ImageViewer({
         emptyHint={emptyHint}
         emptyAction={comparisonActive ? undefined : emptyAction}
         showOverlay={showOverlay && !comparisonActive}
+        cropGuide={comparisonActive ? undefined : cropGuide}
+        validMaskOverlay={comparisonActive ? undefined : validMaskOverlay}
         visibleOverlays={visibleOverlays}
         measurementGeometry={comparisonActive ? undefined : measurementGeometry}
         measurementDraft={measurementDraft}

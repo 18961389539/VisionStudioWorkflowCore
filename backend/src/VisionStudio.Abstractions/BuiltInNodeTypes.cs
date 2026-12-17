@@ -38,8 +38,12 @@ public static class BuiltInNodeTypes
     public const string RoiTransform = "roi.transform";
     public const string GeometryIntersections = "geometry.intersections";
 
-    public const string JlVisionWorldPlane = "jlvision.worldPlane";
-    public const string JlVisionDxf = "jlvision.dxf";
+    public const string JlVisionWorldPlaneDirect = "jlvision.worldPlaneDirect";
+    public const string JlVisionWorldPlaneMap = "jlvision.worldPlaneMap";
+    public const string JlVisionWorldPlaneApply = "jlvision.worldPlaneApply";
+    public const string JlVisionWorldPlaneContour = "jlvision.worldPlaneContour";
+    public const string JlVisionDxfImport = "jlvision.dxfImport";
+    public const string JlVisionDxfExport = "jlvision.dxfExport";
     public const string JlVisionImageOp = "jlvision.imageOp";
 
     public const string DeviceWriteTag = "device.writeTag";

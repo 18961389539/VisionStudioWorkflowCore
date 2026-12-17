@@ -295,8 +295,10 @@ public sealed partial class CalibrationWizardService
         var session = _intrinsicsSessions.Resolve(sessionId);
         session.SetCameraModel(request.CameraModel);
         session.SetTelecentricParameters(request.TelecentricMagnification, request.TelecentricPixelSizeUm);
+        if (request.WorkingProfile is not null) session.SetWorkingProfile(request.WorkingProfile);
         _intrinsicsSessions.Persist(session);
         var calibRequest = session.BuildRequest();
+        var stateBeforeSolve = session.Snapshot();
         var parameters = new Dictionary<string, JsonElement>
         {
             ["calibrationDataJson"] = JsonSerializer.SerializeToElement(JsonSerializer.Serialize(calibRequest)),
@@ -305,8 +307,16 @@ public sealed partial class CalibrationWizardService
             ["maxRms"] = JsonSerializer.SerializeToElement(request.MaxRms),
             ["maxPoseViewRms"] = JsonSerializer.SerializeToElement(request.MaxPoseViewRms),
             ["telecentricMagnification"] = JsonSerializer.SerializeToElement(request.TelecentricMagnification),
-            ["telecentricPixelSizeUm"] = JsonSerializer.SerializeToElement(request.TelecentricPixelSizeUm)
+            ["telecentricPixelSizeUm"] = JsonSerializer.SerializeToElement(request.TelecentricPixelSizeUm),
+            ["heldOutViewIndices"] = JsonSerializer.SerializeToElement(request.HeldOutViewIndices ?? string.Empty),
+            ["zoneEdgeRatio"] = JsonSerializer.SerializeToElement(request.ZoneEdgeRatio),
+            ["maxHeldOutEdgeRms"] = JsonSerializer.SerializeToElement(request.MaxHeldOutEdgeRms),
+            ["compareCandidates"] = JsonSerializer.SerializeToElement(request.CompareCandidates),
+            ["coverageGridColumns"] = JsonSerializer.SerializeToElement(request.CoverageGridColumns),
+            ["coverageGridRows"] = JsonSerializer.SerializeToElement(request.CoverageGridRows)
         };
+        if (stateBeforeSolve.WorkingProfile is { } workingProfile)
+            parameters["workingProfileJson"] = JsonSerializer.SerializeToElement(JsonSerializer.Serialize(workingProfile));
         var node = new NodeDefinition("wizard-intrinsics", "calibration.cameraIntrinsics", "Wizard", null, parameters);
         try
         {
@@ -323,6 +333,16 @@ public sealed partial class CalibrationWizardService
                 ["worstPoseViewRms"] = result.Outputs.TryGetValue("worstPoseViewRms", out var wpr) ? wpr.Require<double>("worstPoseViewRms") : null,
                 ["worstPoseViewIndex"] = result.Outputs.TryGetValue("worstPoseViewIndex", out var wpi) ? wpi.Require<long>("worstPoseViewIndex") : null,
                 ["outlierViewIndex"] = result.Outputs.TryGetValue("outlierViewIndex", out var oi) ? oi.Require<long>("outlierViewIndex") : null,
+                ["coverageHeatmapJson"] = OptionalOutput(result.Outputs, "coverageHeatmapJson"),
+                ["heldOutReportJson"] = OptionalOutput(result.Outputs, "heldOutReportJson"),
+                ["heldOutRms"] = OptionalDouble(result.Outputs, "heldOutRms"),
+                ["heldOutCenterRms"] = OptionalDouble(result.Outputs, "heldOutCenterRms"),
+                ["heldOutEdgeRms"] = OptionalDouble(result.Outputs, "heldOutEdgeRms"),
+                ["candidateComparisonJson"] = OptionalOutput(result.Outputs, "candidateComparisonJson"),
+                ["workingProfileJson"] = OptionalOutput(result.Outputs, "workingProfileJson"),
+                ["workingProfile"] = stateBeforeSolve.WorkingProfile,
+                ["heldOutViewIndices"] = request.HeldOutViewIndices,
+                ["compareCandidates"] = request.CompareCandidates,
                 ["nodeSummary"] = result.Summary,
                 ["calibrationJson"] = json,
                 ["enabledViews"] = calibRequest.Views.Count,
@@ -357,6 +377,7 @@ public sealed partial class CalibrationWizardService
                 : null,
             calibrationJson = state.Model is null ? null : JsonSerializer.Serialize(state.Model),
             cameraModel = state.CameraModel,
+            workingProfile = state.WorkingProfile,
             hints = PoseHints(session),
             fisheyeSupported = true,
             fisheyeNote = "Fisheye uses OpenCV's four-coefficient angular model.",
@@ -462,6 +483,10 @@ public sealed partial class CalibrationWizardService
         PropertyNameCaseInsensitive = true,
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
+    private static string? OptionalOutput(IReadOnlyDictionary<string, VisionValue> outputs, string name)
+        => outputs.TryGetValue(name, out var value) ? value.Require<string>(name) : null;
+    private static double? OptionalDouble(IReadOnlyDictionary<string, VisionValue> outputs, string name)
+        => outputs.TryGetValue(name, out var value) ? value.Require<double>(name) : null;
     private static int EstimateWidth(CameraCalibrationView view) => Math.Max(16, (int)Math.Ceiling(view.ImagePoints.Max(p => p[0])) + 1);
     private static int EstimateHeight(CameraCalibrationView view) => Math.Max(16, (int)Math.Ceiling(view.ImagePoints.Max(p => p[1])) + 1);
 

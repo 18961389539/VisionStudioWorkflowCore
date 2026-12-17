@@ -18,8 +18,12 @@ const previouslyChineseAuthored = [
   'output.httpRequest',
   'output.saveImage',
   'region.fromRange',
-  'jlvision.worldPlane',
-  'jlvision.dxf',
+  'jlvision.worldPlaneDirect',
+  'jlvision.worldPlaneMap',
+  'jlvision.worldPlaneApply',
+  'jlvision.worldPlaneContour',
+  'jlvision.dxfImport',
+  'jlvision.dxfExport',
   'jlvision.featureExtract',
   'jlvision.matrixOp',
   'jlvision.contourFeature',
@@ -42,7 +46,7 @@ describe('toolbox names and search', () => {
   it.each([
     ['轮廓匹配', 'contour.matchXld'], ['轮廓转点列', 'contour.toPoints'],
     ['螺纹中径', 'measure.thread'], ['目标框转选区', 'roi.fromDetection'],
-    ['概率图转轮廓', 'contour.fromMask'], ['保边降噪', 'image.bilateral']
+    ['概率图转轮廓', 'contour.fromMask'], ['保边降噪', 'image.filter']
   ])('finds %s in the toolbox', (query, type) => {
     expect(searchTools([...localized.values()], query)[0]?.type).toBe(type);
   });

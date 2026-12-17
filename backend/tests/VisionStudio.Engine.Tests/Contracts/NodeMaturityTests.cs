@@ -16,9 +16,7 @@ public sealed class NodeMaturityTests
     private static readonly string[] ExpectedExperimental =
     [
         "calibration.gridRectification",
-        "contour.mergeCircular",
-        "contour.mergeLinear",
-        "contour.repair",
+        "contour.merge",
         "defect.glueBead",
         "defect.localTexture",
         "defect.scratch",
@@ -47,6 +45,7 @@ public sealed class NodeMaturityTests
         "image.load",
         "match.feature",
         "measure.gear",
+        "measure.metrologyModel",
         "measure.profileFilter",
         "measure.roughness",
         "measure.thread",

@@ -42,10 +42,16 @@ const USAGE: Record<string, NodeUsage> = {
     next: { zh: '接阈值或找边；先确认滤波没有抹掉目标。', en: 'Add threshold or edge detection; verify the target is not blurred away.' },
   },
   'image.morphology': {
-    purpose: { zh: '开/闭运算清理噪点、填补空洞。', en: 'Open/close to remove noise or fill holes.' },
-    inputs: { zh: '通常接在阈值之后；需要二值或灰度图。', en: 'Usually after thresholding; needs a binary or gray image.' },
-    pairs: ['measure.blobs', 'region.connectedComponents'],
-    next: { zh: '接斑点/连通域统计，再判定数量或面积。', en: 'Add blob/component statistics, then decide on count or area.' },
+    purpose: { zh: '去亮点用开运算、补窄缝用闭运算、提细小亮/暗缺陷用白顶帽/黑底帽。', en: 'Open removes bright specks, close bridges narrow gaps, and white/black top-hat extract small bright/dark defects.' },
+    inputs: { zh: '通常接在阈值之后；二值清理或灰度特征都可用，顶帽/底帽/梯度要求 8 位输入。', en: 'Usually after thresholding; supports binary cleanup and gray features. Top-hat/bottom-hat/gradient require 8-bit input.' },
+    pairs: ['measure.blobs', 'region.connectedComponents', 'region.fillHoles'],
+    next: { zh: '只填封闭小孔且不连接相邻工件时改用区域填孔；否则接斑点/连通域统计再判定。', en: 'Use region.fillHoles when only enclosed holes should be filled; otherwise add blob/component statistics and decide on count or area.' },
+  },
+  'region.fillHoles': {
+    purpose: { zh: '只填封闭小孔，不连接相邻工件。', en: 'Fill enclosed small holes without joining nearby parts.' },
+    inputs: { zh: '需要区域输入；不要靠加大闭运算核来替代填孔。', en: 'Requires a region input; use it instead of growing a close kernel.' },
+    pairs: ['region.connectedComponents', 'measure.blobs'],
+    next: { zh: '接区域属性或斑点统计，再判定孔洞数量或面积。', en: 'Add region properties or blob statistics, then decide hole count or area.' },
   },
   'measure.blobs': {
     purpose: { zh: '统计连通域数量、面积和位置，适合计数和最大目标。', en: 'Count components and report area/position; good for counting or the largest target.' },

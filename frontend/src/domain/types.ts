@@ -589,6 +589,18 @@ export type CalibrationWorkspaceRequest = {
   heatmapRows: number;
   maxRmse?: number;
   maxPointError?: number;
+  scaleCheckPairs?: CalibrationScaleCheckPair[] | null;
+  maxRelativeScaleError?: number | null;
+};
+
+export type CalibrationScaleCheckPair = {
+  index: number;
+  imageAx: number;
+  imageAy: number;
+  imageBx: number;
+  imageBy: number;
+  knownLength: number;
+  enabled?: boolean;
 };
 
 export type CalibrationWorkspaceResult = ContractDto<'CalibrationWorkspaceResult'>;

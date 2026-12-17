@@ -205,7 +205,9 @@ public sealed partial class RuntimeDependencyManifestService
             string.Equals(node.GetString("targetFrame", "Workpiece"), workspace.TargetFrame, StringComparison.Ordinal) &&
             string.Equals(node.GetString("targetUnit", "mm"), workspace.TargetUnit, StringComparison.Ordinal) &&
             node.GetDouble("maxRmse", 0) == workspace.MaxRmse &&
-            node.GetDouble("maxPointError", 0) == workspace.MaxPointError;
+            node.GetDouble("maxPointError", 0) == workspace.MaxPointError &&
+            node.GetDouble("maxRelativeScaleError", 0) == (workspace.MaxRelativeScaleError ?? 0) &&
+            ScaleChecksMatch(workspace.ScaleCheckPairs, node.GetString("scaleCheckJson", "[]"), node.Id, assetId, version);
 
         List<CalibrationPair> actualPairs;
         try
@@ -228,4 +230,36 @@ public sealed partial class RuntimeDependencyManifestService
         if (!fieldsMatch || !pairsMatch)
             throw new InvalidOperationException($"Planar calibration node '{node.Id}' parameters do not match immutable calibration '{assetId}' v{version}. Reapply that version from the Calibration workspace before publishing or running with dependency validation.");
     }
+
+    private static bool ScaleChecksMatch(IReadOnlyList<CalibrationScaleCheckPair>? expected, string actualJson, string nodeId, string assetId, int version)
+    {
+        List<CalibrationScaleCheckPair> actual;
+        try
+        {
+            actual = JsonSerializer.Deserialize<List<CalibrationScaleCheckPair>>(string.IsNullOrWhiteSpace(actualJson) ? "[]" : actualJson, Json) ?? [];
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"Planar calibration node '{nodeId}' has invalid scaleCheckJson while bound to '{assetId}' v{version}.", ex);
+        }
+
+        var expectedEnabled = CanonicalScale(expected);
+        var actualEnabled = CanonicalScale(actual);
+        if (expectedEnabled.Length != actualEnabled.Length) return false;
+        for (var i = 0; i < expectedEnabled.Length; i++)
+        {
+            var left = expectedEnabled[i];
+            var right = actualEnabled[i];
+            if (Math.Abs(left.ImageAx - right.ImageAx) > 1e-9 || Math.Abs(left.ImageAy - right.ImageAy) > 1e-9
+                || Math.Abs(left.ImageBx - right.ImageBx) > 1e-9 || Math.Abs(left.ImageBy - right.ImageBy) > 1e-9
+                || Math.Abs(left.KnownLength - right.KnownLength) > 1e-9)
+                return false;
+        }
+        return true;
+    }
+
+    private static CalibrationScaleCheckPair[] CanonicalScale(IEnumerable<CalibrationScaleCheckPair>? pairs)
+        => (pairs ?? []).Where(pair => pair.Enabled)
+            .OrderBy(pair => pair.ImageAx).ThenBy(pair => pair.ImageAy).ThenBy(pair => pair.ImageBx).ThenBy(pair => pair.ImageBy).ThenBy(pair => pair.KnownLength)
+            .ToArray();
 }

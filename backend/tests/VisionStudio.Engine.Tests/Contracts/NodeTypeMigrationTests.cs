@@ -16,8 +16,12 @@ public sealed class NodeTypeMigrationTests
 {
     private static readonly (string Legacy, string Canonical, string Parameter, string Value)[] Rules =
     [
+        ("contour.repair", "contour.merge", "mode", "repair"),
+        ("contour.mergeLinear", "contour.merge", "mode", "linear"),
+        ("contour.mergeCircular", "contour.merge", "mode", "circular"),
         ("image.blur.gaussian", "image.filter", "method", "gaussian"),
         ("image.blur.median", "image.filter", "method", "median"),
+        ("image.bilateral", "image.filter", "method", "bilateral"),
         ("image.topHat", "image.morphology", "operation", "whiteTopHat"),
         ("image.bottomHat", "image.morphology", "operation", "blackBottomHat"),
         ("image.morphGradient", "image.morphology", "operation", "gradient"),
@@ -112,6 +116,18 @@ public sealed class NodeTypeMigrationTests
     }
 
     [Fact]
+    public void BilateralLegacyPortsRemainOnCanonicalFilter()
+    {
+        var filter = BuiltInNodeCatalog.Require("image.filter");
+        var inputs = filter.Inputs.Select(port => port.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var port in new[] { "exec", "image", "roi" })
+            Assert.Contains(port, inputs);
+        var outputs = filter.Outputs.Select(port => port.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var port in new[] { "image", "width", "height", "channels", "sigmaColor", "sigmaSpace", "diameter", "diagnostics", "next" })
+            Assert.Contains(port, outputs);
+    }
+
+    [Fact]
     public void AliasExecutorsExistForEveryLegacyType()
     {
         var aliasTypes = typeof(NodeTypeMigration).Assembly.GetTypes()
@@ -123,6 +139,115 @@ public sealed class NodeTypeMigrationTests
 
         foreach (var (legacy, _, _, _) in Rules)
             Assert.Contains(legacy, aliasTypes);
+        Assert.Contains("jlvision.dxf", aliasTypes);
+        Assert.Contains("jlvision.worldPlane", aliasTypes);
+    }
+
+    [Theory]
+    [InlineData("image", "jlvision.worldPlaneDirect")]
+    [InlineData(null, "jlvision.worldPlaneDirect")]
+    [InlineData("map", "jlvision.worldPlaneMap")]
+    [InlineData("applyMap", "jlvision.worldPlaneApply")]
+    [InlineData("contour", "jlvision.worldPlaneContour")]
+    public void NormalizeSplitsLegacyWorldPlaneByOperatorAndDropsTheOperatorParameter(string? operation, string expectedType)
+    {
+        var parameters = operation is null
+            ? """{"pixelSize":0.2,"width":64}"""
+            : $$"""{"operator":"{{operation}}","pixelSize":0.2,"width":64}""";
+        var node = Assert.Single(NodeTypeMigration.Normalize(Workflow("jlvision.worldPlane", parameters)).Nodes);
+        Assert.Equal(expectedType, node.Type);
+        Assert.False(node.Parameters!.ContainsKey("operator"));
+        Assert.Equal(0.2, node.Parameters["pixelSize"].GetDouble());
+        Assert.Equal(64, node.Parameters["width"].GetInt32());
+        var catalogTypes = BuiltInNodeCatalog.Items.Select(item => item.Type).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(expectedType, catalogTypes);
+        Assert.DoesNotContain("jlvision.worldPlane", catalogTypes);
+    }
+
+    [Fact]
+    public void NormalizeCollapsesLegacyWorldPlaneMapEdgesIntoMapRef()
+    {
+        var workflow = new WorkflowDefinition("wf-plane", "plane",
+            [
+                new NodeDefinition("src", "plugin.custom", null, null, null),
+                new NodeDefinition("map", "jlvision.worldPlane", null, null,
+                    JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"map","pixelSize":0.1}""")),
+                new NodeDefinition("apply", "jlvision.worldPlane", null, null,
+                    JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"applyMap"}""")),
+                new NodeDefinition("direct", "jlvision.worldPlane", null, null,
+                    JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"image"}""")),
+                new NodeDefinition("sink", "plugin.custom", null, null, null)
+            ],
+            [
+                new EdgeDefinition("e-src-map", "src", "image", "map", "image"),
+                new EdgeDefinition("e-src-apply", "src", "image", "apply", "image"),
+                new EdgeDefinition("e-rows", "map", "mapRows", "apply", "mapRows"),
+                new EdgeDefinition("e-cols", "map", "mapColumns", "apply", "mapColumns"),
+                new EdgeDefinition("e-info", "map", "mapInfo", "apply", "mapInfo"),
+                new EdgeDefinition("e-src-direct", "src", "image", "direct", "image"),
+                new EdgeDefinition("e-drop-map-out", "map", "validMask", "sink", "image"),
+                new EdgeDefinition("e-drop-direct-out", "direct", "contours", "sink", "contours")
+            ]);
+
+        var normalized = NodeTypeMigration.Normalize(workflow);
+        Assert.Equal("jlvision.worldPlaneMap", normalized.Nodes.Single(node => node.Id == "map").Type);
+        Assert.Equal("jlvision.worldPlaneApply", normalized.Nodes.Single(node => node.Id == "apply").Type);
+        Assert.Equal("jlvision.worldPlaneDirect", normalized.Nodes.Single(node => node.Id == "direct").Type);
+
+        var edges = normalized.Edges;
+        Assert.DoesNotContain(edges, edge => edge.TargetPort is "mapRows" or "mapColumns" or "mapInfo");
+        Assert.DoesNotContain(edges, edge => edge.SourcePort is "validMask" or "contours");
+        var mapRefEdge = Assert.Single(edges, edge => edge.TargetNodeId == "apply" && edge.TargetPort == "mapRef");
+        Assert.Equal("map", mapRefEdge.SourceNodeId);
+        Assert.Equal("mapRef", mapRefEdge.SourcePort);
+        Assert.Equal("e-rows", mapRefEdge.Id);
+        Assert.Equal(4, edges.Count);
+    }
+
+    [Fact]
+    public void NormalizeSplitsLegacyDxfByOperatorAndDropsTheOperatorParameter()
+    {
+        var exportNode = Assert.Single(NodeTypeMigration.Normalize(
+            Workflow("jlvision.dxf", """{"operator":"write","path":"out.dxf","overwrite":true}""")).Nodes);
+        Assert.Equal("jlvision.dxfExport", exportNode.Type);
+        Assert.False(exportNode.Parameters!.ContainsKey("operator"));
+        Assert.Equal("out.dxf", exportNode.Parameters["path"].GetString());
+        Assert.True(exportNode.Parameters["overwrite"].GetBoolean());
+
+        var importNode = Assert.Single(NodeTypeMigration.Normalize(
+            Workflow("jlvision.dxf", """{"path":"in.dxf","scale":2}""")).Nodes);
+        Assert.Equal("jlvision.dxfImport", importNode.Type);
+        Assert.Equal("in.dxf", importNode.Parameters!["path"].GetString());
+        Assert.Equal(2, importNode.Parameters["scale"].GetInt32());
+        Assert.False(importNode.Parameters.ContainsKey("operator"));
+
+        var readNode = Assert.Single(NodeTypeMigration.Normalize(
+            Workflow("jlvision.dxf", """{"operator":"read","path":"in.dxf"}""")).Nodes);
+        Assert.Equal("jlvision.dxfImport", readNode.Type);
+        Assert.False(readNode.Parameters!.ContainsKey("operator"));
+    }
+
+    [Fact]
+    public void NormalizePrunesEdgesToPortsRemovedByTheDxfSplit()
+    {
+        var workflow = new WorkflowDefinition("wf-dxf", "dxf",
+            [
+                new NodeDefinition("read", "jlvision.dxf", null, null,
+                    JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"read","path":"in.dxf"}""")),
+                new NodeDefinition("write", "jlvision.dxf", null, null,
+                    JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"write","path":"out.dxf"}"""))
+            ],
+            [
+                new EdgeDefinition("keep", "read", "contours", "write", "contours"),
+                new EdgeDefinition("dropInput", "write", "contours", "read", "contours"),
+                new EdgeDefinition("dropOutput", "write", "importSummary", "write", "contours")
+            ]);
+
+        var normalized = NodeTypeMigration.Normalize(workflow);
+        Assert.Equal("jlvision.dxfImport", normalized.Nodes.Single(node => node.Id == "read").Type);
+        Assert.Equal("jlvision.dxfExport", normalized.Nodes.Single(node => node.Id == "write").Type);
+        var edge = Assert.Single(normalized.Edges);
+        Assert.Equal("keep", edge.Id);
     }
 
     private static WorkflowDefinition Workflow(string type, string? parametersJson) => new(

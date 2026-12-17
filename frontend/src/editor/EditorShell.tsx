@@ -1175,7 +1175,7 @@ function Editor() {
       </div>}
 
       <main className="workspace">
-        <aside className="left-panel"><Toolbox catalog={catalog} recentTypes={recentNodeTypes} onAddNode={(type) => graph.addNode(type)} /></aside>
+        <aside className="left-panel"><Toolbox catalog={catalog} recentTypes={recentNodeTypes} onAddNode={(type, _port, preset) => graph.addNode(type, undefined, undefined, preset)} /></aside>
         <SplitHandle
           axis="x"
           label="调整工具箱宽度"
@@ -1211,6 +1211,9 @@ function Editor() {
               else if (kind === 'device') setDevicesOpen(true);
               else setRobotsOpen(true);
             }}
+            onConnectCropRoi={(sourceNodeId, targetNodeId) => graph.onConnect({
+              source: sourceNodeId, sourceHandle: 'croppedRoi', target: targetNodeId, targetHandle: 'roi'
+            })}
             onPreview={(parameters) => previewNode(nodeConfigurationId, parameters)} previewBlockedReason={configurationPreviewBlockedReason} />
         </Suspense>
       )}

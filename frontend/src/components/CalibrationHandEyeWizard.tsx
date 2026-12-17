@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, InputNumber, Select, Space, Steps, Table, Tag, Typography, message } from 'antd';
-import type { CalibrationHandEyeResidual, HandEyeCalibrationAssetDescriptor, HandEyeCalibrationVersionSnapshot, HandEyeWizardSessionDocument, HandEyeWizardSessionSummary } from '../domain/types';
+import type { HandEyeCalibrationAssetDescriptor, HandEyeCalibrationVersionSnapshot, HandEyeWizardSessionDocument, HandEyeWizardSessionSummary } from '../domain/types';
 import { apiJson } from '../services/apiClient';
 import { calibration, handEyeCalibrations } from '../services/endpoints';
-import { angularCoverage, download, splitNumericRows, translationSpan } from './handEyeWizardShared';
+import { angularCoverage, download, findNearCoincidentPairs, splitNumericRows, translationSpan, type HandEyeResidualRow } from './handEyeWizardShared';
+import { HandEyeCoordinateFramesPanel, HandEyeNearCoincidentAlert, HandEyeResidualTable, HandEyeSamplePreview, HandEyeSolveMetrics, HandEyeSolutionComparison } from './CalibrationHandEyePanels';
 import { useI18n } from '../i18n/provider';
 import type { Lang } from '../i18n/lang';
 
@@ -24,6 +25,20 @@ type SampleRow = {
 };
 
 type Pose = { x: number; y: number; thetaDeg: number };
+
+type SolvePayload = { data: Record<string, unknown>; rows: HandEyeResidualRow[]; weights: number[] };
+
+type SolveSnapshot = {
+  result: Record<string, unknown>;
+  residuals: HandEyeResidualRow[];
+  weights: number[];
+  samples: SampleRow[];
+  excludedIndices: number[];
+};
+
+const formatRange = (values: number[]) => values.length === 0
+  ? '-'
+  : `${Math.min(...values).toFixed(3)} ~ ${Math.max(...values).toFixed(3)}`;
 
 const text = (lang: Lang, zh: string, en: string) => (lang === 'en' ? en : zh);
 
@@ -119,7 +134,10 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
   ]);
   const [draft, setDraft] = useState({ robotX: 0, robotY: 0, robotThetaDeg: 0, visionX: 0, visionY: 0, visionThetaDeg: 0 });
   const [result, setResult] = useState<Record<string, unknown>>();
-  const [residuals, setResiduals] = useState<CalibrationHandEyeResidual[]>([]);
+  const [residuals, setResiduals] = useState<HandEyeResidualRow[]>([]);
+  const [robustWeights, setRobustWeights] = useState<number[]>([]);
+  const [selectedForExclusion, setSelectedForExclusion] = useState<number[]>([]);
+  const [baseline, setBaseline] = useState<SolveSnapshot | undefined>();
   const [sessionId, setSessionId] = useState<string>();
   const [sessionName, setSessionName] = useState('');
   const [sessions, setSessions] = useState<HandEyeWizardSessionSummary[]>([]);
@@ -155,8 +173,60 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
     if (robotSpan < 1e-3) issues.push(text('机器人平移跨度不足 0.001', 'Robot translation span below 0.001'));
     if (visionSpan < 1e-3) issues.push(text('视觉平移跨度不足 0.001（检查 visionScale）', 'Vision translation span below 0.001 (check visionScale)'));
     if (duplicate) issues.push(text(`样本 #${duplicate[0]} 与 #${duplicate[1]} 机器人位姿重复`, `Samples #${duplicate[0]} and #${duplicate[1]} have duplicate robot poses`));
-    return { robotCoverage, visionCoverage, robotSpan, visionSpan, issues, ok: issues.length === 0 };
+    return { robotCoverage, visionCoverage, robotSpan, visionSpan, issues, ok: issues.length === 0, duplicate };
   }, [samples, visionScale, text]);
+
+  const nearCoincidentPairs = useMemo(() => findNearCoincidentPairs(samples, visionScale), [samples, visionScale]);
+  const effectiveTargetFrame = targetFrame.trim() || (mode === 'eyeInHand' ? 'RobotTool' : 'RobotBase');
+  const frameSummary = useMemo(() => {
+    const robotXs = samples.map((s) => s.robotX);
+    const robotYs = samples.map((s) => s.robotY);
+    const visionRawXs = samples.map((s) => s.visionX);
+    const visionRawYs = samples.map((s) => s.visionY);
+    const visionScaledXs = visionRawXs.map((value) => value * visionScale);
+    const visionScaledYs = visionRawYs.map((value) => value * visionScale);
+    const sameUnit = sourceUnit.trim().toLowerCase() === unit.trim().toLowerCase();
+    return {
+      robotRangeX: formatRange(robotXs),
+      robotRangeY: formatRange(robotYs),
+      visionRawRangeX: formatRange(visionRawXs),
+      visionRawRangeY: formatRange(visionRawYs),
+      visionScaledRangeX: formatRange(visionScaledXs),
+      visionScaledRangeY: formatRange(visionScaledYs),
+      scaleLabel: sameUnit && visionScale === 1
+        ? text('1:1（同单位，无需换算）', '1:1 (same unit, no conversion)')
+        : `1 ${sourceUnit} → ${visionScale} ${unit}`,
+      unitMismatchUnscaled: !sameUnit && visionScale === 1
+    };
+  }, [samples, visionScale, sourceUnit, unit, text]);
+
+  const outlierIndices = useMemo(() => {
+    const indices = new Set<number>();
+    if (result) {
+      if (result.outlierSampleIndex != null) {
+        const value = Number(result.outlierSampleIndex);
+        if (Number.isInteger(value)) indices.add(value);
+      }
+      try {
+        const parsed = JSON.parse(String(result.outlierSampleIndicesJson ?? '[]')) as unknown[];
+        if (Array.isArray(parsed)) parsed.forEach((value) => {
+          const index = Number(value);
+          if (Number.isInteger(index)) indices.add(index);
+        });
+      } catch { /* fall back to outlierSampleIndex */ }
+      residuals.forEach((row) => {
+        if ((typeof row.robustWeight === 'number' && row.robustWeight <= 1e-12) || row.excluded) indices.add(row.index);
+      });
+    }
+    return [...indices].sort((a, b) => a - b);
+  }, [result, residuals]);
+
+  const heldOutTranslationValue = result?.heldOutTranslationRms;
+  const heldOutTranslationRms = typeof heldOutTranslationValue === 'number' && Number.isFinite(heldOutTranslationValue)
+    ? heldOutTranslationValue : undefined;
+  const heldOutAngleValue = result?.heldOutAngleRmsDeg;
+  const heldOutAngleRmsDeg = typeof heldOutAngleValue === 'number' && Number.isFinite(heldOutAngleValue)
+    ? heldOutAngleValue : undefined;
 
   const closures = useMemo(() => {
     const pose = result?.pose as Pose | undefined;
@@ -211,31 +281,107 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
     setSamples((prev) => prev.filter((_, i) => i !== worstIndex));
     setResiduals([]);
     setResult(undefined);
+    setRobustWeights([]);
+    setSelectedForExclusion([]);
+    setBaseline(undefined);
     setStep(1);
     messageApi.info(text(`已移除综合残差最大样本 #${worstIndex}，请重新求解`, `Removed sample #${worstIndex} with the worst overall residual; solve again`));
   };
 
+  const callSolve = useCallback(async (samplesToUse: SampleRow[]): Promise<SolvePayload> => {
+    const data = await apiJson<Record<string, unknown>>(calibration.wizardHandEyeSolve, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        samplesJson: toSamplesJson(samplesToUse), mode, maxTranslationError, maxAngleErrorDeg,
+        sourceFrame, targetFrame, unit, sourceUnit, angularWeight, visionScale, robustLoss
+      }),
+      errorLabel: text('手眼求解失败', 'Hand-eye solve failed')
+    });
+    let rows: HandEyeResidualRow[] = [];
+    try {
+      rows = JSON.parse(String(data.sampleResidualsJson ?? '[]')) as HandEyeResidualRow[];
+    } catch { rows = []; }
+    let weights: number[] = [];
+    try {
+      const parsed = JSON.parse(String(data.robustWeightsJson ?? '[]')) as unknown[];
+      if (Array.isArray(parsed)) {
+        weights = parsed.map((value) => Number(value)).map((value) => (Number.isFinite(value) ? value : 1));
+      }
+    } catch { weights = []; }
+    if (weights.length === 0) {
+      weights = rows.map((row) => (typeof row.robustWeight === 'number' && Number.isFinite(row.robustWeight) ? row.robustWeight : 1));
+    }
+    return { data, rows, weights };
+  }, [mode, maxTranslationError, maxAngleErrorDeg, sourceFrame, targetFrame, unit, sourceUnit, angularWeight, visionScale, robustLoss, text]);
+
   const solve = async () => {
     setBusy(true);
     try {
-      const data = await apiJson<Record<string, unknown>>(calibration.wizardHandEyeSolve, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          samplesJson, mode, maxTranslationError, maxAngleErrorDeg,
-          sourceFrame, targetFrame, unit, sourceUnit, angularWeight, visionScale, robustLoss
-        }),
-        errorLabel: text('手眼求解失败', 'Hand-eye solve failed')
-      });
-      setResult(data);
-      try {
-        const rows = JSON.parse(String(data.sampleResidualsJson ?? '[]')) as CalibrationHandEyeResidual[];
-        setResiduals(rows);
-      } catch { setResiduals([]); }
+      const solved = await callSolve(samples);
+      setResult(solved.data);
+      setResiduals(solved.rows);
+      setRobustWeights(solved.weights);
+      setSelectedForExclusion([]);
+      setBaseline(undefined);
       setStep(2);
-      messageApi.success(text(`求解完成 · 平移 RMS ${Number(data.translationRms ?? 0).toFixed(4)} · 角度 RMS ${Number(data.angleRmsDeg ?? 0).toFixed(3)}°`, `Solve complete · translation RMS ${Number(data.translationRms ?? 0).toFixed(4)} · angle RMS ${Number(data.angleRmsDeg ?? 0).toFixed(3)}°`));
+      messageApi.success(text(`求解完成 · 平移 RMS ${Number(solved.data.translationRms ?? 0).toFixed(4)} · 角度 RMS ${Number(solved.data.angleRmsDeg ?? 0).toFixed(3)}°`, `Solve complete · translation RMS ${Number(solved.data.translationRms ?? 0).toFixed(4)} · angle RMS ${Number(solved.data.angleRmsDeg ?? 0).toFixed(3)}°`));
     } catch (error) { messageApi.error(error instanceof Error ? error.message : text('求解失败', 'Solve failed')); }
     finally { setBusy(false); }
+  };
+
+  const toggleExclusion = (index: number, checked: boolean) => {
+    setSelectedForExclusion((prev) => (checked
+      ? [...new Set([...prev, index])].sort((a, b) => a - b)
+      : prev.filter((value) => value !== index)));
+  };
+
+  const selectOutlierSamples = () => {
+    if (!result) return;
+    const indices = new Set<number>(outlierIndices);
+    if (indices.size === 0) {
+      messageApi.info(text('未发现异常样本', 'No outlier samples found'));
+      return;
+    }
+    setSelectedForExclusion([...indices].sort((a, b) => a - b));
+  };
+
+  const excludeSelectedAndCompare = async () => {
+    if (!result || residuals.length === 0) return;
+    const excluded = [...selectedForExclusion].filter((index) => index >= 0 && index < samples.length).sort((a, b) => a - b);
+    if (excluded.length === 0) {
+      messageApi.warning(text('请先勾选要排除的样本', 'Select samples to exclude first'));
+      return;
+    }
+    if (samples.length - excluded.length < 4) {
+      messageApi.warning(text('至少保留 4 对位姿', 'Keep at least 4 pose pairs'));
+      return;
+    }
+    const remaining = samples.filter((_, index) => !excluded.includes(index));
+    setBusy(true);
+    try {
+      const solved = await callSolve(remaining);
+      const snapshot: SolveSnapshot = { result, residuals, weights: robustWeights, samples: [...samples], excludedIndices: excluded };
+      setBaseline(snapshot);
+      setSamples(remaining);
+      setResult(solved.data);
+      setResiduals(solved.rows);
+      setRobustWeights(solved.weights);
+      setSelectedForExclusion([]);
+      messageApi.success(text(`已排除样本 #${excluded.join(', #')} 并重新求解，下方可并排对比两次解`, `Excluded sample(s) #${excluded.join(', #')} and re-solved; compare both solutions below`));
+    } catch (error) { messageApi.error(error instanceof Error ? error.message : text('求解失败', 'Solve failed')); }
+    finally { setBusy(false); }
+  };
+
+  const restoreBaseline = () => {
+    if (!baseline) return;
+    setSamples(baseline.samples);
+    setResult(baseline.result);
+    setResiduals(baseline.residuals);
+    setRobustWeights(baseline.weights);
+    setSelectedForExclusion([]);
+    setBaseline(undefined);
+    messageApi.info(text('已恢复排除前的样本与解', 'Restored the samples and solution before exclusion'));
   };
 
   const saveSession = async (): Promise<string | undefined> => {
@@ -287,6 +433,9 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
     setSessionName(document.name);
     setResult(undefined);
     setResiduals([]);
+    setRobustWeights([]);
+    setSelectedForExclusion([]);
+    setBaseline(undefined);
   };
 
   const loadSession = async (id: string) => {
@@ -350,6 +499,9 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
       setSamples(rows);
       setResult(undefined);
       setResiduals([]);
+      setRobustWeights([]);
+      setSelectedForExclusion([]);
+      setBaseline(undefined);
       messageApi.success(text(`已导入 ${rows.length} 对位姿`, `${rows.length} pose pair(s) imported`));
     } catch (error) { messageApi.error(error instanceof Error ? error.message : text('导入失败', 'Import failed')); }
   };
@@ -469,8 +621,8 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
         onChange={setStep} />
       <Alert type="info" showIcon style={{ marginBottom: 12 }}
         title={text('二维手眼向导（平面 SE(2)）', '2D hand-eye wizard (planar SE(2))')}
-        description={text('录入机器人位姿 + 视觉位姿对，求解后查看逐样本残差与闭合散点，可剔除最差样本后重算；支持会话持久化、CSV/JSON 导入导出、版本化资产保存，并导出到 calibration.handEye2D。仅平面手眼，非 3D。',
-          'Enter robot pose + vision pose pairs, review per-sample residuals and the closure scatter after solving, remove the worst sample and re-solve; supports session persistence, CSV/JSON import/export, versioned asset saving, and export to calibration.handEye2D. Planar hand-eye only, not 3D.')} />
+        description={text('录入机器人位姿 + 视觉位姿对，求解前预览样本平面分布、角度跨度与近重合姿态，并排核对源/目标坐标系与换算比例；求解后区分拟合误差与留出样本误差，查看鲁棒权重与异常样本编号，可排除异常样本后并排对比两次解；支持会话持久化、CSV/JSON 导入导出、版本化资产保存，并导出到 calibration.handEye2D。仅平面手眼，非 3D。',
+          'Enter robot pose + vision pose pairs; preview the planar distribution, angular span and near-coincident poses before solving, and verify the source/target frames and conversion scale side by side. After solving, distinguish fit error from held-out error, inspect robust weights and outlier sample IDs, exclude bad samples and compare both solutions side by side; supports session persistence, CSV/JSON import/export, versioned asset saving, and export to calibration.handEye2D. Planar hand-eye only, not 3D.')} />
 
       {step === 0 && (
         <Space orientation="vertical" size="middle">
@@ -497,6 +649,7 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
           {sourceUnit !== unit && visionScale === 1 && (
             <Alert type="warning" showIcon title={text('单位不一致', 'Unit mismatch')} description={text(`sourceUnit=${sourceUnit} 与 unit=${unit} 不同且 visionScale=1：视觉坐标将按原值参与求解。请设置 visionScale（目标单位/视觉单位，如 mm/px）或预先换算样本。`, `sourceUnit=${sourceUnit} differs from unit=${unit} while visionScale=1: vision coordinates will take part in the solve at their raw values. Set visionScale (target unit / vision unit, e.g. mm/px) or pre-convert the samples.`)} />
           )}
+          <HandEyeCoordinateFramesPanel sourceFrame={sourceFrame} sourceUnit={sourceUnit} targetFrame={effectiveTargetFrame} unit={unit} visionScale={visionScale} frameSummary={frameSummary} robotCoverage={precheck.robotCoverage} />
           <Button type="primary" onClick={() => setStep(1)}>{text('下一步：录入样本', 'Next: enter samples')}</Button>
         </Space>
       )}
@@ -509,6 +662,9 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
             description={precheck.ok
               ? text('满足求解条件（≥4 对互异位姿，角度覆盖 ≥8°，平移跨度 ≥0.001）。', 'Solving conditions met (≥4 distinct pose pairs, angular coverage ≥8°, translation span ≥0.001).')
               : precheck.issues.join(text('；', '; '))} />
+          <HandEyeNearCoincidentAlert pairs={nearCoincidentPairs} />
+          <HandEyeCoordinateFramesPanel sourceFrame={sourceFrame} sourceUnit={sourceUnit} targetFrame={effectiveTargetFrame} unit={unit} visionScale={visionScale} frameSummary={frameSummary} robotCoverage={precheck.robotCoverage} />
+          <HandEyeSamplePreview samples={samples} visionScale={visionScale} unit={unit} nearPairs={nearCoincidentPairs} duplicate={precheck.duplicate} robotCoverage={precheck.robotCoverage} visionCoverage={precheck.visionCoverage} />
           <Space wrap>
             <Space.Compact><Space.Addon>Rx</Space.Addon><InputNumber value={draft.robotX} onChange={(v) => setDraft((d) => ({ ...d, robotX: Number(v ?? 0) }))} /></Space.Compact>
             <Space.Compact><Space.Addon>Ry</Space.Addon><InputNumber value={draft.robotY} onChange={(v) => setDraft((d) => ({ ...d, robotY: Number(v ?? 0) }))} /></Space.Compact>
@@ -569,25 +725,22 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
                 (result.crossCheckTranslationDelta != null ? text(` · 代数交叉验证 Δ平移 ${Number(result.crossCheckTranslationDelta).toFixed(4)} / Δ角度 ${Number(result.crossCheckAngleDeltaDeg ?? 0).toFixed(3)}°`, ` · Algebraic cross-check Δtranslation ${Number(result.crossCheckTranslationDelta).toFixed(4)} / Δangle ${Number(result.crossCheckAngleDeltaDeg ?? 0).toFixed(3)}°`) : '')} />
           )}
           {result?.unitWarning != null && <Alert type="warning" showIcon title={text('单位警告', 'Unit warning')} description={String(result.unitWarning)} />}
-          <Table size="small" pagination={false} rowKey="index" dataSource={residuals}
-            rowClassName={(row) => (result && Number(result.worstSampleIndex) === row.index ? 'calibration-selected-row' : '')}
-            columns={[
-              { title: '#', dataIndex: 'index', width: 48 },
-              { title: text('平移残差', 'Translation residual'), render: (_: unknown, r) => r.translationError.toFixed(4) },
-              { title: text('角度残差°', 'Angle residual (°)'), render: (_: unknown, r) => r.angleErrorDeg.toFixed(3) },
-              { title: 'Robot', render: (_: unknown, r) => `${r.robot.x}, ${r.robot.y}, ${r.robot.thetaDeg}` },
-              { title: 'Vision', render: (_: unknown, r) => `${r.vision.x}, ${r.vision.y}, ${r.vision.thetaDeg}` },
-              {
-                title: '', width: 110, render: (_: unknown, r) => (
-                  <Space size={4}>
-                    {Number(result?.worstSampleIndex) === r.index && <Tag color="red">{text('最差', 'Worst')}</Tag>}
-                    {result?.outlierSampleIndex != null && Number(result.outlierSampleIndex) === r.index && <Tag color="orange">{text('离群', 'Outlier')}</Tag>}
-                  </Space>
-                )
-              }
-            ]} />
+          {result && (
+            <HandEyeSolveMetrics result={result} unit={unit} sampleCount={samples.length}
+              heldOutTranslationRms={heldOutTranslationRms} heldOutAngleRmsDeg={heldOutAngleRmsDeg} outlierIndices={outlierIndices} />
+          )}
+          {baseline && result && (
+            <HandEyeSolutionComparison
+              baseline={{ result: baseline.result, samplesCount: baseline.samples.length, excludedIndices: baseline.excludedIndices }}
+              result={result} samplesCount={samples.length} onRestore={restoreBaseline} />
+          )}
+          <HandEyeResidualTable residuals={residuals} worstSampleIndex={result && typeof result.worstSampleIndex === 'number' ? Number(result.worstSampleIndex) : undefined} outlierIndices={outlierIndices} selectedForExclusion={selectedForExclusion} robustWeights={robustWeights} onToggleExclusion={toggleExclusion} />
           {closureScatter}
           <Space wrap>
+            <Button onClick={selectOutlierSamples} disabled={!residuals.length}>{text('勾选异常样本', 'Select outlier samples')}</Button>
+            <Button loading={busy} disabled={selectedForExclusion.length === 0} onClick={() => void excludeSelectedAndCompare()}>
+              {text(`排除所选（${selectedForExclusion.length}）并重算对比`, `Exclude selected (${selectedForExclusion.length}) & compare`)}
+            </Button>
             <Button danger onClick={removeWorst} disabled={!residuals.length}>{text('剔除最差样本', 'Remove worst sample')}</Button>
             <Button loading={busy} onClick={() => void solve()}>{text('重新求解', 'Re-solve')}</Button>
             <Button type="primary" disabled={!canApplyToSelectedNode} onClick={apply}>

@@ -17,7 +17,7 @@ internal static class NodeExecutionModeCatalog
         "image.threshold", "image.grayscale", "image.channel", "image.filter", "image.morphology", "image.crop",
         "image.resize", "image.rotate", "image.perspective", "image.register", "image.warpAffine", "image.colorConvert",
         "image.contrastNormalize", "image.illuminationNormalize", "image.sharpen", "image.clahe", "image.polarUnwrap",
-        "image.bilateral", "image.whiteBalance", "image.qualityMetrics", "image.depthScale", "image.channelMix",
+        "image.whiteBalance", "image.qualityMetrics", "image.depthScale", "image.channelMix",
         "image.undistort",
         "contour.fromPoints", "contour.toPoints", "contour.convexity", "contour.matchXld",
         "robot.guidance2d", "robot.j4TcpCompensation"

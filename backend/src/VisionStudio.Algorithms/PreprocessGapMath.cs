@@ -30,6 +30,40 @@ internal static class PreprocessGapMath
     public static double MeanOf(Mat source, Mat? mask)
         => mask is null || mask.Empty() ? Cv2.Mean(source).Val0 : Cv2.Mean(source, mask).Val0;
 
+    /// <summary>灰度图在可选掩膜内的均值、标准差、极值与非零计数；掩膜为空时统计整图。</summary>
+    public static MaskedIntensityStats Stats(Mat gray, Mat? mask)
+    {
+        var activeMask = mask is not null && !mask.Empty() ? mask : null;
+        var pixelCount = activeMask is not null ? (long)Cv2.CountNonZero(activeMask) : (long)gray.Total();
+        if (pixelCount <= 0)
+            return new MaskedIntensityStats(0, 0, 0, 0, 0, 0, 0);
+        Scalar mean, stddev;
+        double min, max;
+        if (activeMask is not null)
+        {
+            Cv2.MeanStdDev(gray, out mean, out stddev, activeMask);
+            Cv2.MinMaxLoc(gray, out min, out max, out _, out _, activeMask);
+        }
+        else
+        {
+            Cv2.MeanStdDev(gray, out mean, out stddev);
+            Cv2.MinMaxLoc(gray, out min, out max);
+        }
+        long nonZero;
+        using (var binary = new Mat())
+        {
+            Cv2.Threshold(gray, binary, 0, 255, ThresholdTypes.Binary);
+            if (activeMask is null) nonZero = Cv2.CountNonZero(binary);
+            else
+            {
+                using var both = new Mat();
+                Cv2.BitwiseAnd(binary, activeMask, both);
+                nonZero = Cv2.CountNonZero(both);
+            }
+        }
+        return new MaskedIntensityStats(pixelCount, mean.Val0, stddev.Val0, min, max, nonZero, (double)nonZero / pixelCount);
+    }
+
     public static long MaskedCount(Mat? mask, long fallback)
         => mask is null || mask.Empty() ? fallback : Cv2.CountNonZero(mask);
 
@@ -94,3 +128,6 @@ internal static class PreprocessGapMath
     public static double AutoOuterRadius(double x, double y, int width, int height)
         => Math.Min(Math.Min(x, y), Math.Min(width - 1 - x, height - 1 - y));
 }
+
+internal readonly record struct MaskedIntensityStats(
+    long PixelCount, double Mean, double StdDev, double Min, double Max, long NonZeroCount, double NonZeroRatio);

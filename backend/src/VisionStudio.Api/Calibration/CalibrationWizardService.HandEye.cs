@@ -24,7 +24,21 @@ public sealed partial class CalibrationWizardService
             maxTranslationError = result.Outputs["maxTranslationError"].Require<double>("maxTranslationError"),
             maxAngleErrorDeg = result.Outputs["maxAngleErrorDeg"].Require<double>("maxAngleErrorDeg"),
             worstSampleIndex = result.Outputs["worstSampleIndex"].Require<long>("worstSampleIndex"),
+            worstTranslationSampleIndex = result.Outputs["worstTranslationSampleIndex"].Require<long>("worstTranslationSampleIndex"),
+            worstAngleSampleIndex = result.Outputs["worstAngleSampleIndex"].Require<long>("worstAngleSampleIndex"),
             outlierSampleIndex = result.Outputs.TryGetValue("outlierSampleIndex", out var outlier) ? outlier.Require<long>("outlierSampleIndex") : (long?)null,
+            outlierSampleIndicesJson = result.Outputs["outlierSampleIndicesJson"].Require<string>("outlierSampleIndicesJson"),
+            robustWeightsJson = result.Outputs["robustWeightsJson"].Require<string>("robustWeightsJson"),
+            usedSampleCount = result.Outputs["usedSampleCount"].Require<long>("usedSampleCount"),
+            outlierRatio = result.Outputs["outlierRatio"].Require<double>("outlierRatio"),
+            heldOutTranslationRms = OptionalOutput(result, "heldOutTranslationRms"),
+            heldOutAngleRmsDeg = OptionalOutput(result, "heldOutAngleRmsDeg"),
+            heldOutMaxTranslationError = OptionalOutput(result, "heldOutMaxTranslationError"),
+            heldOutMaxAngleErrorDeg = OptionalOutput(result, "heldOutMaxAngleErrorDeg"),
+            heldOutSampleCount = OptionalLongOutput(result, "heldOutSampleCount"),
+            heldOutValidationMethod = result.Summary.TryGetValue("heldOutValidationMethod", out var heldOutMethod) ? heldOutMethod : null,
+            nearCoincidentPairsJson = result.Outputs["nearCoincidentPairsJson"].Require<string>("nearCoincidentPairsJson"),
+            nearCoincidentPairCount = result.Outputs["nearCoincidentPairCount"].Require<long>("nearCoincidentPairCount"),
             converged = result.Outputs["converged"].Require<bool>("converged"),
             iterations = result.Outputs["iterations"].Require<long>("iterations"),
             conditionNumber = OptionalOutput(result, "conditionNumber"),
@@ -74,6 +88,9 @@ public sealed partial class CalibrationWizardService
 
     private static double? OptionalOutput(NodeExecutorResult result, string key)
         => result.Outputs.TryGetValue(key, out var value) ? value.Require<double>(key) : null;
+
+    private static long? OptionalLongOutput(NodeExecutorResult result, string key)
+        => result.Outputs.TryGetValue(key, out var value) ? value.Require<long>(key) : null;
 
     public HandEyeWizardSessionDocument SaveHandEyeSession(HandEyeWizardSaveRequest request)
     {

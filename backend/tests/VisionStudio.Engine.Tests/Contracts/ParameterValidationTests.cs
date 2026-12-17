@@ -1192,7 +1192,7 @@ public sealed class ParameterValidationTests
     [Theory]
     [InlineData("image.filter", """{"method":"median","sigmaX":"inactive"}""")]
     [InlineData("image.morphology", """{"operation":"gradient","kernelSize":"inactive"}""")]
-    [InlineData("image.morphology", """{"operation":"open","kernelWidth":"inactive"}""")]
+    [InlineData("image.morphology", """{"operation":"whiteTopHat","iterations":"inactive"}""")]
     [InlineData("text.validate", """{"mode":"contains","pattern":7,"timeoutMs":"inactive"}""")]
     public void InactiveModeParameters_AreNotValidated(string nodeType, string parametersJson)
     {

@@ -39,6 +39,8 @@ export type Props = {
   onOpenResourcePanel?: (kind: 'camera' | 'device' | 'robot' | 'media') => void;
   onApply: (parameters: NodeParameters) => boolean | void;
   onPreview: (parameters: NodeParameters) => Promise<RunResult>;
+  /** 用户确认后把上游裁剪节点的 croppedRoi 连接到本测量节点的 roi（不覆盖已有接线）。 */
+  onConnectCropRoi?: (sourceNodeId: string, targetNodeId: string) => void;
   previewBlockedReason?: string;
   initialTab?: NodeConfigurationTab;
   result?: RunResult;
@@ -71,6 +73,7 @@ export default function NodeConfigurationDialog(props: Props) {
     changedCount, discardOpen, setDiscardOpen, externalChange, locked, isShapeMatch,
     modelAssetId, isImageCrop, isRoiTransform, connectedRoiImageFrameMismatch, roiInputConnected,
     cropRoiInputConnected, legacyCropBoundsPresent, cropClearUndoAvailable, measurementGeometryConflict, measurementGeometryConflictMessage, debugImageConnected,
+    directCropMaskSource, connectCropRoiAvailable,
     referenceBindings, referenceMismatch, displayedResult, resultExpanded, setResultExpanded,
     receivedAt, stale, matchStale, issues,
   } = model;
@@ -125,6 +128,10 @@ export default function NodeConfigurationDialog(props: Props) {
     setDraft(cloneParameters(cropClearUndo.previous));
     setCropClearUndo(undefined);
     setImageSource('input');
+  };
+  const connectCropRoi = () => {
+    if (locked || !connectCropRoiAvailable || !directCropMaskSource) return;
+    props.onConnectCropRoi?.(directCropMaskSource.id, node.id);
   };
   const runPreview = async () => {
     if (locked || issues.length || externalChange || previewBlockedReason || shapeSearchBlocked || referenceMismatch || measurementGeometryConflict
@@ -287,8 +294,52 @@ export default function NodeConfigurationDialog(props: Props) {
 
   const view: NodeConfigurationView = {
     ...model, changeParameter, changeCropRoi, changePerspectiveQuad, runPreview, loadMetrologyImage,
-    captureRoiReference, saveAsAsset, clearCropSelection, undoCropSelectionClear, locateRoi
+    captureRoiReference, saveAsAsset, clearCropSelection, undoCropSelectionClear, locateRoi, connectCropRoi
   };
+
+  // 白平衡「锁定本次增益」：把当前暂存参数预览得到的实际应用增益写进锁定模式，
+  // 之后运行不再重新估计，也不再经过 preserveBrightness 二次缩放，能复现预览结果。
+  const whiteBalanceReport = catalogItem.type === 'image.whiteBalance' && !stale
+    ? displayedResult?.nodeReports.filter(item => item.nodeId === node.id).slice(-1)[0]
+    : undefined;
+  const whiteBalanceGains = (() => {
+    if (!whiteBalanceReport?.success) return undefined;
+    const readGain = (output: string, summaryKey: string) => {
+      const value = whiteBalanceReport.outputs?.[output]?.value ?? whiteBalanceReport.summary?.[summaryKey];
+      return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+    };
+    const r = readGain('gainR', 'gainR');
+    const g = readGain('gainG', 'gainG');
+    const b = readGain('gainB', 'gainB');
+    return r !== undefined && g !== undefined && b !== undefined ? { r, g, b } : undefined;
+  })();
+  const lockWhiteBalanceGains = () => {
+    if (locked || !whiteBalanceGains) return;
+    setDraft((current) => ({ ...current, mode: 'locked', lockedR: whiteBalanceGains.r, lockedG: whiteBalanceGains.g, lockedB: whiteBalanceGains.b }));
+  };
+  const imageLoadReport = catalogItem.type === 'image.load' && !stale
+    ? displayedResult?.nodeReports.filter(item => item.nodeId === node.id).slice(-1)[0]
+    : undefined;
+  const imageLoadPreview = (() => {
+    if (!imageLoadReport?.success) return undefined;
+    const read = (key: string) => imageLoadReport.outputs?.[key]?.value ?? imageLoadReport.summary?.[key];
+    const firstFile = read('firstFile');
+    const lastFile = read('lastFile');
+    const sequence = read('sequence');
+    const frameCount = read('frameCount');
+    if (typeof firstFile !== 'string' || typeof lastFile !== 'string'
+      || typeof sequence !== 'number' || !Number.isFinite(sequence)
+      || typeof frameCount !== 'number' || !Number.isFinite(frameCount)) return undefined;
+    const requestedIndex = read('requestedIndex');
+    const indexPolicy = read('indexPolicy');
+    return {
+      firstFile, lastFile,
+      sequence: Math.trunc(sequence),
+      frameCount: Math.trunc(frameCount),
+      requestedIndex: typeof requestedIndex === 'number' && Number.isFinite(requestedIndex) ? Math.trunc(requestedIndex) : undefined,
+      indexPolicy: typeof indexPolicy === 'string' ? indexPolicy : undefined
+    };
+  })();
 
   const runButtonLabel = isShapeMatch
     ? shapeWorkspaceTab === 'training'
@@ -335,6 +386,17 @@ export default function NodeConfigurationDialog(props: Props) {
         </div>
       </div>}>
       {externalChange && <Alert type="warning" showIcon title={text('流程中的节点参数已更新，请关闭后重新打开，避免覆盖其他修改。', 'Node parameters in the workflow have changed. Close and reopen this dialog to avoid overwriting other edits.')} />}
+      {catalogItem.type === 'image.load' && imageLoadPreview && <div className="image-load-preview-bar" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+        <span className="node-info-muted">
+          {text(
+            `排序首条目：${imageLoadPreview.firstFile} · 排序末条目：${imageLoadPreview.lastFile} · 实际序号：${imageLoadPreview.sequence} / ${imageLoadPreview.frameCount}`,
+            `Sorted first: ${imageLoadPreview.firstFile} · Sorted last: ${imageLoadPreview.lastFile} · Effective sequence: ${imageLoadPreview.sequence} / ${imageLoadPreview.frameCount}`)}
+          {imageLoadPreview.requestedIndex !== undefined && imageLoadPreview.requestedIndex !== imageLoadPreview.sequence
+            ? text(`（请求 ${imageLoadPreview.requestedIndex}，${imageLoadPreview.indexPolicy === 'wrap' ? '按环绕解析' : '越界失败'}）`,
+              ` (requested ${imageLoadPreview.requestedIndex}, ${imageLoadPreview.indexPolicy === 'wrap' ? 'wrapped' : 'out of range'})`)
+            : ''}
+        </span>
+      </div>}
       {catalogItem.type === 'image.load' && draft.pathMode !== 'file' && <Button
         size="small" disabled={locked || externalChange || Boolean(previewBlockedReason)}
         onClick={() => void captureReplayManifest()}>{draft.pathMode === 'manifest' ? text('重新生成回放清单', 'Regenerate replay manifest') : text('生成回放清单', 'Generate replay manifest')}</Button>}
@@ -343,6 +405,18 @@ export default function NodeConfigurationDialog(props: Props) {
         version={Number(draft.templateAssetVersion ?? 0)}
         disabled={locked}
         onChange={(assetId, version) => setDraft((previous) => ({ ...previous, templateAssetId: assetId, templateAssetVersion: version }))} />}
+      {catalogItem.type === 'image.whiteBalance' && <div className="white-balance-lock-bar" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+        {whiteBalanceGains && <span className="node-info-muted">
+          {text(`预览实际增益 R ${whiteBalanceGains.r.toFixed(4)} · G ${whiteBalanceGains.g.toFixed(4)} · B ${whiteBalanceGains.b.toFixed(4)}`,
+            `Previewed applied gains R ${whiteBalanceGains.r.toFixed(4)} · G ${whiteBalanceGains.g.toFixed(4)} · B ${whiteBalanceGains.b.toFixed(4)}`)}
+        </span>}
+        <Tooltip title={text('把本次预览实际应用的增益写为锁定值；之后运行不再重新估计，也不会再按「保持亮度」缩放。',
+          'Write the currently previewed applied gains as locked values; later runs skip estimation and preserveBrightness rescaling.')}>
+          <Button size="small" disabled={locked || externalChange || Boolean(previewBlockedReason) || !whiteBalanceGains} onClick={lockWhiteBalanceGains}>
+            {text('锁定本次增益', 'Lock these gains')}
+          </Button>
+        </Tooltip>
+      </div>}
       <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
         { key: 'workspace', label: text('配置', 'Configure'), forceRender: true, children: <>
           {isShapeMatch

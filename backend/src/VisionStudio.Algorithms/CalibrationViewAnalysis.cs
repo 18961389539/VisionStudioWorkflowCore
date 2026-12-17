@@ -42,6 +42,18 @@ public static class CalibrationViewAnalysis
     {
         var baseline = Analyze(objectPoints, imagePoints, imageWidth, imageHeight);
         if (baseline.ReprojectionRms is null || !(fx > 0) || !(fy > 0)) return baseline;
+        var errors = ReprojectionErrorsWithCamera(objectPoints, imagePoints, fx, fy, cx, cy, distCoeffs);
+        if (errors is null) return baseline;
+        return baseline with { ReprojectionRms = Math.Sqrt(errors.Average(e => e * e)), ReprojectionMax = errors.Max() };
+    }
+
+    /// <summary>Per-point reprojection errors (pixels) through the supplied camera matrix
+    /// (and optional Brown-Conrady distortion). Returns null for non-planar views, a
+    /// degenerate pose decomposition, or points behind the camera.</summary>
+    public static double[]? ReprojectionErrorsWithCamera(IReadOnlyList<IReadOnlyList<double>> objectPoints, IReadOnlyList<IReadOnlyList<double>> imagePoints, double fx, double fy, double cx, double cy, double[]? distCoeffs)
+    {
+        if (objectPoints.Count < 4 || objectPoints.Count != imagePoints.Count || !(fx > 0) || !(fy > 0)) return null;
+        if (!objectPoints.All(p => Math.Abs(p[2] - objectPoints[0][2]) < 1e-9)) return null;
         // With distortion coefficients, pose estimation must run on undistorted
         // observations: estimating the homography from distorted points lets it
         // absorb the distortion, and applying the model again would double-count it.
@@ -49,22 +61,19 @@ public static class CalibrationViewAnalysis
             ? imagePoints.Select(pt => UndistortPoint(pt[0], pt[1], fx, fy, cx, cy, distCoeffs)).ToArray()
             : imagePoints;
         var h = EstimateHomography(objectPoints, effectivePoints);
-        if (h is null) return baseline;
-        // Hn = K^-1 H, columns scaled so |r1| = 1
-        double[] Col(int c) => [(h[c] / fx), (h[3 + c] / fy), h[6 + c]];
+        if (h is null) return null;
         // K^-1 rows: [1/fx,0,-cx/fx],[0,1/fy,-cy/fy],[0,0,1]
         double[] HnCol(int c) => [(h[c] - cx * h[6 + c]) / fx, (h[3 + c] - cy * h[6 + c]) / fy, h[6 + c]];
-        _ = Col(0);
         var r1 = HnCol(0); var r2 = HnCol(1); var translation = HnCol(2);
         var scale = Math.Sqrt(r1.Sum(v => v * v));
-        if (scale < 1e-12) return baseline;
+        if (scale < 1e-12) return null;
         r1 = r1.Select(v => v / scale).ToArray(); r2 = r2.Select(v => v / scale).ToArray(); translation = translation.Select(v => v / scale).ToArray();
         if (translation[2] < 0) { r1 = r1.Select(v => -v).ToArray(); r2 = r2.Select(v => -v).ToArray(); translation = translation.Select(v => -v).ToArray(); }
         // Orthonormalize: r1 stays, r2 loses its r1 component, r3 = r1 x r2.
         var dot = r1.Zip(r2, (a, b) => a * b).Sum();
         r2 = r2.Zip(r1, (b, a) => b - dot * a).ToArray();
         var norm2 = Math.Sqrt(r2.Sum(v => v * v));
-        if (norm2 < 1e-12) return baseline;
+        if (norm2 < 1e-12) return null;
         r2 = r2.Select(v => v / norm2).ToArray();
         var errors = new double[objectPoints.Count];
         for (var i = 0; i < objectPoints.Count; i++)
@@ -73,7 +82,7 @@ public static class CalibrationViewAnalysis
             var camX = r1[0] * x + r2[0] * y + translation[0];
             var camY = r1[1] * x + r2[1] * y + translation[1];
             var camZ = r1[2] * x + r2[2] * y + translation[2];
-            if (camZ <= 1e-12) return baseline;
+            if (camZ <= 1e-12) return null;
             var xn = camX / camZ; var yn = camY / camZ;
             if (distCoeffs is { Length: >= 4 })
             {
@@ -90,7 +99,15 @@ public static class CalibrationViewAnalysis
             var u = fx * xn + cx; var v = fy * yn + cy;
             errors[i] = Math.Sqrt(Math.Pow(u - imagePoints[i][0], 2) + Math.Pow(v - imagePoints[i][1], 2));
         }
-        return baseline with { ReprojectionRms = Math.Sqrt(errors.Average(e => e * e)), ReprojectionMax = errors.Max() };
+        return errors;
+    }
+
+    /// <summary>Per-point planar homography residuals for a planar board view.</summary>
+    public static double[]? TryHomographyErrors(IReadOnlyList<IReadOnlyList<double>> objectPoints, IReadOnlyList<IReadOnlyList<double>> imagePoints)
+    {
+        if (objectPoints.Count < 4 || objectPoints.Count != imagePoints.Count) return null;
+        if (!objectPoints.All(p => Math.Abs(p[2] - objectPoints[0][2]) < 1e-9)) return null;
+        return HomographyErrors(objectPoints, imagePoints);
     }
 
     /// <summary>Iteratively invert Brown-Conrady distortion for one observed point,

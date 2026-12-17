@@ -40,6 +40,11 @@ export const optionLabelsCalibration: Record<string, Record<string, Record<strin
       "reversing": "选项：Reversing",
       "stopped": "选项：Stopped",
     },
+    "counterPolicy": {
+      "strict": "严格（回退即报错）",
+      "wrap": "量程感知（区分回绕与设备重置）",
+      "ignore": "忽略（仅报告，不阻断）",
+    },
   },
   'calibration.detectBoard': {
     'pattern': {

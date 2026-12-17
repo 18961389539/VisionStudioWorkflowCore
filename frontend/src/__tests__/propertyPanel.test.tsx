@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Node } from '@xyflow/react';
 import PropertyPanel from '../components/PropertyPanel';
-import type { NodeCatalogItem, VisionRoi } from '../domain/types';
+import type { CameraDescriptor, NodeCatalogItem, VisionRoi } from '../domain/types';
 
 // 脚本编辑器的预览面板逻辑与 CodeMirror 无关：用 textarea 替身避免 jsdom 缺少编辑器的
 // DOM 测量 API（ResizeObserver/布局），同时保留 value/onChange 契约。
@@ -46,6 +46,33 @@ it('offers media-library samples for image.load and opens the media tab', async 
   expect(onChange).toHaveBeenCalledWith('path', 'D:\\Pictures\\training');
   fireEvent.click(screen.getByRole('button', { name: '打开媒体库' }));
   expect(onOpenResourcePanel).toHaveBeenCalledWith('media');
+});
+
+it('shows exposure and gain settable ranges in the camera selector', async () => {
+  const cameras = [
+    {
+      id: 'virtual-1', name: 'Virtual',
+      capabilities: { exposure: true, gain: true, minExposureUs: 10, maxExposureUs: 1000000, minGainDb: 0, maxGainDb: 48 }
+    },
+    {
+      id: 'file-1', name: 'File',
+      capabilities: { exposure: false, gain: false, minExposureUs: 10, maxExposureUs: 1000000, minGainDb: 0, maxGainDb: 48 }
+    }
+  ] as unknown as CameraDescriptor[];
+  const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(cameras), {
+    status: 200, headers: { 'Content-Type': 'application/json' }
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  const node: Node = { id: 'acquire', position: { x: 0, y: 0 }, data: { parameters: { cameraId: '' } } };
+  const acquireCatalog: NodeCatalogItem = { ...catalog, type: 'image.acquire', parameters: [
+    { name: 'cameraId', label: '相机 ID', type: 'text', defaultValue: 'virtual-1' }
+  ] };
+  render(<PropertyPanel node={node} catalogItem={acquireCatalog} onChange={vi.fn()} />);
+  await act(async () => {});
+
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '相机 ID' }));
+  expect(await screen.findByText(/Virtual · virtual-1 · 曝光 10–1000000 µs · 增益 0–48 dB/)).toBeTruthy();
+  expect(screen.getByText(/File · file-1 · 曝光不可设 · 增益不可设/)).toBeTruthy();
 });
 
 it('shows hardware resource request failures and provides a retry action', async () => {

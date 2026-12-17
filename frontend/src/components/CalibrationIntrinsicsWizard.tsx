@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Input, InputNumber, Select, Space, Steps, Table, Tag, Typography, Upload, message } from 'antd';
+import { Alert, Button, Input, InputNumber, Select, Space, Steps, Table, Tag, Tooltip, Typography, Upload, message } from 'antd';
 import type { CameraIntrinsicAssetDescriptor, CameraIntrinsicVersionSnapshot, CalibrationWizardHint, CalibrationWizardSession } from '../domain/types';
 import { apiJson, NO_TIMEOUT } from '../services/apiClient';
 import { useI18n } from '../i18n/provider';
 import DataErrorAlert from './DataErrorAlert';
+import { CameraWorkingProfileFields, DEFAULT_INTRINSICS_SOLVE_OPTIONS, IntrinsicsInsightsPanel, IntrinsicsSolveOptionsFields, WorkingProfileSummary, type IntrinsicsSolveOptions } from './CameraIntrinsicsInsightsPanel';
+import { normalizeWorkingProfile, pickField, workingProfileComplete, type CameraWorkingProfile } from '../domain/cameraIntrinsicsInsights';
 import { calibration, cameraIntrinsics, cameras as cameraEndpoints } from '../services/endpoints';
 
 type Props = {
@@ -13,6 +15,8 @@ type Props = {
 };
 
 type CameraListItem = { id: string; name?: string; acquisition?: { acquisitionState?: string } };
+type QualityIssue = { code: string; verdict: string; label: string; measured: number | null; limit: number | null; unit: string; guidance: string };
+type ViewWithIssues = { quality: { issues?: QualityIssue[] } };
 
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
@@ -103,6 +107,8 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
   const [previewUrl, setPreviewUrl] = useState<string>();
   const [previewQuality, setPreviewQuality] = useState<string>();
   const [viewStatsRows, setViewStatsRows] = useState<Record<string, unknown>[]>([]);
+  const [insightsOptions, setInsightsOptions] = useState<IntrinsicsSolveOptions>(DEFAULT_INTRINSICS_SOLVE_OPTIONS);
+  const [workingProfile, setWorkingProfile] = useState<CameraWorkingProfile>();
   const [intrinsicAssets, setIntrinsicAssets] = useState<CameraIntrinsicAssetDescriptor[]>([]);
   const [intrinsicAssetId, setIntrinsicAssetId] = useState('camera-intrinsics-1');
   const [intrinsicAssetName, setIntrinsicAssetName] = useState('Camera Intrinsic Calibration');
@@ -155,11 +161,13 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
-  const applySessionState = (next: CalibrationWizardSession) => {
+  const applySessionState = (next: CalibrationWizardSession, keepProfileIfMissing = false) => {
     setSession(next);
     setCameraModel(next.cameraModel === 'fisheye' || next.cameraModel === 'telecentric' ? next.cameraModel : 'pinhole');
     setTelecentricMagnification(next.telecentricMagnification ?? 0.2);
     setTelecentricPixelSizeUm(next.telecentricPixelSizeUm ?? 3.45);
+    const restoredProfile = normalizeWorkingProfile(pickField(next, 'workingProfile', 'WorkingProfile'));
+    if (restoredProfile || !keepProfileIfMissing) setWorkingProfile(restoredProfile);
   };
 
   // 会话本身已落盘；这里只记住"上次做到哪一步"，下次打开向导可一键续做。
@@ -185,6 +193,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
     if (next === cameraModel) return;
     setCameraModel(next);
     setSession((current) => current ? { ...current, cameraModel: next, model: undefined, lastSolveSummary: null } : current);
+    setWorkingProfile((current) => current ? { ...current, lensType: next } : current);
     if (next === 'telecentric') setMaxPoseViewRms(0);
     setSolveSummary(undefined);
     setViewStatsRows([]);
@@ -399,10 +408,14 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
         hints?: CalibrationWizardHint[];
       }>(calibration.wizardSessionCalibrate(session.sessionId), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ maxViewRms, maxRms, maxPoseViewRms: cameraModel === 'telecentric' ? 0 : maxPoseViewRms, cameraModel, telecentricMagnification, telecentricPixelSizeUm }),
+        body: JSON.stringify({
+          maxViewRms, maxRms, maxPoseViewRms: cameraModel === 'telecentric' ? 0 : maxPoseViewRms, cameraModel,
+          telecentricMagnification, telecentricPixelSizeUm, ...insightsOptions,
+          workingProfile: workingProfileComplete(workingProfile) ? workingProfile : null
+        }),
         errorLabel: text('标定求解失败', 'Calibration solve failed')
       });
-      applySessionState(data.session);
+      applySessionState(data.session, true);
       setSolveSummary(data.result);
       setPinnedAssetId(undefined);
       setPinnedVersion(0);
@@ -634,6 +647,14 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
               { title: text('角点', 'Corners'), width: 80, render: (_: unknown, row) => `${row.quality.cornerCount}/${row.quality.expectedCorners}` },
               { title: text('覆盖', 'Coverage'), width: 110, render: (_: unknown, row) => `${(row.quality.coverageX * 100).toFixed(0)}%×${(row.quality.coverageY * 100).toFixed(0)}%` },
               { title: text('清晰度', 'Sharpness'), width: 90, render: (_: unknown, row) => row.quality.blurVariance.toFixed(1) },
+              { title: text('未通过项', 'Failed checks'), width: 180, render: (_: unknown, row) => {
+                const issues = (row as unknown as ViewWithIssues).quality.issues ?? [];
+                return issues.length
+                  ? <Space size={4} wrap>{issues.map((issue, i) => <Tooltip key={`${issue.code}-${i}`} title={`${issue.label}: ${issue.measured ?? '—'} / ${issue.limit ?? '—'} ${issue.unit} · ${issue.guidance}`}>
+                      <Tag color={issue.verdict === 'Fail' ? 'error' : 'warning'}>{issue.code}</Tag>
+                    </Tooltip>)}</Space>
+                  : <span>—</span>;
+              } },
               { title: text('说明', 'Notes'), render: (_: unknown, row) => <span title={row.quality.guidance}>{row.quality.reason}</span> },
               { title: '', width: 64, render: (_: unknown, row) => <Button size="small" danger onClick={() => void removeView(row.index)}>{text('删除', 'Delete')}</Button> }
             ]} />
@@ -661,6 +682,10 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
             <Space.Compact><Space.Addon>{text('模型 RMS 上限', 'Max model RMS')}</Space.Addon><InputNumber min={0} max={1000} step={0.1} value={maxRms} onChange={(v) => setMaxRms(Number(v ?? 0))} /></Space.Compact>
             <Button type="primary" loading={busy} disabled={enabledCount < 3} onClick={calibrate}>{text('运行内参标定', 'Run intrinsic calibration')}</Button>
           </Space>
+          <IntrinsicsSolveOptionsFields value={insightsOptions} onChange={setInsightsOptions} viewCount={enabledCount} />
+          <CameraWorkingProfileFields value={workingProfile} onChange={setWorkingProfile} lensType={cameraModel}
+            defaultWidth={session.imageWidth ?? imageWidth} defaultHeight={session.imageHeight ?? imageHeight}
+            telecentricMagnification={telecentricMagnification} telecentricPixelSizeUm={telecentricPixelSizeUm} />
           <Typography.Text type="secondary">{text('0 = 关闭门控。针孔与远心单视图门限采用平面预检；鱼眼采用拟合模型逐视图重投影。远心倍率和像元尺寸初值应来自数据表；远心投影不提供针孔位姿 RMS。',
             '0 disables the gate. Pinhole and telecentric per-view limits use the planar pre-check; fisheye uses per-view reprojection of the fitted model. Initial telecentric magnification and pixel size should come from the datasheets; telecentric projection has no pinhole pose RMS.')}</Typography.Text>
         </Space>
@@ -679,9 +704,14 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
                 { title: 'covX', render: (_: unknown, r) => Number(r.coverageX ?? 0).toFixed(2) },
                 { title: 'covY', render: (_: unknown, r) => Number(r.coverageY ?? 0).toFixed(2) },
                 { title: 'H-RMS', render: (_: unknown, r) => r.homographyRms == null ? '-' : Number(r.homographyRms).toFixed(3) },
-                { title: 'Model-RMS', render: (_: unknown, r) => r.poseReprojectionRms == null ? '-' : Number(r.poseReprojectionRms).toFixed(3) }
+                { title: 'Model-RMS', render: (_: unknown, r) => r.poseReprojectionRms == null ? '-' : Number(r.poseReprojectionRms).toFixed(3) },
+                { title: text('留出', 'Held-out'), width: 80, render: (_: unknown, r) => r.heldOut ? <Tag color="purple">{text('留出', 'Held-out')}</Tag> : null }
               ]} />
           )}
+          <WorkingProfileSummary profile={workingProfile}
+            solvedProfile={normalizeWorkingProfile(pickField(session?.model, 'workingProfile', 'WorkingProfile'))}
+            onEdit={() => setStep(3)} />
+          <IntrinsicsInsightsPanel summary={solveSummary} />
           <Space wrap>
             <Space.Compact style={{ width: 300 }}><Space.Addon>{text('资产 ID', 'Asset ID')}</Space.Addon><Input value={intrinsicAssetId} onChange={(event) => setIntrinsicAssetId(event.target.value)} /></Space.Compact>
             <Space.Compact style={{ width: 330 }}><Space.Addon>{text('名称', 'Name')}</Space.Addon><Input value={intrinsicAssetName} onChange={(event) => setIntrinsicAssetName(event.target.value)} /></Space.Compact>

@@ -128,6 +128,7 @@
 
 - `Unlabeled` 表示该目录不区分 OK/NG 标签，并非机器学习意义上的“未标注数据”。
 - `manifest.json` 记录每张图片的类别与期望结果（码制、OK/NG、棋盘格内角点数、拼接重叠宽度、清晰度等），由 `TestImageDatasetTests` 自动校验。
+- `charuco-replay-manifest.json` 是 ChArUco 边界回放样本（镜面反光 / 局部遮挡 / 倾斜小板）的录制清单，逐张记录 SHA-256；可作为 `image.load` 在 `pathMode=manifest` 下的 `manifestJson` 来源按顺序回放并核验素材未被替换。对应图片同样登记在 `manifest.json`，其中 `charuco` 期望包含角点/标记数范围、未覆盖板区下限与必现的弱视图失败项。
 - 新增、删除或重命名图片时必须同步更新 `manifest.json`，否则数据集测试会失败。
 - 生成脚本位于 `scripts/test-images/`，仅覆盖后续追加的合成图片；第一批基础夹具作为固定素材保留。
 

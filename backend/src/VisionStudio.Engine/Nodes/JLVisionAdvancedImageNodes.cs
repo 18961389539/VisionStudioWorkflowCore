@@ -7,6 +7,24 @@ using OpenCvSharp;
 
 namespace VisionStudio.Engine.Nodes;
 
+public sealed class JLVisionDxfImportNode : IVisionNodeExecutor
+{
+    public string Type => "jlvision.dxfImport";
+    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(JLVisionDxfOperations.Import(node, cancellationToken, Type));
+}
+
+public sealed class JLVisionDxfExportNode : IVisionNodeExecutor
+{
+    public string Type => "jlvision.dxfExport";
+    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(JLVisionDxfOperations.Export(context, node, cancellationToken, Type));
+}
+
+/// <summary>
+/// 旧版 jlvision.dxf 别名执行器：只服务拆分前保存的流程，按 operator 分发到导入/导出实现。
+/// 新文档在编译/加载入口由 NodeTypeMigration 改写为 jlvision.dxfImport / jlvision.dxfExport。
+/// </summary>
 public sealed class JLVisionDxfNode : IVisionNodeExecutor
 {
     public string Type => "jlvision.dxf";
@@ -14,246 +32,138 @@ public sealed class JLVisionDxfNode : IVisionNodeExecutor
     {
         cancellationToken.ThrowIfCancellationRequested();
         var operation = AdvancedJl.Choice(node, "operator", "read", "read", "write");
-        var path = SaveImageNode.RequirePath(node, "");
-        if (!string.Equals(Path.GetExtension(path), ".dxf", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("轮廓文件必须使用 .dxf 扩展名。");
-        if (Directory.Exists(path)) throw new InvalidOperationException("DXF path must name a file, not a directory.");
-        IReadOnlyList<VisionContour> contours; string status; string unit; object? importSummary = null;
-        if (operation == "read")
+        return ValueTask.FromResult(operation == "write"
+            ? JLVisionDxfOperations.Export(context, node, cancellationToken, Type)
+            : JLVisionDxfOperations.Import(node, cancellationToken, Type));
+    }
+}
+
+internal static class JLVisionDxfOperations
+{
+    internal static NodeExecutorResult Import(NodeDefinition node, CancellationToken cancellationToken, string nodeType)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = RequirePath(node);
+        if (!File.Exists(path)) throw new FileNotFoundException("DXF 文件不存在。", path);
+        if (new FileInfo(path).Length > 100 * 1024 * 1024) throw new InvalidOperationException("DXF 文件超过 100 MB。");
+        var unit = AdvancedJl.Choice(node, "unit", "unspecified", "unspecified", "px", "mm", "cm", "m", "um");
+        var scale = AdvancedJl.Number(node, "scale", 1, 1e-9, 1e9);
+        var signY = node.GetBool("flipY", false) ? -1 : 1;
+        var offsetX = AdvancedJl.Number(node, "offsetX", 0); var offsetY = AdvancedJl.Number(node, "offsetY", 0);
+        IReadOnlyList<VisionContour> contours; string status;
+        // A zero-byte/whitespace file is a valid empty import, not a native parser failure.
+        // Malformed tag pairs or a missing EOF are rejected before entering native code.
+        var empty = true;
+        using (var reader = new StreamReader(path))
         {
-            if (!File.Exists(path)) throw new FileNotFoundException("DXF 文件不存在。", path);
-            if (new FileInfo(path).Length > 100 * 1024 * 1024) throw new InvalidOperationException("DXF 文件超过 100 MB。");
-            unit = AdvancedJl.Choice(node, "unit", "unspecified", "unspecified", "px", "mm", "cm", "m", "um");
-            var scale = AdvancedJl.Number(node, "scale", 1, 1e-9, 1e9);
-            var signY = node.GetBool("flipY", false) ? -1 : 1;
-            var offsetX = AdvancedJl.Number(node, "offsetX", 0); var offsetY = AdvancedJl.Number(node, "offsetY", 0);
-            // A zero-byte/whitespace file is a valid empty import, not a native parser failure.
-            // Malformed tag pairs or a missing EOF are rejected before entering native code.
-            var empty = true;
-            using (var reader = new StreamReader(path))
+            string? line; var lineNumber = 0; var groupSeen = false; var commentSeen = false; var eofSeen = false;
+            while ((line = reader.ReadLine()) is not null)
             {
-                string? line; var lineNumber = 0; var groupSeen = false; var commentSeen = false; var eofSeen = false;
-                while ((line = reader.ReadLine()) is not null)
+                lineNumber++;
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                empty = false;
+                if (commentSeen) { commentSeen = false; continue; }
+                if (!groupSeen)
                 {
-                    lineNumber++;
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    empty = false;
-                    if (commentSeen) { commentSeen = false; continue; }
-                    if (!groupSeen)
-                    {
-                        if (!int.TryParse(line.Trim(), out var group) || group is < 0 or > 1071)
-                            throw DxfCorrupt($"invalid group code at line {lineNumber}");
-                        // DXF comments are group 999 followed by free-form text.
-                        if (group == 999) { commentSeen = true; continue; }
-                        groupSeen = true;
-                        if (group == 0 && eofSeen) throw DxfCorrupt("content follows EOF");
-                    }
-                    else { groupSeen = false; if (line.Trim() == "EOF") eofSeen = true; }
+                    if (!int.TryParse(line.Trim(), out var group) || group is < 0 or > 1071)
+                        throw DxfCorrupt($"invalid group code at line {lineNumber}");
+                    // DXF comments are group 999 followed by free-form text.
+                    if (group == 999) { commentSeen = true; continue; }
+                    groupSeen = true;
+                    if (group == 0 && eofSeen) throw DxfCorrupt("content follows EOF");
                 }
-                if (groupSeen || commentSeen) throw DxfCorrupt("dangling group code");
-                if (!empty && !eofSeen) throw DxfCorrupt("missing EOF record");
+                else { groupSeen = false; if (line.Trim() == "EOF") eofSeen = true; }
             }
-            if (empty)
-            {
-                contours = [];
-                status = "empty-file";
-            }
-            else
-            {
-                try
-                {
-                    using var native = new JlXLDCont(); using var names = new JlTuple(); using var values = new JlTuple();
-                    using var readStatus = native.ReadContourXldDxf(path, names, values);
-                    contours = JlContourCodec.FromNative(native, cancellationToken, 1000000);
-                    status = string.Join("; ", Enumerable.Range(0, readStatus.Length).Select(i => readStatus[i].ToString()));
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    throw new InvalidDataException("jlvision.dxf.corruptFile: the native DXF reader rejected the file.", ex);
-                }
-                if (contours.Count > 0)
-                {
-                    var adjusted = contours.Select(c => c with { Points = c.Points.Select(p => new VisionPoint2D(p.X * scale + offsetX, p.Y * scale * signY + offsetY)).ToArray() }).ToArray();
-                    using var transformed = JlContourCodec.ToNative(adjusted);
-                    contours = JlContourCodec.FromNative(transformed, cancellationToken, 1000000)
-                        .Select(c => c with { Unit = unit, CoordinateFrame = $"cad:{node.Id}:{unit}" }).ToArray();
-                }
-            }
-            importSummary = new
-            {
-                schemaVersion = 1, result = empty ? "empty" : "imported", nativeStatus = empty ? null : status,
-                contourCount = contours.Count, unit, coordinateFrame = $"cad:{node.Id}:{unit}",
-                transform = new { x = $"x*{scale}+{offsetX}", y = $"y*{scale}*{signY}+{offsetY}" },
-                nativeUnitHeaderUsed = false
-            };
+            if (groupSeen || commentSeen) throw DxfCorrupt("dangling group code");
+            if (!empty && !eofSeen) throw DxfCorrupt("missing EOF record");
+        }
+        if (empty)
+        {
+            contours = [];
+            status = "empty-file";
         }
         else
         {
-            contours = context.Require<IReadOnlyList<VisionContour>>("contours");
-            if (contours.Count == 0) throw new InvalidOperationException("不能导出空轮廓集合。");
-            unit = contours[0].Unit;
-            string[] knownUnits = ["px", "mm", "cm", "m", "um"];
-            for (var i = 0; i < contours.Count; i++)
-                if (!knownUnits.Contains(contours[i].Unit, StringComparer.Ordinal) || string.IsNullOrWhiteSpace(contours[i].CoordinateFrame))
-                    throw new InvalidOperationException($"jlvision.dxf.unknownUnit: contour[{i}] unit='{contours[i].Unit}' frame='{contours[i].CoordinateFrame}'; export requires px, mm, cm, m or um and a coordinate frame on every contour.");
-            if (contours.Any(c => c.Unit != unit || c.CoordinateFrame != contours[0].CoordinateFrame))
-                throw new InvalidOperationException("jlvision.dxf.mixedUnits: export requires identical units and coordinate frames on every contour; convert coordinates before export.");
-            var overwrite = node.GetBool("overwrite", false);
-            if (!overwrite && File.Exists(path)) throw new IOException("DXF 文件已存在；启用覆盖或更改路径。");
-            SaveImageNode.EnsureDirectory(path); var temporary = SaveImageNode.CreateTempPath(path);
             try
             {
-                using var native = JlContourCodec.ToNative(contours); native.WriteContourXldDxf(temporary);
-                cancellationToken.ThrowIfCancellationRequested(); SaveImageNode.Commit(temporary, path, overwrite);
+                using var native = new JlXLDCont(); using var names = new JlTuple(); using var values = new JlTuple();
+                using var readStatus = native.ReadContourXldDxf(path, names, values);
+                contours = JlContourCodec.FromNative(native, cancellationToken, 1000000);
+                status = string.Join("; ", Enumerable.Range(0, readStatus.Length).Select(i => readStatus[i].ToString()));
             }
-            finally { SaveImageNode.TryDelete(temporary); }
-            status = "written";
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new InvalidDataException("jlvision.dxf.corruptFile: the native DXF reader rejected the file.", ex);
+            }
+            if (contours.Count > 0)
+            {
+                var adjusted = contours.Select(c => c with { Points = c.Points.Select(p => new VisionPoint2D(p.X * scale + offsetX, p.Y * scale * signY + offsetY)).ToArray() }).ToArray();
+                using var transformed = JlContourCodec.ToNative(adjusted);
+                contours = JlContourCodec.FromNative(transformed, cancellationToken, 1000000)
+                    .Select(c => c with { Unit = unit, CoordinateFrame = $"cad:{node.Id}:{unit}" }).ToArray();
+            }
         }
-        var diagnostics=CoordinateValidation.Diagnostics(Type,("operator",operation),("path",path),("unit",unit),("count",contours.Count),("writePolicy","temporary file + atomic replace; preserve original on failure"),
-            ("importChain",operation=="read"?$"x'=(x*{node.GetDouble("scale",1)})+{node.GetDouble("offsetX",0)}; y'=(y*{node.GetDouble("scale",1)}*{(node.GetBool("flipY",false)?-1:1)})+{node.GetDouble("offsetY",0)}":null),
-            ("coordinateFrame",operation=="read"?$"cad:{node.Id}:{unit}":contours[0].CoordinateFrame));
-        var outputs = new Dictionary<string, VisionValue> { ["contours"] = VisionValue.Contours(contours), ["count"] = VisionValue.Integer(contours.Count),
-            ["found"] = VisionValue.Boolean(contours.Count > 0), ["path"] = VisionValue.String(path), ["status"] = VisionValue.String(status), ["unit"] = VisionValue.String(unit), ["diagnostics"]=VisionValue.String(diagnostics) };
-        if (operation == "read") outputs["importSummary"] = VisionValue.String(JsonSerializer.Serialize(importSummary));
-        return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
+        var importSummary = new
         {
-            ["algorithmBackend"] = "jlvision", ["operator"] = operation, ["diagnostics"] = diagnostics,
-            ["importSummary"] = operation == "read" ? JsonSerializer.Serialize(importSummary) : null
-        }));
+            schemaVersion = 1, result = empty ? "empty" : "imported", nativeStatus = empty ? null : status,
+            contourCount = contours.Count, unit, coordinateFrame = $"cad:{node.Id}:{unit}",
+            transform = new { x = $"x*{scale}+{offsetX}", y = $"y*{scale}*{signY}+{offsetY}" },
+            nativeUnitHeaderUsed = false
+        };
+        var diagnostics = CoordinateValidation.Diagnostics(nodeType, ("path", path), ("unit", unit), ("count", contours.Count),
+            ("importChain", $"x'=(x*{scale})+{offsetX}; y'=(y*{scale}*{signY})+{offsetY}"), ("coordinateFrame", $"cad:{node.Id}:{unit}"));
+        var outputs = new Dictionary<string, VisionValue> { ["contours"] = VisionValue.Contours(contours), ["count"] = VisionValue.Integer(contours.Count),
+            ["found"] = VisionValue.Boolean(contours.Count > 0), ["path"] = VisionValue.String(path), ["status"] = VisionValue.String(status), ["unit"] = VisionValue.String(unit),
+            ["importSummary"] = VisionValue.String(JsonSerializer.Serialize(importSummary)), ["diagnostics"] = VisionValue.String(diagnostics) };
+        return new NodeExecutorResult(outputs, new Dictionary<string, object?>
+        {
+            ["algorithmBackend"] = "jlvision", ["diagnostics"] = diagnostics, ["importSummary"] = JsonSerializer.Serialize(importSummary)
+        });
+    }
+
+    internal static NodeExecutorResult Export(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken, string nodeType)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = RequirePath(node);
+        var contours = context.Require<IReadOnlyList<VisionContour>>("contours");
+        if (contours.Count == 0) throw new InvalidOperationException("不能导出空轮廓集合。");
+        var unit = contours[0].Unit;
+        string[] knownUnits = ["px", "mm", "cm", "m", "um"];
+        for (var i = 0; i < contours.Count; i++)
+            if (!knownUnits.Contains(contours[i].Unit, StringComparer.Ordinal) || string.IsNullOrWhiteSpace(contours[i].CoordinateFrame))
+                throw new InvalidOperationException($"jlvision.dxf.unknownUnit: contour[{i}] unit='{contours[i].Unit}' frame='{contours[i].CoordinateFrame}'; export requires px, mm, cm, m or um and a coordinate frame on every contour.");
+        if (contours.Any(c => c.Unit != unit || c.CoordinateFrame != contours[0].CoordinateFrame))
+            throw new InvalidOperationException("jlvision.dxf.mixedUnits: export requires identical units and coordinate frames on every contour; convert coordinates before export.");
+        var overwrite = node.GetBool("overwrite", false);
+        if (!overwrite && File.Exists(path)) throw new IOException("DXF 文件已存在；启用覆盖或更改路径。");
+        SaveImageNode.EnsureDirectory(path); var temporary = SaveImageNode.CreateTempPath(path);
+        try
+        {
+            using var native = JlContourCodec.ToNative(contours); native.WriteContourXldDxf(temporary);
+            cancellationToken.ThrowIfCancellationRequested(); SaveImageNode.Commit(temporary, path, overwrite);
+        }
+        finally { SaveImageNode.TryDelete(temporary); }
+        var diagnostics = CoordinateValidation.Diagnostics(nodeType, ("path", path), ("unit", unit), ("count", contours.Count),
+            ("writePolicy", "temporary file + atomic replace; preserve original on failure"), ("coordinateFrame", contours[0].CoordinateFrame));
+        var outputs = new Dictionary<string, VisionValue> { ["contours"] = VisionValue.Contours(contours), ["count"] = VisionValue.Integer(contours.Count),
+            ["found"] = VisionValue.Boolean(contours.Count > 0), ["path"] = VisionValue.String(path), ["status"] = VisionValue.String("written"),
+            ["unit"] = VisionValue.String(unit), ["diagnostics"] = VisionValue.String(diagnostics) };
+        return new NodeExecutorResult(outputs, new Dictionary<string, object?>
+        {
+            ["algorithmBackend"] = "jlvision", ["diagnostics"] = diagnostics
+        });
+    }
+
+    private static string RequirePath(NodeDefinition node)
+    {
+        var path = SaveImageNode.RequirePath(node, "");
+        if (!string.Equals(Path.GetExtension(path), ".dxf", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("轮廓文件必须使用 .dxf 扩展名。");
+        if (Directory.Exists(path)) throw new InvalidOperationException("DXF path must name a file, not a directory.");
+        return path;
     }
 
     internal static InvalidDataException DxfCorrupt(string reason) =>
         new($"jlvision.dxf.corruptFile: {reason}. The file was not passed to the native DXF reader.");
-}
-
-public sealed class JLVisionWorldPlaneNode : IVisionNodeExecutor
-{
-    public string Type => "jlvision.worldPlane";
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var operation = AdvancedJl.Choice(node, "operator", "image", "image", "map", "contour", "applyMap");
-        using var outputs = new AdvancedJl.OwnedOutputs();
-        if (operation == "applyMap")
-        {
-            var sourceImage = context.RequireImage("image");
-            var rowsImage = context.RequireImage("mapRows"); var columnsImage = context.RequireImage("mapColumns");
-            var mapInfoJson = context.Require<string>("mapInfo");
-            var currentCalibration = context.TryGetValue("calibration", out var calibrationValue)
-                ? calibrationValue.Require<string>("calibration")
-                : node.GetString("cameraParameters", "");
-            var currentCalibrationVersion = node.GetString("calibrationVersion", "");
-            var info = JlPlaneMapContract.Validate(mapInfoJson, sourceImage.Mat, rowsImage.Mat, columnsImage.Mat,
-                sourceImage.CoordinateFrame,
-                string.IsNullOrWhiteSpace(currentCalibration) ? null : JlPlaneMapContract.ComputeCalibrationFingerprint(currentCalibration),
-                string.IsNullOrWhiteSpace(currentCalibrationVersion) ? null : currentCalibrationVersion);
-            using var source = JLVisionImages.FromMat(sourceImage.Mat);
-            using var mapRows = JLVisionImages.FromMat(rowsImage.Mat);
-            using var mapColumns = JLVisionImages.FromMat(columnsImage.Mat);
-            using var map = mapRows.RealToVectorField(mapColumns, "vector_field_absolute");
-            using var mapped = source.MapImage(map); outputs["image"] = AdvancedJl.Image(mapped);
-            var mask = BuildValidMask(rowsImage.Mat, columnsImage.Mat, sourceImage.Width, sourceImage.Height, cancellationToken);
-            outputs["validMask"] = VisionValue.Image(mask);
-            var validPixels = (long)OpenCvSharp.Cv2.CountNonZero(mask.Mat);
-            outputs["validPixelCount"] = VisionValue.Integer(validPixels);
-            outputs["invalidPixelCount"] = VisionValue.Integer((long)mask.Width * mask.Height - validPixels);
-            outputs["unit"] = VisionValue.String(info.Unit);
-            outputs["mapInfo"] = VisionValue.String(mapInfoJson);
-        }
-        else
-        {
-            var json = context.TryGetValue("calibration", out var value) ? value.Require<string>("calibration") : node.GetString("cameraParameters", "");
-            using var camera = CameraParameters(json);
-            var poseJson = context.TryGetValue("worldPose", out var poseValue) ? poseValue.Require<string>("worldPose") : node.GetString("worldPoseJson", "");
-            using var pose = AdvancedJl.Tuple(poseJson, "平面位姿");
-            if (pose.Length != 7) throw new InvalidOperationException("平面位姿必须包含 7 个 JLVision 位姿值，平移使用米、角度使用度。");
-            var unit = AdvancedJl.Choice(node, "unit", "mm", "m", "cm", "mm", "um");
-            using var scale = new JlTuple(unit);
-            if (operation == "contour")
-            {
-                using var contours = JlContourCodec.ToNative(context.Require<IReadOnlyList<VisionContour>>("contours"));
-                JlOperatorSet.ContourToWorldPlaneXld(contours, out var transformed, camera, pose, scale);
-                using (transformed)
-                using (var typed = new JlXLDCont(transformed)) outputs["contours"] = VisionValue.Contours(JlContourCodec.FromNative(typed, cancellationToken).Select(c => c with { Unit = unit, CoordinateFrame = $"world:{node.Id}:plane" }).ToArray());
-            }
-            else
-            {
-                var source = context.RequireImage("image");
-                var width = AdvancedJl.Integer(node, "width", 512, 1, 16384); var height = AdvancedJl.Integer(node, "height", 512, 1, 16384);
-                if ((long)width * height > 100000000) throw new InvalidOperationException("映射图像最多 100 MP。");
-                // Image scale is metres per output pixel; contour scale is a physical unit name.
-                var pixelSize = AdvancedJl.Number(node, "pixelSize", .1, 1e-9, 1e6);
-                using var pixelScale = new JlTuple(pixelSize * (unit switch { "m" => 1, "cm" => .01, "mm" => .001, _ => .000001 }));
-                using var w = new JlTuple(width); using var h = new JlTuple(height);
-                if (operation == "image")
-                {
-                    using var native = JLVisionImages.FromMat(source.Mat);
-                    using var widthIn = new JlTuple(source.Width); using var heightIn = new JlTuple(source.Height);
-                    using var mapType = new JlTuple("coord_map_sub_pix");
-                    JlOperatorSet.GenImageToWorldPlaneMap(out var map, camera, pose, widthIn, heightIn, w, h, pixelScale, mapType);
-                    using (map)
-                    using (var typed = new JlImage(map))
-                    using (var mapRows = typed.VectorFieldToReal(out var mapColumns))
-                    using (mapColumns)
-                    {
-                        using var vectorField = mapRows.RealToVectorField(mapColumns, "vector_field_absolute");
-                        using var mapped = native.MapImage(vectorField);
-                        using (var mappedTyped = new JlImage(mapped)) outputs["image"] = AdvancedJl.Image(mappedTyped);
-                        using var rowsMat = JLVisionImages.ToMat(mapRows);
-                        using var columnsMat = JLVisionImages.ToMat(mapColumns);
-                        var mask = BuildValidMask(rowsMat, columnsMat, source.Width, source.Height, cancellationToken);
-                        outputs["validMask"] = VisionValue.Image(mask);
-                        var validPixels = (long)OpenCvSharp.Cv2.CountNonZero(mask.Mat);
-                        outputs["validPixelCount"] = VisionValue.Integer(validPixels);
-                        outputs["invalidPixelCount"] = VisionValue.Integer((long)mask.Width * mask.Height - validPixels);
-                    }
-                }
-                else
-                {
-                    using var widthIn = new JlTuple(source.Width); using var heightIn = new JlTuple(source.Height); using var mapType = new JlTuple("coord_map_sub_pix");
-                    JlOperatorSet.GenImageToWorldPlaneMap(out var map, camera, pose, widthIn, heightIn, w, h, pixelScale, mapType);
-                    using (map) using (var typed = new JlImage(map))
-                    using (var mapRows = typed.VectorFieldToReal(out var mapColumns)) using (mapColumns)
-                    {
-                        outputs["mapRows"] = AdvancedJl.Image(mapRows); outputs["mapColumns"] = AdvancedJl.Image(mapColumns);
-                        var rowsMat = outputs["mapRows"].Require<IVisionImage>("mapRows").NativeImage as OpenCvSharp.Mat ?? throw new InvalidOperationException("映射行图无效。");
-                        var columnsMat = outputs["mapColumns"].Require<IVisionImage>("mapColumns").NativeImage as OpenCvSharp.Mat ?? throw new InvalidOperationException("映射列图无效。");
-                        outputs["mapInfo"] = VisionValue.String(JlPlaneMapContract.Create(node.Id, source.Width, source.Height, unit, pixelSize, json, poseJson, rowsMat, columnsMat, node.GetString("calibrationVersion", ""), source.CoordinateFrame));
-                    }
-                }
-            }
-            outputs["unit"] = VisionValue.String(unit);
-        }
-        return ValueTask.FromResult(AdvancedJl.Result(node, operation, outputs));
-    }
-    private static VisionImage BuildValidMask(Mat rows, Mat columns, int sourceWidth, int sourceHeight, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        // InRange is a vectorized pass and rejects NaN (all comparisons false) and +/-Inf
-        // (outside the bounds), so a 100 MP map does not need per-pixel managed loops.
-        using var validRows = new Mat();
-        using var validColumns = new Mat();
-        OpenCvSharp.Cv2.InRange(rows, Scalar.All(0), Scalar.All(sourceHeight - 1), validRows);
-        cancellationToken.ThrowIfCancellationRequested();
-        OpenCvSharp.Cv2.InRange(columns, Scalar.All(0), Scalar.All(sourceWidth - 1), validColumns);
-        cancellationToken.ThrowIfCancellationRequested();
-        var mask = new Mat(rows.Rows, rows.Cols, MatType.CV_8UC1);
-        OpenCvSharp.Cv2.BitwiseAnd(validRows, validColumns, mask);
-        cancellationToken.ThrowIfCancellationRequested();
-        return VisionImage.Own(mask);
-    }
-
-    private static JlTuple CameraParameters(string json)
-    {
-        if (json.TrimStart().StartsWith('[')) return AdvancedJl.Tuple(json, "相机参数", mixed: true);
-        try
-        {
-            var model = JsonSerializer.Deserialize<CameraCalibrationModel>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            if (model?.NativeCameraType is null || model.NativeCameraParameters is not { Length: > 0 } parameters || parameters.Any(v => !double.IsFinite(v)))
-                throw new InvalidOperationException("请连接包含 JLVision 原生相机参数的内参标定结果。");
-            return new JlTuple(new object[] { model.NativeCameraType }.Concat(parameters.Cast<object>()).ToArray());
-        }
-        catch (JsonException ex) { throw new InvalidOperationException("相机标定结果不是有效 JSON。", ex); }
-    }
 }
 
 public sealed class JLVisionRestorationNode : IVisionNodeExecutor

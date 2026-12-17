@@ -17,7 +17,13 @@ internal static class CharucoCatalog
                 new("found", VisionDataType.Boolean), new("count", VisionDataType.Integer),
                 new("intrinsicsReady", VisionDataType.Boolean),
                 new("charucoCorners", VisionDataType.String), new("charucoIds", VisionDataType.String),
-                new("markerCount", VisionDataType.Integer), new("calibrationDataJson", VisionDataType.String),
+                new("markerCount", VisionDataType.Integer),
+                new("skippedMarkerCount", VisionDataType.Integer), new("skippedMarkerIds", VisionDataType.String),
+                new("uncoveredCellCount", VisionDataType.Integer), new("missingCornerIds", VisionDataType.String),
+                new("failedChecks", VisionDataType.String),
+                new("boardSpec", VisionDataType.String),
+                new("dictionaryFingerprint", VisionDataType.String), new("boardFingerprint", VisionDataType.String),
+                new("calibrationDataJson", VisionDataType.String),
                 new("viewJson", VisionDataType.String, Required: false), new("blurVariance", VisionDataType.Double),
                 new("coverageX", VisionDataType.Double), new("coverageY", VisionDataType.Double),
                 new("quality", VisionDataType.String), new("overlay", VisionDataType.Image, Required: false),
@@ -57,7 +63,7 @@ internal static class CharucoCatalog
                 new("rejectWeakViews", "Reject Weak Views", "boolean", false, Group: "Quality",
                     Description: "When true, a view that fails the blur/coverage quality gates is not appended to calibrationDataJson."),
             ],
-            "Detect a ChArUco board with OpenCV 5 CharucoDetector: ArUco markers locate chessboard corners, then corners are interpolated and mapped to board coordinates. Wire: image + optional accumulated calibrationDataJson -> charucoCorners/charucoIds, marker count, viewJson and an appended calibrationDataJson view for calibration.cameraIntrinsics. Quality gates reuse calibration.detectBoard semantics. Failures: invalid board geometry, marker length not smaller than square length, too few corners, collinear corners, or more than 100 accumulated views. algorithmBackend=opencv.",
+            "Detect a ChArUco board with OpenCV 5 CharucoDetector: ArUco markers locate chessboard corners, then corners are interpolated and mapped to board coordinates. Wire: image + optional accumulated calibrationDataJson -> charucoCorners/charucoIds, marker count, viewJson and an appended calibrationDataJson view for calibration.cameraIntrinsics. The overlay annotates corner IDs, ArUco markers skipped by the board-layout check (skippedMarkerIds/skippedMarkerCount) and uncovered or partially covered board cells (uncoveredCellCount/missingCornerIds). failedChecks lists every weak-view failure item (marker/corner count, completeness, collinear corners, blur, coverage, intrinsic minimum) with severity, actual, threshold and message; each accumulated view stores the same failure items in its Quality field. boardSpec records printed board dimensions, dictionary content fingerprint (dictionaryFingerprint) and board layout fingerprint (boardFingerprint); accumulated views are checked against these fingerprints before another view is appended, and legacy views without fingerprints are counted in legacyFingerprintViews. Quality gates reuse calibration.detectBoard semantics. Failures: invalid board geometry, marker length not smaller than square length, too few corners, collinear corners, board metadata or fingerprint mismatch across views, or more than 100 accumulated views. algorithmBackend=opencv.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: true, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
             Actions: [], Frames: [new(NodeImageFramePolicy.PreserveInput)])
     ];

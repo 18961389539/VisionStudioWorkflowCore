@@ -1,6 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesWZ: Record<string, string> = {
   xWritten: 'X 已写入',
+  workingProfileJson: '相机工作配置 JSON',
  yWritten: 'Y 已写入',
  workspaceChecked: '已校验工作空间',
   "writeOutcome": "写入结果",
@@ -62,4 +63,6 @@ export const portNamesWZ: Record<string, string> = {
   "zoneEvaluations": "端口：zoneEvaluations",
   "warningsJson": "端口：warningsJson",
   "widthUncertainty": "宽度不确定度（px）",
+  weights: '点权重（NumberList）',
+  worstRegionId: '最差区域编号',
 };

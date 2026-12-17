@@ -114,6 +114,13 @@ public static class ParameterTierCatalog
             [
                 "path", "namingMode", "filenameTemplate", "partId",
                 "resultMode", "conflictPolicy", "format", "jpegQuality"
+            ],
+
+            // 边缘缺陷：参考来源、超差门限、极性和单位决定结果口径；提取边缘是可选能力，默认关闭。
+            ["defect.edgeDefect"] =
+            [
+                "referenceMode", "maxDeviation", "polarity", "minSegmentLength",
+                "minDefectDepth", "mergeGapPx", "measurementUnit", "extractEdge"
             ]
         };
 

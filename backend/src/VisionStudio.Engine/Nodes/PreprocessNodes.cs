@@ -379,18 +379,23 @@ public sealed class ImageFilterNode : IVisionNodeExecutor
         var image = context.RequireImage("image");
         if (image.Width < 1 || image.Height < 1) throw new InvalidOperationException(Type + " requires a non-empty image.");
         var method = node.GetString("method", "gaussian").Trim().ToLowerInvariant();
-        if (method is not ("gaussian" or "median")) throw new InvalidOperationException("image.filter method must be gaussian or median.");
+        if (method is not ("gaussian" or "median" or "bilateral"))
+            throw new InvalidOperationException("image.filter method must be gaussian, median or bilateral.");
         if (method == "median" && (node.GetDouble("sigmaX", 0) != 0 || node.GetDouble("sigmaY", 0) != 0))
             throw new InvalidOperationException("image.filter method=median does not use sigmaX/sigmaY; set both to 0 or switch to gaussian.");
         var requested = node.GetInt("kernelSize", 5);
-        if (requested is < 1 or > 31) throw new InvalidOperationException("image.filter kernelSize must be between 1 and 31.");
-        var inner = method == "gaussian"
-            ? GaussianBlurFilter.Execute(context, node, Type, cancellationToken)
-            : MedianBlurFilter.Execute(context, node, Type, cancellationToken);
+        if (method != "bilateral" && requested is < 1 or > 31)
+            throw new InvalidOperationException("image.filter kernelSize must be between 1 and 31.");
+        var inner = method switch
+        {
+            "gaussian" => GaussianBlurFilter.Execute(context, node, Type, cancellationToken),
+            "median" => MedianBlurFilter.Execute(context, node, Type, cancellationToken),
+            _ => BilateralFilter.Execute(context, node, Type, cancellationToken)
+        };
         var innerDiag = inner.Outputs.TryGetValue("diagnostics", out var innerDiagValue)
             ? innerDiagValue.Require<string>("diagnostics")
             : "{}";
-        // 合并内部诊断而不是覆盖：sigmaY=0 的实际规则、非默认 borderType 与 ROI 状态
+        // 合并内部诊断而不是覆盖：sigmaY=0 的实际规则、非默认 borderType、ROI 与滤波区域状态
         // 都只记录在子滤波器的诊断里，丢掉它们等于把那次滤波变成了黑盒。
         var merged = new Dictionary<string, object?>(StringComparer.Ordinal);
         using (var document = JsonDocument.Parse(innerDiag))
@@ -398,12 +403,15 @@ public sealed class ImageFilterNode : IVisionNodeExecutor
                 if (property.Name is not ("node" or "valid"))
                     merged[property.Name] = property.Value.Clone();
         merged["method"] = method;
-        merged["kernelSize"] = requested;
+        if (method != "bilateral") merged["kernelSize"] = requested;
         merged["width"] = image.Width;
         merged["height"] = image.Height;
         merged["channels"] = image.Mat.Channels();
         var diag = CoordinateValidation.Diagnostics(Type, [.. merged.Select(pair => (pair.Key, pair.Value))]);
         var outputs = new Dictionary<string, VisionValue>(inner.Outputs) { ["diagnostics"] = VisionValue.String(diag) };
+        outputs["width"] = VisionValue.Integer(image.Width);
+        outputs["height"] = VisionValue.Integer(image.Height);
+        outputs["channels"] = VisionValue.Integer(image.Mat.Channels());
         var filteredMat = outputs["image"].Require<VisionImage>("image").Mat;
         JLVisionOperators.MinMax(filteredMat, out double filterMin, out double filterMax);
         var filterMean = JLVisionOperators.Mean(filteredMat);
@@ -424,20 +432,10 @@ public sealed class MorphologyNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        var operation = node.GetString("operation", "open").Trim();
-        var normalizedOperation = operation.ToLowerInvariant();
-        var inputMode = node.GetString("inputMode", "auto").Trim().ToLowerInvariant();
-        if (inputMode is not ("auto" or "binary" or "gray"))
-            throw new InvalidOperationException("image.morphology inputMode must be auto, binary or gray.");
-        var maskSemantics = node.GetString("maskSemantics", "nonzero").Trim().ToLowerInvariant();
-        if (maskSemantics is not ("nonzero" or "binaryonly"))
-            throw new InvalidOperationException("image.morphology maskSemantics must be nonzero or binaryOnly.");
-        var sourceForContract = context.RequireImage("image").Mat;
-        if (maskSemantics == "binaryonly" && !PreprocessP1Diagnostics.IsBinary(sourceForContract))
-            throw new InvalidOperationException("image.morphology maskSemantics=binaryOnly requires pixels to contain at most one nonzero value; threshold first or select nonzero semantics.");
-        if (normalizedOperation is "whitetophat" or "blackbottomhat" or "gradient")
+        var operation = node.GetString("operation", "open").Trim().ToLowerInvariant();
+        if (operation is "whitetophat" or "blackbottomhat" or "gradient")
         {
-            var grayOperation = normalizedOperation switch
+            var grayOperation = operation switch
             {
                 "whitetophat" => "topHat",
                 "blackbottomhat" => "bottomHat",
@@ -445,33 +443,16 @@ public sealed class MorphologyNode : IVisionNodeExecutor
             };
             return ValueTask.FromResult(GrayMorphology.Execute(Type, context, node, grayOperation, cancellationToken, applyRoi: true));
         }
+        if (operation is not ("erode" or "dilate" or "open" or "close"))
+            throw new InvalidOperationException("image.morphology operation must be erode, dilate, open, close, whiteTopHat, blackBottomHat or gradient.");
 
-        var source = context.RequireImage("image").Mat;
-        operation = normalizedOperation;
-        var kernel = PreprocessImageHelpers.OddKernel(node.GetInt("kernelSize", 3), 1, 31);
-        var requestedIterations = node.GetInt("iterations", 1);
-        if (requestedIterations is < 1 or > 10)
-            throw new InvalidOperationException("image.morphology iterations must be within 1..10; out-of-range values are rejected instead of silently clamped.");
-        var iterations = requestedIterations;
+        var inputMode = node.GetString("inputMode", "auto").Trim().ToLowerInvariant();
+        if (inputMode is not ("auto" or "binary" or "gray"))
+            throw new InvalidOperationException("image.morphology inputMode must be auto/gray (preserve gray levels) or binary (strict binary normalized to 0/255).");
+        var maskSemantics = node.GetString("maskSemantics", "nonzero").Trim().ToLowerInvariant();
+        if (maskSemantics is not ("nonzero" or "binaryonly"))
+            throw new InvalidOperationException("image.morphology maskSemantics must be nonzero or binaryOnly.");
         var shape = node.GetString("shape", "rect").Trim().ToLowerInvariant();
-        var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
-        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source);
-        var started = Stopwatch.StartNew();
-        // inputMode 以前只写进诊断，binary/gray 行为完全相同。现在 binary 明确要求
-        // 二值输入并规范到 0/255；auto 保持历史灰度语义（两电平灰度图不能被自动当成掩膜）。
-        var binaryNormalized = false;
-        Mat? normalizedSource = null;
-        var treatAsBinary = inputMode == "binary";
-        if (inputMode == "binary" && !PreprocessP1Diagnostics.IsBinary(source))
-            throw new InvalidOperationException("image.morphology inputMode=binary requires a binary image (at most one nonzero value); threshold first or use inputMode=gray.");
-        if (treatAsBinary)
-        {
-            normalizedSource = new Mat();
-            Cv2.Threshold(source, normalizedSource, 0, 255, ThresholdTypes.Binary);
-            binaryNormalized = true;
-        }
-        var effectiveSource = normalizedSource ?? source;
-
         var morphShape = shape switch
         {
             "ellipse" => MorphShapes.Ellipse,
@@ -479,65 +460,86 @@ public sealed class MorphologyNode : IVisionNodeExecutor
             "rect" => MorphShapes.Rect,
             _ => throw new InvalidOperationException("image.morphology shape must be rect, ellipse or cross.")
         };
-        using var element = JLVisionOperators.GetStructuringElement(morphShape, new Size(kernel, kernel));
-        var morphed = new Mat();
+        var requestedIterations = node.GetInt("iterations", 1);
+        if (requestedIterations is < 1 or > 10)
+            throw new InvalidOperationException("image.morphology iterations must be within 1..10; out-of-range values are rejected instead of silently clamped.");
+        var kernel = MorphologySupport.ResolveBinaryKernel(node, shape, requestedIterations);
+        var source = context.RequireImage("image").Mat;
+        // inputMode=binary 要求严格二值并规范到 0/255；auto/gray 保持灰度语义（auto 不会自动识别二值图）。
+        if (inputMode == "binary" && !PreprocessP1Diagnostics.IsBinary(source))
+            throw new InvalidOperationException("image.morphology inputMode=binary requires a binary image (at most one nonzero value); threshold first or use inputMode=auto/gray to preserve gray levels.");
+        if (maskSemantics == "binaryonly" && !PreprocessP1Diagnostics.IsBinary(source))
+            throw new InvalidOperationException("image.morphology maskSemantics=binaryOnly requires pixels to contain at most one nonzero value; threshold first or select nonzero semantics.");
+        var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
+        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source);
+        var started = Stopwatch.StartNew();
+        var binaryNormalized = inputMode == "binary";
+        Mat? normalizedSource = null;
+        Mat? morphed = new Mat();
+        Mat? output = null;
+        using var mask = roi?.BuildMask(source.Size(), cancellationToken);
         try
         {
+            var effectiveSource = source;
+            if (binaryNormalized)
+            {
+                normalizedSource = new Mat();
+                Cv2.Threshold(source, normalizedSource, 0, 255, ThresholdTypes.Binary);
+                effectiveSource = normalizedSource;
+            }
+            using var element = JLVisionOperators.GetStructuringElement(morphShape, new Size(kernel.Width, kernel.Height));
+            var target = morphed!;
             switch (operation)
             {
-                case "erode":
-                    JLVisionOperators.Erode(effectiveSource, morphed, element, iterations: iterations);
-                    break;
-                case "dilate":
-                    JLVisionOperators.Dilate(effectiveSource, morphed, element, iterations: iterations);
-                    break;
-                case "close":
-                    JLVisionOperators.MorphologyEx(effectiveSource, morphed, MorphTypes.Close, element, iterations: iterations);
-                    break;
-                case "open":
-                    JLVisionOperators.MorphologyEx(effectiveSource, morphed, MorphTypes.Open, element, iterations: iterations);
-                    break;
-                default:
-                    throw new InvalidOperationException("image.morphology operation must be erode, dilate, open, close, whiteTopHat, blackBottomHat or gradient.");
+                case "erode": JLVisionOperators.Erode(effectiveSource, target, element, iterations: kernel.Iterations); break;
+                case "dilate": JLVisionOperators.Dilate(effectiveSource, target, element, iterations: kernel.Iterations); break;
+                case "close": JLVisionOperators.MorphologyEx(effectiveSource, target, MorphTypes.Close, element, iterations: kernel.Iterations); break;
+                default: JLVisionOperators.MorphologyEx(effectiveSource, target, MorphTypes.Open, element, iterations: kernel.Iterations); break;
             }
-        }
-        finally { normalizedSource?.Dispose(); }
-        var output = PreprocessImageHelpers.ApplyRoiMask(morphed, roi, cancellationToken);
-        if (output.Empty()) throw new InvalidOperationException("image.morphology produced an empty image.");
-        JLVisionOperators.MinMax(output, out double minIntensity, out double maxIntensity);
-        var meanIntensity = JLVisionOperators.Mean(output, out double stdIntensity);
-        long nonZeroCount;
-        if (output.Channels() == 1) nonZeroCount = JLVisionOperators.CountNonZero(output);
-        else
-        {
-            using var nzGray = new Mat();
-            JLVisionOperators.CvtColor(output, nzGray, ColorConversionCodes.BGR2GRAY);
-            nonZeroCount = JLVisionOperators.CountNonZero(nzGray);
-        }
-        var diag = PreprocessP1Diagnostics.Diagnostics(Type, "morphology",
-            [
-                .. PreprocessP1Diagnostics.DepthFields(source, output, null, 1d),
-                ("processingTimeMs", started.Elapsed.TotalMilliseconds),
-                ("operation", operation), ("kernelSize", kernel), ("iterations", iterations), ("shape", shape),
-                ("inputMode", inputMode), ("effectiveInputMode", binaryNormalized ? "binary-normalized" : "gray"), ("binaryNormalized", binaryNormalized),
-                ("maskSemantics", maskSemantics), ("nonzeroValues", PreprocessP1Diagnostics.NonZeroValues(source)),
-                ("kernelAnchor", "center"), ("borderType", "OpenCV default (reflect101)"),
-                ("openCloseEquivalentToSequential", true), ("roiOutsidePreserved", roi is not null),
-                ("statisticsIncludeRoiOutside", false), ("colorToGray", "BGR(A)->BT.601 gray for gray operations"),
-                ("meanIntensity", meanIntensity), ("minIntensity", minIntensity), ("maxIntensity", maxIntensity), ("stdIntensity", stdIntensity), ("nonZeroCount", nonZeroCount),
-                ("width", output.Width), ("height", output.Height)
-            ]);
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(output)), ["meanIntensity"] = VisionValue.Double(meanIntensity), ["minIntensity"] = VisionValue.Double(minIntensity), ["maxIntensity"] = VisionValue.Double(maxIntensity), ["stdIntensity"] = VisionValue.Double(stdIntensity), ["nonZeroCount"] = VisionValue.Integer(nonZeroCount), ["diagnostics"] = VisionValue.String(diag) },
-            new Dictionary<string, object?>
+            output = PreprocessImageHelpers.ApplyMask(target, mask, cancellationToken);
+            morphed = null;
+            if (output.Empty()) throw new InvalidOperationException("image.morphology produced an empty image.");
+            var (full, roiStats, roiBounds, roiApplied) = MorphologySupport.Measure(output, mask, cancellationToken);
+            var diag = PreprocessP1Diagnostics.Diagnostics(Type, "morphology",
+                [
+                    .. PreprocessP1Diagnostics.DepthFields(source, output, null, 1d),
+                    ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                    ("operation", operation), ("kernelWidth", kernel.Width), ("kernelHeight", kernel.Height),
+                    ("kernelSize", kernel.Width == kernel.Height ? kernel.Width : null),
+                    ("kernelShape", kernel.Shape), ("kernelArea", kernel.Area),
+                    ("requestedKernelWidth", kernel.RequestedWidth), ("requestedKernelHeight", kernel.RequestedHeight),
+                    ("kernelWidthAdjusted", kernel.WidthAdjusted), ("kernelHeightAdjusted", kernel.HeightAdjusted),
+                    ("kernelAdjusted", kernel.Adjusted), ("kernelParameterSource", kernel.ParameterSource),
+                    ("legacyKernelSize", kernel.LegacyRequestedSize), ("iterations", kernel.Iterations),
+                    ("shape", shape), ("inputMode", inputMode), ("effectiveInputMode", binaryNormalized ? "binary-normalized" : "gray"),
+                    ("binaryNormalized", binaryNormalized), ("maskSemantics", maskSemantics),
+                    ("nonzeroValues", PreprocessP1Diagnostics.NonZeroValues(source)),
+                    ("kernelAnchor", "center"), ("borderType", "OpenCV default (reflect101)"),
+                    ("openCloseEquivalentToSequential", true), ("colorToGray", "BGR(A)->BT.601 gray for gray operations"),
+                    .. MorphologySupport.StatisticsDiagnosticFields(full, roiStats, roiBounds, roiApplied),
+                    ("width", output.Width), ("height", output.Height)
+                ]);
+            var image = VisionImage.Own(output);
+            output = null;
+            var outputs = new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(image), ["diagnostics"] = VisionValue.String(diag) };
+            var summary = new Dictionary<string, object?>
             {
-                ["operation"] = operation,
-                ["kernelSize"] = kernel,
-                ["iterations"] = iterations,
-                ["shape"] = shape,
-                ["meanIntensity"] = meanIntensity, ["minIntensity"] = minIntensity, ["maxIntensity"] = maxIntensity, ["stdIntensity"] = stdIntensity, ["nonZeroCount"] = nonZeroCount,
+                ["operation"] = operation, ["kernelWidth"] = kernel.Width, ["kernelHeight"] = kernel.Height,
+                ["kernelShape"] = kernel.Shape, ["requestedKernelWidth"] = kernel.RequestedWidth,
+                ["requestedKernelHeight"] = kernel.RequestedHeight, ["kernelAdjusted"] = kernel.Adjusted,
+                ["iterations"] = kernel.Iterations, ["shape"] = shape,
                 ["roi"] = roi?.Type.ToString() ?? "FullImage", ["diagnostics"] = diag
-            }));
+            };
+            if (kernel.Width == kernel.Height) summary["kernelSize"] = kernel.Width;
+            MorphologySupport.AddStatisticsOutputs(outputs, summary, full, roiStats);
+            return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
+        }
+        finally
+        {
+            normalizedSource?.Dispose();
+            morphed?.Dispose();
+            output?.Dispose();
+        }
     }
 }
 

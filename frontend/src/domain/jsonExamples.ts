@@ -1,5 +1,18 @@
 /** 仅用于空/占位 JSON 字段的入门示例；插入后由用户替换为现场数据。 */
 export const jsonExamples: Readonly<Record<string, string>> = {
+  'measure.metrologyModel.modelJson': JSON.stringify({
+    schemaVersion: 1, modelId: 'plate', modelVersion: '1.0.0', unit: 'mm', frameId: 'part', frameFamily: 'part', handedness: 'right', partId: 'PN',
+    features: [
+      { id: 'edge', kind: 'line', frameId: 'part', frameFamily: 'part', unit: 'mm', handedness: 'right', partId: 'PN', qualityPassed: true, x: 0, y: 0, x2: 10, y2: 0 },
+      { id: 'stop', kind: 'point', frameId: 'part', frameFamily: 'part', unit: 'mm', handedness: 'right', partId: 'PN', qualityPassed: true, x: 4, y: 0 },
+      { id: 'hole', kind: 'circle', frameId: 'part', frameFamily: 'part', unit: 'mm', handedness: 'right', partId: 'PN', qualityPassed: true, x: 4, y: 2, radius: 5.015, uncertainty: 0.002 }
+    ],
+    datums: [
+      { id: 'A', priority: 'A', kind: 'line', featureId: 'edge' },
+      { id: 'B', priority: 'B', kind: 'point', featureId: 'stop' }
+    ],
+    items: [{ name: 'HoleDiameter', kind: 'bilateral', featureId: 'hole', nominal: 10, lowerTolerance: -0.05, upperTolerance: 0.05 }]
+  }, null, 2),
   'measure.metrology.objects': JSON.stringify([
     { type: 'circle', name: 'hole', row: 240, column: 320, radius: 80, measureLength1: 20, measureLength2: 5 },
     { type: 'line', name: 'topEdge', rowBegin: 120, columnBegin: 80, rowEnd: 120, columnEnd: 560 }
@@ -36,8 +49,13 @@ export const jsonExamples: Readonly<Record<string, string>> = {
 
 const extraJsonParameters = new Set([
   'measure.metrology.objects',
-  'jlvision.worldPlane.cameraParameters',
-  'jlvision.worldPlane.worldPoseJson'
+  'jlvision.worldPlaneDirect.cameraParameters',
+  'jlvision.worldPlaneDirect.worldPoseJson',
+  'jlvision.worldPlaneMap.cameraParameters',
+  'jlvision.worldPlaneMap.worldPoseJson',
+  'jlvision.worldPlaneContour.cameraParameters',
+  'jlvision.worldPlaneContour.worldPoseJson',
+  'jlvision.worldPlaneApply.cameraParameters'
 ]);
 
 export function isJsonParameter(type: string, parameter: string): boolean {

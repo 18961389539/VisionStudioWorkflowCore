@@ -1,0 +1,17 @@
+.metrology-model-panel { display: grid; gap: 10px; margin-block: 10px; }
+.metrology-model-toolbar, .metrology-model-trees { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+.metrology-model-tree, .metrology-model-graph, .metrology-model-diagnostics, .metrology-model-results {
+  flex: 1 1 180px; border: 1px solid var(--vs-border-subtle); border-radius: 6px; padding: 8px; background: var(--vs-bg-card);
+}
+.metrology-model-tree h4, .metrology-model-graph h4, .metrology-model-diagnostics h4, .metrology-model-results h4 { margin: 0 0 6px; font-size: 12px; }
+.metrology-model-tree ul, .metrology-model-graph ul, .metrology-model-diagnostics ul, .metrology-model-results ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.metrology-model-tree li { display: grid; gap: 2px; font-size: 12px; }
+.metrology-model-tree li[data-selected] { outline: 1px solid var(--vs-accent); border-radius: 4px; padding: 2px; }
+.metrology-model-tree em, .metrology-model-empty { color: var(--vs-text-3); font-style: normal; }
+.metrology-model-schematic { width: 100%; height: 120px; border: 1px solid var(--vs-border-subtle); border-radius: 6px; background: var(--vs-bg-center); }
+.metrology-model-schematic circle { fill: var(--vs-accent); }
+.metrology-model-schematic circle.is-selected { fill: #fa8c16; }
+.metrology-status { display: flex; gap: 8px; width: 100%; text-align: left; border: 1px solid var(--vs-border-subtle); border-radius: 4px; background: transparent; color: inherit; padding: 4px 6px; cursor: pointer; }
+.metrology-status-pass, .metrology-status-pass-with-guard-band { border-color: #52c41a; }
+.metrology-status-fail { border-color: #ff4d4f; }
+.metrology-status-indeterminate { border-color: #faad14; }

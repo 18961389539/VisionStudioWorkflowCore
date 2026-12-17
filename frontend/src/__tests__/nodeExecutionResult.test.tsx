@@ -379,6 +379,49 @@ describe('NodeExecutionResult measurement status', () => {
     expect(summary.textContent).toContain('裁剪原点 Y 40');
   });
 
+  it('marks a partially clipped crop and explains how much was kept', () => {
+    const cropResult = result(true, 'ok');
+    cropResult.nodeReports[0].nodeType = 'image.crop';
+    cropResult.nodeReports[0].summary = {
+      roiType: 'Rectangle', width: 20, height: 50, cropOriginX: 620, cropOriginY: 10,
+      tightWidth: 20, tightHeight: 50, requestedWidth: 40, requestedHeight: 50,
+      partiallyClipped: true, clippedLeft: 0, clippedTop: 0, clippedRight: 20, clippedBottom: 0,
+      boundaryMode: 'clip', outputMode: 'tight'
+    };
+    mount('image.crop', cropResult);
+
+    expect(screen.getByText('部分越界')).toBeTruthy();
+    expect(screen.getByText(/请求 40×50 px，实际只保留 20×50 px/)).toBeTruthy();
+    expect(screen.getByText(/右 20 px/)).toBeTruthy();
+  });
+
+  it('marks a crop without a configured ROI as using the whole image', () => {
+    const cropResult = result(true, 'ok');
+    cropResult.nodeReports[0].nodeType = 'image.crop';
+    cropResult.nodeReports[0].summary = {
+      roiType: 'Rectangle', width: 640, height: 120, cropOriginX: 0, cropOriginY: 0,
+      tightWidth: 640, tightHeight: 120, requestedWidth: 640, requestedHeight: 120,
+      roiSource: 'wholeImage', partiallyClipped: false, outputMode: 'tight'
+    };
+    mount('image.crop', cropResult);
+
+    expect(screen.getByText('未设置 ROI，使用整图')).toBeTruthy();
+  });
+
+  it('localizes strict-boundary and fixed-size crop failures while keeping raw diagnostics', () => {
+    mount('image.crop', failedResult('image.crop.roiClipped: Rectangle ROI bounds (620,10)-(660,60) exceed the input image 640x120 (clipped left=0, top=0, right=20, bottom=0 px) and boundaryMode=strict forbids partial crops.'));
+    expect(screen.getByText(/严格边界模式已阻止本次裁剪/)).toBeTruthy();
+    expect(screen.getByText(/image.crop.roiClipped/)).toBeTruthy();
+
+    cleanup();
+    mount('image.crop', failedResult('image.crop.fixedSizeTooSmall: fixed output 64x64 is smaller than the tight crop 100x80; enlarge outputWidth/outputHeight or shrink the ROI (scaling is never implicit).'));
+    expect(screen.getByText(/固定尺寸小于实际裁剪范围/)).toBeTruthy();
+
+    cleanup();
+    mount('image.crop', failedResult('image.crop.paddingRequired: fixed output 40x40 at origin (620,0) needs 40 px right padding'));
+    expect(screen.getByText(/固定尺寸输出超出输入图像范围/)).toBeTruthy();
+  });
+
   it('shows the corrected angle and pose in the ROI transform result', () => {
     const roiResult = result(true, 'ok');
     roiResult.nodeReports[0].summary = { roiType: 'Polygon', thetaDeg: 12.5, basePose: '100,80,0', currentPose: '130,90,12.5' };

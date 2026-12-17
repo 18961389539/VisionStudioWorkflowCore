@@ -24,7 +24,8 @@ public sealed class NodeFrameSemanticsTests
     [InlineData("image.undistort", "undistorted")]
     [InlineData("image.register", null)]
     [InlineData("roi.transform", null)]
-    [InlineData("jlvision.worldPlane", "worldPlane")]
+    [InlineData("jlvision.worldPlaneDirect", "worldPlane")]
+    [InlineData("jlvision.worldPlaneApply", "worldPlane")]
     public void BuiltInSpatialNodes_DeclareFrameRules(string type, string? suffix)
     {
         var item = BuiltInNodeCatalog.Require(type);

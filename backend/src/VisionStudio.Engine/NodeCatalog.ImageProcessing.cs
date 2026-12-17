@@ -42,25 +42,37 @@ public static partial class BuiltInNodeCatalog
             "Image Filter",
             "Preprocess",
             [ExecIn, new("image", VisionDataType.Image), new("roi", VisionDataType.Roi, Required: false)],
-            [new("image", VisionDataType.Image), new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double), new("diagnostics", VisionDataType.String, Required: false), Next],
+            [new("image", VisionDataType.Image), new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double),
+             new("width", VisionDataType.Integer), new("height", VisionDataType.Integer), new("channels", VisionDataType.Integer),
+             new("sigmaColor", VisionDataType.Double, Required: false), new("sigmaSpace", VisionDataType.Double, Required: false),
+             new("diameter", VisionDataType.Integer, Required: false),
+             new("diagnostics", VisionDataType.String, Required: false), Next],
             [
                 new("method", "Filter Method", "select", "gaussian", Options:
                 [
                     new("Gaussian", "gaussian"),
-                    new("Median", "median")
-                ], Description: "Filter kernel: gaussian for general noise, median for salt-and-pepper noise."),
-                new("kernelSize", "Kernel Size", "number", 5, 3, 31, 2, Description: "Odd kernel size in pixels (3..31)."),
+                    new("Median", "median"),
+                    new("Bilateral", "bilateral")
+                ], Description: "Filter family: gaussian for general noise, median for salt-and-pepper noise, bilateral for edge-preserving smoothing of flat areas."),
+                new("kernelSize", "Kernel Size", "number", 5, 3, 31, 2, VisibleWhen: new("method", ["gaussian", "median"]),
+                    Description: "Odd kernel size in pixels (3..31). Used by gaussian and median."),
                 new("sigmaX", "Sigma X", "number", 0, 0, 20, 0.5,
                     Description: "0 derives sigma from the kernel size.", VisibleWhen: new("method", ["gaussian"])),
                 new("sigmaY", "Sigma Y", "number", 0, 0, 20, 0.5,
-                    Description: "0 mirrors sigmaX.", VisibleWhen: new("method", ["gaussian"]))
+                    Description: "0 mirrors sigmaX.", VisibleWhen: new("method", ["gaussian"])),
+                new("diameter", "Diameter (0=auto)", "number", 0, 0, 31, 1, Group: "Kernel", VisibleWhen: new("method", ["bilateral"]),
+                    Description: "Bilateral neighbourhood diameter in pixels. 0 derives it from sigmaSpace (5 for small sigmas, up to 9), which is what OpenCV documents as the sane default."),
+                new("sigmaColor", "Sigma Color", "number", 25, 1, 500, 1, Group: "Kernel", VisibleWhen: new("method", ["bilateral"]),
+                    Description: "How different a neighbour's gray level may be and still be averaged. Smaller keeps edges harder and removes less texture; this is the parameter that separates 'smooth the brushed surface' from 'erase the scratch'."),
+                new("sigmaSpace", "Sigma Space", "number", 25, 1, 500, 1, Group: "Kernel", VisibleWhen: new("method", ["bilateral"]),
+                    Description: "Spatial extent of the bilateral kernel in pixels. Large values average far-away similar pixels, which is slow but flattens low-frequency texture.")
             ,
-                new("borderType", "Border Type", "select", "reflect", Options: [new("Default", "default"), new("Reflect", "reflect"), new("Replicate", "replicate"), new("Constant", "constant"), new("Wrap", "wrap")], Description: "Border extrapolation for the filter kernel. Default and Wrap are accepted by the gaussian path only; median rejects them."),
+                new("borderType", "Border Type", "select", "reflect", VisibleWhen: new("method", ["gaussian", "median"]), Options: [new("Default", "default"), new("Reflect", "reflect"), new("Replicate", "replicate"), new("Constant", "constant"), new("Wrap", "wrap")], Description: "Border extrapolation for the filter kernel. Default and Wrap are accepted by the gaussian path only; median rejects them."),
                 new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000, Group: "Advanced",
-                    Description: "Hard pixel budget checked before the filter runs. Exceeding it fails with pixelBudgetExceeded so a large image cannot allocate full-size buffers silently.") { Integer = true },
+                    Description: "Hard pixel budget checked before the filter runs. Exceeding it fails with pixelBudgetExceeded so a large image cannot allocate full-size buffers silently. With a masked ROI, bilateral filters only the ROI plus a diameter-sized halo, so a small selection stays fast on a large frame.") { Integer = true },
                 new("reportQualityDelta", "Report Quality Delta", "boolean", false, Group: "Diagnostics",
                     Description: "When on, records before/after brightness, contrast, sharpness, noise sigma and saturation delta in the diagnostics. Costs roughly two qualityMetrics runs, so keep it off in production loops.")],
-            "Gaussian suppresses general noise; median removes salt-and-pepper while preserving edges. Wire: image → filtered image. Kernel size must be odd. A ROI wired into the roi port overrides the local ROI parameter and clears pixels outside it. Common before calipers/edges; large kernels hurt localization.",
+            "Gaussian suppresses general noise, median removes salt-and-pepper while preserving edges, and bilateral smooths flat areas while keeping edges. Wire: image → filtered image. Gaussian and median require an odd kernel size and clear pixels outside a wired ROI; bilateral works on 8-bit 1 or 3 channel images and only replaces pixels inside a wired ROI (a diameter-sized halo is filtered for speed). Common before calipers/edges; large kernels hurt localization. Failures: gaussian/median reject an even kernel or invalid sigma; bilateral rejects non-8-bit input, unsupported channel counts, or an empty ROI. algorithmBackend is opencv for bilateral and jlvision for gaussian/median.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false)),
         new(
@@ -68,9 +80,16 @@ public static partial class BuiltInNodeCatalog
             "Morphology",
             "Preprocess",
             [ExecIn, new("image", VisionDataType.Image), new("roi", VisionDataType.Roi, Required: false)],
-            [new("image", VisionDataType.Image), new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double), new("stdIntensity", VisionDataType.Double), new("nonZeroCount", VisionDataType.Integer), new("diagnostics", VisionDataType.String, Required: false), Next
-                ,new("foregroundRatio", VisionDataType.Double, Required: false),
-                new("threshold", VisionDataType.Double, Required: false),],
+            [new("image", VisionDataType.Image), new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double), new("stdIntensity", VisionDataType.Double), new("nonZeroCount", VisionDataType.Integer),
+             new("foregroundRatio", VisionDataType.Double, Required: false),
+             new("roiPixelCount", VisionDataType.Integer, Required: false),
+             new("roiMeanIntensity", VisionDataType.Double, Required: false),
+             new("roiMinIntensity", VisionDataType.Double, Required: false),
+             new("roiMaxIntensity", VisionDataType.Double, Required: false),
+             new("roiStdIntensity", VisionDataType.Double, Required: false),
+             new("roiNonZeroCount", VisionDataType.Integer, Required: false),
+             new("roiForegroundRatio", VisionDataType.Double, Required: false),
+             new("diagnostics", VisionDataType.String, Required: false), Next],
             [
                 new("operation", "Operation", "select", "open", Group: "Operation", Options:
                 [
@@ -81,32 +100,61 @@ public static partial class BuiltInNodeCatalog
                     new("White Top Hat (bright details)", "whiteTopHat"),
                     new("Black Bottom Hat (dark details)", "blackBottomHat"),
                     new("Gradient (local gray range)", "gradient")
-                ], Description: "Morphology operation: erode, dilate, open, close, white top hat, black bottom hat or gradient."),
-                new("kernelSize", "Kernel Size", "number", 3, 1, 31, 2, Group: "Binary Kernel",
-                    VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]), Description: "Square structuring-element size for binary erode/dilate/open/close (odd, 1..31). Gray top-hat and gradient use Kernel Width/Height instead."),
-                new("iterations", "Iterations", "number", 1, 1, 10, 1, Group: "Binary Kernel",
-                    VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]), Description: "How many times the operation repeats (1..10)."),
-                new("shape", "Kernel Shape", "select", "rect", Group: "Binary Kernel", Options:
+                ], Description: "Morphology operation: open removes bright specks, thin lines and burrs; close bridges narrow gaps; white top hat extracts small bright defects; black bottom hat extracts small dark defects; gradient gives local gray range. To fill only enclosed holes without joining nearby parts, use region.fillHoles instead of growing the close kernel."),
+                new("kernelWidth", "Kernel Width", "number", 3, 1, 255, 2, Group: "Structuring Element",
+                    VisibleWhen: new("operation", ["erode", "dilate", "open", "close", "whiteTopHat", "blackBottomHat", "gradient"]),
+                    Description: "Structuring-element width in pixels (odd 1..255, or even for erode/dilate/open/close which adjust to odd and report it in diagnostics). Use 1 with a larger height to process only vertically. White top-hat, black bottom-hat and gradient reject even widths and require an 8-bit input.")
+                {
+                    VariantParameter = "operation",
+                    Variants = new Dictionary<string, ParameterPresentation>
+                    {
+                        ["erode"] = new(DefaultValue: 3d), ["dilate"] = new(DefaultValue: 3d),
+                        ["open"] = new(DefaultValue: 3d), ["close"] = new(DefaultValue: 3d),
+                        ["whiteTopHat"] = new(DefaultValue: 15d), ["blackBottomHat"] = new(DefaultValue: 15d),
+                        ["gradient"] = new(DefaultValue: 15d)
+                    }
+                },
+                new("kernelHeight", "Kernel Height", "number", 3, 1, 255, 2, Group: "Structuring Element",
+                    VisibleWhen: new("operation", ["erode", "dilate", "open", "close", "whiteTopHat", "blackBottomHat", "gradient"]),
+                    Description: "Structuring-element height in pixels (odd 1..255, or even for erode/dilate/open/close which adjust to odd and report it in diagnostics). Use 1 with a larger width to process only horizontally. White top-hat, black bottom-hat and gradient reject even heights and require an 8-bit input.")
+                {
+                    VariantParameter = "operation",
+                    Variants = new Dictionary<string, ParameterPresentation>
+                    {
+                        ["erode"] = new(DefaultValue: 3d), ["dilate"] = new(DefaultValue: 3d),
+                        ["open"] = new(DefaultValue: 3d), ["close"] = new(DefaultValue: 3d),
+                        ["whiteTopHat"] = new(DefaultValue: 15d), ["blackBottomHat"] = new(DefaultValue: 15d),
+                        ["gradient"] = new(DefaultValue: 15d)
+                    }
+                },
+                new("iterations", "Iterations", "number", 1, 1, 10, 1, Group: "Structuring Element",
+                    VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]),
+                    Description: "How many times erode/dilate/open/close repeats (1..10). Gray top-hat, bottom-hat and gradient always run once."),
+                new("shape", "Kernel Shape", "select", "rect", Group: "Structuring Element", Options:
                 [
                     new("Rectangle", "rect"),
                     new("Ellipse", "ellipse"),
                     new("Cross", "cross")
-                ], VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]), Description: "Structuring-element shape: rect, ellipse or cross."),
-                new("kernelWidth", "Kernel Width", "number", 15, 1, 255, 2, Group: "Gray Kernel",
-                    VisibleWhen: new("operation", ["whiteTopHat", "blackBottomHat", "gradient"]), Description: "Rectangular structuring-element width for white top-hat, black bottom-hat and gradient (odd, 1..255)."),
-                new("kernelHeight", "Kernel Height", "number", 15, 1, 255, 2, Group: "Gray Kernel",
-                    VisibleWhen: new("operation", ["whiteTopHat", "blackBottomHat", "gradient"]), Description: "Rectangular structuring-element height for white top-hat, black bottom-hat and gradient (odd, 1..255).")
-            
-                ,new("blockSize", "Block Size", "number", 31, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },
-                new("c", "C", "number", 5, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
-                new("inputMode", "Input Mode", "text", "auto", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
-                new("invert", "Invert", "boolean", false, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
-                new("maskSemantics", "Mask Semantics", "text", "nonzero", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
-                new("maxValue", "Max Value", "number", 255, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
-                new("method", "Method", "text", "mean", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                ], VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]),
+                    Description: "Structuring-element shape for erode/dilate/open/close: rectangle, ellipse or cross. Gray top-hat, bottom-hat and gradient always use a rectangle."),
+                new("inputMode", "Input Mode", "select", "auto", Group: "Input",
+                    VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]), Options:
+                    [
+                        new("Preserve gray values", "auto"),
+                        new("Strict binary (normalize to 0/255)", "binary")
+                    ], Description: "How erode/dilate/open/close interprets the input. Preserve gray values (legacy value auto) keeps input intensities and does NOT auto-detect binary images; strict binary requires at most one nonzero value and normalizes pixels to 0/255 before morphology."),
+                new("maskSemantics", "Mask Semantics", "select", "nonzero", Group: "Input",
+                    VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]), Options:
+                    [
+                        new("Nonzero semantics (no binary check)", "nonzero"),
+                        new("Strict binary (at most one nonzero value)", "binaryOnly")
+                    ], Description: "Input validation rule: nonzero accepts any gray levels; binaryOnly rejects input with more than one nonzero value and asks you to threshold first."),
+                new("kernelSize", "Kernel Size (legacy)", "number", 3, 1, 31, 2, Group: "Structuring Element",
+                    VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]), Internal: true,
+                    Description: "Legacy square kernel size kept for old workflows; when present it takes precedence over Kernel Width/Height for erode/dilate/open/close."),
                 new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000, Group: "Advanced",
                     Description: "Hard pixel budget checked before the structuring element runs. Exceeding it fails with pixelBudgetExceeded instead of allocating full-size morphology buffers.") { Integer = true }],
-            "Image morphology: erode/dilate/open/close for binary cleanup; white/black top-hat and gradient for gray feature extraction. Gray modes convert color to gray and use a rectangular odd kernel. A ROI wired into the roi port overrides the local ROI parameter and clears pixels outside it. Oversized kernels merge or erase small objects.",
+            "Image morphology: erode/dilate/open/close for cleanup and gap bridging; white/black top-hat and gradient for gray feature extraction (8-bit input required; color is converted to gray). Kernel width/height can be set independently (e.g. 1x7 or 7x1); erode/dilate/open/close adjust an even kernel to odd and report it, while top-hat/bottom-hat/gradient reject even dimensions. A wired roi takes precedence over the local ROI: morphology runs on the full image (outside-ROI pixels still participate in neighborhoods), then pixels outside ROI are cleared to zero. meanIntensity/minIntensity/maxIntensity/stdIntensity/nonZeroCount/foregroundRatio describe the full output image including cleared outside pixels; roi* outputs describe only the ROI (or the full image when no ROI is set). To fill only enclosed holes without connecting nearby parts, use region.fillHoles instead of a larger close kernel.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false)),
         new(
@@ -556,22 +604,17 @@ public static partial class BuiltInNodeCatalog
                 new("assetId", "Calibration Asset ID", "text", "", Group: "Provenance", Description: "Optional immutable calibration asset provenance."),
                 new("assetVersion", "Calibration Asset Version", "number", 0, 0, 999999, 1, Group: "Provenance", Description: "Calibration asset schema version."),
                 new("maxRmse", "Maximum Calibration RMSE (0=off)", "number", 0, 0, 1000000000, 0.001, Unit: "target", Group: "Quality Gate", Description: "Fail the node when the fit RMSE exceeds this value; 0 disables the gate."),
-                new("maxPointError", "Maximum Point Error (0=off)", "number", 0, 0, 1000000000, 0.001, Unit: "target", Group: "Quality Gate", Description: "Fail the node when any calibration pair residual exceeds this value; 0 disables the gate."),
+                new("maxPointError", "Maximum Point Error (0=off)", "number", 0, 0, 1000000000, 0.001, Unit: "target", Group: "Quality Gate", Description: "Fail the node when any calibration pair residual exceeds this value; 0 disables the gate. The failing pair index remains worstPairIndex."),
                 new("pairsJson", "Calibration Pairs JSON", "textarea", "[]",
                     Group: "Calibration",
-                    Description: "JSON array of at least 4 objects: {imageX,imageY,worldX,worldY}. Nine well-spread pairs are recommended for stable validation.")
-            ,
-
-
-
-
-
-
-
-                
+                    Description: "JSON array of at least 4 objects: {imageX,imageY,worldX,worldY}. These points are the fit set. Nine well-spread pairs are recommended."),
+                new("scaleCheckJson", "Held-out Scale Checks JSON", "textarea", "[]",
+                    Group: "Scale Check",
+                    Description: "Optional JSON array of held-out segments that are not used to fit the homography: {imageAx,imageAy,imageBx,imageBy,knownLength}. knownLength is in the target unit. Empty keeps the previous fit-only validation. Endpoints that coincide with fit points are reported as reuses-fit-point and do not count as an independent scale check."),
+                new("maxRelativeScaleError", "Max Relative Scale Error (0=off)", "number", 0, 0, 10, 0.0001, Unit: "ratio", Group: "Scale Check", Description: "Fail when any independent held-out length differs from knownLength by more than this fraction. 0 disables the gate. Setting it without an independent held-out pair is an error."),
                 new("minHullAreaRatio", "Min Hull Area Ratio", "number", 0.0001, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
-            "Coordinate-normalized, rank-revealing least-squares planar homography from image coordinates to a named target frame. Requires at least four finite, spatially distributed pairs; reports per-pair residuals and supports optional RMSE and maximum-point-error gates. Singular or poorly conditioned geometry fails deterministically.",
+            "Coordinate-normalized, rank-revealing least-squares planar homography from image coordinates to a named target frame. Requires at least four finite, spatially distributed pairs; reports per-pair residuals, keeps worstPairIndex, and draws each residual as an image-space arrow inside the valid-point hull. Measurements outside that hull are extrapolation. Optional held-out length pairs in scaleCheckJson check scale without refitting those points. Diagnostics include the hull, the extrapolation policy, and the target frame signature (unit, origin, axis angles, handedness). Singular or poorly conditioned geometry fails deterministically. An empty scaleCheckJson leaves the fit and the RMSE/max-point gates unchanged.",
             "builtin",
-            new VisionToolCapabilities(EmitsOverlay: false)),
+            new VisionToolCapabilities(EmitsOverlay: true)),
     ];
 }

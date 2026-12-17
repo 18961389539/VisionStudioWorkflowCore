@@ -43,7 +43,7 @@ public abstract class InspectionNode(string type) : IVisionNodeExecutor
                 case "calibration.gridRectification": run.Grid(gray, image); break;
                 case "match.modelQuality": run.Quality(gray); break;
                 case "defect.glueBead": run.Glue(gray, node.GetBool("closed", false)); break;
-                case "defect.scratch": run.Scratches(gray); break;
+                case "defect.scratch": run.Scratches(gray, node); break;
                 default: run.Scan(gray, Type); break;
             }
         }
@@ -55,15 +55,23 @@ public abstract class InspectionNode(string type) : IVisionNodeExecutor
 internal sealed partial class InspectionRun(NodeExecutionContext context, Dictionary<string, double> p, CancellationToken token)
 {
     private readonly Dictionary<string, VisionValue> output = [];
+    private readonly Dictionary<string, object?> summaryExtra = [];
     private static bool Native => VisionAlgorithmRuntime.SupportsJLVision;
     private int Int(string key) => (int)p[key];
     private void Found(bool found) => output["found"] = VisionValue.Boolean(found);
     private void Image(Mat mat) => output["image"] = VisionValue.Image(VisionImage.Own(mat.Clone()));
-    internal NodeExecutorResult Result() => new(output, new Dictionary<string, object?>
+    internal NodeExecutorResult Result()
     {
-        ["algorithmBackend"] = Native ? "jlvision" : output.ContainsKey("distances") ? "managed" : "opencv",
-        ["found"] = output["found"].Value
-    });
+        var summary = new Dictionary<string, object?>
+        {
+            ["algorithmBackend"] = summaryExtra.TryGetValue("algorithmBackend", out var backend)
+                ? backend
+                : Native ? "jlvision" : output.ContainsKey("distances") ? "managed" : "opencv",
+            ["found"] = output["found"].Value
+        };
+        foreach (var pair in summaryExtra) summary[pair.Key] = pair.Value;
+        return new(output, summary);
+    }
 
     private record struct Edge(double X, double Amplitude, double Score);
     internal void Scan(Mat gray, string type)

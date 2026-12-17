@@ -1,3 +1,4 @@
+using VisionStudio.Abstractions;
 using VisionStudio.Engine.Nodes;
 
 namespace VisionStudio.Api;
@@ -29,7 +30,14 @@ public sealed record CalibrationWizardSolveRequest(
     double MaxPoseViewRms = 0,
     string CameraModel = "pinhole",
     double TelecentricMagnification = 0.2,
-    double TelecentricPixelSizeUm = 3.45);
+    double TelecentricPixelSizeUm = 3.45,
+    CameraWorkingProfile? WorkingProfile = null,
+    string? HeldOutViewIndices = null,
+    double ZoneEdgeRatio = 0.6,
+    double MaxHeldOutEdgeRms = 0,
+    bool CompareCandidates = false,
+    int CoverageGridColumns = 12,
+    int CoverageGridRows = 9);
 
 public sealed record CalibrationWizardPreviewRequest(string CameraId, bool AddIfAccepted = false, string? Label = null);
 

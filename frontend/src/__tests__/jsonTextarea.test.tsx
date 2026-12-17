@@ -32,8 +32,8 @@ describe('JsonTextarea', () => {
 describe('JSON parameter detection', () => {
   it('recognizes JSON fields whose names do not end in Json', () => {
     expect(isJsonParameter('measure.metrology', 'objects')).toBe(true);
-    expect(isJsonParameter('jlvision.worldPlane', 'cameraParameters')).toBe(true);
-    expect(isJsonParameter('jlvision.worldPlane', 'worldPoseJson')).toBe(true);
+    expect(isJsonParameter('jlvision.worldPlaneDirect', 'cameraParameters')).toBe(true);
+    expect(isJsonParameter('jlvision.worldPlaneContour', 'worldPoseJson')).toBe(true);
     expect(isJsonParameter('measure.metrology', 'objectsText')).toBe(false);
   });
 });

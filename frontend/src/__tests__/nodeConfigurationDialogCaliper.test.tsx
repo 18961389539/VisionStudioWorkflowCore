@@ -742,3 +742,41 @@ describe('caliper geometry input guidance', () => {
   });
 
   });
+
+describe('crop mask one-click connection', () => {
+  const measurementCatalog = fallbackCatalog.find(item => item.type === 'measure.caliperLine')!;
+  const cropCatalog = fallbackCatalog.find(item => item.type === 'image.crop')!;
+  const measurementNode: Node = { id: 'measurement', position: { x: 0, y: 0 }, data: {
+    typeKey: measurementCatalog.type, label: '卡尺找线', inputs: measurementCatalog.inputs, parameters: {}
+  } };
+  const cropNode: Node = { id: 'crop', position: { x: 0, y: 0 }, data: {
+    typeKey: cropCatalog.type, label: '非矩形裁剪', inputs: cropCatalog.inputs,
+    parameters: { roi: { type: 'Polygon', points: [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 30, y: 50 }] } }
+  } };
+  const imageNode: Node = { id: 'source', position: { x: 0, y: 0 }, data: { label: '场景图像' } };
+  const baseEdges = [
+    { id: 'crop-image', source: imageNode.id, sourceHandle: 'image', target: cropNode.id, targetHandle: 'image' },
+    { id: 'crop-to-measure', source: cropNode.id, sourceHandle: 'image', target: measurementNode.id, targetHandle: 'image' }
+  ];
+
+  it('asks for confirmation before wiring croppedRoi to an unconnected measurement roi port', async () => {
+    const onConnectCropRoi = vi.fn();
+    const { dialog } = mount({ node: measurementNode, catalogItem: measurementCatalog, nodes: [measurementNode, cropNode, imageNode],
+      edges: baseEdges, onConnectCropRoi });
+    const button = dialog.getByRole('button', { name: '连接 croppedRoi → roi' });
+    fireEvent.click(button);
+    const confirm = await screen.findByRole('button', { name: '确认连接' });
+    expect(onConnectCropRoi).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    expect(onConnectCropRoi).toHaveBeenCalledWith('crop', 'measurement');
+  });
+
+  it('does not offer the one-click wiring when the measurement roi port is already connected', () => {
+    const otherRoiNode: Node = { id: 'other-roi', position: { x: 0, y: 0 }, data: { typeKey: 'roi.transform', label: '其它 ROI', parameters: {} } };
+    const { dialog } = mount({ node: measurementNode, catalogItem: measurementCatalog, nodes: [measurementNode, cropNode, imageNode, otherRoiNode],
+      edges: [...baseEdges, { id: 'other-roi-edge', source: otherRoiNode.id, sourceHandle: 'roi', target: measurementNode.id, targetHandle: 'roi' }],
+      onConnectCropRoi: vi.fn() });
+    expect(dialog.getByText('上游裁剪可能形成伪边缘')).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: '连接 croppedRoi → roi' })).toBeNull();
+  });
+});

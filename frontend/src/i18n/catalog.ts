@@ -42,9 +42,9 @@ const degreeAngleErrorTypes = new Set(['measure.parallelism', 'measure.perpendic
 const pixelLengthOutputs: Record<string, string[]> = {
   'measure.profileFilter': ['cutoff', 'length', 'usableLength', 'actualSampleStep', 'maxObservedInputGap', 'residualPeak', 'wavinessPeak', 'residualRms'],
   'measure.roughness': ['cutoff', 'evaluationLength', 'actualSampleStep', 'maxObservedInputGap', 'ra', 'rq', 'rz', 'rp', 'rv', 'rmax'],
-  'measure.wallThickness': ['centerDistance', 'minThickness', 'maxThickness', 'meanThickness', 'stdDev', 'variation'],
+  'measure.wallThickness': ['centerDistance', 'minThickness', 'maxThickness', 'meanThickness', 'medianThickness', 'p01Thickness', 'p99Thickness', 'stdDev', 'stdThickness', 'thicknessStdDev', 'variation', 'outerRadius', 'innerRadius', 'radialThickness', 'diametralThickness', 'centerOffsetX', 'centerOffsetY', 'rawMinThickness', 'rawMaxThickness', 'rawMeanThickness', 'rawStdThickness', 'innerContourUncertainty', 'outerContourUncertainty', 'samplingUncertainty', 'calibrationUncertainty', 'thicknessUncertainty', 'confidenceInterval95'],
   'measure.lineSpacing': ['distance', 'min', 'max', 'stdDev', 'deviation'],
-  'measure.contourThickness': ['minThickness', 'maxThickness', 'meanThickness', 'stdDev', 'variation'],
+  'measure.contourThickness': ['minThickness', 'maxThickness', 'meanThickness', 'medianThickness', 'p01Thickness', 'p99Thickness', 'stdDev', 'stdThickness', 'thicknessStdDev', 'variation', 'rawMinThickness', 'rawMaxThickness', 'rawMeanThickness', 'rawStdThickness', 'innerContourUncertainty', 'outerContourUncertainty', 'samplingUncertainty', 'calibrationUncertainty', 'thicknessUncertainty', 'confidenceInterval95'],
   'measure.blobs': ['x', 'y', 'radius'],
   'region.properties': ['perimeter', 'rectWidth', 'rectHeight', 'equivalentDiameter'],
   'contour.properties': ['perimeter', 'equivalentDiameter']

@@ -666,12 +666,13 @@ public sealed class Batch5PrecisionNodeTests
         // 轮廓透传 + pose 输出。
         Assert.Equal(contours.Count, result.Outputs["contours"].Require<IReadOnlyList<VisionContour>>("contours").Count);
 
-        // 退化（点数 < 5）与空列表 ⇒ 参数/数据错误。
+        // 退化（点数 < 5）返回结构化失败与稳定 reason；空列表仍是参数错误。
         var sparse = new VisionContour(0, [new(0, 0), new(1, 0), new(1, 1), new(0, 1)], -1, false, 1, 4, 0.7,
             new VisionRectangle2D(0, 0, 1, 1), new VisionCircle(0.5, 0.5, 0.7));
-        var degenerate = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await Run(new FitEllipseNode(), ContourInputs([sparse]), """{}"""));
-        Assert.Contains("at least 5", degenerate.Message);
+        var degenerate = await Run(new FitEllipseNode(), ContourInputs([sparse]), """{}""");
+        Assert.False(degenerate.Outputs["found"].Require<bool>("found"));
+        Assert.Equal("insufficient-points", degenerate.Outputs["reason"].Require<string>("reason"));
+        Assert.Equal("fail", degenerate.Outputs["evaluationState"].Require<string>("evaluationState"));
 
         var empty = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await Run(new FitEllipseNode(), new Dictionary<string, VisionValue> { ["contours"] = VisionValue.Contours([]) }, """{}"""));

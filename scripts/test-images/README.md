@@ -22,6 +22,7 @@ python ./scripts/test-images/gen2_images.py
 
 ## 说明
 
-- `gen1_*`、`gen2_*`、`gen3_*` 分别对应后续追加的三批图片；第一批基础夹具（标准棋盘格、基准表面、模板轮廓等）作为固定素材保留，不由这些脚本重建。
+- `gen1_*`、`gen2_*`、`gen3_*`、`gen4_*` 分别对应后续追加的四批图片；第一批基础夹具（标准棋盘格、基准表面、模板轮廓等）作为固定素材保留，不由这些脚本重建。
+- `gen4_images.py` 只生成 ChArUco 边界回放样本（镜面反光、局部遮挡、倾斜小板）；同一批图片的 SHA-256 记录在 `samples/test_images/charuco-replay-manifest.json`，供 `image.load` 的 `pathMode=manifest` 按顺序回放并核验内容未被替换。
 - `_work/` 只存放条码底图等中间产物，已加入 `.gitignore`。
 - 重新生成后请运行 `TestImageDatasetTests`。若新增、删除或重命名了图片，必须同步更新 `samples/test_images/manifest.json`，否则数据集校验会失败。

@@ -27,7 +27,7 @@ export function imageFrameChanges(node: Node | undefined) {
 
   // 旧目录/旧节点数据没有 frames 时的兼容回退（迁移期保留）。
   const parameters = data?.parameters;
-  return legacyFrameChangingNodeTypes.has(type) || type === 'jlvision.worldplane'
+  return legacyFrameChangingNodeTypes.has(type) || ['jlvision.worldplane', 'jlvision.worldplanedirect', 'jlvision.worldplaneapply'].includes(type)
     || type === 'jlvision.restoration' && ['psfMotion', 'psfDefocus'].includes(String(parameters?.operator))
     || type === 'jlvision.imageop'
     && ['cropPart', 'cropRectangle2', 'cropDomainRel', 'rotateImage', 'zoomImageFactor', 'addBorder', 'changeFormat']

@@ -179,13 +179,28 @@ public sealed class JlVisionAdvancedIntegrationTests
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid()+".dxf");
         try
         {
-            await Run(new JLVisionDxfNode(), new { @operator = "write", path }, new() { ["contours"] = VisionValue.Contours([Rectangle()]) });
-            await Assert.ThrowsAsync<IOException>(() => Run(new JLVisionDxfNode(), new { @operator = "write", path }, new() { ["contours"] = VisionValue.Contours([Rectangle()]) }));
-            var result = await Run(new JLVisionDxfNode(), new { @operator = "read", path });
+            var exported = await Run(new JLVisionDxfExportNode(), new { path }, new() { ["contours"] = VisionValue.Contours([Rectangle()]) });
+            Assert.Equal("written", exported.Outputs["status"].Require<string>("status"));
+            Assert.False(exported.Outputs.ContainsKey("importSummary"));
+            await Assert.ThrowsAsync<IOException>(() => Run(new JLVisionDxfExportNode(), new { path }, new() { ["contours"] = VisionValue.Contours([Rectangle()]) }));
+            var result = await Run(new JLVisionDxfImportNode(), new { path });
             var contours = result.Outputs["contours"].Require<IReadOnlyList<VisionContour>>("contours");
             Assert.NotEmpty(contours); Assert.Contains(contours.SelectMany(c => c.Points), p => Math.Abs(p.X - 15.25) < .001);
         }
         finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Dxf_LegacyAliasDispatchesByOperator()
+    {
+        var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
+        try
+        {
+            await Run(new JLVisionDxfNode(),new{@operator="write",path},new(){["contours"]=VisionValue.Contours([Rectangle()])});
+            var result=await Run(new JLVisionDxfNode(),new{@operator="read",path});
+            Assert.NotEmpty(result.Outputs["contours"].Require<IReadOnlyList<VisionContour>>("contours"));
+        }
+        finally{if(File.Exists(path))File.Delete(path);}
     }
 
     [Fact]
@@ -194,8 +209,8 @@ public sealed class JlVisionAdvancedIntegrationTests
         var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
         try
         {
-            await Run(new JLVisionDxfNode(),new{@operator="write",path},new(){["contours"]=VisionValue.Contours([Rectangle()])});
-            var result=await Run(new JLVisionDxfNode(),new{@operator="read",path,scale=2,flipY=true,offsetX=3,offsetY=-4,unit="mm"});
+            await Run(new JLVisionDxfExportNode(),new{path},new(){["contours"]=VisionValue.Contours([Rectangle()])});
+            var result=await Run(new JLVisionDxfImportNode(),new{path,scale=2,flipY=true,offsetX=3,offsetY=-4,unit="mm"});
             try
             {
                 var points=result.Outputs["contours"].Require<IReadOnlyList<VisionContour>>("contours").SelectMany(c=>c.Points).ToArray();
@@ -221,7 +236,7 @@ public sealed class JlVisionAdvancedIntegrationTests
         try
         {
             await File.WriteAllTextAsync(path,contents);
-            var result=await Run(new JLVisionDxfNode(),new{@operator="read",path});
+            var result=await Run(new JLVisionDxfImportNode(),new{path});
             Assert.Equal(0L,result.Outputs["count"].Require<long>("count"));
             Assert.False(result.Outputs["found"].Require<bool>("found"));
             Assert.Equal("empty-file",result.Outputs["status"].Require<string>("status"));
@@ -240,7 +255,7 @@ public sealed class JlVisionAdvancedIntegrationTests
         try
         {
             await File.WriteAllTextAsync(path,contents);
-            var error=await Assert.ThrowsAsync<InvalidDataException>(()=>Run(new JLVisionDxfNode(),new{@operator="read",path}));
+            var error=await Assert.ThrowsAsync<InvalidDataException>(()=>Run(new JLVisionDxfImportNode(),new{path}));
             Assert.StartsWith("jlvision.dxf.corruptFile:",error.Message);
         }
         finally{File.Delete(path);}
@@ -253,7 +268,7 @@ public sealed class JlVisionAdvancedIntegrationTests
     {
         var contour=Rectangle() with{Unit=unit};
         var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
-        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionDxfNode(),new{@operator="write",path},new(){["contours"]=VisionValue.Contours([contour])}));
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionDxfExportNode(),new{path},new(){["contours"]=VisionValue.Contours([contour])}));
         Assert.Contains("jlvision.dxf.unknownUnit",error.Message);
         Assert.False(File.Exists(path));
     }
@@ -262,7 +277,7 @@ public sealed class JlVisionAdvancedIntegrationTests
     public async Task Dxf_UnknownUnitOnLaterContourIsRejectedBeforeMixedUnitCheck()
     {
         var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
-        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionDxfNode(),new{@operator="write",path},new(){["contours"]=VisionValue.Contours([Rectangle() with{Unit="mm"},Rectangle() with{Unit="furlongs"}])}));
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionDxfExportNode(),new{path},new(){["contours"]=VisionValue.Contours([Rectangle() with{Unit="mm"},Rectangle() with{Unit="furlongs"}])}));
         Assert.Contains("jlvision.dxf.unknownUnit",error.Message); Assert.Contains("contour[1]",error.Message);
         Assert.False(File.Exists(path));
     }
@@ -271,7 +286,7 @@ public sealed class JlVisionAdvancedIntegrationTests
     public async Task Dxf_MixedExportUnitsAreRejectedBeforeWriting()
     {
         var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".dxf");
-        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionDxfNode(),new{@operator="write",path},new(){["contours"]=VisionValue.Contours([Rectangle() with{Unit="mm"},Rectangle() with{Unit="cm"}])}));
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>Run(new JLVisionDxfExportNode(),new{path},new(){["contours"]=VisionValue.Contours([Rectangle() with{Unit="mm"},Rectangle() with{Unit="cm"}])}));
         Assert.Contains("jlvision.dxf.mixedUnits",error.Message);
         Assert.False(File.Exists(path));
     }
@@ -405,14 +420,20 @@ public sealed class JlVisionAdvancedIntegrationTests
     }
 
     [Theory]
-    [InlineData("image")]
+    [InlineData("direct")]
     [InlineData("map")]
     [InlineData("contour")]
     public async Task WorldPlane_UsesCameraAndPlaneCalibration(string operation)
     {
         using var image = VisionImage.Own(new Mat(96, 96, MatType.CV_8UC1, Scalar.All(100)));
         var camera = JsonSerializer.Serialize(new object[] { "area_scan_polynomial", .006, 0, 0, 0, 0, 0, .00001, .00001, 48, 48, 96, 96 });
-        var result = await Run(new JLVisionWorldPlaneNode(), new { @operator = operation, cameraParameters = camera, worldPoseJson = "[0,0,0.1,0,0,0,0]", width = 32, height = 32 },
+        IVisionNodeExecutor executor = operation switch
+        {
+            "map" => new JLVisionWorldPlaneMapNode(),
+            "contour" => new JLVisionWorldPlaneContourNode(),
+            _ => new JLVisionWorldPlaneDirectNode()
+        };
+        var result = await Run(executor, new { cameraParameters = camera, worldPoseJson = "[0,0,0.1,0,0,0,0]", width = 32, height = 32 },
             new() { ["image"] = VisionValue.Image(image), ["contours"] = VisionValue.Contours([Rectangle()]) });
         try
         {
@@ -422,8 +443,21 @@ public sealed class JlVisionAdvancedIntegrationTests
                 var contour = result.Outputs["contours"].Require<IReadOnlyList<VisionContour>>("contours")[0];
                 Assert.Equal("mm", contour.Unit); Assert.Equal((15.25 - 48) / 6, contour.Points[0].X, 5);
                 Assert.Equal((20.75 - 48) / 6, contour.Points[0].Y, 5);
+                Assert.Equal("world:advanced:plane:mm", contour.CoordinateFrame);
             }
-            else Assert.Equal(32, result.Outputs[operation == "map" ? "mapRows" : "image"].Require<VisionImage>("image").Width);
+            else if (operation == "map")
+            {
+                var reference = result.Outputs["mapRef"].Require<VisionPlaneMap>("mapRef");
+                Assert.Equal(32, reference.Width); Assert.Equal(32, reference.Height);
+                Assert.Equal(32, result.Outputs["mapRows"].Require<VisionImage>("mapRows").Width);
+                Assert.Equal(32, result.Outputs["mapColumns"].Require<VisionImage>("mapColumns").Height);
+                Assert.Contains("\"Width\":32", reference.Contract);
+            }
+            else
+            {
+                Assert.Equal(32, result.Outputs["image"].Require<VisionImage>("image").Width);
+                Assert.Equal(32, result.Outputs["validMask"].Require<VisionImage>("validMask").Width);
+            }
         }
         finally { Release(result); }
     }
@@ -474,13 +508,12 @@ public sealed class JlVisionAdvancedIntegrationTests
         using var image = VisionImage.Own(new Mat(96, 96, MatType.CV_8UC1, Scalar.All(100)));
         Cv2.Rectangle(image.Mat, new Rect(52, 52, 20, 20), Scalar.All(200), -1);
         var camera = JsonSerializer.Serialize(new object[] { "area_scan_polynomial", .006, 0, 0, 0, 0, 0, .00001, .00001, 48, 48, 96, 96 });
-        var settings = new Dictionary<string, object> { ["operator"] = "map", ["cameraParameters"] = camera, ["worldPoseJson"] = "[0,0,0.1,0,0,0,0]", ["width"] = 32, ["height"] = 32 };
-        var map = await Run(new JLVisionWorldPlaneNode(), settings, new() { ["image"] = VisionValue.Image(image) });
+        var settings = new Dictionary<string, object> { ["cameraParameters"] = camera, ["worldPoseJson"] = "[0,0,0.1,0,0,0,0]", ["width"] = 32, ["height"] = 32 };
+        var map = await Run(new JLVisionWorldPlaneMapNode(), settings, new() { ["image"] = VisionValue.Image(image) });
         try
         {
-            var applied = await Run(new JLVisionWorldPlaneNode(), new { @operator = "applyMap" }, new() { ["image"] = VisionValue.Image(image), ["mapRows"] = map.Outputs["mapRows"], ["mapColumns"] = map.Outputs["mapColumns"], ["mapInfo"] = map.Outputs["mapInfo"] });
-            settings["operator"] = "image";
-            var direct = await Run(new JLVisionWorldPlaneNode(), settings, new() { ["image"] = VisionValue.Image(image) });
+            var applied = await Run(new JLVisionWorldPlaneApplyNode(), new { }, new() { ["image"] = VisionValue.Image(image), ["mapRef"] = map.Outputs["mapRef"] });
+            var direct = await Run(new JLVisionWorldPlaneDirectNode(), settings, new() { ["image"] = VisionValue.Image(image) });
             try { Assert.InRange(Cv2.Norm(applied.Outputs["image"].Require<VisionImage>("image").Mat, direct.Outputs["image"].Require<VisionImage>("image").Mat, NormTypes.INF), 0, 1); }
             finally { Release(applied); Release(direct); }
         }
@@ -494,8 +527,51 @@ public sealed class JlVisionAdvancedIntegrationTests
         var camera = JsonSerializer.Serialize(new object[] { "area_scan_polynomial", .006, 0, 0, 0, 0, 0, .00001, .00001, 48, 48, 96, 96 });
         var settings = new Dictionary<string, object>
         {
-            ["operator"] = "map", ["cameraParameters"] = camera, ["worldPoseJson"] = "[0,0,0.1,0,0,0,0]", ["width"] = 32, ["height"] = 32
+            ["cameraParameters"] = camera, ["worldPoseJson"] = "[0,0,0.1,0,0,0,0]", ["width"] = 32, ["height"] = 32
         };
+        var map = await Run(new JLVisionWorldPlaneMapNode(), settings, new() { ["image"] = VisionValue.Image(image) });
+        try
+        {
+            var applied = await Run(new JLVisionWorldPlaneApplyNode(), new { }, new()
+            {
+                ["image"] = VisionValue.Image(image),
+                ["mapRef"] = map.Outputs["mapRef"],
+                ["calibration"] = VisionValue.String(camera)
+            });
+            try
+            {
+                Assert.True(applied.Outputs["validPixelCount"].Require<long>("validPixelCount") > 0);
+                Assert.True(applied.Outputs["invalidPixelCount"].Require<long>("invalidPixelCount") >= 0);
+            }
+            finally { Release(applied); }
+        }
+        finally { Release(map); }
+    }
+
+    [Fact]
+    public async Task WorldMap_ApplyRejectsATamperedMapReference()
+    {
+        using var image = VisionImage.Own(new Mat(96, 96, MatType.CV_8UC1, Scalar.All(100)));
+        var camera = JsonSerializer.Serialize(new object[] { "area_scan_polynomial", .006, 0, 0, 0, 0, 0, .00001, .00001, 48, 48, 96, 96 });
+        var map = await Run(new JLVisionWorldPlaneMapNode(), new { cameraParameters = camera, worldPoseJson = "[0,0,0.1,0,0,0,0]", width = 32, height = 32 },
+            new() { ["image"] = VisionValue.Image(image) });
+        try
+        {
+            var reference = map.Outputs["mapRef"].Require<VisionPlaneMap>("mapRef");
+            var tampered = new VisionPlaneMap(reference.Rows, reference.Columns, reference.Contract.Replace("\"Width\":32", "\"Width\":16"));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new JLVisionWorldPlaneApplyNode(), new { },
+                new() { ["image"] = VisionValue.Image(image), ["mapRef"] = VisionValue.PlaneMap(tampered) }));
+            Assert.Contains("mapRef", error.Message);
+        }
+        finally { Release(map); }
+    }
+
+    [Fact]
+    public async Task LegacyWorldPlaneAlias_StillAppliesThreePortMapByOperator()
+    {
+        using var image = VisionImage.Own(new Mat(96, 96, MatType.CV_8UC1, Scalar.All(100)));
+        var camera = JsonSerializer.Serialize(new object[] { "area_scan_polynomial", .006, 0, 0, 0, 0, 0, .00001, .00001, 48, 48, 96, 96 });
+        var settings = new Dictionary<string, object> { ["operator"] = "map", ["cameraParameters"] = camera, ["worldPoseJson"] = "[0,0,0.1,0,0,0,0]", ["width"] = 32, ["height"] = 32 };
         var map = await Run(new JLVisionWorldPlaneNode(), settings, new() { ["image"] = VisionValue.Image(image) });
         try
         {
@@ -504,14 +580,9 @@ public sealed class JlVisionAdvancedIntegrationTests
                 ["image"] = VisionValue.Image(image),
                 ["mapRows"] = map.Outputs["mapRows"],
                 ["mapColumns"] = map.Outputs["mapColumns"],
-                ["mapInfo"] = map.Outputs["mapInfo"],
-                ["calibration"] = VisionValue.String(camera)
+                ["mapInfo"] = map.Outputs["mapInfo"]
             });
-            try
-            {
-                Assert.True(applied.Outputs["validPixelCount"].Require<long>("validPixelCount") > 0);
-                Assert.True(applied.Outputs["invalidPixelCount"].Require<long>("invalidPixelCount") >= 0);
-            }
+            try { Assert.Equal(32, applied.Outputs["image"].Require<VisionImage>("image").Width); }
             finally { Release(applied); }
         }
         finally { Release(map); }
@@ -545,13 +616,21 @@ public sealed class JlVisionAdvancedIntegrationTests
     [Theory]
     [InlineData("geometry.intersections", "lineCircle", "line")]
     [InlineData("geometry.intersections", "circles", "circle")]
-    [InlineData("jlvision.dxf", "write", "contours")]
-    [InlineData("jlvision.worldPlane", "contour", "contours")]
+    [InlineData("jlvision.dxfExport", "", "contours")]
+    [InlineData("jlvision.worldPlaneContour", "", "contours")]
+    [InlineData("jlvision.worldPlaneMap", "", "image")]
     [InlineData("jlvision.restoration", "wiener", "image")]
     public void Compiler_RejectsMissingOperationSpecificInputs(string type, string operation, string required)
     {
         var registry = new VisionNodeRegistry();
-        IVisionNodeExecutor executor = type switch { "geometry.intersections" => new JLVisionIntersectionsNode(), "jlvision.dxf" => new JLVisionDxfNode(), "jlvision.worldPlane" => new JLVisionWorldPlaneNode(), _ => new JLVisionRestorationNode() };
+        IVisionNodeExecutor executor = type switch
+        {
+            "geometry.intersections" => new JLVisionIntersectionsNode(),
+            "jlvision.dxfExport" => new JLVisionDxfExportNode(),
+            "jlvision.worldPlaneContour" => new JLVisionWorldPlaneContourNode(),
+            "jlvision.worldPlaneMap" => new JLVisionWorldPlaneMapNode(),
+            _ => new JLVisionRestorationNode()
+        };
         registry.Register(BuiltInNodeCatalog.Items.Single(i => i.Type == type), executor, "test");
         var definition = Node(executor, new { @operator = operation });
         var error = Assert.Throws<InvalidOperationException>(() => new VisionWorkflowCompiler(registry).Compile(new("required", "required", [definition], [])));

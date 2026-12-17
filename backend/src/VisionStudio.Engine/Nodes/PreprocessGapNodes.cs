@@ -269,6 +269,7 @@ public sealed class PolarUnwrapNode : IVisionNodeExecutor
     }
 }
 
+/// <summary>双边滤波别名执行器：旧类型 image.bilateral 在加载期迁移为 image.filter(method=bilateral)。</summary>
 public sealed class BilateralFilterNode : IVisionNodeExecutor
 {
     public string Type => "image.bilateral";
@@ -278,38 +279,50 @@ public sealed class BilateralFilterNode : IVisionNodeExecutor
         cancellationToken.ThrowIfCancellationRequested();
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
+        return ValueTask.FromResult(BilateralFilter.Execute(context, node, Type, cancellationToken));
+    }
+}
+
+/// <summary>双边滤波实现：image.filter(method=bilateral) 与历史别名 image.bilateral 共用。</summary>
+internal static class BilateralFilter
+{
+    public static NodeExecutorResult Execute(NodeExecutionContext context, NodeDefinition node, string nodeType, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (node is null) throw new InvalidOperationException(nodeType + " requires a node definition.");
+        if (context is null) throw new ArgumentNullException(nameof(context));
 
         var source = context.RequireImage("image");
         var sourceMat = source.Mat;
-        if (sourceMat.Empty()) throw new InvalidOperationException("image.bilateral requires a non-empty image.");
+        if (sourceMat.Empty()) throw new InvalidOperationException(nodeType + " requires a non-empty image.");
         if (sourceMat.Depth() != MatType.CV_8U)
-            throw new InvalidOperationException("image.bilateral requires an 8-bit image; convert 16-bit sources with image.depthScale first.");
+            throw new InvalidOperationException(nodeType + " requires an 8-bit image; convert 16-bit sources with image.depthScale first.");
         if (sourceMat.Channels() is not (1 or 3))
-            throw new InvalidOperationException($"image.bilateral supports 1 or 3 channel images; received {sourceMat.Channels()}.");
+            throw new InvalidOperationException($"{nodeType} supports 1 or 3 channel images; received {sourceMat.Channels()}.");
 
         var requestedDiameter = node.GetInt("diameter", 0);
         var diameter = requestedDiameter;
-        if (diameter is < 0 or > 31) throw new InvalidOperationException("image.bilateral diameter must be within 0..31 (0=auto).");
+        if (diameter is < 0 or > 31) throw new InvalidOperationException($"{nodeType} diameter must be within 0..31 (0=auto).");
         var sigmaColor = node.GetDouble("sigmaColor", 25);
         var sigmaSpace = node.GetDouble("sigmaSpace", 25);
         if (!double.IsFinite(sigmaColor) || sigmaColor is < 1 or > 500)
-            throw new InvalidOperationException("image.bilateral sigmaColor must be within 1..500.");
+            throw new InvalidOperationException($"{nodeType} sigmaColor must be within 1..500.");
         if (!double.IsFinite(sigmaSpace) || sigmaSpace is < 1 or > 500)
-            throw new InvalidOperationException("image.bilateral sigmaSpace must be within 1..500.");
+            throw new InvalidOperationException($"{nodeType} sigmaSpace must be within 1..500.");
         if (diameter == 0) diameter = sigmaSpace >= 50 ? 9 : 5;
         var maxPixels = node.GetInt("maxPixels", 64_000_000);
         if (maxPixels is < 1000 or > 500_000_000)
-            throw new InvalidOperationException("image.bilateral maxPixels must be within 1000..500000000.");
+            throw new InvalidOperationException($"{nodeType} maxPixels must be within 1000..500000000.");
         var totalInputPixels = (long)sourceMat.Width * sourceMat.Height;
         if (totalInputPixels > maxPixels)
             throw new InvalidOperationException(
-                $"image.bilateral.pixelBudgetExceeded: image is {sourceMat.Width}x{sourceMat.Height} ({totalInputPixels} px), above maxPixels={maxPixels}.");
+                $"{nodeType}.pixelBudgetExceeded: image is {sourceMat.Width}x{sourceMat.Height} ({totalInputPixels} px), above maxPixels={maxPixels}.");
 
         var roi = context.TryGetValue("roi", out var roiValue) ? roiValue.Require<VisionRoi>("roi") : node.GetRoi();
         using var mask = roi?.BuildMask(sourceMat.Size(), cancellationToken);
         var roiStats = PreprocessP1Diagnostics.Roi(mask, sourceMat.Size());
         if (roiStats.Count <= 0)
-            throw new InvalidOperationException("image.bilateral ROI selects no pixels.");
+            throw new InvalidOperationException($"{nodeType} ROI selects no pixels.");
         var totalPixels = totalInputPixels;
         var roiOutsidePixels = totalPixels - roiStats.Count;
         var effectiveNeighborhoodWidth = Math.Min(diameter, sourceMat.Width);
@@ -339,14 +352,14 @@ public sealed class BilateralFilterNode : IVisionNodeExecutor
             output = PreprocessEnhancementAlgorithms.Bilateral(sourceMat, mask, diameter, sigmaColor, sigmaSpace, cancellationToken, filterRegion);
             var image = VisionImage.Own(output);
             output = null;
-            return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
+            return NodeOutputContracts.CreateOwnedResult(image, () =>
             {
                 var qualityFields = qualityBefore is { } before
                     ? PreprocessP1Diagnostics.QualityDeltaFields(before,
                         PreprocessP1Diagnostics.MeasureQuality(image.Mat, mask, cancellationToken),
                         roi is null ? "full image" : "ROI pixels")
                     : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
-                var diagnostics = PreprocessP1Diagnostics.Diagnostics(Type, "bilateral",
+                var diagnostics = PreprocessP1Diagnostics.Diagnostics(nodeType, "bilateral",
                     [
                         .. PreprocessP1Diagnostics.DepthFields(sourceMat, image.Mat, null, 1d),
                         .. qualityFields,
@@ -385,7 +398,7 @@ public sealed class BilateralFilterNode : IVisionNodeExecutor
                         ["channels"] = image.Mat.Channels(), ["algorithmBackend"] = "opencv",
                         ["diagnostics"] = diagnostics
                     });
-            }, cancellationToken));
+            }, cancellationToken);
         }
         finally
         {

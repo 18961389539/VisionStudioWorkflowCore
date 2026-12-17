@@ -93,12 +93,12 @@ public sealed class Doc01P1ContractTests
                 mat.Set(y, x, (byte)((x * 3 + y * 2) % 256));
         var fullImage = Image(mat.Clone());
         var roiImage = Image(mat.Clone());
-        var full = await new BilateralFilterNode().ExecuteAsync(
-            Ctx(new() { ["image"] = VisionValue.Image(fullImage) }), Def("image.bilateral"), CancellationToken.None);
+        var full = await new ImageFilterNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(fullImage) }), Def("image.filter", """{"method":"bilateral"}"""), CancellationToken.None);
         var roi = new VisionRoi(VisionRoiType.Rectangle, 20, 20, 30, 30);
-        var masked = await new BilateralFilterNode().ExecuteAsync(
+        var masked = await new ImageFilterNode().ExecuteAsync(
             Ctx(new() { ["image"] = VisionValue.Image(roiImage), ["roi"] = VisionValue.Roi(roi) }),
-            Def("image.bilateral"), CancellationToken.None);
+            Def("image.filter", """{"method":"bilateral"}"""), CancellationToken.None);
 
         var fullMat = full.Outputs["image"].Require<VisionImage>("image").Mat;
         var maskedMat = masked.Outputs["image"].Require<VisionImage>("image").Mat;

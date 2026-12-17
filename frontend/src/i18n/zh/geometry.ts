@@ -12,6 +12,7 @@ export const categories: Record<string, string> = {
 };
 
 export const parameterGroups: Record<string, string> = {
+  Optics: '光学',
 };
 
 export const portNames: Record<string, string> = {

@@ -76,10 +76,10 @@ internal sealed partial class SurfaceRun
         if (Native)
         {
             using var input = JlContourCodec.ToNative(contours);
-            using var merged = type switch
+            using var merged = mode switch
             {
-                "contour.mergeLinear" => input.UnionCollinearContoursXld(gap, 1, p["shift"], p["angle"] * Math.PI / 180, "attr_keep"),
-                "contour.mergeCircular" => input.UnionCocircularContoursXld(0.5, 0.1, 0.5, gap, p["radiusTolerance"], p["centerTolerance"], "false", 1),
+                "linear" => input.UnionCollinearContoursXld(gap, 1, p["shift"], p["angle"] * Math.PI / 180, "attr_keep"),
+                "circular" => input.UnionCocircularContoursXld(0.5, 0.1, 0.5, gap, p["radiusTolerance"], p["centerTolerance"], "false", 1),
                 _ => input.UnionAdjacentContoursXld(gap, 1, "attr_keep")
             };
             return Curves(JlContourCodec.FromNative(merged, token).Select(c => c with { CoordinateFrame = contours[0].CoordinateFrame }).ToArray());
@@ -124,8 +124,8 @@ internal sealed partial class SurfaceRun
 
     private bool Compatible(List<VisionPoint2D> a, List<VisionPoint2D> b)
     {
-        if (type == "contour.repair") return true;
-        if (type == "contour.mergeCircular")
+        if (mode == "repair") return true;
+        if (mode == "circular")
         {
             if (Circle(a) is not { } ca || Circle(b) is not { } cb) return false;
             return Math.Abs(ca.Radius-cb.Radius) <= p["radiusTolerance"] &&

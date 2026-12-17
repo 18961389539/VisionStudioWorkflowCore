@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fallbackCatalogRaw, makeDefaultParameters } from '../domain/catalog';
 import { contourThicknessDemo } from '../demos';
 import { localizeCatalog } from '../i18n/catalog';
-import { configurationIssues } from '../editor/nodeConfigurationState';
+import { configurationIssues, hydrateNodeParameters } from '../editor/nodeConfigurationState';
 import { searchTools } from '../editor/toolboxModel';
 import { validateWorkflow } from '../domain/validation';
 
@@ -24,6 +24,13 @@ describe('real contour thickness', () => {
     expect(item.inputs.find(port => port.name === 'innerContours')?.label).toBe('内轮廓');
     for (const name of ['minThickness', 'meanThickness', 'maxThickness', 'withinTolerance', 'minLine'])
       expect(item.outputs.find(port => port.name === name)?.required).toBe(false);
+  });
+
+  it('maps the legacy measurementMode into thicknessMethod when hydrating old workflows', () => {
+    expect(hydrateNodeParameters({ measurementMode: 'innernormal' }, raw, defaults).thicknessMethod).toBe('normal');
+    expect(hydrateNodeParameters({ measurementMode: 'shortest' }, raw, defaults).thicknessMethod).toBe('minimumDistance');
+    expect(hydrateNodeParameters({ measurementMode: 'innernormal', thicknessMethod: 'radial' }, raw, defaults)
+      .thicknessMethod).toBe('radial');
   });
 
   it('rejects inverted tolerance bounds and fractional sample budgets', () => {

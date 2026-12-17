@@ -12,8 +12,11 @@ describe('operation dependent input requirements', () => {
     ['jlvision.restoration', 'wiener', 'filteredImage', true],
     ['jlvision.segmentation', 'watershedsMarker', 'markers', true],
     ['jlvision.segmentation', 'watersheds', 'markers', false],
-    ['jlvision.worldPlane', 'applyMap', 'mapRows', true],
-    ['jlvision.worldPlane', 'applyMap', 'mapColumns', true],
+    ['jlvision.worldPlaneApply', '', 'mapRef', true],
+    ['jlvision.worldPlaneApply', '', 'image', true],
+    ['jlvision.worldPlaneDirect', '', 'image', true],
+    ['jlvision.worldPlaneMap', '', 'image', true],
+    ['jlvision.worldPlaneContour', '', 'contours', true],
     ['jlvision.imageOp', 'compose3', 'image3', true],
     ['jlvision.imageOp', 'abs', 'image3', false],
   ])('%s/%s requires %s: %s', (type, operator, portName, required) => {
@@ -46,7 +49,8 @@ describe('operation dependent input requirements', () => {
 
   it('localizes all new node ports', () => {
     const types = new Set(['jlvision.featureExtract', 'jlvision.segmentation', 'jlvision.regionAnalysis', 'measure.fitRectangle',
-      'geometry.intersections', 'jlvision.dxf', 'jlvision.worldPlane', 'jlvision.restoration', 'jlvision.surface']);
+      'geometry.intersections', 'jlvision.dxfImport', 'jlvision.dxfExport', 'jlvision.worldPlaneDirect',
+      'jlvision.worldPlaneMap', 'jlvision.worldPlaneApply', 'jlvision.worldPlaneContour', 'jlvision.restoration', 'jlvision.surface']);
     for (const item of localizeCatalog(fallbackCatalogRaw).filter(n => types.has(n.type)))
       for (const port of [...item.inputs, ...item.outputs]) expect(port.label, `${item.type}.${port.name}`).toMatch(/[\u3400-\u9fff]/);
   });

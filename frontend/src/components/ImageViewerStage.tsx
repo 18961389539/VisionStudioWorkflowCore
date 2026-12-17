@@ -8,10 +8,11 @@ import type { RefObject } from 'react';
 import type Konva from 'konva';
 import { Circle, Group, Image as KonvaImage, Layer, Line, Stage, Text } from 'react-konva';
 import { Button } from 'antd';
+import type { CropGuide } from '../domain/cropGuide';
 import type { VisionOverlay, VisionRoi, VisionRoiBrushStroke } from '../domain/types';
-import { BrushRoiShape, CaliperDiagnosticShape, MeasurementGeometryShape, OverlayShape, RoiHandles, RoiShape } from './imageViewerUtils';
+import { BrushRoiShape, CaliperDiagnosticShape, CropGuideShape, MeasurementGeometryShape, OverlayShape, RoiHandles, RoiShape } from './imageViewerUtils';
 import type { MeasurementGeometry } from './imageViewerUtils';
-import type { CaliperDiagnosticSelection, CircleDrawMode, Point, ToolMode, ViewState } from './imageViewerTypes';
+import type { CaliperDiagnosticSelection, CircleDrawMode, Point, ToolMode, ValidMaskOverlay, ViewState } from './imageViewerTypes';
 
 export function ImageViewerStage({
   hostRef,
@@ -29,6 +30,8 @@ export function ImageViewerStage({
   emptyHint,
   emptyAction,
   showOverlay,
+  cropGuide,
+  validMaskOverlay,
   visibleOverlays,
   measurementGeometry,
   measurementDraft,
@@ -71,6 +74,8 @@ export function ImageViewerStage({
   emptyHint: string;
   emptyAction?: { label: string; onClick: () => void; disabled?: boolean; title?: string };
   showOverlay: boolean;
+  cropGuide?: CropGuide;
+  validMaskOverlay?: ValidMaskOverlay;
   visibleOverlays: VisionOverlay[];
   measurementGeometry?: MeasurementGeometry;
   measurementDraft?: MeasurementGeometry;
@@ -128,6 +133,13 @@ export function ImageViewerStage({
               {image && <KonvaImage image={image} width={imageWidth} height={imageHeight} listening={false} />}
             </Group>
           </Layer>
+          {/* 1.5 去畸变有效区：无效像素高亮层，位于底图之上、结果覆盖层之下 */}
+          {validMaskOverlay?.image && <Layer listening={false}>
+            <Group x={view.x} y={view.y} scaleX={view.scale} scaleY={view.scale}>
+              <KonvaImage image={validMaskOverlay.image} width={validMaskOverlay.width || imageWidth}
+                height={validMaskOverlay.height || imageHeight} listening={false} />
+            </Group>
+          </Layer>}
           {/* 2. 运行结果覆盖层：受「显示覆盖层」开关与节点筛选控制 */}
           <Layer>
             <Group x={view.x} y={view.y} scaleX={view.scale} scaleY={view.scale}>
@@ -151,6 +163,12 @@ export function ImageViewerStage({
                     fill="#fa8c16" fontSize={12 / view.scale} />
                 </Group>)}
               </Group>}
+            </Group>
+          </Layer>}
+          {/* 3.5 裁剪引导：实际裁剪框、越界/补边区域与请求 ROI 叠在同一图像坐标下 */}
+          {cropGuide && <Layer>
+            <Group x={view.x} y={view.y} scaleX={view.scale} scaleY={view.scale}>
+              <CropGuideShape guide={cropGuide} scale={view.scale} imageWidth={imageWidth} imageHeight={imageHeight} />
             </Group>
           </Layer>}
           {/* 4. 诊断光标与候选：压在搜索几何之上，保证拾取时看得见 */}
@@ -189,6 +207,9 @@ export function ImageViewerStage({
           </Layer>
         </Stage>
       )}
+      {validMaskOverlay?.label && <div data-testid="valid-mask-overlay-badge" style={{ position: 'absolute', left: 8, top: 8, zIndex: 3,
+        padding: '2px 8px', borderRadius: 4, fontSize: 12, lineHeight: '18px', color: '#fff', background: 'rgba(0, 0, 0, 0.58)',
+        pointerEvents: 'none', whiteSpace: 'nowrap' }}>{validMaskOverlay.label}</div>}
       {loading && <div className="viewer-loading">运行中…</div>}
     </div>
   );

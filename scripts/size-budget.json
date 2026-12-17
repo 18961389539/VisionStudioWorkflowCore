@@ -18,7 +18,7 @@
     "backend/src/VisionStudio.Api/Storage/StorageBackupService.cs": 262,
     "backend/src/VisionStudio.Api/Storage/StorageBackupService.Restore.cs": 499,
     "frontend/src/components/CameraPanel.tsx": 601,
-    "frontend/src/components/ImageViewer.tsx": 269,
+    "frontend/src/components/ImageViewer.tsx": 260,
     "backend/src/VisionStudio.Engine/Runtime/VisionNodeRuntime.cs": 870,
     "frontend/src/components/ProductionPanel.tsx": 841,
     "frontend/src/editor/EditorShell.tsx": 1045,

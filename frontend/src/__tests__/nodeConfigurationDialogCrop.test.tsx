@@ -361,5 +361,77 @@ describe('crop workspace with a connected ROI', () => {
     expect(dialog.queryByRole('button', { name: '撤销清除选区' })).toBeNull();
     expect(dialog.getByRole('button', { name: '清除选区（使用整图）' })).toBeTruthy();
   });
+
+  it('shows requested vs actual crop box and partial clipping when the ROI extends past the image edge', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ images: [
+      { nodeId: 'crop', portName: 'image', width: 20, height: 50 }, { nodeId: 'source', portName: 'image', width: 640, height: 120 }
+    ] }) })));
+    const clippedCropNode: Node = { ...cropNode, data: { ...cropNode.data,
+      parameters: { roi: { type: 'Rectangle', x: 620, y: 10, width: 40, height: 50 } } } };
+    const edges = [{ id: 'crop-image', source: 'source', sourceHandle: 'image', target: 'crop', targetHandle: 'image' }];
+    const clippedResult: RunResult = { ...report, runId: 'clipped-run', nodeReports: [
+      { nodeId: 'crop', nodeType: 'image.crop', success: true, durationMs: 1, summary: {
+        roiType: 'Rectangle', roiSource: 'roiParameter', width: 20, height: 50, cropOriginX: 620, cropOriginY: 10,
+        tightWidth: 20, tightHeight: 50, requestedX: 620, requestedY: 10, requestedWidth: 40, requestedHeight: 50,
+        partiallyClipped: true, clippedLeft: 0, clippedTop: 0, clippedRight: 20, clippedBottom: 0,
+        sourceWidth: 640, sourceHeight: 120, boundaryMode: 'clip', outputMode: 'tight'
+      } }
+    ] };
+    const { dialog } = mount({ node: clippedCropNode, catalogItem: cropCatalog, nodes: [clippedCropNode, imageNode], edges, result: clippedResult });
+
+    await waitFor(() => expect(dialog.getByTestId('image-url').textContent).toContain('/nodes/source/image'));
+    const guide = dialog.getByTestId('crop-guide');
+    expect(guide.getAttribute('data-partially-clipped')).toBe('true');
+    expect(guide.getAttribute('data-requested-width')).toBe('40');
+    expect(guide.getAttribute('data-actual-width')).toBe('20');
+    expect(guide.getAttribute('data-clipped-right')).toBe('20');
+    expect(guide.textContent).toContain('实际裁剪 20×50');
+    expect(guide.textContent).toContain('越界截掉：右 20 px');
+    expect(dialog.getAllByText('部分越界').length).toBeGreaterThan(0);
+    expect(dialog.getAllByText(/宽度只保留了 20 px/).length).toBeGreaterThan(0);
+    expect(dialog.getAllByText(/请求 40×50 px，实际只保留 20×50 px/).length).toBeGreaterThan(0);
+  });
+
+  it('marks a crop without any ROI as using the whole image', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ images: [
+      { nodeId: 'crop', portName: 'image', width: 640, height: 120 }, { nodeId: 'source', portName: 'image', width: 640, height: 120 }
+    ] }) })));
+    const wholeCropNode: Node = { ...cropNode, data: { ...cropNode.data, parameters: {} } };
+    const edges = [{ id: 'crop-image', source: 'source', sourceHandle: 'image', target: 'crop', targetHandle: 'image' }];
+    const wholeResult: RunResult = { ...report, runId: 'whole-run', nodeReports: [
+      { nodeId: 'crop', nodeType: 'image.crop', success: true, durationMs: 1, summary: {
+        width: 640, height: 120, cropOriginX: 0, cropOriginY: 0, tightWidth: 640, tightHeight: 120,
+        roiSource: 'wholeImage', partiallyClipped: false, requestedX: 0, requestedY: 0,
+        requestedWidth: 640, requestedHeight: 120, sourceWidth: 640, sourceHeight: 120
+      } }
+    ] };
+    const { dialog } = mount({ node: wholeCropNode, catalogItem: cropCatalog, nodes: [wholeCropNode, imageNode], edges, result: wholeResult });
+
+    await waitFor(() => expect(dialog.getByTestId('image-url').textContent).toContain('/nodes/source/image'));
+    const guide = dialog.getByTestId('crop-guide');
+    expect(guide.getAttribute('data-whole-image')).toBe('true');
+    expect(dialog.getAllByText('未设置 ROI，使用整图').length).toBeGreaterThan(0);
+  });
+
+  it('previews a fixed-size crop frame and its image-edge padding', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ images: [
+      { nodeId: 'crop', portName: 'image', width: 40, height: 30 }, { nodeId: 'source', portName: 'image', width: 120, height: 100 }
+    ] }) })));
+    const fixedCropNode: Node = { ...cropNode, data: { ...cropNode.data, parameters: {
+      roi: { type: 'Rectangle', x: 100, y: 10, width: 20, height: 20 }, outputMode: 'fixed', outputWidth: 40, outputHeight: 30
+    } } };
+    const edges = [{ id: 'crop-image', source: 'source', sourceHandle: 'image', target: 'crop', targetHandle: 'image' }];
+    const { dialog } = mount({ node: fixedCropNode, catalogItem: cropCatalog, nodes: [fixedCropNode, imageNode], edges,
+      result: { ...report, nodeReports: [] } });
+
+    await waitFor(() => expect(dialog.getByTestId('image-url').textContent).toContain('/nodes/source/image'));
+    const guide = dialog.getByTestId('crop-guide');
+    expect(guide.getAttribute('data-fixed')).toBe('true');
+    expect(guide.getAttribute('data-output-width')).toBe('40');
+    expect(guide.getAttribute('data-padded-right')).toBe('20');
+    expect(guide.textContent).toContain('补边');
+    expect(dialog.getByText('固定尺寸输出 40×30')).toBeTruthy();
+    expect(dialog.getByText(/右 20 px、下 0 px 补零/)).toBeTruthy();
+  });
 });
 

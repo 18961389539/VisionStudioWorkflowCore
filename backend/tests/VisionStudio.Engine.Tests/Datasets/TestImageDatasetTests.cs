@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Algorithms;
@@ -37,6 +38,9 @@ public sealed class TestImageDatasetTests
             return data;
         }
     }
+
+    public static TheoryData<string> CharucoFixtures =>
+        BuildTheoryData(file => file.Expected?.Charuco is not null);
 
     [Fact]
     public void ManifestListsEveryFixtureExactlyOnce()
@@ -121,6 +125,81 @@ public sealed class TestImageDatasetTests
 
         Assert.True(found, $"{relativePath}: chessboard {columns}x{rows} was not detected.");
         Assert.Equal(columns * rows, corners.Length);
+    }
+
+    [Theory]
+    [MemberData(nameof(CharucoFixtures))]
+    public async Task CharucoFixtureMatchesManifest(string relativePath)
+    {
+        var expected = Manifest.Files.Single(file => file.Path == relativePath).Expected!.Charuco!;
+        using var image = LoadGray(relativePath);
+        using var vision = VisionImage.Own(image.Clone());
+        var dictionary = expected.Dictionary ?? "Dict6X6_250";
+        var parameters = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+            $$"""
+            {"squaresX":{{expected.Columns}},"squaresY":{{expected.Rows}},"squareLengthMm":30,"markerLengthMm":20,"dictionary":"{{dictionary}}","minCorners":6}
+            """)!;
+        var context = new NodeExecutionContext(new Dictionary<string, VisionValue>
+        {
+            ["image"] = VisionValue.Image(vision)
+        });
+
+        var result = await new CharucoBoardNode().ExecuteAsync(
+            context,
+            new NodeDefinition("dataset", "calibration.charuco", null, null, parameters),
+            CancellationToken.None);
+        using var overlay = result.Outputs["overlay"].Require<VisionImage>("overlay");
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"), $"{relativePath}: ChArUco board was not accepted.");
+        var count = checked((int)result.Outputs["count"].Require<long>("count"));
+        if (expected.MinCorners is { } minCorners)
+            Assert.True(count >= minCorners, $"{relativePath}: expected at least {minCorners} corners, got {count}.");
+        if (expected.MaxCorners is { } maxCorners)
+            Assert.True(count <= maxCorners, $"{relativePath}: expected at most {maxCorners} corners, got {count}.");
+        if (expected.MinMarkers is { } minMarkers)
+        {
+            var markers = checked((int)result.Outputs["markerCount"].Require<long>("markerCount"));
+            Assert.True(markers >= minMarkers, $"{relativePath}: expected at least {minMarkers} markers, got {markers}.");
+        }
+        if (expected.MinUncoveredCells is { } minUncovered)
+        {
+            var uncovered = checked((int)result.Outputs["uncoveredCellCount"].Require<long>("uncoveredCellCount"));
+            Assert.True(uncovered >= minUncovered, $"{relativePath}: expected at least {minUncovered} uncovered cells, got {uncovered}.");
+        }
+        if (expected.FailedCheckReasons is { Count: > 0 } reasons)
+        {
+            using var failed = JsonDocument.Parse(result.Outputs["failedChecks"].Require<string>("failedChecks"));
+            var actual = failed.RootElement.EnumerateArray()
+                .Select(item => item.GetProperty("reason").GetString())
+                .Where(reason => reason is not null)
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.All(reasons, reason => Assert.Contains(reason, actual));
+            Assert.True(failed.RootElement.GetArrayLength() > 0, $"{relativePath}: expected weak-view failure items.");
+        }
+        Assert.Equal(image.Width, overlay.Width);
+        Assert.Equal(image.Height, overlay.Height);
+    }
+
+    [Fact]
+    public void CharucoReplayManifestMatchesFixtureHashes()
+    {
+        var manifestPath = Path.Combine(DatasetRoot, "charuco-replay-manifest.json");
+        Assert.True(File.Exists(manifestPath), $"Replay manifest not found: {manifestPath}");
+        using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
+        Assert.Equal(1, document.RootElement.GetProperty("version").GetInt32());
+        var files = document.RootElement.GetProperty("files").EnumerateArray().ToArray();
+        Assert.Equal(3, files.Length);
+        foreach (var entry in files)
+        {
+            var relativePath = entry.GetProperty("path").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(relativePath));
+            Assert.Contains(Manifest.Files, file => file.Path == relativePath);
+            var expectedHash = entry.GetProperty("sha256").GetString();
+            var fullPath = FullPath(relativePath!);
+            Assert.True(File.Exists(fullPath), $"Replay fixture is missing: {relativePath}");
+            var actualHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(fullPath))).ToLowerInvariant();
+            Assert.Equal(expectedHash, actualHash);
+        }
     }
 
     [Fact]
@@ -221,11 +300,22 @@ public sealed class TestImageDatasetTests
     private sealed record DatasetExpectation(
         BarcodeExpectation? Barcodes,
         CheckerboardExpectation? Checkerboard,
+        CharucoExpectation? Charuco,
         string? Label,
         string? Quality,
         string? StitchPair,
         int? OverlapPx,
         int? BitDepth);
+
+    private sealed record CharucoExpectation(
+        int Columns,
+        int Rows,
+        string? Dictionary,
+        int? MinCorners,
+        int? MaxCorners,
+        int? MinMarkers,
+        int? MinUncoveredCells,
+        IReadOnlyList<string>? FailedCheckReasons);
 
     private sealed record BarcodeExpectation(IReadOnlyList<string> Formats, int MinCount, IReadOnlyList<string>? Texts);
 

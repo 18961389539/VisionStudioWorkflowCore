@@ -35,6 +35,11 @@ public sealed class HandEyeCalibrationWizardAssetTests
         Assert.True(document.RootElement.GetProperty("converged").GetBoolean());
         Assert.InRange(document.RootElement.GetProperty("translationRms").GetDouble(), 0, 0.01);
         Assert.Equal("tukey", document.RootElement.GetProperty("summary").GetProperty("robustLoss").GetString());
+        Assert.Equal(6L, document.RootElement.GetProperty("heldOutSampleCount").GetInt64());
+        Assert.Equal("leaveOneOut", document.RootElement.GetProperty("heldOutValidationMethod").GetString());
+        Assert.InRange(document.RootElement.GetProperty("heldOutTranslationRms").GetDouble(), 0, 0.01);
+        Assert.Equal(6, JsonDocument.Parse(document.RootElement.GetProperty("robustWeightsJson").GetString()!).RootElement.GetArrayLength());
+        Assert.Equal(0L, document.RootElement.GetProperty("nearCoincidentPairCount").GetInt64());
 
         Assert.True(wizard.DeleteHandEyeSession(saved.SessionId));
         Assert.Throws<KeyNotFoundException>(() => wizard.GetHandEyeSession(saved.SessionId));

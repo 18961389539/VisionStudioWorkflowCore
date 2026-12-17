@@ -94,6 +94,7 @@ public sealed class AlgorithmBackendLabelTests
     [InlineData("measure.caliper", "jlvision", null)]
     [InlineData("measure.caliperCircle", "jlvision", null)]
     [InlineData("measure.metrology", "jlvision", null)]
+    [InlineData("measure.metrologyModel", "managed", null)]
     [InlineData("measure.grayHistogram", "jlvision", null)]
     [InlineData("jlvision.geometry", "jlvision", null)]
     [InlineData("calibration.detectBoard", "jlvision", null)]

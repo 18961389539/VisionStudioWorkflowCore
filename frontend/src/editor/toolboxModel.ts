@@ -19,7 +19,7 @@ const categories: Record<NodeCategory, { order: number; color: string }> = {
 export function nodeCategory(type: string): NodeCategory {
   const normalized = type.trim().toLowerCase();
   if (['image.acquire', 'image.synthetic', 'camera.syncCapture', 'frameset.image'].includes(normalized)) return 'acquisition';
-  if (normalized === 'jlvision.worldplane') return 'calibration';
+  if (['jlvision.worldplanedirect', 'jlvision.worldplanemap', 'jlvision.worldplaneapply', 'jlvision.worldplanecontour'].includes(normalized)) return 'calibration';
   if (['jlvision.geometry', 'jlvision.hommat', 'jlvision.matrixop'].includes(normalized)) return 'geometry';
   if (['jlvision.measure1d', 'jlvision.contourfeature', 'jlvision.regionfeature'].includes(normalized)) return 'measurement';
   if (['jlvision.imageop', 'jlvision.threshold', 'jlvision.restoration', 'jlvision.surface'].includes(normalized)) return 'preprocess';
@@ -45,8 +45,9 @@ export function nodePresentation(type: string) {
 const text = (...keywords: string[]) => keywords;
 const aliases: Record<string, string[]> = {
   'image.acquire': text('相机', '拍照', '取图', 'camera', 'capture'), 'image.synthetic': text('测试图', '模拟图', 'synthetic'),
-  'image.filter': text('图像滤波', '高斯滤波', '中值滤波', 'gaussian', 'median', 'blur'),
-  'image.morphology': text('形态学', '开运算', '闭运算', '顶帽', '底帽', '形态学梯度'),
+  'image.filter': text('图像滤波', '高斯滤波', '中值滤波', '双边滤波', '保边降噪', 'gaussian', 'median', 'bilateral', 'blur'),
+  'image.morphology': text('形态学', '开运算', '闭运算', '顶帽', '底帽', '形态学梯度', '去亮点', '去亮斑', '去毛刺', '去除亮点', '去小亮点', '补窄缝', '填窄缝', '补缝', '窄缝', '连接窄缝', '提取细小亮缺陷', '细小亮缺陷', '亮缺陷', '提取细小暗缺陷', '细小暗缺陷', '暗缺陷', 'white top hat', 'black bottom hat', 'morphology', 'opening', 'closing'),
+  'region.fillHoles': text('区域填孔', '填孔', '补孔', '填充小孔', '填封闭小孔', '只填封闭小孔', '封闭小孔', '孔洞填充', 'fill holes'),
   'text.validate': text('文本校验', '字符串校验', '正则', 'OCR 校验', 'barcode validation'),
   'image.threshold': text('二值化', '阈值', '分割', '固定阈值', '自适应阈值', 'otsu', 'binarize', 'binary', 'threshold'),
   'image.channel': text('灰度', '灰度转换', '通道提取', 'channel', 'grayscale'),
@@ -67,6 +68,7 @@ const aliases: Record<string, string[]> = {
   'contour.convexity': text('凸度', '凸性', '实心度', 'solidity'),
   'contour.toPoints': text('轮廓转点列', '轮廓转点集', '边界采样'),
   'contour.matchXld': text('轮廓匹配', 'xld 匹配', '轮廓定位'),
+  'contour.merge': text('轮廓合并', '断口连接', '断裂轮廓修复', '共线轮廓合并', '共圆轮廓合并', 'contour merge', 'collinear', 'cocircular'),
   'coordinate.transformAffine': text('仿射坐标', '仿射矩阵', 'affine transform'),
   'feature.superpixel': text('超像素', 'slic', 'seeds'),
   'geometry.lineConstruct': text('两点画线', '两点构线', '生成直线'),
@@ -80,7 +82,6 @@ const aliases: Record<string, string[]> = {
   'measure.gear': text('齿轮测量', '直齿轮', '节圆直径', 'spur gear'),
   'measure.thread': text('螺距', '估算中径', '螺纹中径', '牙型角', 'thread measurement'),
   'tolerance.stackup': text('公差叠加', '尺寸链', 'rss', 'tolerance stack-up'),
-  'image.bilateral': text('双边滤波', '保边降噪', 'bilateral'),
   'image.channelMix': text('通道混合', '通道加权', 'rgb 加权'),
   'image.clahe': text('局部直方图均衡', '局部对比度增强', 'clahe'),
   'image.depthScale': text('位深转换', '16 位转 8 位', 'depth scale'),
@@ -93,13 +94,20 @@ const aliases: Record<string, string[]> = {
   'contour.fromMask': text('掩膜转轮廓', '概率图转轮廓'),
   'roi.fromDetection': text('检测框转 roi', '目标框转选区', '目标裁剪区域'),
   'roi.fromGeometry': text('几何转 roi', '图形转选区', '几何生成选区'),
+  'jlvision.dxfImport': text('dxf 导入', '导入轮廓', 'cad 轮廓', 'dxf import'),
+  'jlvision.dxfExport': text('dxf 导出', '导出轮廓', 'dxf export'),
+  'jlvision.worldPlaneDirect': text('标定平面', '平面映射', '图像映射到平面', 'world plane', 'plane map'),
+  'jlvision.worldPlaneMap': text('映射表', '生成映射表', '映射图', 'plane map', 'generate map'),
+  'jlvision.worldPlaneApply': text('应用映射表', '应用映射', '映射引用', 'apply plane map'),
+  'jlvision.worldPlaneContour': text('轮廓投影', '平面投影', '轮廓映射', 'contour projection'),
   'script.csharp': text('脚本', 'script', 'c#', '代码', 'code')
 };
 const mergedLegacyTypes = new Set([
-  'image.blur.gaussian', 'image.blur.median', 'image.topHat', 'image.bottomHat', 'image.morphGradient',
+  'image.blur.gaussian', 'image.blur.median', 'image.bilateral', 'image.topHat', 'image.bottomHat', 'image.morphGradient',
   'text.match', 'text.regex',
   'image.threshold.adaptive', 'image.threshold.otsu', 'image.grayscale',
-  'region.fromThreshold', 'region.fromColorRange', 'measure.blob'
+  'region.fromThreshold', 'region.fromColorRange', 'measure.blob',
+  'contour.repair', 'contour.mergeLinear', 'contour.mergeCircular', 'jlvision.dxf', 'jlvision.worldPlane'
 ]);
 export function matchTaskScenes(query: string): TaskScene[] {
   const keyword = query.trim().toLowerCase();

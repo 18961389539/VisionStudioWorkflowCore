@@ -44,8 +44,8 @@ public sealed class SurfaceNodeTests
     public async Task RepairJoinsReversedSegmentsButHonorsGap()
     {
         VisionContour[] paths = [JlContourCodec.Segment(0,new(1,5),new(15,5)), JlContourCodec.Segment(1,new(30,5),new(18,5))];
-        Assert.Equal(1, Count(await Run(new ContourRepairNode(), paths: paths)));
-        Assert.Equal(2, Count(await Run(new ContourRepairNode(), paths: paths, json: """{"gap":1}""")));
+        Assert.Equal(1, Count(await Run(new ContourMergeNode(), paths: paths)));
+        Assert.Equal(2, Count(await Run(new ContourMergeNode(), paths: paths, json: """{"gap":1}""")));
     }
 
     [Theory]
@@ -54,7 +54,7 @@ public sealed class SurfaceNodeTests
     public async Task LinearMergeChecksShift(int shift, int expected)
     {
         VisionContour[] paths = [JlContourCodec.Segment(0,new(1,5),new(15,5)), JlContourCodec.Segment(1,new(17,5+shift),new(30,5+shift))];
-        Assert.Equal(expected, Count(await Run(new LinearMergeNode(), paths: paths)));
+        Assert.Equal(expected, Count(await Run(new ContourMergeNode(), paths: paths, json: """{"mode":"linear"}""")));
     }
 
     [Fact]
@@ -65,7 +65,7 @@ public sealed class SurfaceNodeTests
             Points = Enumerable.Range(0, 41).Select(i => new VisionPoint2D(
                 40 + 20 * Math.Cos(start+i*.025), 40 + 20 * Math.Sin(start+i*.025))).ToArray()
         };
-        Assert.Equal(1, Count(await Run(new CircularMergeNode(), paths: [Arc(0,0),Arc(1,1.1)])));
+        Assert.Equal(1, Count(await Run(new ContourMergeNode(), paths: [Arc(0,0),Arc(1,1.1)], json: """{"mode":"circular"}""")));
     }
 
     [Fact]

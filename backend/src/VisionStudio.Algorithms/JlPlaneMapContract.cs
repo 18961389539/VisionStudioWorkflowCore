@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using OpenCvSharp;
+using VisionStudio.Abstractions;
 
 namespace VisionStudio.Algorithms;
 
@@ -21,31 +22,39 @@ internal sealed record JlPlaneMapContract(int Version, string Producer, int Sour
     internal static string ComputeCalibrationFingerprint(string calibration) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(calibration)));
 
+    internal static JlPlaneMapContract Validate(VisionPlaneMap map, Mat source,
+        string? currentSourceFrame = null, string? currentCalibrationFingerprint = null, string? currentCalibrationVersion = null)
+    {
+        if (map.Rows.NativeImage is not Mat rows || map.Columns.NativeImage is not Mat columns)
+            throw new InvalidOperationException("mapRef 不包含可用的行列坐标图；请重新生成映射。");
+        return Validate(map.Contract, source, rows, columns, currentSourceFrame, currentCalibrationFingerprint, currentCalibrationVersion);
+    }
+
     internal static JlPlaneMapContract Validate(string json, Mat source, Mat rows, Mat columns,
         string? currentSourceFrame = null, string? currentCalibrationFingerprint = null, string? currentCalibrationVersion = null)
     {
         JlPlaneMapContract? info;
         try { info = JsonSerializer.Deserialize<JlPlaneMapContract>(json); }
-        catch (JsonException ex) { throw new InvalidOperationException("映射描述无效；请连接同一映射生成节点的 mapInfo。", ex); }
+        catch (JsonException ex) { throw new InvalidOperationException("映射描述无效；请连接生成映射表节点输出的 mapRef。", ex); }
         if (info is null || info.Version != 1 || string.IsNullOrWhiteSpace(info.Producer) ||
             info.Unit is not ("m" or "cm" or "mm" or "um") || !double.IsFinite(info.PixelSize) || info.PixelSize <= 0 ||
             string.IsNullOrWhiteSpace(info.CalibrationFingerprint))
             throw new InvalidOperationException("映射描述缺失或版本无效；请重新生成映射。");
         if (source.Width != info.SourceWidth || source.Height != info.SourceHeight)
-            throw new InvalidOperationException($"mapInfo source-size mismatch: expected {info.SourceWidth}x{info.SourceHeight}, actual {source.Width}x{source.Height}; regenerate the map for this camera resolution.");
+            throw new InvalidOperationException($"mapRef source-size mismatch: expected {info.SourceWidth}x{info.SourceHeight}, actual {source.Width}x{source.Height}; regenerate the map for this camera resolution.");
         if (rows.Type() != MatType.CV_32FC1 || columns.Type() != MatType.CV_32FC1)
-            throw new InvalidOperationException($"mapInfo data-type mismatch: expected CV_32FC1/CV_32FC1, actual {rows.Type()}/{columns.Type()}.");
+            throw new InvalidOperationException($"mapRef data-type mismatch: expected CV_32FC1/CV_32FC1, actual {rows.Type()}/{columns.Type()}.");
         if (rows.Width != info.Width || rows.Height != info.Height || columns.Width != info.Width || columns.Height != info.Height)
-            throw new InvalidOperationException($"mapInfo map-size mismatch: expected {info.Width}x{info.Height}, actual rows {rows.Width}x{rows.Height}, columns {columns.Width}x{columns.Height}.");
+            throw new InvalidOperationException($"mapRef map-size mismatch: expected {info.Width}x{info.Height}, actual rows {rows.Width}x{rows.Height}, columns {columns.Width}x{columns.Height}.");
         if (currentSourceFrame is not null && !string.Equals(currentSourceFrame, info.SourceFrame, StringComparison.Ordinal))
-            throw new InvalidOperationException($"mapInfo source-frame mismatch: expected '{info.SourceFrame ?? "missing"}', actual '{currentSourceFrame}'.");
+            throw new InvalidOperationException($"mapRef source-frame mismatch: expected '{info.SourceFrame ?? "missing"}', actual '{currentSourceFrame}'.");
         if (currentCalibrationFingerprint is not null && !string.Equals(currentCalibrationFingerprint, info.CalibrationFingerprint, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"mapInfo calibration-version/fingerprint mismatch: expected '{info.CalibrationFingerprint}', actual '{currentCalibrationFingerprint}'.");
+            throw new InvalidOperationException($"mapRef calibration-version/fingerprint mismatch: expected '{info.CalibrationFingerprint}', actual '{currentCalibrationFingerprint}'.");
         if (currentCalibrationVersion is not null && info.CalibrationVersion is not null &&
             !string.Equals(currentCalibrationVersion, info.CalibrationVersion, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"mapInfo calibration-version mismatch: expected '{info.CalibrationVersion}', actual '{currentCalibrationVersion}'.");
+            throw new InvalidOperationException($"mapRef calibration-version mismatch: expected '{info.CalibrationVersion}', actual '{currentCalibrationVersion}'.");
         if (Fingerprint(rows) != info.RowsFingerprint || Fingerprint(columns) != info.ColumnsFingerprint)
-            throw new InvalidOperationException("映射行列图与描述不匹配，可能混用了两组映射或修改过坐标图；请配套连接 mapRows/mapColumns/mapInfo。");
+            throw new InvalidOperationException("mapRef 内的行列坐标图与契约不匹配，映射引用已损坏或被改写；请重新生成并连接 mapRef。");
         return info;
     }
 

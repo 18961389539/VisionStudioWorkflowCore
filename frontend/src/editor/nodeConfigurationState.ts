@@ -3,6 +3,7 @@ import type { NodeCatalogItem, WorkflowPayload } from '../domain/types';
 import { validateParameterValues } from '../domain/parameterValidation';
 import { buildCaliperCircleAngles } from '../domain/caliperCircleSampling';
 import { readSwitchCases } from '../domain/switchPorts';
+import { resolveMorphologyKernel } from '../domain/morphology';
 import type { Lang } from '../i18n/lang';
 
 const text = (lang: Lang, zh: string, en: string) => (lang === 'en' ? en : zh);
@@ -23,6 +24,27 @@ function migrateSaveImageParameters(parameters: NodeParameters, merged: NodePara
   if (parameters.namingMode === undefined) merged.namingMode = 'fixed';
   if (parameters.conflictPolicy === undefined) merged.conflictPolicy = parameters.overwrite === true ? 'overwrite' : 'fail';
   delete merged.overwrite;
+}
+
+function migrateMorphologyParameters(parameters: NodeParameters, merged: NodeParameters): void {
+  if (String(parameters.inputMode ?? '').trim().toLowerCase() === 'gray') merged.inputMode = 'auto';
+  const operation = String(parameters.operation ?? merged.operation ?? 'open').trim().toLowerCase();
+  const gray = operation === 'whitetophat' || operation === 'blackbottomhat' || operation === 'gradient';
+  const hasExplicit = (key: 'kernelWidth' | 'kernelHeight') => {
+    const raw = parameters[key];
+    return raw !== undefined && raw !== null && raw !== '';
+  };
+  const legacy = parameters.kernelSize;
+  const hasLegacy = legacy !== undefined && legacy !== null && legacy !== '';
+  if (gray) {
+    if (!hasExplicit('kernelWidth')) merged.kernelWidth = 15;
+    if (!hasExplicit('kernelHeight')) merged.kernelHeight = 15;
+  } else if (hasLegacy) {
+    // 旧目录为二值运算也物化了 15×15 的灰度核默认值；旧方形 kernelSize 才是真实生效值。
+    merged.kernelWidth = legacy;
+    merged.kernelHeight = legacy;
+  }
+  delete merged.kernelSize;
 }
 
 export function configurationParameters(parameters: NodeParameters, catalog: NodeCatalogItem): NodeParameters {
@@ -46,6 +68,11 @@ export function configurationParameters(parameters: NodeParameters, catalog: Nod
     merged.trainingAngleRangeDeg = typeof parameters.angleRangeDeg === 'number' ? parameters.angleRangeDeg : 180;
   if (catalog.type === 'measure.caliperCircle' && parameters.samplingMode === undefined
     && parameters.angleStepDeg !== undefined) merged.samplingMode = 'step';
+  // Older contour-thickness workflows only had measurementMode=shortest|innernormal; map it to the
+  // explicit thicknessMethod so hydrating the new default never overrides the legacy geometry.
+  if (catalog.type === 'measure.contourThickness' && parameters.thicknessMethod === undefined
+    && parameters.measurementMode !== undefined)
+    merged.thicknessMethod = String(parameters.measurementMode).toLowerCase() === 'innernormal' ? 'normal' : 'minimumDistance';
   if (catalog.type === 'measure.caliperCircle' && parameters.maxFitOutliers === undefined) merged.maxFitOutliers = 0;
   if (catalog.type === 'measure.caliperLine' && parameters.maxFitOutliers === undefined) merged.maxFitOutliers = 0;
   if (catalog.type === 'measure.caliper' && parameters.refine === undefined && parameters.edgeThreshold !== undefined) merged.refine = 'none';
@@ -57,9 +84,13 @@ export function configurationParameters(parameters: NodeParameters, catalog: Nod
   if (catalog.type === 'output.saveImage') migrateSaveImageParameters(parameters, merged);
   if (catalog.type === 'recognition.barcodeQuality' && parameters.decodePolicy === undefined) merged.decodePolicy = 'legacy';
   if (catalog.type === 'image.fuse' && parameters.alignmentPolicy === undefined) merged.alignmentPolicy = 'legacy';
+  // Older undistort recipes rescaled intrinsics proportionally when image sizes differed; keep
+  // that behavior when the explicit sizeMapping parameter is missing.
+  if (catalog.type === 'image.undistort' && parameters.sizeMapping === undefined) merged.sizeMapping = 'scale';
   if (catalog.type === 'output.exportResult' && parameters.overwrite !== undefined) {
     merged.conflictPolicy = parameters.overwrite ? 'overwrite' : 'fail'; delete merged.overwrite;
   }
+  if (catalog.type === 'image.morphology') migrateMorphologyParameters(parameters, merged);
   return merged;
 }
 
@@ -77,6 +108,11 @@ export function hydrateNodeParameters(parameters: NodeParameters, catalog: NodeC
   // Keep that behavior when new sampling-mode defaults are hydrated into old nodes.
   if (catalog.type === 'measure.caliperCircle' && parameters.samplingMode === undefined
     && parameters.angleStepDeg !== undefined) merged.samplingMode = 'step';
+  // Older contour-thickness workflows only had measurementMode=shortest|innernormal; map it to the
+  // explicit thicknessMethod so hydrating the new default never overrides the legacy geometry.
+  if (catalog.type === 'measure.contourThickness' && parameters.thicknessMethod === undefined
+    && parameters.measurementMode !== undefined)
+    merged.thicknessMethod = String(parameters.measurementMode).toLowerCase() === 'innernormal' ? 'normal' : 'minimumDistance';
   if (catalog.type === 'measure.caliperCircle' && parameters.maxFitOutliers === undefined) merged.maxFitOutliers = 0;
   if (catalog.type === 'measure.caliperLine' && parameters.maxFitOutliers === undefined) merged.maxFitOutliers = 0;
   if (catalog.type === 'measure.caliper' && parameters.refine === undefined && parameters.edgeThreshold !== undefined) merged.refine = 'none';
@@ -88,9 +124,13 @@ export function hydrateNodeParameters(parameters: NodeParameters, catalog: NodeC
   if (catalog.type === 'output.saveImage') migrateSaveImageParameters(parameters, merged);
   if (catalog.type === 'recognition.barcodeQuality' && parameters.decodePolicy === undefined) merged.decodePolicy = 'legacy';
   if (catalog.type === 'image.fuse' && parameters.alignmentPolicy === undefined) merged.alignmentPolicy = 'legacy';
+  // Older undistort recipes rescaled intrinsics proportionally when image sizes differed; keep
+  // that behavior when the explicit sizeMapping parameter is missing.
+  if (catalog.type === 'image.undistort' && parameters.sizeMapping === undefined) merged.sizeMapping = 'scale';
   if (catalog.type === 'output.exportResult' && parameters.overwrite !== undefined) {
     merged.conflictPolicy = parameters.overwrite ? 'overwrite' : 'fail'; delete merged.overwrite;
   }
+  if (catalog.type === 'image.morphology') migrateMorphologyParameters(parameters, merged);
   return merged;
 }
 
@@ -381,6 +421,12 @@ export function validateNodeConfiguration(
     const raw = parameters.casesJson === undefined ? catalog.parameters.find(parameter => parameter.name === 'casesJson')?.defaultValue : parameters.casesJson;
     const issue = readSwitchCases(raw).issue;
     if (issue) issues.push(issue);
+  }
+  if (catalog.type === 'image.morphology') {
+    const resolution = resolveMorphologyKernel(parameters);
+    if (resolution.error === 'evenGrayKernel')
+      issues.push(text(lang, `结构元素宽高 ${resolution.width}×${resolution.height} 含偶数；白顶帽、黑底帽、梯度要求 1..255 的奇数核。`,
+        `Kernel ${resolution.width}x${resolution.height} contains an even side; white top-hat, black bottom-hat and gradient require odd sizes 1..255.`));
   }
   if (catalog.type === 'output.saveImage') {
     if (String(parameters.resultMode ?? 'all') !== 'all' && !connectedPorts.has('pass')) issues.push(text(lang, 'OK/NG 分类或筛选保存需要连接 pass。', 'OK/NG class or filtered saving requires the pass input.'));

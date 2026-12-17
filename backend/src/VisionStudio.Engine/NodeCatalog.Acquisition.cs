@@ -15,7 +15,7 @@ public static partial class BuiltInNodeCatalog
                 new("timestamp", VisionDataType.String),
                 new("cameraId", VisionDataType.String),
                 new("width", VisionDataType.Integer),
-                new("height", VisionDataType.Integer), new("triggerSequence", VisionDataType.Integer, Required: false), new("diagnostics", VisionDataType.String), Next
+                new("height", VisionDataType.Integer), new("triggerSequence", VisionDataType.Integer, Required: false), new("triggerToFrameMs", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String), Next
             ],
             [
                 new("cameraId", "Camera ID", "text", "virtual-1", Group: "Camera", Description: "Camera device id to acquire from."),
@@ -25,6 +25,7 @@ public static partial class BuiltInNodeCatalog
                     new("Next", "Next")
                 ], Description: "Latest vs next frame grab mode."),
                 new("timeoutMs", "Timeout (ms)", "number", 1500, 50, 10000, 50, Group: "Capture", Description: "Timeout in milliseconds for the operation."),
+                new("maxFrameAgeMs", "Max Frame Age (ms, 0=off)", "number", 0, 0, 600000, 10, Group: "Capture", Description: "Latest frame mode only: reject a reused frame whose host timestamp is older than this many milliseconds. 0 (default) disables the gate and keeps legacy behaviour. Triggered captures wait for a newer frame and are not checked."),
                 new("autoStart", "Auto Start", "boolean", true, Group: "Camera", Description: "Start the camera stream automatically when needed."),
                 new("triggerBeforeGrab", "Trigger Before Grab", "boolean", false, Group: "Capture", Description: "Fire a software trigger before grabbing."),
                 new("exposureUs", "Exposure (us, 0=leave)", "number", 0, 0, 10000000, 100, Group: "Device Adjust", Description: "Applied through the camera device layer before grabbing; 0 leaves the current exposure unchanged. Cameras without exposure support fail deterministically."),
@@ -44,7 +45,7 @@ public static partial class BuiltInNodeCatalog
 
 
                 ],
-            "Grab one frame from a running camera stream (CameraFrameHub). Wire: no image input; output image feeds preprocess/match; cameraId selects the device. Key params: frameMode Latest reuses the newest frame, Next waits for a newer sequence; timeoutMs; exposureUs=0 and gainDb=-1 leave device settings unchanged; triggerBeforeGrab fires a soft trigger before the grab. Exposure/gain changes are applied transactionally before any grab and rolled back on failure. A software trigger always waits for a newer frame; diagnostics report triggerSequence, effective Next mode, trigger-to-frame latency and frameReuseRisk for Latest+trigger. Backend is the camera device layer, not JLVision. Common failures: camera not open/autoStart, grab timeout, or camera rejects the exposure/gain set.",
+            "Grab one frame from a running camera stream (CameraFrameHub). Wire: no image input; output image feeds preprocess/match; cameraId selects the device. Key params: frameMode Latest reuses the newest frame, Next waits for a newer sequence; timeoutMs; maxFrameAgeMs>0 rejects reused Latest frames older than the limit (0=off); exposureUs=0 and gainDb=-1 leave device settings unchanged; triggerBeforeGrab fires a soft trigger before the grab. Exposure/gain changes are applied transactionally before any grab and rolled back on failure, with separate rollback results reported for exposureUs and gainDb. A software trigger always waits for a newer frame and outputs numeric triggerToFrameMs for latency statistics; diagnostics report triggerSequence, effective Next mode, frameAgeMs, trigger-to-frame latency and frameReuseRisk for Latest+trigger. Backend is the camera device layer, not JLVision. Common failures: camera not open/autoStart, grab timeout, stale Latest frame above maxFrameAgeMs, or camera rejects the exposure/gain set.",
             "builtin",
             // R02：triggerBeforeGrab=true 时节点会主动触发相机（物理动作）；纯取图（false/缺省）保持只读语义。
             Actions: [new(NodeActionKind.CameraTrigger, NodeActionCompletion.Synchronous, WhenParameter: "triggerBeforeGrab", WhenValue: "true")],
@@ -95,11 +96,12 @@ public static partial class BuiltInNodeCatalog
             "frameset.image",
             "FrameSet Image",
             "Acquisition",
-            [ExecIn, new("frameSet", VisionDataType.FrameSet)],
+            [ExecIn, new("frameSet", VisionDataType.FrameSet), new("cameraId", VisionDataType.String, Required: false)],
             [
                 new("image", VisionDataType.Image),
                 new("sequence", VisionDataType.Integer),
                 new("timestamp", VisionDataType.String),
+                new("timestampSource", VisionDataType.String),
                 new("deviceTimestampNs", VisionDataType.Integer, Required: false),
                 new("triggerId", VisionDataType.Integer, Required: false),
                 new("cameraId", VisionDataType.String),
@@ -107,7 +109,7 @@ public static partial class BuiltInNodeCatalog
                 new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer),
                 Next
             ],
-            [new("cameraId", "Camera ID", "text", "camera-1", Description: "Must match a key in the FrameSet; missing camera or empty image fails."),
+            [new("cameraId", "Camera ID", "text", "camera-1", Description: "Used when the optional cameraId input port is not connected. Must match a key in the FrameSet; a missing camera or empty image fails and lists the available camera IDs.") { OverriddenByPorts = ["cameraId"] },
 
 
 
@@ -121,7 +123,7 @@ public static partial class BuiltInNodeCatalog
 
 
                 ],
-            "Select one camera image from a synchronized FrameSet without cloning the underlying frame. Diagnostics include groupId, memberCount, skewUs and selected sequence. Missing device timestamps are reported as unsupported with warningCount=1 for host-timestamped sets, or rejected as corrupted when the set otherwise uses device timestamps.",
+            "Select one camera image from a synchronized FrameSet without cloning the underlying frame. A wired cameraId input overrides the cameraId parameter so one node can be reused to iterate the set. Selection failures list the camera IDs present in the FrameSet. timestampSource reports 'device' when every member carries a device timestamp, otherwise 'host'. Trace summary records frameOffsetUs, the selected frame's offset from the FrameSet baseline (earliest member timestamp) in microseconds using that same clock. Diagnostics include groupId, memberCount, skewUs and selected sequence. Missing device timestamps are reported as unsupported with warningCount=1 for host-timestamped sets, or rejected as corrupted when the set otherwise uses device timestamps.",
             "builtin",
             Resources: [new("camera", "cameraId")]),
         new(

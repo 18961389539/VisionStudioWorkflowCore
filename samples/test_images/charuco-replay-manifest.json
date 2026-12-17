@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "calibration/Unlabeled/charuco-5x7-specular.png",
+      "sha256": "5d149590aaac6eeddd9bd72628b3fc67332b96ff0a04482e1af0810462274060"
+    },
+    {
+      "path": "calibration/Unlabeled/charuco-5x7-occluded.png",
+      "sha256": "6b6ad28712e01cf2027a8b1163f1a824070d11e09adbeadfbba53b13e4947e36"
+    },
+    {
+      "path": "calibration/Unlabeled/charuco-5x7-small-tilted.png",
+      "sha256": "1c5747124c110ecdbd62ffbb6313b744f7e22777013d7d07ea788bafd3c5268a"
+    }
+  ]
+}

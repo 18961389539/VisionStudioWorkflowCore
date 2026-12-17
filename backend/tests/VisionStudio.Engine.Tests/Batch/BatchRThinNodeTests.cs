@@ -46,7 +46,7 @@ public sealed class BatchRThinNodeTests
                 Def("image.blur.median", """{"kernelSize":2}"""), CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await new ImageFilterNode().ExecuteAsync(Ctx(new() { ["image"] = Img(img) }),
-                Def("image.filter", """{"method":"bilateral"}"""), CancellationToken.None));
+                Def("image.filter", """{"method":"unknown"}"""), CancellationToken.None));
     }
 
     [Fact]

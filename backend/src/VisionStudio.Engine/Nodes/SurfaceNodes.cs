@@ -5,9 +5,7 @@ using VisionStudio.Engine.Camera;
 namespace VisionStudio.Engine.Nodes;
 
 public sealed class CenterlineNode() : SurfaceNode("feature.centerline");
-public sealed class ContourRepairNode() : SurfaceNode("contour.repair");
-public sealed class CircularMergeNode() : SurfaceNode("contour.mergeCircular");
-public sealed class LinearMergeNode() : SurfaceNode("contour.mergeLinear");
+public sealed class ContourMergeNode() : SurfaceNode("contour.merge");
 public sealed class MaskedRepairNode() : SurfaceNode("image.inpaint");
 public sealed class LocalTextureNode() : SurfaceNode("defect.localTexture");
 public sealed class TextureEntropyNode() : SurfaceNode("measure.textureEntropy");
@@ -30,7 +28,14 @@ public abstract class SurfaceNode(string type) : IVisionNodeExecutor
                 throw new ArgumentOutOfRangeException(item.Name);
             parameters.Add(item.Name, value);
         }
-        var run = new SurfaceRun(Type, parameters, node.GetBool("light", false), token);
+        var mode = "repair";
+        if (Type == "contour.merge")
+        {
+            mode = (node.GetString("mode", "repair") ?? "repair").Trim().ToLowerInvariant();
+            if (mode is not ("repair" or "linear" or "circular"))
+                throw new InvalidOperationException("contour.merge mode must be repair, linear or circular.");
+        }
+        var run = new SurfaceRun(Type, parameters, node.GetBool("light", false), token, mode);
         if (Type.StartsWith("contour.", StringComparison.Ordinal))
             return ValueTask.FromResult(run.Merge(context.Require<IReadOnlyList<VisionContour>>("contours")));
 
@@ -56,7 +61,7 @@ public abstract class SurfaceNode(string type) : IVisionNodeExecutor
     }
 }
 
-internal sealed partial class SurfaceRun(string type, Dictionary<string, double> p, bool light, CancellationToken token)
+internal sealed partial class SurfaceRun(string type, Dictionary<string, double> p, bool light, CancellationToken token, string mode = "repair")
 {
     private static bool Native => VisionAlgorithmRuntime.SupportsJLVision;
     private int Int(string name) => (int)p[name];

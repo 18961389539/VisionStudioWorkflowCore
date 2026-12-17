@@ -30,6 +30,28 @@ describe('node configuration draft', () => {
     expect(onApply.mock.calls[0][0].captureManifest).toBeUndefined();
   });
 
+  it('previews naturally sorted endpoints and effective sequence for image.load', async () => {
+    const item = fallbackCatalog.find(entry => entry.type === 'image.load')!;
+    const imageNode: Node = { id: 'load', position: { x: 0, y: 0 }, data: { typeKey: item.type, parameters: { path: 'samples', indexPolicy: 'wrap' } } };
+    const onPreview = vi.fn(async (): Promise<RunResult> => ({
+      ...report, success: true, nodeReports: [{ nodeId: imageNode.id, nodeType: item.type, success: true, durationMs: 1,
+        summary: { firstFile: 'img1.png', lastFile: 'img10.png', sequence: 1, frameCount: 3, requestedIndex: 4, indexPolicy: 'wrap' },
+        outputs: {
+          firstFile: { type: 'String', display: 'img1.png', value: 'img1.png' },
+          lastFile: { type: 'String', display: 'img10.png', value: 'img10.png' },
+          sequence: { type: 'Integer', display: '1', value: 1 },
+          frameCount: { type: 'Integer', display: '3', value: 3 }
+        } }]
+    }));
+    const { dialog } = mount({ node: imageNode, nodes: [imageNode], catalogItem: item, onPreview });
+    fireEvent.click(dialog.getByRole('button', { name: '运行此节点' }));
+    await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
+    await waitFor(() => expect(dialog.getByText(/排序首条目：img1\.png/)).toBeTruthy());
+    expect(dialog.getByText(/排序末条目：img10\.png/)).toBeTruthy();
+    expect(dialog.getByText(/实际序号：1 \/ 3/)).toBeTruthy();
+    expect(dialog.getByText(/请求 4，按环绕解析/)).toBeTruthy();
+  });
+
   it('keeps trained models in the staged workflow until Apply, and excludes runtime thresholds from training status', async () => {
     const shapeCatalog: NodeCatalogItem = {
       type: 'match.shape', displayName: '形状匹配', category: '匹配', pluginId: 'builtin', description: '显式训练模型',
