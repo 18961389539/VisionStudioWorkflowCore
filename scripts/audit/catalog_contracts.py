@@ -117,6 +117,13 @@ ALLOWED_CV_NODE_EXCEPTIONS = {
     ("RegionNodes.cs", "RegionHoleProcessing", "Compare"),
     ("RegionNodes.cs", "RegionHoleProcessing", "ConnectedComponents"),
     ("ShapeMatchNodes.RoiTransform.cs", "RoiTransformNode", "CountNonZero"),
+    # 以下（2026-12-17 登记）：门禁按"文件含 IVisionNodeExecutor"扫描后暴露的历史直调，
+    # 来自 202 节点批次（e22291a7）与识别节点初始化，均为掩膜取反/通道转换这类基础操作。
+    # 与 2026-12-01 批次同口径：只登记既有实现，新节点仍需把回退实现放进算法层——
+    # SurfaceNodes 的 OpenCV 回退已于同日抽到 SurfaceDetectionAlgorithms。
+    ("ImageDenoiseNode.cs", "ImageDenoiseNode", "BitwiseNot"),
+    ("ImageStitchNode.cs", "ImageStitchNode", "CvtColor"),
+    ("RecognitionNodes.cs", "RecognitionImageHelpers", "CvtColor"),
 }
 
 
@@ -129,6 +136,24 @@ def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
     for const_name, const_value in re.findall(r'const string (\w+)\s*=\s*"([^"]+)"', node_sources):
         if re.search(rf"public string Type\s*=>\s*{const_name};", node_sources):
             executor_type_names.add(const_value)
+    # 继承式执行器（2026-12-17）：SurfaceNode / InspectionNode 用主构造函数接收节点类型，
+    # 派生类只写 `class XNode() : SurfaceNode("image.inpaint");`，类型字符串不在派生类里出现。
+    # 旧正则只认 `public string Type => "literal";`，会把这类节点误判成"目录里多出来的类型"，
+    # 表现为 expected 242 / got 259 与 17 个 extra——是审计盲区，不是目录漂移。
+    # 先找出"主构造函数接收 string 且 Type 直接返回该参数"的基类，再收集派生类实参。
+    node_base_classes = {
+        base
+        for base, parameter in re.findall(
+            r"class\s+(\w+)\s*\(\s*string\s+(\w+)\s*\)[^{]*\{[^{}]*?public\s+string\s+Type\s*=>\s*\2\s*;",
+            node_sources,
+            flags=re.S,
+        )
+    }
+    for base, node_type in re.findall(
+        r'class\s+\w+\s*\(\s*\)\s*:\s*(\w+)\s*\(\s*"([a-z][\w.]*)"\s*\)', node_sources
+    ):
+        if base in node_base_classes:
+            executor_type_names.add(node_type)
     executor_types = sorted(executor_type_names)
 
     executor_registry = ctx.read_safe("backend/src/VisionStudio.Api/Hosting/BuiltInNodeExecutors.cs")

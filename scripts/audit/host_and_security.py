@@ -4,9 +4,10 @@ import json
 import re
 from .context import AuditContext
 
-# 随端点增长同步（2026-12-01）：Endpoints 模块真实映射均为唯一路由，无重复/临时路由。
-# 380 = 377 + 告警处置三端点（unack / operator-call / operator-call/resolve）。
-EXPECTED_ROUTE_COUNT = 380
+# 随端点增长同步（2026-12-17）：Endpoints 模块真实映射均为唯一路由，无重复/临时路由。
+# 380 = 377 + 告警处置三端点（unack / operator-call / operator-call/resolve）；
+# 382 = 380 + 交接班备注读写（GET / POST /api/production/handoff-notes，易用性 P0-P2 批次 715ff49）。
+EXPECTED_ROUTE_COUNT = 382
 
 
 def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
