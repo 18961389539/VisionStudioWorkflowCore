@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "ad72a532b45475675a9306ea2a385c2758d2df79299d6a0ce57aa4a80017307f",
+  "hash": "f48ebf84cddca1f3146dd565361f93b61940699d12d066db5b2d2d5406d5c0bf",
   "items": [
     {
       "type": "image.acquire",
@@ -17671,6 +17671,21 @@
           "required": false
         },
         {
+          "name": "edgeQuality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeSignalToNoise",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "positionUncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "fitError",
           "dataType": "Double",
           "required": false
@@ -31796,6 +31811,11 @@
           "required": false
         },
         {
+          "name": "measurementQuality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "center",
           "dataType": "Point2D",
           "required": false
@@ -32975,6 +32995,21 @@
           "required": true
         },
         {
+          "name": "edgeQuality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeSignalToNoise",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "positionUncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "strengthMargin",
           "dataType": "Double",
           "required": false
@@ -33827,6 +33862,26 @@
         },
         {
           "name": "strength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edge1Quality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edge2Quality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "measurementQuality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "widthUncertainty",
           "dataType": "Double",
           "required": false
         },

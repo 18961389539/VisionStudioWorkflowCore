@@ -147,4 +147,8 @@ export const portNamesEF: Record<string, string> = {
   "existingArea": "端口：existingArea",
   "effectiveArea": "端口：effectiveArea",
   "errorCode": "端口：errorCode",
+  "edgeQuality": "边缘质量分",
+  "edgeSignalToNoise": "边缘信噪比",
+  "edge1Quality": "边缘 1 质量分",
+  "edge2Quality": "边缘 2 质量分",
 };

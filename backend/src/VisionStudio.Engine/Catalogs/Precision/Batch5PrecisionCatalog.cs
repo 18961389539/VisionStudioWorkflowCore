@@ -194,6 +194,11 @@ public static class Batch5PrecisionCatalog
                 new("found", VisionDataType.Boolean),
                 new("point", VisionDataType.Point2D, Required: false),
                 new("strength", VisionDataType.Double, Required: false),
+                // 亚像素边缘与 measure.caliper 共用同一套边缘质量评估（GeometryNodes.Caliper.cs 107-110），
+                // 输出必须在这里声明为可选端口，否则运行期会报 undeclared output。
+                new("edgeQuality", VisionDataType.Double, Required: false),
+                new("edgeSignalToNoise", VisionDataType.Double, Required: false),
+                new("positionUncertainty", VisionDataType.Double, Required: false),
                 new("fitError", VisionDataType.Double, Required: false),
                 new("sampleCount", VisionDataType.Integer, Required: false),
                 new("searchLineSource", VisionDataType.String),

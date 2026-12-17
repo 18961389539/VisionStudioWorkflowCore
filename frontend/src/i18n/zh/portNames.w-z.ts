@@ -61,4 +61,5 @@ export const portNamesWZ: Record<string, string> = {
   "worstSignedDeviation": "端口：worstSignedDeviation",
   "zoneEvaluations": "端口：zoneEvaluations",
   "warningsJson": "端口：warningsJson",
+  "widthUncertainty": "宽度不确定度（px）",
 };

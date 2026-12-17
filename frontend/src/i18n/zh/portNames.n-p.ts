@@ -234,4 +234,5 @@ export const portNamesNP: Record<string, string> = {
   "pp": "端口：pp",
   "ppk": "端口：ppk",
   "outOfSpecCount": "端口：outOfSpecCount",
+  "positionUncertainty": "位置不确定度（px）",
 };

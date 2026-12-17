@@ -227,4 +227,5 @@ export const portNamesLM: Record<string, string> = {
   "labelImage": "端口：labelImage",
   "lastUpdated": "端口：lastUpdated",
   "lastSnapshotCount": "端口：lastSnapshotCount",
+  "measurementQuality": "测量质量分",
 };
