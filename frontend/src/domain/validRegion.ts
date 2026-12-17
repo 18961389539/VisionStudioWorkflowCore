@@ -7,14 +7,16 @@ import type { VisionRoi } from './types';
  * Valid-region helpers for nodes that publish a validMask (undistortion and calibrated plane mapping).
  *
  * Such a node emits a validMask whose 255 pixels are fully supported by the source image
- * under the actual resampling kernel. Downstream ROIs and measurement geometry only stay trustworthy
+ * under the actual resampling kernel. Grid rectification uses the same port for the rectified
+ * lattice: 255 means the sample lies inside the source grid, and pixels outside that boundary
+ * are not in the output. Downstream ROIs and measurement geometry only stay trustworthy
  * while they remain inside that mask; these helpers trace the pixel frame back to the mask producer
  * and sample the displayed geometry against the mask.
  */
 
 /** Nodes whose image output carries a same-frame validMask output. */
 export const VALID_MASK_NODE_TYPES = new Set([
-  'image.undistort', 'jlvision.worldplanedirect', 'jlvision.worldplaneapply'
+  'image.undistort', 'jlvision.worldplanedirect', 'jlvision.worldplaneapply', 'calibration.gridrectification'
 ]);
 
 export type ValidRegionGeometry =
@@ -35,7 +37,7 @@ type SamplePoint = { x: number; y: number };
 
 /**
  * Walks the pixel-preserving upstream chain from a displayed image node and returns the first
- * node with a same-frame validMask (image.undistort / worldPlaneDirect / worldPlaneApply).
+ * node with a same-frame validMask (image.undistort / worldPlaneDirect / worldPlaneApply / gridRectification).
  * Frame-changing steps (crop, resize, warp, a second mask producer, …) stop the walk so a stale
  * mask is never overlaid on a different frame.
  */

@@ -68,7 +68,61 @@ public sealed class InspectionNodeTests
         var result = await Run(new GridRectificationNode(), mat, """{"spacing":16}""", points);
         using var image = (VisionImage)result.Outputs["image"].Value!;
         Assert.Equal(120, image.Mat.At<byte>(image.Height / 2, image.Width / 2));
+        using var mask = (VisionImage)result.Outputs["validMask"].Value!;
+        Assert.Equal(image.Width, mask.Width);
+        Assert.Equal(image.Height, mask.Height);
+        Assert.Equal(image.Width * image.Height, Cv2.CountNonZero(mask.Mat));
+        Assert.Equal(false, result.Outputs["outsideGridGuaranteed"].Value);
+        Assert.Equal("ok", result.Outputs["orderHint"].Value);
+        Assert.Equal(16d, result.Outputs["targetSpacing"].Value);
+        var errors = result.Outputs["pointErrors"].Require<IReadOnlyList<double>>("pointErrors");
+        Assert.Equal(points.Length, errors.Count);
+        Assert.All(errors, error => Assert.InRange(error, 0, 0.05));
+        Assert.Equal(16d, result.Summary["targetSpacing"]);
+        Assert.Contains(result.Summary["mapBackend"], new[] { "bilinear", "jlvision" });
+        Assert.Contains(result.Overlays!, overlay => overlay.Id == "grid-src-label-0" && overlay.Label == "0");
+        Assert.Contains(result.Overlays!, overlay => overlay.Id == "grid-src-boundary");
+        Assert.Contains(result.Overlays!, overlay => overlay.Id == "grid-src-boundary-label" && overlay.Label!.Contains("网格外不受校正保证"));
         await Assert.ThrowsAsync<ArgumentException>(() => Run(new GridRectificationNode(), mat, "{}", points[..6]));
+    }
+
+    [Fact]
+    public async Task GridMarksSwapFlipDuplicateAndUnevenSpacingBeforeSolving()
+    {
+        using var mat = new Mat(80, 80, MatType.CV_8UC1, Scalar.All(30));
+        var swapped = await Run(new GridRectificationNode(), mat, """{"rows":3,"columns":2,"spacing":8}""",
+            [new(0, 0), new(10, 0), new(20, 0), new(0, 10), new(10, 10), new(20, 10)]);
+        Assert.Equal(false, swapped.Outputs["found"].Value);
+        Assert.Equal("row-column-swapped", swapped.Outputs["orderHint"].Value);
+        Assert.False(swapped.Outputs.ContainsKey("image"));
+        Assert.Contains(swapped.Overlays!, overlay => overlay.Id == "grid-src-order-hint");
+
+        var columnMajor = await Run(new GridRectificationNode(), mat, """{"rows":2,"columns":3,"spacing":8}""",
+            [new(0, 0), new(0, 10), new(10, 0), new(10, 10), new(20, 0), new(20, 10)]);
+        Assert.Equal("column-major", columnMajor.Outputs["orderHint"].Value);
+        Assert.Equal(false, columnMajor.Outputs["found"].Value);
+
+        var flipped = await Run(new GridRectificationNode(), mat, """{"rows":2,"columns":2,"spacing":8}""",
+            [new(0, 0), new(0, 10), new(10, 0), new(10, 10)]);
+        Assert.Equal(false, flipped.Outputs["found"].Value);
+        Assert.True(Convert.ToInt32(flipped.Outputs["flippedCellCount"].Value) >= 1);
+        Assert.Contains(flipped.Overlays!, overlay => overlay.Id == "grid-src-flip-r0c0");
+
+        var duplicated = await Run(new GridRectificationNode(), mat, """{"rows":2,"columns":2,"spacing":8}""",
+            [new(0, 0), new(0.2, 0), new(0, 16), new(16, 16)]);
+        Assert.Equal(false, duplicated.Outputs["found"].Value);
+        Assert.True(Convert.ToInt32(duplicated.Outputs["duplicateCount"].Value) >= 1);
+        Assert.Contains(duplicated.Overlays!, overlay => overlay.Label != null && overlay.Label.Contains("重复"));
+
+        var uneven = await Run(new GridRectificationNode(), mat, """{"rows":2,"columns":3,"spacing":8}""",
+            [new(0, 0), new(2, 0), new(40, 0), new(0, 20), new(2, 20), new(40, 20)]);
+        Assert.Equal(true, uneven.Outputs["found"].Value);
+        Assert.True(Convert.ToInt32(uneven.Outputs["nonUniformEdgeCount"].Value) >= 1);
+        Assert.Contains(uneven.Overlays!, overlay => overlay.Id.StartsWith("grid-src-spacing-", StringComparison.Ordinal));
+        Assert.True(uneven.Outputs.ContainsKey("image"));
+        var unevenErrors = uneven.Outputs["pointErrors"].Require<IReadOnlyList<double>>("pointErrors");
+        Assert.Equal(6, unevenErrors.Count);
+        Assert.Equal(8d, uneven.Outputs["targetSpacing"].Value);
     }
 
     [Theory]

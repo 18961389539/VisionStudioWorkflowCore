@@ -35,6 +35,8 @@ type Params = {
   checkUsage: boolean;
   /** Overlay wording for the invalid part; defaults to undistortion's black border. */
   invalidLabel?: string;
+  /** Replaces the invalid-percentage clause, for example a grid that has no outside pixels in the output. */
+  guaranteeNote?: string;
 };
 
 /**
@@ -43,7 +45,7 @@ type Params = {
  * from the undistortion node report, and samples measurement ROI/geometry against the mask.
  */
 export function useValidRegionOverlay({
-  enabled, displayedSource, nodes, edges, preservingTypes, result, runImageCatalog, lang, roi, geometry, checkUsage, invalidLabel
+  enabled, displayedSource, nodes, edges, preservingTypes, result, runImageCatalog, lang, roi, geometry, checkUsage, invalidLabel, guaranteeNote
 }: Params): ValidRegionState {
   const undistortNodeId = useMemo(() => {
     if (!enabled || !displayedSource.nodeId) return undefined;
@@ -111,15 +113,17 @@ export function useValidRegionOverlay({
     if (!undistortNodeId || validRatio === undefined || (entry && !sizesMatch)) return undefined;
     const invalidRatio = Math.max(0, 1 - validRatio);
     const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
-    const label = text(`有效区 ${(validRatio * 100).toFixed(1)}% · ${invalidLabel ?? '黑边'} ${(invalidRatio * 100).toFixed(1)}%`,
-      `Valid region ${(validRatio * 100).toFixed(1)}% · ${invalidLabel ?? 'black border'} ${(invalidRatio * 100).toFixed(1)}%`);
+    const label = guaranteeNote
+      ? text(`有效区 ${(validRatio * 100).toFixed(1)}% · ${guaranteeNote}`, `Valid region ${(validRatio * 100).toFixed(1)}% · ${guaranteeNote}`)
+      : text(`有效区 ${(validRatio * 100).toFixed(1)}% · ${invalidLabel ?? '黑边'} ${(invalidRatio * 100).toFixed(1)}%`,
+        `Valid region ${(validRatio * 100).toFixed(1)}% · ${invalidLabel ?? 'black border'} ${(invalidRatio * 100).toFixed(1)}%`);
     return {
       image: currentMask?.image,
       width: entry?.width ?? displayedSource.width ?? 0,
       height: entry?.height ?? displayedSource.height ?? 0,
       label
     };
-  }, [undistortNodeId, validRatio, entry, sizesMatch, currentMask?.image, displayedSource.width, displayedSource.height, lang, invalidLabel]);
+  }, [undistortNodeId, validRatio, entry, sizesMatch, currentMask?.image, displayedSource.width, displayedSource.height, lang, invalidLabel, guaranteeNote]);
 
   const usage = useMemo(() => {
     if (!checkUsage || !undistortNodeId || !currentMask?.buffer) return undefined;

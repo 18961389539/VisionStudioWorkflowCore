@@ -12390,7 +12390,15 @@
           "targetFrame",
           "unit",
           "imageWidth",
-          "imageHeight"
+          "imageHeight",
+          "heldOutPairIndices",
+          "excludedPairIndices",
+          "maxSyncTimeDelta",
+          "maxFrameDelta",
+          "maxHeldOutReprojectionPx",
+          "maxHeldOutScaleDeviation",
+          "minSupportRatio",
+          "rejectMinoritySupport"
         ],
         "type": "object",
         "properties": {
@@ -12461,7 +12469,40 @@
             ],
             "format": "int32",
             "default": 0
-          }
+          },
+          "heldOutPairIndices": { "type": "string", "default": "" },
+          "excludedPairIndices": { "type": "string", "default": "" },
+          "maxSyncTimeDelta": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": ["number", "string"],
+            "format": "double",
+            "default": 0
+          },
+          "maxFrameDelta": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": ["integer", "string"],
+            "format": "int32",
+            "default": 0
+          },
+          "maxHeldOutReprojectionPx": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": ["number", "string"],
+            "format": "double",
+            "default": 0
+          },
+          "maxHeldOutScaleDeviation": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": ["number", "string"],
+            "format": "double",
+            "default": 0
+          },
+          "minSupportRatio": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": ["number", "string"],
+            "format": "double",
+            "default": 0.5
+          },
+          "rejectMinoritySupport": { "type": "boolean", "default": false }
         }
       },
       "CalibrationGridCaptureRequest": {

@@ -1,5 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesEF: Record<string, string> = {
+ executionProvider: '执行提供程序',
+ field: '提取字段',
  encoder: '编码器',
  fileName: '文件名',
  firstFile: '首条目',
@@ -12,6 +14,7 @@ export const portNamesEF: Record<string, string> = {
  forwardMax: '正向最大偏差',
   expected: '期望文本',
   fitError: '拟合误差',
+  flippedCellCount: '翻转单元数',
   fittedRadius: '拟合半径',
  edgePoints: '候选边缘点数',
   fitRadiusTolerance: '拟合半径公差',
@@ -26,6 +29,7 @@ export const portNamesEF: Record<string, string> = {
  e: '输入 E',
  f: '输入 F',
   elapsedMs: '延时时长',
+  exclusionComparisonJson: '剔除前后基线与残差对比 JSON',
  exec: '执行',
  false: '假分支',
   frameSet: '帧组',

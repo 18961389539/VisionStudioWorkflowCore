@@ -177,6 +177,179 @@ public sealed class DualCameraExtrinsicsTests
     }
 
     [Fact]
+    public async Task PairListReportsSyncMetadataBoardPoseAndBothBaselines()
+    {
+        var expected = MakeRelative(tx: 80, ty: 0, tz: 0, yawDeg: 0);
+        var pairs = new List<object>();
+        for (var i = 0; i < 4; i++)
+        {
+            var targetToA = MakeRelative(tx: i * 4, ty: 2, tz: 400, yawDeg: i);
+            pairs.Add(new
+            {
+                targetToCameraA = targetToA,
+                targetToCameraB = Multiply(expected, targetToA),
+                timestampA = 10.0 + i,
+                timestampB = i == 1 ? 10.0 + i + 0.2 : 10.0 + i,
+                frameA = 100 + i,
+                frameB = i == 1 ? 104 + i : 100 + i
+            });
+        }
+
+        var result = await Run(new
+        {
+            pairsJson = JsonSerializer.Serialize(new { pairs }),
+            inputMode = "poses",
+            maxSyncTimeDelta = 0.05,
+            maxFrameDelta = 0,
+            unit = "mm"
+        });
+
+        using var diagnostics = JsonDocument.Parse(result.Outputs["syncPairDiagnosticsJson"].Require<string>("syncPairDiagnosticsJson"));
+        var rows = diagnostics.RootElement.EnumerateArray().ToArray();
+        Assert.Equal(4, rows.Length);
+        Assert.Equal(0, rows[0].GetProperty("timeDelta").GetDouble());
+        Assert.Equal(0, rows[0].GetProperty("frameDelta").GetInt64());
+        Assert.False(rows[0].GetProperty("suspectedMismatch").GetBoolean());
+        Assert.InRange(rows[0].GetProperty("boardPoseA").GetProperty("distance").GetDouble(), 399, 401);
+        Assert.Equal(0.2, rows[1].GetProperty("timeDelta").GetDouble(), 3);
+        Assert.Equal(4, rows[1].GetProperty("frameDelta").GetInt64());
+        Assert.True(rows[1].GetProperty("suspectedMismatch").GetBoolean());
+        var reasons = rows[1].GetProperty("mismatchReasons").EnumerateArray().Select(item => item.GetString()).ToArray();
+        Assert.Contains("timeDelta", reasons);
+        Assert.Contains("frameDelta", reasons);
+
+        using var axes = JsonDocument.Parse(result.Outputs["axisBaselineJson"].Require<string>("axisBaselineJson"));
+        var aToB = axes.RootElement.GetProperty("aToB");
+        var bToA = axes.RootElement.GetProperty("bToA");
+        Assert.Equal(80, aToB.GetProperty("baseline").GetDouble(), 3);
+        Assert.Equal(80, bToA.GetProperty("baseline").GetDouble(), 3);
+        Assert.Equal(1, aToB.GetProperty("axis").GetProperty("x").GetDouble(), 3);
+        Assert.Equal(-1, bToA.GetProperty("axis").GetProperty("x").GetDouble(), 3);
+        Assert.Contains("aToB", result.Outputs["matrixJson"].Require<string>("matrixJson"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HeldOutBoardChecksReprojectionAndScaleWithoutEnteringTheFit()
+    {
+        var expected = MakeRelative(tx: 90, ty: 15, tz: -5, yawDeg: -4);
+        var cameraA = new double[] { 800, 0, 320, 0, 800, 240, 0, 0, 1 };
+        var cameraB = new double[] { 810, 0, 330, 0, 805, 250, 0, 0, 1 };
+        var objects = BoardObjectPoints(columns: 5, rows: 4, spacing: 20);
+        var pairs = new List<object>();
+        for (var i = 0; i < 5; i++)
+        {
+            var targetToA = MakeRelative(tx: -30 + i * 10, ty: 20 - i * 4, tz: 500 + i * 15, yawDeg: -8 + i * 3, pitchDeg: 2, rollDeg: 1);
+            var targetToB = Multiply(expected, targetToA);
+            pairs.Add(new
+            {
+                objectPoints = objects,
+                imagePointsA = Project(objects, targetToA, cameraA),
+                imagePointsB = Project(objects, targetToB, cameraB)
+            });
+        }
+
+        object Payload(List<object> source) => new
+        {
+            pairs = source,
+            cameraMatrixA = cameraA,
+            cameraMatrixB = cameraB,
+            distCoeffsA = new double[] { 0, 0, 0, 0, 0 },
+            distCoeffsB = new double[] { 0, 0, 0, 0, 0 }
+        };
+
+        var result = await Run(new
+        {
+            pairsJson = JsonSerializer.Serialize(Payload(pairs)),
+            inputMode = "points",
+            method = "average",
+            heldOutPairIndices = "4"
+        });
+
+        var matrix = result.Outputs["transform"].Require<VisionTransform3D>("transform").Matrix;
+        AssertNear(expected, matrix, translationTol: 0.05, rotationTolDeg: 0.05);
+        Assert.Equal(1L, result.Outputs["heldOutPairCount"].Require<long>("heldOutPairCount"));
+        using var report = JsonDocument.Parse(result.Outputs["stereoHeldOutReportJson"].Require<string>("stereoHeldOutReportJson"));
+        Assert.Equal("triangulated", report.RootElement.GetProperty("scaleBasis").GetString());
+        Assert.True(report.RootElement.GetProperty("reprojectionRms").GetDouble() < 0.5);
+        Assert.True(report.RootElement.GetProperty("scaleDeviation").GetDouble() < 0.02);
+        Assert.Equal(4, report.RootElement.GetProperty("pairs")[0].GetProperty("index").GetInt32());
+
+        var corrupted = JsonSerializer.Deserialize<List<Dictionary<string, JsonElement>>>(JsonSerializer.Serialize(pairs))!;
+        var shifted = JsonSerializer.Deserialize<List<List<double>>>(corrupted[4]["imagePointsB"].GetRawText())!;
+        corrupted[4]["imagePointsB"] = JsonSerializer.SerializeToElement(shifted.Select(point => new[] { point[0] + 12, point[1] - 4 }));
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new
+        {
+            pairsJson = JsonSerializer.Serialize(Payload(corrupted.Cast<object>().ToList())),
+            inputMode = "points",
+            method = "average",
+            heldOutPairIndices = "[4]",
+            maxHeldOutReprojectionPx = 0.5
+        }));
+        Assert.Contains("maxHeldOutReprojectionPx", rejected.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExclusionComparesBaselineAndFindsMinoritySupportedSolution()
+    {
+        var pairs = new List<object>();
+        for (var i = 0; i < 6; i++)
+        {
+            var baseline = i == 5 ? 130.0 : 100.0;
+            var expected = MakeRelative(tx: baseline, ty: 0, tz: 0, yawDeg: 0);
+            var targetToA = MakeRelative(tx: i * 3, ty: 1, tz: 300, yawDeg: i);
+            pairs.Add(new { targetToCameraA = targetToA, targetToCameraB = Multiply(expected, targetToA) });
+        }
+
+        var result = await Run(new
+        {
+            pairsJson = JsonSerializer.Serialize(new { pairs }),
+            inputMode = "poses",
+            excludedPairIndices = "5"
+        });
+        using var comparison = JsonDocument.Parse(result.Outputs["exclusionComparisonJson"].Require<string>("exclusionComparisonJson"));
+        Assert.True(comparison.RootElement.GetProperty("applied").GetBoolean());
+        Assert.InRange(comparison.RootElement.GetProperty("rawBaselineBefore").GetDouble(), 104, 106);
+        Assert.InRange(comparison.RootElement.GetProperty("rawBaselineAfter").GetDouble(), 99.9, 100.1);
+        Assert.True(comparison.RootElement.GetProperty("rawBaselineDelta").GetDouble() < -4);
+        Assert.InRange(result.Outputs["baseline"].Require<double>("baseline"), 99.9, 100.1);
+
+        using var support = JsonDocument.Parse(result.Outputs["supportReportJson"].Require<string>("supportReportJson"));
+        var dropped = support.RootElement.GetProperty("influences").EnumerateArray()
+            .First(item => item.GetProperty("index").GetInt32() == 5);
+        Assert.True(Math.Abs(dropped.GetProperty("baselineDelta").GetDouble()) > 4);
+
+        var split = new List<object>();
+        for (var i = 0; i < 9; i++)
+        {
+            var expected = MakeRelative(tx: i < 6 ? 200 : 100, ty: 0, tz: 0, yawDeg: 0);
+            var targetToA = MakeRelative(tx: i, ty: 0, tz: 300 + i, yawDeg: i * 3);
+            split.Add(new { targetToCameraA = targetToA, targetToCameraB = Multiply(expected, targetToA) });
+        }
+        var minority = await Run(new
+        {
+            pairsJson = JsonSerializer.Serialize(new { pairs = split }),
+            inputMode = "poses",
+            minSupportRatio = 0.5
+        });
+        using var minorityReport = JsonDocument.Parse(minority.Outputs["supportReportJson"].Require<string>("supportReportJson"));
+        Assert.False(minority.Outputs["minoritySupported"].Require<bool>("minoritySupported"));
+        Assert.Equal(6L, minority.Outputs["supportingPairCount"].Require<long>("supportingPairCount"));
+        var small = minorityReport.RootElement.GetProperty("clusters").EnumerateArray()
+            .First(item => item.GetProperty("pairCount").GetInt32() == 3);
+        Assert.True(small.GetProperty("minoritySolution").GetBoolean());
+        Assert.InRange(small.GetProperty("baseline").GetDouble(), 99, 101);
+
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new
+        {
+            pairsJson = JsonSerializer.Serialize(new { pairs = split }),
+            inputMode = "poses",
+            minSupportRatio = 0.8,
+            rejectMinoritySupport = true
+        }));
+        Assert.Contains("minSupportRatio", rejected.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task CatalogRegistersDualCameraNode()
     {
         var item = BuiltInNodeCatalog.Require("calibration.dualCameraExtrinsics");

@@ -56,6 +56,7 @@ internal sealed partial class InspectionRun(NodeExecutionContext context, Dictio
 {
     private readonly Dictionary<string, VisionValue> output = [];
     private readonly Dictionary<string, object?> summaryExtra = [];
+    private readonly List<VisionOverlay> overlays = [];
     private static bool Native => VisionAlgorithmRuntime.SupportsJLVision;
     private int Int(string key) => (int)p[key];
     private void Found(bool found) => output["found"] = VisionValue.Boolean(found);
@@ -70,7 +71,7 @@ internal sealed partial class InspectionRun(NodeExecutionContext context, Dictio
             ["found"] = output["found"].Value
         };
         foreach (var pair in summaryExtra) summary[pair.Key] = pair.Value;
-        return new(output, summary);
+        return new(output, summary, overlays);
     }
 
     private record struct Edge(double X, double Amplitude, double Score);

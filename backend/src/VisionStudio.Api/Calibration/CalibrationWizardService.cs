@@ -506,7 +506,15 @@ public sealed partial class CalibrationWizardService
             ["targetFrame"] = JsonSerializer.SerializeToElement(request.TargetFrame),
             ["unit"] = JsonSerializer.SerializeToElement(request.Unit),
             ["imageWidth"] = JsonSerializer.SerializeToElement(request.ImageWidth),
-            ["imageHeight"] = JsonSerializer.SerializeToElement(request.ImageHeight)
+            ["imageHeight"] = JsonSerializer.SerializeToElement(request.ImageHeight),
+            ["heldOutPairIndices"] = JsonSerializer.SerializeToElement(request.HeldOutPairIndices ?? ""),
+            ["excludedPairIndices"] = JsonSerializer.SerializeToElement(request.ExcludedPairIndices ?? ""),
+            ["maxSyncTimeDelta"] = JsonSerializer.SerializeToElement(request.MaxSyncTimeDelta),
+            ["maxFrameDelta"] = JsonSerializer.SerializeToElement(request.MaxFrameDelta),
+            ["maxHeldOutReprojectionPx"] = JsonSerializer.SerializeToElement(request.MaxHeldOutReprojectionPx),
+            ["maxHeldOutScaleDeviation"] = JsonSerializer.SerializeToElement(request.MaxHeldOutScaleDeviation),
+            ["minSupportRatio"] = JsonSerializer.SerializeToElement(request.MinSupportRatio),
+            ["rejectMinoritySupport"] = JsonSerializer.SerializeToElement(request.RejectMinoritySupport)
         };
         var node = new NodeDefinition("wizard-dual-camera", "calibration.dualCameraExtrinsics", "Wizard", null, parameters);
         try
@@ -526,6 +534,14 @@ public sealed partial class CalibrationWizardService
                 worstRotationSampleIndex = result.Outputs["worstRotationSampleIndex"].Require<long>("worstRotationSampleIndex"),
                 pairCount = result.Outputs["pairCount"].Require<long>("pairCount"),
                 sampleResidualsJson = result.Outputs["sampleResidualsJson"].Require<string>("sampleResidualsJson"),
+                syncPairDiagnosticsJson = result.Outputs["syncPairDiagnosticsJson"].Require<string>("syncPairDiagnosticsJson"),
+                axisBaselineJson = result.Outputs["axisBaselineJson"].Require<string>("axisBaselineJson"),
+                stereoHeldOutReportJson = result.Outputs["stereoHeldOutReportJson"].Require<string>("stereoHeldOutReportJson"),
+                exclusionComparisonJson = result.Outputs["exclusionComparisonJson"].Require<string>("exclusionComparisonJson"),
+                supportReportJson = result.Outputs["supportReportJson"].Require<string>("supportReportJson"),
+                heldOutPairCount = result.Outputs["heldOutPairCount"].Require<long>("heldOutPairCount"),
+                minoritySupported = result.Outputs["minoritySupported"].Require<bool>("minoritySupported"),
+                supportingPairCount = result.Outputs["supportingPairCount"].Require<long>("supportingPairCount"),
                 summary = result.Summary,
                 pairsJson = request.PairsJson,
                 inputMode = request.InputMode,

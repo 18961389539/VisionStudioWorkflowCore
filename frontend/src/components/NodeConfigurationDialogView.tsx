@@ -16,6 +16,7 @@ import PropertyPanel from './PropertyPanel';
 import MorphologyPanel from './MorphologyPanel';
 import MetrologyModelPanel from './MetrologyModelPanel';
 import WorldPlanePanel from './WorldPlanePanel';
+import GridRectificationPanel from './GridRectificationPanel';
 import MatchingAutoTunePanel from './MatchingAutoTunePanel';
 import CaliperCircleQuickSettings from './CaliperCircleQuickSettings';
 import CaliperCircleDiagnosticsPanel from './CaliperCircleDiagnosticsPanel';
@@ -600,6 +601,12 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
         && <WorldPlanePanel nodeType={catalogItem.type} parameters={draft as Record<string, unknown>}
           disabled={locked || referenceMismatch} onChange={changeParameter}
           validRatio={validRegion.validRatio} validLabel={validRegion.overlay?.label} />}
+      {catalogItem.type === 'calibration.gridRectification' && <GridRectificationPanel
+        parameters={draft as Record<string, unknown>}
+        summary={displayedResult?.nodeReports.filter(item => item.nodeId === node.id).slice(-1)[0]?.summary}
+        stale={stale}
+        onShowSource={selectedInputAvailable ? () => { setPreviewNodeId(node.id); setImageSource('input'); } : undefined}
+        onShowOutput={selectedOutputAvailable ? () => { setPreviewNodeId(node.id); setImageSource('output'); } : undefined} />}
       {issues.length > 0 && <Alert type="error" title={text('请修正参数后再运行或应用', 'Fix the parameters before running or applying')} description={issues.join(text('；', '; '))} />}
       {(catalogItem.type === 'match.template' || (catalogItem.type === 'match.shape' && shapeMode !== 'search')) && <MatchingAutoTunePanel
         nodeType={catalogItem.type === 'match.template' ? 'match.template' : 'match.shape'}

@@ -1,6 +1,10 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesST: Record<string, string> = {
   startX: '起始横坐标',
+  syncPairDiagnosticsJson: '同步配对诊断 JSON',
+  stereoHeldOutReportJson: '留出双视图重投影与尺度 JSON',
+  supportReportJson: '配对支撑报告 JSON',
+  supportingPairCount: '支撑配对数',
   sourceIndicesJson: '来源索引 JSON',
  samplingJson: '抽稀明细 JSON',
  sampledCount: '抽稀轮廓数',
@@ -73,6 +77,7 @@ export const portNamesST: Record<string, string> = {
  targetReady: '目标就绪',
  transformAsset: '变换资产',
   target: '机器人目标',
+  targetSpacing: '目标间距',
  skewUs: '触发偏差',
  traceId: '追溯号',
  timeoutStage: '超时阶段',
@@ -177,7 +182,7 @@ export const portNamesST: Record<string, string> = {
   "searchLineSource": "端口：searchLineSource",
   "sourceBitDepth": "源位深",
   "totalElapsedMs": "端口：totalElapsedMs",
-  "sourceIndex": "端口：sourceIndex",
+  "sourceIndex": "原始索引",
   "stationId": "端口：stationId",
   "sticky": "端口：sticky",
   "templateBox": "端口：templateBox",

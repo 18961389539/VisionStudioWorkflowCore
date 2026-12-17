@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesIK: Record<string, string> = {
+ inferenceTimeMs: '推理耗时',
  iterations: '迭代次数',
   iteration: '第几轮',
  isLast: '最后一轮',
@@ -65,7 +66,7 @@ export const portNamesIK: Record<string, string> = {
   iterationBudget: '迭代预算',
   "inlierSourceIndicesJson": "内点原始槽位索引 JSON",
   "importSummary": "结构化导入摘要",
-  "invalidPixelCount": "端口：invalidPixelCount",
+  "invalidPixelCount": "无效像素数",
   "inputSource": "端口：inputSource",
   "invalidFields": "端口：invalidFields",
   "invalidGainCount": "端口：invalidGainCount",

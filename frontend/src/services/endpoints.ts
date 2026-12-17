@@ -250,7 +250,8 @@ export const calibration = {
   wizardHandEyeSession: (sessionId: string) => apiUrl(`calibration/wizard/handeye/sessions/${encodeURIComponent(sessionId)}`),
   wizardHandEye3DSolve: apiUrl('calibration/wizard/handeye3d/solve'),
   wizardHandEye3DSessions: apiUrl('calibration/wizard/handeye3d/sessions'),
-  wizardHandEye3DSession: (sessionId: string) => apiUrl(`calibration/wizard/handeye3d/sessions/${encodeURIComponent(sessionId)}`)
+  wizardHandEye3DSession: (sessionId: string) => apiUrl(`calibration/wizard/handeye3d/sessions/${encodeURIComponent(sessionId)}`),
+  wizardDualCameraSolve: apiUrl('calibration/wizard/dual-camera/solve')
 } as const;
 
 // ── calibrations (assets) ────────────────────────────────────────────────────

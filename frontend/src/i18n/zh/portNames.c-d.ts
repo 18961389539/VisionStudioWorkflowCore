@@ -1,8 +1,12 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesCD: Record<string, string> = {
+  deviceName: '设备名称',
   distances: '逐点距离',
   coverage: '逐层特征覆盖率',
   coverageHeatmapJson: '传感器覆盖热图 JSON',
+  coverageNote: '校正覆盖说明',
+  diagnosticsJson: '网格诊断 JSON',
+  duplicateCount: '重复点数',
   candidateComparisonJson: '镜头候选对比 JSON',
  duplicateIndexCount: '重复索引数',
  duplicateIndicesJson: '重复索引 JSON',

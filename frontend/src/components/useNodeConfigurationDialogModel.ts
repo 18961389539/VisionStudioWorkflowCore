@@ -441,18 +441,28 @@ export function useNodeConfigurationDialogModel(props: Props) {
   const sameFrameMeasurementOverlays = !stale && measurementGeometryType && measurementInputImageDisplayed
     ? (displayedResult?.overlays ?? []).filter((overlay) => overlay.nodeId === node.id)
     : [];
+  const isGridRectification = catalogItem.type === 'calibration.gridRectification';
+  const sourceGridOverlay = (overlay: VisionOverlay) => overlay.id.startsWith('grid-src-');
   const resultOverlaysForViewer = stale || measurementGeometryType && imageSource === 'output'
     && !imageSourceMatchesPort(imageViewerSource, node.id, 'image')
     ? viewerOverlays.filter((overlay) => overlay.nodeId !== node.id)
     : viewerOverlays;
+  // Row-major indices live in the source frame. Draw them on the input image, never on the rectified output.
+  const visibleResultOverlays = isGridRectification && imageSource !== 'input'
+    ? resultOverlaysForViewer.filter(overlay => !sourceGridOverlay(overlay))
+    : resultOverlaysForViewer;
+  const gridSourceOverlays = isGridRectification && !stale && imageSource === 'input' && previewNodeId === node.id
+    && selectedInputAvailable && imageViewerSource.nodeId !== node.id
+    ? (displayedResult?.overlays ?? []).filter(overlay => overlay.nodeId === node.id && sourceGridOverlay(overlay))
+    : [];
   useEffect(() => {
     if (open && isRoiTransform && roiImageView !== 'reference') setImageSource(roiImageView);
   }, [isRoiTransform, open, roiImageView, imageSource, setImageSource]);
   useEffect(() => {
-    if (!open || !(isImageCrop || isPerspective)) return;
+    if (!open || !(isImageCrop || isPerspective || isGridRectification)) return;
     setPreviewNodeId(node.id);
     setImageSource('input');
-  }, [isImageCrop, isPerspective, node.id, open, setImageSource]);
+  }, [isImageCrop, isPerspective, isGridRectification, node.id, open, setImageSource]);
   const trainingContours = Array.isArray(draft.trainedContours) ? draft.trainedContours as { x: number; y: number }[][]
     : Array.isArray(draft.trainedContour) ? [draft.trainedContour as { x: number; y: number }[]] : [];
   const showCapturedTrainingImage = isShapeMatch && shapeWorkspaceTab === 'training' && !showSavedTrainingImage && capturedTrainingImage;
@@ -509,7 +519,7 @@ export function useNodeConfigurationDialogModel(props: Props) {
     ? [...trainingContours.map((points, index) => ({ id: `saved-shape-training-contour-${index}`, type: 'Polyline' as const, points, label: '已保存模型轮廓片段', stroke: '#13c2c2', strokeWidth: 2 })),
       { id: 'saved-shape-training-origin', type: 'Point', x: Number(draft.trainedOriginImageX ?? 0), y: Number(draft.trainedOriginImageY ?? 0), label: '训练原点', stroke: '#fa541c', strokeWidth: 3 }]
     : (isRoiTransform && roiImageView === 'reference') || showCapturedTrainingImage || showMeasurementReferenceImage ? []
-      : [...new Map([...resultOverlaysForViewer, ...connectedRoiInputOverlays, ...sameFrameMeasurementOverlays]
+      : [...new Map([...visibleResultOverlays, ...gridSourceOverlays, ...connectedRoiInputOverlays, ...sameFrameMeasurementOverlays]
         .map(overlay => [`${overlay.nodeId ?? ''}:${overlay.id}`, overlay])).values()];
   const imagePorts = [...catalogItem.inputs, ...catalogItem.outputs].some((p) => p.dataType === 'Image' || p.dataType === 'DomainImage');
   const showImage = imagePorts || initialTab === 'image';
@@ -531,11 +541,13 @@ export function useNodeConfigurationDialogModel(props: Props) {
   // Calibrated-plane outputs use the same mask contract; their invalid pixels are outside source.
   const previewNodeType = String(nodes.find((item) => item.id === imageViewerSource.nodeId)?.data.typeKey ?? '').toLowerCase();
   const worldPlanePreview = previewNodeType === 'jlvision.worldplanedirect' || previewNodeType === 'jlvision.worldplaneapply';
+  const gridPreview = previewNodeType === 'calibration.gridrectification';
   const validRegion = useValidRegionOverlay({
     enabled: open && !showCaliperDiagnostics && displayImageSource === imageViewerSource && Boolean(imageViewerSource.nodeId),
     displayedSource: imageViewerSource, nodes, edges, preservingTypes: cropMaskFramePreservingNodeTypes,
     result: displayedResult, runImageCatalog, lang,
     invalidLabel: worldPlanePreview ? text(lang, '源图外', 'outside source') : undefined,
+    guaranteeNote: gridPreview ? text(lang, '网格外不受校正保证', 'outside the grid is not guaranteed') : undefined,
     roi: measurementNodeTypes.includes(catalogItem.type)
       ? (connectedRoiInput ? connectedRoiPreviewGeometry : draft.roi as VisionRoi | undefined) : undefined,
     geometry: viewerMeasurementGeometry,

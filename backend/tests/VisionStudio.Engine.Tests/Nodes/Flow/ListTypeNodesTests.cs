@@ -66,6 +66,104 @@ public sealed class ListTypeNodesTests
         Assert.Contains("not supported", error.Message);
     }
 
+    [Theory]
+    [InlineData("x", "px")]
+    [InlineData("width", "px")]
+    [InlineData("area", "px^2")]
+    [InlineData("perimeter", "px")]
+    [InlineData("circularity", "ratio")]
+    [InlineData("confidence", "ratio")]
+    [InlineData("aspectRatio", "ratio")]
+    [InlineData("classId", "classId")]
+    [InlineData("index", "index")]
+    public async Task DetectionNumbers_ReportsFieldUnitAndListSource(string field, string expectedUnit)
+    {
+        var detections = new[] { Detection(0, confidence: 0.9) with { Width = 4, Height = 2 } };
+        var result = await new DetectionNumbersNode().ExecuteAsync(
+            Ctx(("detections", VisionValue.Detections(detections))),
+            Def("collection.detectionNumbers", ("field", field)), CancellationToken.None);
+
+        Assert.Equal(field, result.Outputs["field"].Require<string>("field"));
+        Assert.Equal(expectedUnit, result.Outputs["fieldUnit"].Require<string>("fieldUnit"));
+        // listSource 固定指向列表输入端口 detections，与 fieldUnit 一起防止不同来源/量纲的列混用。
+        Assert.Equal("detections", result.Outputs["listSource"].Require<string>("listSource"));
+        Assert.Contains($"\"fieldUnit\":\"{expectedUnit}\"", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
+    [Fact]
+    public async Task DetectionNumbers_TypedSourceIndicesPreserveSourceIndexAndSkipMapping()
+    {
+        var detections = new[]
+        {
+            Detection(0, confidence: 0.9) with { SourceIndex = 7 },
+            Detection(3, confidence: null),
+            Detection(2, confidence: 0.5) with { SourceIndex = 11 }
+        };
+        var result = await new DetectionNumbersNode().ExecuteAsync(
+            Ctx(("detections", VisionValue.Detections(detections))), Def("collection.detectionNumbers"), CancellationToken.None);
+
+        Assert.Equal([0.9, 0.5], Numbers(result));
+        // 可接线的 NumberList：每个输出值对应其来源索引，而非输出位置。
+        Assert.Equal([7d, 11d], result.Outputs["sourceIndices"].Require<IReadOnlyList<double>>("sourceIndices"));
+        Assert.Equal("[7,11]", result.Outputs["sourceIndicesJson"].Require<string>("sourceIndicesJson"));
+    }
+
+    [Fact]
+    public async Task DetectionNumbers_RequireCompleteFailsInsteadOfSilentlyDroppingMissingField()
+    {
+        var detections = new[] { Detection(0, confidence: 0.9), Detection(4, confidence: null) };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new DetectionNumbersNode().ExecuteAsync(
+            Ctx(("detections", VisionValue.Detections(detections))),
+            Def("collection.detectionNumbers", ("field", "confidence"), ("requireComplete", "true")), CancellationToken.None).AsTask());
+
+        Assert.Contains("requireComplete", error.Message);
+        Assert.Contains("#4", error.Message);
+        Assert.Contains("missing 'confidence'", error.Message);
+
+        var complete = await new DetectionNumbersNode().ExecuteAsync(
+            Ctx(("detections", VisionValue.Detections([Detection(0, confidence: 0.9), Detection(1, confidence: 0.5)]))),
+            Def("collection.detectionNumbers", ("field", "confidence"), ("requireComplete", "true")), CancellationToken.None);
+        Assert.Equal(2L, complete.Outputs["count"].Require<long>("count"));
+    }
+
+    [Fact]
+    public async Task DetectionNumbers_AspectRatioSkipsZeroHeightAndRequireCompleteRejectsIt()
+    {
+        var detections = new[]
+        {
+            Detection(0) with { Width = 6, Height = 3 },
+            Detection(1) with { Width = 4, Height = 0 },
+            Detection(2) with { Width = 3, Height = 4 }
+        };
+        var result = await new DetectionNumbersNode().ExecuteAsync(
+            Ctx(("detections", VisionValue.Detections(detections))),
+            Def("collection.detectionNumbers", ("field", "aspectRatio")), CancellationToken.None);
+
+        // aspectRatio = width / height；零高无定义，按约定跳过而不是产出 Infinity。
+        Assert.Equal([2d, 0.75d], Numbers(result));
+        Assert.Equal(1L, result.Outputs["skipped"].Require<long>("skipped"));
+        Assert.Equal(1L, result.Outputs["zeroHeightSkipped"].Require<long>("zeroHeightSkipped"));
+        Assert.Equal([0d, 2d], result.Outputs["sourceIndices"].Require<IReadOnlyList<double>>("sourceIndices"));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new DetectionNumbersNode().ExecuteAsync(
+            Ctx(("detections", VisionValue.Detections(detections))),
+            Def("collection.detectionNumbers", ("field", "aspectRatio"), ("requireComplete", "true")), CancellationToken.None).AsTask());
+        Assert.Contains("zero height", error.Message);
+        Assert.Contains("#1", error.Message);
+    }
+
+    [Fact]
+    public void DetectionNumbers_CatalogDeclaresUnitsSourceAndCompletenessControls()
+    {
+        var item = BuiltInNodeCatalog.Require("collection.detectionNumbers");
+        Assert.Contains(item.Outputs, port => port.Name == "sourceIndices" && port.DataType == VisionDataType.NumberList);
+        Assert.Contains(item.Outputs, port => port.Name == "fieldUnit" && port.DataType == VisionDataType.String);
+        Assert.Contains(item.Outputs, port => port.Name == "listSource" && port.DataType == VisionDataType.String);
+        Assert.Contains(item.Outputs, port => port.Name == "zeroHeightSkipped" && port.DataType == VisionDataType.Integer);
+        Assert.Contains(item.Parameters, parameter => parameter.Name == "requireComplete" && parameter.DefaultValue is false);
+        Assert.Contains(item.Parameters.Single(parameter => parameter.Name == "field").Options!, option => option.Value == "aspectRatio");
+    }
+
     [Fact]
     public async Task Statistics_UsesDocumentedSampleSemantics()
     {

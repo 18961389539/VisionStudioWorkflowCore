@@ -68,13 +68,30 @@ public sealed class ValueNumberListNode : IVisionNodeExecutor
 /// <summary>
 /// 从检测列表提取数值列（collection.detectionNumbers）。
 /// 用于"批次内各目标的置信度/面积/位置分布"这类统计：先取出一列，再交给 value.statistics。
+///
+/// 口径：
+/// - fieldUnit 标记所选字段的量纲（px / px^2 / ratio / classId / index），listSource 标记输入列表端口（detections），
+///   下游与追溯据此防止把不同量纲或不同来源的列混在一起。
+/// - aspectRatio = width / height（与 width/height 列同一矩形）；height=0 时比值无定义，
+///   计入 skipped 与 zeroHeightSkipped，而不是产生 Infinity 当数值。
+/// - requireComplete=true 时任何会被跳过的条目（缺 confidence/classId 或 aspectRatio 零高）直接失败，
+///   避免统计静默漏项；默认 false 保持旧配方行为。
 /// </summary>
 public sealed class DetectionNumbersNode : IVisionNodeExecutor
 {
     public string Type => "collection.detectionNumbers";
 
     private static readonly string[] Fields =
-        ["x", "y", "width", "height", "area", "perimeter", "circularity", "confidence", "classId", "index"];
+        ["x", "y", "width", "height", "area", "perimeter", "circularity", "confidence", "classId", "index", "aspectRatio"];
+
+    private static string FieldUnit(string field) => field switch
+    {
+        "x" or "y" or "width" or "height" or "perimeter" => "px",
+        "area" => "px^2",
+        "circularity" or "confidence" or "aspectRatio" => "ratio",
+        "classId" => "classId",
+        _ => "index"
+    };
 
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
@@ -82,17 +99,25 @@ public sealed class DetectionNumbersNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        var field = node.GetString("field", "confidence").Trim().ToLowerInvariant();
-        if (!Fields.Contains(field))
-            throw new InvalidOperationException($"collection.detectionNumbers field '{field}' is not supported; use {string.Join(", ", Fields)}.");
+        var requestedField = node.GetString("field", "confidence").Trim();
+        // 大小写不敏感匹配但规范化回目录里的驼峰名（classId / aspectRatio）：
+        // 旧实现先 ToLowerInvariant 再与驼峰数组比较，导致 classId 选项永远被判为不支持。
+        var field = Fields.FirstOrDefault(canonical => canonical.Equals(requestedField, StringComparison.OrdinalIgnoreCase));
+        if (field is null)
+            throw new InvalidOperationException($"collection.detectionNumbers field '{requestedField}' is not supported; use {string.Join(", ", Fields)}.");
+        var requireComplete = node.GetBool("requireComplete", false);
 
         var detections = DetectionListInput.Read(context, cancellationToken);
         var values = new List<double>(detections.Count);
         var sourceIndices = new List<int>(detections.Count);
         var skipped = 0;
+        var zeroHeightSkipped = 0;
+        int? firstSkippedIndex = null;
+        string? firstSkippedReason = null;
         for (var i = 0; i < detections.Count; i++)
         {
             var detection = detections[i];
+            var zeroHeight = field == "aspectRatio" && detection.Height == 0;
             double? value = field switch
             {
                 "x" => detection.X,
@@ -104,23 +129,45 @@ public sealed class DetectionNumbersNode : IVisionNodeExecutor
                 "circularity" => detection.Circularity,
                 "confidence" => detection.Confidence,
                 "classId" => detection.ClassId,
+                "aspectRatio" => zeroHeight ? null : detection.Width / detection.Height,
                 _ => detection.Index
             };
-            // 可选字段（confidence/classId）为 null 时计数跳过，而不是当 0 参与统计。
-            if (value is not { } number) { skipped++; continue; }
+            // 可选字段（confidence/classId）为 null 时计数跳过，而不是当 0 参与统计；
+            // aspectRatio 在 height=0 时无定义，同样跳过并单独计入 zeroHeightSkipped。
+            if (value is not { } number)
+            {
+                skipped++;
+                if (zeroHeight) zeroHeightSkipped++;
+                if (firstSkippedIndex is null)
+                {
+                    firstSkippedIndex = detection.Index;
+                    firstSkippedReason = zeroHeight ? "zero height (aspectRatio undefined)" : $"missing '{field}'";
+                }
+                continue;
+            }
             if (!double.IsFinite(number))
                 throw new InvalidOperationException($"collection.detectionNumbers found a non-finite '{field}' on detection #{detection.Index}.");
             values.Add(number);
             sourceIndices.Add(detection.SourceIndex ?? i);
         }
+        if (requireComplete && skipped > 0)
+            throw new InvalidOperationException(
+                $"collection.detectionNumbers requireComplete=true but {skipped} of {detections.Count} detections have no '{field}' value " +
+                $"(first detection #{firstSkippedIndex}: {firstSkippedReason}); refusing to drop them from the statistics list.");
 
+        var fieldUnit = FieldUnit(field);
+        const string listSource = "detections";
         // 跳过可选字段后值列表变短，sourceIndicesJson 保留每个值对应的输入检测下标。
         var sourceIndicesJson = JsonSerializer.Serialize(sourceIndices);
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
             ("field", field),
+            ("fieldUnit", fieldUnit),
+            ("listSource", listSource),
             ("count", values.Count),
             ("skipped", skipped),
+            ("zeroHeightSkipped", zeroHeightSkipped),
+            ("requireComplete", requireComplete),
             ("detections", detections.Count),
             ("xAnchor", field == "x" ? "detection-x" : "not-requested"),
             ("yAnchor", field == "y" ? "detection-y" : "not-requested"),
@@ -132,10 +179,21 @@ public sealed class DetectionNumbersNode : IVisionNodeExecutor
                 ["numberList"] = VisionValue.NumberList(values),
                 ["count"] = VisionValue.Integer(values.Count),
                 ["skipped"] = VisionValue.Integer(skipped),
+                ["zeroHeightSkipped"] = VisionValue.Integer(zeroHeightSkipped),
+                ["field"] = VisionValue.String(field),
+                ["fieldUnit"] = VisionValue.String(fieldUnit),
+                ["listSource"] = VisionValue.String(listSource),
+                ["sourceIndices"] = VisionValue.NumberList(sourceIndices.Select(index => (double)index).ToArray()),
                 ["sourceIndicesJson"] = VisionValue.String(sourceIndicesJson),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
-            new Dictionary<string, object?> { ["field"] = field, ["count"] = values.Count, ["skipped"] = skipped, ["sourceIndicesJson"] = sourceIndicesJson, ["diagnostics"] = diagnostics }));
+            new Dictionary<string, object?>
+            {
+                ["field"] = field, ["fieldUnit"] = fieldUnit, ["listSource"] = listSource,
+                ["count"] = values.Count, ["skipped"] = skipped, ["zeroHeightSkipped"] = zeroHeightSkipped,
+                ["requireComplete"] = requireComplete, ["sourceIndicesJson"] = sourceIndicesJson,
+                ["sourceIndices"] = sourceIndices, ["diagnostics"] = diagnostics
+            }));
     }
 }
 

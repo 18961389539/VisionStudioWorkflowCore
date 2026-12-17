@@ -194,7 +194,7 @@ bash scripts/generate-frontend-catalog.sh          # 节点目录有改动时刷
 | 智能边缘对测量 `measure.fuzzyCaliper` | 接 image，指定行和半带高。找反向边缘对，输出 leftX、rightX、width、score。期望宽度为 0 时不按宽度加权。 |
 | 模糊边缘定位 `measure.fuzzyEdge` | 接 image，指定期望横坐标与容差。输出 x、amplitude、score。期望横坐标为 -1 时只按边缘评分筛选。 |
 | 灰度投影分析 `measure.grayProjection` | 接 image，取中心行上下各 halfHeight 行。输出从 startX 开始的 profile，可连数值列表工具。 |
-| 网格畸变校正 `calibration.gridRectification` | 接 image 和已提取的 points（PointList）。每行从左至右，逐行向下，数量等于行数乘列数。spacing 是输出点间距。每次执行重新计算映射。 |
+| 网格畸变校正 `calibration.gridRectification` | 接 image 和已提取的 points（PointList）。每行从左至右，逐行向下，数量等于行数乘列数。原图叠加行优先编号；行列对调、列优先或方向反了只提示，不自动改顺序。求解前标记翻转/压扁单元、重复点和严重非均匀边。spacing 是输出点间距。成功时输出校正图、与之同尺寸的 validMask，以及保留点相对理想网格的位置误差（与 targetSpacing 并排）。校正图只含网格内部，网格外不受校正保证。顺序不对、单元翻转或点重复时 found=false，不输出校正图。点数、越界或输出超过 16 MP 仍直接失败。Windows 能建成 JLVision 网格映射时仍用该映射；建不成时改用与其他平台相同的分片双线性，algorithmBackend 记为 opencv。每次执行重新计算映射。 |
 | 模板质量评估 `match.modelQuality` | 输入裁剪后的模板，输出各层 coverage 和 usableLevels。覆盖率仅反映特征密度，不能证明定位唯一。 |
 | 轮廓距离场匹配 `match.contourDistance` | 把已经对齐的两个轮廓分别转为 PointList，接 reference 和 points。输出待测点到最近参考采样点的距离及最大值。容差须小于截断上限。若需检测缺失，交换两路再测一次。 |
 | 胶路连续性检测 `defect.glueBead` | 输入暗底单条亮胶。检查连通分量、端点及分支，输出骨架图。passed 仅表示拓扑符合开环或闭环要求，不检查路径和宽度。 |

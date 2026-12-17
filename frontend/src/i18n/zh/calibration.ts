@@ -16,6 +16,7 @@ export const categories: Record<string, string> = {
 
 export const parameterGroups: Record<string, string> = {
   'Working Profile': '工作模式',
+  'Scale Check': '尺度复核',
   'Timeline Counter': '时序与计数',
   'Speed Uncertainty': '速度不确定度',
 };
@@ -34,10 +35,10 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
-  'calibration.gridRectification': '输入按行从左到右排列的标定点，校正网格覆盖区。坐标单位为像素。',
-  'calibration.dualCameraExtrinsics': '求相机 A→B 的刚体 SE(3) 外参（algorithmBackend=opencv；库无 JL 立体外参 API）。接线：pairsJson 同步共板观测 → transform/matrixJson/baseline，可供 coordinate.transformPoint3D / 坐标框架。关键参数：inputMode=poses|points；method 仅用于 points（average|stereoCalibrate），poses 模式固定使用刚体平均；残差门限与坐标系名。诚实限制：无 N 相机光束法、无在线多机采集会话、平均模式不重估畸变、不生成立体校正映射。失败：配对过少、内参缺失（stereoCalibrate）、残差超门限。',
+  'calibration.gridRectification': '把按行优先排列的网格点校正到规则像素网格。原图显示从 0 开始的行优先编号；若点列是列优先、行数和列数填反，或某一轴方向反了，会在原图上提示，不会自动改顺序。求解前标记翻转或压扁的网格单元、近重复点，以及长度超出该方向中位间距 1/4～4 倍的边。翻转、重复或顺序不递增时 found=false，不输出校正图；严重非均匀间距只警告，仍会校正。validMask 与校正图同尺寸。输出只包含网格边界以内，网格外的像素不在结果中，也不受校正保证（outsideGridGuaranteed=false）。保留点的 pointErrors 是校正后相对理想位置（列×间距, 行×间距）的像素误差，与 targetSpacing 并排查看。点数不符、点超出图像或输出超过 16 MP 时节点失败。Windows 能建成 JLVision 网格映射时仍用该映射；建不成时改用分片双线性，algorithmBackend 记为 opencv。坐标单位为像素。',
+  'calibration.dualCameraExtrinsics': '求相机 A→B 的刚体 SE(3) 外参（algorithmBackend=opencv；库无 JL 立体外参 API）。接线：pairsJson 同步共板观测 → transform/matrixJson/baseline，可供 coordinate.transformPoint3D / 坐标框架。关键参数：inputMode=poses|points；method 仅用于 points（average|stereoCalibrate），poses 模式固定使用刚体平均；残差门限与坐标系名。配对列表给出时间差、帧号和两相机中的板姿态，并标记疑似错配。axisBaselineJson 同时给出 A→B 与 B→A 的平移轴、旋转轴和基线。heldOutPairIndices 把同步板留在拟合之外，检查双视图重投影和尺度偏差。excludedPairIndices 对比剔除前后的基线与残差；supportReportJson 找出只由少数配对支撑的解。诚实限制：无 N 相机光束法、无在线多机采集会话、平均模式不重估畸变、不生成立体校正映射。失败：配对过少、内参缺失（stereoCalibrate）、残差超门限、留出门限，或在开启拒绝时解只由少数配对支撑。',
   'calibration.detectBoard': '使用 JLVision 提取完整孤立棋盘格内角点或对称圆点阵，并验证投影格子。报告清晰度（Laplacian 方差）、覆盖率与 Pass/Warn/Fail 质量结论及采集建议；可选 minBlurVariance/minCoverage，开启 rejectWeakViews 时不追加失败视图。可累积最多 100 张视图供内参标定或标定向导使用。',
-  'calibration.planar': '使用坐标归一化和秩检查拟合平面单应性，将图像坐标转换到指定目标系；输出逐点残差，并可设置 RMSE 和单点误差门限。',
+  'calibration.planar': '使用坐标归一化和秩检查拟合平面单应性，将图像坐标转换到指定目标系。逐点残差保留最差点索引，并在预览中用箭头表示误差方向；有效标定点的包围范围叠在预览上，覆盖区外量测属于外推。可选 scaleCheckJson 用未参与拟合的已知长度点对复核尺度。诊断中带有目标单位、原点和轴朝向，供资产切换时对照同名平面。',
   'calibration.cameraIntrinsics': '相机内参标定。接线：calibrationDataJson（或检测板节点累积的视图）→ 输出 calibrationJson/rms/viewStats，供 image.undistort 与外参/手眼。关键参数：cameraModel=pinhole（JLVision 多项式）/fisheye（OpenCV Kannala-Brandt）/telecentric（JLVision 物方远心）；maxViewRms/maxPoseViewRms/maxRms 质量门限；coverageHeatmapJson 报告传感器覆盖热图与边缘盲区；heldOutViewIndices 指定留出视图并输出中心/边缘分区残差（可选 maxHeldOutEdgeRms 门限）；compareCandidates 仅报告针孔/鱼眼/远心候选误差与视场覆盖，不自动替换镜头模型；workingProfileJson 记录工作模式、ROI/裁切、分辨率与镜头设置并随模型保存（发布内参资产前必填）。至少 3 个姿态差异大的视图；远心需种子放大倍率与像元尺寸。标定失败：视图不足、点退化或 RMS 超门限。',
   'calibration.handEye2D': '平面 SE(2) 手眼标定（algorithmBackend=managed，非 OpenCV/JLVision）。填写或连线 samplesJson 机器人与视觉位姿对（连线优先）→ pose/transform/calibrationJson；眼在手上或眼在手外。关键参数：visionScale（px→mm）、angularWeight（仅排序与门限）、robustLoss none/tukey、平移/角度残差门限、maxConditionNumber 可观测性门限、handEyeAssetId/Version 版本锁定（发布时复核）。输出逐样本残差、robustWeightsJson（逐样本鲁棒权重，含在 sampleResidualsJson 中）、outlierSampleIndex（3×中位数标记）、outlierSampleIndicesJson（Tukey 剔除）、nearCoincidentPairsJson（重复/近重合位姿对，按跨度 1% 与 1° 判定）、留出交叉验证指标 heldOutTranslationRms/heldOutAngleRmsDeg（最多 50 对用留一法，否则 5 折，区分拟合误差与泛化误差）、尺度无关条件数、参数标准差、converged/iterations 与 AX=XB 代数交叉验证差值；sourceUnit 与 unit 不同且 visionScale=1 时给出 unitWarning 并置 warningCount=1。要求双方旋转覆盖至少 8°、平移跨度至少 0.001；拒绝重复机器人位姿；不含三维手眼（请用 handEye3D）。失败：样本多样性不够、残差超门限、条件数超门限、几乎纯平移、资产不匹配。',
   'calibration.handEye3D': '完整 SE(3) 手眼标定（algorithmBackend=opencv，Cv2.CalibrateHandEye；库无 JL 手眼 API）。填写或连线 samplesJson 中 robotToBase 与 targetToCamera 行优先 4×4（连线优先）→ Transform3D/calibrationJson。关键参数：mode、method、outlierRejection none/iterative（含 maxRejections 与 minRmsImprovement）、crossCheckMethod、残差门限、minTranslationSpan、坐标系名与单位、handEye3DAssetId/Version 版本锁定（发布时复核）。输出逐样本残差、outlierSampleIndex（3×中位数标记）、被剔除索引、使用样本数、第二方法交叉验证差值；残差相对机器人平移跨度过大时给出 unitWarning 并置 warningCount=1（提示单位不一致或标定板非刚性）。至少六组样本且含两个非平行旋转轴。失败：矩阵非刚体、单轴/纯平移运动、残差超门限、资产不匹配。',
@@ -46,12 +47,20 @@ export const descriptions: Record<string, string> = {
 };
 
 export const parameterDescriptions: Record<string, string> = {
-  'calibration.gridRectification.spacing': '相邻网格点的输出像素间距。',
-  'calibration.gridRectification.rows': '标定点的行数。',
-  'calibration.gridRectification.columns': '每行的网格点数。',
+  'calibration.gridRectification.spacing': '相邻网格点的输出像素间距。保留点的校正后位置误差与这个间距并排显示。',
+  'calibration.gridRectification.rows': '标定点的行数。与列数一起决定原图上的行优先编号。',
+  'calibration.gridRectification.columns': '每行的网格点数。点序必须逐行从左到右；行数和列数填反时只会提示，不会自动对调。',
   'calibration.dualCameraExtrinsics.inputMode': 'poses：直接提供两相机的 targetToCamera 4×4；points：提供物点/像点与两相机内参。',
   'calibration.dualCameraExtrinsics.method': '仅用于 points：average 对相对位姿做刚体平均；stereoCalibrate 固定两相机内参后整体求解。poses 模式始终使用 average。',
-  'calibration.dualCameraExtrinsics.pairsJson': '同步板观测 JSON。poses 与 points 字段见节点说明；至少 3 对，最多 500 对。',
+  'calibration.dualCameraExtrinsics.pairsJson': '同步板观测 JSON。poses 与 points 字段见节点说明；每对可选 timestampA/timestampB 与 frameA/frameB，用于显示时间差、帧号并标记疑似错配。至少 3 对，最多 500 对。',
+  'calibration.dualCameraExtrinsics.heldOutPairIndices': '不参与拟合的配对索引（从 0 开始，逗号分隔或 JSON 数组）。这些同步板只用来检查双视图重投影和尺度偏差，至少保留 3 对参与拟合。',
+  'calibration.dualCameraExtrinsics.excludedPairIndices': '从发布结果中剔除的配对索引。结果会对比剔除前后的基线和平移/旋转残差。留空表示不剔除。',
+  'calibration.dualCameraExtrinsics.maxSyncTimeDelta': '两路时间戳都存在且绝对差超过该值时标记疑似错配。单位与 timestampA/timestampB 相同；0 只显示时间差，不标记。',
+  'calibration.dualCameraExtrinsics.maxFrameDelta': '两路帧号都存在且绝对差超过该值时标记疑似错配。0 表示帧号不同即标记。',
+  'calibration.dualCameraExtrinsics.maxHeldOutReprojectionPx': '留出配对的双视图重投影 RMS 上限（像素）。超过则拒绝结果，且必须使用 points 模式。0 关闭。',
+  'calibration.dualCameraExtrinsics.maxHeldOutScaleDeviation': '留出配对的相对尺度偏差上限，0.02 表示 2%。超过则拒绝结果。0 关闭。',
+  'calibration.dualCameraExtrinsics.minSupportRatio': '最大一致配对簇占拟合配对的比例低于该值时，判定解只由少数配对支撑。默认只报告。',
+  'calibration.dualCameraExtrinsics.rejectMinoritySupport': '开启后，若发布的解只由少数拟合配对支撑，则求解失败。',
   'calibration.dualCameraExtrinsics.maxTranslationError': '单对平移残差上限，超限拒收；0 关闭。',
   'calibration.dualCameraExtrinsics.maxRotationErrorDeg': '单对旋转残差上限（度），超限拒收；0 关闭。',
   'calibration.dualCameraExtrinsics.sourceFrame': '相机 A 坐标框架名，须与下游点的 frame 一致。',
@@ -127,7 +136,9 @@ export const parameterDescriptions: Record<string, string> = {
   'calibration.planar.targetUnit': '目标坐标系单位。',
   'calibration.planar.assetId': '可选的不可变标定资产来源标识。',
   'calibration.planar.assetVersion': '标定资产版本号。',
-  'calibration.planar.pairsJson': '至少 4 个对象的 JSON 数组：{imageX,imageY,worldX,worldY}；建议使用 9 组分布良好的点对。',
+  'calibration.planar.pairsJson': '至少 4 个对象的 JSON 数组：{imageX,imageY,worldX,worldY}。这些点参与拟合；建议使用 9 组分布良好的点对。',
+  'calibration.planar.scaleCheckJson': '可选的留出尺度点对 JSON：{imageAx,imageAy,imageBx,imageBy,knownLength}。这些点不参与拟合，knownLength 使用目标单位。空数组保持只验证拟合点的原有行为。与拟合点重合的端点会记为复用拟合点，不计入独立尺度复核。',
+  'calibration.planar.maxRelativeScaleError': '独立留出点对的相对尺度误差上限 |预测长度-已知长度|/已知长度。0 关闭。开启后若没有独立留出点对，节点报错。',
   'calibration.charuco.squaresX': '棋盘沿 X 方向的方格数，必须与打印的 ChArUco 板一致。',
   'calibration.charuco.squaresY': '棋盘沿 Y 方向的方格数，必须与打印的 ChArUco 板一致。',
   'calibration.charuco.squareLengthMm': '一个棋盘方格的物理边长，用于板坐标系和标定物点。',

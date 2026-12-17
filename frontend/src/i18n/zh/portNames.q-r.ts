@@ -63,6 +63,8 @@ export const portNamesQR: Record<string, string> = {
  rectangle: '矩形',
  quality: '质量',
   rmse: 'RMSE',
+  rmsPointError: '位置误差均方根',
+  retainedCount: '保留点数',
  r: '旋转角',
  queueWaitMs: '队列等待时长',
  retryAfterMs: 'Retry-After 等待时长',

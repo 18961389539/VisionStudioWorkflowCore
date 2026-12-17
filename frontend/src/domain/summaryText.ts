@@ -30,6 +30,7 @@ const PRIMARY_SUMMARY_KEYS: Record<string, string[]> = {
   'region.morphology': ['count', 'area'], 'region.transform': ['count', 'area'],
   'region.properties': ['found', 'area', 'orientation'], 'region.toDetections': ['count'],
   'measure.lineSpacing': ['found', 'distance', 'sampleCount'], 'calibration.detectBoard': ['found', 'count', 'views'],
+  'calibration.gridRectification': ['maxPointError', 'targetSpacing', 'orderHint', 'found'],
   'image.flatFieldCorrect': ['targetMean', 'minGain', 'outputType'],
   'image.dynamicThreshold': ['found', 'area', 'offset'], 'image.difference': ['meanDifference', 'minDifference', 'maxDifference'],
   'defect.referenceCompare': ['found', 'count', 'area'], 'measure.regionIntensity': ['found', 'mean', 'stdDev'],

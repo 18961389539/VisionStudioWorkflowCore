@@ -1,5 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesGH: Record<string, string> = {
+  hasClassId: '有类别 ID',
+  hasConfidence: '有置信度',
   geometrySource: '几何来源',
   hullPointCount: '凸包点数',
  hullArea: '凸包面积',
@@ -74,6 +76,7 @@ export const portNamesGH: Record<string, string> = {
   "heldOutRms": "留出视图整体 RMS",
   "heldOutCenterRms": "留出视图中心区 RMS",
   "heldOutEdgeRms": "留出视图边缘区 RMS",
+  heldOutPairCount: '留出配对数',
   gapDetected: '检测到轮廓缺口',
   gapSegmentCount: '缺口段数',
   gapIntervalsJson: '缺口区间 JSON',

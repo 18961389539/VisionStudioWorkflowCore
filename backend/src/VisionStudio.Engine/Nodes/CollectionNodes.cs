@@ -205,14 +205,56 @@ public sealed class DetectionAtIndexNode : IVisionNodeExecutor
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-var items=DetectionListInput.Read(context, cancellationToken); var index=DetectionListInput.ReadIntegerParameter(node,"index",0,0);
-        var outputs=new Dictionary<string,VisionValue>{{"found",VisionValue.Boolean(index<items.Count)},{"index",VisionValue.Integer(index)}};
+
+        var items=DetectionListInput.Read(context, cancellationToken);
+        var indexFromInput = context.TryGetValue("index", out _);
+        var index = indexFromInput ? ReadIndexInput(context) : DetectionListInput.ReadIntegerParameter(node, "index", 0, 0);
+        var found = index < items.Count;
+        var sourceIndex = -1;
+        var hasConfidence = false;
+        var hasClassId = false;
+        var outputs=new Dictionary<string,VisionValue>
+        {
+            ["found"]=VisionValue.Boolean(found),
+            ["index"]=VisionValue.Integer(index),
+            ["listCount"]=VisionValue.Integer(items.Count),
+            ["sourceIndex"]=VisionValue.Integer(-1),
+            ["hasConfidence"]=VisionValue.Boolean(false),
+            ["hasClassId"]=VisionValue.Boolean(false)
+        };
         // 锚点契约：x/y 是上游 Detection.X/Y（不同生产者可能是质心或左上角），
         // 包围盒位置固定从 BoundingBox 取（左上角），几何中心固定从 Circle.X/Y 取。
         var xAnchor="unavailable"; var yAnchor="unavailable"; var centerAnchor="unavailable";
-        if(index<items.Count){var d=items[index];outputs["x"]=VisionValue.Double(d.X);outputs["y"]=VisionValue.Double(d.Y);outputs["width"]=VisionValue.Double(d.Width);outputs["height"]=VisionValue.Double(d.Height);outputs["area"]=VisionValue.Double(d.Area);outputs["perimeter"]=VisionValue.Double(d.Perimeter);outputs["circularity"]=VisionValue.Double(d.Circularity);outputs["center"]=VisionValue.Point(new(d.Circle.X,d.Circle.Y));outputs["centerX"]=VisionValue.Double(d.Circle.X);outputs["centerY"]=VisionValue.Double(d.Circle.Y);outputs["circle"]=VisionValue.Circle(d.Circle);outputs["rectangle"]=VisionValue.Rectangle(d.BoundingBox);outputs["boundingBoxX"]=VisionValue.Double(d.BoundingBox.X);outputs["boundingBoxY"]=VisionValue.Double(d.BoundingBox.Y);if(d.Confidence is{}confidence)outputs["confidence"]=VisionValue.Double(confidence);if(d.ClassId is{}classId)outputs["classId"]=VisionValue.Integer(classId);xAnchor="detection-x";yAnchor="detection-y";centerAnchor="circle-centre";}
-        var diag=CoordinateValidation.Diagnostics(Type,("index",index),("found",index<items.Count),("count",items.Count),("xAnchor",xAnchor),("yAnchor",yAnchor),("centerAnchor",centerAnchor)); outputs["diagnostics"]=VisionValue.String(diag);
-        return ValueTask.FromResult(new NodeExecutorResult(outputs,new Dictionary<string,object?>{{"index",index},{"found",index<items.Count},{"count",items.Count},{"xAnchor",xAnchor},{"yAnchor",yAnchor},{"centerAnchor",centerAnchor},{"diagnostics",diag}}));
+        if(found)
+        {
+            var d=items[index];
+            // SourceIndex 由筛选/排序节点保留最初输入下标；未经过重排时回退到当前输入位置。
+            sourceIndex = d.SourceIndex ?? index;
+            hasConfidence = d.Confidence is not null;
+            hasClassId = d.ClassId is not null;
+            outputs["sourceIndex"]=VisionValue.Integer(sourceIndex);
+            outputs["hasConfidence"]=VisionValue.Boolean(hasConfidence);
+            outputs["hasClassId"]=VisionValue.Boolean(hasClassId);
+            outputs["x"]=VisionValue.Double(d.X);outputs["y"]=VisionValue.Double(d.Y);outputs["width"]=VisionValue.Double(d.Width);outputs["height"]=VisionValue.Double(d.Height);outputs["area"]=VisionValue.Double(d.Area);outputs["perimeter"]=VisionValue.Double(d.Perimeter);outputs["circularity"]=VisionValue.Double(d.Circularity);outputs["center"]=VisionValue.Point(new(d.Circle.X,d.Circle.Y));outputs["centerX"]=VisionValue.Double(d.Circle.X);outputs["centerY"]=VisionValue.Double(d.Circle.Y);outputs["circle"]=VisionValue.Circle(d.Circle);outputs["rectangle"]=VisionValue.Rectangle(d.BoundingBox);outputs["boundingBoxX"]=VisionValue.Double(d.BoundingBox.X);outputs["boundingBoxY"]=VisionValue.Double(d.BoundingBox.Y);if(d.Confidence is{}confidence)outputs["confidence"]=VisionValue.Double(confidence);if(d.ClassId is{}classId)outputs["classId"]=VisionValue.Integer(classId);xAnchor="detection-x";yAnchor="detection-y";centerAnchor="circle-centre";
+        }
+        var diag=CoordinateValidation.Diagnostics(Type,("index",index),("indexSource",indexFromInput?"input":"parameter"),("found",found),("count",items.Count),("listCount",items.Count),("sourceIndex",sourceIndex),("hasConfidence",hasConfidence),("hasClassId",hasClassId),("xAnchor",xAnchor),("yAnchor",yAnchor),("centerAnchor",centerAnchor));
+        outputs["diagnostics"]=VisionValue.String(diag);
+        return ValueTask.FromResult(new NodeExecutorResult(outputs,new Dictionary<string,object?>
+        {
+            ["index"]=index,["indexSource"]=indexFromInput?"input":"parameter",["found"]=found,["count"]=items.Count,["listCount"]=items.Count,
+            ["sourceIndex"]=sourceIndex,["hasConfidence"]=hasConfidence,["hasClassId"]=hasClassId,
+            ["xAnchor"]=xAnchor,["yAnchor"]=yAnchor,["centerAnchor"]=centerAnchor,["diagnostics"]=diag
+        }));
+    }
+
+    private static int ReadIndexInput(NodeExecutionContext context)
+    {
+        var raw = context.RequireNumber("index");
+        if (!double.IsFinite(raw) || raw != Math.Truncate(raw))
+            throw new InvalidOperationException("collection.detections.at index input must be a finite whole number.");
+        if (raw < 0 || raw > int.MaxValue)
+            throw new InvalidOperationException($"collection.detections.at index input must be within 0..{int.MaxValue}; got {raw:R}.");
+        return (int)raw;
     }
 }
 

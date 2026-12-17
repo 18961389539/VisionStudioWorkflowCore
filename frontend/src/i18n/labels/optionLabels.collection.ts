@@ -3,6 +3,7 @@ export const optionLabelsCollection: Record<string, Record<string, Record<string
   'collection.detectionNumbers': {
     'field': {
       'area': '面积',
+      'aspectRatio': '宽高比',
       'circularity': '圆度',
       'classId': '类别 ID',
       'confidence': '置信度',

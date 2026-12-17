@@ -14,6 +14,8 @@
 
 ### 新增
 
+- **双相机外参标定诊断（`calibration.dualCameraExtrinsics`）**：配对列表输出时间差、帧号和两相机中的共享板姿态，并标记时间差、帧号或板姿态不一致的疑似错配（`syncPairDiagnosticsJson`）。结果除矩阵外同时给出 A→B 与 B→A 的平移轴、旋转轴和基线（`axisBaselineJson`，基线长度相同、轴向随相机坐标系变化）。`heldOutPairIndices` 把未参与拟合的同步板单独用于双视图重投影和尺度偏差检查（`stereoHeldOutReportJson`，可用 `maxHeldOutReprojectionPx` / `maxHeldOutScaleDeviation` 设门限）。`excludedPairIndices` 对比剔除前后的基线与残差；`supportReportJson` 给出逐对剔除影响，并标出只由少数配对支撑的簇，`rejectMinoritySupport` 开启后才会因此拒绝结果。旧工作流不填写这些参数时求解结果不变。标定向导新增「双相机外参」页，可直接查看上述列表和对比。
+
 - **标定平面映射拆分为四个独立节点（`jlvision.worldPlaneDirect` / `jlvision.worldPlaneMap` /
   `jlvision.worldPlaneApply` / `jlvision.worldPlaneContour`）**：原 `jlvision.worldPlane` 单节点按
   `operator` 一分为四——直接映射、生成映射表、应用映射表、轮廓投影各自成为可单独放置的入口，

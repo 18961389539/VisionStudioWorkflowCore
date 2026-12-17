@@ -171,7 +171,15 @@ public sealed record CalibrationDualCameraSolveRequest(
     string TargetFrame = "CameraB",
     string Unit = "mm",
     int ImageWidth = 0,
-    int ImageHeight = 0);
+    int ImageHeight = 0,
+    string HeldOutPairIndices = "",
+    string ExcludedPairIndices = "",
+    double MaxSyncTimeDelta = 0,
+    int MaxFrameDelta = 0,
+    double MaxHeldOutReprojectionPx = 0,
+    double MaxHeldOutScaleDeviation = 0,
+    double MinSupportRatio = 0.5,
+    bool RejectMinoritySupport = false);
 
 public sealed record CalibrationWizardSolvers(
     CalibrationDetectBoardNode DetectBoard,

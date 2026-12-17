@@ -13856,6 +13856,37 @@ export interface components {
              * @default 0
              */
             imageHeight: number | string;
+            /** @default  */
+            heldOutPairIndices: string;
+            /** @default  */
+            excludedPairIndices: string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            maxSyncTimeDelta: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            maxFrameDelta: number | string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            maxHeldOutReprojectionPx: number | string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            maxHeldOutScaleDeviation: number | string;
+            /**
+             * Format: double
+             * @default 0.5
+             */
+            minSupportRatio: number | string;
+            /** @default false */
+            rejectMinoritySupport: boolean;
         };
         CalibrationGridCaptureRequest: {
             /** @default virtual */

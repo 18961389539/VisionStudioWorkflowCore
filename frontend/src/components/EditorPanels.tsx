@@ -124,7 +124,7 @@ export default memo(function EditorPanels({
       <LazyPanel open={calibrationOpen} label="标定" onClose={() => setCalibrationOpen(false)}><CalibrationPanel
         open
         onClose={() => setCalibrationOpen(false)}
-        canApplyToSelectedNode={['calibration.planar', 'calibration.cameraIntrinsics', 'image.undistort', 'calibration.handEye2D', 'calibration.handEye3D'].includes(selectedTypeKey)}
+        canApplyToSelectedNode={['calibration.planar', 'calibration.cameraIntrinsics', 'image.undistort', 'calibration.handEye2D', 'calibration.handEye3D', 'calibration.dualCameraExtrinsics'].includes(selectedTypeKey)}
         selectedNodeType={selectedTypeKey || undefined}
         onApplyToSelectedNode={applyCalibrationParameters}
       /></LazyPanel>

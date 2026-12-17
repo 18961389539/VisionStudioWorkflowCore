@@ -69,60 +69,6 @@ internal sealed partial class InspectionRun
         output["passed"] = VisionValue.Boolean(distances.Max() <= p["tolerance"]);
     }
 
-    internal void Grid(Mat gray, Mat source)
-    {
-        var points = Points("points");
-        int cols = Int("columns"), rows = Int("rows"), step = Int("spacing");
-        int width = (cols - 1) * step + 1, height = (rows - 1) * step + 1;
-        if (points.Length != rows * cols || points.Any(q => q.X < 0 || q.Y < 0 || q.X > gray.Cols - 1 || q.Y > gray.Rows - 1)
-            || (long)width * height > 16_000_000 || Math.Max(width, height) >= 32767)
-            throw new ArgumentException("Invalid grid dimensions, image coordinates or output size.");
-        for (int i = 0; i < points.Length; i++)
-        {
-            if ((i % cols != 0 && points[i].X <= points[i - 1].X) ||
-                (i >= cols && points[i].Y <= points[i - cols].Y))
-                throw new ArgumentException("Grid points must be in increasing row-major order.");
-        }
-        if (Native)
-        {
-            using var image = JLVisionImages.FromMat(gray);
-            using var input = JLVisionImages.FromMat(source);
-            using var y = new JlTuple(points.Select(q => q.Y).ToArray());
-            using var x = new JlTuple(points.Select(q => q.X).ToArray());
-            using var lines = image.ConnectGridPoints(y, x, 1, 5.5);
-            using var map = image.GenGridRectificationMap(lines, out var meshes, step, "auto", y, x, "bilinear");
-            using (meshes)
-            using (var corrected = input.MapImage(map))
-            using (var mat = JLVisionImages.ToMat(corrected)) Image(mat);
-        }
-        else
-        {
-            using var mx = new Mat(height, width, MatType.CV_32FC1);
-            using var my = new Mat(height, width, MatType.CV_32FC1);
-            static double Blend(double a, double b, double t) => a + (b - a) * t;
-            for (int y = 0; y < height; y++)
-            {
-                token.ThrowIfCancellationRequested();
-                var r = Math.Min(y / step, rows - 2);
-                var v = (double)y / step - r;
-                for (int x = 0; x < width; x++)
-                {
-                    var c = Math.Min(x / step, cols - 2);
-                    var u = (double)x / step - c;
-                    int i = r * cols + c;
-                    var a = points[i]; var b = points[i + 1];
-                    var d = points[i + cols]; var e = points[i + cols + 1];
-                    mx.Set(y, x, (float)Blend(Blend(a.X, b.X, u), Blend(d.X, e.X, u), v));
-                    my.Set(y, x, (float)Blend(Blend(a.Y, b.Y, u), Blend(d.Y, e.Y, u), v));
-                }
-            }
-            using var result = new Mat();
-            Cv2.Remap(source, result, mx, my, InterpolationFlags.Linear);
-            Image(result);
-        }
-        Found(true);
-    }
-
     internal void Quality(Mat gray)
     {
         var levels = Int("levels");

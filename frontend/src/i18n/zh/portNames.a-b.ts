@@ -10,6 +10,7 @@ export const portNamesAB: Record<string, string> = {
  bitDepth: '位深',
  axialNonUniformity: '轴向非均匀性',
   baseline: '基线长度',
+  axisBaselineJson: 'A→B 与 B→A 轴向和基线 JSON',
  binsJson: '256 级频数 JSON',
   angleError: '角度误差',
  bright: '亮场参考图',

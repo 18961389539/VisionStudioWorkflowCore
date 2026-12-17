@@ -3,15 +3,19 @@ import { Button, Checkbox, Input, InputNumber, message, Modal, Popconfirm, Selec
 import CalibrationIntrinsicsWizard from './CalibrationIntrinsicsWizard';
 import CalibrationHandEyeWizard from './CalibrationHandEyeWizard';
 import CalibrationHandEye3DWizard from './CalibrationHandEye3DWizard';
+import DualCameraExtrinsicsWizard from './DualCameraExtrinsicsWizard';
 import DataErrorAlert from './DataErrorAlert';
 import type {
   CalibrationAssetDescriptor,
   CalibrationResidual,
+  CalibrationScaleCheckPair,
   CalibrationVersionSnapshot,
   CalibrationWorkspacePoint,
   CalibrationWorkspaceRequest,
   CalibrationWorkspaceResult
 } from '../domain/types';
+import { comparePlaneFrames, convexHull, planeFrameSignature, pointInConvex, worstResidualIndex, type PlaneFrameConflict, type PlanarTransform } from '../domain/planarCalibrationInsights';
+import PlanarCalibrationPreview from './PlanarCalibrationPreview';
 import { apiJson, apiJsonResult } from '../services/apiClient';
 import { apiUrl, calibrations } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
@@ -60,6 +64,9 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
   const [verificationPoints, setVerificationPoints] = useState<CalibrationWorkspacePoint[]>(verificationGrid());
   const [maxRmse, setMaxRmse] = useState(0);
   const [maxPointError, setMaxPointError] = useState(0);
+  const [scaleChecks, setScaleChecks] = useState<CalibrationScaleCheckPair[]>([]);
+  const [maxRelativeScaleError, setMaxRelativeScaleError] = useState(0);
+  const [loadedPlane, setLoadedPlane] = useState<{ targetFrame: string; targetUnit: string; transform: PlanarTransform }>();
   const [result, setResult] = useState<CalibrationWorkspaceResult>();
   const [assets, setAssets] = useState<CalibrationAssetDescriptor[]>([]);
   const [assetError, setAssetError] = useState<string>();
@@ -71,8 +78,10 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
   const [busy, setBusy] = useState(false);
 
   const workspace = useMemo<CalibrationWorkspaceRequest>(() => ({
-    sourceFrame, targetFrame, targetUnit, points, verificationPoints, heatmapColumns: 5, heatmapRows: 5, maxRmse, maxPointError
-  }), [sourceFrame, targetFrame, targetUnit, points, verificationPoints, maxRmse, maxPointError]);
+    sourceFrame, targetFrame, targetUnit, points, verificationPoints, heatmapColumns: 5, heatmapRows: 5, maxRmse, maxPointError,
+    ...(scaleChecks.length ? { scaleCheckPairs: scaleChecks } : {}),
+    ...(maxRelativeScaleError > 0 ? { maxRelativeScaleError } : {})
+  }), [sourceFrame, targetFrame, targetUnit, points, verificationPoints, maxRmse, maxPointError, scaleChecks, maxRelativeScaleError]);
 
   const refreshAssets = useCallback(async () => {
     // 局部 text 只依赖 lang：避免把每次渲染都新建的 text 带进依赖数组。
@@ -149,18 +158,22 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
     messageApi.success(text(`${rollback ? '已回滚' : '已发布'}标定资产 ${id} V${version}`, `${rollback ? 'Rolled back' : 'Published'} calibration asset ${id} V${version}`));
   };
 
-  const loadVersion = async (id: string, version: number) => {
-    const result = await apiJsonResult<CalibrationVersionSnapshot & { error?: string }>(calibrations.version(id, String(version)), { errorLabel: text('加载标定版本失败', 'Failed to load calibration version') });
-    if (!result.ok) return messageApi.error(result.message);
-    const data = result.data;
+  const applyLoadedVersion = (id: string, version: number, data: CalibrationVersionSnapshot) => {
     setSourceFrame(data.workspace.sourceFrame);
     setTargetFrame(data.workspace.targetFrame);
     setTargetUnit(data.workspace.targetUnit);
     setPoints(data.workspace.points);
     setVerificationPoints(data.workspace.verificationPoints ?? []);
+    setScaleChecks(data.workspace.scaleCheckPairs ?? []);
     setMaxRmse(Number(data.workspace.maxRmse ?? 0));
     setMaxPointError(Number(data.workspace.maxPointError ?? 0));
+    setMaxRelativeScaleError(Number(data.workspace.maxRelativeScaleError ?? 0));
     setResult(data.result);
+    setLoadedPlane({
+      targetFrame: data.workspace.targetFrame,
+      targetUnit: data.workspace.targetUnit,
+      transform: data.result.transform
+    });
     setAssetId(id);
     setSelectedAssetId(id);
     setLoadedAssetVersion(version);
@@ -168,6 +181,37 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
     const descriptor = assets.find((x) => x.id === id);
     if (descriptor) setAssetName(descriptor.name);
     messageApi.success(text(`已加载 ${id} V${version}`, `Loaded ${id} V${version}`));
+  };
+
+  const loadVersion = async (id: string, version: number) => {
+    const loaded = await apiJsonResult<CalibrationVersionSnapshot & { error?: string }>(calibrations.version(id, String(version)), { errorLabel: text('加载标定版本失败', 'Failed to load calibration version') });
+    if (!loaded.ok) return messageApi.error(loaded.message);
+    const data = loaded.data;
+    const incoming = planeFrameSignature({ ...data.result.transform, targetFrame: data.workspace.targetFrame, targetUnit: data.workspace.targetUnit });
+    const currentTransform = result?.transform
+      ?? (loadedPlane && loadedPlane.targetFrame === targetFrame && loadedPlane.targetUnit === targetUnit ? loadedPlane.transform : undefined);
+    const current = currentTransform ? planeFrameSignature({ ...currentTransform, targetFrame, targetUnit }) : undefined;
+    const conflicts = current ? comparePlaneFrames(current, incoming) : [];
+    const unitOnly = !current
+      && data.workspace.targetFrame.trim().toLowerCase() === targetFrame.trim().toLowerCase()
+      && data.workspace.targetUnit.trim().toLowerCase() !== targetUnit.trim().toLowerCase();
+    if (conflicts.length === 0 && !unitOnly) {
+      applyLoadedVersion(id, version, data);
+      return;
+    }
+    Modal.confirm({
+      title: text('同名平面不一致', 'Same-named plane differs'),
+      content: (
+        <div>
+          <div>{text(`目标坐标系都叫“${data.workspace.targetFrame}”，但单位、原点或轴朝向不同。继续加载会换成另一套平面。`, `Both use target frame "${data.workspace.targetFrame}", but the unit, origin or axis direction differs. Loading replaces the plane.`)}</div>
+          {unitOnly ? <div>{text(`目标单位：${targetUnit} → ${data.workspace.targetUnit}`, `Target unit: ${targetUnit} → ${data.workspace.targetUnit}`)}</div> : null}
+          {conflicts.map((conflict) => <div key={conflict.kind}>{formatPlaneConflict(conflict, text)}</div>)}
+        </div>
+      ),
+      okText: text('仍要加载', 'Load anyway'),
+      cancelText: text('取消', 'Cancel'),
+      onOk: () => applyLoadedVersion(id, version, data)
+    });
   };
 
   const updatePoint = (verification: boolean, index: number, patch: Partial<CalibrationWorkspacePoint>) => {
@@ -192,6 +236,39 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
     setResult(undefined);
   };
 
+  const updateScaleCheck = (index: number, patch: Partial<CalibrationScaleCheckPair>) => {
+    setScaleChecks((current) => current.map((pair) => pair.index === index ? { ...pair, ...patch } : pair));
+    setWorkspaceDirty(true);
+    setResult(undefined);
+  };
+
+  const addScaleCheck = () => {
+    const nextIndex = Math.max(0, ...scaleChecks.map((pair) => pair.index)) + 1;
+    setScaleChecks((current) => [...current, { index: nextIndex, imageAx: 0, imageAy: 0, imageBx: 0, imageBy: 0, knownLength: 1, enabled: true }]);
+    setWorkspaceDirty(true);
+    setResult(undefined);
+  };
+
+  const fillScaleFromVerification = () => {
+    const enabled = verificationPoints.filter((point) => point.enabled);
+    if (enabled.length < 2) {
+      messageApi.warning(text('至少需要两个启用的验证点，才能生成不参与拟合的已知长度点对。', 'At least two enabled verification points are required to build held-out known-length pairs.'));
+      return;
+    }
+    setScaleChecks(enabled.slice(0, -1).map((point, index) => {
+      const next = enabled[index + 1];
+      return {
+        index: index + 1,
+        imageAx: point.imageX, imageAy: point.imageY,
+        imageBx: next.imageX, imageBy: next.imageY,
+        knownLength: Math.hypot(next.worldX - point.worldX, next.worldY - point.worldY),
+        enabled: true
+      };
+    }));
+    setWorkspaceDirty(true);
+    setResult(undefined);
+  };
+
   const pointColumns = (verification: boolean) => [
     { title: '#', dataIndex: 'index', width: 48 },
     { title: 'Use', width: 50, render: (_: unknown, row: CalibrationWorkspacePoint) => <Checkbox checked={row.enabled} onChange={(e) => updatePoint(verification, row.index, { enabled: e.target.checked })} /> },
@@ -203,11 +280,22 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
     { title: '', width: 52, render: (_: unknown, row: CalibrationWorkspacePoint) => <Button size="small" danger onClick={() => removePoint(verification, row.index)}>×</Button> }
   ];
 
+  const outsideVerification = useMemo(() => {
+    const fit = result?.residuals ?? [];
+    if (fit.length < 3) return new Set<number>();
+    const worldHull = convexHull(fit.map((point) => ({ x: point.worldX, y: point.worldY })));
+    const imageHull = convexHull(fit.map((point) => ({ x: point.imageX, y: point.imageY })));
+    return new Set((result?.verificationResiduals ?? [])
+      .filter((point) => !pointInConvex({ x: point.worldX, y: point.worldY }, worldHull) || !pointInConvex({ x: point.imageX, y: point.imageY }, imageHull))
+      .map((point) => point.index));
+  }, [result]);
+
   const residualColumns = [
     { title: '#', dataIndex: 'index', width: 42 },
     { title: 'dX', dataIndex: 'dx', width: 82, render: (v: number) => v.toFixed(4) },
     { title: 'dY', dataIndex: 'dy', width: 82, render: (v: number) => v.toFixed(4) },
     { title: `Error (${targetUnit})`, dataIndex: 'error', width: 105, render: (v: number) => <Tag color={v <= 0.05 ? 'green' : v <= 0.1 ? 'gold' : 'red'}>{v.toFixed(4)}</Tag> },
+    { title: text('位置', 'Place'), width: 88, render: (_: unknown, row: CalibrationResidual) => outsideVerification.has(row.index) ? <Tag color="orange">{text('外推', 'Extrapolated')}</Tag> : <Tag>{text('覆盖内', 'Inside')}</Tag> },
     { title: 'Source', dataIndex: 'source', width: 100 }
   ];
 
@@ -225,6 +313,10 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
       maxPointError,
       assetId: workspaceDirty ? '' : (selectedAssetId ?? ''),
       assetVersion: workspaceDirty ? 0 : loadedAssetVersion,
+      maxRelativeScaleError,
+      scaleCheckJson: JSON.stringify(scaleChecks.filter((x) => x.enabled !== false).map((x) => ({
+        index: x.index, imageAx: x.imageAx, imageAy: x.imageAy, imageBx: x.imageBx, imageBy: x.imageBy, knownLength: x.knownLength
+      }))),
       pairsJson: JSON.stringify(points.filter((x) => x.enabled).map((x) => ({ imageX: x.imageX, imageY: x.imageY, worldX: x.worldX, worldY: x.worldY })))
     });
     messageApi.success(text('标定工作区已应用到所选平面标定节点', 'Calibration workspace applied to the selected planar calibration node'));
@@ -264,7 +356,7 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
             <InputNumber value={maxPointError} min={0} step={0.001} onChange={(value) => { setMaxPointError(Number(value ?? 0)); setWorkspaceDirty(true); setResult(undefined); }} />
             <Space.Addon>{targetUnit}</Space.Addon>
           </Space.Compact>
-          <Button onClick={() => { setPoints(ninePointGrid()); setVerificationPoints(verificationGrid()); setWorkspaceDirty(true); setResult(undefined); }}>{text('重置 9 点', 'Reset 9 points')}</Button>
+          <Button onClick={() => { setPoints(ninePointGrid()); setVerificationPoints(verificationGrid()); setScaleChecks([]); setMaxRelativeScaleError(0); setWorkspaceDirty(true); setResult(undefined); }}>{text('重置 9 点', 'Reset 9 points')}</Button>
           <Button onClick={autoCapture} loading={busy}>{text('自动采集 9 点', 'Auto-capture 9 points')}</Button>
           <Button type="primary" onClick={solve} loading={busy}>{text('计算', 'Solve')}</Button>
           <Tag color={workspaceDirty ? 'gold' : 'green'}>{workspaceDirty ? text('已修改 / 未保存版本', 'Edited / unsaved version') : text(`资产 V${loadedAssetVersion}`, `Asset V${loadedAssetVersion}`)}</Tag>
@@ -278,6 +370,7 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
         <Statistic title={text(`最大误差 (${targetUnit})`, `Max error (${targetUnit})`)} value={result?.maxError ?? 0} precision={4} formatter={pendingFormatter} />
         <Statistic title={text(`验证均方根误差 (${targetUnit})`, `Verification RMS error (${targetUnit})`)} value={result?.verificationRmse ?? 0} precision={4} formatter={pendingFormatter} />
         <Statistic title={text(`验证最大误差 (${targetUnit})`, `Verification max error (${targetUnit})`)} value={result?.verificationMaxError ?? 0} precision={4} formatter={pendingFormatter} />
+        <Statistic title={text('最差点索引', 'Worst point index')} value={result ? (worstResidualIndex(result.residuals) ?? 0) : 0} formatter={pendingFormatter} />
       </div>
 
       <div className="calibration-grid">
@@ -289,10 +382,48 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
           <div className="panel-title calibration-section-title">{text('验证点', 'Verification points')}</div>
           <Table size="small" pagination={false} rowKey="index" dataSource={verificationPoints} columns={pointColumns(true)} scroll={{ y: 160 }} />
           <div className="calibration-actions"><Button size="small" onClick={() => addPoint(true)}>{text('+ 添加验证点', '+ Add verification point')}</Button></div>
+
+          <div className="panel-title calibration-section-title">{text('留出尺度点对', 'Held-out scale pairs')}</div>
+          <Typography.Paragraph type="secondary">
+            {scaleChecks.length === 0
+              ? text('尚未用已知长度的留出点对复核尺度。当前误差只来自拟合点，不能单独证明尺度。', 'No held-out known-length pair yet. The current error only reuses the fit points and does not by itself prove the scale.')
+              : text('这些点对不参与拟合。预测长度由标定变换得到，再和已知长度比较。', 'These pairs are not used in the fit. Predicted length comes from the calibration transform and is compared with the known length.')}
+          </Typography.Paragraph>
+          <Space wrap className="calibration-actions">
+            <Space.Compact>
+              <Space.Addon>{text('相对尺度上限', 'Max relative scale')}</Space.Addon>
+              <InputNumber min={0} max={10} step={0.001} value={maxRelativeScaleError} onChange={(value) => { setMaxRelativeScaleError(Number(value ?? 0)); setWorkspaceDirty(true); setResult(undefined); }} />
+            </Space.Compact>
+            <Button size="small" onClick={fillScaleFromVerification}>{text('用验证点生成留出段', 'Build held-out segments from verification points')}</Button>
+            <Button size="small" onClick={addScaleCheck}>{text('+ 添加留出点对', '+ Add held-out pair')}</Button>
+          </Space>
+          <Table
+            size="small"
+            pagination={false}
+            rowKey="index"
+            dataSource={scaleChecks}
+            scroll={{ y: 160 }}
+            columns={[
+              { title: '#', dataIndex: 'index', width: 48 },
+              { title: text('用', 'Use'), width: 48, render: (_: unknown, row: CalibrationScaleCheckPair) => <Checkbox checked={row.enabled !== false} onChange={(e) => updateScaleCheck(row.index, { enabled: e.target.checked })} /> },
+              { title: 'Ax', width: 88, render: (_: unknown, row: CalibrationScaleCheckPair) => <InputNumber size="small" value={row.imageAx} onChange={(v) => updateScaleCheck(row.index, { imageAx: Number(v ?? 0) })} /> },
+              { title: 'Ay', width: 88, render: (_: unknown, row: CalibrationScaleCheckPair) => <InputNumber size="small" value={row.imageAy} onChange={(v) => updateScaleCheck(row.index, { imageAy: Number(v ?? 0) })} /> },
+              { title: 'Bx', width: 88, render: (_: unknown, row: CalibrationScaleCheckPair) => <InputNumber size="small" value={row.imageBx} onChange={(v) => updateScaleCheck(row.index, { imageBx: Number(v ?? 0) })} /> },
+              { title: 'By', width: 88, render: (_: unknown, row: CalibrationScaleCheckPair) => <InputNumber size="small" value={row.imageBy} onChange={(v) => updateScaleCheck(row.index, { imageBy: Number(v ?? 0) })} /> },
+              { title: text(`已知长度 (${targetUnit})`, `Known length (${targetUnit})`), width: 120, render: (_: unknown, row: CalibrationScaleCheckPair) => <InputNumber size="small" value={row.knownLength} min={0} onChange={(v) => updateScaleCheck(row.index, { knownLength: Number(v ?? 0) })} /> },
+              { title: text('预测/相对误差', 'Predicted / relative'), width: 140, render: (_: unknown, row: CalibrationScaleCheckPair) => {
+                const sample = result?.scaleCheck?.samples.find((item) => item.index === row.index);
+                if (!sample) return <Typography.Text type="secondary">{text('待计算', 'Pending')}</Typography.Text>;
+                return <span>{sample.predictedLength.toFixed(4)} / <Tag color={sample.independent ? (Math.abs(sample.relativeError) <= 0.001 ? 'green' : 'gold') : 'orange'}>{sample.independent ? sample.relativeError.toFixed(5) : text('复用拟合点', 'Reuses fit')}</Tag></span>;
+              } },
+              { title: '', width: 48, render: (_: unknown, row: CalibrationScaleCheckPair) => <Button size="small" danger onClick={() => { setScaleChecks((current) => current.filter((pair) => pair.index !== row.index)); setWorkspaceDirty(true); setResult(undefined); }}>×</Button> }
+            ]}
+          />
         </section>
 
         <section className="calibration-analysis">
-          <div className="panel-title">{text('残差 / 误差热力图', 'Residuals / error heatmap')}</div>
+          <div className="panel-title">{text('残差 / 误差方向', 'Residuals / error direction')}</div>
+          <PlanarCalibrationPreview residuals={result?.residuals ?? []} verification={result?.verificationResiduals ?? []} unit={targetUnit} />
           <Table<CalibrationResidual> size="small" pagination={false} rowKey="index" dataSource={result?.verificationResiduals.length ? result.verificationResiduals : result?.residuals ?? []} columns={residualColumns} scroll={{ y: 210 }} />
           <div className="calibration-heatmap" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.max(...(result?.heatmap.map((x) => x.column) ?? [0])) + 1)},1fr)` }}>
             {(result?.heatmap ?? []).map((cell) => {
@@ -390,9 +521,36 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
                 onApplyToSelectedNode={onApplyToSelectedNode}
               />
             )
+          },
+          {
+            key: 'dual-camera',
+            label: text('双相机外参', 'Dual-camera extrinsics'),
+            children: (
+              <DualCameraExtrinsicsWizard
+                canApplyToSelectedNode={canApplyToSelectedNode && selectedNodeType === 'calibration.dualCameraExtrinsics'}
+                onApplyToSelectedNode={onApplyToSelectedNode}
+              />
+            )
           }
         ]}
       />
 </Modal>
   );
+}
+
+function formatPlaneConflict(conflict: PlaneFrameConflict, text: (zh: string, en: string) => string) {
+  switch (conflict.kind) {
+    case 'unit':
+      return text(`目标单位：${conflict.current} → ${conflict.incoming}`, `Target unit: ${conflict.current} → ${conflict.incoming}`);
+    case 'origin':
+      return text(`原点（世界原点在图像中）：(${conflict.currentX.toFixed(1)}, ${conflict.currentY.toFixed(1)}) → (${conflict.incomingX.toFixed(1)}, ${conflict.incomingY.toFixed(1)})，偏差 ${conflict.distancePx.toFixed(1)} px`, `Origin (world origin in the image): (${conflict.currentX.toFixed(1)}, ${conflict.currentY.toFixed(1)}) → (${conflict.incomingX.toFixed(1)}, ${conflict.incomingY.toFixed(1)}), ${conflict.distancePx.toFixed(1)} px apart`);
+    case 'originUndefined':
+      return text('有一侧的世界原点落在无穷远处，轴朝向无法对照。', 'One world origin is at infinity, so the axes cannot be compared.');
+    case 'axisX':
+      return text(`X 轴朝向：${conflict.currentDeg.toFixed(2)}° → ${conflict.incomingDeg.toFixed(2)}°（差 ${conflict.deltaDeg.toFixed(2)}°）`, `X axis: ${conflict.currentDeg.toFixed(2)}° → ${conflict.incomingDeg.toFixed(2)}° (${conflict.deltaDeg.toFixed(2)}° apart)`);
+    case 'axisY':
+      return text(`Y 轴朝向：${conflict.currentDeg.toFixed(2)}° → ${conflict.incomingDeg.toFixed(2)}°（差 ${conflict.deltaDeg.toFixed(2)}°）`, `Y axis: ${conflict.currentDeg.toFixed(2)}° → ${conflict.incomingDeg.toFixed(2)}° (${conflict.deltaDeg.toFixed(2)}° apart)`);
+    case 'handedness':
+      return text(`手性：${conflict.current === 'mirrored' ? '镜像' : '保持'} → ${conflict.incoming === 'mirrored' ? '镜像' : '保持'}`, `Handedness: ${conflict.current} → ${conflict.incoming}`);
+  }
 }

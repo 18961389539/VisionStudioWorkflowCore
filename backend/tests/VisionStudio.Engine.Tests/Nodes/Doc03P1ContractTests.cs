@@ -94,6 +94,11 @@ public sealed class Doc03P1ContractTests
         Assert.Equal(2L, (long)result.Outputs["count"].Value!);
         Assert.Equal(1L, (long)result.Outputs["skipped"].Value!);
         Assert.Equal("[0,2]", (string)result.Outputs["sourceIndicesJson"].Value!);
+        // 同一映射同时以可接线的 NumberList 输出，与 JSON 保持同源同序。
+        Assert.Equal([0d, 2d], result.Outputs["sourceIndices"].Require<IReadOnlyList<double>>("sourceIndices"));
+        Assert.Equal("confidence", result.Outputs["field"].Require<string>("field"));
+        Assert.Equal("ratio", result.Outputs["fieldUnit"].Require<string>("fieldUnit"));
+        Assert.Equal("detections", result.Outputs["listSource"].Require<string>("listSource"));
     }
 
     [Fact]
@@ -111,6 +116,99 @@ public sealed class Doc03P1ContractTests
         Assert.Equal(100d, result.Outputs["centerX"].Require<double>("centerX"));
         Assert.Equal("circle-centre", result.Summary["centerAnchor"]);
         Assert.Equal("detection-x", result.Summary["xAnchor"]);
+    }
+
+    [Fact]
+    public async Task DetectionAtIndex_ReportsListCountFieldFlagsAndOriginalSourceIndex()
+    {
+        var detections = new[]
+        {
+            Det(0, 0, 0, 10, 10, 100, confidence: 0.9, classId: 3) with { SourceIndex = 7 },
+            Det(1, 20, 0, 10, 10, 100)
+        };
+        Dictionary<string, VisionValue> Inputs() => new() { ["detections"] = VisionValue.Detections(detections) };
+
+        var withFields = await new DetectionAtIndexNode().ExecuteAsync(
+            Ctx(Inputs()), Def("collection.detections.at", """{"index":0}"""), CancellationToken.None);
+        Assert.True(withFields.Outputs["found"].Require<bool>("found"));
+        Assert.Equal(2L, Convert.ToInt64(withFields.Outputs["listCount"].Value));
+        Assert.Equal(7L, Convert.ToInt64(withFields.Outputs["sourceIndex"].Value));
+        Assert.True(withFields.Outputs["hasConfidence"].Require<bool>("hasConfidence"));
+        Assert.True(withFields.Outputs["hasClassId"].Require<bool>("hasClassId"));
+        Assert.Equal(0.9d, withFields.Outputs["confidence"].Require<double>("confidence"));
+        Assert.Equal(3L, Convert.ToInt64(withFields.Outputs["classId"].Value));
+
+        var missingFields = await new DetectionAtIndexNode().ExecuteAsync(
+            Ctx(Inputs()), Def("collection.detections.at", """{"index":1}"""), CancellationToken.None);
+        Assert.True(missingFields.Outputs["found"].Require<bool>("found"));
+        Assert.Equal(1L, Convert.ToInt64(missingFields.Outputs["sourceIndex"].Value));
+        Assert.False(missingFields.Outputs["hasConfidence"].Require<bool>("hasConfidence"));
+        Assert.False(missingFields.Outputs["hasClassId"].Require<bool>("hasClassId"));
+        Assert.False(missingFields.Outputs.ContainsKey("confidence"));
+        Assert.False(missingFields.Outputs.ContainsKey("classId"));
+
+        var missed = await new DetectionAtIndexNode().ExecuteAsync(
+            Ctx(Inputs()), Def("collection.detections.at", """{"index":5}"""), CancellationToken.None);
+        Assert.False(missed.Outputs["found"].Require<bool>("found"));
+        Assert.Equal(2L, Convert.ToInt64(missed.Outputs["listCount"].Value));
+        Assert.Equal(-1L, Convert.ToInt64(missed.Outputs["sourceIndex"].Value));
+        Assert.False(missed.Outputs["hasConfidence"].Require<bool>("hasConfidence"));
+        Assert.False(missed.Outputs["hasClassId"].Require<bool>("hasClassId"));
+    }
+
+    [Fact]
+    public async Task DetectionAtIndex_ConnectedIndexInputOverridesParameter()
+    {
+        var detections = new[]
+        {
+            Det(0, 0, 0, 10, 10, 100),
+            Det(1, 20, 0, 10, 10, 100),
+            Det(2, 40, 0, 10, 10, 100)
+        };
+        var result = await new DetectionAtIndexNode().ExecuteAsync(
+            Ctx(new()
+            {
+                ["detections"] = VisionValue.Detections(detections),
+                ["index"] = VisionValue.Integer(1)
+            }),
+            Def("collection.detections.at", """{"index":0}"""), CancellationToken.None);
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"));
+        Assert.Equal(1L, Convert.ToInt64(result.Outputs["index"].Value));
+        Assert.Equal("input", result.Summary["indexSource"]);
+        Assert.Equal(20d, result.Outputs["x"].Require<double>("x"));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    public async Task DetectionAtIndex_RejectsNegativeConnectedIndexInput(int rawIndex)
+    {
+        var detections = new[] { Det(0, 0, 0, 10, 10, 100) };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new DetectionAtIndexNode().ExecuteAsync(
+                Ctx(new()
+                {
+                    ["detections"] = VisionValue.Detections(detections),
+                    ["index"] = VisionValue.Integer(rawIndex)
+                }),
+                Def("collection.detections.at", "{}"), CancellationToken.None));
+        Assert.Contains("index input", error.Message);
+    }
+
+    [Fact]
+    public async Task DetectionAtIndex_RejectsFractionalConnectedIndexInput()
+    {
+        var detections = new[] { Det(0, 0, 0, 10, 10, 100) };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new DetectionAtIndexNode().ExecuteAsync(
+                Ctx(new()
+                {
+                    ["detections"] = VisionValue.Detections(detections),
+                    ["index"] = VisionValue.Double(1.5)
+                }),
+                Def("collection.detections.at", "{}"), CancellationToken.None));
+        Assert.Contains("finite whole number", error.Message);
     }
 
     [Fact]

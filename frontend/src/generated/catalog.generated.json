@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "3ab2bea6eb5c618fe01d696477fc2f69993b8b87121990823200d62e088521a9",
+  "hash": "104d2193257eb67144c423aa4e06dc1f0da4a798f7e36e56257e9f7cdc4de8c9",
   "items": [
     {
       "type": "image.acquire",
@@ -3694,6 +3694,46 @@
           "required": true
         },
         {
+          "name": "syncPairDiagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "axisBaselineJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "stereoHeldOutReportJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "exclusionComparisonJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "supportReportJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "heldOutPairCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "minoritySupported",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "supportingPairCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -3753,7 +3793,7 @@
           "type": "textarea",
           "defaultValue": "{}",
           "group": "Input",
-          "description": "poses: {pairs:[{targetToCameraA:[16],targetToCameraB:[16]},...]}. points: {cameraMatrixA:[9],cameraMatrixB:[9],distCoeffsA,distCoeffsB,imageWidth,imageHeight,pairs:[{objectPoints:[[X,Y,Z],...],imagePointsA:[[u,v],...],imagePointsB:[[u,v],...]},...]}. At least three pairs; max 500."
+          "description": "poses: {pairs:[{targetToCameraA:[16],targetToCameraB:[16],timestampA,timestampB,frameA,frameB},...]}. points: {cameraMatrixA:[9],cameraMatrixB:[9],distCoeffsA,distCoeffsB,imageWidth,imageHeight,pairs:[{objectPoints:[[X,Y,Z],...],imagePointsA:[[u,v],...],imagePointsB:[[u,v],...],timestampA,timestampB,frameA,frameB},...]}. Timestamps and frame numbers are optional and only used to flag suspected mismatches. At least three pairs; max 500."
         },
         {
           "name": "imageWidth",
@@ -3901,9 +3941,98 @@
           "group": "Validation",
           "description": "Reject when the fraction of pose pairs rejected as outliers exceeds this value.",
           "advanced": true
+        },
+        {
+          "name": "heldOutPairIndices",
+          "label": "Held-out Pair Indices",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Validation",
+          "description": "Comma-separated or JSON indices left out of the fit and used only to check dual-view reprojection and scale. At least three pairs must remain. Empty uses every pair.",
+          "advanced": true
+        },
+        {
+          "name": "excludedPairIndices",
+          "label": "Excluded Pair Indices",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Validation",
+          "description": "Comma-separated or JSON indices removed from the published fit. The result compares baseline and residuals before and after the exclusion. Empty keeps the current fit.",
+          "advanced": true
+        },
+        {
+          "name": "maxSyncTimeDelta",
+          "label": "Max Sync Time Delta (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000000,
+          "step": 0.001,
+          "group": "Validation",
+          "description": "Flag a suspected mismatch when both timestamps exist and their absolute difference exceeds this value, in the same unit as timestampA/timestampB. 0 only displays the delta.",
+          "advanced": true
+        },
+        {
+          "name": "maxFrameDelta",
+          "label": "Max Frame Delta",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 1,
+          "group": "Validation",
+          "description": "Flag a suspected mismatch when both frame numbers exist and |frameA-frameB| exceeds this value. 0 flags any difference.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "maxHeldOutReprojectionPx",
+          "label": "Max Held-out Reprojection px (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000,
+          "step": 0.01,
+          "unit": "px",
+          "group": "Validation",
+          "description": "Reject when the held-out dual-view reprojection RMS exceeds this value. Requires points mode. 0 disables.",
+          "advanced": true
+        },
+        {
+          "name": "maxHeldOutScaleDeviation",
+          "label": "Max Held-out Scale Deviation (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 10,
+          "step": 0.001,
+          "group": "Validation",
+          "description": "Reject when the held-out relative scale deviation exceeds this fraction (0.02 = 2%). 0 disables.",
+          "advanced": true
+        },
+        {
+          "name": "minSupportRatio",
+          "label": "Min Support Ratio",
+          "type": "number",
+          "defaultValue": 0.5,
+          "min": 0.05,
+          "max": 1,
+          "step": 0.05,
+          "group": "Validation",
+          "description": "The solution is minority-supported when the largest agreeing pair cluster is smaller than this fraction of the fit pairs. Report only unless rejectMinoritySupport is set.",
+          "advanced": true
+        },
+        {
+          "name": "rejectMinoritySupport",
+          "label": "Reject Minority Support",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Validation",
+          "description": "Fail the solve when the published solution is supported by only a minority of the fit pairs.",
+          "advanced": true
         }
       ],
-      "description": "Solve Camera A→B rigid SE(3) extrinsics (algorithmBackend=opencv; no JLVision stereo extrinsics API). Wire: synchronized shared-board pairsJson → transform/matrixJson/baseline for transformPoint3D / frame tree. Key params: inputMode poses|points, method average|stereoCalibrate, residual gates, frame names. Honest limits: no N-camera bundle adjustment, no live multi-cam session, average mode does not refine distortion, no stereo rectification maps. Failures: too few pairs, missing intrinsics for stereoCalibrate, residual gates.",
+      "description": "Solve Camera A→B rigid SE(3) extrinsics (algorithmBackend=opencv; no JLVision stereo extrinsics API). Wire: synchronized shared-board pairsJson → transform/matrixJson/baseline for transformPoint3D / frame tree. Key params: inputMode poses|points, method average|stereoCalibrate, residual gates, frame names. Pair diagnostics list time delta, frame numbers and both board poses, and mark suspected mismatches. axisBaselineJson reports A→B and B→A translation axes, rotation axes and baselines. heldOutPairIndices keeps synchronized boards out of the fit and checks dual-view reprojection plus scale deviation. excludedPairIndices compares baseline and residuals before and after removal; supportReportJson finds clusters supported by only a few pairs. Honest limits: no N-camera bundle adjustment, no live multi-cam session, average mode does not refine distortion, no stereo rectification maps. Failures: too few pairs, missing intrinsics for stereoCalibrate, residual gates, held-out gates, minority support when rejection is enabled.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -4113,6 +4242,86 @@
         {
           "name": "image",
           "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "validMask",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "validRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "validPixelCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "invalidPixelCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "pointErrors",
+          "dataType": "NumberList",
+          "required": false
+        },
+        {
+          "name": "maxPointError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "rmsPointError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "targetSpacing",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "retainedCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "duplicateCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "flippedCellCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "nonUniformEdgeCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "orderHint",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "outsideGridGuaranteed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "coverageNote",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnosticsJson",
+          "dataType": "String",
           "required": true
         },
         {
@@ -4130,7 +4339,7 @@
           "min": 2,
           "max": 128,
           "step": 1,
-          "description": "Number of measured points per row."
+          "description": "Number of measured points per row. Indices on the source image are row-major; swapped counts are reported and are not applied automatically."
         },
         {
           "name": "rows",
@@ -4140,7 +4349,7 @@
           "min": 2,
           "max": 128,
           "step": 1,
-          "description": "Number of measured point rows."
+          "description": "Number of measured point rows. Together with columns this defines the row-major index."
         },
         {
           "name": "spacing",
@@ -4150,14 +4359,14 @@
           "min": 2,
           "max": 2048,
           "step": 1,
-          "description": "Output pixel pitch between neighboring points."
+          "description": "Output pixel pitch between neighboring points. Retained-node position error is reported beside this pitch."
         }
       ],
-      "description": "Rectify using measured grid points in row-major order. Output covers the grid only.",
+      "description": "Rectify a row-major grid onto a regular pixel lattice. The source image shows row-major indices and says when the list is column-major, the row/column counts are swapped, or an axis runs backwards; the node does not silently reorder. Before solving it marks flipped or collapsed cells, near-duplicate points, and edges outside 1/4..4× the median spacing of that direction. Flips, duplicates, and a non-increasing order set found=false and emit no rectified image; severe spacing is only a warning. validMask matches the rectified image. The output contains only the grid interior — pixels outside the source grid boundary are absent and are not covered (outsideGridGuaranteed=false). pointErrors is the output-pixel distance of each retained node from column×spacing, row×spacing, beside targetSpacing. A wrong count, a point outside the image, or an output above 16 MP still fails the node. Windows keeps the JLVision map when that operator can build it; otherwise the same piecewise bilinear lattice is used and algorithmBackend is opencv.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
-        "emitsOverlay": false,
+        "emitsOverlay": true,
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
@@ -4495,7 +4704,7 @@
           "step": 0.001,
           "unit": "target",
           "group": "Quality Gate",
-          "description": "Fail the node when any calibration pair residual exceeds this value; 0 disables the gate."
+          "description": "Fail the node when any calibration pair residual exceeds this value; 0 disables the gate. The failing pair index remains worstPairIndex."
         },
         {
           "name": "pairsJson",
@@ -4503,7 +4712,29 @@
           "type": "textarea",
           "defaultValue": "[]",
           "group": "Calibration",
-          "description": "JSON array of at least 4 objects: {imageX,imageY,worldX,worldY}. Nine well-spread pairs are recommended for stable validation."
+          "description": "JSON array of at least 4 objects: {imageX,imageY,worldX,worldY}. These points are the fit set. Nine well-spread pairs are recommended."
+        },
+        {
+          "name": "scaleCheckJson",
+          "label": "Held-out Scale Checks JSON",
+          "type": "textarea",
+          "defaultValue": "[]",
+          "group": "Scale Check",
+          "description": "Optional JSON array of held-out segments that are not used to fit the homography: {imageAx,imageAy,imageBx,imageBy,knownLength}. knownLength is in the target unit. Empty keeps the previous fit-only validation. Endpoints that coincide with fit points are reported as reuses-fit-point and do not count as an independent scale check.",
+          "advanced": true
+        },
+        {
+          "name": "maxRelativeScaleError",
+          "label": "Max Relative Scale Error (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 10,
+          "step": 0.0001,
+          "unit": "ratio",
+          "group": "Scale Check",
+          "description": "Fail when any independent held-out length differs from knownLength by more than this fraction. 0 disables the gate. Setting it without an independent held-out pair is an error.",
+          "advanced": true
         },
         {
           "name": "minHullAreaRatio",
@@ -4515,11 +4746,11 @@
           "advanced": true
         }
       ],
-      "description": "Coordinate-normalized, rank-revealing least-squares planar homography from image coordinates to a named target frame. Requires at least four finite, spatially distributed pairs; reports per-pair residuals and supports optional RMSE and maximum-point-error gates. Singular or poorly conditioned geometry fails deterministically.",
+      "description": "Coordinate-normalized, rank-revealing least-squares planar homography from image coordinates to a named target frame. Requires at least four finite, spatially distributed pairs; reports per-pair residuals, keeps worstPairIndex, and draws each residual as an image-space arrow inside the valid-point hull. Measurements outside that hull are extrapolation. Optional held-out length pairs in scaleCheckJson check scale without refitting those points. Diagnostics include the hull, the extrapolation policy, and the target frame signature (unit, origin, axis angles, handedness). Singular or poorly conditioned geometry fails deterministically. An empty scaleCheckJson leaves the fit and the RMSE/max-point gates unchanged.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
-        "emitsOverlay": false,
+        "emitsOverlay": true,
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
@@ -4736,6 +4967,11 @@
           "name": "detections",
           "dataType": "DetectionList",
           "required": true
+        },
+        {
+          "name": "index",
+          "dataType": "Integer",
+          "required": false
         }
       ],
       "outputs": [
@@ -4747,6 +4983,26 @@
         {
           "name": "index",
           "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "listCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "sourceIndex",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "hasConfidence",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "hasClassId",
+          "dataType": "Boolean",
           "required": true
         },
         {
@@ -4849,11 +5105,14 @@
           "min": 0,
           "max": 199,
           "step": 1,
-          "description": "Zero-based integer detection index to extract. Out of range returns found=false.",
-          "integer": true
+          "description": "Zero-based integer detection index used when the optional index input is not connected. Out of range returns found=false.",
+          "integer": true,
+          "overriddenByPorts": [
+            "index"
+          ]
         }
       ],
-      "description": "Extract one DetectionList item as typed scalar and geometry outputs, including optional confidence and classId; an out-of-range index returns found=false.",
+      "description": "Extract one DetectionList item as typed scalar and geometry outputs, including optional confidence and classId. The optional integer index input (for example from a loop) overrides the parameter; out-of-range returns found=false. listCount reports the input list length, hasConfidence/hasClassId distinguish a missing field from a missing target, and sourceIndex returns the target's original index before upstream sorting/filtering (-1 when not found).",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -4914,6 +5173,31 @@
         {
           "name": "skipped",
           "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "zeroHeightSkipped",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "field",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fieldUnit",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "listSource",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "sourceIndices",
+          "dataType": "NumberList",
           "required": true
         },
         {
@@ -4978,13 +5262,25 @@
             {
               "label": "Index",
               "value": "index"
+            },
+            {
+              "label": "Aspect Ratio",
+              "value": "aspectRatio"
             }
           ],
           "group": "Extraction",
-          "description": "Per-detection numeric column to extract. Optional columns (confidence, classId) count as skipped when absent instead of contributing a zero."
+          "description": "Per-detection numeric column to extract. Optional columns (confidence, classId) count as skipped when absent instead of contributing a zero. aspectRatio is width / height of the detection rectangle; a zero-height detection has an undefined ratio and counts in zeroHeightSkipped and skipped instead of yielding Infinity."
+        },
+        {
+          "name": "requireComplete",
+          "label": "Require Complete Field",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Extraction",
+          "description": "When true, any detection without a value for the selected field (missing confidence/classId or zero-height aspectRatio) fails the node naming the first offending detection index, so statistics never silently omit items."
         }
       ],
-      "description": "Extract one numeric column from a DetectionList into a NumberList so it can be summarized by value.statistics. Optional fields that are absent on a detection are counted in skipped rather than treated as 0; non-finite values fail the node.",
+      "description": "Extract one numeric column from a DetectionList into a NumberList so it can be summarized by value.statistics. Optional fields that are absent on a detection are counted in skipped rather than treated as 0; non-finite values fail the node. fieldUnit reports the column dimension (px, px^2, ratio, classId, index) and listSource the source list port ('detections') so columns with different dimensions or sources are not mixed. sourceIndices is a wireable NumberList of the original input/source index for each emitted value (sourceIndicesJson keeps the JSON form); aspectRatio with height=0 is skipped and counted in zeroHeightSkipped; requireComplete=true turns any skipped item into an explicit failure.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -12102,7 +12398,7 @@
           "required": true
         },
         {
-          "name": "preview",
+          "name": "overlay",
           "dataType": "Image",
           "required": true
         },

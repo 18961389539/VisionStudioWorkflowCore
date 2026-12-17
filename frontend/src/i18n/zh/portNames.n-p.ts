@@ -1,5 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesNP: Record<string, string> = {
+  preprocessTimeMs: '预处理耗时',
+  postprocessTimeMs: '后处理耗时',
   preprocessing: '预处理信息',
   passed: '判定通过',
   pixelsWithFewerReferences: '参考不足像素数',
@@ -14,7 +16,11 @@ export const portNamesNP: Record<string, string> = {
  payloadBytes: '负载字节数',
  numericGrade: '等级分值',
   numberList: '数值列表',
+  nonUniformEdgeCount: '严重非均匀边数',
+  orderHint: '行列顺序提示',
+  outsideGridGuaranteed: '网格外是否保证校正',
  pointList: '点集',
+  pointErrors: '校正后位置误差',
   "projectionClamped": "投影已钳制",
  projectedPoint: '直线垂足',
   nmsApplied: '已执行重叠抑制',

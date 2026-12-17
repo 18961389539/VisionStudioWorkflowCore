@@ -1,5 +1,8 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesLM: Record<string, string> = {
+  memoryUsageMb: '内存占用',
+  modelMetadata: '模型元数据',
+  listCount: '当前列表长度',
   lengths: '长度列表',
  lastFile: '末条目',
   leftX: '左边缘横坐标',
@@ -16,6 +19,7 @@ export const portNamesLM: Record<string, string> = {
  level: '级别',
  logged: '已记录',
  modulation: '调制比',
+  minoritySupported: '仅少数配对支撑',
  lineDistance: '直线垂距',
   mapInfo: '映射描述',
   mapRef: '映射引用',
@@ -44,6 +48,7 @@ export const portNamesLM: Record<string, string> = {
  minRadius: '最小采样半径',
  maxRadius: '最大采样半径',
   maxAbsError: '最大绝对残差',
+  maxPointError: '最大位置误差',
  measuredLength: '被测线段长度',
  maxDeltaE: '最大色差 ΔE76',
  matchedText: '匹配文本',

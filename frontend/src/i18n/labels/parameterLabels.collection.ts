@@ -1,6 +1,7 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const parameterLabelsCollection: Record<string, string> = {
   'collection.detectionNumbers.field': '数值列',
+  'collection.detectionNumbers.requireComplete': '要求字段完整',
   'collection.detections.at.index': '索引（从 0 开始）',
   'collection.detections.count.emptyPolicy': '空列表策略',
   'collection.detections.filter.classId': '类别 ID（-1 为不限）',
