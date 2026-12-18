@@ -5,6 +5,7 @@ public static class EndpointMapping
     public static IEndpointRouteBuilder MapVisionStudioApi(this IEndpointRouteBuilder app)
     {
         app.MapSecurityEndpoints();
+        app.MapCriticalActionEndpoints();
         app.MapSystemEndpoints();
         app.MapPluginEndpoints();
         app.MapPluginWorkerEndpoints();
@@ -13,6 +14,7 @@ public static class EndpointMapping
         app.MapPluginPackageEndpoints();
         app.MapDiagnosticsEndpoints();
         app.MapMetricsEndpoints();
+        app.MapObservabilityEndpoints();
         app.MapCalibrationEndpoints();
         app.MapModelAssetEndpoints();
         app.MapTemplateAssetEndpoints();
@@ -41,6 +43,7 @@ public static class EndpointMapping
         app.MapParameterTuningEndpoints();
         app.MapWorkflowModuleEndpoints();
         app.MapWorkflowStoreEndpoints();
+        app.MapUpgradeCompatibilityEndpoints();
         app.MapScriptEndpoints();
         app.MapNotificationEndpoints();
         return app;

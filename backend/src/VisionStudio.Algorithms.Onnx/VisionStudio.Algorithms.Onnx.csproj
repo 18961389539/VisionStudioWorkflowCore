@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>ONNX Runtime 深度学习推理算法包：CPU/CUDA/DirectML 会话管理、预处理与张量推理</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\VisionStudio.Abstractions\VisionStudio.Abstractions.csproj" />
+    <ProjectReference Include="..\VisionStudio.Imaging\VisionStudio.Imaging.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.Contracts\VisionStudio.Algorithms.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="VisionStudio.Engine" />
+    <InternalsVisibleTo Include="VisionStudio.Engine.Tests" />
+    <InternalsVisibleTo Include="VisionStudio.Api" />
+    <InternalsVisibleTo Include="VisionStudio.Api.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenCvSharp5" />
+    <PackageReference Include="OpenCvSharp5.official.runtime.linux-x64" Condition="'$(VisionLinuxX64)' == 'true'" />
+    <PackageReference Include="OpenCvSharp5.runtime.win" Condition="'$(VisionLinuxX64)' != 'true'" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" />
+  </ItemGroup>
+</Project>

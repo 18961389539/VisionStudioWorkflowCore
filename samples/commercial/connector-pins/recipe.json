@@ -1,0 +1,125 @@
+{
+  "id": "connector-pins",
+  "title": "连接器检测",
+  "industry": "连接器",
+  "summary": "数针，并用最小高度把弯针、短针滤掉。缺针和短针的放行结果都是数量不为 8。",
+  "workflow": "connector-pins-workflow.json",
+  "pixelScaleMm": 0.02,
+  "parameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "note": "80。针约 240，塑壳背景约 26。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "note": "50。短针面积仍可能超过此值，不能单靠面积剔除。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minHeight",
+      "note": "40。正常针高 48。弯针/短针高 16，会被滤掉，数量少 1。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min/max",
+      "note": "8–8。缺针和短针都是数量不足，用叠加层区分是哪一根。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "min/max",
+      "note": "44–52。最大针的高度。全部偏短时即使数量被滤成 0 也会在这里失败。"
+    }
+  ],
+  "graph": "flowchart LR\r\n  load[读图] --> threshold[阈值]\r\n  threshold --> blobs[针脚斑点]\r\n  blobs --> count[针数 8]\r\n  blobs --> height[针高窗口]\r\n  count --> judge[与]\r\n  height --> judge\r\n  judge --> result[OK/NG]",
+  "runs": [
+    {
+      "name": "ok",
+      "disposition": "OK",
+      "symptom": "8 根高度 48 的针",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 8
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 48
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "ng-missing-pin",
+      "disposition": "NG",
+      "symptom": "缺第 5 根针，数量 7",
+      "images": {
+        "load": "images/ng-missing-pin.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 7
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 48
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    },
+    {
+      "name": "ng-bent-pin",
+      "disposition": "NG",
+      "symptom": "第 4 根针高只有 16，被 minHeight 滤掉",
+      "images": {
+        "load": "images/ng-bent-pin.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 7
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 48
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "budgetMs": 5000,
+    "referenceMs": 7,
+    "note": "参考值是开发机上合格件的第二次运行（避开冷启动）。测试只要求单次低于预算。产线节拍还要加上曝光、传输和触发等待，工控机请用同一配方复测后再写入节拍。"
+  },
+  "deployment": [
+    "针和塑壳的对比要稳定。塑壳被打亮时针会和壳体粘成一块，数量变成 1。",
+    "minHeight 40 会把 16 px 的短针滤掉。缺针和短针因此都是 count=7，操作员要看叠加层才知道是缺还是短。",
+    "针距没有测量。数量稳定后，按从左到右的中心点检查节距，弯针往往节距变而高度还在。",
+    "金属针的反光可能把一根针切成两截。先把光改成偏振，不要靠提高 minArea 把半截针藏起来。",
+    "不同孔位数是不同配方或不同窗口，不要在 8 针窗口里“兼容”6 针。"
+  ]
+}

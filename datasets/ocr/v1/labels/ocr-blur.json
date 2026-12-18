@@ -1,0 +1,11 @@
+{
+  "sampleId": "ocr-blur",
+  "condition": "blur",
+  "nodeType": "recognition.ppocr",
+  "image": "images/ocr-blur.png",
+  "groundTruth": {
+    "expectedText": "LOT 20261203\nSN 006731\nSTATUS PASS",
+    "minCharAccuracy": 0.85,
+    "expectExactLine": false
+  }
+}

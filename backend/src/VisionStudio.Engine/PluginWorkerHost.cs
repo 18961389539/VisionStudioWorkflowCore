@@ -22,6 +22,7 @@ public static class PluginWorkerHost
         int sharedMemoryThresholdBytes,
         VisionNodeRegistry registry,
         Func<IReadOnlyList<PluginWorkerImageTransport>, PluginWorkerDiscovery> buildDiscovery,
+        PluginSandboxPolicy? sandbox = null,
         Func<PluginWorkerRequest, string?>? validateExecuteRequest = null,
         CancellationToken cancellationToken = default)
     {
@@ -56,7 +57,7 @@ public static class PluginWorkerHost
                     "discover" => Success(request, discovery: discovery),
                     "ping" => Success(request),
                     "shutdown" => Success(request),
-                    "execute" => await ExecuteAsync(request, registry, sharedMemory, validateExecuteRequest, cancellationToken).ConfigureAwait(false),
+                    "execute" => await ExecuteAsync(request, registry, sharedMemory, sandbox, validateExecuteRequest, cancellationToken).ConfigureAwait(false),
                     _ => Failure(request, $"Unknown worker operation '{request.Operation}'.")
                 };
             }
@@ -75,6 +76,7 @@ public static class PluginWorkerHost
         PluginWorkerRequest request,
         VisionNodeRegistry registry,
         PluginWorkerSharedMemoryStore? sharedMemory,
+        PluginSandboxPolicy? sandbox,
         Func<PluginWorkerRequest, string?>? validateExecuteRequest,
         CancellationToken cancellationToken)
     {
@@ -105,11 +107,27 @@ public static class PluginWorkerHost
             var effectiveToken = requestCts?.Token ?? cancellationToken;
 
             var executeTimer = Stopwatch.StartNew();
+            var allocatedBefore = GC.GetTotalAllocatedBytes(precise: false);
             var result = await registration.ExecuteAsync(
                 new NodeExecutionContext(decodedInputs, request.WorkflowScope, request.RunId),
                 request.Node,
                 effectiveToken).ConfigureAwait(false);
             executeTimer.Stop();
+            var allocatedBytes = GC.GetTotalAllocatedBytes(precise: false) - allocatedBefore;
+            var timeoutError = effectiveToken.IsCancellationRequested && request.TimeoutMs is > 0
+                ? $"Plugin execution exceeded the {request.TimeoutMs} ms node timeout budget."
+                : null;
+            var rejection = timeoutError ?? sandbox?.ValidateAllocation(allocatedBytes);
+            if (rejection is not null)
+            {
+                // 已取消/越预算的输出一律不回传：即便插件"配合取消"后返回了值，也不能被当成成功结果。
+                foreach (var value in result.Outputs.Values)
+                {
+                    if (value.Value is IDisposable d) d.Dispose();
+                    else if (value.Value is IAsyncDisposable ad) await ad.DisposeAsync().ConfigureAwait(false);
+                }
+                return Failure(request, rejection);
+            }
             try
             {
                 var encodeTimer = Stopwatch.StartNew();
@@ -119,9 +137,12 @@ public static class PluginWorkerHost
                     StringComparer.OrdinalIgnoreCase);
                 var summary = PluginWorkerValueCodec.EncodeSummary(result.Summary);
                 encodeTimer.Stop();
+                var executionResult = new PluginWorkerExecutionResult(outputs, summary, result.Overlays);
+                if (sandbox?.ValidateOutputs(executionResult) is { } sandboxError)
+                    return Failure(request, sandboxError);
                 return Success(
                     request,
-                    result: new PluginWorkerExecutionResult(outputs, summary, result.Overlays),
+                    result: executionResult,
                     timing: new PluginWorkerTiming(decodeTimer.Elapsed.TotalMilliseconds, executeTimer.Elapsed.TotalMilliseconds, encodeTimer.Elapsed.TotalMilliseconds));
             }
             finally

@@ -171,13 +171,56 @@ public sealed record VisionTransform3D
     }
 }
 
-public readonly record struct VisionCoordinatePoint2D(double X, double Y, string Frame, string Unit);
-public readonly record struct VisionCoordinatePoint3D(double X, double Y, double Z, string Frame, string Unit);
+/// <summary>
+/// Frame-aware planar point. X/Y/Frame/Unit are the historical contract; the trailing fields carry the
+/// unified coordinate metadata (Z is 0 for planar points). All new fields are optional so compiled
+/// plugins and existing workflows keep working unchanged.
+/// </summary>
+public readonly record struct VisionCoordinatePoint2D(
+    double X, double Y, string Frame, string Unit,
+    double Z = 0,
+    DateTimeOffset? Timestamp = null,
+    bool Valid = true,
+    VisionCoordinateUncertainty? Uncertainty = null)
+{
+    public VisionCoordinate ToUnified() => VisionCoordinate.FromPoint2D(this);
+}
+
+/// <summary>Frame-aware 3D point with the same metadata contract as every other coordinate value.</summary>
+public readonly record struct VisionCoordinatePoint3D(
+    double X, double Y, double Z, string Frame, string Unit,
+    DateTimeOffset? Timestamp = null,
+    bool Valid = true,
+    VisionCoordinateUncertainty? Uncertainty = null)
+{
+    public VisionCoordinate ToUnified() => VisionCoordinate.FromPoint3D(this);
+}
+
 public readonly record struct VisionCoordinateLine2D(VisionCoordinatePoint2D Start, VisionCoordinatePoint2D End)
 {
     public double Length => double.Hypot(End.X - Start.X, End.Y - Start.Y);
+
+    /// <summary>A coordinate line is only meaningful when both endpoints share frame/unit/time basis.</summary>
+    public bool EndpointsCompatible =>
+        string.Equals(Start.Frame, End.Frame, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(Start.Unit, End.Unit, StringComparison.OrdinalIgnoreCase) &&
+        Start.Timestamp == End.Timestamp;
 }
-public readonly record struct VisionCoordinatePose2D(double X, double Y, double ThetaDeg, string Frame, string Unit);
+
+/// <summary>Frame-aware 2D pose with the same metadata contract as every other coordinate value.</summary>
+public readonly record struct VisionCoordinatePose2D(
+    double X, double Y, double ThetaDeg, string Frame, string Unit,
+    double Z = 0,
+    DateTimeOffset? Timestamp = null,
+    bool Valid = true,
+    VisionCoordinateUncertainty? Uncertainty = null)
+{
+    public VisionCoordinate ToUnified() => VisionCoordinate.FromPose2D(this);
+}
+/// <summary>
+/// Robot target pose. It carries the same unified coordinate metadata as every other coordinate value;
+/// the new fields are optional so existing API clients and compiled plugins stay compatible.
+/// </summary>
 public readonly record struct VisionRobotTarget2D(
     double X,
     double Y,
@@ -185,7 +228,15 @@ public readonly record struct VisionRobotTarget2D(
     string Frame,
     string Unit,
     string Robot,
-    string GuidanceMode);
+    string GuidanceMode,
+    double Z = 0,
+    DateTimeOffset? Timestamp = null,
+    bool Valid = true,
+    VisionCoordinateUncertainty? Uncertainty = null)
+{
+    public VisionCoordinate ToUnified() =>
+        new(X, Y, Z, Frame, Unit, Timestamp, Valid, Uncertainty ?? VisionCoordinateUncertainty.None);
+}
 public readonly record struct VisionDeviceTagValue(
     string DeviceId,
     string TagId,

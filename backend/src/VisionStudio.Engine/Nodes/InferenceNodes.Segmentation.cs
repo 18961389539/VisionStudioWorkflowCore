@@ -282,7 +282,7 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
 
         var detName = node.GetString("outputName", string.Empty).Trim();
         var protoName = node.GetString("protoOutputName", string.Empty).Trim();
-        var outputShapes = net.Session.OutputMetadata.ToDictionary(
+        var outputShapes = net.OutputMetadata.ToDictionary(
             output => output.Key, output => output.Value.Dimensions.ToArray(), StringComparer.Ordinal);
         var names = ResolveOutputNames(outputShapes, detName, protoName);
 

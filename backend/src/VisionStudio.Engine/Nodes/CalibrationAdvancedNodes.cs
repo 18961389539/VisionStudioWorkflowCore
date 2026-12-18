@@ -68,8 +68,8 @@ public sealed class PlanarHandEyeCalibrationNode : IVisionNodeExecutor
         var handEyeAssetVersion = node.GetInt("handEyeAssetVersion", 0);
         if (handEyeAssetVersion < 0 || (handEyeAssetId.Length > 0) != (handEyeAssetVersion > 0))
             throw new InvalidOperationException("handEyeAssetId and a positive handEyeAssetVersion must be provided together, or both left unset.");
-        var sourceUnit = CoordinateValidation.RequireUnit(node.GetString("sourceUnit", "mm"), "sourceUnit");
-        var unit = CoordinateValidation.RequireUnit(node.GetString("unit", "mm"), "unit");
+        var sourceUnit = CoordinateValidation.RequirePixelOrMechanicalUnit(node.GetString("sourceUnit", "mm"), "sourceUnit");
+        var unit = CoordinateValidation.RequireMechanicalUnit(node.GetString("unit", "mm"), "unit");
         var unitScaleConfirmed = !unit.Equals(sourceUnit, StringComparison.OrdinalIgnoreCase) && visionScale == 1 && confirmUnitScale;
         if (!unit.Equals(sourceUnit, StringComparison.OrdinalIgnoreCase) && visionScale == 1 && !confirmUnitScale)
             throw new InvalidOperationException($"sourceUnit '{sourceUnit}' differs from unit '{unit}' while visionScale=1. Set visionScale to the explicit target-units-per-source-unit conversion or enable confirmUnitScale only after verifying the scale source.");
@@ -176,6 +176,9 @@ public sealed class PlanarHandEyeCalibrationNode : IVisionNodeExecutor
         var defaultTargetFrame=mode.Equals("eyeInHand",StringComparison.OrdinalIgnoreCase)?"RobotTool":"RobotBase";
         var targetFrame=node.GetString("targetFrame",defaultTargetFrame); if(string.IsNullOrWhiteSpace(targetFrame))targetFrame=defaultTargetFrame;
         targetFrame=CoordinateValidation.RequireFrame(targetFrame,"targetFrame");
+        var targetFrameContract = VisionCoordinateConventions.IsKnownRobotFrameName(targetFrame)
+            ? VisionCoordinateConventions.RobotFrameContract(targetFrame, unit)
+            : new VisionFrameContract(targetFrame, unit, "calibrated hand-eye target origin", "+X right-handed", "+Y right-handed", "+Z up (right-handed)", VisionCoordinateHandedness.RightHanded).Validate();
         var unitWarning = unitScaleConfirmed ? "sourceUnit/unit mismatch with visionScale=1 was explicitly confirmed; verify the recorded scale source before production use." : null;
         var transform=new VisionTransform2D(sourceFrame,targetFrame,unit,Math.Cos(radians),-Math.Sin(radians),x[0],Math.Sin(radians),Math.Cos(radians),x[1],0,0,1,sourceUnit);
         var canonicalMode = mode.Equals("eyeInHand", StringComparison.OrdinalIgnoreCase) ? "eyeInHand" : "eyeToHand";
@@ -226,6 +229,9 @@ public sealed class PlanarHandEyeCalibrationNode : IVisionNodeExecutor
                 ("heldOutMaxTranslationError", heldOut?.MaxTranslationError), ("heldOutMaxAngleErrorDeg", heldOut?.MaxAngleErrorDeg),
                 ("nearCoincidentPairCount", nearCoincidentPairs.Count), ("robustWeights", robustWeights),
                 ("unitWarning", unitWarning),
+                ("targetFrameContract", targetFrameContract),
+                ("robotHandedness", targetFrameContract.Handedness.ToString()),
+                ("angleUnit", VisionCoordinateConventions.CanonicalAngleUnit),
                 ("sourceFrame", sourceFrame), ("targetFrame", targetFrame), ("unit", unit), ("sourceUnit", sourceUnit)))
         };
         if (heldOut is not null)

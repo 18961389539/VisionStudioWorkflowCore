@@ -36,6 +36,21 @@ public sealed class StorageCapacityService
 
     public StorageCapacityStatus? LastStatus => Volatile.Read(ref _last);
 
+    /// <summary>只读卷剩余空间，不扫描产物目录。执行入口用它做周期级磁盘闸门。</summary>
+    public long? TryReadAvailableFreeBytes()
+    {
+        try
+        {
+            var root = Path.GetPathRoot(_contentRoot);
+            if (string.IsNullOrWhiteSpace(root)) return null;
+            return new DriveInfo(root).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
     public Task<StorageCapacityStatus> RefreshAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();

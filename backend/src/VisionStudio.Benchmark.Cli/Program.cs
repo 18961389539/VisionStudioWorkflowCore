@@ -17,6 +17,10 @@ const int ExitTimedOut = 13;
 if (args.Contains("--engine-bench", StringComparer.Ordinal))
     return EngineBenchmark.Run(args, Console.Out, Console.Error);
 
+// 样本级算法验收评测（2026-12-18）：--dataset-acceptance 在 CliOptions.Parse 之前分发。
+if (args.Contains("--dataset-acceptance", StringComparer.Ordinal))
+    return DatasetAcceptanceRunner.Run(args, Console.Out, Console.Error);
+
 try
 {
     var options = CliOptions.Parse(args);

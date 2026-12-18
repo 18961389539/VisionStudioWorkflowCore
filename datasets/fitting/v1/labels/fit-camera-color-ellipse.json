@@ -1,0 +1,14 @@
+{
+  "sampleId": "fit-camera-color-ellipse",
+  "condition": "camera_lens",
+  "nodeType": "feature.ellipse",
+  "image": "images/fit-camera-color-ellipse.png",
+  "groundTruth": {
+    "found": true,
+    "centerX": 315.0,
+    "centerY": 245.0,
+    "majorAxis": 190.0,
+    "minorAxis": 105.0,
+    "maxGeometryErrorPx": 3.0
+  }
+}

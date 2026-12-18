@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "calibration-v1",
+  "category": "calibration",
+  "expectedErrorRange": {
+    "maxMeanReprojectionError": 0.45,
+    "maxScaleErrorRatio": 0.03,
+    "maxHoldoutError": 0.55
+  },
+  "runtimeRangeMs": {
+    "minMs": 0.01,
+    "maxP50Ms": 90.0,
+    "maxP95Ms": 450.0,
+    "maxSingleMs": 700.0
+  },
+  "memoryLimitMb": {
+    "maxDeltaMb": 96.0,
+    "maxWorkingSetMb": 1024.0
+  },
+  "thresholds": {
+    "maxMeanReprojectionError": 0.45,
+    "maxScaleErrorRatio": 0.03,
+    "maxHoldoutError": 0.55
+  },
+  "windowsResult": {
+    "platform": "Windows",
+    "expectedReprojectionError": 0.1,
+    "expectedScaleErrorRatio": 0.005
+  },
+  "linuxResult": {
+    "platform": "Linux",
+    "expectedReprojectionError": 0.1,
+    "expectedScaleErrorRatio": 0.005
+  },
+  "samples": [
+    {
+      "sampleId": "cal-board-good",
+      "condition": "good",
+      "imagePath": "images/cal-board-good.png",
+      "labelPath": "labels/cal-board-good.json",
+      "nodeType": "calibration.charuco",
+      "parameters": {
+        "columns": 5,
+        "rows": 7,
+        "squareLengthMm": 20,
+        "markerLengthMm": 15,
+        "dictionary": "Dict6X6_250"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectFound": true,
+        "minCorners": 24
+      }
+    },
+    {
+      "sampleId": "cal-board-boundary",
+      "condition": "boundary",
+      "imagePath": "images/cal-board-boundary.png",
+      "labelPath": "labels/cal-board-boundary.json",
+      "nodeType": "calibration.charuco",
+      "parameters": {
+        "columns": 5,
+        "rows": 7,
+        "squareLengthMm": 20,
+        "markerLengthMm": 15,
+        "dictionary": "Dict6X6_250"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectFound": true,
+        "minCorners": 12
+      }
+    },
+    {
+      "sampleId": "cal-board-illumination",
+      "condition": "illumination",
+      "imagePath": "images/cal-board-illumination.png",
+      "labelPath": "labels/cal-board-illumination.json",
+      "nodeType": "calibration.charuco",
+      "parameters": {
+        "columns": 5,
+        "rows": 7,
+        "squareLengthMm": 20,
+        "markerLengthMm": 15,
+        "dictionary": "Dict6X6_250"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectFound": true,
+        "minCorners": 12
+      }
+    },
+    {
+      "sampleId": "cal-board-scale",
+      "condition": "scale",
+      "imagePath": "images/cal-board-scale.png",
+      "labelPath": "labels/cal-board-scale.json",
+      "nodeType": "calibration.charuco",
+      "parameters": {
+        "columns": 5,
+        "rows": 7,
+        "squareLengthMm": 20,
+        "markerLengthMm": 15,
+        "dictionary": "Dict6X6_250"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectFound": true,
+        "minCorners": 18
+      }
+    },
+    {
+      "sampleId": "cal-planar-good",
+      "condition": "good",
+      "imagePath": "images/cal-planar-good.png",
+      "labelPath": "labels/cal-planar-good.json",
+      "nodeType": "calibration.planar",
+      "parameters": {
+        "pairsJson": "[{\"imageX\": 119.99460348535544, \"imageY\": 89.9969368694103, \"worldX\": 0.0, \"worldY\": 0.0}, {\"imageX\": 217.78748486985023, \"imageY\": 110.77328511869959, \"worldX\": 25.0, \"worldY\": 0.0}, {\"imageX\": 315.6172550169257, \"imageY\": 131.60760451099335, \"worldX\": 50.0, \"worldY\": 0.0}, {\"imageX\": 413.4927447540605, \"imageY\": 152.3440745036451, \"worldX\": 75.0, \"worldY\": 0.0}, {\"imageX\": 99.24924269913389, \"imageY\": 187.7798951881673, \"worldX\": 0.0, \"worldY\": 25.0}, {\"imageX\": 294.84136765822404, \"imageY\": 229.39684868194712, \"worldX\": 50.0, \"worldY\": 25.0}, {\"imageX\": 392.6967814035997, \"imageY\": 250.17896043961855, \"worldX\": 75.0, \"worldY\": 25.0}, {\"imageX\": 78.43776084726495, \"imageY\": 285.6392816223278, \"worldX\": 0.0, \"worldY\": 50.0}, {\"imageX\": 176.20322141890176, \"imageY\": 306.41062662793, \"worldX\": 25.0, \"worldY\": 50.0}, {\"imageX\": 371.85392430149585, \"imageY\": 348.00455757582495, \"worldX\": 75.0, \"worldY\": 50.0}, {\"imageX\": 57.580358659128144, \"imageY\": 383.39513973565073, \"worldX\": 0.0, \"worldY\": 75.0}, {\"imageX\": 155.45834807648518, \"imageY\": 404.2631973395026, \"worldX\": 25.0, \"worldY\": 75.0}, {\"imageX\": 253.20987579343327, \"imageY\": 424.98635717166025, \"worldX\": 50.0, \"worldY\": 75.0}, {\"imageX\": 351.10479959222357, \"imageY\": 445.8219672153654, \"worldX\": 75.0, \"worldY\": 75.0}]",
+        "scaleCheckJson": "[{\"imageAx\": 197.06781077385193, \"imageAy\": 208.59800093466748, \"imageBx\": 274.05239935688553, \"imageBy\": 327.17407015496974, \"knownLength\": 35.355339}]",
+        "sourceFrame": "ImagePixel",
+        "targetFrame": "Workpiece",
+        "targetUnit": "mm"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectFound": true,
+        "holdoutPairs": [
+          {
+            "imageX": 197.06781077385193,
+            "imageY": 208.59800093466748,
+            "worldX": 25.0,
+            "worldY": 25.0
+          },
+          {
+            "imageX": 274.05239935688553,
+            "imageY": 327.17407015496974,
+            "worldX": 50.0,
+            "worldY": 50.0
+          }
+        ],
+        "maxReprojectionErrorMm": 0.25,
+        "maxScaleErrorRatio": 0.01,
+        "maxHoldoutErrorMm": 0.25,
+        "isFaultInjection": false
+      }
+    },
+    {
+      "sampleId": "cal-planar-defect-outlier",
+      "condition": "defect",
+      "imagePath": "images/cal-planar-defect-outlier.png",
+      "labelPath": "labels/cal-planar-defect-outlier.json",
+      "nodeType": "calibration.planar",
+      "parameters": {
+        "pairsJson": "[{\"imageX\": 120.0459899183344, \"imageY\": 90.04899559491267, \"worldX\": 0.0, \"worldY\": 0.0}, {\"imageX\": 217.7878685891401, \"imageY\": 110.75924244398952, \"worldX\": 25.0, \"worldY\": 0.0}, {\"imageX\": 315.6013409610735, \"imageY\": 131.57312069641182, \"worldX\": 50.0, \"worldY\": 0.0}, {\"imageX\": 413.4140012368578, \"imageY\": 152.40647035205455, \"worldX\": 75.0, \"worldY\": 0.0}, {\"imageX\": 99.16172456796556, \"imageY\": 187.7667005143268, \"worldX\": 0.0, \"worldY\": 25.0}, {\"imageX\": 294.8518182462559, \"imageY\": 229.40387456869652, \"worldX\": 50.0, \"worldY\": 25.0}, {\"imageX\": 392.630772056661, \"imageY\": 250.15353474626053, \"worldX\": 75.0, \"worldY\": 25.0}, {\"imageX\": 78.4155479088956, \"imageY\": 285.62387185064165, \"worldX\": 0.0, \"worldY\": 50.0}, {\"imageX\": 176.23350959017182, \"imageY\": 306.4347504553558, \"worldX\": 25.0, \"worldY\": 50.0}, {\"imageX\": 371.8460831706339, \"imageY\": 347.96439769920823, \"worldX\": 75.0, \"worldY\": 50.0}, {\"imageX\": 75.61709701073804, \"imageY\": 383.45395801381386, \"worldX\": 0.0, \"worldY\": 75.0}, {\"imageX\": 155.46577831499818, \"imageY\": 404.23247260472186, \"worldX\": 25.0, \"worldY\": 75.0}, {\"imageX\": 253.29656216758102, \"imageY\": 425.0476195688309, \"worldX\": 50.0, \"worldY\": 75.0}, {\"imageX\": 351.09638134087845, \"imageY\": 445.8307015906545, \"worldX\": 75.0, \"worldY\": 75.0}]",
+        "scaleCheckJson": "[{\"imageAx\": 197.03878243364218, \"imageAy\": 208.6544071488285, \"imageBx\": 274.07214520135756, \"imageBy\": 327.16426419219584, \"knownLength\": 35.355339}]",
+        "sourceFrame": "ImagePixel",
+        "targetFrame": "Workpiece",
+        "targetUnit": "mm"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectFound": true,
+        "holdoutPairs": [
+          {
+            "imageX": 197.03878243364218,
+            "imageY": 208.6544071488285,
+            "worldX": 25.0,
+            "worldY": 25.0
+          },
+          {
+            "imageX": 274.07214520135756,
+            "imageY": 327.16426419219584,
+            "worldX": 50.0,
+            "worldY": 50.0
+          }
+        ],
+        "maxReprojectionErrorMm": 5.0,
+        "maxScaleErrorRatio": 0.25,
+        "maxHoldoutErrorMm": 5.0,
+        "isFaultInjection": true
+      }
+    },
+    {
+      "sampleId": "cal-planar-blur-jitter",
+      "condition": "blur",
+      "imagePath": "images/cal-planar-blur-jitter.png",
+      "labelPath": "labels/cal-planar-blur-jitter.json",
+      "nodeType": "calibration.planar",
+      "parameters": {
+        "pairsJson": "[{\"imageX\": 119.98688175633404, \"imageY\": 90.00527160184238, \"worldX\": 0.0, \"worldY\": 0.0}, {\"imageX\": 217.6822212486274, \"imageY\": 110.56132251929358, \"worldX\": 25.0, \"worldY\": 0.0}, {\"imageX\": 315.409053939062, \"imageY\": 131.36383175494404, \"worldX\": 50.0, \"worldY\": 0.0}, {\"imageX\": 413.39916771794157, \"imageY\": 152.35030202077598, \"worldX\": 75.0, \"worldY\": 0.0}, {\"imageX\": 99.03570851132268, \"imageY\": 188.008488909142, \"worldX\": 0.0, \"worldY\": 25.0}, {\"imageX\": 294.9579399114981, \"imageY\": 229.4661093294998, \"worldX\": 50.0, \"worldY\": 25.0}, {\"imageX\": 392.71136899538124, \"imageY\": 250.38747598991182, \"worldX\": 75.0, \"worldY\": 25.0}, {\"imageX\": 78.29602750683873, \"imageY\": 285.524229807733, \"worldX\": 0.0, \"worldY\": 50.0}, {\"imageX\": 176.3893011678946, \"imageY\": 306.61161449975987, \"worldX\": 25.0, \"worldY\": 50.0}, {\"imageX\": 371.7434419725005, \"imageY\": 348.1090795448344, \"worldX\": 75.0, \"worldY\": 50.0}, {\"imageX\": 57.76320579305093, \"imageY\": 383.2867605790853, \"worldX\": 0.0, \"worldY\": 75.0}, {\"imageX\": 155.60103145534492, \"imageY\": 404.0669421420352, \"worldX\": 25.0, \"worldY\": 75.0}, {\"imageX\": 253.39219110267763, \"imageY\": 424.9379362950006, \"worldX\": 50.0, \"worldY\": 75.0}, {\"imageX\": 351.156723548411, \"imageY\": 445.92602996783955, \"worldX\": 75.0, \"worldY\": 75.0}]",
+        "scaleCheckJson": "[{\"imageAx\": 196.95440650074363, \"imageAy\": 208.63035019408886, \"imageBx\": 274.27072729631124, \"imageBy\": 327.4248579060906, \"knownLength\": 35.355339}]",
+        "sourceFrame": "ImagePixel",
+        "targetFrame": "Workpiece",
+        "targetUnit": "mm"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectFound": true,
+        "holdoutPairs": [
+          {
+            "imageX": 196.95440650074363,
+            "imageY": 208.63035019408886,
+            "worldX": 25.0,
+            "worldY": 25.0
+          },
+          {
+            "imageX": 274.27072729631124,
+            "imageY": 327.4248579060906,
+            "worldX": 50.0,
+            "worldY": 50.0
+          }
+        ],
+        "maxReprojectionErrorMm": 0.4,
+        "maxScaleErrorRatio": 0.02,
+        "maxHoldoutErrorMm": 0.45,
+        "isFaultInjection": false
+      }
+    },
+    {
+      "sampleId": "cal-planar-noise-jitter",
+      "condition": "noise",
+      "imagePath": "images/cal-planar-noise-jitter.png",
+      "labelPath": "labels/cal-planar-noise-jitter.json",
+      "nodeType": "calibration.planar",
+      "parameters": {
+        "pairsJson": "[{\"imageX\": 120.34133948972045, \"imageY\": 89.67179132076996, \"worldX\": 0.0, \"worldY\": 0.0}, {\"imageX\": 217.63189175375513, \"imageY\": 111.07108517165618, \"worldX\": 25.0, \"worldY\": 0.0}, {\"imageX\": 315.90946906534305, \"imageY\": 131.7350424897562, \"worldX\": 50.0, \"worldY\": 0.0}, {\"imageX\": 413.5299180969688, \"imageY\": 152.0777908694955, \"worldX\": 75.0, \"worldY\": 0.0}, {\"imageX\": 99.05383263070975, \"imageY\": 187.99361772656297, \"worldX\": 0.0, \"worldY\": 25.0}, {\"imageX\": 295.0789295663264, \"imageY\": 229.5428949737725, \"worldX\": 50.0, \"worldY\": 25.0}, {\"imageX\": 392.9726067099425, \"imageY\": 250.289179604887, \"worldX\": 75.0, \"worldY\": 25.0}, {\"imageX\": 78.0918832064095, \"imageY\": 285.37424527031874, \"worldX\": 0.0, \"worldY\": 50.0}, {\"imageX\": 175.96407006968545, \"imageY\": 306.15685139990376, \"worldX\": 25.0, \"worldY\": 50.0}, {\"imageX\": 371.6411540228312, \"imageY\": 347.87038126961534, \"worldX\": 75.0, \"worldY\": 50.0}, {\"imageX\": 57.375059469345764, \"imageY\": 383.63548066980456, \"worldX\": 0.0, \"worldY\": 75.0}, {\"imageX\": 155.71695457585284, \"imageY\": 404.48446613494315, \"worldX\": 25.0, \"worldY\": 75.0}, {\"imageX\": 253.3534670018836, \"imageY\": 425.33130023971796, \"worldX\": 50.0, \"worldY\": 75.0}, {\"imageX\": 351.13217601843394, \"imageY\": 446.03046759581093, \"worldX\": 75.0, \"worldY\": 75.0}]",
+        "scaleCheckJson": "[{\"imageAx\": 196.72353432293096, \"imageAy\": 208.3349621084631, \"imageBx\": 273.79836633253063, \"imageBy\": 327.4414160049845, \"knownLength\": 35.355339}]",
+        "sourceFrame": "ImagePixel",
+        "targetFrame": "Workpiece",
+        "targetUnit": "mm"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectFound": true,
+        "holdoutPairs": [
+          {
+            "imageX": 196.72353432293096,
+            "imageY": 208.3349621084631,
+            "worldX": 25.0,
+            "worldY": 25.0
+          },
+          {
+            "imageX": 273.79836633253063,
+            "imageY": 327.4414160049845,
+            "worldX": 50.0,
+            "worldY": 50.0
+          }
+        ],
+        "maxReprojectionErrorMm": 0.5,
+        "maxScaleErrorRatio": 0.03,
+        "maxHoldoutErrorMm": 0.55,
+        "isFaultInjection": false
+      }
+    },
+    {
+      "sampleId": "cal-planar-camera-lens",
+      "condition": "camera_lens",
+      "imagePath": "images/cal-planar-camera-lens.png",
+      "labelPath": "labels/cal-planar-camera-lens.json",
+      "nodeType": "calibration.planar",
+      "parameters": {
+        "pairsJson": "[{\"imageX\": 120.0002387474851, \"imageY\": 90.00827483412263, \"worldX\": 0.0, \"worldY\": 0.0}, {\"imageX\": 272.79437809246366, \"imageY\": 122.52771423128286, \"worldX\": 25.0, \"worldY\": 0.0}, {\"imageX\": 425.70965106419806, \"imageY\": 154.9521331232089, \"worldX\": 50.0, \"worldY\": 0.0}, {\"imageX\": 578.5602725883678, \"imageY\": 187.49084611380385, \"worldX\": 75.0, \"worldY\": 0.0}, {\"imageX\": 87.498341119927, \"imageY\": 242.85533288581115, \"worldX\": 0.0, \"worldY\": 25.0}, {\"imageX\": 393.25663385162557, \"imageY\": 307.85253238242655, \"worldX\": 50.0, \"worldY\": 25.0}, {\"imageX\": 545.9878987578122, \"imageY\": 340.27655224152124, \"worldX\": 75.0, \"worldY\": 25.0}, {\"imageX\": 55.07759223126778, \"imageY\": 395.7481210515041, \"worldX\": 0.0, \"worldY\": 50.0}, {\"imageX\": 207.85028274467814, \"imageY\": 428.1356192540686, \"worldX\": 25.0, \"worldY\": 50.0}, {\"imageX\": 513.4712728177548, \"imageY\": 493.19515538391846, \"worldX\": 75.0, \"worldY\": 50.0}, {\"imageX\": 22.542705826533684, \"imageY\": 548.4845000488808, \"worldX\": 0.0, \"worldY\": 75.0}, {\"imageX\": 175.45186346780756, \"imageY\": 581.0006480918602, \"worldX\": 25.0, \"worldY\": 75.0}, {\"imageX\": 328.2134935800116, \"imageY\": 613.486752627011, \"worldX\": 50.0, \"worldY\": 75.0}, {\"imageX\": 481.0486485523934, \"imageY\": 646.0278805164795, \"worldX\": 75.0, \"worldY\": 75.0}]",
+        "scaleCheckJson": "[{\"imageAx\": 240.39433119871, \"imageAy\": 275.35007892263116, \"imageBx\": 360.67344305119326, \"imageBy\": 460.6803093996365, \"knownLength\": 35.355339}]",
+        "sourceFrame": "ImagePixel",
+        "targetFrame": "Workpiece",
+        "targetUnit": "mm"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectFound": true,
+        "holdoutPairs": [
+          {
+            "imageX": 240.39433119871,
+            "imageY": 275.35007892263116,
+            "worldX": 25.0,
+            "worldY": 25.0
+          },
+          {
+            "imageX": 360.67344305119326,
+            "imageY": 460.6803093996365,
+            "worldX": 50.0,
+            "worldY": 50.0
+          }
+        ],
+        "maxReprojectionErrorMm": 0.25,
+        "maxScaleErrorRatio": 0.01,
+        "maxHoldoutErrorMm": 0.25,
+        "isFaultInjection": false
+      }
+    }
+  ]
+}

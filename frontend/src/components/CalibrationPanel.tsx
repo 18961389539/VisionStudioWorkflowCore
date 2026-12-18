@@ -336,6 +336,11 @@ export default function CalibrationPanel({ open, onClose, canApplyToSelectedNode
               <>
 
       <div className="calibration-toolbar">
+        <div style={{ marginBottom: 8 }}>
+          <Typography.Text type="secondary">
+            {text('约定：图像坐标 X 向右、Y 向下（px）；机械/机器人坐标采用右手坐标系（mm）；世界坐标由本标定资产显式定义；角度统一为度（deg）。', 'Conventions: Image (+X right, +Y down, px); Robot (right-handed, mm); World frame defined by this calibration asset; Angles in deg.')}
+          </Typography.Text>
+        </div>
         <Space wrap>
           <Space.Compact style={{ width: 205 }}>
             <Space.Addon>{text('源坐标系', 'Source frame')}</Space.Addon>

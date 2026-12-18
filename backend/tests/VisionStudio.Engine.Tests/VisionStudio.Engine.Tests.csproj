@@ -21,6 +21,10 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\VisionStudio.Engine\VisionStudio.Engine.csproj" />
+    <ProjectReference Include="..\..\src\VisionStudio.Algorithms.Onnx\VisionStudio.Algorithms.Onnx.csproj" />
+    <ProjectReference Include="..\..\src\VisionStudio.Algorithms.Ocr\VisionStudio.Algorithms.Ocr.csproj" />
+    <ProjectReference Include="..\..\src\VisionStudio.Algorithms.ThreeD\VisionStudio.Algorithms.ThreeD.csproj" />
+    <ProjectReference Include="..\..\src\VisionStudio.Algorithms.JLVision\VisionStudio.Algorithms.JLVision.csproj" Condition="'$(VisionLinuxX64)' != 'true'" />
     <ProjectReference Include="..\..\src\VisionStudio.Plugin.Sample\VisionStudio.Plugin.Sample.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.Plugin.PpOcr\VisionStudio.Plugin.PpOcr.csproj" />
   </ItemGroup>
@@ -33,6 +37,8 @@
     <Content Include="..\..\..\samples\test_images\**\*.png" Link="samples\test_images\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\..\samples\test_images\manifest.json" Link="samples\test_images\manifest.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\..\samples\test_images\charuco-replay-manifest.json" Link="samples\test_images\charuco-replay-manifest.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\samples\commercial\**\*.json" Link="samples\commercial\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\samples\commercial\**\*.png" Link="samples\commercial\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- 金样夹具：固定输入图，不随代码生成（见 GoldenWorkflowRegressionTests）。 -->
     <Content Include="Fixtures\*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Fixtures\inference-*.onnx" CopyToOutputDirectory="PreserveNewest" />

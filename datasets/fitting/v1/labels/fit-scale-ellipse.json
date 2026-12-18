@@ -1,0 +1,14 @@
+{
+  "sampleId": "fit-scale-ellipse",
+  "condition": "scale",
+  "nodeType": "feature.ellipse",
+  "image": "images/fit-scale-ellipse.png",
+  "groundTruth": {
+    "found": true,
+    "centerX": 480.0,
+    "centerY": 360.0,
+    "majorAxis": 300.0,
+    "minorAxis": 160.0,
+    "maxGeometryErrorPx": 3.5
+  }
+}

@@ -63,7 +63,8 @@ public static class JobEndpoints
                 jobs, compiler, modules, dependencies, ct);
         }).Produces<JobDescriptor>()
           .Produces<NodeMaturityGate.AcknowledgementRequired>(StatusCodes.Status409Conflict)
-          .RequireEngineer("job.publish", "job");
+          .RequireProcessEdit("job.publish", "job")
+          .WithCriticalAction(CriticalActionCatalog.RecipePublish);
 
         app.MapPost("/api/jobs/{id}/rollback/{version:int}", async (
             string id,
@@ -80,7 +81,8 @@ public static class JobEndpoints
             await ValidateWorkflowAsync(snapshot.Workflow, compiler, modules, ct);
             var manifest = await dependencies.CaptureAsync(snapshot.Workflow, ct);
             return Results.Ok(await jobs.PublishAsync(id, version, "Rollback", manifest, ct, expectedUpdatedAt));
-        }).Produces<JobDescriptor>().RequireEngineer("job.rollback", "job");
+        }).Produces<JobDescriptor>().RequireProcessEdit("job.rollback", "job")
+          .WithCriticalAction(CriticalActionCatalog.RecipePublish);
 
         app.MapGet("/api/jobs/{id}/dependencies", async (string id, JobStore jobs, CancellationToken ct) =>
         {

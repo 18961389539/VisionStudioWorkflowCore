@@ -570,19 +570,22 @@ public static partial class BuiltInNodeCatalog
                 new("pointCount", VisionDataType.Integer),
                 new("worstPairIndex", VisionDataType.Integer),
                 new("residualsJson", VisionDataType.String),
+                new("worldFrameContractJson", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer),
                 Next
             ],
             [
-                new("sourceFrame", "Source Frame", "text", "ImagePixel", Group: "Frames", Description: "Name of the source coordinate frame."),
-                new("targetFrame", "Target Frame", "text", "Workpiece", Group: "Frames", Description: "Name of the target coordinate frame."),
+                new("sourceFrame", "Source Frame", "text", "ImagePixel", Group: "Frames", Description: "Name of the source image coordinate frame (+X right, +Y down, px)."),
+                new("targetFrame", "Target Frame", "text", "Workpiece", Group: "Frames", Description: "Name of the calibrated world coordinate frame."),
                 new("targetUnit", "Target Unit", "select", "mm", Options:
                 [
                     new("mm", "mm"),
                     new("cm", "cm"),
                     new("m", "m"),
                     new("px", "px")
-                ], Group: "Frames", Description: "Unit of the target frame."),
+                ], Group: "Frames", Description: "Unit of the target frame (mechanical mm default; cm/m for scaled engineering planes, px only for pixel rectification)."),
+                new("worldFrameContractJson", "World Frame Contract JSON", "textarea", "", Group: "Frames",
+                    Description: "Optional {name,unit,origin,xAxis,yAxis,zAxis,handedness,unitPerPixel} contract defining the calibrated world coordinate frame. When supplied, name, unit and handedness must agree with the solved homography; when omitted, a normalized contract is derived and emitted on worldFrameContractJson."),
                 new("assetId", "Calibration Asset ID", "text", "", Group: "Provenance", Description: "Optional immutable calibration asset provenance."),
                 new("assetVersion", "Calibration Asset Version", "number", 0, 0, 999999, 1, Group: "Provenance", Description: "Calibration asset schema version."),
                 new("maxRmse", "Maximum Calibration RMSE (0=off)", "number", 0, 0, 1000000000, 0.001, Unit: "target", Group: "Quality Gate", Description: "Fail the node when the fit RMSE exceeds this value; 0 disables the gate."),

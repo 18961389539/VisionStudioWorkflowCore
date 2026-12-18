@@ -71,18 +71,21 @@ public static class SecurityEndpoints
         {
             AuditContext.SetTarget(http, request.Username); return Results.Ok(await store.CreateUserAsync(request, ct));
         }).RequireAuthorization(SecurityPolicies.Administrator).WithAudit("security.user.create", "security-user")
+            .WithCriticalAction(CriticalActionCatalog.SecurityConfig)
             .Produces<SecurityUserDto>();
 
         app.MapPut("/api/security/users/{id}", async (string id, UpdateSecurityUserRequest request, HttpContext http, SecurityStore store, CancellationToken ct) =>
         {
             AuditContext.SetTarget(http, id); return Results.Ok(await store.UpdateUserAsync(id, request, ct));
         }).RequireAuthorization(SecurityPolicies.Administrator).WithAudit("security.user.update", "security-user")
+            .WithCriticalAction(CriticalActionCatalog.SecurityConfig)
             .Produces<SecurityUserDto>();
 
         app.MapPost("/api/security/users/{id}/reset-password", async (string id, ResetPasswordRequest request, HttpContext http, SecurityStore store, CancellationToken ct) =>
         {
             AuditContext.SetTarget(http, id); await store.ResetPasswordAsync(id, request.Password, ct); return Results.Ok(new ResetPasswordResult(true, true));
         }).RequireAuthorization(SecurityPolicies.Administrator).WithAudit("security.user.reset-password", "security-user")
+            .WithCriticalAction(CriticalActionCatalog.SecurityConfig)
             .Produces<ResetPasswordResult>();
 
         // 解锁（2026-11-12）：连续失败锁定后，管理员不必改密就能恢复账号；解锁本身也进审计。
@@ -90,6 +93,7 @@ public static class SecurityEndpoints
         {
             AuditContext.SetTarget(http, id); return Results.Ok(await store.UnlockAsync(id, ct));
         }).RequireAuthorization(SecurityPolicies.Administrator).WithAudit("security.user.unlock", "security-user")
+            .WithCriticalAction(CriticalActionCatalog.SecurityConfig)
             .Produces<SecurityUserDto>();
 
         // 服务账号令牌（P3-6）：明文只出现在创建/轮换响应里；列表只给前缀与使用时间。
@@ -102,23 +106,26 @@ public static class SecurityEndpoints
         {
             AuditContext.SetTarget(http, request.Name);
             return Results.Ok(await tokens.CreateAsync(request, user.Identity?.Name, ct));
-        }).RequireAdministrator("security.service-token.create", "service-token").Produces<ServiceTokenCreated>();
+        }).RequireAdministrator("security.service-token.create", "service-token")
+            .WithCriticalAction(CriticalActionCatalog.SecurityConfig).Produces<ServiceTokenCreated>();
 
         app.MapPost("/api/security/service-tokens/{id}/rotate", async (string id, HttpContext http, ServiceTokenStore tokens, CancellationToken ct) =>
         {
             AuditContext.SetTarget(http, id);
             return Results.Ok(await tokens.RotateAsync(id, ct));
-        }).RequireAdministrator("security.service-token.rotate", "service-token").Produces<ServiceTokenCreated>();
+        }).RequireAdministrator("security.service-token.rotate", "service-token")
+            .WithCriticalAction(CriticalActionCatalog.SecurityConfig).Produces<ServiceTokenCreated>();
 
         app.MapPost("/api/security/service-tokens/{id}/revoke", async (string id, HttpContext http, ServiceTokenStore tokens, CancellationToken ct) =>
         {
             AuditContext.SetTarget(http, id);
             return Results.Ok(await tokens.RevokeAsync(id, ct));
-        }).RequireAdministrator("security.service-token.revoke", "service-token").Produces<ServiceTokenDto>();
+        }).RequireAdministrator("security.service-token.revoke", "service-token")
+            .WithCriticalAction(CriticalActionCatalog.SecurityConfig).Produces<ServiceTokenDto>();
 
         app.MapGet("/api/audit", async (int? offset, int? limit, string? username, string? action, AuditEventStore audit, CancellationToken ct) =>
             Results.Ok(await audit.ListAsync(offset ?? 0, limit ?? 100, username, action, ct)))
-            .RequireAuthorization(SecurityPolicies.Administrator).Produces<IReadOnlyList<AuditEventDto>>();
+            .RequireAuthorization(SecurityPolicies.AuditRead).Produces<IReadOnlyList<AuditEventDto>>();
 
         // 审计链校验（P3-7）：只读诊断，不修复；校验动作本身进审计（谁在什么时候核对过）。
         app.MapGet("/api/security/audit/verify", async (AuditEventStore audit, CancellationToken ct) =>

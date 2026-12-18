@@ -101,63 +101,113 @@ public sealed class VisionPipelineExecutor(VisionNodeRuntime nodeRuntime)
                 }, null, timeoutMs, Timeout.Infinite);
             }
 
-            var tasks = new Task[branches.Count];
-            for (var index = 0; index < branches.Count; index++)
+            async Task RunBranchAsync(int branchIndex)
             {
-                var branchIndex = index;
-                var branch = branches[index];
-                tasks[index] = Task.Run(async () =>
+                var branch = branches[branchIndex];
+                var token = sources[branchIndex]!.Token;
+                Volatile.Write(ref active[branchIndex], 1);
+                data.MarkBranchRunning(regionId, branch.BranchName);
+                var started = Stopwatch.GetTimestamp();
+                try
                 {
-                    var token = sources[branchIndex]!.Token;
-                    Volatile.Write(ref active[branchIndex], 1);
-                    data.MarkBranchRunning(regionId, branch.BranchName);
-                    var started = Stopwatch.GetTimestamp();
-                    try
+                    var haltedInBranch = false;
+                    foreach (var nodeId in branch.NodeIds)
                     {
-                        var haltedInBranch = false;
-                        foreach (var nodeId in branch.NodeIds)
+                        token.ThrowIfCancellationRequested();
+                        var outcome = await nodeRuntime.ExecuteAsync(data, nodeId, token).ConfigureAwait(false);
+                        if (data.Halted || outcome == VisionNodeRuntimeOutcome.HaltedBefore)
                         {
-                            token.ThrowIfCancellationRequested();
-                            var outcome = await nodeRuntime.ExecuteAsync(data, nodeId, token).ConfigureAwait(false);
-                            if (data.Halted || outcome == VisionNodeRuntimeOutcome.HaltedBefore)
-                            {
-                                haltedInBranch = true;
-                                break;
-                            }
-                        }
-                        if (!haltedInBranch && !data.Halted)
-                            data.CompleteBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-                    }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                    {
-                        // 兄弟失败或本分支超时：记录为 cancelled，不抢占根因归因。
-                        var reason = ResolveCancellationReason(data, regionId, branch, timeoutMs);
-                        data.CancelBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, reason);
-                        // 已取消的分支不会再被 Join 消费；释放其图像等输出资源，避免等待运行结束才回收。
-                        data.ReleaseBranchResources(regionId, branch.BranchName);
-                    }
-                    catch (Exception ex)
-                    {
-                        data.FailBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, ex.Message);
-                        data.ReleaseBranchResources(regionId, branch.BranchName);
-                        Interlocked.CompareExchange(ref firstFailure, ex, null);
-                        for (var sibling = 0; sibling < branches.Count; sibling++)
-                        {
-                            if (sibling == branchIndex) continue;
-                            data.RequestBranchCancellation(regionId, branches[sibling].BranchName, ParallelCancellationReasons.SiblingFailed);
-                            try { sources[sibling]!.Cancel(); }
-                            catch (ObjectDisposedException) { /* 兄弟已结束 */ }
+                            haltedInBranch = true;
+                            break;
                         }
                     }
-                    finally
+                    if (!haltedInBranch && !data.Halted)
+                        data.CompleteBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // 兄弟失败或本分支超时：记录为 cancelled，不抢占根因归因。
+                    var reason = ResolveCancellationReason(data, regionId, branch, timeoutMs);
+                    data.CancelBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, reason);
+                    // 已取消的分支不会再被 Join 消费；释放其图像等输出资源，避免等待运行结束才回收。
+                    data.ReleaseBranchResources(regionId, branch.BranchName);
+                }
+                catch (Exception ex)
+                {
+                    data.FailBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds, ex.Message);
+                    data.ReleaseBranchResources(regionId, branch.BranchName);
+                    Interlocked.CompareExchange(ref firstFailure, ex, null);
+                    for (var sibling = 0; sibling < branches.Count; sibling++)
                     {
-                        Volatile.Write(ref active[branchIndex], 0);
-                        data.UnregisterBranchCanceller(regionId, branch.BranchName);
+                        if (sibling == branchIndex) continue;
+                        data.RequestBranchCancellation(regionId, branches[sibling].BranchName, ParallelCancellationReasons.SiblingFailed);
+                        try { sources[sibling]!.Cancel(); }
+                        catch (ObjectDisposedException) { /* 兄弟已结束 */ }
                     }
-                }, CancellationToken.None);
+                }
+                finally
+                {
+                    Volatile.Write(ref active[branchIndex], 0);
+                    data.UnregisterBranchCanceller(regionId, branch.BranchName);
+                }
             }
 
-            await Task.WhenAll(tasks).ConfigureAwait(false);
+            var tasks = new Task?[branches.Count];
+            var priorityOrder = NodePriority.TryExecutionOrder(data, branches);
+            var parallelism = data.Realtime?.MaxParallelism ?? 0;
+            var limit = parallelism > 0 && parallelism < branches.Count;
+            var order = priorityOrder ?? Enumerable.Range(0, branches.Count).ToArray();
+            OperationCanceledException? slotWaitCancelled = null;
+            SemaphoreSlim? slots = null;
+            if (!limit)
+            {
+                foreach (var index in order)
+                {
+                    var branchIndex = index;
+                    tasks[branchIndex] = Task.Run(() => RunBranchAsync(branchIndex), CancellationToken.None);
+                }
+            }
+            else
+            {
+                slots = new SemaphoreSlim(parallelism, parallelism);
+                try
+                {
+                    foreach (var index in order)
+                    {
+                        await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        var branchIndex = index;
+                        tasks[branchIndex] = Task.Run(async () =>
+                        {
+                            try { await RunBranchAsync(branchIndex).ConfigureAwait(false); }
+                            finally { slots.Release(); }
+                        }, CancellationToken.None);
+                    }
+                }
+                catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
+                {
+                    slotWaitCancelled = ex;
+                    for (var sibling = 0; sibling < sources.Length; sibling++)
+                    {
+                        try { sources[sibling]?.Cancel(); }
+                        catch (ObjectDisposedException) { /* 分支已结束 */ }
+                    }
+                }
+            }
+
+            try
+            {
+                var pending = new List<Task>(branches.Count);
+                for (var index = 0; index < tasks.Length; index++)
+                    if (tasks[index] is { } task) pending.Add(task);
+                if (pending.Count > 0)
+                    await Task.WhenAll(pending).ConfigureAwait(false);
+                if (slotWaitCancelled is not null && firstFailure is null)
+                    throw slotWaitCancelled;
+            }
+            finally
+            {
+                slots?.Dispose();
+            }
         }
         finally
         {

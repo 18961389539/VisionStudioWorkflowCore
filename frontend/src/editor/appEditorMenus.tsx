@@ -52,6 +52,10 @@ export type EditorCommands = {
   toggleFocusMode: () => void;
   toggleTheme: () => void;
   toggleLang: () => void;
+  setEditorPersona?: (persona: 'engineer' | 'operator') => void;
+  setReadOnlyRun?: (value: boolean) => void;
+  requestBatchReplace?: () => void;
+  readOnlyRun?: boolean;
 };
 
 export type PaletteContext = PanelOpeners & EditorCommands & { focusMode: boolean };
@@ -67,6 +71,10 @@ export function buildPaletteTargets(focusMode: boolean, lang: Lang = 'zh'): Pale
     { key: 'import-json', title: text('导入工作流 JSON…', 'Import workflow JSON…'), group: 'command', keywords: 'import json file 导入' },
     { key: 'export-json', title: text('导出工作流 JSON', 'Export workflow JSON'), group: 'command', keywords: 'export json download 导出' },
     { key: 'auto-layout', title: text('自动整理画布布局', 'Auto-layout canvas'), group: 'command', keywords: 'auto layout arrange tidy 整理 排布' },
+    { key: 'batch-replace', title: text('批量替换选中节点', 'Replace selected nodes'), group: 'command', keywords: 'replace batch 替换 批量' },
+    { key: 'mode-engineer', title: text('切换到工程师模式', 'Switch to engineer mode'), group: 'command', keywords: 'engineer 工程师 编辑' },
+    { key: 'mode-operator', title: text('切换到操作员模式', 'Switch to operator mode'), group: 'command', keywords: 'operator 操作员 只读' },
+    { key: 'mode-readonly', title: text('切换只读运行', 'Toggle read-only run'), group: 'command', keywords: 'readonly 只读 运行' },
     { key: 'fit', title: text('适应画布', 'Fit view'), group: 'command', hint: 'Ctrl+0', keywords: 'fit zoom 缩放' },
     { key: 'focus', title: focusMode ? text('退出专注画布', 'Exit focus mode') : text('专注画布', 'Focus canvas'), group: 'command', keywords: 'focus fullscreen 专注' },
     { key: 'theme', title: text('切换深浅主题', 'Toggle light/dark theme'), group: 'command', keywords: 'theme dark light 主题' },
@@ -105,6 +113,10 @@ export function runPaletteCommand(key: string, context: PaletteContext): void {
     case 'import-json': context.importJson?.(); return;
     case 'export-json': context.exportJson?.(); return;
     case 'auto-layout': context.autoLayout?.(); return;
+    case 'batch-replace': context.requestBatchReplace?.(); return;
+    case 'mode-engineer': context.setEditorPersona?.('engineer'); return;
+    case 'mode-operator': context.setEditorPersona?.('operator'); return;
+    case 'mode-readonly': context.setReadOnlyRun?.(!context.readOnlyRun); return;
     case 'fit': context.fitView(); return;
     case 'focus': context.toggleFocusMode(); return;
     case 'theme': context.toggleTheme(); return;
@@ -201,14 +213,15 @@ export type ContextMenuState = {
   debugSession: { status: string } | undefined;
   nodeContextMenu: { nodeId: string } | undefined;
   lang?: Lang;
+  editsLocked?: boolean;
 };
 
 export function buildNodeContextMenuItems(state: ContextMenuState, handlers: ContextMenuHandlers): NonNullable<MenuProps['items']> {
-  const { contextNode, contextTargetSuffix, anyBusy, debugSession, nodeContextMenu, lang = 'zh' } = state;
+  const { contextNode, contextTargetSuffix, anyBusy, debugSession, nodeContextMenu, lang = 'zh', editsLocked = false } = state;
   const text = (zh: string, en: string) => txt(lang, zh, en);
   return [
     { key: 'configure', label: text(`配置节点${contextTargetSuffix}`, `Configure node${contextTargetSuffix}`), disabled: !contextNode, onClick: () => { if (contextNode) handlers.openNodeConfiguration(contextNode.id); } },
-    { key: 'rename', label: text('重命名节点…', 'Rename node…'), disabled: !contextNode || anyBusy,
+    { key: 'rename', label: text('重命名节点…', 'Rename node…'), disabled: !contextNode || anyBusy || editsLocked,
       onClick: () => { if (contextNode) handlers.requestRenameNode(contextNode.id); } },
     { key: 'view-image', label: text(`查看图像${contextTargetSuffix}`, `View image${contextTargetSuffix}`), disabled: !contextNode, onClick: () => { if (contextNode) handlers.openNodeConfiguration(contextNode.id, 'image'); } },
     { key: 'run-node', label: text(`运行此节点${contextTargetSuffix}`, `Run this node${contextTargetSuffix}`), disabled: anyBusy || Boolean(debugSession) || !contextNode || contextNode.data.typeKey === 'module.call', onClick: handlers.runNode },
@@ -216,7 +229,7 @@ export function buildNodeContextMenuItems(state: ContextMenuState, handlers: Con
     { key: 'breakpoint', label: text(`切换断点${contextTargetSuffix}`, `Toggle breakpoint${contextTargetSuffix}`), disabled: !contextNode, onClick: handlers.toggleBreakpoint },
     { type: 'divider' },
     { key: 'copy', label: text(`复制节点${contextTargetSuffix}`, `Copy node${contextTargetSuffix}`), extra: 'Ctrl+C', onClick: handlers.copySelection },
-    { key: 'delete', label: text(`删除节点${contextTargetSuffix}`, `Delete node${contextTargetSuffix}`), extra: 'Del', danger: true, disabled: !contextNode, onClick: () => { if (nodeContextMenu) handlers.deleteElements([nodeContextMenu.nodeId], []); } }
+    { key: 'delete', label: text(`删除节点${contextTargetSuffix}`, `Delete node${contextTargetSuffix}`), extra: 'Del', danger: true, disabled: !contextNode || editsLocked, onClick: () => { if (nodeContextMenu) handlers.deleteElements([nodeContextMenu.nodeId], []); } }
   ];
 }
 

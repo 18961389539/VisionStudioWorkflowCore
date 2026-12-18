@@ -11,7 +11,9 @@ public static class RecipeParameterEndpoints
             Results.Ok(await store.GetRecipeAsync(id, ct))).Produces<ParameterValueSet>().RequireAuthorization(SecurityPolicies.Engineer);
 
         app.MapPut("/api/jobs/{id}/parameters", async (string id, ReplaceParameterValuesRequest request, RecipeParameterStore store, CancellationToken ct) =>
-            Results.Ok(await store.ReplaceRecipeAsync(id, request, ct))).Produces<ParameterValueSet>().RequireEngineer("recipe.parameters.update", "recipe");
+            Results.Ok(await store.ReplaceRecipeAsync(id, request, ct))).Produces<ParameterValueSet>()
+            .RequireProcessEdit("recipe.parameters.update", "recipe")
+            .WithCriticalAction(CriticalActionCatalog.JudgmentThresholds);
 
         app.MapPost("/api/jobs/{id}/parameterization/resolve", async (string id, ResolveRecipeParametersRequest request, RecipeParameterStore store, CancellationToken ct) =>
             Results.Ok(await store.ResolveForJobAsync(id, request.Workflow, request.Bindings, ct))).Produces<ResolvedRecipeParameterization>().RequireAuthorization(SecurityPolicies.Engineer);

@@ -89,7 +89,13 @@ public sealed partial class SqliteSchemaMigrationRunner
             checksumSeed: "run_traces.disposition upper-cased"),
         // 2026-12-11：交接班备注从 kiosk 本地存储迁到工位级持久化，换班/换设备仍可见。
         new(43, "Operator handoff notes", OperatorHandoffNoteSchemaSql,
-            checksumSeed: "operator_handoff_notes + ix_operator_handoff_notes_station_created_at")
+            checksumSeed: "operator_handoff_notes + ix_operator_handoff_notes_station_created_at"),
+        // 2026-12-18：权限模型细化。security_users 的角色 CHECK 从 3 角色扩到 7 角色
+        // （整表重建，见 ApplySecurityUserRoleCheckRebuildAsync 的会话保留说明）；
+        // 新增关键操作审批单表（二次确认/二人审批的持久化，payload 摘要把批准绑定到具体请求）。
+        new(44, "Fine-grained roles and critical action approvals", CriticalActionApprovalSchemaSql,
+            ApplySecurityUserRoleCheckRebuildAsync,
+            "security_users role check (7 roles) + critical_action_approvals + ix_critical_action_approvals_*")
     ];
 
     private sealed class Migration

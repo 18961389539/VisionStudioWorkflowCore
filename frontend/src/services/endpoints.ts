@@ -470,3 +470,13 @@ export const security = {
 export const hardwareProvenance = {
   byKindAndId: (kind: string, id: string) => apiUrl(`hardware-provenance/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`)
 } as const;
+
+// ── upgrade & node contracts ─────────────────────────────────────────────────
+export const upgrade = {
+  catalogContracts: apiUrl('catalog/contracts'),
+  catalogContract: (nodeType: string) => apiUrl(`catalog/contracts/${encodeURIComponent(nodeType)}`),
+  preflight: apiUrl('upgrade/preflight'),
+  reports: apiUrl('upgrade/reports'),
+  report: (bundleId: string) => apiUrl(`upgrade/reports/${encodeURIComponent(bundleId)}`),
+  migrateContracts: apiUrl('workflows/migrate-contracts')
+} as const;

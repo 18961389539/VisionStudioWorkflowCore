@@ -1,0 +1,9 @@
+{
+  "sampleId": "inf-illumination-obb",
+  "condition": "illumination",
+  "nodeType": "inference.obb",
+  "image": "images/inf-illumination-obb.png",
+  "groundTruth": {
+    "expectCountAtLeast": 1
+  }
+}

@@ -11,7 +11,12 @@ class AuditContext:
     # 否则拆分当天门禁就会静默漏检（历史上 static-audit 已踩过两次）。
     SOURCE_ROOTS = (
         "backend/src/VisionStudio.Engine",
-        "backend/src/VisionStudio.Algorithms",
+        "backend/src/VisionStudio.Algorithms.Contracts",
+        "backend/src/VisionStudio.Algorithms.OpenCv",
+        "backend/src/VisionStudio.Algorithms.JLVision",
+        "backend/src/VisionStudio.Algorithms.Onnx",
+        "backend/src/VisionStudio.Algorithms.Ocr",
+        "backend/src/VisionStudio.Algorithms.ThreeD",
         "backend/src/VisionStudio.Imaging",
         "backend/src/VisionStudio.Hardware.Abstractions",
         "backend/src/VisionStudio.Abstractions",

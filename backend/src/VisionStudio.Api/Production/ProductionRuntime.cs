@@ -33,6 +33,7 @@ internal sealed partial class ProductionStationRuntime
     private readonly VisionNodeRegistry? _nodes;
     private readonly RuntimeWorkloadGate _workloads;
     private readonly SemaphoreSlim? _executionSlotGate;
+    private readonly RealtimeResourcePolicy _hostRealtime;
     private readonly Action<ProductionStationResultSnapshot>? _onCycleCompleted;
     private readonly ProductionTriggerQueue? _triggerQueue;
     private SemaphoreSlim _triggerSignal = new(0);
@@ -105,6 +106,7 @@ internal sealed partial class ProductionStationRuntime
         _nodes = shared.Nodes;
         _workloads = shared.Workloads;
         _executionSlotGate = shared.ExecutionSlotGate;
+        _hostRealtime = shared.HostRealtime;
         _onCycleCompleted = shared.OnCycleCompleted;
         _triggerQueue = triggerQueue;
         if (safetyStore is not null) _safetyLedgers?.Register(_stationId, safetyStore);
@@ -165,6 +167,7 @@ internal sealed partial class ProductionStationRuntime
         try
         {
             if (Status.ProductionLocked) throw new InvalidOperationException("Stop Production Runtime before changing production configuration.");
+            config.Realtime?.Validate();
             var saved = await _configStore.SaveAsync(config, ct, expectedRevision);
             lock (_stateSync) _config = saved;
             return saved;

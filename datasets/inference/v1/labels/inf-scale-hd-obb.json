@@ -1,0 +1,9 @@
+{
+  "sampleId": "inf-scale-hd-obb",
+  "condition": "scale",
+  "nodeType": "inference.obb",
+  "image": "images/inf-scale-hd-obb.png",
+  "groundTruth": {
+    "expectCountAtLeast": 1
+  }
+}

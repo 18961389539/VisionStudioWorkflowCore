@@ -1,0 +1,110 @@
+{
+  "id": "thread-inspection",
+  "title": "螺纹检测",
+  "industry": "紧固件",
+  "summary": "背光轮廓里每个牙顶是一块独立亮斑。少牙和压溃牙顶都会让数量低于 12。",
+  "workflow": "thread-inspection-workflow.json",
+  "pixelScaleMm": 0.015,
+  "parameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "note": "80。背光下牙顶约 235，背景约 25。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "note": "100。正常牙顶 18×28=504。压溃牙顶 4×6=24 会被滤掉，数量因此少 1。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min/max",
+      "note": "12–12。少牙和烂牙都表现为牙顶数量不足。"
+    }
+  ],
+  "graph": "flowchart LR\r\n  load[读图] --> threshold[背光阈值]\r\n  threshold --> blobs[牙顶斑点]\r\n  blobs --> count[数量必须为 12]\r\n  count --> result[OK/NG]",
+  "runs": [
+    {
+      "name": "ok",
+      "disposition": "OK",
+      "symptom": "12 个完整牙顶",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 12
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 28
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "ng-missing-tooth",
+      "disposition": "NG",
+      "symptom": "第 7 牙缺失，数量 11",
+      "images": {
+        "load": "images/ng-missing-tooth.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 11
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    },
+    {
+      "name": "ng-damaged-crest",
+      "disposition": "NG",
+      "symptom": "第 7 牙只剩 4×6，被 minArea 滤掉，数量 11",
+      "images": {
+        "load": "images/ng-damaged-crest.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 11
+        },
+        {
+          "nodeId": "blobs",
+          "field": "filteredOutCount",
+          "equals": 1
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "budgetMs": 5000,
+    "referenceMs": 9,
+    "note": "参考值是开发机上合格件的第二次运行（避开冷启动）。测试只要求单次低于预算。产线节拍还要加上曝光、传输和触发等待，工控机请用同一配方复测后再写入节拍。"
+  },
+  "deployment": [
+    "配方假设背光已把牙顶分成互不粘连的亮斑。正光或油膜会把相邻牙顶连成一块，数量立刻失真。",
+    "压溃牙顶靠 minArea 滤掉，所以烂牙和少牙的判定都是数量不足。要区分时看被滤掉的 filteredOutCount。",
+    "螺距没有在这条配方里测量。数量稳定后，用牙顶中心点做 measure 点距，窗口按螺距公差换算像素。",
+    "螺栓转过一个角度，可见牙侧会变。固定旋转工装，或者先做外形定位再数牙。",
+    "牙顶贴到图像上下边时高度会被裁切，可能被 minArea 误删。视场要包住完整牙型再留一圈背景。"
+  ]
+}

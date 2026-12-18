@@ -1,0 +1,12 @@
+{
+  "sampleId": "scratch-noise",
+  "condition": "noise",
+  "nodeType": "defect.scratch",
+  "image": "images/scratch-noise.png",
+  "groundTruth": {
+    "isPositive": true,
+    "found": true,
+    "expectedCount": 2,
+    "minCount": 1
+  }
+}

@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using VisionStudio.Engine;
+using VisionStudio.Engine.Diagnostics;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Storage.EfCore;
 using VisionStudio.Api.Storage.EfCore.Entities;
@@ -228,6 +229,8 @@ public sealed partial class TraceabilityStore
             await transaction.CommitAsync(ct);
         }
 
+        ObservabilitySignals.RecordWorkflow(record.RunId, record.Disposition, record.ExecutionStatus, record.Source);
+
         if (result.ReplayInput is { Png.Length: > 0 } replay && ShouldPersistReplayInput(result.RunId, disposition, record.Source))
             record = await PersistReplayInputAsync(record, replay, startedAt, ct);
 
@@ -422,16 +425,23 @@ public sealed partial class TraceabilityStore
     {
         var allowed = new HashSet<string>(["OK", "NG", "REVIEW", "ERROR"], StringComparer.OrdinalIgnoreCase);
         if (!allowed.Contains(request.Disposition)) throw new ApiValidationException("Disposition must be OK, NG, REVIEW or ERROR.");
+        var nextDisposition = request.Disposition.ToUpperInvariant();
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         await using var transaction = await _dbFactory.BeginImmediateTransactionAsync(db, ct);
+        var previous = await db.RunTraces
+            .Where(x => x.RunId == runId)
+            .Select(x => x.Disposition)
+            .FirstOrDefaultAsync(ct);
+        if (previous is null) throw new ApiNotFoundException($"Trace '{runId}' was not found.");
         var affected = await db.RunTraces
             .Where(x => x.RunId == runId)
             .ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.Disposition, request.Disposition.ToUpperInvariant())
+                .SetProperty(x => x.Disposition, nextDisposition)
                 .SetProperty(x => x.Note, request.Note), ct);
         if (affected == 0) throw new ApiNotFoundException($"Trace '{runId}' was not found.");
         await transaction.CommitAsync(ct);
+        ObservabilitySignals.RecordDispositionReview(previous, nextDisposition);
         return await GetAsync(runId, ct) ?? throw new InvalidDataException($"Trace '{runId}' could not be read.");
     }
 

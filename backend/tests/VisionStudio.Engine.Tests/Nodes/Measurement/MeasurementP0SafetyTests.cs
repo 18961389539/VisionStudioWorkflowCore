@@ -28,7 +28,8 @@ public sealed class MeasurementP0SafetyTests
 
         Assert.Equal("contained", result.Outputs["relation"].Require<string>("relation"));
         Assert.False(result.Outputs["gapValid"].Require<bool>("gapValid"));
-        Assert.True(double.IsNaN(result.Outputs["gap"].Require<double>("gap")));
+        Assert.False(result.Outputs.ContainsKey("gap"));
+        Assert.False(result.Outputs.ContainsKey("measurement"));
         Assert.True(result.Outputs["disksIntersect"].Require<bool>("disksIntersect"));
         Assert.False(result.Outputs["boundariesIntersect"].Require<bool>("boundariesIntersect"));
     }

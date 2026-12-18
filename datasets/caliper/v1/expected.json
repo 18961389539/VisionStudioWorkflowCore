@@ -1,0 +1,292 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "caliper-v1",
+  "category": "caliper",
+  "expectedErrorRange": {
+    "maxMeanPositionErrorPx": 0.35,
+    "maxSamplePositionErrorPx": 0.6,
+    "maxRepeatabilityPx": 0.05
+  },
+  "runtimeRangeMs": {
+    "minMs": 0.01,
+    "maxP50Ms": 120.0,
+    "maxP95Ms": 600.0,
+    "maxSingleMs": 1200.0
+  },
+  "memoryLimitMb": {
+    "maxDeltaMb": 64.0,
+    "maxWorkingSetMb": 1024.0
+  },
+  "thresholds": {
+    "maxMissRate": 0.0,
+    "maxFalseDetectionRate": 0.0,
+    "maxMeanPositionErrorPx": 0.35,
+    "maxRepeatabilityPx": 0.05
+  },
+  "windowsResult": {
+    "platform": "Windows",
+    "expectedMeanPositionErrorPx": 0.12,
+    "expectedMissRate": 0.0,
+    "expectedFalseDetectionRate": 0.0,
+    "toleranceDeltaPx": 0.02
+  },
+  "linuxResult": {
+    "platform": "Linux",
+    "expectedMeanPositionErrorPx": 0.12,
+    "expectedMissRate": 0.0,
+    "expectedFalseDetectionRate": 0.0,
+    "toleranceDeltaPx": 0.02
+  },
+  "samples": [
+    {
+      "sampleId": "caliper-good-step",
+      "condition": "good",
+      "imagePath": "images/caliper-good-step.png",
+      "labelPath": "labels/caliper-good-step.json",
+      "nodeType": "measure.caliper",
+      "parameters": {
+        "startX": 180,
+        "startY": 240,
+        "endX": 460,
+        "endY": 240,
+        "sampleWidth": 9,
+        "edgeThreshold": 20,
+        "polarity": "rising",
+        "refine": "esf"
+      },
+      "repeatCount": 3,
+      "expected": {
+        "found": true,
+        "x": 312.4,
+        "y": 240.0,
+        "maxPositionErrorPx": 0.3
+      }
+    },
+    {
+      "sampleId": "caliper-good-width",
+      "condition": "good",
+      "imagePath": "images/caliper-good-width.png",
+      "labelPath": "labels/caliper-good-width.json",
+      "nodeType": "measure.caliperWidth",
+      "parameters": {
+        "startX": 140,
+        "startY": 240,
+        "endX": 440,
+        "endY": 240,
+        "sampleWidth": 7,
+        "edgeThreshold": 20,
+        "polarity": "bright",
+        "direction": "strongest"
+      },
+      "repeatCount": 3,
+      "expected": {
+        "found": true,
+        "width": 80.5,
+        "maxWidthErrorPx": 0.45
+      }
+    },
+    {
+      "sampleId": "caliper-defect-missing-edge",
+      "condition": "defect",
+      "imagePath": "images/caliper-defect-missing-edge.png",
+      "labelPath": "labels/caliper-defect-missing-edge.json",
+      "nodeType": "measure.caliper",
+      "parameters": {
+        "startX": 120,
+        "startY": 240,
+        "endX": 520,
+        "endY": 240,
+        "sampleWidth": 7,
+        "edgeThreshold": 20,
+        "polarity": "any",
+        "refine": "esf"
+      },
+      "repeatCount": 2,
+      "expected": {
+        "found": false
+      }
+    },
+    {
+      "sampleId": "caliper-boundary-margin",
+      "condition": "boundary",
+      "imagePath": "images/caliper-boundary-margin.png",
+      "labelPath": "labels/caliper-boundary-margin.json",
+      "nodeType": "measure.caliper",
+      "parameters": {
+        "startX": 520,
+        "startY": 240,
+        "endX": 660,
+        "endY": 240,
+        "sampleWidth": 5,
+        "edgeThreshold": 20,
+        "polarity": "rising",
+        "refine": "parabolic"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "x": 618.3,
+        "y": 240.0,
+        "maxPositionErrorPx": 0.35
+      }
+    },
+    {
+      "sampleId": "caliper-illumination-gradient",
+      "condition": "illumination",
+      "imagePath": "images/caliper-illumination-gradient.png",
+      "labelPath": "labels/caliper-illumination-gradient.json",
+      "nodeType": "measure.caliper",
+      "parameters": {
+        "startX": 180,
+        "startY": 240,
+        "endX": 420,
+        "endY": 240,
+        "sampleWidth": 9,
+        "edgeThreshold": 10,
+        "polarity": "rising",
+        "refine": "esf"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "x": 295.6,
+        "y": 240.0,
+        "maxPositionErrorPx": 0.45
+      }
+    },
+    {
+      "sampleId": "caliper-blur-defocus",
+      "condition": "blur",
+      "imagePath": "images/caliper-blur-defocus.png",
+      "labelPath": "labels/caliper-blur-defocus.json",
+      "nodeType": "measure.caliper",
+      "parameters": {
+        "startX": 200,
+        "startY": 240,
+        "endX": 480,
+        "endY": 240,
+        "sampleWidth": 9,
+        "edgeThreshold": 12,
+        "polarity": "rising",
+        "refine": "esf"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "x": 340.5,
+        "y": 240.0,
+        "maxPositionErrorPx": 0.5
+      }
+    },
+    {
+      "sampleId": "caliper-noise-ransac-line",
+      "condition": "noise",
+      "imagePath": "images/caliper-noise-ransac-line.png",
+      "labelPath": "labels/caliper-noise-ransac-line.json",
+      "nodeType": "measure.caliperLine",
+      "parameters": {
+        "startX": 320,
+        "startY": 140,
+        "endX": 320,
+        "endY": 340,
+        "edgeLength": 240,
+        "caliperCount": 13,
+        "sampleWidth": 5,
+        "minContrast": 15,
+        "polarity": "rising",
+        "refine": "parabolic",
+        "maxFitOutliers": 4,
+        "fitOutlierThreshold": 1.0
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 320.0,
+        "centerY": 240.35,
+        "angleDeg": 0.0,
+        "maxPositionErrorPx": 0.55,
+        "maxAngleErrorDeg": 0.5
+      }
+    },
+    {
+      "sampleId": "caliper-scale-array-1280",
+      "condition": "scale",
+      "imagePath": "images/caliper-scale-array-1280.png",
+      "labelPath": "labels/caliper-scale-array-1280.json",
+      "nodeType": "measure.caliperArray",
+      "parameters": {
+        "startX": 420,
+        "startY": 480,
+        "endX": 860,
+        "endY": 480,
+        "edgeLength": 200,
+        "caliperCount": 9,
+        "minValidCalipers": 7,
+        "sampleWidth": 5,
+        "edgeThreshold": 20,
+        "polarity": "bright"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "width": 160.6,
+        "maxWidthErrorPx": 0.55
+      }
+    },
+    {
+      "sampleId": "caliper-camera-16bit",
+      "condition": "camera_lens",
+      "imagePath": "images/caliper-camera-16bit.png",
+      "labelPath": "labels/caliper-camera-16bit.json",
+      "nodeType": "measure.caliper",
+      "parameters": {
+        "startX": 180,
+        "startY": 240,
+        "endX": 460,
+        "endY": 240,
+        "sampleWidth": 7,
+        "edgeThreshold": 20,
+        "polarity": "rising",
+        "refine": "esf",
+        "inputBitDepth": 16
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "x": 305.5,
+        "y": 240.0,
+        "maxPositionErrorPx": 0.35
+      }
+    },
+    {
+      "sampleId": "caliper-circle-outlier-ring",
+      "condition": "defect",
+      "imagePath": "images/caliper-circle-outlier-ring.png",
+      "labelPath": "labels/caliper-circle-outlier-ring.json",
+      "nodeType": "measure.caliperCircle",
+      "parameters": {
+        "centerX": 320,
+        "centerY": 240,
+        "radius": 120,
+        "angleStartDeg": 0,
+        "angleEndDeg": 360,
+        "caliperCount": 24,
+        "radialBand": 12,
+        "minContrast": 18,
+        "sampleWidth": 5,
+        "refine": "parabolic",
+        "maxFitOutliers": 4,
+        "fitOutlierThreshold": 1.0
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 319.6,
+        "centerY": 240.3,
+        "radius": 120.5,
+        "maxPositionErrorPx": 0.55,
+        "maxRadiusErrorPx": 0.5
+      }
+    }
+  ]
+}

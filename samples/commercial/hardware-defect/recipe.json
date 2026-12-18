@@ -1,0 +1,125 @@
+{
+  "id": "hardware-defect",
+  "title": "五金件缺陷检测",
+  "industry": "冲压 / 机加",
+  "summary": "明场下金属板面应是一整块亮区域，暗划痕和凹坑走反相阈值。两路都通过才放行。",
+  "workflow": "hardware-defect-workflow.json",
+  "pixelScaleMm": 0.03,
+  "parameters": [
+    {
+      "nodeId": "plate-threshold",
+      "name": "threshold",
+      "note": "90，不反相。金属约 180，成为一块连通域。"
+    },
+    {
+      "nodeId": "range-plate",
+      "name": "min/max",
+      "note": "1–1。视场里必须有板面。全黑或过曝会变成 0 或碎裂。"
+    },
+    {
+      "nodeId": "defect-threshold",
+      "name": "threshold",
+      "note": "90，反相。只有低于 90 的暗划痕、凹坑成为前景。"
+    },
+    {
+      "nodeId": "defect-blobs",
+      "name": "minArea",
+      "note": "20。4 px 宽的划痕仍能留下，单像素噪声去掉。"
+    },
+    {
+      "nodeId": "range-defect",
+      "name": "min/max",
+      "note": "0–0。有任意一块暗缺陷即 NG。"
+    }
+  ],
+  "graph": "flowchart LR\r\n  load[读图] --> plate[板面阈值]\r\n  plate --> plateBlobs[板面斑点]\r\n  plateBlobs --> plateOk[板面数量]\r\n  load --> defect[暗缺陷阈值]\r\n  defect --> defectBlobs[缺陷斑点]\r\n  defectBlobs --> noDefect[缺陷数量为 0]\r\n  plateOk --> judge[与]\r\n  noDefect --> judge\r\n  judge --> result[OK/NG]",
+  "runs": [
+    {
+      "name": "ok",
+      "disposition": "OK",
+      "symptom": "均匀板面，暗缺陷数量 0",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "plate-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "defect-blobs",
+          "field": "count",
+          "equals": 0
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "ng-scratch",
+      "disposition": "NG",
+      "symptom": "一条 360×4 的暗划痕",
+      "images": {
+        "load": "images/ng-scratch.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "plate-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "defect-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    },
+    {
+      "name": "ng-pit",
+      "disposition": "NG",
+      "symptom": "一个 36×36 的暗凹坑",
+      "images": {
+        "load": "images/ng-pit.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "defect-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "defect-blobs",
+          "field": "area",
+          "equals": 1296
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "budgetMs": 5000,
+    "referenceMs": 8,
+    "note": "参考值是开发机上合格件的第二次运行（避开冷启动）。测试只要求单次低于预算。产线节拍还要加上曝光、传输和触发等待，工控机请用同一配方复测后再写入节拍。"
+  },
+  "deployment": [
+    "这个示例是明场：缺陷比板面暗。拉丝、油污和刀纹会在反相阈值里变成假缺陷，现场先加 image.filter bilateral，再把缺陷 minArea 提到真实缺陷的下限。",
+    "低角度暗场把划痕打成亮线时，关掉反相，改测亮缺陷。不要两套极性共用一个阈值。",
+    "划痕如果横贯整张图，板面会被切成两块，板面数量窗口也会 NG。那是裁切到了视场边缘，不是算法把一条划痕数成两块。",
+    "凹坑和划痕在这条配方里都是 NG，不区分类型。要分类时把缺陷斑点送进 flow.forEach，再量圆度。",
+    "板面必须铺满标定过的区域。空工位是板面数量 0，应判 NG 或单独走空料分支，不要让它变成合格。"
+  ]
+}

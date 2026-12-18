@@ -64,7 +64,7 @@ public sealed class NModbusTcpDeviceDriver : IDeviceDriver, IDeviceBatchDriver, 
     private readonly Dictionary<string, DeviceTagDefinition> _tags;
     private readonly SemaphoreSlim _ioGate = new(1, 1);
     private readonly object _stateGate = new();
-    private readonly ProtocolDiagnosticsCounter _diagnostics = new();
+    private readonly ProtocolDiagnosticsCounter _diagnostics;
     private TcpClient? _client;
     private IModbusMaster? _master;
     private DeviceConnectionState _state = DeviceConnectionState.Disconnected;
@@ -79,6 +79,7 @@ public sealed class NModbusTcpDeviceDriver : IDeviceDriver, IDeviceBatchDriver, 
             Tags = options.Tags ?? Array.Empty<DeviceTagDefinition>()
         };
         _tags = _options.Tags!.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
+        _diagnostics = new ProtocolDiagnosticsCounter(_options.Id, "modbus-tcp");
         foreach (var tag in _tags.Values) ValidateDefinition(tag);
     }
 

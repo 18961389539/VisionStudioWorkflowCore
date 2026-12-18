@@ -1,0 +1,10 @@
+{
+  "sampleId": "cal-board-boundary",
+  "condition": "boundary",
+  "nodeType": "calibration.charuco",
+  "image": "images/cal-board-boundary.png",
+  "groundTruth": {
+    "expectFound": true,
+    "minCorners": 12
+  }
+}

@@ -13,6 +13,12 @@ internal sealed class StructSchemaRequiredDocumentTransformer : IOpenApiDocument
 {
     private static readonly string[] ValueTypeSchemaNames = ["VisionRobotTarget2D"];
 
+    /// <summary>
+    /// 统一坐标元数据是后加的可选字段，不能因为 value-type 全量 required 补丁而强制老客户端提供它们。
+    /// </summary>
+    private static readonly HashSet<string> OptionalUnifiedCoordinateFields =
+        new(StringComparer.OrdinalIgnoreCase) { "z", "timestamp", "valid", "uncertainty" };
+
     public Task TransformAsync(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken cancellationToken)
     {
         if (document.Components?.Schemas is not { } schemas) return Task.CompletedTask;
@@ -22,7 +28,11 @@ internal sealed class StructSchemaRequiredDocumentTransformer : IOpenApiDocument
             if (!schemas.TryGetValue(name, out var schema) || schema is not OpenApiSchema concrete
                 || concrete.Properties is not { Count: > 0 } properties) continue;
             concrete.Required ??= new HashSet<string>();
-            foreach (var property in properties.Keys) concrete.Required.Add(property);
+            foreach (var property in properties.Keys)
+            {
+                if (name == "VisionRobotTarget2D" && OptionalUnifiedCoordinateFields.Contains(property)) continue;
+                concrete.Required.Add(property);
+            }
         }
         return Task.CompletedTask;
     }

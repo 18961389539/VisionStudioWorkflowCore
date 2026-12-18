@@ -1,6 +1,7 @@
 import type { NodeCatalogItem, PortDescriptor } from '../domain/types';
 import { portsCompatible } from '../domain/validation';
 import { pinyinInitials } from '../domain/pinyinSearch';
+import { installedNodeName, sourceDisplayName } from '../i18n/catalog';
 import { TASK_SCENES, type TaskScene } from '../i18n/labels/taskScenes';
 export type { TaskScene };
 
@@ -130,14 +131,28 @@ export function matchTaskScenes(query: string): TaskScene[] {
   if (keyword.length < 2) return [];
   return TASK_SCENES.filter((scene) => scene.keywords.some((word) => keyword.includes(word) || word.includes(keyword)));
 }
+function namedScore(value: string | undefined, keyword: string, exact: number, starts: number, includes: number): number {
+  const name = value?.trim().toLowerCase();
+  if (!name) return 0;
+  if (name === keyword) return exact;
+  if (name.startsWith(keyword)) return starts;
+  return name.includes(keyword) ? includes : 0;
+}
+
 function score(item: NodeCatalogItem, keyword: string): number {
   const name = item.displayName.toLowerCase();
   const type = item.type.toLowerCase();
   const initials = pinyinInitials(item.displayName);
+  const source = sourceDisplayName(item.type);
+  const localized = installedNodeName(item.type);
   if (name === keyword) return 100;
   if (name.startsWith(keyword)) return 90;
+  const alternate = localized && localized.toLowerCase() !== name ? namedScore(localized, keyword, 94, 87, 78) : 0;
+  if (alternate) return alternate;
   if (initials === keyword) return 88;
   if (initials.startsWith(keyword)) return 85;
+  const english = source && source.toLowerCase() !== name ? namedScore(source, keyword, 93, 84, 52) : 0;
+  if (english >= 84) return english;
   if (name.includes(keyword)) return 80;
   if (initials.includes(keyword)) return 76;
   if ((aliases[item.type] ?? []).some((alias) => alias === keyword)) return 70;
@@ -146,6 +161,7 @@ function score(item: NodeCatalogItem, keyword: string): number {
   if ((aliases[item.type] ?? []).some((alias) => alias.includes(keyword))) return 60;
   if ((aliases[item.type] ?? []).some((alias) => pinyinInitials(alias).includes(keyword))) return 58;
   if (type === keyword) return 55;
+  if (english) return english;
   if (type.includes(keyword)) return 50;
   if (item.category.toLowerCase().includes(keyword)) return 30;
   return (item.description ?? '').toLowerCase().includes(keyword) ? 20 : 0;

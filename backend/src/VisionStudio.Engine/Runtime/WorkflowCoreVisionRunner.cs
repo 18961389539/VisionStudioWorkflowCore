@@ -27,6 +27,8 @@ public sealed class WorkflowCoreVisionRunner(
     {
         var effectiveRunId = string.IsNullOrWhiteSpace(runId) ? Guid.NewGuid().ToString("N") : runId;
         var startedAt = DateTimeOffset.UtcNow;
+        var memoryBefore = ExecutionDiagnostics.SampleWorkingSet();
+        WorkflowRunResult Stamp(WorkflowRunResult result) => ExecutionDiagnostics.StampRun(result, options?.Trace, memoryBefore);
         var total = Stopwatch.StartNew();
         var data = new VisionWorkflowData { Definition = workflow, RunId = effectiveRunId };
         data.Configure(options);
@@ -106,7 +108,7 @@ public sealed class WorkflowCoreVisionRunner(
                 : null;
             total.Stop();
 
-            return new WorkflowRunResult(
+            return Stamp(new WorkflowRunResult(
                 effectiveRunId,
                 success,
                 total.Elapsed.TotalMilliseconds,
@@ -138,12 +140,12 @@ public sealed class WorkflowCoreVisionRunner(
                     : timeout.IsCancellationRequested ? VisionRunErrorCodes.Timeout
                     : fault.Exception is NodeTimeoutException ? VisionRunErrorCodes.NodeTimeout
                     : VisionRunErrorCodes.NodeFailure
-            };
+            });
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             total.Stop();
-            return new WorkflowRunResult(
+            return Stamp(new WorkflowRunResult(
                 effectiveRunId,
                 false,
                 total.Elapsed.TotalMilliseconds,
@@ -162,14 +164,14 @@ public sealed class WorkflowCoreVisionRunner(
                 CaliperDiagnostics = data.SnapshotCaliperDiagnostics(),
                 CaliperEdgeDiagnostics = data.SnapshotCaliperEdgeDiagnostics(),
                 ErrorCode = VisionRunErrorCodes.Timeout
-            };
+            });
         }
         // Caller-requested cancellation (client disconnect, controlled stop) is an expected lifecycle
         // outcome, not a fault: keep it distinct from the internal timeout above and from node faults.
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             total.Stop();
-            return new WorkflowRunResult(
+            return Stamp(new WorkflowRunResult(
                 effectiveRunId,
                 false,
                 total.Elapsed.TotalMilliseconds,
@@ -190,7 +192,7 @@ public sealed class WorkflowCoreVisionRunner(
                 CaliperDiagnostics = data.SnapshotCaliperDiagnostics(),
                 CaliperEdgeDiagnostics = data.SnapshotCaliperEdgeDiagnostics(),
                 ErrorCode = VisionRunErrorCodes.Cancelled
-            };
+            });
         }
         catch (Exception ex)
         {
@@ -200,7 +202,7 @@ public sealed class WorkflowCoreVisionRunner(
             // 完整异常链（堆栈/InnerException）交给宿主观察者写入日志。
             exceptionObserver?.OnRunException(
                 new VisionRunExceptionContext(effectiveRunId, fault?.NodeId ?? data.HaltNodeId, workflow.Id, workflow.Name), fault?.Exception ?? ex);
-            return new WorkflowRunResult(
+            return Stamp(new WorkflowRunResult(
                 effectiveRunId,
                 false,
                 total.Elapsed.TotalMilliseconds,
@@ -223,7 +225,7 @@ public sealed class WorkflowCoreVisionRunner(
                 ErrorCode = fault is null ? VisionRunErrorCodes.RuntimeError
                     : fault.Exception is NodeTimeoutException ? VisionRunErrorCodes.NodeTimeout
                     : VisionRunErrorCodes.NodeFailure
-            };
+            });
         }
         finally
         {

@@ -10,13 +10,15 @@ namespace VisionStudio.Api.Workers;
 /// 这里在 Windows 上用 Job Object 施加三道硬约束：
 ///   · 进程私有内存上限（ProcessMemoryLimit）；
 ///   · 活动进程数 1（脚本 Worker 不应派生子进程）；
-///   · KillOnJobClose：宿主释放句柄时整棵进程树一起终止。
-/// CPU 硬上限通过 CpuRate 可选开启（默认关闭：不同现场核数不同，贸然 hard cap 会把慢脚本变成超时）。
+///   · KillOnJobClose：宿主释放句柄时整棵进程树一起终止；
+///   · 累计 CPU 时间上限（PerProcessUserTimeLimit），专门兜住"没有分配大内存但一直占核"的死循环插件。
+/// CPU 速率硬上限通过 CpuRate 可选开启（默认关闭：不同现场核数不同，贸然 hard cap 会把慢脚本变成超时）。
 /// 非 Windows 平台直接跳过，不影响现有部署。
 /// </summary>
 internal sealed class WindowsJobObject : IDisposable
 {
     private const uint JobObjectLimitProcessMemory = 0x0000_0100;
+    private const uint JobObjectLimitProcessTime = 0x0000_0002;
     private const uint JobObjectLimitActiveProcess = 0x0000_0008;
     private const uint JobObjectLimitKillOnJobClose = 0x0000_2000;
     private const int JobObjectExtendedLimitInformationClass = 9;
@@ -36,6 +38,7 @@ internal sealed class WindowsJobObject : IDisposable
         Process process,
         int memoryLimitMb,
         int cpuRatePercent,
+        int cpuTimeMs,
         out string? warning)
     {
         warning = null;
@@ -44,7 +47,7 @@ internal sealed class WindowsJobObject : IDisposable
             warning = "Windows Job Object is unavailable on this platform.";
             return null;
         }
-        if (memoryLimitMb <= 0 && cpuRatePercent <= 0)
+        if (memoryLimitMb <= 0 && cpuRatePercent <= 0 && cpuTimeMs <= 0)
             return null;
 
         var handle = CreateJobObject(IntPtr.Zero, null);
@@ -61,8 +64,11 @@ internal sealed class WindowsJobObject : IDisposable
                 BasicLimitInformation = new JobObjectBasicLimitInformation
                 {
                     LimitFlags = JobObjectLimitKillOnJobClose
-                        | (memoryLimitMb > 0 ? JobObjectLimitProcessMemory | JobObjectLimitActiveProcess : 0),
-                    ActiveProcessLimit = memoryLimitMb > 0 ? 1u : 0u
+                        | (memoryLimitMb > 0 ? JobObjectLimitProcessMemory | JobObjectLimitActiveProcess : 0)
+                        | (cpuTimeMs > 0 ? JobObjectLimitProcessTime : 0),
+                    ActiveProcessLimit = memoryLimitMb > 0 ? 1u : 0u,
+                    // 单位 100 ns；Job Object 在累计用户时间越限时直接终止进程。
+                    PerProcessUserTimeLimit = cpuTimeMs > 0 ? (long)cpuTimeMs * 10_000L : 0L
                 },
                 ProcessMemoryLimit = memoryLimitMb > 0
                     ? (UIntPtr)((ulong)memoryLimitMb * 1024ul * 1024ul)

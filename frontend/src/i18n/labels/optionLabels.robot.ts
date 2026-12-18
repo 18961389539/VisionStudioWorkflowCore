@@ -29,8 +29,7 @@ export const optionLabelsRobot: Record<string, Record<string, Record<string, str
   },
   'robot.j4TcpCompensation': {
     'angleUnit': {
-      'deg': '度',
-      'rad': '弧度',
+      'deg': '度 (deg)',
     },
     'compensationMode': {
       'pivotToTcp': 'J4 轴心期望 → TCP 命令',

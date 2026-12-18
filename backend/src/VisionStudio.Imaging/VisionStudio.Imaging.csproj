@@ -27,7 +27,12 @@
     <InternalsVisibleTo Include="VisionStudio.Engine.Tests" />
     <!-- ImageTransformOutput（Mat 输出工厂）被算法层的 BinarizationOps 复用；
          它不该 public 成插件 API，只对算法层开放 internal。 -->
-    <InternalsVisibleTo Include="VisionStudio.Algorithms" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.Contracts" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.OpenCv" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.JLVision" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.Onnx" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.Ocr" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.ThreeD" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="OpenCvSharp5" />

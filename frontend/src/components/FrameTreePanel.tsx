@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Button, Drawer, Input, InputNumber, Select, Space, Table, Tag, message } from 'antd';
 import { apiJson } from '../services/apiClient';
 import { apiUrl } from '../services/endpoints';
+import { useI18n } from '../i18n/provider';
 
 type FrameTransform = {
   key: string;
@@ -31,6 +32,8 @@ const initialTransforms: FrameTransform[] = [
 ];
 
 export default function FrameTreePanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [rows, setRows] = useState<FrameTransform[]>(initialTransforms);
   const [source, setSource] = useState('Workpiece');
   const [target, setTarget] = useState('RobotBase');
@@ -103,6 +106,9 @@ export default function FrameTreePanel({ open, onClose }: { open: boolean; onClo
       )}
       <div style={{ marginTop: 12, opacity: 0.72 }}>
         眼在手上等动态坐标变换（例如 Tool → RobotBase）会在工作流中根据机器人当前位姿生成，不应添加到此静态列表中。
+      </div>
+      <div style={{ marginTop: 6, opacity: 0.72 }}>
+        {text('坐标系约定：图像坐标 +X 向右、+Y 向下（px）；机器人坐标为右手坐标系（mm）；世界坐标由标定资产显式定义；角度统一为度（°）。', 'Conventions: Image (+X right, +Y down, px); Robot (right-handed, mm); World (defined by calibration asset); Angles (deg).')}
       </div>
     </Drawer>
   );

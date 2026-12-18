@@ -110,6 +110,7 @@ export const parameterLabelsCalibration: Record<string, string> = {
   'calibration.planar.sourceFrame': '源坐标系',
   'calibration.planar.targetFrame': '目标坐标系',
   'calibration.planar.targetUnit': '目标单位',
+  'calibration.planar.worldFrameContractJson': '世界坐标系定义 JSON',
   // 2026-11-29 doc02/doc05/doc06 新增参数。
   'calibration.handEye2D.allowUnconverged': '允许未收敛位姿',
   "calibration.handEye2D.confirmUnitScale": "Confirm 单位 比例",

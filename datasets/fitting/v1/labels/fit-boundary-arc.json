@@ -1,0 +1,13 @@
+{
+  "sampleId": "fit-boundary-arc",
+  "condition": "boundary",
+  "nodeType": "measure.caliperCircle",
+  "image": "images/fit-boundary-arc.png",
+  "groundTruth": {
+    "found": true,
+    "centerX": 320.0,
+    "centerY": 240.0,
+    "radius": 100.0,
+    "maxGeometryErrorPx": 1.8
+  }
+}

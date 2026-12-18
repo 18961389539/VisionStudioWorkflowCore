@@ -22,7 +22,11 @@ public sealed class SampleWorkflowCompilationTests
             Converters = { new JsonStringEnumConverter() }
         };
         var sampleDir = Path.Combine(AppContext.BaseDirectory, "samples");
-        var workflowFiles = Directory.GetFiles(sampleDir, "*-workflow.json", SearchOption.TopDirectoryOnly);
+        var commercialDir = Path.Combine(sampleDir, "commercial");
+        Assert.True(Directory.Exists(commercialDir), "samples/commercial was not copied to the test output.");
+        var workflowFiles = Directory.GetFiles(sampleDir, "*-workflow.json", SearchOption.TopDirectoryOnly)
+            .Concat(Directory.GetFiles(commercialDir, "*-workflow.json", SearchOption.AllDirectories))
+            .ToArray();
         Assert.NotEmpty(workflowFiles);
 
         foreach (var path in workflowFiles.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))

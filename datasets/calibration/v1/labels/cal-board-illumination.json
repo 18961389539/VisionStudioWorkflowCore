@@ -1,0 +1,10 @@
+{
+  "sampleId": "cal-board-illumination",
+  "condition": "illumination",
+  "nodeType": "calibration.charuco",
+  "image": "images/cal-board-illumination.png",
+  "groundTruth": {
+    "expectFound": true,
+    "minCorners": 12
+  }
+}

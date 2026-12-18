@@ -74,7 +74,8 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         int? loopIteration = null,
         int? loopTotal = null,
         double? loopElapsedMs = null,
-        bool dryRun = false)
+        bool dryRun = false,
+        int defaultNodeTimeoutMs = 0)
     {
         var registration = registry.Require(node.Type);
         var ports = Ports(registration.Catalog);
@@ -89,7 +90,10 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         if (workflowScope is not null) activity?.SetTag("vision.scope", workflowScope);
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var timeoutMs = NodeTimeoutPolicy.Resolve(node);
+        if (timeoutMs == 0 && defaultNodeTimeoutMs > 0)
+            timeoutMs = NodeTimeoutPolicy.Normalize(defaultNodeTimeoutMs);
         var timedOut = false;
+        var failed = false;
         NodeExecutorResult result;
         try
         {
@@ -102,6 +106,16 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
                 if (!Algorithms.VisionAlgorithmRuntime.SupportsJLVision &&
                     node.Type.StartsWith("jlvision.", StringComparison.OrdinalIgnoreCase))
                     throw new PlatformNotSupportedException($"Node '{node.Type}' requires JLVision on Windows x64.");
+
+                if (Algorithms.VisionAlgorithmRuntime.RequiredPackageForNode(node.Type) is { } requiredPackage)
+                {
+                    var pkgStatus = AlgorithmPackageRegistry.Default.ListStatuses()
+                        .FirstOrDefault(s => s.Id.Equals(requiredPackage, StringComparison.OrdinalIgnoreCase));
+                    if (pkgStatus is not null && pkgStatus.State == AlgorithmPackageState.Unlicensed)
+                        throw new InvalidOperationException($"[algorithm-license-required] Node '{node.Type}' requires a commercial license for algorithm package '{requiredPackage}': {pkgStatus.LicenseError ?? "unlicensed"}.");
+                    if (pkgStatus is not null && pkgStatus.State != AlgorithmPackageState.Loaded)
+                        throw new InvalidOperationException($"[algorithm-package-unavailable] Node '{node.Type}' requires algorithm package '{requiredPackage}' (state={pkgStatus.State}): {pkgStatus.LoadError ?? "unavailable"}.");
+                }
 
                 var context = new NodeExecutionContext(inputs, workflowScope, runId, modelAssets)
                 {
@@ -120,18 +134,21 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         {
             // Some nodes invoke the native library only for specific parameters.
             var message = $"Node '{node.Type}' requires JLVision on Windows x64 for this configuration.";
+            failed = true;
             activity?.SetStatus(ActivityStatusCode.Error, message);
             throw new PlatformNotSupportedException(message, ex);
         }
         catch (NodeTimeoutException)
         {
             timedOut = true;
+            failed = true;
             activity?.SetTag("vision.node.timed_out", true);
             activity?.SetStatus(ActivityStatusCode.Error, "node timeout");
             throw;
         }
         catch (Exception ex)
         {
+            failed = true;
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             throw;
         }
@@ -139,12 +156,14 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         {
             // 只统计、不改变任何控制流：耗时样本用于给 __timeoutMs 选值（见 NodeDurationStatistics）。
             // 放在 finally 里是为了把"超时"和"抛异常"两类执行也计入——恰恰是最需要被看到的样本。
+            // 干跑不进入统一观测，避免设计器预览把现场耗时分布带偏。
             var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             durations?.Record(
                 node.Type,
                 elapsedMs,
                 timeoutMs,
                 timedOut);
+            if (!dryRun) ObservabilitySignals.RecordNode(node.Type, elapsedMs, failed, timedOut);
             activity?.SetTag("vision.node.duration_ms", elapsedMs);
         }
         try
@@ -359,6 +378,198 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
                 throw new InvalidOperationException($"Executor '{node.Type}' returned undeclared output '{output.Key}'.");
             if (!AreCompatible(output.Value.Type, port.DataType))
                 throw new InvalidOperationException($"Executor '{node.Type}' returned {output.Value.Type} on '{output.Key}', catalog declares {port.DataType}.");
+            ValidateOutputNumericAndFrameContract(node.Type, node.Id, output.Key, output.Value);
+        }
+    }
+
+    private static void ValidateOutputNumericAndFrameContract(string nodeType, string nodeId, string portName, VisionValue value)
+    {
+        void RequireFinite(double number, string label)
+        {
+            if (!double.IsFinite(number))
+                throw new InvalidOperationException($"Node '{nodeId}' ({nodeType}) emitted non-finite value {number} on '{label}'. NaN and Infinity cannot pass downstream.");
+        }
+
+        void RequireNonEmptyFrame(string? frame, string label)
+        {
+            if (string.IsNullOrWhiteSpace(frame))
+                throw new InvalidOperationException($"Node '{nodeId}' ({nodeType}) emitted an empty coordinate frame on '{label}'. Empty string cannot represent a missing coordinate frame.");
+        }
+
+        switch (value.Type)
+        {
+            case VisionDataType.Double:
+                RequireFinite(value.Require<double>(portName), portName);
+                break;
+            case VisionDataType.Point2D:
+            {
+                var p = value.Require<VisionPoint2D>(portName);
+                RequireFinite(p.X, $"{portName}.x");
+                RequireFinite(p.Y, $"{portName}.y");
+                break;
+            }
+            case VisionDataType.Line2D:
+            {
+                var l = value.Require<VisionLine2D>(portName);
+                RequireFinite(l.Start.X, $"{portName}.start.x");
+                RequireFinite(l.Start.Y, $"{portName}.start.y");
+                RequireFinite(l.End.X, $"{portName}.end.x");
+                RequireFinite(l.End.Y, $"{portName}.end.y");
+                break;
+            }
+            case VisionDataType.Pose2D:
+            {
+                var pose = value.Require<VisionPose2D>(portName);
+                RequireFinite(pose.X, $"{portName}.x");
+                RequireFinite(pose.Y, $"{portName}.y");
+                RequireFinite(pose.ThetaDeg, $"{portName}.thetaDeg");
+                break;
+            }
+            case VisionDataType.Circle:
+            {
+                var c = value.Require<VisionCircle>(portName);
+                RequireFinite(c.X, $"{portName}.x");
+                RequireFinite(c.Y, $"{portName}.y");
+                RequireFinite(c.Radius, $"{portName}.radius");
+                break;
+            }
+            case VisionDataType.Rectangle2D:
+            {
+                var r = value.Require<VisionRectangle2D>(portName);
+                RequireFinite(r.X, $"{portName}.x");
+                RequireFinite(r.Y, $"{portName}.y");
+                RequireFinite(r.Width, $"{portName}.width");
+                RequireFinite(r.Height, $"{portName}.height");
+                RequireFinite(r.AngleDeg, $"{portName}.angleDeg");
+                break;
+            }
+            case VisionDataType.Transform2D:
+            {
+                var t = value.Require<VisionTransform2D>(portName);
+                RequireNonEmptyFrame(t.SourceFrame, $"{portName}.sourceFrame");
+                RequireNonEmptyFrame(t.TargetFrame, $"{portName}.targetFrame");
+                foreach (var entry in t.Matrix) RequireFinite(entry, $"{portName}.matrix");
+                break;
+            }
+            case VisionDataType.Transform3D:
+            {
+                var t = value.Require<VisionTransform3D>(portName);
+                RequireNonEmptyFrame(t.SourceFrame, $"{portName}.sourceFrame");
+                RequireNonEmptyFrame(t.TargetFrame, $"{portName}.targetFrame");
+                foreach (var entry in t.Matrix) RequireFinite(entry, $"{portName}.matrix");
+                break;
+            }
+            case VisionDataType.CoordinatePoint2D:
+            {
+                var p = value.Require<VisionCoordinatePoint2D>(portName);
+                RequireNonEmptyFrame(p.Frame, $"{portName}.frame");
+                RequireFinite(p.X, $"{portName}.x");
+                RequireFinite(p.Y, $"{portName}.y");
+                RequireFinite(p.Z, $"{portName}.z");
+                break;
+            }
+            case VisionDataType.CoordinatePoint3D:
+            {
+                var p = value.Require<VisionCoordinatePoint3D>(portName);
+                RequireNonEmptyFrame(p.Frame, $"{portName}.frame");
+                RequireFinite(p.X, $"{portName}.x");
+                RequireFinite(p.Y, $"{portName}.y");
+                RequireFinite(p.Z, $"{portName}.z");
+                break;
+            }
+            case VisionDataType.CoordinatePose2D:
+            {
+                var p = value.Require<VisionCoordinatePose2D>(portName);
+                RequireNonEmptyFrame(p.Frame, $"{portName}.frame");
+                RequireFinite(p.X, $"{portName}.x");
+                RequireFinite(p.Y, $"{portName}.y");
+                RequireFinite(p.Z, $"{portName}.z");
+                RequireFinite(p.ThetaDeg, $"{portName}.thetaDeg");
+                break;
+            }
+            case VisionDataType.CoordinateLine2D:
+            {
+                var l = value.Require<VisionCoordinateLine2D>(portName);
+                RequireNonEmptyFrame(l.Start.Frame, $"{portName}.start.frame");
+                RequireNonEmptyFrame(l.End.Frame, $"{portName}.end.frame");
+                RequireFinite(l.Start.X, $"{portName}.start.x");
+                RequireFinite(l.Start.Y, $"{portName}.start.y");
+                RequireFinite(l.End.X, $"{portName}.end.x");
+                RequireFinite(l.End.Y, $"{portName}.end.y");
+                break;
+            }
+            case VisionDataType.RobotTarget2D:
+            {
+                var target = value.Require<VisionRobotTarget2D>(portName);
+                RequireNonEmptyFrame(target.Frame, $"{portName}.frame");
+                RequireFinite(target.X, $"{portName}.x");
+                RequireFinite(target.Y, $"{portName}.y");
+                RequireFinite(target.RDeg, $"{portName}.rDeg");
+                break;
+            }
+            case VisionDataType.Measurement:
+                RequireFinite(value.Require<VisionMeasurement>(portName).Value, $"{portName}.value");
+                break;
+            case VisionDataType.NumberList:
+            {
+                var list = value.Require<IReadOnlyList<double>>(portName);
+                for (var i = 0; i < list.Count; i++) RequireFinite(list[i], $"{portName}[{i}]");
+                break;
+            }
+            case VisionDataType.PointList:
+            {
+                var list = value.Require<IReadOnlyList<VisionPoint2D>>(portName);
+                for (var i = 0; i < list.Count; i++)
+                {
+                    RequireFinite(list[i].X, $"{portName}[{i}].x");
+                    RequireFinite(list[i].Y, $"{portName}[{i}].y");
+                }
+                break;
+            }
+            case VisionDataType.DetectionList:
+            {
+                var list = value.Require<IReadOnlyList<VisionDetection>>(portName);
+                for (var i = 0; i < list.Count; i++)
+                {
+                    var d = list[i];
+                    RequireFinite(d.X, $"{portName}[{i}].x");
+                    RequireFinite(d.Y, $"{portName}[{i}].y");
+                    RequireFinite(d.Width, $"{portName}[{i}].width");
+                    RequireFinite(d.Height, $"{portName}[{i}].height");
+                    RequireFinite(d.Area, $"{portName}[{i}].area");
+                    RequireFinite(d.Perimeter, $"{portName}[{i}].perimeter");
+                    RequireFinite(d.Circularity, $"{portName}[{i}].circularity");
+                    if (d.Confidence is { } conf) RequireFinite(conf, $"{portName}[{i}].confidence");
+                    if (d.CoordinateFrame is not null && string.IsNullOrWhiteSpace(d.CoordinateFrame))
+                        throw new InvalidOperationException($"Node '{nodeId}' ({nodeType}) emitted an empty CoordinateFrame on '{portName}[{i}]'. Use null or a non-empty frame name.");
+                }
+                break;
+            }
+            case VisionDataType.Contour:
+            {
+                var contours = value.Require<IReadOnlyList<VisionContour>>(portName);
+                for (var i = 0; i < contours.Count; i++)
+                {
+                    var c = contours[i];
+                    if (c.CoordinateFrame is not null && string.IsNullOrWhiteSpace(c.CoordinateFrame))
+                        throw new InvalidOperationException($"Node '{nodeId}' ({nodeType}) emitted an empty CoordinateFrame on '{portName}[{i}]'. Use null or a non-empty frame name.");
+                    RequireFinite(c.Area, $"{portName}[{i}].area");
+                    RequireFinite(c.Perimeter, $"{portName}[{i}].perimeter");
+                    RequireFinite(c.Circularity, $"{portName}[{i}].circularity");
+                    for (var j = 0; j < c.Points.Count; j++)
+                    {
+                        RequireFinite(c.Points[j].X, $"{portName}[{i}].points[{j}].x");
+                        RequireFinite(c.Points[j].Y, $"{portName}[{i}].points[{j}].y");
+                    }
+                }
+                break;
+            }
+            case VisionDataType.Region:
+                RequireNonEmptyFrame(value.Require<VisionRegion>(portName).CoordinateSystem, $"{portName}.coordinateSystem");
+                break;
+            case VisionDataType.String when portName is "frame" or "sourceFrame" or "targetFrame" or "coordinateFrame":
+                RequireNonEmptyFrame(value.Require<string>(portName), portName);
+                break;
         }
     }
 

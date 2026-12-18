@@ -21,20 +21,30 @@ public sealed class AssemblyBoundaryTests
         { "VisionStudio.Abstractions", [], [] },
         { "VisionStudio.Hardware.Abstractions", ["VisionStudio.Abstractions"], ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
         { "VisionStudio.Imaging", ["VisionStudio.Abstractions"], ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
-        { "VisionStudio.Algorithms", ["VisionStudio.Abstractions", "VisionStudio.Imaging"],
-            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win", "JLVisionLib", "Microsoft.ML.OnnxRuntime", "TesseractOCR"] },
+        { "VisionStudio.Algorithms.Contracts", ["VisionStudio.Abstractions", "VisionStudio.Imaging"], [] },
+        { "VisionStudio.Algorithms.OpenCv", ["VisionStudio.Abstractions", "VisionStudio.Imaging", "VisionStudio.Algorithms.Contracts"],
+            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
+        { "VisionStudio.Algorithms.JLVision", ["VisionStudio.Abstractions", "VisionStudio.Imaging", "VisionStudio.Algorithms.Contracts"],
+            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win", "JLVisionLib"] },
+        { "VisionStudio.Algorithms.Onnx", ["VisionStudio.Abstractions", "VisionStudio.Imaging", "VisionStudio.Algorithms.Contracts"],
+            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win", "Microsoft.ML.OnnxRuntime"] },
+        { "VisionStudio.Algorithms.Ocr", ["VisionStudio.Abstractions", "VisionStudio.Imaging", "VisionStudio.Algorithms.Contracts"],
+            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win", "TesseractOCR"] },
+        { "VisionStudio.Algorithms.ThreeD", ["VisionStudio.Abstractions", "VisionStudio.Imaging", "VisionStudio.Algorithms.Contracts"],
+            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
         { "VisionStudio.Scripting", [], ["Microsoft.CodeAnalysis.CSharp.Scripting", "OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
         { "VisionStudio.Camera.Basler", ["VisionStudio.Hardware.Abstractions"], [] },
         { "VisionStudio.Camera.Hikrobot", ["VisionStudio.Hardware.Abstractions"], [] },
         { "VisionStudio.Engine",
             ["VisionStudio.Abstractions", "VisionStudio.Hardware.Abstractions", "VisionStudio.Imaging",
-             "VisionStudio.Algorithms", "VisionStudio.Scripting"],
-            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win", "JLVisionLib", "Microsoft.ML.OnnxRuntime", "System.Numerics.Tensors",
+             "VisionStudio.Algorithms.Contracts", "VisionStudio.Algorithms.OpenCv", "VisionStudio.Algorithms.JLVision", "VisionStudio.Scripting"],
+            ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win", "JLVisionLib", "System.Numerics.Tensors",
              "WorkflowCore", "WorkflowCore.DSL", "NModbus", "S7netplus",
              "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions",
-             "System.IO.Ports", "ZXing.Net", "ZXingCpp", "TesseractOCR"] },
+             "System.IO.Ports", "ZXing.Net", "ZXingCpp"] },
         { "VisionStudio.Api",
-            ["VisionStudio.Engine", "VisionStudio.Camera.Basler", "VisionStudio.Camera.Hikrobot",
+            ["VisionStudio.Engine", "VisionStudio.Algorithms.OpenCv", "VisionStudio.Algorithms.Onnx", "VisionStudio.Algorithms.Ocr", "VisionStudio.Algorithms.ThreeD", "VisionStudio.Algorithms.JLVision",
+             "VisionStudio.Camera.Basler", "VisionStudio.Camera.Hikrobot",
              "VisionStudio.Plugin.Worker", "VisionStudio.Script.Worker"],
             ["McMaster.NETCore.Plugins", "Microsoft.AspNetCore.OpenApi", "Microsoft.Data.Sqlite",
              "Microsoft.EntityFrameworkCore.Sqlite", "Microsoft.Extensions.Hosting.WindowsServices"] },
@@ -47,6 +57,7 @@ public sealed class AssemblyBoundaryTests
         { "VisionStudio.Plugin.Worker", ["VisionStudio.Engine"], ["McMaster.NETCore.Plugins"] },
         { "VisionStudio.Script.Worker", ["VisionStudio.Engine", "VisionStudio.Scripting"], [] },
         { "VisionStudio.SqliteSnapshot", [], ["Microsoft.Data.Sqlite"] },
+        { "VisionStudio.OfflineTool", ["VisionStudio.Abstractions"], ["Microsoft.Data.Sqlite"] },
         { "VisionStudio.Benchmark.Cli", ["VisionStudio.Engine"], [] },
         { "VisionStudio.CatalogExporter", ["VisionStudio.Engine"], [] }
     };
@@ -145,11 +156,26 @@ public sealed class AssemblyBoundaryTests
     [Fact]
     public void AlgorithmCore_OnlyDependsOnContractsAndImaging()
     {
-        var references = ReadProjectReferences("VisionStudio.Algorithms");
-
+        var contractRefs = ReadProjectReferences("VisionStudio.Algorithms.Contracts");
         Assert.Equal(
             AllowedAlgorithmProjectDependencies.OrderBy(x => x, StringComparer.Ordinal),
-            references.OrderBy(x => x, StringComparer.Ordinal));
+            contractRefs.OrderBy(x => x, StringComparer.Ordinal));
+        Assert.Empty(ReadPackageReferences("VisionStudio.Algorithms.Contracts"));
+
+        string[] expectedImplRefs = ["VisionStudio.Abstractions", "VisionStudio.Algorithms.Contracts", "VisionStudio.Imaging"];
+        foreach (var pkg in new[]
+        {
+            "VisionStudio.Algorithms.OpenCv",
+            "VisionStudio.Algorithms.JLVision",
+            "VisionStudio.Algorithms.Onnx",
+            "VisionStudio.Algorithms.Ocr",
+            "VisionStudio.Algorithms.ThreeD"
+        })
+        {
+            Assert.Equal(
+                expectedImplRefs.OrderBy(x => x, StringComparer.Ordinal),
+                ReadProjectReferences(pkg).OrderBy(x => x, StringComparer.Ordinal));
+        }
     }
 
     [Fact]
@@ -163,17 +189,23 @@ public sealed class AssemblyBoundaryTests
     }
 
     /// <summary>
-    /// 引擎必须引用下游三个程序集——否则说明有人把类型又搬回引擎，
-    /// 或删掉了引用却留下编译告警被抑制的代码。
+    /// 引擎必须引用下游契约与基础层——并不得直接依赖 OnnxRuntime / TesseractOCR 或具体 Onnx/Ocr/ThreeD 算法包。
     /// </summary>
     [Fact]
     public void Engine_ReferencesExtractedLayers()
     {
         var references = ReadProjectReferences("VisionStudio.Engine");
+        var packages = ReadPackageReferences("VisionStudio.Engine");
 
-        Assert.Contains("VisionStudio.Algorithms", references);
+        Assert.Contains("VisionStudio.Algorithms.Contracts", references);
+        Assert.Contains("VisionStudio.Algorithms.OpenCv", references);
         Assert.Contains("VisionStudio.Imaging", references);
         Assert.Contains("VisionStudio.Hardware.Abstractions", references);
+        Assert.DoesNotContain("VisionStudio.Algorithms.Onnx", references);
+        Assert.DoesNotContain("VisionStudio.Algorithms.Ocr", references);
+        Assert.DoesNotContain("VisionStudio.Algorithms.ThreeD", references);
+        Assert.DoesNotContain("Microsoft.ML.OnnxRuntime", packages);
+        Assert.DoesNotContain("TesseractOCR", packages);
     }
 
     private static string[] ReadProjectReferences(string projectName)

@@ -8,6 +8,11 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\VisionStudio.Engine\VisionStudio.Engine.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.OpenCv\VisionStudio.Algorithms.OpenCv.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.Onnx\VisionStudio.Algorithms.Onnx.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.Ocr\VisionStudio.Algorithms.Ocr.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.ThreeD\VisionStudio.Algorithms.ThreeD.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.JLVision\VisionStudio.Algorithms.JLVision.csproj" Condition="'$(VisionLinuxX64)' != 'true'" />
     <ProjectReference Include="..\VisionStudio.Camera.Basler\VisionStudio.Camera.Basler.csproj" />
     <ProjectReference Include="..\VisionStudio.Camera.Hikrobot\VisionStudio.Camera.Hikrobot.csproj" />
     <ProjectReference Include="..\VisionStudio.Plugin.Worker\VisionStudio.Plugin.Worker.csproj" ReferenceOutputAssembly="false" />
@@ -39,6 +44,10 @@
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" />
   </ItemGroup>
   <Target Name="CopyPluginWorkerForBuild" AfterTargets="Build">
     <ItemGroup>

@@ -172,8 +172,10 @@ public sealed class AffineTransformNode : IVisionNodeExecutor
             throw new InvalidOperationException("coordinate.transformAffine rejects a zero scale: a collapsed axis is not an invertible transform.");
         var sourceFrame = CoordinateValidation.RequireFrame(node.GetString("sourceFrame", "Image"), "sourceFrame");
         var targetFrame = CoordinateValidation.RequireFrame(node.GetString("targetFrame", "World"), "targetFrame");
-        var sourceUnit = CoordinateValidation.RequireUnit(node.GetString("sourceUnit", "px"), "sourceUnit");
-        var targetUnit = CoordinateValidation.RequireUnit(node.GetString("targetUnit", "mm"), "targetUnit");
+        var sourceUnit = CoordinateValidation.RequirePixelOrMechanicalUnit(node.GetString("sourceUnit", "px"), "sourceUnit");
+        var targetUnit = CoordinateValidation.RequirePixelOrMechanicalUnit(node.GetString("targetUnit", "mm"), "targetUnit");
+        CoordinateValidation.RequireFrameAndUnitConsistent(sourceFrame, sourceUnit, Type + ".source");
+        CoordinateValidation.RequireFrameAndUnitConsistent(targetFrame, targetUnit, Type + ".target");
 
         var radians = rotation * Math.PI / 180;
         var cos = Math.Cos(radians); var sin = Math.Sin(radians);

@@ -1,0 +1,14 @@
+{
+  "sampleId": "fit-good-ellipse",
+  "condition": "good",
+  "nodeType": "feature.ellipse",
+  "image": "images/fit-good-ellipse.png",
+  "groundTruth": {
+    "found": true,
+    "centerX": 320.0,
+    "centerY": 240.0,
+    "majorAxis": 220.0,
+    "minorAxis": 120.0,
+    "maxGeometryErrorPx": 2.5
+  }
+}

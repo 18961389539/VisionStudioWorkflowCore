@@ -7,6 +7,8 @@ import { useCallback, useLayoutEffect, useMemo, useRef, type Dispatch, type Mous
 import { addEdge, reconnectEdge, type Connection, type Edge, type FitViewOptions, type Node, type OnConnectEnd, type OnEdgesChange, type OnNodesChange, type OnReconnect } from '@xyflow/react';
 import { message } from 'antd';
 import { catalogNodeData, makeDefaultParameters } from '../domain/catalog';
+import { planNodeReplacement } from '../editor/nodeScale';
+import { replaceHistoryLabel, replaceSuccess } from '../i18n/labels/editorScaleCopy';
 import { graphConnectionVerdict } from '../domain/validation';
 import { computeAutoLayoutPositions } from '../editor/graphLayout';
 import { withSwitchPorts } from '../domain/switchPorts';
@@ -47,6 +49,8 @@ export type EditorGraphOptions = {
   fitView?: (options?: FitViewOptions) => Promise<boolean>;
   clipboardRef: { current: { nodes: Node[]; edges: Edge[] } | null };
   pasteIndexRef: { current: number };
+  /** 工程师只读运行或操作员模式：拒绝改图，仍允许运行。 */
+  canvasLockedRef?: { current: boolean };
 };
 
 export function useEditorGraphOperations(options: EditorGraphOptions) {
@@ -65,6 +69,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
   const reconnectingEdgeIdRef = useRef<string | undefined>(undefined);
 
   const onConnect = useCallback((connection: Connection) => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     const { nodesRef, edgesRef } = refsRef.current;
     const getNode = (id: string) => nodesRef.current.find(node => node.id === id);
     const sourceNode = getNode(connection.source);
@@ -91,6 +96,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     }, eds));
   }, [messageApi, pushHistory, setEdges]);
   const onReconnect = useCallback<OnReconnect<Edge>>((oldEdge, connection) => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     reconnectingEdgeIdRef.current = undefined;
     const { nodesRef, edgesRef } = refsRef.current;
     const getNode = (id: string) => nodesRef.current.find(node => node.id === id);
@@ -121,12 +127,18 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     reconnectingEdgeIdRef.current = undefined;
   }, []);
   const handleNodesChange = useCallback<OnNodesChange>((changes) => {
-    if (changes.some((change) => change.type === 'remove')) pushHistory('删除节点');
-    onNodesChange(changes);
+    const locked = refsRef.current.canvasLockedRef?.current;
+    const next = locked ? changes.filter((change) => change.type === 'select' || change.type === 'dimensions') : changes;
+    if (next.length === 0) return;
+    if (next.some((change) => change.type === 'remove')) pushHistory('删除节点');
+    onNodesChange(next);
   }, [onNodesChange, pushHistory]);
   const handleEdgesChange = useCallback<OnEdgesChange>((changes) => {
-    if (changes.some((change) => change.type === 'remove')) pushHistory('删除连线');
-    onEdgesChange(changes);
+    const locked = refsRef.current.canvasLockedRef?.current;
+    const next = locked ? changes.filter((change) => change.type !== 'remove') : changes;
+    if (next.length === 0) return;
+    if (next.some((change) => change.type === 'remove')) pushHistory('删除连线');
+    onEdgesChange(next);
   }, [onEdgesChange, pushHistory]);
   const isValidConnection = useCallback((connection: Edge | Connection) => {
     if (!connection.source || !connection.target) return false;
@@ -192,6 +204,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     return toFlow({ x, y });
   }, []);
   const addNode = useCallback((typeKey: string, position?: { x: number; y: number }, attachment?: NodeAttachment, preset?: Record<string, unknown>) => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     const { nodesRef, edgesRef } = refsRef.current;
     const item = catalog.find((x) => x.type === typeKey);
     if (!item) return;
@@ -249,6 +262,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     void messageApi.success(`已添加「${item.displayName}」${attachment ? '并连接' : ''}`, 1.5);
   }, [catalog, freeNodeSpot, messageApi, pushHistory, rememberRecentNode, setConnectionPicker, setEdges, setNodes, setSelectedId]);
   const insertNodeOnEdge = useCallback((typeKey: string, edgeId: string, position: { x: number; y: number}) => {
+    if (refsRef.current.canvasLockedRef?.current) return false;
     const { nodesRef, edgesRef } = refsRef.current;
     const item = catalog.find((candidate) => candidate.type === typeKey);
     const oldEdge = edgesRef.current.find((edge) => edge.id === edgeId);
@@ -363,6 +377,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     setCenter(position.x + width / 2, position.y + height / 2, { zoom: 1.05, duration: 300 });
   }, [setCenter, setNodes, setSelectedId]);
   const alignSelection = useCallback((mode: 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom') => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     const ids = new Set(committedSelection.current.selectedNodeIds);
     if (ids.size < 2) return;
     const targets = committedSelection.current.nodes.filter((node) => ids.has(node.id));
@@ -398,6 +413,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     ));
   }, []);
   const updateNodeParameter = useCallback((nodeId: string, key: string, value: unknown) => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     const node = refsRef.current.nodesRef.current.find((item) => item.id === nodeId);
     if (!node || isCanvasAnnotation(node) || Object.is((node.data.parameters as Record<string, unknown> | undefined)?.[key], value)) return;
     pushHistory('调整节点参数', `parameter:${nodeId}:${key}`);
@@ -406,6 +422,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       : item));
   }, [pushHistory, setNodes]);
   const updateNodeParameters = useCallback((nodeId: string, patch: Record<string, unknown>) => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     const node = refsRef.current.nodesRef.current.find((item) => item.id === nodeId);
     if (!node || isCanvasAnnotation(node)) return;
     const current = (node.data.parameters ?? {}) as Record<string, unknown>;
@@ -416,6 +433,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       : item));
   }, [pushHistory, setNodes]);
   const updateCanvasAnnotation = useCallback((nodeId: string, patch: Record<string, unknown>) => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     const node = refsRef.current.nodesRef.current.find((item) => item.id === nodeId);
     if (!node || !isCanvasAnnotation(node)) return;
     const key = `annotation:${nodeId}:${Object.keys(patch).sort().join(',')}`;
@@ -425,6 +443,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       : item));
   }, [pushHistory, setNodes]);
   const addCanvasNote = useCallback(() => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     const { flowAreaRef, screenToFlowPosition } = refsRef.current;
     const bounds = flowAreaRef.current?.getBoundingClientRect();
     const position = bounds
@@ -436,6 +455,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     setSelectedId(note.id);
   }, [pushHistory, setNodes, setSelectedId]);
   const createGroup = useCallback(() => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     const { nodes: committedNodes, selectedNodeIds } = committedSelection.current;
     const result = createCanvasGroup(committedNodes, selectedNodeIds);
     if (!result.groupId) {
@@ -480,6 +500,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     return true;
   }, [setNodes, setSelectedId]);
   const duplicateSelection = useCallback(() => {
+    if (refsRef.current.canvasLockedRef?.current) return false;
     const { nodesRef, edgesRef, selectedRef } = refsRef.current;
     const ids = new Set(nodesRef.current.filter((node) => node.selected).map((node) => node.id));
     if (ids.size === 0 && selectedRef.current) ids.add(selectedRef.current);
@@ -524,6 +545,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     return true;
   }, [messageApi, pushHistory, setEdges, setNodes, setSelectedId]);
   const autoLayout = useCallback(() => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     const { nodesRef, edgesRef, fitView: fitCanvas } = refsRef.current;
     const layoutNodes = nodesRef.current.filter((node) => !isCanvasAnnotation(node) && !node.parentId);
     if (layoutNodes.length === 0) return;
@@ -541,6 +563,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     void messageApi.success('已自动整理画布布局');
   }, [messageApi, pushHistory, setNodes]);
   const deleteElements = useCallback((nodeIds: string[], edgeIds: string[], bridge = false) => {
+    if (refsRef.current.canvasLockedRef?.current) return;
     if (nodeIds.length === 0 && edgeIds.length === 0) return;
     const nodeIdSet = new Set(nodeIds);
     const edgeIdSet = new Set(edgeIds);
@@ -622,17 +645,30 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     ));
     messageApi.success(`标定参数已写入节点（${typeKey}）`);
   }, []);
+  const replaceNodes = useCallback((nodeIds: string[], targetType: string) => {
+    if (refsRef.current.canvasLockedRef?.current) return false;
+    const target = catalog.find((item) => item.type === targetType);
+    if (!target || nodeIds.length === 0) return false;
+    const { nodesRef, edgesRef } = refsRef.current;
+    const next = planNodeReplacement(nodesRef.current, edgesRef.current, nodeIds, target);
+    const dropped = next.plans.reduce((count, plan) => count + plan.droppedEdges.length, 0);
+    pushHistory(replaceHistoryLabel());
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    void messageApi.success(replaceSuccess(nodeIds.length, dropped));
+    return true;
+  }, [catalog, messageApi, pushHistory, setEdges, setNodes]);
   // 所有成员都是稳定的 useCallback（读最新值走 refsRef），所以整个返回值可以恒定引用：
   // 上游 EditorShell 依赖 graph.xxx 的 memo（locateIssue / menus / panels）才可能命中。
   return useMemo(() => ({
     onConnect, onReconnect, onReconnectStart, onReconnectEnd, handleNodesChange, handleEdgesChange, isValidConnection, rememberRecentNode, freeNodeSpot,
     addNode, onConnectEnd, onDrop, focusNode, alignSelection, autoLayout, toggleBreakpoint, copySelection,
-    selectAllNodes, duplicateSelection, deleteElements, applyCalibrationParameters,
+    selectAllNodes, duplicateSelection, deleteElements, applyCalibrationParameters, replaceNodes,
     updateNodeParameter, updateNodeParameters, updateCanvasAnnotation, addCanvasNote, createGroup
   }), [
     onConnect, onReconnect, onReconnectStart, onReconnectEnd, handleNodesChange, handleEdgesChange, isValidConnection, rememberRecentNode, freeNodeSpot,
     addNode, onConnectEnd, onDrop, focusNode, alignSelection, autoLayout, toggleBreakpoint, copySelection,
-    selectAllNodes, duplicateSelection, deleteElements, applyCalibrationParameters,
+    selectAllNodes, duplicateSelection, deleteElements, applyCalibrationParameters, replaceNodes,
     updateNodeParameter, updateNodeParameters, updateCanvasAnnotation, addCanvasNote, createGroup
   ]);
 }

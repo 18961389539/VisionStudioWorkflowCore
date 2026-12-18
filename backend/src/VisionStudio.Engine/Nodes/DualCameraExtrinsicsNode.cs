@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using OpenCvSharp;
 using VisionStudio.Abstractions;
 
 namespace VisionStudio.Engine.Nodes;
@@ -113,7 +112,7 @@ var pairsJson = context.TryGetValue("pairsJson", out var connected)
         if (excluded.Count > 0)
         {
             try { beforeFit = SolveSubset(request, pairs, observations, beforeIndices, inputMode, method, node, rotationWeight, maxPoseOutlierRatio, cancellationToken); }
-            catch (Exception ex) when (ex is InvalidOperationException or OpenCVException)
+            catch (InvalidOperationException ex)
             { beforeError = ex.Message; }
         }
         var fit = SolveSubset(request, pairs, observations, fitIndices, inputMode, method, node, rotationWeight, maxPoseOutlierRatio, cancellationToken);
@@ -178,7 +177,7 @@ var pairsJson = context.TryGetValue("pairsJson", out var connected)
         var targetFrame = CoordinateValidation.RequireFrame(node.GetString("targetFrame", "CameraB"), "targetFrame");
         if (sourceFrame.Equals(targetFrame, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("sourceFrame and targetFrame must name different cameras.");
-        var unit = CoordinateValidation.RequireUnit(node.GetString("unit", "mm"), "unit");
+        var unit = CoordinateValidation.RequireMechanicalUnit(node.GetString("unit", "mm"), "unit");
         var axisBaseline = BuildAxisBaseline(mean, unit, sourceFrame, targetFrame);
         var transform = new VisionTransform3D(sourceFrame, targetFrame, unit, [.. mean]);
         var matrixJson = JsonSerializer.Serialize(new
@@ -401,84 +400,34 @@ var pairsJson = context.TryGetValue("pairsJson", out var connected)
         var distA = RequireDistCoeffs(request.DistCoeffsA, "distCoeffsA");
         var distB = RequireDistCoeffs(request.DistCoeffsB, "distCoeffsB");
 
-        var objectPoints = new List<Mat>();
-        var imagePointsA = new List<Mat>();
-        var imagePointsB = new List<Mat>();
-        try
+        var objectPoints = new List<double[][]>(indices.Count);
+        var imagePointsA = new List<double[][]>(indices.Count);
+        var imagePointsB = new List<double[][]>(indices.Count);
+        foreach (var i in indices)
         {
-            foreach (var i in indices)
-            {
-                ct.ThrowIfCancellationRequested();
-                var pair = pairs[i] ?? throw new InvalidOperationException($"Pair {i} is null.");
-                var objects = RequireObjectPoints(pair.ObjectPoints, i);
-                var ia = RequireImagePoints(pair.ImagePointsA, objects.Length, i, "A");
-                var ib = RequireImagePoints(pair.ImagePointsB, objects.Length, i, "B");
-                objectPoints.Add(MatOfPoint3f(objects));
-                imagePointsA.Add(MatOfPoint2f(ia));
-                imagePointsB.Add(MatOfPoint2f(ib));
-            }
-
-            using var camMatA = MatFrom3x3(cameraA);
-            using var camMatB = MatFrom3x3(cameraB);
-            using var distMatA = MatFromDist(distA);
-            using var distMatB = MatFromDist(distB);
-            using var r = new Mat();
-            using var t = new Mat();
-            using var e = new Mat();
-            using var f = new Mat();
-            // Fix intrinsics: callers should solve each camera with calibration.cameraIntrinsics first.
-            Cv2.StereoCalibrate(
-                objectPoints, imagePointsA, imagePointsB,
-                camMatA, distMatA, camMatB, distMatB,
-                new Size(width, height),
-                r, t, e, f,
-                CalibrationFlags.FixIntrinsic);
-
             ct.ThrowIfCancellationRequested();
-            if (r.Empty() || t.Empty())
-                throw new InvalidOperationException("OpenCV StereoCalibrate returned an empty solution; check board coverage and pair count.");
+            var pair = pairs[i] ?? throw new InvalidOperationException($"Pair {i} is null.");
+            var objects = RequireObjectPoints(pair.ObjectPoints, i);
+            var ia = RequireImagePoints(pair.ImagePointsA, objects.Length, i, "A");
+            var ib = RequireImagePoints(pair.ImagePointsB, objects.Length, i, "B");
+            objectPoints.Add(objects);
+            imagePointsA.Add(ia);
+            imagePointsB.Add(ib);
+        }
 
-            var matrix = Identity();
-            for (var row = 0; row < 3; row++)
-            for (var col = 0; col < 3; col++)
-                matrix[row * 4 + col] = r.At<double>(row, col);
-            matrix[3] = t.At<double>(0, 0);
-            matrix[7] = t.Rows == 3 ? t.At<double>(1, 0) : t.At<double>(0, 1);
-            matrix[11] = t.Rows == 3 ? t.At<double>(2, 0) : t.At<double>(0, 2);
-            return matrix;
-        }
-        finally
-        {
-            foreach (var mat in objectPoints.Concat(imagePointsA).Concat(imagePointsB)) mat.Dispose();
-        }
+        var backend = AlgorithmPackageRegistry.Default.RequireBackend<IThreeDAlgorithmBackend>(AlgorithmPackageIds.ThreeD);
+        return backend.SolveStereoCalibrate(objectPoints, imagePointsA, imagePointsB, cameraA, distA, cameraB, distB, width, height, ct);
     }
 
-    private static double[] SolvePnPMatrix(Point3f[] objects, Point2f[] image, double[] cameraMatrix, double[] dist, int pairIndex, string camera)
+    private static double[] SolvePnPMatrix(double[][] objects, double[][] image, double[] cameraMatrix, double[] dist, int pairIndex, string camera)
     {
-        using var cameraMat = MatFrom3x3(cameraMatrix);
-        using var distMat = MatFromDist(dist);
-        using var rvec = new Mat();
-        using var tvec = new Mat();
-        using var objectMat = MatOfPoint3f(objects);
-        using var imageMat = MatOfPoint2f(image);
-        try { Cv2.SolvePnP(objectMat, imageMat, cameraMat, distMat, rvec, tvec); }
-        catch (OpenCVException ex) { throw new InvalidOperationException($"SolvePnP failed for pair {pairIndex} camera {camera}: {ex.Message}", ex); }
-        if (rvec.Empty() || tvec.Empty())
-            throw new InvalidOperationException($"SolvePnP failed for pair {pairIndex} camera {camera}; check points and intrinsics.");
-        using var rotation = new Mat();
-        Cv2.Rodrigues(rvec, rotation);
-        var matrix = Identity();
-        for (var row = 0; row < 3; row++)
-        for (var col = 0; col < 3; col++)
-            matrix[row * 4 + col] = rotation.At<double>(row, col);
-        matrix[3] = tvec.At<double>(0, 0);
-        matrix[7] = tvec.At<double>(1, 0);
-        matrix[11] = tvec.At<double>(2, 0);
+        var backend = AlgorithmPackageRegistry.Default.RequireBackend<IThreeDAlgorithmBackend>(AlgorithmPackageIds.ThreeD);
+        var matrix = backend.SolvePnPMatrix(objects, image, cameraMatrix, dist, pairIndex, camera);
         ValidateRigid(matrix, $"pair {pairIndex} camera {camera} PnP");
         return matrix;
     }
 
-    private static Point3f[] RequireObjectPoints(List<List<double>>? points, int pairIndex)
+    private static double[][] RequireObjectPoints(List<List<double>>? points, int pairIndex)
     {
         if (points is null || points.Count < 6)
             throw new InvalidOperationException($"Pair {pairIndex} objectPoints require at least six [X,Y,Z] points.");
@@ -486,16 +435,16 @@ var pairsJson = context.TryGetValue("pairsJson", out var connected)
             throw new InvalidOperationException($"Pair {pairIndex} exceeds 5000 object points.");
         if (points.Any(p => p is null || p.Count != 3 || p.Any(v => !double.IsFinite(v))))
             throw new InvalidOperationException($"Pair {pairIndex} objectPoints must be finite [X,Y,Z] arrays.");
-        return points.Select(p => new Point3f((float)p[0], (float)p[1], (float)p[2])).ToArray();
+        return points.Select(p => new[] { p[0], p[1], p[2] }).ToArray();
     }
 
-    private static Point2f[] RequireImagePoints(List<List<double>>? points, int expected, int pairIndex, string camera)
+    private static double[][] RequireImagePoints(List<List<double>>? points, int expected, int pairIndex, string camera)
     {
         if (points is null || points.Count != expected)
             throw new InvalidOperationException($"Pair {pairIndex} imagePoints{camera} must match objectPoints count ({expected}).");
         if (points.Any(p => p is null || p.Count != 2 || p.Any(v => !double.IsFinite(v))))
             throw new InvalidOperationException($"Pair {pairIndex} imagePoints{camera} must be finite [u,v] arrays.");
-        return points.Select(p => new Point2f((float)p[0], (float)p[1])).ToArray();
+        return points.Select(p => new[] { p[0], p[1] }).ToArray();
     }
 
     private static double[] RequireMatrix(double[]? matrix, string name)
@@ -520,34 +469,6 @@ var pairsJson = context.TryGetValue("pairsJson", out var connected)
         if (coeffs.Length is < 4 or > 14 || coeffs.Any(v => !double.IsFinite(v)))
             throw new InvalidOperationException($"{name} must be 4..14 finite distortion coefficients (or omit for zeros).");
         return coeffs;
-    }
-
-    private static Mat MatFrom3x3(double[] m)
-    {
-        var mat = new Mat(3, 3, MatType.CV_64FC1);
-        for (var i = 0; i < 9; i++) mat.Set(i / 3, i % 3, m[i]);
-        return mat;
-    }
-
-    private static Mat MatFromDist(double[] d)
-    {
-        var mat = new Mat(d.Length, 1, MatType.CV_64FC1);
-        for (var i = 0; i < d.Length; i++) mat.Set(i, 0, d[i]);
-        return mat;
-    }
-
-    private static Mat MatOfPoint3f(Point3f[] points)
-    {
-        var mat = new Mat(points.Length, 1, MatType.CV_32FC3);
-        for (var i = 0; i < points.Length; i++) mat.Set(i, 0, new Vec3f(points[i].X, points[i].Y, points[i].Z));
-        return mat;
-    }
-
-    private static Mat MatOfPoint2f(Point2f[] points)
-    {
-        var mat = new Mat(points.Length, 1, MatType.CV_32FC2);
-        for (var i = 0; i < points.Length; i++) mat.Set(i, 0, new Vec2f(points[i].X, points[i].Y));
-        return mat;
     }
 
     private static void ValidateRigid(double[] t, string label)
@@ -1164,148 +1085,21 @@ var pairsJson = context.TryGetValue("pairsJson", out var connected)
         }, Rms(dualViews), Rms(scales), worstReprojectionIndex, worstScaleIndex);
     }
 
-    private static double ProjectRms(Point3f[] objects, Point2f[] observed, double[] pose, double[] camera, double[] distortion)
-    {
-        var rvec = RodriguesOf(pose);
-        var tvec = new[] { pose[3], pose[7], pose[11] };
-        var matrix = new double[3, 3];
-        for (var row = 0; row < 3; row++)
-        for (var col = 0; col < 3; col++)
-            matrix[row, col] = camera[row * 3 + col];
-        Cv2.ProjectPoints(objects, rvec, tvec, matrix, distortion, out Point2f[] projected, out _, 0);
-        double sum = 0;
-        for (var i = 0; i < observed.Length; i++)
-        {
-            var dx = projected[i].X - observed[i].X;
-            var dy = projected[i].Y - observed[i].Y;
-            sum += dx * dx + dy * dy;
-        }
-        return Math.Sqrt(sum / observed.Length);
-    }
-
-    private static double[] RodriguesOf(double[] pose)
-    {
-        using var rotation = new Mat(3, 3, MatType.CV_64FC1);
-        for (var row = 0; row < 3; row++)
-        for (var col = 0; col < 3; col++)
-            rotation.Set(row, col, pose[row * 4 + col]);
-        using var rvec = new Mat();
-        Cv2.Rodrigues(rotation, rvec);
-        return rvec.Rows == 3
-            ? [rvec.At<double>(0, 0), rvec.At<double>(1, 0), rvec.At<double>(2, 0)]
-            : [rvec.At<double>(0, 0), rvec.At<double>(0, 1), rvec.At<double>(0, 2)];
-    }
+    private static double ProjectRms(double[][] objects, double[][] observed, double[] pose, double[] camera, double[] distortion) =>
+        AlgorithmPackageRegistry.Default.RequireBackend<IThreeDAlgorithmBackend>(AlgorithmPackageIds.ThreeD)
+            .ProjectRms(objects, observed, pose, camera, distortion);
 
     private static double TriangulatedScaleDeviation(
-        Point3f[] objects,
-        Point2f[] imageA,
-        Point2f[] imageB,
+        double[][] objects,
+        double[][] imageA,
+        double[][] imageB,
         double[] aToB,
         double[] cameraA,
         double[] distA,
         double[] cameraB,
-        double[] distB)
-    {
-        var normalizedA = Normalize(imageA, cameraA, distA);
-        var normalizedB = Normalize(imageB, cameraB, distB);
-        using var pointsA = new Mat(2, objects.Length, MatType.CV_64FC1);
-        using var pointsB = new Mat(2, objects.Length, MatType.CV_64FC1);
-        for (var i = 0; i < objects.Length; i++)
-        {
-            pointsA.Set(0, i, normalizedA[i].X);
-            pointsA.Set(1, i, normalizedA[i].Y);
-            pointsB.Set(0, i, normalizedB[i].X);
-            pointsB.Set(1, i, normalizedB[i].Y);
-        }
-        using var projectionA = new Mat(3, 4, MatType.CV_64FC1, Scalar.All(0));
-        projectionA.Set(0, 0, 1.0);
-        projectionA.Set(1, 1, 1.0);
-        projectionA.Set(2, 2, 1.0);
-        using var projectionB = new Mat(3, 4, MatType.CV_64FC1);
-        for (var row = 0; row < 3; row++)
-        {
-            for (var col = 0; col < 3; col++) projectionB.Set(row, col, aToB[row * 4 + col]);
-            projectionB.Set(row, 3, aToB[row * 4 + 3]);
-        }
-        using var points4d = new Mat();
-        Cv2.TriangulatePoints(projectionA, projectionB, pointsA, pointsB, points4d);
-        var reconstructed = new Point3d[objects.Length];
-        var rowsAreHomogeneous = points4d.Rows == 4;
-        for (var i = 0; i < objects.Length; i++)
-        {
-            double x, y, z, w;
-            if (rowsAreHomogeneous)
-            {
-                x = points4d.At<double>(0, i);
-                y = points4d.At<double>(1, i);
-                z = points4d.At<double>(2, i);
-                w = points4d.At<double>(3, i);
-            }
-            else
-            {
-                x = points4d.At<double>(i, 0);
-                y = points4d.At<double>(i, 1);
-                z = points4d.At<double>(i, 2);
-                w = points4d.At<double>(i, 3);
-            }
-            if (Math.Abs(w) < 1e-12) throw new InvalidOperationException("Triangulation returned a point at infinity.");
-            reconstructed[i] = new Point3d(x / w, y / w, z / w);
-        }
-        var step = Math.Max(1, objects.Length / 12);
-        var selected = new List<int>();
-        for (var i = 0; i < objects.Length && selected.Count < 12; i += step) selected.Add(i);
-        if (selected[^1] != objects.Length - 1) selected.Add(objects.Length - 1);
-        double sum = 0;
-        var samples = 0;
-        for (var i = 0; i < selected.Count; i++)
-        for (var j = i + 1; j < selected.Count; j++)
-        {
-            var left = selected[i];
-            var right = selected[j];
-            var objectDistance = Distance(objects[left], objects[right]);
-            if (objectDistance < 1e-6) continue;
-            var reconstructedDistance = Distance(reconstructed[left], reconstructed[right]);
-            if (!double.IsFinite(reconstructedDistance)) continue;
-            var relative = reconstructedDistance / objectDistance - 1;
-            sum += relative * relative;
-            samples++;
-        }
-        if (samples == 0) throw new InvalidOperationException("No finite point pairs were available for the scale check.");
-        return Math.Sqrt(sum / samples);
-    }
-
-    private static Point2d[] Normalize(Point2f[] points, double[] camera, double[] distortion)
-    {
-        using var source = new Mat(points.Length, 1, MatType.CV_64FC2);
-        for (var i = 0; i < points.Length; i++) source.Set(i, 0, new Vec2d(points[i].X, points[i].Y));
-        using var destination = new Mat();
-        using var cameraMat = MatFrom3x3(camera);
-        using var distortionMat = MatFromDist(distortion);
-        Cv2.UndistortPoints(source, destination, cameraMat, distortionMat);
-        var normalized = new Point2d[points.Length];
-        for (var i = 0; i < points.Length; i++)
-        {
-            var point = destination.At<Vec2d>(i, 0);
-            normalized[i] = new Point2d(point.Item0, point.Item1);
-        }
-        return normalized;
-    }
-
-    private static double Distance(Point3f left, Point3f right)
-    {
-        var x = left.X - right.X;
-        var y = left.Y - right.Y;
-        var z = left.Z - right.Z;
-        return Math.Sqrt(x * x + y * y + z * z);
-    }
-
-    private static double Distance(Point3d left, Point3d right)
-    {
-        var x = left.X - right.X;
-        var y = left.Y - right.Y;
-        var z = left.Z - right.Z;
-        return Math.Sqrt(x * x + y * y + z * z);
-    }
+        double[] distB) =>
+        AlgorithmPackageRegistry.Default.RequireBackend<IThreeDAlgorithmBackend>(AlgorithmPackageIds.ThreeD)
+            .TriangulatedScaleDeviation(objects, imageA, imageB, aToB, cameraA, distA, cameraB, distB);
 
     private readonly record struct Observation(int Index, double[] Relative, double[] PoseA, double[] PoseB);
     private sealed record ResidualStats(

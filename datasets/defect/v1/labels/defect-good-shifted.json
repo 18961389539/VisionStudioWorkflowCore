@@ -1,0 +1,11 @@
+{
+  "sampleId": "defect-good-shifted",
+  "condition": "good",
+  "nodeType": "defect.referenceCompare",
+  "image": "images/defect-good-shifted.png",
+  "reference": "images/defect-ref-640.png",
+  "groundTruth": {
+    "isPositive": false,
+    "found": false
+  }
+}

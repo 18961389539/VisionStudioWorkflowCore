@@ -19,6 +19,15 @@ public abstract class WorkerPoolOptionsBase
     public int JobObjectMemoryLimitMb { get; set; }
     /// <summary>Windows Job Object CPU 硬上限（百分比）；0 = 不启用。</summary>
     public int JobObjectCpuRatePercent { get; set; }
+    /// <summary>单个 Worker 进程累计 CPU 时间上限（毫秒）；0 = 不启用，超限由 Job Object 直接终止进程。</summary>
+    public int MaxCpuTimeMs { get; set; }
+    /// <summary>Worker 进程的独立运行目录根；插件工作目录按插件 id / 实例索引隔离。</summary>
+    public string RuntimeRootPath { get; set; } = string.Empty;
+
+    internal string ResolveRuntimeRoot(string contentRootPath)
+        => Path.GetFullPath(Path.IsPathRooted(RuntimeRootPath)
+            ? RuntimeRootPath
+            : Path.Combine(contentRootPath, RuntimeRootPath));
 
     internal string ResolveWorkerAssemblyPath(string contentRootPath, string defaultAssemblyFileName)
         => Path.GetFullPath(string.IsNullOrWhiteSpace(WorkerAssemblyPath)

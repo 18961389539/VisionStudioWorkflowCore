@@ -62,6 +62,7 @@ public static class RuntimeOnlyPolicy
             // F03：受控恢复入口（失败锁核验后解锁）在运行模式下同样必须可达。
             if (value.Equals("/api/storage/maintenance/recover", StringComparison.OrdinalIgnoreCase) && HttpMethods.IsPost(method)) return true;
         }
+        if (value.Equals("/api/upgrade/preflight", StringComparison.OrdinalIgnoreCase) && HttpMethods.IsPost(method)) return true;
         if (!HttpMethods.IsPost(method)) return false;
         if (value.Equals("/api/production/start", StringComparison.OrdinalIgnoreCase)) return true;
         if (value.Equals("/api/production/stop", StringComparison.OrdinalIgnoreCase)) return true;

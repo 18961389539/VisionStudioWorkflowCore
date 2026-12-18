@@ -1,0 +1,9 @@
+{
+  "sampleId": "caliper-defect-missing-edge",
+  "condition": "defect",
+  "nodeType": "measure.caliper",
+  "image": "images/caliper-defect-missing-edge.png",
+  "groundTruth": {
+    "found": false
+  }
+}

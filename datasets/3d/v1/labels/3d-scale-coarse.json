@@ -1,0 +1,17 @@
+{
+  "sampleId": "3d-scale-coarse",
+  "condition": "scale",
+  "nodeType": "image.depthScale",
+  "image": "images/3d-scale-coarse.png",
+  "groundTruth": {
+    "mmPerCount": 0.01,
+    "mmPerPixel": 0.4,
+    "baseHeightMm": 10.0,
+    "expectedHeightMm": 8.0,
+    "expectedVolumeMm3": 21504.0,
+    "expectedMissingRate": 0.0,
+    "maxHeightErrorMm": 0.2,
+    "maxVolumeErrorRatio": 0.05,
+    "maxMissingRate": 0.02
+  }
+}

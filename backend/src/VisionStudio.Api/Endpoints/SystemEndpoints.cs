@@ -150,7 +150,17 @@ public static class SystemEndpoints
                     busyWorkers = health.ScriptWorkerStatus.BusyWorkers,
                     restartCount = health.ScriptWorkerStatus.RestartCount,
                     circuitOpen = health.ScriptWorkerStatus.CircuitOpen
-                }
+                },
+                algorithmPackages = VisionStudio.Algorithms.Contracts.AlgorithmPackageRegistry.Default.ListStatuses()
+                    .Select(p => new
+                    {
+                        id = p.Id,
+                        tier = p.Tier.ToString(),
+                        state = p.State.ToString(),
+                        licensed = p.Licensed,
+                        requiresCommercialLicense = p.RequiresCommercialLicense,
+                        nativeVersion = p.NativeVersion
+                    })
             });
         }).RequireOperator("diagnostics.health", "diagnostics");
 

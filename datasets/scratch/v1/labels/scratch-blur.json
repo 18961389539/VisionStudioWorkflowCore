@@ -1,0 +1,12 @@
+{
+  "sampleId": "scratch-blur",
+  "condition": "blur",
+  "nodeType": "defect.scratch",
+  "image": "images/scratch-blur.png",
+  "groundTruth": {
+    "isPositive": true,
+    "found": true,
+    "expectedCount": 1,
+    "minCount": 1
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "sampleId": "fit-good-line",
+  "condition": "good",
+  "nodeType": "measure.caliperLine",
+  "image": "images/fit-good-line.png",
+  "groundTruth": {
+    "found": true,
+    "centerX": 320.0,
+    "centerY": 240.0,
+    "angleDeg": 8.530765609948133,
+    "maxGeometryErrorPx": 1.25
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "datasetId": "3d-v1",
+  "category": "3d",
+  "version": "v1",
+  "title": "3D Depth Height, Volume & Point-Cloud Missing Rate Benchmark",
+  "description": "Validates 16-bit calibrated depth maps across step height error (mm), volume error ratio, and invalid/missing point-cloud pixel rate.",
+  "nodeTypes": [
+    "image.depthScale",
+    "calibration.handEye3D"
+  ],
+  "requiredConditions": [
+    "good",
+    "defect",
+    "boundary",
+    "illumination",
+    "blur",
+    "noise",
+    "scale",
+    "camera_lens"
+  ],
+  "metrics": [
+    "heightErrorMm",
+    "volumeErrorRatio",
+    "pointCloudMissingRate"
+  ]
+}

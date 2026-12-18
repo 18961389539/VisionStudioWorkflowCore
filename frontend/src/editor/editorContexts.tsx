@@ -43,6 +43,7 @@ export type EditorGraphValue = {
   createGroup: () => void;
   alignSelection: (mode: 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom') => void;
   autoLayout?: () => void;
+  replaceNodes?: (nodeIds: string[], targetType: string) => boolean;
   fitView: (options?: FitViewOptions) => Promise<boolean>;
   flowAreaRef: RefObject<HTMLDivElement | null>;
   onDrop: (event: React.DragEvent) => void;
@@ -89,6 +90,10 @@ export type EditorLayoutValue = {
   setImagePreviewOpen: (value: boolean | ((open: boolean) => boolean)) => void;
   themeMode: 'light' | 'dark';
   locale: string;
+  editorPersona?: 'engineer' | 'operator';
+  readOnlyRun?: boolean;
+  canvasLocked?: boolean;
+  batchReplaceTick?: number;
 };
 
 import type { OnboardingProgress } from '../hooks/useOnboardingProgress';

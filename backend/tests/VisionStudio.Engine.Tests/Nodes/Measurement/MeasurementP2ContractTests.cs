@@ -860,7 +860,7 @@ public sealed class MeasurementP2ContractTests
         };
         var rejected = await Run(new CircleSpacingNode(), inputs, new { zeroRadiusPolicy = "reject", minGap = 1 });
         Assert.False(rejected.Outputs["gapValid"].Require<bool>("gapValid"));
-        Assert.True(double.IsNaN(rejected.Outputs["gap"].Require<double>("gap")));
+        Assert.False(rejected.Outputs.ContainsKey("gap"));
         Assert.Equal("gap-undefined", rejected.Outputs["reason"].Require<string>("reason"));
 
         var allowed = await Run(new CircleSpacingNode(), inputs, new { zeroRadiusPolicy = "allowPointCircle", minGap = 1 });

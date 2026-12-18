@@ -1,0 +1,10 @@
+{
+  "sampleId": "cal-board-scale",
+  "condition": "scale",
+  "nodeType": "calibration.charuco",
+  "image": "images/cal-board-scale.png",
+  "groundTruth": {
+    "expectFound": true,
+    "minCorners": 18
+  }
+}

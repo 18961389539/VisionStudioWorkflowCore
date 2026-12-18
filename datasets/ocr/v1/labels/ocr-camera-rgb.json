@@ -1,0 +1,11 @@
+{
+  "sampleId": "ocr-camera-rgb",
+  "condition": "camera_lens",
+  "nodeType": "recognition.ppocr",
+  "image": "images/ocr-camera-rgb.png",
+  "groundTruth": {
+    "expectedText": "LOT 20261203\nSN 006731\nSTATUS PASS",
+    "minCharAccuracy": 0.9,
+    "expectExactLine": false
+  }
+}

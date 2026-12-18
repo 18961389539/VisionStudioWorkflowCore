@@ -75,19 +75,24 @@ public sealed class BatchLThinNodeTests
     }
 
     [Fact]
-    public async Task J4TcpCompensation_RadiansUseTheSameDirectionAndRequireCalibration()
+    public async Task J4TcpCompensation_RejectsNonDegreeAngleUnitAndRequiresCalibration()
     {
         var node = new J4TcpCompensationNode();
-        var target = new VisionRobotTarget2D(10, 20, Math.PI / 6, "RobotBase", "mm", "ABB", "EyeToHand");
+        var target = new VisionRobotTarget2D(10, 20, 30, "RobotBase", "mm", "ABB", "EyeToHand");
         var forward = await node.ExecuteAsync(
             Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
-            Def("robot.j4TcpCompensation", "{\"angleUnit\":\"rad\",\"angleZeroOffsetDeg\":0.5235987755982988,\"tcpOffsetX\":5,\"calibrationAsset\":\"rad-cal\",\"calibrationVersion\":\"2\"}"),
+            Def("robot.j4TcpCompensation", "{\"angleUnit\":\"deg\",\"angleZeroOffsetDeg\":30,\"tcpOffsetX\":5,\"calibrationAsset\":\"deg-cal\",\"calibrationVersion\":\"2\"}"),
             CancellationToken.None);
         // desired 30 deg + zero 30 deg => 60 deg command; the output target is the pivot command.
         Assert.Equal(60d, (double)forward.Outputs["r"].Value!, 6);
         Assert.Equal(60d, ((VisionRobotTarget2D)forward.Outputs["target"].Value!).RDeg, 6);
         Assert.Equal("bound", (string)forward.Outputs["calibrationStatus"].Value!);
         Assert.False(string.IsNullOrWhiteSpace((string)forward.Outputs["calibrationFingerprint"].Value!));
+
+        var nonDegree = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await node.ExecuteAsync(Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),
+                Def("robot.j4TcpCompensation", "{\"angleUnit\":\"rad\",\"angleZeroOffsetDeg\":0.5}"), CancellationToken.None));
+        Assert.Contains("unifiedAngleUnit", nonDegree.Message);
 
         var missing = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await node.ExecuteAsync(Ctx(new() { ["target"] = VisionValue.RobotTarget(target) }),

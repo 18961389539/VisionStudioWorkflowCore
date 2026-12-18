@@ -20,15 +20,18 @@
     <!-- 图像基础类型与算法内核下沉为独立程序集：引擎引用它们，它们不引用引擎。
          这条单向边由 Engine.Tests/Contracts/AssemblyBoundaryTests 守护。 -->
     <ProjectReference Include="..\VisionStudio.Imaging\VisionStudio.Imaging.csproj" />
-    <ProjectReference Include="..\VisionStudio.Algorithms\VisionStudio.Algorithms.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.Contracts\VisionStudio.Algorithms.Contracts.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.OpenCv\VisionStudio.Algorithms.OpenCv.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.JLVision\VisionStudio.Algorithms.JLVision.csproj" Condition="'$(VisionLinuxX64)' != 'true'" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.JLVision\VisionStudio.Algorithms.JLVision.csproj" IncludeAssets="compile" ExcludeAssets="runtime" Condition="'$(VisionLinuxX64)' == 'true'" />
     <ProjectReference Include="..\VisionStudio.Scripting\VisionStudio.Scripting.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="OpenCvSharp5" />
     <PackageReference Include="OpenCvSharp5.official.runtime.linux-x64" Condition="'$(VisionLinuxX64)' == 'true'" />
     <PackageReference Include="OpenCvSharp5.runtime.win" Condition="'$(VisionLinuxX64)' != 'true'" />
-    <PackageReference Include="JLVisionLib" />
-    <PackageReference Include="Microsoft.ML.OnnxRuntime" />
+    <PackageReference Include="JLVisionLib" Condition="'$(VisionLinuxX64)' != 'true'" />
+    <PackageReference Include="JLVisionLib" IncludeAssets="compile" ExcludeAssets="runtime" Condition="'$(VisionLinuxX64)' == 'true'" />
     <PackageReference Include="System.Numerics.Tensors" />
     <PackageReference Include="WorkflowCore" />
     <PackageReference Include="WorkflowCore.DSL" />
@@ -40,6 +43,5 @@
     <PackageReference Include="System.IO.Ports" />
     <PackageReference Include="ZXing.Net" />
     <PackageReference Include="ZXingCpp" />
-    <PackageReference Include="TesseractOCR" />
   </ItemGroup>
 </Project>

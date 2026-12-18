@@ -19,16 +19,41 @@ public static class CoordinateValidation
     }
     public static VisionCoordinatePoint2D RequireFinitePoint(VisionCoordinatePoint2D point, string name)
     {
-        RequireFinite(point.X, name + ".x"); RequireFinite(point.Y, name + ".y");
+        RequireFinite(point.X, name + ".x"); RequireFinite(point.Y, name + ".y"); RequireFinite(point.Z, name + ".z");
         RequireFrame(point.Frame, name + ".frame"); RequireUnit(point.Unit, name + ".unit");
+        RequireCoordinateMetadata(point.Timestamp, point.Valid, point.Uncertainty, name);
         return point;
     }
     public static VisionCoordinatePose2D RequireFinitePose(VisionCoordinatePose2D pose, string name)
     {
-        RequireFinite(pose.X, name + ".x"); RequireFinite(pose.Y, name + ".y"); RequireFinite(pose.ThetaDeg, name + ".thetaDeg");
+        RequireFinite(pose.X, name + ".x"); RequireFinite(pose.Y, name + ".y"); RequireFinite(pose.Z, name + ".z"); RequireFinite(pose.ThetaDeg, name + ".thetaDeg");
         RequireFrame(pose.Frame, name + ".frame"); RequireUnit(pose.Unit, name + ".unit");
+        RequireCoordinateMetadata(pose.Timestamp, pose.Valid, pose.Uncertainty, name);
         return pose;
     }
+    public static VisionCoordinatePoint3D RequireFinitePoint3D(VisionCoordinatePoint3D point, string name)
+    {
+        RequireFinite(point.X, name + ".x"); RequireFinite(point.Y, name + ".y"); RequireFinite(point.Z, name + ".z");
+        RequireFrame(point.Frame, name + ".frame"); RequireUnit(point.Unit, name + ".unit");
+        RequireCoordinateMetadata(point.Timestamp, point.Valid, point.Uncertainty, name);
+        return point;
+    }
+
+    /// <summary>Validate the metadata shared by every coordinate value.</summary>
+    public static void RequireCoordinateMetadata(DateTimeOffset? timestamp, bool valid, VisionCoordinateUncertainty? uncertainty, string name)
+    {
+        if (timestamp is { } ts && ts.Offset != TimeSpan.Zero)
+            throw new InvalidOperationException($"{name}.timestamp must be UTC (offset 00:00), got '{ts:o}'.");
+        if (uncertainty is { } u)
+            VisionCoordinateUncertainty.RequireWellFormed(u, name);
+        // valid=false is informational: a consumer decides whether to reject it. It must never be
+        // silently converted to true by a transform or serialization round-trip.
+        _ = valid;
+    }
+
+    /// <summary>Validate and require an active (valid=true) unified coordinate for geometry consumption.</summary>
+    public static VisionCoordinate RequireActiveCoordinate(VisionCoordinate coordinate, string name)
+        => coordinate.RequireWellFormed(name);
     public static string RequireFrame(string? value, string name)
     {
         if (string.IsNullOrWhiteSpace(value)) throw new InvalidOperationException($"{name} must name a coordinate frame (non-empty).");
@@ -43,6 +68,29 @@ public static class CoordinateValidation
         if (allowed.Length > 0 && !allowed.Any(u => u.Equals(trimmed, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException($"{name} unit '{trimmed}' is not supported here; allowed: {string.Join(", ", allowed)}.");
         return trimmed;
+    }
+
+    public static string RequireMechanicalUnit(string? value, string name)
+        => RequireUnit(value, name, "mm", "cm", "m", "um", "in");
+
+    public static string RequirePixelOrMechanicalUnit(string? value, string name)
+        => RequireUnit(value, name, "px", "mm", "cm", "m", "um", "in");
+
+    /// <summary>
+    /// Reject contradictory frame/unit combinations so nodes cannot implicitly treat pixel numbers as
+    /// mechanical coordinates or stamp uncalibrated pixels as robot/world coordinates.
+    /// </summary>
+    public static void RequireFrameAndUnitConsistent(string frame, string unit, string operation)
+    {
+        var checkedFrame = RequireFrame(frame, operation + ".frame");
+        var checkedUnit = RequirePixelOrMechanicalUnit(unit, operation + ".unit");
+        if (VisionCoordinateConventions.IsKnownImageFrameName(checkedFrame) && !VisionCoordinateConventions.IsPixelUnit(checkedUnit))
+            throw new InvalidOperationException(
+                $"{operation}.implicitCoordinateGuess: image coordinate frame '{checkedFrame}' must use pixel unit 'px', got '{checkedUnit}'. " +
+                "Apply a calibration transform to move from image pixels to world/mechanical coordinates.");
+        if (VisionCoordinateConventions.IsKnownRobotFrameName(checkedFrame) && VisionCoordinateConventions.IsPixelUnit(checkedUnit))
+            throw new InvalidOperationException(
+                $"{operation}.implicitCoordinateGuess: robot coordinate frame '{checkedFrame}' must use a mechanical unit (such as 'mm'), not 'px'.");
     }
     public static string RequireNonEmpty(string? value, string name)
     {
@@ -114,7 +162,7 @@ public static class CoordinateValidation
     {
         var payload = new Dictionary<string, object?> { ["node"] = nodeType, ["valid"] = true };
         foreach (var (key, value) in fields)
-            payload[key] = value is double d ? (double.IsFinite(d) ? Math.Round(d, 6) : d.ToString()) : value;
+            payload[key] = value is double d ? (double.IsFinite(d) ? Math.Round(d, 6) : null) : value;
         return JsonSerializer.Serialize(payload);
     }
 }

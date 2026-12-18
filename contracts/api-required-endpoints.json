@@ -222,6 +222,14 @@
       "method": "get"
     },
     {
+      "path": "/api/observability/field",
+      "method": "get"
+    },
+    {
+      "path": "/api/observability/traces/{runId}",
+      "method": "get"
+    },
+    {
       "path": "/api/diagnostics/assets",
       "method": "get"
     },
@@ -687,6 +695,30 @@
     },
     {
       "path": "/api/investigations/{id}/verification-evidence",
+      "method": "post"
+    },
+    {
+      "path": "/api/catalog/contracts",
+      "method": "get"
+    },
+    {
+      "path": "/api/catalog/contracts/{nodeType}",
+      "method": "get"
+    },
+    {
+      "path": "/api/upgrade/preflight",
+      "method": "post"
+    },
+    {
+      "path": "/api/upgrade/reports",
+      "method": "get"
+    },
+    {
+      "path": "/api/upgrade/reports/{bundleId}",
+      "method": "get"
+    },
+    {
+      "path": "/api/workflows/migrate-contracts",
       "method": "post"
     }
   ]

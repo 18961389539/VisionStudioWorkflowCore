@@ -1,3 +1,5 @@
+using VisionStudio.Engine.Runtime;
+
 namespace VisionStudio.Engine;
 
 public enum NodeExecutionPhase
@@ -23,7 +25,18 @@ public sealed record NodeRunReport(
     IReadOnlyDictionary<string, VisionValueSnapshot>? Outputs = null,
     long ExecutionSequence = 0,
     double StartOffsetMs = 0,
-    double EndOffsetMs = 0);
+    double EndOffsetMs = 0)
+{
+    /// <summary>一次节点执行的稳定身份：<c>{RunId}:{NodeId}:{ExecutionSequence}</c>。</summary>
+    public string? NodeExecutionId { get; init; }
+    public string? RecipeVersion { get; init; }
+    public string? FrameId { get; init; }
+    public long? DeviceTimestampNs { get; init; }
+    public DateTimeOffset? HostTimestamp { get; init; }
+    public string? AlgorithmBackend { get; init; }
+    public long? MemoryBeforeBytes { get; init; }
+    public long? MemoryAfterBytes { get; init; }
+}
 
 public enum DebugRunMode
 {
@@ -75,6 +88,12 @@ public sealed record VisionRunOptions(
     /// mock mode while unlisted side-effect nodes still require AllowSideEffects.
     /// </summary>
     public IReadOnlyList<string>? DryRunNodeIds { get; init; } = null;
+
+    /// <summary>本周期的配方版本、帧号和设备时钟。为空时报告里这些字段留空。</summary>
+    public ExecutionTraceContext? Trace { get; init; }
+
+    /// <summary>本周期的队列、超时、内存和并行度。为空时不额外收紧。</summary>
+    public RealtimeResourcePolicy? Realtime { get; init; }
 }
 
 public sealed record ControlFlowDecision(
@@ -144,6 +163,13 @@ public sealed record WorkflowRunResult(
 
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<RunCaliperEdgeDiagnostic>? CaliperEdgeDiagnostics { get; init; }
+
+    public string? RecipeVersion { get; init; }
+    public string? FrameId { get; init; }
+    public long? DeviceTimestampNs { get; init; }
+    public DateTimeOffset? HostTimestamp { get; init; }
+    public long? MemoryBeforeBytes { get; init; }
+    public long? MemoryAfterBytes { get; init; }
 }
 
 /// <summary>Structured run failure codes carried by <see cref="WorkflowRunResult.ErrorCode"/>.</summary>
@@ -155,6 +181,10 @@ public static class VisionRunErrorCodes
     /// <summary>单个节点超出自身 <c>__timeoutMs</c> 预算。与整轮 <see cref="Timeout"/> 区分，便于直接定位节点。</summary>
     public const string NodeTimeout = "node_timeout";
     public const string RuntimeError = "runtime_error";
+    public const string MemoryBudget = "memory_budget";
+    public const string DiskSpace = "disk_space";
+    public const string Backpressure = "backpressure";
+    public const string FrameDropped = "frame_dropped";
 }
 
 public sealed record DebugRunRequest(WorkflowDefinition Workflow, VisionRunOptions Options);

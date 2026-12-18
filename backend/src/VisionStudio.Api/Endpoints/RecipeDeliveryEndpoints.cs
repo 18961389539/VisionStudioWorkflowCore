@@ -24,7 +24,8 @@ public static class RecipeDeliveryEndpoints
             var id = Guid.NewGuid().ToString("N");
             AuditContext.SetTarget(http, id);
             return Results.Ok(await rollout.SendAsync(id, request, ct));
-        }).Produces<RecipeRolloutBatch>().RequireEngineer("production.recipe-rollout.send", "production");
+        }).Produces<RecipeRolloutBatch>().RequireProcessEdit("production.recipe-rollout.send", "production")
+          .WithCriticalAction(CriticalActionCatalog.ProductionRecipeSwitch);
 
         app.MapGet("/api/production/recipe-deliveries", async (JobStore jobs, CancellationToken ct) =>
             Results.Ok(await jobs.ListRecipeDeliveriesAsync(ct)))
@@ -56,7 +57,8 @@ public static class RecipeDeliveryEndpoints
             return await JobEndpoints.PublishVersionAsync(receipt.JobId, receipt.LocalVersion, request.AcknowledgeMaturityNodes,
                 request.ExpectedUpdatedAt, http, jobs, compiler, modules, dependencies, ct);
         }).Produces<JobDescriptor>().Produces<NodeMaturityGate.AcknowledgementRequired>(StatusCodes.Status409Conflict)
-            .RequireEngineer("production.recipe-delivery.publish", "production");
+            .RequireProcessEdit("production.recipe-delivery.publish", "production")
+            .WithCriticalAction(CriticalActionCatalog.RecipePublish);
 
         return app;
     }

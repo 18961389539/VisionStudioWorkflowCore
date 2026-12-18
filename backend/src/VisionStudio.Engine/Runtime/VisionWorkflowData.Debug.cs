@@ -14,6 +14,8 @@ public sealed partial class VisionWorkflowData
     public string? HaltNodeId { get; private set; }
     public string? HaltReason { get; private set; }
     public bool ReportStartReached { get; private set; }
+    public ExecutionTraceContext? Trace { get; private set; }
+    public RealtimeResourcePolicy? Realtime { get; private set; }
 
     public void Configure(VisionRunOptions? options)
     {
@@ -30,6 +32,8 @@ public sealed partial class VisionWorkflowData
         CaptureNodeImages = options.CaptureNodeImages;
         _progressObserver = options.ProgressObserver;
         _completedNodeCount = 0;
+        Trace = options.Trace;
+        Realtime = options.Realtime;
     }
 
     public void ConfigureSideEffectGuard(

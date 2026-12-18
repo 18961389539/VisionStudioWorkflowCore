@@ -6,7 +6,7 @@
   },
   "servers": [
     {
-      "url": "http://127.0.0.1:64430/"
+      "url": "http://127.0.0.1:53389/"
     }
   ],
   "paths": {
@@ -510,6 +510,156 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuditChainVerification"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/critical-actions/approvals": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CriticalActionApprovalDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/critical-actions/approvals/{id}": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CriticalActionApprovalDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/critical-actions/approvals/{id}/approve": {
+      "post": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApproveCriticalActionRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CriticalActionApprovalDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/critical-actions/approvals/{id}/reject": {
+      "post": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApproveCriticalActionRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CriticalActionApprovalDto"
                 }
               }
             }
@@ -1220,6 +1370,95 @@
         }
       }
     },
+    "/api/plugin-assembly-allowlist": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PluginAssemblyAllowEntry"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginAssemblyAllowRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginAssemblyAllowEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          }
+        }
+      }
+    },
+    "/api/plugin-assembly-allowlist/{pluginId}/{assemblySha256}": {
+      "delete": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "parameters": [
+          {
+            "name": "pluginId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assemblySha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/diagnostics/summary": {
       "get": {
         "tags": [
@@ -1405,6 +1644,68 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/observability/field": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "parameters": [
+          {
+            "name": "take",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldObservabilityReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/observability/traces/{runId}": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultTraceChain"
+                }
+              }
+            }
           }
         }
       }
@@ -9250,6 +9551,60 @@
         }
       }
     },
+    "/api/workflows/legacy-nodes": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyNodeMigrationReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/legacy-nodes/migrate": {
+      "post": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LegacyNodeMigrateRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyNodeMigrationReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workflows/{id}": {
       "put": {
         "tags": [
@@ -9364,6 +9719,178 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/catalog/contracts": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodeContractMetadata"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/catalog/contracts/{nodeType}": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "parameters": [
+          {
+            "name": "nodeType",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeContractMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/upgrade/preflight": {
+      "post": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UpgradePreflightRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradePreflightBundle"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/upgrade/reports": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UpgradePreflightSummary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/upgrade/reports/{bundleId}": {
+      "get": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "parameters": [
+          {
+            "name": "bundleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradePreflightBundle"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/migrate-contracts": {
+      "post": {
+        "tags": [
+          "VisionStudio.Api"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ContractMigrationExecutionRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMigrationExecutionResult"
+                }
+              }
+            }
           }
         }
       }
@@ -11989,6 +12516,20 @@
           }
         }
       },
+      "ApproveCriticalActionRequest": {
+        "required": [
+          "note"
+        ],
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "AssetEventEnvelope": {
         "required": [
           "eventId",
@@ -12297,6 +12838,13 @@
           }
         }
       },
+      "BackpressureMode": {
+        "enum": [
+          "Block",
+          "Reject",
+          "Drop"
+        ]
+      },
       "BootstrapAdminRequest": {
         "required": [
           "username",
@@ -12470,39 +13018,63 @@
             "format": "int32",
             "default": 0
           },
-          "heldOutPairIndices": { "type": "string", "default": "" },
-          "excludedPairIndices": { "type": "string", "default": "" },
+          "heldOutPairIndices": {
+            "type": "string",
+            "default": ""
+          },
+          "excludedPairIndices": {
+            "type": "string",
+            "default": ""
+          },
           "maxSyncTimeDelta": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
-            "type": ["number", "string"],
+            "type": [
+              "number",
+              "string"
+            ],
             "format": "double",
             "default": 0
           },
           "maxFrameDelta": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": ["integer", "string"],
+            "type": [
+              "integer",
+              "string"
+            ],
             "format": "int32",
             "default": 0
           },
           "maxHeldOutReprojectionPx": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
-            "type": ["number", "string"],
+            "type": [
+              "number",
+              "string"
+            ],
             "format": "double",
             "default": 0
           },
           "maxHeldOutScaleDeviation": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
-            "type": ["number", "string"],
+            "type": [
+              "number",
+              "string"
+            ],
             "format": "double",
             "default": 0
           },
           "minSupportRatio": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
-            "type": ["number", "string"],
+            "type": [
+              "number",
+              "string"
+            ],
             "format": "double",
             "default": 0.5
           },
-          "rejectMinoritySupport": { "type": "boolean", "default": false }
+          "rejectMinoritySupport": {
+            "type": "boolean",
+            "default": false
+          }
         }
       },
       "CalibrationGridCaptureRequest": {
@@ -12966,6 +13538,72 @@
           },
           "snapshotHash": {
             "type": "string"
+          }
+        }
+      },
+      "CalibrationScaleCheckPair": {
+        "required": [
+          "index",
+          "imageAx",
+          "imageAy",
+          "imageBx",
+          "imageBy",
+          "knownLength",
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "index": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "imageAx": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "imageAy": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "imageBx": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "imageBy": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "knownLength": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
           }
         }
       },
@@ -13529,57 +14167,6 @@
           }
         }
       },
-      "CalibrationScaleCheckPair": {
-        "required": [
-          "index",
-          "imageAx",
-          "imageAy",
-          "imageBx",
-          "imageBy",
-          "knownLength",
-          "enabled"
-        ],
-        "type": "object",
-        "properties": {
-          "index": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": ["integer", "string"],
-            "format": "int32"
-          },
-          "imageAx": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "imageAy": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "imageBx": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "imageBy": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "knownLength": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "enabled": { "type": "boolean", "default": true }
-        }
-      },
-      "PlanarScaleCheckSample": {
-        "required": ["index", "knownLength", "predictedLength", "scaleRatio", "lengthError", "relativeError", "independent", "reason"],
-        "type": "object",
-        "properties": {
-          "index": { "pattern": "^-?(?:0|[1-9]\\d*)$", "type": ["integer", "string"], "format": "int32" },
-          "knownLength": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "predictedLength": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "scaleRatio": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "lengthError": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "relativeError": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["number", "string"], "format": "double" },
-          "independent": { "type": "boolean" },
-          "reason": { "type": "string" }
-        }
-      },
-      "PlanarScaleCheckReport": {
-        "required": ["independentCount", "reusedFitCount", "maxRelativeError", "rmsRelativeError", "worstIndex", "samples"],
-        "type": "object",
-        "properties": {
-          "independentCount": { "pattern": "^-?(?:0|[1-9]\\d*)$", "type": ["integer", "string"], "format": "int32" },
-          "reusedFitCount": { "pattern": "^-?(?:0|[1-9]\\d*)$", "type": ["integer", "string"], "format": "int32" },
-          "maxRelativeError": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["null", "number", "string"], "format": "double" },
-          "rmsRelativeError": { "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$", "type": ["null", "number", "string"], "format": "double" },
-          "worstIndex": { "pattern": "^-?(?:0|[1-9]\\d*)$", "type": ["null", "integer", "string"], "format": "int32" },
-          "samples": { "type": "array", "items": { "$ref": "#/components/schemas/PlanarScaleCheckSample" } }
-        }
-      },
       "CalibrationWorkspaceResult": {
         "required": [
           "transform",
@@ -13668,8 +14255,12 @@
           },
           "scaleCheck": {
             "oneOf": [
-              { "type": "null" },
-              { "$ref": "#/components/schemas/PlanarScaleCheckReport" }
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlanarScaleCheckReport"
+              }
             ]
           }
         }
@@ -17122,6 +17713,200 @@
           }
         }
       },
+      "ConfigDiffReport": {
+        "required": [
+          "generatedAt",
+          "totalDiffEntries",
+          "parameterChangeCount",
+          "portChangeCount",
+          "defaultChangeCount",
+          "unitChangeCount",
+          "coordinateChangeCount",
+          "backendChangeCount",
+          "nodeDiffs",
+          "fieldAssetBaseline"
+        ],
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "totalDiffEntries": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "parameterChangeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "portChangeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "defaultChangeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "unitChangeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "coordinateChangeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "backendChangeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "nodeDiffs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeContractDiffEntry"
+            }
+          },
+          "fieldAssetBaseline": {
+            "$ref": "#/components/schemas/FieldAssetBaseline"
+          }
+        }
+      },
+      "ContractMigrationExecutionRequest": {
+        "required": [
+          "write",
+          "createRollbackPoint",
+          "includeArtifactsInRollback"
+        ],
+        "type": "object",
+        "properties": {
+          "write": {
+            "type": "boolean",
+            "default": false
+          },
+          "createRollbackPoint": {
+            "type": "boolean",
+            "default": true
+          },
+          "includeArtifactsInRollback": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "ContractMigrationExecutionResult": {
+        "required": [
+          "written",
+          "rollbackBackupId",
+          "workflowDocumentsScanned",
+          "workflowDocumentsMigrated",
+          "workflowDocumentsBlocked",
+          "nodesMigrated",
+          "workflowRecords",
+          "immutableJobAndModuleRecords",
+          "blockingReasons",
+          "errors",
+          "note"
+        ],
+        "type": "object",
+        "properties": {
+          "written": {
+            "type": "boolean"
+          },
+          "rollbackBackupId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "workflowDocumentsScanned": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "workflowDocumentsMigrated": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "workflowDocumentsBlocked": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "nodesMigrated": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "workflowRecords": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNodeMigrationRecord"
+            }
+          },
+          "immutableJobAndModuleRecords": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNodeMigrationRecord"
+            }
+          },
+          "blockingReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MigrationBlockingReason"
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
       "ControlFlowDecision": {
         "required": [
           "nodeId",
@@ -17621,6 +18406,90 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "CriticalActionApprovalDto": {
+        "required": [
+          "id",
+          "actionId",
+          "target",
+          "payloadSha256",
+          "summary",
+          "requestedBy",
+          "requestedByUserId",
+          "requestedAt",
+          "status",
+          "decidedBy",
+          "decidedAt",
+          "note",
+          "consumedBy",
+          "consumedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "actionId": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "payloadSha256": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "requestedBy": {
+            "type": "string"
+          },
+          "requestedByUserId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "requestedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "decidedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "decidedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "consumedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "consumedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -18737,6 +19606,39 @@
           }
         }
       },
+      "ExecutionTraceContext": {
+        "type": "object",
+        "properties": {
+          "recipeVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "frameId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "deviceTimestampNs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "hostTimestamp": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "ExpandWorkflowModulesRequest": {
         "required": [
           "workflow"
@@ -19161,6 +20063,797 @@
           }
         }
       },
+      "FieldAssetBaseline": {
+        "required": [
+          "savedWorkflowCount",
+          "jobCount",
+          "jobVersionCount",
+          "moduleCount",
+          "resultRecordCount",
+          "validationRunCount",
+          "calibrationAssetCount",
+          "cameraCount",
+          "cameraFeatureProfileCount",
+          "cameraSyncGroupCount",
+          "runTraceCount",
+          "robotTraceFileCount",
+          "pluginCount",
+          "siteConfigPresent"
+        ],
+        "type": "object",
+        "properties": {
+          "savedWorkflowCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "jobCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "jobVersionCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "moduleCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "resultRecordCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "validationRunCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "calibrationAssetCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "cameraCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "cameraFeatureProfileCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "cameraSyncGroupCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "runTraceCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "robotTraceFileCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "pluginCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "siteConfigPresent": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FieldBackendCount": {
+        "required": [
+          "backend",
+          "executions"
+        ],
+        "type": "object",
+        "properties": {
+          "backend": {
+            "type": "string"
+          },
+          "executions": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "FieldDataProtectionEntry": {
+        "required": [
+          "category",
+          "label",
+          "recordCount",
+          "protectedByRollback",
+          "storageLocation",
+          "integrityStatus",
+          "notes"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "recordCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "protectedByRollback": {
+            "type": "boolean"
+          },
+          "storageLocation": {
+            "type": "string"
+          },
+          "integrityStatus": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      },
+      "FieldExecutionSummary": {
+        "required": [
+          "runId",
+          "startedAt",
+          "source",
+          "jobId",
+          "jobVersion",
+          "workflowId",
+          "workflowName",
+          "executionStatus",
+          "disposition",
+          "totalDurationMs",
+          "nodeCount",
+          "errorCode",
+          "error"
+        ],
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "jobVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "workflowId": {
+            "type": "string"
+          },
+          "workflowName": {
+            "type": "string"
+          },
+          "executionStatus": {
+            "type": "string"
+          },
+          "disposition": {
+            "type": "string"
+          },
+          "totalDurationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "nodeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "FieldFailureSummary": {
+        "required": [
+          "runId",
+          "startedAt",
+          "workflowName",
+          "disposition",
+          "executionStatus",
+          "errorCode",
+          "error",
+          "jobId",
+          "jobVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "workflowName": {
+            "type": "string"
+          },
+          "disposition": {
+            "type": "string"
+          },
+          "executionStatus": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "jobId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "jobVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "FieldNodeDurationRank": {
+        "required": [
+          "nodeType",
+          "samples",
+          "p50Ms",
+          "p95Ms",
+          "maxMs",
+          "timeoutCount",
+          "executions",
+          "failures",
+          "lastDurationMs"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeType": {
+            "type": "string"
+          },
+          "samples": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "p50Ms": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "p95Ms": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "maxMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "timeoutCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "executions": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "failures": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "lastDurationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "FieldObservabilityReport": {
+        "required": [
+          "sampledAt",
+          "runtime",
+          "lastFailure",
+          "recentExecutions",
+          "deviceReconnects",
+          "nodeDurationRanking",
+          "recipeChanges",
+          "resources",
+          "algorithmBackends",
+          "quality",
+          "signals"
+        ],
+        "type": "object",
+        "properties": {
+          "sampledAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/FieldRuntimeStatus"
+          },
+          "lastFailure": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FieldFailureSummary"
+              }
+            ]
+          },
+          "recentExecutions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldExecutionSummary"
+            }
+          },
+          "deviceReconnects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldReconnectRecord"
+            }
+          },
+          "nodeDurationRanking": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldNodeDurationRank"
+            }
+          },
+          "recipeChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldRecipeChange"
+            }
+          },
+          "resources": {
+            "$ref": "#/components/schemas/ObservabilitySample"
+          },
+          "algorithmBackends": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldBackendCount"
+            }
+          },
+          "quality": {
+            "$ref": "#/components/schemas/FieldQualityCounts"
+          },
+          "signals": {
+            "$ref": "#/components/schemas/ObservabilitySignalSnapshot"
+          }
+        }
+      },
+      "FieldQualityCounts": {
+        "required": [
+          "falsePositivesSinceStart",
+          "manualReviewsSinceStart",
+          "persistedReviewCount",
+          "persistedNgCount",
+          "persistedErrorCount"
+        ],
+        "type": "object",
+        "properties": {
+          "falsePositivesSinceStart": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "manualReviewsSinceStart": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "persistedReviewCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "persistedNgCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "persistedErrorCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "FieldRecipeChange": {
+        "required": [
+          "sequence",
+          "jobId",
+          "version",
+          "action",
+          "at",
+          "dependencyManifestHash"
+        ],
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "version": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "action": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dependencyManifestHash": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "FieldReconnectRecord": {
+        "required": [
+          "at",
+          "kind",
+          "id",
+          "name",
+          "reconnectCount",
+          "delta",
+          "state",
+          "error"
+        ],
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reconnectCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "delta": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "FieldRuntimeStatus": {
+        "required": [
+          "state",
+          "jobId",
+          "lockedJobVersion",
+          "currentRunId",
+          "cycleCount",
+          "okCount",
+          "ngCount",
+          "errorCount",
+          "consecutiveFailures",
+          "lastDurationMs",
+          "lastDisposition",
+          "lastError",
+          "productionLocked",
+          "stationCount",
+          "connectedDevices",
+          "deviceCount",
+          "streamingCameras",
+          "cameraCount"
+        ],
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lockedJobVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "currentRunId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cycleCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "okCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "ngCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "errorCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "consecutiveFailures": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "lastDurationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "lastDisposition": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastError": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "productionLocked": {
+            "type": "boolean"
+          },
+          "stationCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "connectedDevices": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "deviceCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "streamingCameras": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "cameraCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "FileCameraRegistrationRequest": {
         "required": [
           "id"
@@ -19216,6 +20909,13 @@
             "type": "string"
           }
         }
+      },
+      "FrameDropPolicy": {
+        "enum": [
+          "None",
+          "DropOldest",
+          "DropNewest"
+        ]
       },
       "FrameResolveRequest": {
         "required": [
@@ -22021,6 +23721,165 @@
         }
       },
       "JsonElement": { },
+      "LegacyNodeMigrateRequest": {
+        "required": [
+          "write"
+        ],
+        "type": "object",
+        "properties": {
+          "write": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LegacyNodeMigrationReport": {
+        "required": [
+          "written",
+          "workflowDocumentsScanned",
+          "workflowDocumentsChanged",
+          "nodesRewritten",
+          "workflowReferences",
+          "jobReferences",
+          "moduleReferences",
+          "telemetry",
+          "errors",
+          "note"
+        ],
+        "type": "object",
+        "properties": {
+          "written": {
+            "type": "boolean"
+          },
+          "workflowDocumentsScanned": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "workflowDocumentsChanged": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "nodesRewritten": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "workflowReferences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyNodeReference"
+            }
+          },
+          "jobReferences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyNodeReference"
+            }
+          },
+          "moduleReferences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyNodeReference"
+            }
+          },
+          "telemetry": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyNodeUsage"
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "LegacyNodeReference": {
+        "required": [
+          "documentId",
+          "nodeId",
+          "legacyType",
+          "canonicalType"
+        ],
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "legacyType": {
+            "type": "string"
+          },
+          "canonicalType": {
+            "type": "string"
+          }
+        }
+      },
+      "LegacyNodeUsage": {
+        "required": [
+          "legacyType",
+          "canonicalType",
+          "loadCount",
+          "compileCount",
+          "lastSeenUtc",
+          "recentDocuments"
+        ],
+        "type": "object",
+        "properties": {
+          "legacyType": {
+            "type": "string"
+          },
+          "canonicalType": {
+            "type": "string"
+          },
+          "loadCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "compileCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "lastSeenUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "recentDocuments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "LinkRecipeValidationRequest": {
         "required": [
           "validationRunId"
@@ -23071,6 +24930,47 @@
           }
         }
       },
+      "MigrationBlockingReason": {
+        "required": [
+          "code",
+          "severity",
+          "documentId",
+          "nodeId",
+          "nodeType",
+          "message",
+          "remediation"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "documentId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "nodeType": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "remediation": {
+            "type": "string"
+          }
+        }
+      },
       "Modbus32BitOrder": {
         "enum": [
           "ABCD",
@@ -23308,6 +25208,27 @@
           "ExternalCall"
         ]
       },
+      "NodeAlgorithmBackendChange": {
+        "required": [
+          "fromBackend",
+          "toBackend"
+        ],
+        "type": "object",
+        "properties": {
+          "fromBackend": {
+            "type": "string"
+          },
+          "toBackend": {
+            "type": "string"
+          },
+          "impact": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "NodeCatalogItem": {
         "required": [
           "type",
@@ -23454,6 +25375,324 @@
           },
           "declaresRoiImageBindings": {
             "type": "boolean"
+          },
+          "parameterPresets": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ParameterPreset"
+            }
+          },
+          "contract": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeContractMetadata"
+              }
+            ]
+          }
+        }
+      },
+      "NodeConfigSnapshot": {
+        "required": [
+          "nodeId",
+          "beforeType",
+          "beforeSchemaVersion",
+          "beforeParameters",
+          "afterType",
+          "afterSchemaVersion",
+          "afterParameters",
+          "migrationRuleId",
+          "parameterChanges",
+          "portChanges",
+          "advisories"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "beforeType": {
+            "type": "string"
+          },
+          "beforeSchemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "beforeParameters": {
+            "type": "object",
+            "additionalProperties": { }
+          },
+          "afterType": {
+            "type": "string"
+          },
+          "afterSchemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "afterParameters": {
+            "type": "object",
+            "additionalProperties": { }
+          },
+          "migrationRuleId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "parameterChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeParameterDiff"
+            }
+          },
+          "portChanges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "advisories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "NodeContractDiffEntry": {
+        "required": [
+          "documentId",
+          "nodeId",
+          "beforeType",
+          "afterType",
+          "fromSchemaVersion",
+          "toSchemaVersion",
+          "parameterDiffs",
+          "portChanges",
+          "parameterDefaultChanges",
+          "unitChanges",
+          "coordinateSystemChanges",
+          "algorithmBackendChanges",
+          "platformVariance"
+        ],
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "beforeType": {
+            "type": "string"
+          },
+          "afterType": {
+            "type": "string"
+          },
+          "fromSchemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "toSchemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "parameterDiffs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeParameterDiff"
+            }
+          },
+          "portChanges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parameterDefaultChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeParameterDefaultChange"
+            }
+          },
+          "unitChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeUnitChange"
+            }
+          },
+          "coordinateSystemChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeCoordinateSystemChange"
+            }
+          },
+          "algorithmBackendChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeAlgorithmBackendChange"
+            }
+          },
+          "platformVariance": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodePlatformVarianceDeclaration"
+              }
+            ]
+          }
+        }
+      },
+      "NodeContractMetadata": {
+        "required": [
+          "nodeType",
+          "schemaVersion",
+          "inputPortVersion",
+          "outputPortVersion",
+          "minRuntimeVersion",
+          "algorithmBackend"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeType": {
+            "type": "string"
+          },
+          "schemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32",
+            "default": 1
+          },
+          "inputPortVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32",
+            "default": 1
+          },
+          "outputPortVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32",
+            "default": 1
+          },
+          "minRuntimeVersion": {
+            "type": "string",
+            "default": "0.63.0"
+          },
+          "algorithmBackend": {
+            "type": "string",
+            "default": "managed"
+          },
+          "parameterMigration": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "parameterDefaultChanges": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NodeParameterDefaultChange"
+            }
+          },
+          "unitChanges": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NodeUnitChange"
+            }
+          },
+          "coordinateSystemChanges": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NodeCoordinateSystemChange"
+            }
+          },
+          "algorithmBackendChanges": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NodeAlgorithmBackendChange"
+            }
+          },
+          "platformVariance": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodePlatformVarianceDeclaration"
+              }
+            ]
+          }
+        }
+      },
+      "NodeCoordinateSystemChange": {
+        "required": [
+          "scope",
+          "fromFrame",
+          "toFrame"
+        ],
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string"
+          },
+          "fromFrame": {
+            "type": "string"
+          },
+          "toFrame": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -23495,6 +25734,15 @@
               "object"
             ],
             "additionalProperties": { }
+          },
+          "schemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -23691,6 +25939,79 @@
         ],
         "default": "Stable"
       },
+      "NodeMigrationReport": {
+        "required": [
+          "generatedAt",
+          "written",
+          "totalNodesScanned",
+          "nodesNeedingMigration",
+          "nodesMigrated",
+          "nodesBlocked",
+          "documents",
+          "blockingReasons",
+          "legacyTelemetry"
+        ],
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "written": {
+            "type": "boolean"
+          },
+          "totalNodesScanned": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "nodesNeedingMigration": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "nodesMigrated": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "nodesBlocked": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNodeMigrationRecord"
+            }
+          },
+          "blockingReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MigrationBlockingReason"
+            }
+          },
+          "legacyTelemetry": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyNodeUsage"
+            }
+          }
+        }
+      },
       "NodeOutputFrameRule": {
         "required": [
           "source"
@@ -23741,6 +26062,72 @@
           "ImageOutputFrame",
           "OutputTransformTarget"
         ]
+      },
+      "NodeParameterDefaultChange": {
+        "required": [
+          "parameter",
+          "fromDefault",
+          "toDefault"
+        ],
+        "type": "object",
+        "properties": {
+          "parameter": {
+            "type": "string"
+          },
+          "fromDefault": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "toDefault": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "NodeParameterDiff": {
+        "required": [
+          "parameter",
+          "changeKind",
+          "beforeJson",
+          "afterJson"
+        ],
+        "type": "object",
+        "properties": {
+          "parameter": {
+            "type": "string"
+          },
+          "changeKind": {
+            "type": "string"
+          },
+          "beforeJson": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "afterJson": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
       },
       "NodePerformanceBaseline": {
         "required": [
@@ -23813,6 +26200,42 @@
           },
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "NodePlatformVarianceDeclaration": {
+        "required": [
+          "hasVariance",
+          "summary"
+        ],
+        "type": "object",
+        "properties": {
+          "hasVariance": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "windowsBehavior": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "linuxBehavior": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "maxToleranceDelta": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
           }
         }
       },
@@ -24026,6 +26449,64 @@
             ],
             "format": "double",
             "default": 0
+          },
+          "nodeExecutionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "recipeVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "frameId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "deviceTimestampNs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "hostTimestamp": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "algorithmBackend": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "memoryBeforeBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "memoryAfterBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -24263,6 +26744,31 @@
         ],
         "default": "None"
       },
+      "NodeUnitChange": {
+        "required": [
+          "target",
+          "fromUnit",
+          "toUnit"
+        ],
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "fromUnit": {
+            "type": "string"
+          },
+          "toUnit": {
+            "type": "string"
+          },
+          "conversionNote": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "NotificationCredentialRequest": {
         "required": [
           "name",
@@ -24331,6 +26837,382 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ObservabilityCameraSample": {
+        "required": [
+          "id",
+          "name",
+          "state",
+          "framesPerSecond",
+          "droppedFrames",
+          "framesPublished",
+          "reconnectCount",
+          "error"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "framesPerSecond": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "droppedFrames": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "framesPublished": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "reconnectCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ObservabilityDeviceSample": {
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "state",
+          "connected",
+          "reconnectCount",
+          "lastRoundTripMs",
+          "averageRoundTripMs",
+          "error"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "reconnectCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "lastRoundTripMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "averageRoundTripMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ObservabilitySample": {
+        "required": [
+          "sampledAt",
+          "memoryBytes",
+          "managedHeapBytes",
+          "sqliteWalBytes",
+          "diskFreeBytes",
+          "devices",
+          "cameras",
+          "workers"
+        ],
+        "type": "object",
+        "properties": {
+          "sampledAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "memoryBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "managedHeapBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "sqliteWalBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "diskFreeBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservabilityDeviceSample"
+            }
+          },
+          "cameras": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservabilityCameraSample"
+            }
+          },
+          "workers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservabilityWorkerSample"
+            }
+          }
+        }
+      },
+      "ObservabilitySignalSnapshot": {
+        "required": [
+          "workflows",
+          "nodeExecutions",
+          "nodeFailures",
+          "nodeLastDurationMs",
+          "algorithmBackends",
+          "recipePublishes",
+          "falsePositives",
+          "manualReviews",
+          "plcTransactions"
+        ],
+        "type": "object",
+        "properties": {
+          "workflows": {
+            "type": "object",
+            "additionalProperties": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          },
+          "nodeExecutions": {
+            "type": "object",
+            "additionalProperties": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          },
+          "nodeFailures": {
+            "type": "object",
+            "additionalProperties": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          },
+          "nodeLastDurationMs": {
+            "type": "object",
+            "additionalProperties": {
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double"
+            }
+          },
+          "algorithmBackends": {
+            "type": "object",
+            "additionalProperties": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          },
+          "recipePublishes": {
+            "type": "object",
+            "additionalProperties": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          },
+          "falsePositives": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "manualReviews": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "plcTransactions": {
+            "type": "object",
+            "additionalProperties": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "ObservabilityWorkerSample": {
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "busy",
+          "running",
+          "poolSize",
+          "restartCount",
+          "circuitOpen",
+          "workingSetBytes",
+          "lastError"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "busy": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "running": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "poolSize": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "restartCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "circuitOpen": {
+            "type": "boolean"
+          },
+          "workingSetBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "lastError": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -24823,6 +27705,30 @@
           }
         }
       },
+      "ParameterPreset": {
+        "required": [
+          "id",
+          "label",
+          "description",
+          "values"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": { }
+          }
+        }
+      },
       "ParameterTuningPreviewRequest": {
         "required": [
           "datasetId",
@@ -24955,6 +27861,198 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "PlanarScaleCheckReport": {
+        "required": [
+          "independentCount",
+          "reusedFitCount",
+          "maxRelativeError",
+          "rmsRelativeError",
+          "worstIndex",
+          "samples"
+        ],
+        "type": "object",
+        "properties": {
+          "independentCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "reusedFitCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "maxRelativeError": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "rmsRelativeError": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "worstIndex": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanarScaleCheckSample"
+            }
+          }
+        }
+      },
+      "PlanarScaleCheckSample": {
+        "required": [
+          "index",
+          "knownLength",
+          "predictedLength",
+          "scaleRatio",
+          "lengthError",
+          "relativeError",
+          "independent",
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "index": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "knownLength": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "predictedLength": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "scaleRatio": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "lengthError": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "relativeError": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "independent": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginAssemblyAllowEntry": {
+        "required": [
+          "pluginId",
+          "version",
+          "assemblySha256",
+          "addedBy",
+          "source",
+          "addedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "assemblySha256": {
+            "type": "string"
+          },
+          "addedBy": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "addedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PluginAssemblyAllowRequest": {
+        "required": [
+          "pluginId",
+          "version",
+          "assemblySha256",
+          "source"
+        ],
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "assemblySha256": {
+            "type": "string"
+          },
+          "source": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -25700,7 +28798,8 @@
           "publisherTrusted",
           "publisherThumbprint",
           "publisherSubject",
-          "warnings"
+          "warnings",
+          "assemblyAllowed"
         ],
         "type": "object",
         "properties": {
@@ -25775,6 +28874,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "assemblyAllowed": {
+            "type": "boolean",
+            "default": true
+          },
+          "assemblySha256": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -25825,7 +28934,8 @@
           "active",
           "pending",
           "restartRequired",
-          "packageFormat"
+          "packageFormat",
+          "installedBy"
         ],
         "type": "object",
         "properties": {
@@ -25883,6 +28993,10 @@
           },
           "packageFormat": {
             "type": "string"
+          },
+          "installedBy": {
+            "type": "string",
+            "default": "system"
           }
         }
       },
@@ -26210,6 +29324,12 @@
           },
           "busy": {
             "type": "boolean"
+          },
+          "runtimeDirectory": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -26291,7 +29411,11 @@
           "workerOutputEncode",
           "hostOutputDecode",
           "total",
-          "tools"
+          "tools",
+          "totalRequests",
+          "totalFailures",
+          "totalDurationMs",
+          "averageDurationMs"
         ],
         "type": "object",
         "properties": {
@@ -26425,6 +29549,42 @@
             "items": {
               "$ref": "#/components/schemas/PluginWorkerToolPerformanceProfile"
             }
+          },
+          "totalRequests": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64",
+            "default": 0
+          },
+          "totalFailures": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64",
+            "default": 0
+          },
+          "totalDurationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "default": 0
+          },
+          "averageDurationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "default": 0
           }
         }
       },
@@ -26447,7 +29607,11 @@
           "sharedMemoryTransfers",
           "imageTransport",
           "sharedMemoryThresholdBytes",
-          "workers"
+          "workers",
+          "totalCalls",
+          "totalFailures",
+          "totalDurationMs",
+          "averageDurationMs"
         ],
         "type": "object",
         "properties": {
@@ -26564,6 +29728,42 @@
             "items": {
               "$ref": "#/components/schemas/PluginWorkerInstanceStatus"
             }
+          },
+          "totalCalls": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64",
+            "default": 0
+          },
+          "totalFailures": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64",
+            "default": 0
+          },
+          "totalDurationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "default": 0
+          },
+          "averageDurationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "default": 0
           }
         }
       },
@@ -27228,6 +30428,16 @@
             ],
             "format": "int32",
             "default": 30000
+          },
+          "realtime": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RealtimeResourcePolicy"
+              }
+            ]
           }
         }
       },
@@ -28431,6 +31641,249 @@
           }
         }
       },
+      "RealtimeResourcePolicy": {
+        "required": [
+          "runTimeoutMs",
+          "defaultNodeTimeoutMs",
+          "maxQueueLength",
+          "backpressure",
+          "backpressureWaitMs",
+          "frameDrop",
+          "memoryBudgetBytes",
+          "maxParallelism",
+          "preserveResultOrder",
+          "cameraReconnectAttempts",
+          "cameraReconnectDelayMs",
+          "plcUnresponsiveTimeoutMs",
+          "plcRetryAttempts",
+          "minFreeDiskBytes"
+        ],
+        "type": "object",
+        "properties": {
+          "runTimeoutMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "defaultNodeTimeoutMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "maxQueueLength": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "backpressure": {
+            "$ref": "#/components/schemas/BackpressureMode"
+          },
+          "backpressureWaitMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "frameDrop": {
+            "$ref": "#/components/schemas/FrameDropPolicy"
+          },
+          "memoryBudgetBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "maxParallelism": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "preserveResultOrder": {
+            "type": "boolean"
+          },
+          "cameraReconnectAttempts": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "cameraReconnectDelayMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "plcUnresponsiveTimeoutMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "plcRetryAttempts": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "minFreeDiskBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "RecipeCompatibilityItem": {
+        "required": [
+          "documentId",
+          "documentKind",
+          "displayName",
+          "status",
+          "nodeCount",
+          "migratedNodeCount",
+          "blockingReasons",
+          "platformVarianceNodeTypes",
+          "warnings"
+        ],
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string"
+          },
+          "documentKind": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "nodeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "migratedNodeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "blockingReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MigrationBlockingReason"
+            }
+          },
+          "platformVarianceNodeTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "RecipeCompatibilityReport": {
+        "required": [
+          "generatedAt",
+          "runtimeVersion",
+          "catalogHash",
+          "totalDocumentsScanned",
+          "compatibleCount",
+          "needsMigrationCount",
+          "blockedCount",
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runtimeVersion": {
+            "type": "string"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "totalDocumentsScanned": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "compatibleCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "needsMigrationCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "blockedCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecipeCompatibilityItem"
+            }
+          }
+        }
+      },
       "RecipeDeliveryOutcome": {
         "enum": [
           "Unconfirmed",
@@ -28749,6 +32202,197 @@
             "additionalProperties": {
               "type": "string"
             }
+          }
+        }
+      },
+      "ResultTraceChain": {
+        "required": [
+          "runId",
+          "startedAt",
+          "source",
+          "jobId",
+          "jobVersion",
+          "workflowId",
+          "workflowName",
+          "workflowHash",
+          "dependencyManifestHash",
+          "executionStatus",
+          "disposition",
+          "totalDurationMs",
+          "nodeCount",
+          "overlayCount",
+          "hasPreview",
+          "hasReplayInput",
+          "error",
+          "errorCode",
+          "note",
+          "steps"
+        ],
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "jobVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "workflowId": {
+            "type": "string"
+          },
+          "workflowName": {
+            "type": "string"
+          },
+          "workflowHash": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "dependencyManifestHash": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "executionStatus": {
+            "type": "string"
+          },
+          "disposition": {
+            "type": "string"
+          },
+          "totalDurationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "nodeCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "overlayCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "hasPreview": {
+            "type": "boolean"
+          },
+          "hasReplayInput": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResultTraceStep"
+            }
+          }
+        }
+      },
+      "ResultTraceStep": {
+        "required": [
+          "sequence",
+          "nodeId",
+          "nodeType",
+          "phase",
+          "success",
+          "startOffsetMs",
+          "durationMs",
+          "error",
+          "algorithmBackend"
+        ],
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeType": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "startOffsetMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "durationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "algorithmBackend": {
+            "type": "string"
           }
         }
       },
@@ -30781,6 +34425,91 @@
           }
         }
       },
+      "SiteVerificationChecklist": {
+        "required": [
+          "generatedAt",
+          "totalItems",
+          "mandatoryBlockingItems",
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "totalItems": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "mandatoryBlockingItems": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteVerificationChecklistItem"
+            }
+          }
+        }
+      },
+      "SiteVerificationChecklistItem": {
+        "required": [
+          "id",
+          "category",
+          "priority",
+          "title",
+          "verificationSteps",
+          "passCriteria",
+          "relatedDocuments",
+          "relatedNodeTypes"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "verificationSteps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "passCriteria": {
+            "type": "string"
+          },
+          "relatedDocuments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "relatedNodeTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "SpcAnalysis": {
         "required": [
           "dataset",
@@ -32521,6 +36250,211 @@
           }
         }
       },
+      "UpgradePreflightBundle": {
+        "required": [
+          "bundleId",
+          "generatedAt",
+          "targetRuntimeVersion",
+          "catalogHash",
+          "bundleDirectory",
+          "recipeCompatibility",
+          "nodeMigration",
+          "configDiff",
+          "rollbackPoint",
+          "verificationChecklist"
+        ],
+        "type": "object",
+        "properties": {
+          "bundleId": {
+            "type": "string"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "targetRuntimeVersion": {
+            "type": "string"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "bundleDirectory": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "recipeCompatibility": {
+            "$ref": "#/components/schemas/RecipeCompatibilityReport"
+          },
+          "nodeMigration": {
+            "$ref": "#/components/schemas/NodeMigrationReport"
+          },
+          "configDiff": {
+            "$ref": "#/components/schemas/ConfigDiffReport"
+          },
+          "rollbackPoint": {
+            "$ref": "#/components/schemas/UpgradeRollbackPoint"
+          },
+          "verificationChecklist": {
+            "$ref": "#/components/schemas/SiteVerificationChecklist"
+          }
+        }
+      },
+      "UpgradePreflightRequest": {
+        "required": [
+          "createRollbackPoint",
+          "includeArtifactsInRollback",
+          "persistBundle"
+        ],
+        "type": "object",
+        "properties": {
+          "createRollbackPoint": {
+            "type": "boolean",
+            "default": true
+          },
+          "includeArtifactsInRollback": {
+            "type": "boolean",
+            "default": false
+          },
+          "persistBundle": {
+            "type": "boolean",
+            "default": true
+          },
+          "targetRuntimeVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "UpgradePreflightSummary": {
+        "required": [
+          "bundleId",
+          "generatedAt",
+          "targetRuntimeVersion",
+          "catalogHash",
+          "totalDocumentsScanned",
+          "needsMigrationCount",
+          "blockedCount",
+          "rollbackBackupId"
+        ],
+        "type": "object",
+        "properties": {
+          "bundleId": {
+            "type": "string"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "targetRuntimeVersion": {
+            "type": "string"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "totalDocumentsScanned": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "needsMigrationCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "blockedCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "rollbackBackupId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "UpgradeRollbackPoint": {
+        "required": [
+          "created",
+          "backupId",
+          "createdAt",
+          "visionStudioVersion",
+          "schemaVersion",
+          "includesArtifacts",
+          "includesSystemAssets",
+          "archiveBytes",
+          "protectedData",
+          "restoreInstructions"
+        ],
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "boolean"
+          },
+          "backupId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "visionStudioVersion": {
+            "type": "string"
+          },
+          "schemaVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "includesArtifacts": {
+            "type": "boolean"
+          },
+          "includesSystemAssets": {
+            "type": "boolean"
+          },
+          "archiveBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "protectedData": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldDataProtectionEntry"
+            }
+          },
+          "restoreInstructions": {
+            "type": "string"
+          }
+        }
+      },
       "ValidationAcceptancePolicy": {
         "required": [
           "minimumAccuracy",
@@ -33158,7 +37092,9 @@
           "y",
           "thetaDeg",
           "frame",
-          "unit"
+          "unit",
+          "z",
+          "valid"
         ],
         "type": "object",
         "properties": {
@@ -33191,6 +37127,83 @@
           },
           "unit": {
             "type": "string"
+          },
+          "z": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "timestamp": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "uncertainty": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VisionCoordinateUncertainty"
+              }
+            ]
+          }
+        }
+      },
+      "VisionCoordinateUncertainty": {
+        "type": "object",
+        "properties": {
+          "sigmaX": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "sigmaY": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "sigmaZ": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "confidence": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "isWellFormed": {
+            "type": "boolean"
+          },
+          "maxSigma": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
           }
         }
       },
@@ -33519,6 +37532,34 @@
           },
           "guidanceMode": {
             "type": "string"
+          },
+          "z": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "timestamp": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "uncertainty": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VisionCoordinateUncertainty"
+              }
+            ]
           }
         }
       },
@@ -33527,7 +37568,8 @@
           "mode",
           "timeoutMs",
           "allowSideEffects",
-          "captureNodeImages"
+          "captureNodeImages",
+          "dryRunSideEffects"
         ],
         "type": "object",
         "properties": {
@@ -33565,6 +37607,38 @@
           "captureNodeImages": {
             "type": "boolean",
             "default": false
+          },
+          "dryRunSideEffects": {
+            "type": "boolean"
+          },
+          "dryRunNodeIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "trace": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExecutionTraceContext"
+              }
+            ]
+          },
+          "realtime": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RealtimeResourcePolicy"
+              }
+            ]
           }
         }
       },
@@ -34216,6 +38290,43 @@
           }
         }
       },
+      "WorkflowNodeMigrationRecord": {
+        "required": [
+          "documentId",
+          "documentKind",
+          "written",
+          "blocked",
+          "nodeSnapshots",
+          "blockingReasons"
+        ],
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string"
+          },
+          "documentKind": {
+            "type": "string"
+          },
+          "written": {
+            "type": "boolean"
+          },
+          "blocked": {
+            "type": "boolean"
+          },
+          "nodeSnapshots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeConfigSnapshot"
+            }
+          },
+          "blockingReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MigrationBlockingReason"
+            }
+          }
+        }
+      },
       "WorkflowRunResult": {
         "required": [
           "runId",
@@ -34335,6 +38446,52 @@
               "null",
               "string"
             ]
+          },
+          "recipeVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "frameId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "deviceTimestampNs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "hostTimestamp": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "memoryBeforeBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "memoryAfterBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
           }
         }
       },

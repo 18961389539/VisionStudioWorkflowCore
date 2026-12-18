@@ -264,10 +264,10 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
             ("sampleCount", samples.Length), ("pitch", pitch), ("majorDiameter", major), ("minorDiameter", minor),
             ("pitchDiameter", pitchDiameter), ("pitchDiameterMethod", pitchDiameterMethod),
             ("pitchDiameterArithmeticMean", arithmeticMean),
-            ("pitchDiameterFromMajor", double.IsFinite(fromMajor) ? fromMajor : 0),
-            ("pitchDiameterFromMinor", double.IsFinite(fromMinor) ? fromMinor : 0),
+            ("pitchDiameterFromMajor", double.IsFinite(fromMajor) ? fromMajor : (double?)null),
+            ("pitchDiameterFromMinor", double.IsFinite(fromMinor) ? fromMinor : (double?)null),
             ("pitchDiameterGeometryValid", geometryValid),
-            ("fundamentalTriangleHeight", double.IsFinite(fundamentalHeight) ? fundamentalHeight : 0),
+            ("fundamentalTriangleHeight", double.IsFinite(fundamentalHeight) ? fundamentalHeight : (double?)null),
             ("pitchDiameterErrorBoundPx", pitchDiameterErrorBoundPx),
             ("pitchDiameterErrorBoundPct", pitchDiameterErrorBoundPct),
             ("pitchDiameterErrorBasis", pitchDiameterErrorBasis),
@@ -282,11 +282,10 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
             ("crestValleyAlternation", alternationRatio), ("peakValleySalience", peakValleySalience),
             ("threadAnglePlausible", threadAnglePlausible), ("polarityConfidence", polarityConfidence),
             ("threadAngleDeg", threadAngle), ("flankIncludedAngleDeg", flankIncludedAngleDeg),
-            ("flankSlopeMedian", double.IsFinite(flankSlopeMedian) ? flankSlopeMedian : 0),
+            ("flankSlopeMedian", double.IsFinite(flankSlopeMedian) ? flankSlopeMedian : (double?)null),
             ("geometryAngleDeg", geometryAngleDeg),
             ("axisLength", axisLength), ("withinTolerance", within));
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
+        var threadOutputs = new Dictionary<string, VisionValue>
             {
                 ["found"] = VisionValue.Boolean(true), ["crestCount"] = VisionValue.Integer(crests.Count),
                 ["sampleCount"] = VisionValue.Integer(samples.Length), ["pitch"] = VisionValue.Double(pitch),
@@ -294,10 +293,7 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
                 ["pitchDiameter"] = VisionValue.Double(pitchDiameter), ["pitchDiameterMethod"] = VisionValue.String(pitchDiameterMethod),
                 ["pitchDiameterEstimate"] = VisionValue.Double(pitchDiameter), ["pitchDiameterIsEstimate"] = VisionValue.Boolean(true),
                 ["pitchDiameterArithmeticMean"] = VisionValue.Double(arithmeticMean),
-                ["pitchDiameterFromMajor"] = VisionValue.Double(double.IsFinite(fromMajor) ? fromMajor : 0),
-                ["pitchDiameterFromMinor"] = VisionValue.Double(double.IsFinite(fromMinor) ? fromMinor : 0),
                 ["pitchDiameterGeometryValid"] = VisionValue.Boolean(geometryValid),
-                ["fundamentalTriangleHeight"] = VisionValue.Double(double.IsFinite(fundamentalHeight) ? fundamentalHeight : 0),
                 ["pitchDiameterErrorBoundPx"] = VisionValue.Double(pitchDiameterErrorBoundPx),
                 ["pitchDiameterErrorBoundPct"] = VisionValue.Double(pitchDiameterErrorBoundPct),
                 ["pitchDiameterErrorIntervalLower"] = VisionValue.Double(pitchDiameterErrorIntervalLower),
@@ -321,11 +317,16 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
                 ["polarityConfidence"] = VisionValue.Double(polarityConfidence),
                 ["threadAngleDeg"] = VisionValue.Double(threadAngle),
                 ["flankIncludedAngleDeg"] = VisionValue.Double(flankIncludedAngleDeg),
-                ["flankSlopeMedian"] = VisionValue.Double(double.IsFinite(flankSlopeMedian) ? flankSlopeMedian : 0),
                 ["geometryAngleDeg"] = VisionValue.Double(geometryAngleDeg),
                 ["threadDepth"] = VisionValue.Double((major - minor) / 2), ["withinTolerance"] = VisionValue.Boolean(within),
                 ["diagnostics"] = VisionValue.String(diagnostics)
-            },
+            };
+        if (double.IsFinite(fromMajor)) threadOutputs["pitchDiameterFromMajor"] = VisionValue.Double(fromMajor);
+        if (double.IsFinite(fromMinor)) threadOutputs["pitchDiameterFromMinor"] = VisionValue.Double(fromMinor);
+        if (double.IsFinite(fundamentalHeight)) threadOutputs["fundamentalTriangleHeight"] = VisionValue.Double(fundamentalHeight);
+        if (double.IsFinite(flankSlopeMedian)) threadOutputs["flankSlopeMedian"] = VisionValue.Double(flankSlopeMedian);
+        return ValueTask.FromResult(new NodeExecutorResult(
+            threadOutputs,
             new Dictionary<string, object?>
             {
                 ["found"] = true, ["crestCount"] = crests.Count, ["pitch"] = pitch, ["majorDiameter"] = major,
@@ -347,7 +348,7 @@ public sealed class ThreadMeasurementNode : IVisionNodeExecutor
                 ["threadAnglePlausible"] = threadAnglePlausible, ["polarityConfidence"] = polarityConfidence,
                 ["threadAngleDeg"] = threadAngle,
                 ["flankIncludedAngleDeg"] = flankIncludedAngleDeg,
-                ["flankSlopeMedian"] = double.IsFinite(flankSlopeMedian) ? flankSlopeMedian : 0,
+                ["flankSlopeMedian"] = double.IsFinite(flankSlopeMedian) ? flankSlopeMedian : (double?)null,
                 ["geometryAngleDeg"] = geometryAngleDeg,
                 ["sampleCount"] = samples.Length, ["withinTolerance"] = within, ["unit"] = "px",
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics

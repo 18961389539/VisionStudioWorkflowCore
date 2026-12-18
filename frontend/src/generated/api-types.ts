@@ -645,6 +645,162 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/critical-actions/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    status?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CriticalActionApprovalDto"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/critical-actions/approvals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CriticalActionApprovalDto"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/critical-actions/approvals/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ApproveCriticalActionRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CriticalActionApprovalDto"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/critical-actions/approvals/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ApproveCriticalActionRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CriticalActionApprovalDto"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/leases/{kind}/{id}/release": {
         parameters: {
             query?: never;
@@ -1702,6 +1858,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plugin-assembly-allowlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PluginAssemblyAllowEntry"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PluginAssemblyAllowRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PluginAssemblyAllowEntry"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugin-assembly-allowlist/{pluginId}/{assemblySha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: {
+                    version?: string;
+                };
+                header?: never;
+                path: {
+                    pluginId: string;
+                    assemblySha256: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/diagnostics/summary": {
         parameters: {
             query?: never;
@@ -1973,6 +2232,80 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observability/field": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    take?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FieldObservabilityReport"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observability/traces/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    runId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ResultTraceChain"];
+                    };
                 };
             };
         };
@@ -10677,6 +11010,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/legacy-nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LegacyNodeMigrationReport"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/legacy-nodes/migrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["LegacyNodeMigrateRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LegacyNodeMigrationReport"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{id}": {
         parameters: {
             query?: never;
@@ -10788,6 +11195,228 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/contracts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NodeContractMetadata"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/contracts/{nodeType}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    nodeType: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NodeContractMetadata"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/upgrade/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["UpgradePreflightRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UpgradePreflightBundle"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/upgrade/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UpgradePreflightSummary"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/upgrade/reports/{bundleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    bundleId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UpgradePreflightBundle"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/migrate-contracts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ContractMigrationExecutionRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ContractMigrationExecutionResult"];
+                    };
                 };
             };
         };
@@ -13727,6 +14356,9 @@ export interface components {
             note?: null | string;
             createdBy?: null | string;
         };
+        ApproveCriticalActionRequest: {
+            note: null | string;
+        };
         AssetEventEnvelope: {
             eventId: string;
             /** Format: date-time */
@@ -13799,6 +14431,8 @@ export interface components {
             correlationId: null | string;
             clientIp: null | string;
         };
+        /** @enum {unknown} */
+        BackpressureMode: "Block" | "Reject" | "Drop";
         BootstrapAdminRequest: {
             username: string;
             displayName: string;
@@ -14048,6 +14682,22 @@ export interface components {
             version: number | string;
             snapshotHash: string;
         };
+        CalibrationScaleCheckPair: {
+            /** Format: int32 */
+            index: number | string;
+            /** Format: double */
+            imageAx: number | string;
+            /** Format: double */
+            imageAy: number | string;
+            /** Format: double */
+            imageBx: number | string;
+            /** Format: double */
+            imageBy: number | string;
+            /** Format: double */
+            knownLength: number | string;
+            /** @default true */
+            enabled: boolean;
+        };
         CalibrationVersionInfo: {
             /** Format: int32 */
             version: number | string;
@@ -14234,51 +14884,6 @@ export interface components {
             scaleCheckPairs?: null | components["schemas"]["CalibrationScaleCheckPair"][];
             /** Format: double */
             maxRelativeScaleError?: null | number | string;
-        };
-        CalibrationScaleCheckPair: {
-            /** Format: int32 */
-            index: number | string;
-            /** Format: double */
-            imageAx: number | string;
-            /** Format: double */
-            imageAy: number | string;
-            /** Format: double */
-            imageBx: number | string;
-            /** Format: double */
-            imageBy: number | string;
-            /** Format: double */
-            knownLength: number | string;
-            /** @default true */
-            enabled: boolean;
-        };
-        PlanarScaleCheckSample: {
-            /** Format: int32 */
-            index: number | string;
-            /** Format: double */
-            knownLength: number | string;
-            /** Format: double */
-            predictedLength: number | string;
-            /** Format: double */
-            scaleRatio: number | string;
-            /** Format: double */
-            lengthError: number | string;
-            /** Format: double */
-            relativeError: number | string;
-            independent: boolean;
-            reason: string;
-        };
-        PlanarScaleCheckReport: {
-            /** Format: int32 */
-            independentCount: number | string;
-            /** Format: int32 */
-            reusedFitCount: number | string;
-            /** Format: double */
-            maxRelativeError: null | number | string;
-            /** Format: double */
-            rmsRelativeError: null | number | string;
-            /** Format: int32 */
-            worstIndex: null | number | string;
-            samples: components["schemas"]["PlanarScaleCheckSample"][];
         };
         CalibrationWorkspaceResult: {
             transform: components["schemas"]["VisionTransform2D"];
@@ -15155,6 +15760,51 @@ export interface components {
             message: string;
             nodeId?: null | string;
         };
+        ConfigDiffReport: {
+            /** Format: date-time */
+            generatedAt: string;
+            /** Format: int32 */
+            totalDiffEntries: number | string;
+            /** Format: int32 */
+            parameterChangeCount: number | string;
+            /** Format: int32 */
+            portChangeCount: number | string;
+            /** Format: int32 */
+            defaultChangeCount: number | string;
+            /** Format: int32 */
+            unitChangeCount: number | string;
+            /** Format: int32 */
+            coordinateChangeCount: number | string;
+            /** Format: int32 */
+            backendChangeCount: number | string;
+            nodeDiffs: components["schemas"]["NodeContractDiffEntry"][];
+            fieldAssetBaseline: components["schemas"]["FieldAssetBaseline"];
+        };
+        ContractMigrationExecutionRequest: {
+            /** @default false */
+            write: boolean;
+            /** @default true */
+            createRollbackPoint: boolean;
+            /** @default false */
+            includeArtifactsInRollback: boolean;
+        };
+        ContractMigrationExecutionResult: {
+            written: boolean;
+            rollbackBackupId: null | string;
+            /** Format: int32 */
+            workflowDocumentsScanned: number | string;
+            /** Format: int32 */
+            workflowDocumentsMigrated: number | string;
+            /** Format: int32 */
+            workflowDocumentsBlocked: number | string;
+            /** Format: int32 */
+            nodesMigrated: number | string;
+            workflowRecords: components["schemas"]["WorkflowNodeMigrationRecord"][];
+            immutableJobAndModuleRecords: components["schemas"]["WorkflowNodeMigrationRecord"][];
+            blockingReasons: components["schemas"]["MigrationBlockingReason"][];
+            errors: string[];
+            note: string;
+        };
         ControlFlowDecision: {
             nodeId: string;
             nodeType: string;
@@ -15266,6 +15916,25 @@ export interface components {
         CreateValidationDatasetRequest: {
             name: string;
             description?: null | string;
+        };
+        CriticalActionApprovalDto: {
+            id: string;
+            actionId: string;
+            target: string;
+            payloadSha256: string;
+            summary: string;
+            requestedBy: string;
+            requestedByUserId: null | string;
+            /** Format: date-time */
+            requestedAt: string;
+            status: string;
+            decidedBy: null | string;
+            /** Format: date-time */
+            decidedAt: null | string;
+            note: null | string;
+            consumedBy: null | string;
+            /** Format: date-time */
+            consumedAt: null | string;
         };
         CurrentUserResponse: {
             id: null | string;
@@ -15563,6 +16232,14 @@ export interface components {
             informationalVersion: string;
             binaryHash: string;
         };
+        ExecutionTraceContext: {
+            recipeVersion?: null | string;
+            frameId?: null | string;
+            /** Format: int64 */
+            deviceTimestampNs?: null | number | string;
+            /** Format: date-time */
+            hostTimestamp?: null | string;
+        };
         ExpandWorkflowModulesRequest: {
             workflow: components["schemas"]["WorkflowDefinition"];
         };
@@ -15654,6 +16331,183 @@ export interface components {
             /** Format: double */
             nodeDurationMs?: null | number | string;
         };
+        FieldAssetBaseline: {
+            /** Format: int32 */
+            savedWorkflowCount: number | string;
+            /** Format: int32 */
+            jobCount: number | string;
+            /** Format: int32 */
+            jobVersionCount: number | string;
+            /** Format: int32 */
+            moduleCount: number | string;
+            /** Format: int32 */
+            resultRecordCount: number | string;
+            /** Format: int32 */
+            validationRunCount: number | string;
+            /** Format: int32 */
+            calibrationAssetCount: number | string;
+            /** Format: int32 */
+            cameraCount: number | string;
+            /** Format: int32 */
+            cameraFeatureProfileCount: number | string;
+            /** Format: int32 */
+            cameraSyncGroupCount: number | string;
+            /** Format: int32 */
+            runTraceCount: number | string;
+            /** Format: int32 */
+            robotTraceFileCount: number | string;
+            /** Format: int32 */
+            pluginCount: number | string;
+            siteConfigPresent: boolean;
+        };
+        FieldBackendCount: {
+            backend: string;
+            /** Format: int64 */
+            executions: number | string;
+        };
+        FieldDataProtectionEntry: {
+            category: string;
+            label: string;
+            /** Format: int64 */
+            recordCount: number | string;
+            protectedByRollback: boolean;
+            storageLocation: string;
+            integrityStatus: string;
+            notes: string;
+        };
+        FieldExecutionSummary: {
+            runId: string;
+            /** Format: date-time */
+            startedAt: string;
+            source: string;
+            jobId: null | string;
+            /** Format: int32 */
+            jobVersion: null | number | string;
+            workflowId: string;
+            workflowName: string;
+            executionStatus: string;
+            disposition: string;
+            /** Format: double */
+            totalDurationMs: number | string;
+            /** Format: int32 */
+            nodeCount: number | string;
+            errorCode: null | string;
+            error: null | string;
+        };
+        FieldFailureSummary: {
+            runId: string;
+            /** Format: date-time */
+            startedAt: string;
+            workflowName: string;
+            disposition: string;
+            executionStatus: string;
+            errorCode: null | string;
+            error: null | string;
+            jobId: null | string;
+            /** Format: int32 */
+            jobVersion: null | number | string;
+        };
+        FieldNodeDurationRank: {
+            nodeType: string;
+            /** Format: int32 */
+            samples: number | string;
+            /** Format: double */
+            p50Ms: number | string;
+            /** Format: double */
+            p95Ms: number | string;
+            /** Format: double */
+            maxMs: number | string;
+            /** Format: int32 */
+            timeoutCount: number | string;
+            /** Format: int64 */
+            executions: number | string;
+            /** Format: int64 */
+            failures: number | string;
+            /** Format: double */
+            lastDurationMs: number | string;
+        };
+        FieldObservabilityReport: {
+            /** Format: date-time */
+            sampledAt: string;
+            runtime: components["schemas"]["FieldRuntimeStatus"];
+            lastFailure: null | components["schemas"]["FieldFailureSummary"];
+            recentExecutions: components["schemas"]["FieldExecutionSummary"][];
+            deviceReconnects: components["schemas"]["FieldReconnectRecord"][];
+            nodeDurationRanking: components["schemas"]["FieldNodeDurationRank"][];
+            recipeChanges: components["schemas"]["FieldRecipeChange"][];
+            resources: components["schemas"]["ObservabilitySample"];
+            algorithmBackends: components["schemas"]["FieldBackendCount"][];
+            quality: components["schemas"]["FieldQualityCounts"];
+            signals: components["schemas"]["ObservabilitySignalSnapshot"];
+        };
+        FieldQualityCounts: {
+            /** Format: int64 */
+            falsePositivesSinceStart: number | string;
+            /** Format: int64 */
+            manualReviewsSinceStart: number | string;
+            /** Format: int32 */
+            persistedReviewCount: number | string;
+            /** Format: int32 */
+            persistedNgCount: number | string;
+            /** Format: int32 */
+            persistedErrorCount: number | string;
+        };
+        FieldRecipeChange: {
+            /** Format: int64 */
+            sequence: number | string;
+            jobId: string;
+            /** Format: int32 */
+            version: number | string;
+            action: string;
+            /** Format: date-time */
+            at: string;
+            dependencyManifestHash: null | string;
+        };
+        FieldReconnectRecord: {
+            /** Format: date-time */
+            at: string;
+            kind: string;
+            id: string;
+            name: string;
+            /** Format: int64 */
+            reconnectCount: number | string;
+            /** Format: int64 */
+            delta: number | string;
+            state: string;
+            error: null | string;
+        };
+        FieldRuntimeStatus: {
+            state: string;
+            jobId: null | string;
+            /** Format: int32 */
+            lockedJobVersion: null | number | string;
+            currentRunId: null | string;
+            /** Format: int64 */
+            cycleCount: number | string;
+            /** Format: int64 */
+            okCount: number | string;
+            /** Format: int64 */
+            ngCount: number | string;
+            /** Format: int64 */
+            errorCount: number | string;
+            /** Format: int32 */
+            consecutiveFailures: number | string;
+            /** Format: double */
+            lastDurationMs: number | string;
+            lastDisposition: null | string;
+            lastError: null | string;
+            productionLocked: boolean;
+            /** Format: int32 */
+            stationCount: number | string;
+            /** Format: int32 */
+            connectedDevices: number | string;
+            /** Format: int32 */
+            deviceCount: number | string;
+            /** Format: int32 */
+            streamingCameras: number | string;
+            /** Format: int32 */
+            cameraCount: number | string;
+        };
         FileCameraRegistrationRequest: {
             id: string;
             name?: null | string;
@@ -15667,6 +16521,8 @@ export interface components {
             maturity: string;
             reason: string;
         };
+        /** @enum {unknown} */
+        FrameDropPolicy: "None" | "DropOldest" | "DropNewest";
         FrameResolveRequest: {
             transforms: components["schemas"]["FrameTransformDefinition"][];
             sourceFrame: string;
@@ -16362,6 +17218,41 @@ export interface components {
             policy: null | components["schemas"]["ValidationAcceptancePolicy"];
         };
         JsonElement: unknown;
+        LegacyNodeMigrateRequest: {
+            write: boolean;
+        };
+        LegacyNodeMigrationReport: {
+            written: boolean;
+            /** Format: int32 */
+            workflowDocumentsScanned: number | string;
+            /** Format: int32 */
+            workflowDocumentsChanged: number | string;
+            /** Format: int32 */
+            nodesRewritten: number | string;
+            workflowReferences: components["schemas"]["LegacyNodeReference"][];
+            jobReferences: components["schemas"]["LegacyNodeReference"][];
+            moduleReferences: components["schemas"]["LegacyNodeReference"][];
+            telemetry: components["schemas"]["LegacyNodeUsage"][];
+            errors: string[];
+            note: string;
+        };
+        LegacyNodeReference: {
+            documentId: string;
+            nodeId: string;
+            legacyType: string;
+            canonicalType: string;
+        };
+        LegacyNodeUsage: {
+            legacyType: string;
+            canonicalType: string;
+            /** Format: int64 */
+            loadCount: number | string;
+            /** Format: int64 */
+            compileCount: number | string;
+            /** Format: date-time */
+            lastSeenUtc: null | string;
+            recentDocuments: string[];
+        };
         LinkRecipeValidationRequest: {
             validationRunId: string;
             policy?: null | components["schemas"]["ValidationAcceptancePolicy"];
@@ -16629,6 +17520,15 @@ export interface components {
             itemCount: number | string;
             kind: string;
         };
+        MigrationBlockingReason: {
+            code: string;
+            severity: string;
+            documentId: string;
+            nodeId: null | string;
+            nodeType: null | string;
+            message: string;
+            remediation: string;
+        };
         /**
          * @default ABCD
          * @enum {unknown}
@@ -16697,6 +17597,11 @@ export interface components {
         };
         /** @enum {unknown} */
         NodeActionKind: "DeviceWrite" | "RobotCommand" | "CameraTrigger" | "ExternalCall";
+        NodeAlgorithmBackendChange: {
+            fromBackend: string;
+            toBackend: string;
+            impact?: null | string;
+        };
         NodeCatalogItem: {
             type: string;
             displayName: string;
@@ -16720,6 +17625,78 @@ export interface components {
             declaresTransformFrames: boolean;
             declaresOutputFrames: boolean;
             declaresRoiImageBindings: boolean;
+            parameterPresets?: null | components["schemas"]["ParameterPreset"][];
+            contract?: null | components["schemas"]["NodeContractMetadata"];
+        };
+        NodeConfigSnapshot: {
+            nodeId: string;
+            beforeType: string;
+            /** Format: int32 */
+            beforeSchemaVersion: null | number | string;
+            beforeParameters: {
+                [key: string]: unknown;
+            };
+            afterType: string;
+            /** Format: int32 */
+            afterSchemaVersion: number | string;
+            afterParameters: {
+                [key: string]: unknown;
+            };
+            migrationRuleId: null | string;
+            parameterChanges: components["schemas"]["NodeParameterDiff"][];
+            portChanges: string[];
+            advisories: string[];
+        };
+        NodeContractDiffEntry: {
+            documentId: string;
+            nodeId: string;
+            beforeType: string;
+            afterType: string;
+            /** Format: int32 */
+            fromSchemaVersion: null | number | string;
+            /** Format: int32 */
+            toSchemaVersion: number | string;
+            parameterDiffs: components["schemas"]["NodeParameterDiff"][];
+            portChanges: string[];
+            parameterDefaultChanges: components["schemas"]["NodeParameterDefaultChange"][];
+            unitChanges: components["schemas"]["NodeUnitChange"][];
+            coordinateSystemChanges: components["schemas"]["NodeCoordinateSystemChange"][];
+            algorithmBackendChanges: components["schemas"]["NodeAlgorithmBackendChange"][];
+            platformVariance: null | components["schemas"]["NodePlatformVarianceDeclaration"];
+        };
+        NodeContractMetadata: {
+            nodeType: string;
+            /**
+             * Format: int32
+             * @default 1
+             */
+            schemaVersion: number | string;
+            /**
+             * Format: int32
+             * @default 1
+             */
+            inputPortVersion: number | string;
+            /**
+             * Format: int32
+             * @default 1
+             */
+            outputPortVersion: number | string;
+            /** @default 0.63.0 */
+            minRuntimeVersion: string;
+            /** @default managed */
+            algorithmBackend: string;
+            parameterMigration?: null | string;
+            parameterDefaultChanges?: null | components["schemas"]["NodeParameterDefaultChange"][];
+            unitChanges?: null | components["schemas"]["NodeUnitChange"][];
+            coordinateSystemChanges?: null | components["schemas"]["NodeCoordinateSystemChange"][];
+            algorithmBackendChanges?: null | components["schemas"]["NodeAlgorithmBackendChange"][];
+            platformVariance?: null | components["schemas"]["NodePlatformVarianceDeclaration"];
+        };
+        NodeCoordinateSystemChange: {
+            scope: string;
+            fromFrame: string;
+            toFrame: string;
+            note?: null | string;
         };
         NodeDefinition: {
             id: string;
@@ -16729,6 +17706,8 @@ export interface components {
             parameters: null | {
                 [key: string]: unknown;
             };
+            /** Format: int32 */
+            schemaVersion?: null | number | string;
         };
         NodeDurationStatistic: {
             nodeType: string;
@@ -16779,6 +17758,22 @@ export interface components {
          * @enum {unknown}
          */
         NodeMaturity: "Stable" | "Preview" | "Experimental";
+        NodeMigrationReport: {
+            /** Format: date-time */
+            generatedAt: string;
+            written: boolean;
+            /** Format: int32 */
+            totalNodesScanned: number | string;
+            /** Format: int32 */
+            nodesNeedingMigration: number | string;
+            /** Format: int32 */
+            nodesMigrated: number | string;
+            /** Format: int32 */
+            nodesBlocked: number | string;
+            documents: components["schemas"]["WorkflowNodeMigrationRecord"][];
+            blockingReasons: components["schemas"]["MigrationBlockingReason"][];
+            legacyTelemetry: components["schemas"]["LegacyNodeUsage"][];
+        };
         NodeOutputFrameRule: {
             source: components["schemas"]["NodeOutputFrameSource"];
             outputPort?: null | string;
@@ -16788,6 +17783,19 @@ export interface components {
         };
         /** @enum {unknown} */
         NodeOutputFrameSource: "ImageInput" | "ImageOutput" | "GeometryInput" | "DetectionInput" | "RegionInput" | "ContourInput" | "FittedPoints" | "ImageOutputFrame" | "OutputTransformTarget";
+        NodeParameterDefaultChange: {
+            parameter: string;
+            fromDefault: null | string;
+            toDefault: null | string;
+            reason?: null | string;
+        };
+        NodeParameterDiff: {
+            parameter: string;
+            changeKind: string;
+            beforeJson: null | string;
+            afterJson: null | string;
+            reason?: null | string;
+        };
         NodePerformanceBaseline: {
             nodeId: string;
             nodeType: string;
@@ -16804,6 +17812,14 @@ export interface components {
             /** Format: double */
             ratioToMedian: null | number | string;
             status: string;
+        };
+        NodePlatformVarianceDeclaration: {
+            hasVariance: boolean;
+            summary: string;
+            windowsBehavior?: null | string;
+            linuxBehavior?: null | string;
+            /** Format: double */
+            maxToleranceDelta?: null | number | string;
         };
         NodePosition: {
             /** Format: double */
@@ -16865,6 +17881,18 @@ export interface components {
              * @default 0
              */
             endOffsetMs: number | string;
+            nodeExecutionId?: null | string;
+            recipeVersion?: null | string;
+            frameId?: null | string;
+            /** Format: int64 */
+            deviceTimestampNs?: null | number | string;
+            /** Format: date-time */
+            hostTimestamp?: null | string;
+            algorithmBackend?: null | string;
+            /** Format: int64 */
+            memoryBeforeBytes?: null | number | string;
+            /** Format: int64 */
+            memoryAfterBytes?: null | number | string;
         };
         NodeSpanRecord: {
             /** Format: int64 */
@@ -16924,6 +17952,12 @@ export interface components {
          * @enum {unknown}
          */
         NodeTransformFramePolicy: "None" | "Spatial" | "RoiReference" | "ReferenceInput" | "TemplateToImage" | "Compose" | "Invert";
+        NodeUnitChange: {
+            target: string;
+            fromUnit: string;
+            toUnit: string;
+            conversionNote?: null | string;
+        };
         NotificationCredentialRequest: {
             name: string;
             kind: string;
@@ -16939,6 +17973,93 @@ export interface components {
             hasSecret: boolean;
             /** Format: date-time */
             updatedAt: string;
+        };
+        ObservabilityCameraSample: {
+            id: string;
+            name: string;
+            state: string;
+            /** Format: double */
+            framesPerSecond: number | string;
+            /** Format: int64 */
+            droppedFrames: number | string;
+            /** Format: int64 */
+            framesPublished: number | string;
+            /** Format: int64 */
+            reconnectCount: number | string;
+            error: null | string;
+        };
+        ObservabilityDeviceSample: {
+            id: string;
+            name: string;
+            protocol: string;
+            state: string;
+            connected: boolean;
+            /** Format: int64 */
+            reconnectCount: number | string;
+            /** Format: double */
+            lastRoundTripMs: number | string;
+            /** Format: double */
+            averageRoundTripMs: number | string;
+            error: null | string;
+        };
+        ObservabilitySample: {
+            /** Format: date-time */
+            sampledAt: string;
+            /** Format: int64 */
+            memoryBytes: number | string;
+            /** Format: int64 */
+            managedHeapBytes: number | string;
+            /** Format: int64 */
+            sqliteWalBytes: number | string;
+            /** Format: int64 */
+            diskFreeBytes: number | string;
+            devices: components["schemas"]["ObservabilityDeviceSample"][];
+            cameras: components["schemas"]["ObservabilityCameraSample"][];
+            workers: components["schemas"]["ObservabilityWorkerSample"][];
+        };
+        ObservabilitySignalSnapshot: {
+            workflows: {
+                [key: string]: number | string;
+            };
+            nodeExecutions: {
+                [key: string]: number | string;
+            };
+            nodeFailures: {
+                [key: string]: number | string;
+            };
+            nodeLastDurationMs: {
+                [key: string]: number | string;
+            };
+            algorithmBackends: {
+                [key: string]: number | string;
+            };
+            recipePublishes: {
+                [key: string]: number | string;
+            };
+            /** Format: int64 */
+            falsePositives: number | string;
+            /** Format: int64 */
+            manualReviews: number | string;
+            plcTransactions: {
+                [key: string]: number | string;
+            };
+        };
+        ObservabilityWorkerSample: {
+            id: string;
+            kind: string;
+            state: string;
+            /** Format: int32 */
+            busy: number | string;
+            /** Format: int32 */
+            running: number | string;
+            /** Format: int32 */
+            poolSize: number | string;
+            /** Format: int32 */
+            restartCount: number | string;
+            circuitOpen: boolean;
+            /** Format: int64 */
+            workingSetBytes: number | string;
+            lastError: null | string;
         };
         OfflineReplayContext: {
             sourceRunId: string;
@@ -17043,6 +18164,14 @@ export interface components {
             defaultValue?: unknown;
             unit?: null | string;
         };
+        ParameterPreset: {
+            id: string;
+            label: string;
+            description: string;
+            values: {
+                [key: string]: unknown;
+            };
+        };
         ParameterTuningPreviewRequest: {
             datasetId: string;
             itemId: string;
@@ -17075,6 +18204,50 @@ export interface components {
         ParameterVisibility: {
             parameter: string;
             values: string[];
+        };
+        PlanarScaleCheckReport: {
+            /** Format: int32 */
+            independentCount: number | string;
+            /** Format: int32 */
+            reusedFitCount: number | string;
+            /** Format: double */
+            maxRelativeError: null | number | string;
+            /** Format: double */
+            rmsRelativeError: null | number | string;
+            /** Format: int32 */
+            worstIndex: null | number | string;
+            samples: components["schemas"]["PlanarScaleCheckSample"][];
+        };
+        PlanarScaleCheckSample: {
+            /** Format: int32 */
+            index: number | string;
+            /** Format: double */
+            knownLength: number | string;
+            /** Format: double */
+            predictedLength: number | string;
+            /** Format: double */
+            scaleRatio: number | string;
+            /** Format: double */
+            lengthError: number | string;
+            /** Format: double */
+            relativeError: number | string;
+            independent: boolean;
+            reason: string;
+        };
+        PluginAssemblyAllowEntry: {
+            pluginId: string;
+            version: string;
+            assemblySha256: string;
+            addedBy: string;
+            source: string;
+            /** Format: date-time */
+            addedAt: string;
+        };
+        PluginAssemblyAllowRequest: {
+            pluginId: string;
+            version: null | string;
+            assemblySha256: string;
+            source: null | string;
         };
         PluginBenchmarkBaselineSnapshot: {
             sourceRunId: null | string;
@@ -17273,6 +18446,9 @@ export interface components {
             publisherThumbprint: null | string;
             publisherSubject: null | string;
             warnings: string[];
+            /** @default true */
+            assemblyAllowed: boolean;
+            assemblySha256?: null | string;
         };
         PluginPackageSelectionResult: {
             id: string;
@@ -17299,6 +18475,8 @@ export interface components {
             pending: boolean;
             restartRequired: boolean;
             packageFormat: string;
+            /** @default system */
+            installedBy: string;
         };
         PluginRescanResult: {
             /** Format: int32 */
@@ -17371,6 +18549,7 @@ export interface components {
             lastError: null | string;
             circuitOpen: boolean;
             busy: boolean;
+            runtimeDirectory?: null | string;
         };
         PluginWorkerLatencyDistribution: {
             /** Format: double */
@@ -17421,6 +18600,26 @@ export interface components {
             hostOutputDecode: components["schemas"]["PluginWorkerLatencyDistribution"];
             total: components["schemas"]["PluginWorkerLatencyDistribution"];
             tools: components["schemas"]["PluginWorkerToolPerformanceProfile"][];
+            /**
+             * Format: int64
+             * @default 0
+             */
+            totalRequests: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            totalFailures: number | string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            totalDurationMs: number | string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            averageDurationMs: number | string;
         };
         PluginWorkerStatus: {
             pluginId: string;
@@ -17452,6 +18651,26 @@ export interface components {
             /** Format: int32 */
             sharedMemoryThresholdBytes: number | string;
             workers: components["schemas"]["PluginWorkerInstanceStatus"][];
+            /**
+             * Format: int64
+             * @default 0
+             */
+            totalCalls: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            totalFailures: number | string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            totalDurationMs: number | string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            averageDurationMs: number | string;
         };
         PluginWorkerToolPerformanceProfile: {
             nodeType: string;
@@ -17675,6 +18894,7 @@ export interface components {
              * @default 30000
              */
             triggerTimeoutMs: number | string;
+            realtime?: null | components["schemas"]["RealtimeResourcePolicy"];
         };
         /** @enum {unknown} */
         ProductionRuntimeState: "Stopped" | "Starting" | "Running" | "Recovering" | "Stopping" | "Faulted";
@@ -17964,6 +19184,61 @@ export interface components {
             /** @default false */
             acknowledgeMaturityNodes: boolean;
         };
+        RealtimeResourcePolicy: {
+            /** Format: int32 */
+            runTimeoutMs: number | string;
+            /** Format: int32 */
+            defaultNodeTimeoutMs: number | string;
+            /** Format: int32 */
+            maxQueueLength: number | string;
+            backpressure: components["schemas"]["BackpressureMode"];
+            /** Format: int32 */
+            backpressureWaitMs: number | string;
+            frameDrop: components["schemas"]["FrameDropPolicy"];
+            /** Format: int64 */
+            memoryBudgetBytes: number | string;
+            /** Format: int32 */
+            maxParallelism: number | string;
+            preserveResultOrder: boolean;
+            /** Format: int32 */
+            cameraReconnectAttempts: number | string;
+            /** Format: int32 */
+            cameraReconnectDelayMs: number | string;
+            /** Format: int32 */
+            plcUnresponsiveTimeoutMs: number | string;
+            /** Format: int32 */
+            plcRetryAttempts: number | string;
+            /** Format: int64 */
+            minFreeDiskBytes: number | string;
+        };
+        RecipeCompatibilityItem: {
+            documentId: string;
+            documentKind: string;
+            displayName: string;
+            status: string;
+            /** Format: int32 */
+            nodeCount: number | string;
+            /** Format: int32 */
+            migratedNodeCount: number | string;
+            blockingReasons: components["schemas"]["MigrationBlockingReason"][];
+            platformVarianceNodeTypes: string[];
+            warnings: string[];
+        };
+        RecipeCompatibilityReport: {
+            /** Format: date-time */
+            generatedAt: string;
+            runtimeVersion: string;
+            catalogHash: string;
+            /** Format: int32 */
+            totalDocumentsScanned: number | string;
+            /** Format: int32 */
+            compatibleCount: number | string;
+            /** Format: int32 */
+            needsMigrationCount: number | string;
+            /** Format: int32 */
+            blockedCount: number | string;
+            items: components["schemas"]["RecipeCompatibilityItem"][];
+        };
         /** @enum {unknown} */
         RecipeDeliveryOutcome: "Unconfirmed" | "Received" | "Rejected";
         RecipeDeliveryReceipt: {
@@ -18050,6 +19325,47 @@ export interface components {
             bindings?: null | {
                 [key: string]: string;
             };
+        };
+        ResultTraceChain: {
+            runId: string;
+            /** Format: date-time */
+            startedAt: string;
+            source: string;
+            jobId: null | string;
+            /** Format: int32 */
+            jobVersion: null | number | string;
+            workflowId: string;
+            workflowName: string;
+            workflowHash: null | string;
+            dependencyManifestHash: null | string;
+            executionStatus: string;
+            disposition: string;
+            /** Format: double */
+            totalDurationMs: number | string;
+            /** Format: int32 */
+            nodeCount: number | string;
+            /** Format: int32 */
+            overlayCount: number | string;
+            hasPreview: boolean;
+            hasReplayInput: boolean;
+            error: null | string;
+            errorCode: null | string;
+            note: null | string;
+            steps: components["schemas"]["ResultTraceStep"][];
+        };
+        ResultTraceStep: {
+            /** Format: int64 */
+            sequence: number | string;
+            nodeId: string;
+            nodeType: string;
+            phase: string;
+            success: boolean;
+            /** Format: double */
+            startOffsetMs: number | string;
+            /** Format: double */
+            durationMs: number | string;
+            error: null | string;
+            algorithmBackend: string;
         };
         RobotCapabilities: {
             /** @default true */
@@ -18575,6 +19891,25 @@ export interface components {
             createdAt: string;
             createdBy: string;
         };
+        SiteVerificationChecklist: {
+            /** Format: date-time */
+            generatedAt: string;
+            /** Format: int32 */
+            totalItems: number | string;
+            /** Format: int32 */
+            mandatoryBlockingItems: number | string;
+            items: components["schemas"]["SiteVerificationChecklistItem"][];
+        };
+        SiteVerificationChecklistItem: {
+            id: string;
+            category: string;
+            priority: string;
+            title: string;
+            verificationSteps: string[];
+            passCriteria: string;
+            relatedDocuments: string[];
+            relatedNodeTypes: string[];
+        };
         SpcAnalysis: {
             dataset: string;
             chartType: string;
@@ -18980,6 +20315,57 @@ export interface components {
             expectedDisposition: string;
             note?: null | string;
         };
+        UpgradePreflightBundle: {
+            bundleId: string;
+            /** Format: date-time */
+            generatedAt: string;
+            targetRuntimeVersion: string;
+            catalogHash: string;
+            bundleDirectory: null | string;
+            recipeCompatibility: components["schemas"]["RecipeCompatibilityReport"];
+            nodeMigration: components["schemas"]["NodeMigrationReport"];
+            configDiff: components["schemas"]["ConfigDiffReport"];
+            rollbackPoint: components["schemas"]["UpgradeRollbackPoint"];
+            verificationChecklist: components["schemas"]["SiteVerificationChecklist"];
+        };
+        UpgradePreflightRequest: {
+            /** @default true */
+            createRollbackPoint: boolean;
+            /** @default false */
+            includeArtifactsInRollback: boolean;
+            /** @default true */
+            persistBundle: boolean;
+            targetRuntimeVersion?: null | string;
+        };
+        UpgradePreflightSummary: {
+            bundleId: string;
+            /** Format: date-time */
+            generatedAt: string;
+            targetRuntimeVersion: string;
+            catalogHash: string;
+            /** Format: int32 */
+            totalDocumentsScanned: number | string;
+            /** Format: int32 */
+            needsMigrationCount: number | string;
+            /** Format: int32 */
+            blockedCount: number | string;
+            rollbackBackupId: null | string;
+        };
+        UpgradeRollbackPoint: {
+            created: boolean;
+            backupId: null | string;
+            /** Format: date-time */
+            createdAt: null | string;
+            visionStudioVersion: string;
+            /** Format: int32 */
+            schemaVersion: number | string;
+            includesArtifacts: boolean;
+            includesSystemAssets: boolean;
+            /** Format: int64 */
+            archiveBytes: null | number | string;
+            protectedData: components["schemas"]["FieldDataProtectionEntry"][];
+            restoreInstructions: string;
+        };
         ValidationAcceptancePolicy: {
             /**
              * Format: double
@@ -19149,6 +20535,25 @@ export interface components {
             thetaDeg: number | string;
             frame: string;
             unit: string;
+            /** Format: double */
+            z: number | string;
+            /** Format: date-time */
+            timestamp?: null | string;
+            valid: boolean;
+            uncertainty?: null | components["schemas"]["VisionCoordinateUncertainty"];
+        };
+        VisionCoordinateUncertainty: {
+            /** Format: double */
+            sigmaX?: number | string;
+            /** Format: double */
+            sigmaY?: number | string;
+            /** Format: double */
+            sigmaZ?: number | string;
+            /** Format: double */
+            confidence?: null | number | string;
+            isWellFormed?: boolean;
+            /** Format: double */
+            maxSigma?: number | string;
         };
         /** @enum {unknown} */
         VisionDataType: "Control" | "Any" | "Image" | "FrameSet" | "Double" | "Integer" | "Boolean" | "String" | "Point2D" | "Line2D" | "Pose2D" | "Rectangle2D" | "Circle" | "Contour" | "DetectionList" | "Transform2D" | "FrameTree2D" | "CoordinatePoint2D" | "CoordinateLine2D" | "CoordinatePose2D" | "RobotTarget2D" | "DeviceTagValue" | "Measurement" | "ContourProperties" | "Roi" | "Region" | "DomainImage" | "Transform3D" | "CoordinatePoint3D" | "MetrologyResults" | "NumberList" | "PointList" | "StringList" | "Table" | "Json" | "PlaneMap";
@@ -19225,6 +20630,12 @@ export interface components {
             unit: string;
             robot: string;
             guidanceMode: string;
+            /** Format: double */
+            z?: number | string;
+            /** Format: date-time */
+            timestamp?: null | string;
+            valid?: boolean;
+            uncertainty?: null | components["schemas"]["VisionCoordinateUncertainty"];
         };
         VisionRunOptions: {
             mode: components["schemas"]["DebugRunMode"];
@@ -19239,6 +20650,10 @@ export interface components {
             allowSideEffects: boolean;
             /** @default false */
             captureNodeImages: boolean;
+            dryRunSideEffects: boolean;
+            dryRunNodeIds?: null | string[];
+            trace?: null | components["schemas"]["ExecutionTraceContext"];
+            realtime?: null | components["schemas"]["RealtimeResourcePolicy"];
         };
         VisionToolCapabilities: {
             /** @default false */
@@ -19394,6 +20809,14 @@ export interface components {
             outputs: components["schemas"]["WorkflowModulePort"][];
             parameters: components["schemas"]["WorkflowModuleParameter"][];
         };
+        WorkflowNodeMigrationRecord: {
+            documentId: string;
+            documentKind: string;
+            written: boolean;
+            blocked: boolean;
+            nodeSnapshots: components["schemas"]["NodeConfigSnapshot"][];
+            blockingReasons: components["schemas"]["MigrationBlockingReason"][];
+        };
         WorkflowRunResult: {
             runId: string;
             success: boolean;
@@ -19417,6 +20840,16 @@ export interface components {
             controlFlowDecisions?: null | components["schemas"]["ControlFlowDecision"][];
             replayInput?: null | components["schemas"]["ReplayInputArtifact"];
             errorCode?: null | string;
+            recipeVersion?: null | string;
+            frameId?: null | string;
+            /** Format: int64 */
+            deviceTimestampNs?: null | number | string;
+            /** Format: date-time */
+            hostTimestamp?: null | string;
+            /** Format: int64 */
+            memoryBeforeBytes?: null | number | string;
+            /** Format: int64 */
+            memoryAfterBytes?: null | number | string;
         };
         WorkflowValidationFailure: {
             valid: boolean;

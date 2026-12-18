@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "scratch-v1",
+  "category": "scratch",
+  "expectedErrorRange": {
+    "minPrecision": 0.9,
+    "minRecall": 0.9,
+    "minF1": 0.9,
+    "maxFalseAlarmRate": 0.1
+  },
+  "runtimeRangeMs": {
+    "minMs": 0.05,
+    "maxP50Ms": 350.0,
+    "maxP95Ms": 650.0,
+    "maxSingleMs": 900.0
+  },
+  "memoryLimitMb": {
+    "maxDeltaMb": 256.0,
+    "maxWorkingSetMb": 1536.0
+  },
+  "thresholds": {
+    "minPrecision": 0.9,
+    "minRecall": 0.9,
+    "minF1": 0.9,
+    "maxFalseAlarmRate": 0.1
+  },
+  "windowsResult": {
+    "platform": "Windows",
+    "expectedPrecision": 1.0,
+    "expectedRecall": 1.0,
+    "expectedF1": 1.0,
+    "expectedFalseAlarmRate": 0.0
+  },
+  "linuxResult": {
+    "platform": "Linux",
+    "expectedPrecision": 1.0,
+    "expectedRecall": 1.0,
+    "expectedF1": 1.0,
+    "expectedFalseAlarmRate": 0.0
+  },
+  "samples": [
+    {
+      "sampleId": "scratch-good-clean",
+      "condition": "good",
+      "imagePath": "images/scratch-good-clean.png",
+      "labelPath": "labels/scratch-good-clean.json",
+      "nodeType": "defect.scratch",
+      "parameters": {
+        "low": 4.0,
+        "high": 10.0,
+        "minLength": 20,
+        "minCount": 1,
+        "light": false
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": false,
+        "found": false,
+        "expectedCount": 0
+      }
+    },
+    {
+      "sampleId": "scratch-good-texture",
+      "condition": "good",
+      "imagePath": "images/scratch-good-texture.png",
+      "labelPath": "labels/scratch-good-texture.json",
+      "nodeType": "defect.scratch",
+      "parameters": {
+        "low": 4.0,
+        "high": 10.0,
+        "minLength": 20,
+        "minCount": 1,
+        "light": false
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": false,
+        "found": false,
+        "expectedCount": 0
+      }
+    },
+    {
+      "sampleId": "scratch-defect-multi",
+      "condition": "defect",
+      "imagePath": "images/scratch-defect-multi.png",
+      "labelPath": "labels/scratch-defect-multi.json",
+      "nodeType": "defect.scratch",
+      "parameters": {
+        "low": 4.0,
+        "high": 10.0,
+        "minLength": 20,
+        "minCount": 1,
+        "light": false
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "expectedCount": 3,
+        "minCount": 2
+      }
+    },
+    {
+      "sampleId": "scratch-boundary-short",
+      "condition": "boundary",
+      "imagePath": "images/scratch-boundary-short.png",
+      "labelPath": "labels/scratch-boundary-short.json",
+      "nodeType": "defect.scratch",
+      "parameters": {
+        "low": 4.0,
+        "high": 10.0,
+        "minLength": 20,
+        "minCount": 1,
+        "light": false
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "expectedCount": 1,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "scratch-illumination",
+      "condition": "illumination",
+      "imagePath": "images/scratch-illumination.png",
+      "labelPath": "labels/scratch-illumination.json",
+      "nodeType": "defect.scratch",
+      "parameters": {
+        "low": 4.0,
+        "high": 10.0,
+        "minLength": 20,
+        "minCount": 1,
+        "light": false
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "expectedCount": 2,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "scratch-blur",
+      "condition": "blur",
+      "imagePath": "images/scratch-blur.png",
+      "labelPath": "labels/scratch-blur.json",
+      "nodeType": "defect.scratch",
+      "parameters": {
+        "low": 3.0,
+        "high": 8.0,
+        "minLength": 20,
+        "minCount": 1,
+        "light": false
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "expectedCount": 1,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "scratch-noise",
+      "condition": "noise",
+      "imagePath": "images/scratch-noise.png",
+      "labelPath": "labels/scratch-noise.json",
+      "nodeType": "defect.scratch",
+      "parameters": {
+        "low": 4.0,
+        "high": 10.0,
+        "minLength": 20,
+        "minCount": 1,
+        "light": false
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "expectedCount": 2,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "scratch-scale-960",
+      "condition": "scale",
+      "imagePath": "images/scratch-scale-960.png",
+      "labelPath": "labels/scratch-scale-960.json",
+      "nodeType": "defect.scratch",
+      "parameters": {
+        "low": 4.0,
+        "high": 10.0,
+        "minLength": 20,
+        "minCount": 1,
+        "light": false
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "expectedCount": 2,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "scratch-camera-bgr",
+      "condition": "camera_lens",
+      "imagePath": "images/scratch-camera-bgr.png",
+      "labelPath": "labels/scratch-camera-bgr.json",
+      "nodeType": "defect.scratch",
+      "parameters": {
+        "low": 4.0,
+        "high": 10.0,
+        "minLength": 20,
+        "minCount": 1,
+        "light": false
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "expectedCount": 1,
+        "minCount": 1
+      }
+    }
+  ]
+}

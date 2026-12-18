@@ -53,6 +53,9 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         var phase = data.CurrentPhase;
         var observation = data.BeginNodeObservation(node.Id);
         var started = Stopwatch.GetTimestamp();
+        long memoryBefore = 0;
+        var hostTimestamp = DateTimeOffset.UtcNow;
+        ExecutionSample Sample() => new(memoryBefore, ExecutionDiagnostics.SampleWorkingSet(), hostTimestamp);
         IReadOnlyDictionary<string, VisionValue> inputs = EmptyNodeInputs;
         CaliperCircleDiagnostic? caliperDiagnostic = null;
         CaliperEdgeDiagnostic? caliperEdgeDiagnostic = null;
@@ -64,6 +67,8 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         if (captureCaliperDiagnostic || captureCaliperEdgeDiagnostic) data.ClearCaliperDiagnostic(node.Id);
         try
         {
+            memoryBefore = ExecutionDiagnostics.SampleWorkingSet();
+            hostTimestamp = DateTimeOffset.UtcNow;
             // A02：节点执行前重入所有权环境——真实派发（写设备/机器人指令/相机触发）据此校验租约代次。
             using var ownership = DeviceCommandOwnership.Enter(data.Ownership);
             if (data.ShouldBlockConditionalSideEffect(node))
@@ -76,7 +81,8 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             using (captureCaliperDiagnostic ? CaliperCircleDiagnosticCapture.Begin(diagnostic => caliperDiagnostic = diagnostic) : null)
             using (captureCaliperEdgeDiagnostic ? CaliperEdgeDiagnosticCapture.Begin(diagnostic => caliperEdgeDiagnostic = diagnostic) : null)
                 result = await dispatcher.ExecuteAsync(node, inputs, data.WorkflowScope, cancellationToken, data.RunId, data.ModelAssets,
-                    data.Definition.Id, data.DebugMode != DebugRunMode.Full, enclosingLoopId, loopIteration, loopTotal, loopElapsedMs, dryRun);
+                    data.Definition.Id, data.DebugMode != DebugRunMode.Full, enclosingLoopId, loopIteration, loopTotal, loopElapsedMs, dryRun,
+                    data.Realtime?.DefaultNodeTimeoutMs ?? 0);
             if (FlowSemantics.IsTry(node.Type))
                 result = await ExecuteTryBodyAsync(data, node, result, cancellationToken,
                     enclosingLoopId, loopIteration, loopTotal, loopElapsedMs);
@@ -127,7 +133,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 Outputs: SnapshotValues(result.Outputs),
                 ExecutionSequence: observation.Sequence,
                 StartOffsetMs: observation.StartOffsetMs,
-                EndOffsetMs: observation.StartOffsetMs + elapsedMs));
+                EndOffsetMs: observation.StartOffsetMs + elapsedMs), Sample());
 
             data.AfterNode(node.Id);
             return VisionNodeRuntimeOutcome.Executed;
@@ -172,7 +178,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                     EmptySnapshotValues,
                     observation.Sequence,
                     observation.StartOffsetMs,
-                    observation.StartOffsetMs + elapsedMs));
+                    observation.StartOffsetMs + elapsedMs), Sample());
                 data.AfterNode(node.Id);
                 return VisionNodeRuntimeOutcome.Skipped;
             }
@@ -211,7 +217,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 EmptySnapshotValues,
                 observation.Sequence,
                 observation.StartOffsetMs,
-                observation.StartOffsetMs + elapsedMs));
+                observation.StartOffsetMs + elapsedMs), Sample());
             if (ReferenceEquals(effectiveException, ex)) throw;
             throw effectiveException;
         }

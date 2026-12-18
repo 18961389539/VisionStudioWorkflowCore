@@ -27,7 +27,7 @@ public sealed class S7NetPlusDeviceDriver : IDeviceDriver, IDeviceBatchDriver, I
     private readonly Dictionary<string, DeviceTagDefinition> _tags;
     private readonly SemaphoreSlim _ioGate = new(1, 1);
     private readonly object _stateGate = new();
-    private readonly ProtocolDiagnosticsCounter _diagnostics = new();
+    private readonly ProtocolDiagnosticsCounter _diagnostics;
     private Plc? _plc;
     private DeviceConnectionState _state = DeviceConnectionState.Disconnected;
     private string? _error;
@@ -43,6 +43,7 @@ public sealed class S7NetPlusDeviceDriver : IDeviceDriver, IDeviceBatchDriver, I
         if (!Enum.TryParse<CpuType>(_options.CpuType, ignoreCase: true, out _))
             throw new DeviceAddressException($"Unknown S7 CPU type '{_options.CpuType}'. Example: S71200 or S71500.");
         _tags = _options.Tags!.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
+        _diagnostics = new ProtocolDiagnosticsCounter(_options.Id, "s7");
         foreach (var tag in _tags.Values) ValidateDefinition(tag);
     }
 

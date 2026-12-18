@@ -1,0 +1,12 @@
+{
+  "sampleId": "defect-bad-chip",
+  "condition": "defect",
+  "nodeType": "defect.referenceCompare",
+  "image": "images/defect-bad-chip.png",
+  "reference": "images/defect-ref-640.png",
+  "groundTruth": {
+    "isPositive": true,
+    "found": true,
+    "minCount": 1
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "sampleId": "cal-planar-defect-outlier",
+  "condition": "defect",
+  "nodeType": "calibration.planar",
+  "image": "images/cal-planar-defect-outlier.png",
+  "groundTruth": {
+    "expectFound": true,
+    "holdoutPairs": [
+      {
+        "imageX": 197.03878243364218,
+        "imageY": 208.6544071488285,
+        "worldX": 25.0,
+        "worldY": 25.0
+      },
+      {
+        "imageX": 274.07214520135756,
+        "imageY": 327.16426419219584,
+        "worldX": 50.0,
+        "worldY": 50.0
+      }
+    ],
+    "maxReprojectionErrorMm": 5.0,
+    "maxScaleErrorRatio": 0.25,
+    "maxHoldoutErrorMm": 5.0,
+    "isFaultInjection": true
+  }
+}

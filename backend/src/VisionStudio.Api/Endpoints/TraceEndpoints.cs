@@ -111,7 +111,7 @@ public static class TraceEndpoints
         {
             var changed = await traces.CleanupAsync(ct);
             return Results.Ok(new StorageCleanupResponse(changed, await capacity.RefreshAsync(ct)));
-        }).RequireAdministrator("storage.cleanup", "storage").Produces<StorageCleanupResponse>();
+        }).RequireAdministrator("storage.cleanup", "storage").WithCriticalAction(CriticalActionCatalog.ResultsDelete).Produces<StorageCleanupResponse>();
 
         app.MapGet("/api/storage/backups", async (StorageBackupService backups, CancellationToken ct) =>
             Results.Ok(await backups.ListAsync(ct))).RequireAuthorization(SecurityPolicies.Administrator)
@@ -126,13 +126,13 @@ public static class TraceEndpoints
             AuditContext.SetTarget(http, backupId);
             await backups.DeleteAsync(backupId, ct);
             return Results.NoContent();
-        }).RequireAdministrator("storage.backup.delete", "storage");
+        }).RequireAdministrator("storage.backup.delete", "storage").WithCriticalAction(CriticalActionCatalog.ResultsDelete);
 
         app.MapPost("/api/storage/restore", async (StorageRestoreRequest request, HttpContext http, StorageBackupService backups, CancellationToken ct) =>
         {
             AuditContext.SetTarget(http, request.BackupId);
             return Results.Ok(await backups.RestoreAsync(request, ct));
-        }).RequireAdministrator("storage.restore", "storage").Produces<StorageRestoreResult>();
+        }).RequireAdministrator("storage.restore", "storage").WithCriticalAction(CriticalActionCatalog.BackupRestore).Produces<StorageRestoreResult>();
 
         // F03：受控恢复入口——失败锁激活时唯一仍可达的维护端点（中间件豁免使其在维护激活时
         // 仍可登录并核对）。Q07：本端点**只做核验与诊断，永不直接清除失败锁**：没有哈希校验的

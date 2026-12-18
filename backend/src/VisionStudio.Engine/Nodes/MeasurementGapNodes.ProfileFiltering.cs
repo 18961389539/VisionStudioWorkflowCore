@@ -18,8 +18,7 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
         if (!double.IsFinite(step) || step is <= 0 or > 10000) throw new InvalidOperationException("measure.profileFilter sampleStep must be within 0.01..10000 px.");
         var cutoffParam = node.GetDouble("cutoffWavelength", 0);
         if (!double.IsFinite(cutoffParam) || cutoffParam < 0) throw new InvalidOperationException("measure.profileFilter cutoffWavelength must be finite and >= 0 (0 derives length/5).");
-        var unit = node.GetString("unit", "px").Trim();
-        if (unit.Length is < 1 or > 16) throw new InvalidOperationException("measure.profileFilter unit must be 1..16 characters (label only).");
+        var unit = CoordinateValidation.RequirePixelOrMechanicalUnit(node.GetString("unit", "px"), "measure.profileFilter unit");
         var calibrationScale = node.GetDouble("calibrationScale", 1);
         if (!double.IsFinite(calibrationScale) || calibrationScale <= 0)
             throw new InvalidOperationException("measure.profileFilter calibrationScale must be finite and > 0 (physical units per pixel).");
@@ -242,8 +241,7 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
         if (!double.IsFinite(cutoffParam) || cutoffParam < 0) throw new InvalidOperationException("measure.roughness cutoffWavelength must be finite and >= 0 (0 derives length/5).");
         var evaluationParam = node.GetDouble("evaluationLength", 0);
         if (!double.IsFinite(evaluationParam) || evaluationParam < 0) throw new InvalidOperationException("measure.roughness evaluationLength must be finite and >= 0 (0 uses the whole profile).");
-        var unit = node.GetString("unit", "px").Trim();
-        if (unit.Length is < 1 or > 16) throw new InvalidOperationException("measure.roughness unit must be 1..16 characters (label only).");
+        var unit = CoordinateValidation.RequirePixelOrMechanicalUnit(node.GetString("unit", "px"), "measure.roughness unit");
         var calibrationScale = node.GetDouble("calibrationScale", 1);
         if (!double.IsFinite(calibrationScale) || calibrationScale <= 0)
             throw new InvalidOperationException("measure.roughness calibrationScale must be finite and > 0 (physical units per pixel).");

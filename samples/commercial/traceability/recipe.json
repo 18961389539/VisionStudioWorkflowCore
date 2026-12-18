@@ -1,0 +1,145 @@
+{
+  "id": "traceability",
+  "title": "OCR 和条码追溯",
+  "industry": "追溯",
+  "summary": "Code 128 批号等于 VS-LOT-20261218 才放行，并把批号拼成追溯字符串。OCR 放在 flow.try 里：语言包没配好只记警告，不把工站打成故障。",
+  "workflow": "traceability-workflow.json",
+  "pixelScaleMm": 0.04,
+  "parameters": [
+    {
+      "nodeId": "barcode",
+      "name": "mode",
+      "note": "1d。这张标签是 Code 128。二维码工位改成 2d 或 all。"
+    },
+    {
+      "nodeId": "barcode",
+      "name": "preprocess",
+      "note": "none。干净打印用 none 省节拍；激光刻印改 auto，并打开 tryDenoise。"
+    },
+    {
+      "nodeId": "validate",
+      "name": "expected",
+      "note": "VS-LOT-20261218。放行只认这个批号，空文本和错号都是 NG。"
+    },
+    {
+      "nodeId": "trace",
+      "name": "template",
+      "note": "LOT={a}。用条码文本拼追溯号，不要在日志节点里再写一套模板。"
+    },
+    {
+      "nodeId": "ocr",
+      "name": "dataPath",
+      "note": "留空时语言包缺失会进入 flow.try 的错误分支，只记警告，不把工站打成故障。现场填入 tessdata 目录（或设置 VISIONSTUDIO_TESSDATA 对应的目录）后，成功分支会记下识别文本。"
+    },
+    {
+      "nodeId": "ocr",
+      "name": "psm",
+      "note": "singleline。人读行是一行批号。整版标签改成 auto 或 singleblock。"
+    },
+    {
+      "nodeId": "guard",
+      "name": "failurePolicy",
+      "note": "route。OCR 失败走错误分支。改成 rethrow 会在语言包缺失时停线。"
+    }
+  ],
+  "graph": "flowchart LR\r\n  load[读标签] --> barcode[一维码]\r\n  barcode --> validate[批号校验]\r\n  validate --> trace[拼追溯号]\r\n  trace --> guard[Try]\r\n  guard --> ocr[OCR]\r\n  guard --> logOk[记录识别文本]\r\n  guard --> logErr[记录未就绪]\r\n  ocr --> merge[汇合]\r\n  logOk --> merge\r\n  logErr --> merge\r\n  merge --> result[OK/NG]\r\n  validate --> result",
+  "runs": [
+    {
+      "name": "ok",
+      "disposition": "OK",
+      "symptom": "码文为 VS-LOT-20261218，追溯号 LOT=VS-LOT-20261218",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "barcode",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "barcode",
+          "field": "text",
+          "equals": "VS-LOT-20261218"
+        },
+        {
+          "nodeId": "validate",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "trace",
+          "field": "textValue",
+          "equals": "LOT=VS-LOT-20261218"
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "ng-wrong-lot",
+      "disposition": "NG",
+      "symptom": "码文是另一个批号",
+      "images": {
+        "load": "images/ng-wrong-lot.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "barcode",
+          "field": "text",
+          "equals": "VS-LOT-REJECTED"
+        },
+        {
+          "nodeId": "validate",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    },
+    {
+      "name": "ng-no-code",
+      "disposition": "NG",
+      "symptom": "标签上没有条码",
+      "images": {
+        "load": "images/ng-no-code.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "barcode",
+          "field": "count",
+          "equals": 0
+        },
+        {
+          "nodeId": "barcode",
+          "field": "found",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "budgetMs": 15000,
+    "referenceMs": 7,
+    "note": "参考值是开发机上合格件的第二次运行（避开冷启动）。测试只要求单次低于预算。产线节拍还要加上曝光、传输和触发等待，工控机请用同一配方复测后再写入节拍。"
+  },
+  "deployment": [
+    "示例的放行条件是条码文本，不是 OCR。人读行也必须一致时，把 OCR 成功分支里的文本再送进 text.validate，并和条码结果做与，然后再接到 flow.result。",
+    "ocr.dataPath 留空是为了让没装语言包的环境也能跑通条码。现场要填 tessdata 目录，语言用 eng 或 eng+chi_sim，并确认 eng.traineddata 在该目录。",
+    "条码四周要留静区。ROI 不能裁进条码。预处理 none 只适合干净打印；DPM 改 preprocess=auto，并打开 tryDenoise。",
+    "错号、无码都是 NG，工站应继续运行并出站 NG，不要把“没读到”做成异常停机。停机留给 flow.try 捕获不到的程序错误。",
+    "追溯字符串不要拼客户隐私字段。这个示例只有批号。若标签上有序列号以外的个人信息，日志节点保持 redactSensitive。"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "datasetId": "defect-v1",
+  "category": "defect",
+  "version": "v1",
+  "title": "Reference Comparison Defect Detection Benchmark",
+  "description": "Evaluates defect.referenceCompare Precision, Recall, F1, and False Alarm Rate with registration, illumination compensation, noise suppression, and 16-bit cameras.",
+  "nodeTypes": [
+    "defect.referenceCompare"
+  ],
+  "requiredConditions": [
+    "good",
+    "defect",
+    "boundary",
+    "illumination",
+    "blur",
+    "noise",
+    "scale",
+    "camera_lens"
+  ],
+  "metrics": [
+    "precision",
+    "recall",
+    "f1",
+    "falseAlarmRate"
+  ]
+}

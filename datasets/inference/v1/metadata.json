@@ -1,0 +1,27 @@
+{
+  "datasetId": "inference-v1",
+  "category": "inference",
+  "version": "v1",
+  "title": "ONNX Inference Latency, Throughput & Memory Benchmark",
+  "description": "Benchmarks single-image latency, throughput (FPS), and peak memory delta across ONNX OBB, Pose, and Instance Segmentation nodes.",
+  "nodeTypes": [
+    "inference.obb",
+    "inference.pose",
+    "inference.instanceSegmentation"
+  ],
+  "requiredConditions": [
+    "good",
+    "defect",
+    "boundary",
+    "illumination",
+    "blur",
+    "noise",
+    "scale",
+    "camera_lens"
+  ],
+  "metrics": [
+    "singleImageLatencyMs",
+    "throughputFps",
+    "peakMemoryMb"
+  ]
+}

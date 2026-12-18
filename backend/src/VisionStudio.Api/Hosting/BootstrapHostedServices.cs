@@ -53,8 +53,28 @@ public sealed class RuntimeBootstrapHostedService(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        var dataRoot = VisionStudioDataRoot.Resolve(environment.ContentRootPath, configuration);
+        var defaultLicense = Path.Combine(dataRoot, "licenses", "algorithm-license.json");
+        var algoSection = configuration.GetSection("VisionStudio:Algorithms");
+        var algoOptions = new VisionStudio.Algorithms.Contracts.AlgorithmPackageOptions
+        {
+            EnforceCommercialLicense = algoSection.GetValue("EnforceCommercialLicense", false),
+            LicenseFilePath = algoSection.GetValue<string?>("LicenseFilePath") ?? (File.Exists(defaultLicense) ? defaultLicense : null),
+            TrustedLicenseThumbprint = algoSection.GetValue<string?>("TrustedLicenseThumbprint"),
+            AlgorithmsRoot = algoSection.GetValue<string?>("AlgorithmsRoot") ?? Path.Combine(environment.ContentRootPath, "algorithms"),
+            DisabledPackages = (algoSection.GetSection("DisabledPackages").Get<string[]>() ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase),
+            RequiredPackages = (algoSection.GetSection("RequiredPackages").Get<string[]>() ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase)
+        };
+        VisionStudio.Algorithms.Contracts.AlgorithmPackageRegistry.Default.Configure(algoOptions);
         var algorithms = VisionAlgorithmRuntime.Initialize();
         logger.LogInformation("Vision algorithms: {Backend} {Version}; inference: {InferenceBackend} {InferenceVersion}", algorithms.TraditionalBackend, algorithms.NativeVersion, algorithms.InferenceBackend, algorithms.InferenceVersion);
+        foreach (var pkg in VisionStudio.Algorithms.Contracts.AlgorithmPackageRegistry.Default.ListStatuses())
+        {
+            logger.LogInformation("Algorithm package {PackageId} ({Tier}): state={State}, licensed={Licensed}, native={NativeVersion}",
+                pkg.Id, pkg.Tier, pkg.State, pkg.Licensed, pkg.NativeVersion ?? "-");
+            if (pkg.State != VisionStudio.Algorithms.Contracts.AlgorithmPackageState.Loaded)
+                logger.LogWarning("Algorithm package {PackageId} unavailable: {Reason}", pkg.Id, pkg.LicenseError ?? pkg.LoadError ?? pkg.State.ToString());
+        }
         if (!VisionAlgorithmRuntime.SupportsJLVision)
             logger.LogWarning("JLVision operators are unavailable on this platform. No substitute results will be generated.");
         await RegisterCamerasAsync(cancellationToken);

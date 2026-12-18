@@ -1,0 +1,27 @@
+{
+  "datasetId": "fitting-v1",
+  "category": "fitting",
+  "version": "v1",
+  "title": "Line, Circle & Ellipse Geometric Fitting Benchmark",
+  "description": "Validates geometric error, outlier ratio, and fit failure rate across line, circle, and ellipse fitting nodes.",
+  "nodeTypes": [
+    "measure.caliperLine",
+    "measure.caliperCircle",
+    "feature.ellipse"
+  ],
+  "requiredConditions": [
+    "good",
+    "defect",
+    "boundary",
+    "illumination",
+    "blur",
+    "noise",
+    "scale",
+    "camera_lens"
+  ],
+  "metrics": [
+    "geometryErrorPx",
+    "outlierRatio",
+    "fitFailureRate"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "sampleId": "defect-blur-stain",
+  "condition": "blur",
+  "nodeType": "defect.referenceCompare",
+  "image": "images/defect-blur-stain.png",
+  "reference": "images/defect-ref-640.png",
+  "groundTruth": {
+    "isPositive": true,
+    "found": true,
+    "minCount": 1
+  }
+}

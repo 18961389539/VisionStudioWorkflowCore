@@ -56,7 +56,8 @@ public static class CameraEndpoints
                 request.Id.Trim(), request.Name, request.SerialNumber, request.UserDefinedName, request.DeviceKey, request.Settings));
             cameras.Register(device, Math.Clamp(request.RingCapacity, 2, 64));
             return Results.Ok(cameras.Get(request.Id.Trim()));
-        }).Produces<CameraDescriptor>().RequireEngineer("camera.register.vendor", "camera");
+        }).Produces<CameraDescriptor>().RequireDeviceEdit("camera.register.vendor", "camera")
+          .WithCriticalAction(CriticalActionCatalog.CameraParameters);
 
         api.MapPost("/api/cameras/file", (FileCameraRegistrationRequest request, CameraManager cameras, MediaLibraryService media) =>
         {
@@ -73,7 +74,8 @@ public static class CameraEndpoints
                 source.Source,
                 source.PhysicalPath);
             return Results.Ok(cameras.Get(request.Id.Trim()));
-        }).Produces<CameraDescriptor>().RequireEngineer("camera.register.file", "camera");
+        }).Produces<CameraDescriptor>().RequireDeviceEdit("camera.register.file", "camera")
+          .WithCriticalAction(CriticalActionCatalog.CameraParameters);
 
         api.MapPost("/api/cameras/{id}/open", async (string id, CameraManager cameras, CancellationToken ct) =>
         {
@@ -104,7 +106,8 @@ public static class CameraEndpoints
             production.EnsureDependencyMutationAllowed("camera", id);
             await cameras.ApplySettingsAsync(id, request, ct);
             return Results.Ok(cameras.Get(id));
-        }).Produces<CameraDescriptor>().RequireEngineer("camera.settings.update", "camera");
+        }).Produces<CameraDescriptor>().RequireDeviceEdit("camera.settings.update", "camera")
+          .WithCriticalAction(CriticalActionCatalog.CameraParameters);
 
         api.MapPost("/api/cameras/{id}/trigger", async (string id, CameraManager cameras, DeviceLeaseRegistry leases, DeviceActionAuthorizationService auth, CancellationToken ct) =>
         {

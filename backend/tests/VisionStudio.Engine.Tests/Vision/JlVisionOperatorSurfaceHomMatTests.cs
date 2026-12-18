@@ -102,6 +102,10 @@ public sealed class JlVisionOperatorSurfaceHomMatTests
         var result = await Run("translate", """{"operator":"translate","tx":5,"ty":7}""");
 
         var transform = result.Outputs["transform"].Require<VisionTransform2D>("transform");
+        Assert.Equal("ImagePixel", transform.SourceFrame);
+        Assert.Equal("ImagePixel", transform.TargetFrame);
+        Assert.Equal("px", transform.SourceUnit);
+        Assert.Equal("px", transform.TargetUnit);
         Assert.Equal(5d, transform.H02, 6);
         Assert.Equal(7d, transform.H12, 6);
         Assert.Equal(1d, transform.H00, 6);

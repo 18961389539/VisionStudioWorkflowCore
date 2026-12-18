@@ -475,7 +475,7 @@ var closed = node.GetBool("closed", true); var symmetric = node.GetBool("symmetr
 
         double[] Distances(VisionPoint2D[] query, VisionPoint2D[] target, string direction, double samplingStep, bool record = true)
         {
-            using var queryCurve = ToleranceGeometry.Curve(query, false); using var targetCurve = ToleranceGeometry.Curve(target, closed);
+            using var queryCurve = ToleranceGeometryJl.Curve(query, false); using var targetCurve = ToleranceGeometryJl.Curve(target, closed);
             using var distances = queryCurve.DistanceContoursXld(targetCurve, "point_to_segment"); using var attribute = distances.GetContourAttribXld("distance");
             if (attribute.Length != query.Length) throw new InvalidOperationException("JLVision contour distance sample count mismatch.");
             // 有符号距离/线段号需要额外的最近段搜索；超过剩余比较预算时降级为仅无符号并显式标记。

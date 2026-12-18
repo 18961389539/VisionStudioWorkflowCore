@@ -88,7 +88,7 @@ export const parameterDescriptions: Record<string, string> = {
   'robot.executeTarget.workspaceMinY': '机器人基坐标/单位下的 Y 下限（含）。必须小于 Y 上限。',
   'robot.executeTarget.workspaceMaxY': '机器人基坐标/单位下的 Y 上限（含）。必须大于 Y 下限。',
   'robot.executeTarget.autoConnect': '需要时自动连接设备/机器人。',
-  'robot.j4TcpCompensation.angleUnit': 'target.RDeg / angleZeroOffsetDeg 的单位；rad 会先转换为度再补偿。',
+  'robot.j4TcpCompensation.angleUnit': '统一角度单位：target.RDeg 与 angleZeroOffsetDeg 一律使用度（deg）；隐式按弧度重解释会被拒绝。',
   'robot.j4TcpCompensation.maxAngleDeg': '原始指令角幅值的可选门限，0 为关闭。',
   'robot.guidance2d.frame': '写入诊断的可选坐标系标签。',
   "robot.guidance2d.offsetUnit": "执行器读取该参数，用于调优与追溯。原文：Unit of offsetX/offsetY. Empty inherits the input pose unit; a non-empty mismatch is rejected instead of mixing units.",

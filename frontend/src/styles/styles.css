@@ -289,6 +289,23 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 .toolbox-tabs button { flex: 1; border: 0; border-radius: 4px; padding: 5px 3px; background: transparent; color: var(--vs-text-4); font: inherit; font-size: 12px; cursor: pointer; }
 .toolbox-tabs button[aria-pressed='true'] { color: var(--vs-text-brand); background: var(--vs-bg-toolbox); box-shadow: 0 1px 3px var(--vs-shadow); }
 .toolbox-tabs small { margin-left: 3px; font-variant-numeric: tabular-nums; }
+.toolbox-filters { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 10px 8px; }
+.toolbox-filters select { max-width: 100%; min-width: 0; flex: 1 1 46%; border: 1px solid var(--vs-border-subtle); border-radius: 4px; background: var(--vs-bg-toolbox); color: var(--vs-text-2); font: inherit; font-size: 11px; padding: 3px 4px; }
+.priority-p0 { color: var(--vs-warn-text); }
+.priority-p1 { color: var(--vs-text-brand); }
+.node-guide { display: grid; gap: 4px; margin: 8px 0; }
+.node-guide-migration { display: grid; gap: 3px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--vs-border-subtle); font-size: 12px; color: var(--vs-text-3); }
+.node-guide-migration strong { color: var(--vs-text-2); }
+.topbar-scale { display: flex; gap: 2px; margin-left: 8px; }
+.topbar-scale button { border: 0; border-radius: 4px; padding: 2px 6px; background: transparent; color: var(--vs-text-3); font: inherit; font-size: 12px; cursor: pointer; }
+.topbar-scale button[aria-pressed='true'] { color: var(--vs-text-brand); background: var(--vs-accent-soft); }
+.topbar-scale button:disabled { cursor: default; opacity: .7; }
+.canvas-readonly-banner { margin: 0 8px 6px; padding: 4px 8px; border-radius: 6px; background: var(--vs-warn-bg); color: var(--vs-warn-text); font-size: 12px; }
+.canvas-history-list { position: relative; font-size: 12px; }
+.canvas-history-list summary { cursor: pointer; color: var(--vs-text-3); }
+.canvas-history-list div { position: absolute; z-index: 5; display: grid; gap: 2px; min-width: 160px; margin-top: 4px; padding: 6px 8px; border-radius: 6px; background: var(--vs-bg-side); box-shadow: 0 8px 24px var(--vs-shadow); }
+.batch-replace-preview { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.batch-replace-preview li { display: grid; gap: 2px; font-size: 12px; }
 .toolbox-hint { padding: 0 10px 8px; color: var(--vs-text-4); font-size: 11px; line-height: 1.5; }
 .toolbox-list { min-height: 64px; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; padding: 4px 0 8px; }
 .toolbox-list > .toolbox-hint { padding-top: 6px; }

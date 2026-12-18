@@ -215,11 +215,11 @@ var source = context.RequireImage("image").Mat;
 
     private static void ValidateClassificationMetadata(OnnxModelSession net, string outputName, string[] labels, string layout)
     {
-        if (net.Session.OutputMetadata.Count == 0)
+        if (net.OutputMetadata.Count == 0)
             throw new InvalidOperationException("Classification model exposes no outputs.");
-        if (outputName.Length > 0 && !net.Session.OutputMetadata.ContainsKey(outputName))
+        if (outputName.Length > 0 && !net.OutputMetadata.ContainsKey(outputName))
             throw new InvalidOperationException($"Classification output '{outputName}' is not exposed by the model.");
-        var metadata = outputName.Length > 0 ? net.Session.OutputMetadata[outputName] : net.Session.OutputMetadata.First().Value;
+        var metadata = outputName.Length > 0 ? net.OutputMetadata[outputName] : net.OutputMetadata.First().Value;
         var shape = metadata.Dimensions;
         int? classCount = null;
         if (shape.Length == 2 && shape[0] == 1 && shape[1] > 0) classCount = shape[1];

@@ -1,0 +1,27 @@
+{
+  "sampleId": "cal-planar-noise-jitter",
+  "condition": "noise",
+  "nodeType": "calibration.planar",
+  "image": "images/cal-planar-noise-jitter.png",
+  "groundTruth": {
+    "expectFound": true,
+    "holdoutPairs": [
+      {
+        "imageX": 196.72353432293096,
+        "imageY": 208.3349621084631,
+        "worldX": 25.0,
+        "worldY": 25.0
+      },
+      {
+        "imageX": 273.79836633253063,
+        "imageY": 327.4414160049845,
+        "worldX": 50.0,
+        "worldY": 50.0
+      }
+    ],
+    "maxReprojectionErrorMm": 0.5,
+    "maxScaleErrorRatio": 0.03,
+    "maxHoldoutErrorMm": 0.55,
+    "isFaultInjection": false
+  }
+}

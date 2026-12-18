@@ -196,7 +196,7 @@ internal static class OpenCvExtraCatalog
                 new("scale", VisionDataType.Double, Required: false), new("center", VisionDataType.Point2D, Required: false),
                 new("pose", VisionDataType.Pose2D, Required: false), new("matchCount", VisionDataType.Integer),
                 new("inlierCount", VisionDataType.Integer), new("inlierRatio", VisionDataType.Double),
-                new("reprojErrorPx", VisionDataType.Double), new("templateKeypoints", VisionDataType.Integer),
+                new("reprojErrorPx", VisionDataType.Double, Required: false), new("templateKeypoints", VisionDataType.Integer),
                 new("sceneKeypoints", VisionDataType.Integer),                 new("transformJson", VisionDataType.String, Required: false),
                 new("inlierPoints", VisionDataType.PointList, Required: false), new("detections", VisionDataType.DetectionList, Required: false),
                 new("targetCount", VisionDataType.Integer, Required: false), new("targetsJson", VisionDataType.String, Required: false),

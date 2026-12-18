@@ -328,10 +328,11 @@ type BackendEdgeDefinition = ContractSchema<'EdgeDefinition'>;
 export type WorkflowPayload =
   Omit<ContractSchema<'WorkflowDefinition'>, 'nodes' | 'edges' | 'schemaVersion'> & {
     schemaVersion?: number;
-    nodes: Array<Omit<BackendNodeDefinition, 'name' | 'position' | 'parameters'> & {
+    nodes: Array<Omit<BackendNodeDefinition, 'name' | 'position' | 'parameters' | 'schemaVersion'> & {
       name?: string | null;
       position?: { x: number; y: number } | null;
       parameters?: Record<string, unknown> | null;
+      schemaVersion?: number | null;
     }>;
     edges: Array<Omit<BackendEdgeDefinition, 'kind' | 'isControl'> & {
       kind?: string | null;

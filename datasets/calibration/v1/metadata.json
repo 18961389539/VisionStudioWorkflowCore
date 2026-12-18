@@ -1,0 +1,26 @@
+{
+  "datasetId": "calibration-v1",
+  "category": "calibration",
+  "version": "v1",
+  "title": "Camera & Planar Calibration Acceptance Dataset",
+  "description": "Validates board corner detection, reprojection error, physical scale check error, and held-out point accuracy.",
+  "nodeTypes": [
+    "calibration.charuco",
+    "calibration.planar"
+  ],
+  "requiredConditions": [
+    "good",
+    "defect",
+    "boundary",
+    "illumination",
+    "blur",
+    "noise",
+    "scale",
+    "camera_lens"
+  ],
+  "metrics": [
+    "reprojectionError",
+    "scaleError",
+    "holdoutError"
+  ]
+}

@@ -79,13 +79,13 @@ internal static class ManagedShapeMatch
         if (scoreUsingClutter && !clutterEnabled)
             throw new InvalidOperationException("Score Using Clutter requires a Clutter ROI for the managed chamfer engine.");
 
-        float[,]? gradX = null; float[,]? gradY = null;
+        double[,]? gradX = null; double[,]? gradY = null;
         if (!ignorePolarity)
         {
             using var sceneGx = new Mat(); using var sceneGy = new Mat();
             Cv2.Sobel(sceneGray, sceneGx, MatType.CV_32F, 1, 0, 3);
             Cv2.Sobel(sceneGray, sceneGy, MatType.CV_32F, 0, 1, 3);
-            gradX = ToFloatGrid(sceneGx); gradY = ToFloatGrid(sceneGy);
+            gradX = ToDoubleGrid(sceneGx); gradY = ToDoubleGrid(sceneGy);
         }
 
         var edgeMask = EdgeMask(sceneEdges);
@@ -260,11 +260,11 @@ internal static class ManagedShapeMatch
         return points;
     }
 
-    private static float[,] ToFloatGrid(Mat mat)
+    private static double[,] ToDoubleGrid(Mat mat)
     {
         mat.GetArray(out float[] data);
         var height = mat.Height; var width = mat.Width;
-        var grid = new float[height, width];
+        var grid = new double[height, width];
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
             grid[y, x] = data[y * width + x];

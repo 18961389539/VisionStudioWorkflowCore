@@ -408,7 +408,7 @@ internal static class OnnxDetectionNodeRuntime
             labels,
             labelCount = labels.Length,
             modelInputShape = InputDimensions(net),
-            outputNames = net.Session.OutputMetadata.Keys.ToArray(),
+            outputNames = net.OutputMetadata.Keys.ToArray(),
             configuredInput = new { width = inputWidth, height = inputHeight, layout = inputLayout },
             preprocessing = new { preprocessMode = letterbox ? "letterbox" : "stretch", padValue, swapRB, enhance, enhanceGamma = enhance == "gamma" ? enhanceGamma : 1.0 },
             postprocessing = new { layout, tensorOrder, coordinates, confidenceThreshold = threshold, nmsThreshold, nmsMode, nmsVariant, nmsClassAgnostic, maxCount, sortBy, sortDirection, tileSize, tileOverlap },
@@ -554,7 +554,7 @@ internal static class OnnxDetectionNodeRuntime
 
     private static int[] InputDimensions(OnnxModelSession net)
     {
-        var inputs = net.Session.InputMetadata;
+        var inputs = net.InputMetadata;
         return inputs.Count == 0 ? [] : inputs.First().Value.Dimensions;
     }
 
@@ -562,7 +562,7 @@ internal static class OnnxDetectionNodeRuntime
     {
         try
         {
-            var metadata = net.Session.ModelMetadata;
+            var metadata = net.ModelMetadata;
             var custom = metadata.CustomMetadataMap is null
                 ? new Dictionary<string, string>()
                 : metadata.CustomMetadataMap.ToDictionary(pair => pair.Key, pair => pair.Value);
@@ -576,7 +576,7 @@ internal static class OnnxDetectionNodeRuntime
 
     private static void ValidateModelInput(OnnxModelSession net, int inputWidth, int inputHeight, string inputLayout)
     {
-        var inputs = net.Session.InputMetadata;
+        var inputs = net.InputMetadata;
         if (inputs.Count != 1)
             throw DetectionReasons.Error(DetectionReasons.InputShapeMismatch, "Detection requires a model with exactly one input tensor.");
         var dims = inputs.Single().Value.Dimensions;

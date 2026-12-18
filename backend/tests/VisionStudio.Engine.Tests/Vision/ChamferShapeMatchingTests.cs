@@ -100,7 +100,7 @@ public sealed class ChamferShapeMatchingTests
         var edges = new bool[80, 80];
         for (var x = 20; x <= 60; x++) edges[40, x] = true;
         var dist = ChamferShapeMatching.DistanceTransform(edges);
-        var gx = new float[80, 80]; var gyPos = new float[80, 80]; var gyNeg = new float[80, 80];
+        var gx = new double[80, 80]; var gyPos = new double[80, 80]; var gyNeg = new double[80, 80];
         for (var x = 20; x <= 60; x++) { gyPos[40, x] = 20; gyNeg[40, x] = -20; }
 
         var agree = ChamferShapeMatching.ScoreAt(dist, model, 40, 40, 0, 1, 2.5, ignorePolarity: false, gradX: gx, gradY: gyPos, polarityCosine: 0, minGradient: 5);

@@ -4,11 +4,8 @@ using System.Text;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
-using TesseractOCR;
-using TesseractOCR.Enums;
 using ZXing;
 using ZXing.Common;
-using TesseractPixImage = TesseractOCR.Pix.Image;
 
 namespace VisionStudio.Engine.Nodes;
 
@@ -294,7 +291,7 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
         void AddCpp(BarcodeCppDecoder.CppBarcode barcode)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var points = barcode.Points.Select(point => new BarcodePoint((float)point.X, (float)point.Y)).ToArray();
+            var points = barcode.Points.Select(point => new BarcodePoint(point.X, point.Y)).ToArray();
             TryAdd(barcode.Text, barcode.Format, points, "zxingcpp", barcode.Inverted, barcode.SymbologyIdentifier);
         }
     }
@@ -414,8 +411,8 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
 
     private static ZXing.Result[]? Wrap(ZXing.Result? result) => result is null ? null : [result];
     private sealed record BarcodePoint(
-        [property: System.Text.Json.Serialization.JsonPropertyName("x")] float X,
-        [property: System.Text.Json.Serialization.JsonPropertyName("y")] float Y);
+        [property: System.Text.Json.Serialization.JsonPropertyName("x")] double X,
+        [property: System.Text.Json.Serialization.JsonPropertyName("y")] double Y);
     private sealed record BarcodeResult(string Text, string Format, BarcodePoint[] Points, string Preprocessing, bool Inverted,
         string Symbology = "");
     private sealed record BarcodeCandidate(BarcodeResult Result, double CenterX, double CenterY, bool HasGeometry);
@@ -459,20 +456,11 @@ var source = context.RequireImage("image").Mat;
         if (languageCodes.Any(code => code.Length == 0 || code.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch != '_')))
             throw new InvalidOperationException("OCR language must contain valid language codes separated by single '+' characters (for example 'eng+chi_sim').");
         var psmName = node.GetString("psm", "auto").Trim().ToLowerInvariant();
-        var psm = psmName switch
-        {
-            "auto" => PageSegMode.Auto, "autoosd" => PageSegMode.AutoOsd, "singleblock" => PageSegMode.SingleBlock,
-            "singleline" => PageSegMode.SingleLine, "singleword" => PageSegMode.SingleWord,
-            "singlechar" => PageSegMode.SingleChar, "sparsetext" => PageSegMode.SparseText,
-            _ => throw new InvalidOperationException($"Unsupported OCR psm '{psmName}'. Supported: auto, autoOsd, singleBlock, singleLine, singleWord, singleChar, sparseText.")
-        };
+        if (psmName is not ("auto" or "autoosd" or "singleblock" or "singleline" or "singleword" or "singlechar" or "sparsetext"))
+            throw new InvalidOperationException($"Unsupported OCR psm '{psmName}'. Supported: auto, autoOsd, singleBlock, singleLine, singleWord, singleChar, sparseText.");
         var oemName = node.GetString("oem", "default").Trim().ToLowerInvariant();
-        var oem = oemName switch
-        {
-            "default" => EngineMode.Default, "lstm" => EngineMode.LstmOnly, "legacy" => EngineMode.TesseractOnly,
-            "combined" => EngineMode.TesseractAndLstm,
-            _ => throw new InvalidOperationException($"Unsupported OCR oem '{oemName}'. Supported: default, lstm, legacy, combined.")
-        };
+        if (oemName is not ("default" or "lstm" or "legacy" or "combined"))
+            throw new InvalidOperationException($"Unsupported OCR oem '{oemName}'. Supported: default, lstm, legacy, combined.");
         var whitelist = OcrTextParsing.ValidateWhitelist(node.GetString("whitelist", string.Empty));
         var blacklist = OcrTextParsing.ValidateBlacklist(node.GetString("blacklist", string.Empty));
         OcrTextParsing.EnsureNoWhitelistBlacklistConflict(whitelist, blacklist);
@@ -515,7 +503,7 @@ var source = context.RequireImage("image").Mat;
         }
 
         var warnings = new List<string>();
-        var engineLease = OcrEnginePool.Rent(resolvedDataPath, language, oem);
+        var ocrBackend = AlgorithmPackageRegistry.Default.RequireBackend<IOcrRecognitionBackend>(AlgorithmPackageIds.Ocr);
         try
         {
             using var gray = RecognitionImageHelpers.ToGray8(workSource);
@@ -524,27 +512,16 @@ var source = context.RequireImage("image").Mat;
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var engine = engineLease.Engine;
-                OcrEnginePool.ResetForRequest(engine, whitelist, blacklist, dpi);
-                using var image = TesseractPixImage.LoadFromMemory(encoded);
-                using var page = engine.Process(image, psm);
-                cancellationToken.ThrowIfCancellationRequested();
-                var allWords = OcrTextParsing.ParseTsvSourceWords(page.TsvText, scale, offsetX, offsetY);
-                // Per-character boxes and confidences come from the page layout iterator; Tesseract's
-                // box output has no confidence and a bottom-left origin, so it stays as a fallback
-                // for engines that expose no symbols. Empty is reported, never invented.
-                OcrTextParsing.OcrChar[] chars = [];
-                try { chars = ReadLayoutChars(page, scale, offsetX, offsetY); }
-                catch (Exception ex)
-                {
-                    // An engine without symbol layout and a crashing layout walker both used to
-                    // collapse to chars=[]; keep the difference visible in diagnostics.
-                    warnings.Add($"layout-characters: {ex.GetType().Name}: {ex.Message}");
-                    chars = [];
-                }
+                var ocrResult = ocrBackend.Recognize(
+                    new OcrRecognitionRequest(encoded, processed.Width, processed.Height, scale, offsetX, offsetY,
+                        resolvedDataPath, language, psmName, oemName, whitelist, blacklist, dpi),
+                    cancellationToken);
+                warnings.AddRange(ocrResult.Warnings);
+                var allWords = OcrTextParsing.ParseTsvSourceWords(ocrResult.TsvText, scale, offsetX, offsetY);
+                var chars = ocrResult.LayoutChars.ToArray();
                 if (chars.Length == 0)
                 {
-                    try { chars = OcrTextParsing.ParseBoxChars(page.BoxText, scale, offsetX, offsetY, (int)Math.Round(workSource.Height * scale)); }
+                    try { chars = OcrTextParsing.ParseBoxChars(ocrResult.BoxText, scale, offsetX, offsetY, (int)Math.Round(workSource.Height * scale)); }
                     catch (Exception ex)
                     {
                         warnings.Add($"box-characters: {ex.GetType().Name}: {ex.Message}");
@@ -552,17 +529,15 @@ var source = context.RequireImage("image").Mat;
                     }
                 }
                 var words = minConfidence > 0 ? allWords.Where(w => w.Confidence >= minConfidence).ToArray() : allWords;
-                // 字符必须与单词使用同一置信度口径，否则低置信度字符会残留在 text 之外。
                 var filteredChars = minConfidence > 0 ? chars.Where(ch => ch.Confidence >= minConfidence).ToArray() : chars;
-                var text = minConfidence > 0 ? string.Join(" ", words.Select(w => w.Text)) : page.Text.Trim();
+                var text = minConfidence > 0 ? string.Join(" ", words.Select(w => w.Text)) : ocrResult.RawText.Trim();
                 var found = text.Length > 0;
                 var reason = found ? "recognized" : minConfidence > 0 ? "all-below-min-confidence" : "empty-result";
                 var confidence = words.Length > 0
                     ? Math.Clamp(words.Average(w => w.Confidence), 0, 1)
-                    : Math.Clamp(double.IsFinite(page.MeanConfidence) ? page.MeanConfidence : 0, 0, 1);
+                    : Math.Clamp(double.IsFinite(ocrResult.MeanConfidence) ? ocrResult.MeanConfidence : 0, 0, 1);
                 var wordPayload = words.Select(w => new { text = w.Text, confidence = w.Confidence, x = w.X, y = w.Y, width = w.Width, height = w.Height }).ToArray();
                 var wordsJson = JsonSerializer.Serialize(wordPayload);
-                // lines/count use the same JSON shape as recognition.ppocr so a workflow can switch engines.
                 var textLines = OcrTextParsing.GroupIntoLines(words)
                     .Select(line => OcrTextLineContract.FromAxisAligned(line.Text, line.Confidence, line.X, line.Y, line.Width, line.Height))
                     .ToArray();
@@ -572,7 +547,7 @@ var source = context.RequireImage("image").Mat;
                     ("found", found), ("reason", reason), ("minConfidence", minConfidence),
                     ("rawWordCount", allWords.Length), ("filteredCharCount", chars.Length - filteredChars.Length),
                     ("wordCount", words.Length), ("lineCount", textLines.Length), ("charCount", filteredChars.Length), ("textLength", text.Length),
-                    ("engineReused", engineLease.Reused), ("warningCount", warnings.Count),
+                    ("engineReused", ocrResult.EngineReused), ("warningCount", warnings.Count),
                     ("warnings", JsonSerializer.Serialize(warnings)));
                 return ValueTask.FromResult(new NodeExecutorResult(
                     new Dictionary<string, VisionValue>
@@ -589,12 +564,7 @@ var source = context.RequireImage("image").Mat;
                         ["result"] = VisionValue.String(JsonSerializer.Serialize(new { text, found, confidence, language, psm = psmName, oem = oemName, wordCount = words.Length, lineCount = textLines.Length, words = wordPayload })),
                         ["diagnostics"] = VisionValue.String(ocrDiag)
                     },
-                    new Dictionary<string, object?> { ["language"] = language, ["psm"] = psmName, ["oem"] = oemName, ["confidence"] = confidence, ["found"] = found, ["reason"] = reason, ["characters"] = text.Length, ["wordCount"] = words.Length, ["lineCount"] = textLines.Length, ["charCount"] = filteredChars.Length, ["lowConfidenceWordCount"] = allWords.Length - words.Length, ["blacklist"] = blacklist.Length > 0, ["engineReused"] = engineLease.Reused, ["warnings"] = warnings, ["diagnostics"] = ocrDiag, ["recognitionBackend"] = "tesseract", ["algorithmBackend"] = "tesseract" }));
-            }
-            catch (Exception ex) when (ex is not (InvalidOperationException or OperationCanceledException))
-            {
-                engineLease.Discard();
-                throw new InvalidOperationException($"OCR failed using language '{language}' and tessdata directory '{resolvedDataPath}': {ex.Message}", ex);
+                    new Dictionary<string, object?> { ["language"] = language, ["psm"] = psmName, ["oem"] = oemName, ["confidence"] = confidence, ["found"] = found, ["reason"] = reason, ["characters"] = text.Length, ["wordCount"] = words.Length, ["lineCount"] = textLines.Length, ["charCount"] = filteredChars.Length, ["lowConfidenceWordCount"] = allWords.Length - words.Length, ["blacklist"] = blacklist.Length > 0, ["engineReused"] = ocrResult.EngineReused, ["warnings"] = warnings, ["diagnostics"] = ocrDiag, ["recognitionBackend"] = "tesseract", ["algorithmBackend"] = "tesseract" }));
             }
             finally
             {
@@ -603,37 +573,8 @@ var source = context.RequireImage("image").Mat;
         }
         finally
         {
-            engineLease.Dispose();
             cropped?.Dispose();
         }
-    }
-
-    /// <summary>
-    /// Walks blocks → paragraphs → lines → words → symbols to collect per-character boxes with
-    /// their own confidence. Tesseract reports 0-100 confidences and top-left origin boxes in
-    /// processed-image pixels, so they map back by scale and ROI offset without a Y flip.
-    /// </summary>
-    private static OcrTextParsing.OcrChar[] ReadLayoutChars(TesseractOCR.Page page, double scale, double offsetX, double offsetY)
-    {
-        var chars = new List<OcrTextParsing.OcrChar>();
-        foreach (var block in page.Layout)
-        foreach (var paragraph in block.Paragraphs)
-        foreach (var line in paragraph.TextLines)
-        foreach (var word in line.Words)
-        foreach (var symbol in word.Symbols)
-        {
-            var text = symbol.Text;
-            if (string.IsNullOrEmpty(text) || string.IsNullOrWhiteSpace(text)) continue;
-            var box = symbol.BoundingBox;
-            if (box is null) continue;
-            chars.Add(new OcrTextParsing.OcrChar(text,
-                box.Value.X1 / scale + offsetX,
-                box.Value.Y1 / scale + offsetY,
-                box.Value.Width / scale,
-                box.Value.Height / scale,
-                Math.Clamp(symbol.Confidence / 100d, 0, 1)));
-        }
-        return chars.ToArray();
     }
 
     private static Mat Preprocess(Mat gray, double scale, string binarize, bool invert)

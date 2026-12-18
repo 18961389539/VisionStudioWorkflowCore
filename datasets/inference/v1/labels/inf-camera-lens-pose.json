@@ -1,0 +1,9 @@
+{
+  "sampleId": "inf-camera-lens-pose",
+  "condition": "camera_lens",
+  "nodeType": "inference.pose",
+  "image": "images/inf-camera-lens-pose.png",
+  "groundTruth": {
+    "expectCountAtLeast": 1
+  }
+}

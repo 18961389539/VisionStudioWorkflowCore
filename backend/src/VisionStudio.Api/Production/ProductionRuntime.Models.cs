@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using VisionStudio.Engine;
+using VisionStudio.Engine.Runtime;
 using VisionStudio.Api.Infrastructure;
 
 namespace VisionStudio.Api;
@@ -66,7 +67,11 @@ public sealed record ProductionRuntimeConfig(
     /// <summary>同一故障事件内允许的自动恢复总次数：耗尽后锁定 Faulted，需人工核对与恢复。</summary>
     int MaxRecoveryAttempts = 3,
     ProductionTriggerMode TriggerMode = ProductionTriggerMode.Continuous,
-    int TriggerTimeoutMs = 30000);
+    int TriggerTimeoutMs = 30000)
+{
+    /// <summary>周期级实时与资源边界。为空时使用宿主 <c>Production:Realtime</c>。</summary>
+    public RealtimeResourcePolicy? Realtime { get; init; }
+}
 
 public sealed record ProductionRuntimeStatus(
     ProductionRuntimeState State,

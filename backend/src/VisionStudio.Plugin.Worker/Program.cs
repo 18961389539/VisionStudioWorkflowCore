@@ -33,6 +33,11 @@ foreach (var node in nodes)
     registry.Register(catalog, node, plugin.Descriptor.Id);
 }
 
+// 宿主下发的默认拒绝策略。插件可以调用 PluginSandbox.CheckPath/CheckEndpoint 复用同一判定；
+// 该闸门不替代 OS 权限隔离，但保证宿主提供的路径与所有输出都先过一致性检查。
+var policy = options.BuildSandboxPolicy();
+PluginSandbox.Configure(policy);
+
 await PluginWorkerHost.RunAsync(
     options.PipeName,
     options.SharedMemoryRoot,
@@ -48,19 +53,35 @@ await PluginWorkerHost.RunAsync(
             node.Lifetime,
             node.Catalog.Capabilities?.SupportsParallel == false ? VisionExecutorConcurrency.Serialized : node.Concurrency,
             node.ToolIdentity)).ToArray(),
-        supportedTransports));
+        supportedTransports),
+    sandbox: policy);
 
 sealed record WorkerArguments(
     string PipeName,
     string AssemblyPath,
     string PluginId,
     string? SharedMemoryRoot,
-    int SharedMemoryThresholdBytes)
+    int SharedMemoryThresholdBytes,
+    string? RuntimeDirectory,
+    IReadOnlyList<string> AllowedRoots,
+    bool NetworkDenied,
+    IReadOnlyList<string> AllowedHosts,
+    long MaxOutputImagePixels,
+    long MaxOutputImageBytes,
+    long MaxOutputJsonBytes,
+    int MaxOutputEntries,
+    long MaxAllocatedBytes)
 {
     public static WorkerArguments Parse(string[] args)
     {
-        string? pipe = null, assembly = null, id = null, sharedMemoryRoot = null;
+        string? pipe = null, assembly = null, id = null, sharedMemoryRoot = null, runtimeDirectory = null;
         var threshold = 0;
+        var roots = new List<string>();
+        var hosts = new List<string>();
+        var networkDenied = true;
+        long maxPixels = 64_000_000, maxImageBytes = 512L * 1024 * 1024, maxJsonBytes = 8L * 1024 * 1024;
+        var maxEntries = 512;
+        long maxAllocated = long.MaxValue;
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -70,10 +91,37 @@ sealed record WorkerArguments(
                 case "--plugin-id" when i + 1 < args.Length: id = args[++i]; break;
                 case "--shared-memory-root" when i + 1 < args.Length: sharedMemoryRoot = Path.GetFullPath(args[++i]); break;
                 case "--shared-memory-threshold-bytes" when i + 1 < args.Length && int.TryParse(args[++i], out var parsed): threshold = Math.Max(0, parsed); break;
+                case "--runtime-dir" when i + 1 < args.Length: runtimeDirectory = Path.GetFullPath(args[++i]); break;
+                case "--allowed-root" when i + 1 < args.Length: roots.Add(Path.GetFullPath(args[++i])); break;
+                case "--allowed-host" when i + 1 < args.Length: hosts.Add(args[++i]); break;
+                case "--network-mode" when i + 1 < args.Length: networkDenied = !string.Equals(args[++i], "allow", StringComparison.OrdinalIgnoreCase); break;
+                case "--max-output-image-pixels" when i + 1 < args.Length && long.TryParse(args[++i], out var parsed): maxPixels = Math.Max(0, parsed); break;
+                case "--max-output-image-bytes" when i + 1 < args.Length && long.TryParse(args[++i], out var parsed): maxImageBytes = Math.Max(0, parsed); break;
+                case "--max-output-json-bytes" when i + 1 < args.Length && long.TryParse(args[++i], out var parsed): maxJsonBytes = Math.Max(0, parsed); break;
+                case "--max-output-entries" when i + 1 < args.Length && int.TryParse(args[++i], out var parsed): maxEntries = Math.Max(0, parsed); break;
+                case "--max-allocated-bytes" when i + 1 < args.Length && long.TryParse(args[++i], out var parsed): maxAllocated = parsed > 0 ? parsed : long.MaxValue; break;
             }
         }
         if (string.IsNullOrWhiteSpace(pipe) || string.IsNullOrWhiteSpace(assembly) || string.IsNullOrWhiteSpace(id))
-            throw new ArgumentException("Usage: VisionStudio.Plugin.Worker --pipe <name> --assembly <plugin.dll> --plugin-id <id> [--shared-memory-root <path>] [--shared-memory-threshold-bytes <n>]");
-        return new WorkerArguments(pipe, Path.GetFullPath(assembly), id, sharedMemoryRoot, threshold);
+            throw new ArgumentException("Usage: VisionStudio.Plugin.Worker --pipe <name> --assembly <plugin.dll> --plugin-id <id> [--runtime-dir <dir>] [--allowed-root <dir>] [--network-mode deny|allow] [--allowed-host <host>] [--max-output-image-pixels <n>] [--max-output-image-bytes <n>] [--max-output-json-bytes <n>] [--max-output-entries <n>]");
+        return new WorkerArguments(pipe, Path.GetFullPath(assembly), id, sharedMemoryRoot, threshold,
+            runtimeDirectory, roots, networkDenied, hosts, maxPixels, maxImageBytes, maxJsonBytes, maxEntries, maxAllocated);
+    }
+
+    public PluginSandboxPolicy BuildSandboxPolicy()
+    {
+        var runtime = RuntimeDirectory ?? Path.GetDirectoryName(AssemblyPath) ?? Directory.GetCurrentDirectory();
+        var roots = new List<string>(AllowedRoots) { runtime };
+        if (!string.IsNullOrWhiteSpace(SharedMemoryRoot)) roots.Add(SharedMemoryRoot);
+        return new PluginSandboxPolicy(
+            runtime,
+            roots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            NetworkDenied,
+            AllowedHosts,
+            MaxOutputImagePixels,
+            MaxOutputImageBytes,
+            MaxOutputJsonBytes,
+            MaxOutputEntries,
+            MaxAllocatedBytes);
     }
 }

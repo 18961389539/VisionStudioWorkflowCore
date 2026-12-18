@@ -59,6 +59,7 @@ import { useOnboardingProgress } from '../hooks/useOnboardingProgress';
 import { usePracticeSession } from '../hooks/usePracticeSession';
 import { useVersionNotice } from '../hooks/useVersionNotice';
 import { APP_VERSION } from '../domain/version';
+import { STORAGE_KEYS, readStored, writeStored } from '../services/storage';
 import {
   PRACTICE_BASELINE_THRESHOLD, PRACTICE_THRESHOLD_NODE_ID, PRACTICE_WORKFLOW_ID,
   hasPracticeImageEdge, practiceStepDone, readPracticeBlobCount
@@ -103,6 +104,21 @@ function Editor() {
     setNodeConfigurationId(nodeId);
   }, []);
   const [recentNodeTypes, setRecentNodeTypes] = useState<string[]>(readRecentNodeTypes);
+  const [editorPersona, setEditorPersonaState] = useState<'engineer' | 'operator'>(() => readStored(STORAGE_KEYS.editorPersona) === 'operator' ? 'operator' : 'engineer');
+  const [readOnlyRun, setReadOnlyRunState] = useState(() => readStored(STORAGE_KEYS.readOnlyRun) === 'true');
+  const setEditorPersona = useCallback((persona: 'engineer' | 'operator') => {
+    setEditorPersonaState(persona);
+    writeStored(STORAGE_KEYS.editorPersona, persona);
+  }, []);
+  const setReadOnlyRun = useCallback((value: boolean) => {
+    setReadOnlyRunState(value);
+    writeStored(STORAGE_KEYS.readOnlyRun, value ? 'true' : 'false');
+  }, []);
+  const canvasLocked = editorPersona === 'operator' || readOnlyRun;
+  const canvasLockedRef = useRef(canvasLocked);
+  canvasLockedRef.current = canvasLocked;
+  const [batchReplaceTick, setBatchReplaceTick] = useState(0);
+  const requestBatchReplace = useCallback(() => setBatchReplaceTick((tick) => tick + 1), []);
   const flowAreaRef = useRef<HTMLDivElement>(null);
   const [compactNodes, setCompactNodes] = useState(readNodeCompact);
   const [searchQuery, setSearchQuery] = useState('');
@@ -365,7 +381,7 @@ function Editor() {
   }, [setEdges, setNodes]);
 
   const undo = useCallback(() => {
-    if (anyBusy) return;
+    if (anyBusy || canvasLockedRef.current) return;
     const previous = history.undo(captureGraph(nodesRef.current, edgesRef.current, selectedRef.current));
     if (!previous) return;
     applySnapshot(previous);
@@ -373,7 +389,7 @@ function Editor() {
   }, [anyBusy, applySnapshot, history]);
 
   const redo = useCallback(() => {
-    if (anyBusy) return;
+    if (anyBusy || canvasLockedRef.current) return;
     const next = history.redo(captureGraph(nodesRef.current, edgesRef.current, selectedRef.current));
     if (!next) return;
     applySnapshot(next);
@@ -399,7 +415,7 @@ function Editor() {
   const confirmRenameNode = useCallback(() => {
     const target = renameTarget;
     const label = renameDraft.trim();
-    if (!target || !label || anyBusy) return;
+    if (!target || !label || anyBusy || canvasLockedRef.current) return;
     const node = nodesRef.current.find((item) => item.id === target.id);
     if (!node) { setRenameTarget(undefined); return; }
     const currentLabel = String(node.data.label ?? catalog.find((item) => item.type === node.data.typeKey)?.displayName ?? node.id);
@@ -445,7 +461,7 @@ function Editor() {
     nodes, nodesRef, edgesRef, selectedRef, selectedId, selectedNode, selectedNodeIds, catalog,
     setNodes, setEdges, setSelectedId, setRecentNodeTypes, setConnectionPicker, setNodeContextMenu,
     messageApi, pushHistory, onNodesChange, onEdgesChange, flowAreaRef, getZoom,
-    screenToFlowPosition, setCenter, fitView, clipboardRef, pasteIndexRef
+    screenToFlowPosition, setCenter, fitView, clipboardRef, pasteIndexRef, canvasLockedRef
   });
 
   // 校验问题定位：节点直接选中并居中；连线高亮并居中到两端中点。
@@ -518,7 +534,7 @@ function Editor() {
 
   const applyNodeParameters = (parameters: NodeParameters) => {
     const target = nodesRef.current.find((node) => node.id === nodeConfigurationId);
-    if (!target || anyBusy) return false;
+    if (!target || anyBusy || canvasLockedRef.current) return false;
     pushHistory('应用节点参数');
     setParameterEditGeneration(documentGenerationRef.current);
     const committed = cloneParameters(parameters);
@@ -538,7 +554,7 @@ function Editor() {
   };
 
   const applyParametersToNodes = (parameters: NodeParameters, nodeIds: string[]) => {
-    if (anyBusy || nodeIds.length === 0) return false;
+    if (anyBusy || canvasLockedRef.current || nodeIds.length === 0) return false;
     pushHistory(text('批量应用参数', 'Apply parameters to similar nodes'));
     setParameterEditGeneration(documentGenerationRef.current);
     let next = nodesRef.current;
@@ -854,9 +870,11 @@ function Editor() {
     autoLayout: graph.autoLayout,
     focusMode,
     fitView: () => void fitView({ padding: CANVAS_FIT_PADDING, duration: 180 }),
-    toggleFocusMode, toggleTheme, toggleLang
+    toggleFocusMode, toggleTheme, toggleLang,
+    setEditorPersona, setReadOnlyRun, requestBatchReplace, readOnlyRun
   }), [openers, runWithPrecheck, validate, save, newBlankWorkflow, openSaveAs, triggerImportJson, exportWorkflowJson,
-    graph.autoLayout, focusMode, fitView, toggleFocusMode, toggleTheme, toggleLang]);
+    graph.autoLayout, focusMode, fitView, toggleFocusMode, toggleTheme, toggleLang,
+    setEditorPersona, setReadOnlyRun, requestBatchReplace, readOnlyRun]);
   // 顶栏二级入口：高频动作（校验 / 保存 / 运行）常驻，其余按领域归入四个下拉菜单。
   // 动作名带上目标节点，让用户始终清楚“当前操作作用于谁”。
   const selectedLabel = selectedId ? (nodeLabels[selectedId] ?? selectedId) : '';
@@ -880,7 +898,7 @@ function Editor() {
   const contextNodeLabel = contextNode ? (nodeLabels[contextNode.id] ?? contextNode.id) : '';
   const contextTargetSuffix = contextNodeLabel ? `${lang === 'en' ? ': ' : '：'}${contextNodeLabel}` : '';
   const nodeContextMenuItems = nodeContextMenu && buildNodeContextMenuItems(
-    { contextNode, contextTargetSuffix, anyBusy, debugSession, nodeContextMenu, lang },
+    { contextNode, contextTargetSuffix, anyBusy, debugSession, nodeContextMenu, lang, editsLocked: canvasLocked },
     { openNodeConfiguration, requestRenameNode, runNode, runFromHere, toggleBreakpoint: graph.toggleBreakpoint, copySelection: graph.copySelection, deleteElements: graph.deleteElements }
   );
   const deviceMenuItems = useMemo(() => buildDeviceMenuItems(openers, lang), [openers, lang]);
@@ -944,7 +962,7 @@ function Editor() {
     runWorkflow: runWithPrecheck,
     deleteElements: graph.deleteElements, pushHistory,
     setNodes, setEdges, setSelectedId, messageApi, nodes, selectedNodeIds, selectedEdgeIds,
-    searchInputRef, clipboardRef, pasteIndexRef
+    searchInputRef, clipboardRef, pasteIndexRef, editsLocked: canvasLocked
   });
 
   useWorkflowDraft({
@@ -991,7 +1009,7 @@ function Editor() {
     addNode: graph.addNode, deleteElements: graph.deleteElements, updateNodeParameter: graph.updateNodeParameter,
     updateNodeParameters: graph.updateNodeParameters,
     updateCanvasAnnotation: graph.updateCanvasAnnotation, addCanvasNote: graph.addCanvasNote, createGroup: graph.createGroup,
-    alignSelection: graph.alignSelection, autoLayout: graph.autoLayout,
+    alignSelection: graph.alignSelection, autoLayout: graph.autoLayout, replaceNodes: graph.replaceNodes,
     fitView, flowAreaRef, onDrop: graph.onDrop, cancelLongPress, longPressRef,
     catalog, recentNodeTypes, nodeLabels
   };
@@ -1008,7 +1026,8 @@ function Editor() {
 
   const editorLayout: EditorLayoutValue = {
     layout, applyLayoutPreset, focusMode, toggleFocusMode, exitFocusMode,
-    compactNodes, setCompactNodes, imagePreviewOpen, setImagePreviewOpen, themeMode, locale
+    compactNodes, setCompactNodes, imagePreviewOpen, setImagePreviewOpen, themeMode, locale,
+    editorPersona, readOnlyRun, canvasLocked, batchReplaceTick
   };
 
   const editorRun: EditorRunValue = {
@@ -1100,6 +1119,9 @@ function Editor() {
     () => ({ status: validationState.status, summary: validationState.summary, needsRevalidate, issueCount: validationIssues.length, busy: validationBusy, onValidate: validate }),
     [validationState.status, validationState.summary, needsRevalidate, validationIssues.length, validationBusy, validate]);
   const headerSave = useMemo(() => ({ busy: saving, onSave: save }), [saving, save]);
+  const headerScale = useMemo(() => ({
+    persona: editorPersona, readOnly: readOnlyRun, setPersona: setEditorPersona, setReadOnly: setReadOnlyRun
+  }), [editorPersona, readOnlyRun, setEditorPersona, setReadOnlyRun]);
 
   // 面板装配对象 memo 化：EditorPanels 的 memo 依赖它整体恒定。
   // workflowPayload 用 snapshotSource（拖拽期间冻结的文档快照）——面板不需要拖拽中的实时坐标，
@@ -1165,6 +1187,7 @@ function Editor() {
         validation={headerValidation}
         catalogError={catalogError}
         save={headerSave}
+        scale={headerScale}
       />
       {versionNotice.previousVersion && <div className="version-notice" role="status">
         <span>{text(`应用已从 V${versionNotice.previousVersion} 升级到 V${APP_VERSION}；界面和帮助已更新。`,
@@ -1176,7 +1199,7 @@ function Editor() {
       </div>}
 
       <main className="workspace">
-        <aside className="left-panel"><Toolbox catalog={catalog} recentTypes={recentNodeTypes} onAddNode={(type, _port, preset) => graph.addNode(type, undefined, undefined, preset)} /></aside>
+        <aside className="left-panel"><Toolbox catalog={catalog} recentTypes={recentNodeTypes} persona={editorPersona} readOnly={canvasLocked} onAddNode={(type, _port, preset) => graph.addNode(type, undefined, undefined, preset)} /></aside>
         <SplitHandle
           axis="x"
           label="调整工具箱宽度"
@@ -1200,7 +1223,7 @@ function Editor() {
       {nodeConfigurationId && configurationNode && configurationCatalog && (
         <Suspense fallback={null}>
           <NodeConfigurationDialog key={nodeConfigurationId} initialTab={configurationTab} open focusParameter={configurationFocus} focusPort={configurationFocusPort}
-            node={configurationNode} catalogItem={configurationCatalog} catalogItems={catalog} nodes={nodes} edges={edges} disabled={anyBusy}
+            node={configurationNode} catalogItem={configurationCatalog} catalogItems={catalog} nodes={nodes} edges={edges} disabled={anyBusy || canvasLocked}
             result={result} resultReceivedAt={resultReceivedAt} resultStale={resultStale}
             onClose={() => setNodeConfigurationId(undefined)} onRequestRename={requestRenameNode} onApply={applyNodeParameters}
             onApplyToNodes={applyParametersToNodes}

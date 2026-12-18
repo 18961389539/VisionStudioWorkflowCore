@@ -1,0 +1,17 @@
+{
+  "sampleId": "3d-boundary-thin",
+  "condition": "boundary",
+  "nodeType": "image.depthScale",
+  "image": "images/3d-boundary-thin.png",
+  "groundTruth": {
+    "mmPerCount": 0.01,
+    "mmPerPixel": 0.25,
+    "baseHeightMm": 10.0,
+    "expectedHeightMm": 1.2,
+    "expectedVolumeMm3": 120.0,
+    "expectedMissingRate": 0.0,
+    "maxHeightErrorMm": 0.15,
+    "maxVolumeErrorRatio": 0.06,
+    "maxMissingRate": 0.02
+  }
+}

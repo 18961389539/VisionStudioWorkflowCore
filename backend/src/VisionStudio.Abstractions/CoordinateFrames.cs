@@ -41,7 +41,10 @@ public static class VisionTransform2DMath
     {
         RequireFrameUnitMatch(point.Frame, point.Unit, transform.SourceFrame, transform.SourceUnit, "point transform");
         var q = transform.Apply(new VisionPoint2D(point.X, point.Y));
-        return new VisionCoordinatePoint2D(q.X, q.Y, transform.TargetFrame, transform.TargetUnit);
+        var uncertainty = PropagateUncertainty(transform, point.X, point.Y, point.Uncertainty ?? default);
+        // Timestamp/valid/z travel with the point: a transform changes frame/unit/position, not acquisition time.
+        return new VisionCoordinatePoint2D(q.X, q.Y, transform.TargetFrame, transform.TargetUnit,
+            point.Z, point.Timestamp, point.Valid, uncertainty);
     }
 
     public static VisionCoordinatePose2D Apply(VisionTransform2D transform, VisionCoordinatePose2D pose)
@@ -50,7 +53,42 @@ public static class VisionTransform2DMath
         var origin = new VisionPoint2D(pose.X, pose.Y);
         var q = transform.Apply(origin);
         var angle = transform.ApplyAngleDeg(origin, pose.ThetaDeg);
-        return new VisionCoordinatePose2D(q.X, q.Y, angle, transform.TargetFrame, transform.TargetUnit);
+        var uncertainty = PropagateUncertainty(transform, pose.X, pose.Y, pose.Uncertainty ?? default);
+        return new VisionCoordinatePose2D(q.X, q.Y, angle, transform.TargetFrame, transform.TargetUnit,
+            pose.Z, pose.Timestamp, pose.Valid, uncertainty);
+    }
+
+    /// <summary>
+    /// Propagate diagonal positional uncertainty through a 2D homography using its Jacobian at the source
+    /// point: u=(h00*x+h01*y+h02)/w, v=(h10*x+h11*y+h12)/w, w=h20*x+h21*y+h22.
+    /// sigmax/sigmay are transformed independently; sigmaZ (out-of-plane) is unchanged by a planar map.
+    /// Correlation is intentionally not represented by the contract, so it is not silently invented here.
+    /// </summary>
+    public static VisionCoordinateUncertainty PropagateUncertainty(
+        VisionTransform2D transform, double x, double y, VisionCoordinateUncertainty source)
+    {
+        if (!source.IsWellFormed)
+            throw new InvalidOperationException("Cannot propagate a non-well-formed coordinate uncertainty.");
+        if (source.MaxSigma == 0) return source;
+
+        var w = transform.H20 * x + transform.H21 * y + transform.H22;
+        if (!double.IsFinite(w) || Math.Abs(w) < 1e-12)
+            throw new InvalidOperationException("Cannot propagate uncertainty at a projective pole (w is zero).");
+        var u = transform.Apply(new VisionPoint2D(x, y));
+        var dux = (transform.H00 - u.X * transform.H20) / w;
+        var duy = (transform.H01 - u.X * transform.H21) / w;
+        var dvx = (transform.H10 - u.Y * transform.H20) / w;
+        var dvy = (transform.H11 - u.Y * transform.H21) / w;
+        if (!new[] { dux, duy, dvx, dvy }.All(double.IsFinite))
+            throw new InvalidOperationException("Transform Jacobian produced non-finite uncertainty derivatives.");
+
+        var sx2 = source.SigmaX * source.SigmaX;
+        var sy2 = source.SigmaY * source.SigmaY;
+        var sigmaX = Math.Sqrt(Math.Max(0, dux * dux * sx2 + duy * duy * sy2));
+        var sigmaY = Math.Sqrt(Math.Max(0, dvx * dvx * sx2 + dvy * dvy * sy2));
+        if (!double.IsFinite(sigmaX) || !double.IsFinite(sigmaY))
+            throw new InvalidOperationException("Transform produced a non-finite propagated uncertainty.");
+        return new VisionCoordinateUncertainty(sigmaX, sigmaY, source.SigmaZ, source.Confidence);
     }
 
     public static void RequireFrameUnitMatch(string frameA, string unitA, string frameB, string unitB, string operation)

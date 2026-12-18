@@ -1,0 +1,26 @@
+{
+  "datasetId": "scratch-v1",
+  "category": "scratch",
+  "version": "v1",
+  "title": "Linear Scratch Detection Benchmark",
+  "description": "Evaluates defect.scratch Precision, Recall, F1, and False Alarm Rate across clean and scratched surfaces.",
+  "nodeTypes": [
+    "defect.scratch"
+  ],
+  "requiredConditions": [
+    "good",
+    "defect",
+    "boundary",
+    "illumination",
+    "blur",
+    "noise",
+    "scale",
+    "camera_lens"
+  ],
+  "metrics": [
+    "precision",
+    "recall",
+    "f1",
+    "falseAlarmRate"
+  ]
+}

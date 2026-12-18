@@ -77,25 +77,31 @@ public sealed class SpurGearNode : IVisionNodeExecutor
         // 渐开线反解的定义域：v>0 且解角必须严格小于 90°；Newton 未收敛时不能把近似角当结果。
         var pinAngleWithinDomain = inverse.Converged && alphaPin > 0 && alphaPin < Math.PI / 2 - 1e-3;
         if (!pinAngleWithinDomain || !double.IsFinite(alphaPin))
-            return ValueTask.FromResult(ToleranceGeometry.Missing(0, "pin-angle-out-of-domain", new()
+        {
+            var extra = new Dictionary<string, VisionValue>
             {
                 ["reason"] = VisionValue.String("pin-angle-out-of-domain"),
                 ["invPin"] = VisionValue.Double(invPin),
-                ["alphaPinDeg"] = VisionValue.Double(double.IsFinite(alphaPin) ? alphaPin * 180 / Math.PI : double.NaN),
                 ["converged"] = VisionValue.Boolean(inverse.Converged),
                 ["iterations"] = VisionValue.Integer(inverse.Iterations),
                 ["residual"] = VisionValue.Double(inverse.Residual),
                 ["domainLimitDeg"] = VisionValue.Double(90)
-            }, nodeType: Type));
+            };
+            if (double.IsFinite(alphaPin))
+                extra["alphaPinDeg"] = VisionValue.Double(alphaPin * 180 / Math.PI);
+            return ValueTask.FromResult(ToleranceGeometry.Missing(0, "pin-angle-out-of-domain", extra, nodeType: Type));
+        }
         var overPins = d * cosAlphaT / Math.Cos(alphaPin) + pin;
         if (teeth % 2 == 1) overPins = d * cosAlphaT / Math.Cos(alphaPin) * Math.Cos(Math.PI / (2 * teeth)) + pin;
         if (!double.IsFinite(overPins))
-            return ValueTask.FromResult(ToleranceGeometry.Missing(0, "non-finite-gear-result", new()
+        {
+            var extra = new Dictionary<string, VisionValue>
             {
                 ["reason"] = VisionValue.String("non-finite-gear-result"),
-                ["alphaPinDeg"] = VisionValue.Double(alphaPin * 180 / Math.PI),
-                ["overPins"] = VisionValue.Double(double.NaN)
-            }, nodeType: Type));
+                ["alphaPinDeg"] = VisionValue.Double(alphaPin * 180 / Math.PI)
+            };
+            return ValueTask.FromResult(ToleranceGeometry.Missing(0, "non-finite-gear-result", extra, nodeType: Type));
+        }
         var alphaPinDeg = alphaPin * 180 / Math.PI;
         var pinAngleAbovePressureAngle = alphaPin > alphaT;
         var formulaStandard = isHelical

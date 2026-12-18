@@ -3,6 +3,12 @@ name: quality-gate
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      run_arm64:
+        description: "Run the experimental Linux ARM64 leg (needs an arm64 runner and an arm64 OpenCV runtime source — see the linux-arm64 job comments)"
+        type: boolean
+        default: false
 
 # 最小权限（2026-11-13）：门禁只需要读仓库内容。上传产物走运行级 token，
 # 不依赖 GITHUB_TOKEN 的写权限；显式声明可避免仓库默认权限放宽时被动获得写能力。
@@ -17,6 +23,10 @@ concurrency:
 
 jobs:
   # Backend / Frontend / E2E 独立执行，三段通过才算门禁通过。
+  # backend 在 Windows x64 跑（JLVision 初始化、Windows 服务与厂商相机适配路径的默认宿主）；
+  # backend-linux 矩阵在 Ubuntu 跑同一套测试（OpenCV Linux 运行时 + 无硬件模拟环境），
+  # 两侧差异由 cross-platform-report 按用例对账——README 已声明 Linux 与 Windows/JLVision
+  # 节点行为可能存在差异，这个差异必须留在自动化验证里而不是文档里。
   backend:
     runs-on: windows-latest
     timeout-minutes: 25
@@ -44,13 +54,184 @@ jobs:
       - name: Run backend quality gate
         shell: pwsh
         run: ./scripts/quality-gate.ps1 -Scope Backend
-      - name: Upload coverage artifacts
+      - name: Upload coverage and TRX artifacts
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: coverage-and-test-results
           path: artifacts/test-results
           if-no-files-found: ignore
+
+  # Linux 构建与测试：与 Windows 腿同一套质量门（静态审计、Python 回归、发布/迁移回归、
+  # dotnet test 全量 + 覆盖率、NuGet 漏洞扫描）。quality-gate.sh 里 pwsh 相关步骤
+  # （数据迁移回归、警告基线）在 GitHub Ubuntu runner 上也有 pwsh，会真实执行而不是跳过。
+  backend-linux:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.04 与 24.04 都是 glibc 发行版目标；README 的 Linux 本地开发基线是 glibc x64。
+        os: [ubuntu-22.04, ubuntu-24.04]
+    env:
+      # 覆盖率阈值与 Windows 腿同值：Linux 走 OpenCV 实现路径（Windows 走 JLVision），
+      # 覆盖面是同一份源码的不同分支。若某次真实数据证明 Linux 结构性不同，
+      # 再为本腿单设阈值并在 cross-platform-report 里说明，不允许悄悄放水。
+      MIN_LINE_COVERAGE: '84'
+      MIN_BRANCH_COVERAGE: '62'
+      DOTNET_NOLOGO: '1'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ matrix.os }}-${{ hashFiles('backend/**/*.csproj', 'backend/**/Directory.Packages.props') }}
+          restore-keys: nuget-${{ runner.os }}-${{ matrix.os }}-
+      - name: Run backend quality gate (Linux)
+        run: ./scripts/quality-gate.sh --scope Backend
+      - name: Upload coverage and TRX artifacts (Linux)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-and-test-results-linux-${{ matrix.os }}
+          path: artifacts/test-results
+          if-no-files-found: ignore
+
+  # Linux 专项门禁：全量测试之外、Linux 独有/敏感的验证面（见 scripts/linux-platform-gate.sh）：
+  #   · OpenCvSharp 原生库加载 + 节点目录 Linux 可执行性矩阵 + jlvision.* fail-fast；
+  #   · 文件权限与路径回归（可执行位、大小写冲突、POSIX 权限、符号链接）；
+  #   · SQLite / 共享内存 / 管道通信专项；
+  #   · 发布包启动测试（publish-runtime.sh 的候选/安全双姿势冒烟 + 最终包持久数据根启动）。
+  linux-platform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-platform-${{ hashFiles('backend/**/*.csproj', 'backend/**/Directory.Packages.props') }}
+          restore-keys: nuget-${{ runner.os }}-platform-
+      - name: Run Linux platform gate
+        run: ./scripts/linux-platform-gate.sh
+      - name: Upload Linux platform evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-platform-gate
+          path: artifacts/test-results
+          if-no-files-found: ignore
+
+  # Windows × Linux 结果差异报告：按完全限定用例名对账两侧 TRX（脚本见
+  # scripts/compare-test-results.py）。报告性质——不阻塞门禁，把"平台行为差异、
+  # 仅单侧运行、耗时异常"变成可读清单；单侧失败的用例本身已经让对应腿红了，
+  # 这里负责把红叉翻译成"差在哪"。
+  cross-platform-report:
+    needs: [backend, backend-linux]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download Windows test results
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: coverage-and-test-results
+          path: trx-windows
+      - name: Download Linux test results (${{ matrix.os }})
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: coverage-and-test-results-linux-${{ matrix.os }}
+          path: trx-linux
+      - name: Compare Windows vs Linux results
+        run: |
+          windows_trx="$(find trx-windows -name '*.trx' 2>/dev/null | head -n 1 || true)"
+          linux_trx="$(find trx-linux -name '*.trx' 2>/dev/null | head -n 1 || true)"
+          if [[ -z "$windows_trx" || -z "$linux_trx" ]]; then
+            echo "::warning::一侧（或两侧）没有 TRX 结果（构建可能在测试前失败），跳过对比。"
+            exit 0
+          fi
+          mkdir -p artifacts/report
+          python3 scripts/compare-test-results.py \
+            --windows trx-windows \
+            --linux trx-linux \
+            --windows-label windows-latest \
+            --linux-label ${{ matrix.os }} \
+            --output "artifacts/report/cross-platform-report-${{ matrix.os }}.md" \
+            --json "artifacts/report/cross-platform-report-${{ matrix.os }}.json"
+          cat "artifacts/report/cross-platform-report-${{ matrix.os }}.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload cross-platform report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cross-platform-report-${{ matrix.os }}
+          path: artifacts/report
+          if-no-files-found: ignore
+
+  # Linux ARM64（实验性，不进门禁判定）：后续边缘设备/工控机目标。
+  # 启用前提（两项都满足前不要改 continue-on-error）：
+  #   1. arm64 runner：公共仓库的 GitHub-hosted ubuntu-24.04-arm 免费可用；
+  #      私有仓库需自备 self-hosted（把 runs-on 换成 [self-hosted, linux, arm64]）。
+  #   2. OpenCV 原生库来源：OpenCvSharp5 官方 runtime pack 只有 linux-x64
+  #      （见 backend/Directory.Packages.props），且 backend/Directory.Build.props 的
+  #      VisionLinuxX64 判定只覆盖 X64——linux-arm64 当前会引用 Windows runtime pack。
+  #      在 arm64 OpenCV 原生库接入之前，本腿只做托管编译 + 无原生依赖的回归子集。
+  linux-arm64:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_arm64 }}
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    timeout-minutes: 25
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build backend (managed, linux-arm64)
+        run: |
+          cd backend
+          dotnet restore VisionStudio.slnx
+          dotnet build VisionStudio.slnx --configuration Release --no-restore
+      - name: Run managed-only regression subset
+        run: |
+          # 只跑不触碰 OpenCV/JLVision 原生库的用例：目录可执行性分类、jlvision fail-fast
+          # （调度器平台守卫在进执行器前抛出，不调原生）、程序集边界契约。
+          cd backend
+          dotnet test tests/VisionStudio.Engine.Tests/VisionStudio.Engine.Tests.csproj \
+            --configuration Release \
+            --no-build \
+            --filter "FullyQualifiedName~CatalogTypesHaveDeterministic|FullyQualifiedName~JlVisionExecutorsFailFast|FullyQualifiedName~AssemblyBoundaryTests"
 
   frontend:
     runs-on: windows-latest

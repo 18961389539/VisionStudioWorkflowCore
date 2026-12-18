@@ -1,0 +1,17 @@
+{
+  "sampleId": "3d-noise-jitter",
+  "condition": "noise",
+  "nodeType": "image.depthScale",
+  "image": "images/3d-noise-jitter.png",
+  "groundTruth": {
+    "mmPerCount": 0.01,
+    "mmPerPixel": 0.25,
+    "baseHeightMm": 10.0,
+    "expectedHeightMm": 5.0,
+    "expectedVolumeMm3": 2500.0,
+    "expectedMissingRate": 0.010352,
+    "maxHeightErrorMm": 0.25,
+    "maxVolumeErrorRatio": 0.08,
+    "maxMissingRate": 0.03
+  }
+}

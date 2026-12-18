@@ -256,7 +256,7 @@ internal static class JlVisionOperatorCatalog
                 new("qy", "P2 row / probe Y", "number", 10, -1e9, 1e9, 0.1, Group: "Transform", Description: "Second line point row, or the probe point to transform."),
                 new("mode", "Mode", "text", "", Group: "Transform", Description: "Axis for slant/slantLocal: x or y.")
             ],
-            "Builds a JLVision JlHomMat2D from parameters and returns it as a 3x3 matrix in JSON plus a platform Transform2D: " +
+            "Builds a JLVision JlHomMat2D from parameters and returns it as a 3x3 matrix in JSON plus a pixel-space Transform2D (ImagePixel -> ImagePixel, px): " +
             "identity, translate/translateLocal, rotate/rotateLocal, scale/scaleLocal, slant/slantLocal, reflect/reflectLocal, transpose, invert, compose, " +
             "determinant, toAffinePar (sx/sy/phi/theta/tx/ty) and point/pixel transformation. " +
             "Because the affine parameters come straight from hom_mat2d_to_affine_par, the reported 3x3 matches exactly what the native operator applies; " +

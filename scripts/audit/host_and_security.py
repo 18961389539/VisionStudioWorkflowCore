@@ -6,8 +6,11 @@ from .context import AuditContext
 
 # 随端点增长同步（2026-12-17）：Endpoints 模块真实映射均为唯一路由，无重复/临时路由。
 # 380 = 377 + 告警处置三端点（unack / operator-call / operator-call/resolve）；
-# 382 = 380 + 交接班备注读写（GET / POST /api/production/handoff-notes，易用性 P0-P2 批次 715ff49）。
-EXPECTED_ROUTE_COUNT = 382
+# 382 = 380 + 交接班备注读写（GET / POST /api/production/handoff-notes，易用性 P0-P2 批次 715ff49）；
+# 388 = 382 + 节点兼容性与升级前检查 6 端点（catalog/contracts*, upgrade/preflight, upgrade/reports*, workflows/migrate-contracts）。
+# 391 = 388 + 插件程序集 SHA-256 白名单 3 端点（GET/POST/DELETE /api/plugin-assembly-allowlist）。
+# 393 = 391 + 升级兼容性附加 2 端点。
+EXPECTED_ROUTE_COUNT = 393
 
 
 def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:

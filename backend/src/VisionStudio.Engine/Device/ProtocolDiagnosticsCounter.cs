@@ -1,9 +1,12 @@
 using System.Diagnostics;
+using VisionStudio.Engine.Diagnostics;
 
 namespace VisionStudio.Engine.Device;
 
 internal sealed class ProtocolDiagnosticsCounter
 {
+    private readonly string _deviceId;
+    private readonly string _protocol;
     private long _transactions;
     private long _batchReads;
     private long _batchWrites;
@@ -11,6 +14,12 @@ internal sealed class ProtocolDiagnosticsCounter
     private long _lastRoundTripTicks;
     private long _lastTransactionUnixMs;
     private string? _lastError;
+
+    public ProtocolDiagnosticsCounter(string? deviceId = null, string? protocol = null)
+    {
+        _deviceId = string.IsNullOrWhiteSpace(deviceId) ? "unknown" : deviceId;
+        _protocol = string.IsNullOrWhiteSpace(protocol) ? "plc" : protocol;
+    }
 
     public async Task<T> TrackAsync<T>(Func<Task<T>> action, bool batchRead = false, bool batchWrite = false)
     {
@@ -60,6 +69,12 @@ internal sealed class ProtocolDiagnosticsCounter
     }
 
     private void RecordSuccess(long started, bool batchRead, bool batchWrite)
+        => Record(started, batchRead, batchWrite, success: true, error: null);
+
+    private void RecordFailure(long started, Exception ex, bool batchRead, bool batchWrite)
+        => Record(started, batchRead, batchWrite, success: false, error: ex);
+
+    private void Record(long started, bool batchRead, bool batchWrite, bool success, Exception? error)
     {
         var elapsed = Stopwatch.GetTimestamp() - started;
         Interlocked.Increment(ref _transactions);
@@ -68,13 +83,8 @@ internal sealed class ProtocolDiagnosticsCounter
         Interlocked.Exchange(ref _lastTransactionUnixMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         if (batchRead) Interlocked.Increment(ref _batchReads);
         if (batchWrite) Interlocked.Increment(ref _batchWrites);
-        Volatile.Write(ref _lastError, null);
-    }
-
-    private void RecordFailure(long started, Exception ex, bool batchRead, bool batchWrite)
-    {
-        RecordSuccess(started, batchRead, batchWrite);
-        Volatile.Write(ref _lastError, ex.Message);
+        Volatile.Write(ref _lastError, success ? null : error?.Message);
+        ObservabilitySignals.RecordPlc(_deviceId, _protocol, StopwatchTicksToMs(elapsed), success);
     }
 
     private static double StopwatchTicksToMs(long ticks)

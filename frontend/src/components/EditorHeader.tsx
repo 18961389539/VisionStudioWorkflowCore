@@ -32,6 +32,12 @@ type EditorHeaderProps = {
   validation: { status: string; summary?: string; needsRevalidate: boolean; issueCount: number; busy: boolean; onValidate: () => void };
   catalogError?: string;
   save: { busy: boolean; onSave: () => void };
+  scale?: {
+    persona: 'engineer' | 'operator';
+    readOnly: boolean;
+    setPersona: (persona: 'engineer' | 'operator') => void;
+    setReadOnly: (value: boolean) => void;
+  };
 };
 
 /**
@@ -57,7 +63,7 @@ function RunClock({ startedAt, label, progress }: { startedAt?: number; label: s
  * （menus / templates / debug / run / workflow / validation / save），否则拖拽画布时
  * 这里会连同 6 组菜单构造结果一起重建。
  */
-export default memo(function EditorHeader({ menus, layoutPreset, onApplyLayoutPreset, onOpenCommand, onOpenShortcuts, templates, debug, run, workflow, validation, catalogError, save }: EditorHeaderProps) {
+export default memo(function EditorHeader({ menus, layoutPreset, onApplyLayoutPreset, onOpenCommand, onOpenShortcuts, templates, debug, run, workflow, validation, catalogError, save, scale }: EditorHeaderProps) {
   // 语言切换入口此前不存在：词表与 Provider 都建好了，用户却只能靠改 localStorage 换语言（2026-10-25）。
   const { lang, toggleLang, dateLocale: locale } = useI18n();
   // 顶栏是英文界面里最显眼的一层：先把这一层的按钮/状态切过来，菜单项与面板内部文案仍按面板逐个迁移。
@@ -66,6 +72,13 @@ export default memo(function EditorHeader({ menus, layoutPreset, onApplyLayoutPr
     <header className="topbar">
       <div className="topbar-menu-row">
         <div className="brand">VisionStudio <span>V{APP_VERSION}</span></div>
+        {scale && <div className="topbar-scale" role="group" aria-label={text('编辑模式', 'Editor mode')}>
+          <button type="button" aria-pressed={scale.persona === 'engineer'} onClick={() => scale.setPersona('engineer')}>{text('工程师', 'Engineer')}</button>
+          <button type="button" aria-pressed={scale.persona === 'operator'} onClick={() => scale.setPersona('operator')}>{text('操作员', 'Operator')}</button>
+          <button type="button" aria-pressed={scale.persona === 'operator' || scale.readOnly} disabled={scale.persona === 'operator'}
+            title={text(scale.persona === 'operator' ? '操作员模式始终只读' : '只读运行：可以运行和查看，不能改流程', scale.persona === 'operator' ? 'Operator mode is always read-only' : 'Read-only run: inspect and run, without editing')}
+            onClick={() => scale.setReadOnly(!scale.readOnly)}>{text('只读运行', 'Read-only')}</button>
+        </div>}
 
         <div className="topbar-center">
           <Button className="topbar-file-action" type="text" onClick={templates.show}>{text('从模板新建', 'New from template')}</Button>

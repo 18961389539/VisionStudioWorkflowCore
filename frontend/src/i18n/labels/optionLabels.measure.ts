@@ -342,9 +342,8 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
   },
   "measure.pointLineDistance": {
     "pixelUnitPolicy": {
-      "warn": "选项：Warn",
-      "reject": "选项：Reject",
-      "allow": "允许",
+      "warn": "告警 (warn)",
+      "reject": "拒绝 (reject)",
     },
   },
   "measure.straightness": {

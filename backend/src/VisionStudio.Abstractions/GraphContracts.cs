@@ -29,7 +29,15 @@ public sealed record NodeDefinition(
     string Type,
     string? Name,
     NodePosition? Position,
-    Dictionary<string, JsonElement>? Parameters);
+    Dictionary<string, JsonElement>? Parameters)
+{
+    /// <summary>
+    /// 节点级契约版本号（可选）。旧文档未携带时为 null；迁移或新版保存时写入节点当前契约 schemaVersion，
+    /// 以便升级检查识别“高于当前运行时支持的节点版本”或“需要参数/端口迁移的历史节点”。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? SchemaVersion { get; init; }
+}
 
 public sealed record NodePosition(double X, double Y);
 
@@ -316,7 +324,73 @@ public sealed record NodeCatalogItem(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ParameterPreset>? ParameterPresets { get; init; }
+
+    /// <summary>
+    /// 节点契约与兼容性版本声明（schemaVersion / 端口版本 / 最小运行时 / 算法后端 / 参数迁移 /
+    /// 默认值·单位·坐标系·后端变化 / Windows 与 Linux 跨平台差异）。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NodeContractMetadata? Contract { get; init; }
 }
+
+/// <summary>参数默认值变化声明。</summary>
+public sealed record NodeParameterDefaultChange(
+    string Parameter,
+    string? FromDefault,
+    string? ToDefault,
+    string? Reason = null);
+
+/// <summary>物理/灰度/角度等单位变化声明。</summary>
+public sealed record NodeUnitChange(
+    string Target,
+    string FromUnit,
+    string ToUnit,
+    string? ConversionNote = null);
+
+/// <summary>坐标系或图像帧语义变化声明。</summary>
+public sealed record NodeCoordinateSystemChange(
+    string Scope,
+    string FromFrame,
+    string ToFrame,
+    string? Note = null);
+
+/// <summary>算法后端变更声明。</summary>
+public sealed record NodeAlgorithmBackendChange(
+    string FromBackend,
+    string ToBackend,
+    string? Impact = null);
+
+/// <summary>Windows 与 Linux 跨平台结果差异声明。</summary>
+public sealed record NodePlatformVarianceDeclaration(
+    bool HasVariance,
+    string Summary,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? WindowsBehavior = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? LinuxBehavior = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    double? MaxToleranceDelta = null);
+
+/// <summary>节点级契约版本与兼容性元数据。</summary>
+public sealed record NodeContractMetadata(
+    string NodeType,
+    int SchemaVersion = 1,
+    int InputPortVersion = 1,
+    int OutputPortVersion = 1,
+    string MinRuntimeVersion = "0.63.0",
+    string AlgorithmBackend = "managed",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? ParameterMigration = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<NodeParameterDefaultChange>? ParameterDefaultChanges = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<NodeUnitChange>? UnitChanges = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<NodeCoordinateSystemChange>? CoordinateSystemChanges = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<NodeAlgorithmBackendChange>? AlgorithmBackendChanges = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    NodePlatformVarianceDeclaration? PlatformVariance = null);
 
 /// <summary>
 /// 一组可一次套用的场景参数。值只覆盖列出的键，不改搜索几何、模型文件或网络输入尺寸。

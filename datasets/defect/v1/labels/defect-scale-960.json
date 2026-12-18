@@ -1,0 +1,12 @@
+{
+  "sampleId": "defect-scale-960",
+  "condition": "scale",
+  "nodeType": "defect.referenceCompare",
+  "image": "images/defect-scale-960.png",
+  "reference": "images/defect-ref-960.png",
+  "groundTruth": {
+    "isPositive": true,
+    "found": true,
+    "minCount": 1
+  }
+}

@@ -15,19 +15,22 @@ public sealed partial class PluginManager : IDisposable
     private readonly VisionNodeRegistry registry;
     private readonly PluginWorkerSupervisor? workers;
     private readonly ILogger<PluginManager> logger;
+    private readonly PluginAssemblyAllowlist? _allowlist;
 
-    public PluginManager(VisionNodeRegistry registry, PluginWorkerSupervisor workers, ILogger<PluginManager> logger)
+    public PluginManager(VisionNodeRegistry registry, PluginWorkerSupervisor workers, ILogger<PluginManager> logger, PluginAssemblyAllowlist? allowlist = null)
     {
         this.registry = registry;
         this.workers = workers;
         this.logger = logger;
+        _allowlist = allowlist;
     }
 
     // Compatibility constructor for unit tests and hosts that only exercise in-process/legacy plugins.
-    public PluginManager(VisionNodeRegistry registry, ILogger<PluginManager> logger)
+    public PluginManager(VisionNodeRegistry registry, ILogger<PluginManager> logger, PluginAssemblyAllowlist? allowlist = null)
     {
         this.registry = registry;
         this.logger = logger;
+        _allowlist = allowlist;
     }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -160,6 +163,8 @@ public sealed partial class PluginManager : IDisposable
     {
         ValidateCandidate(candidate);
         var assemblyHash = ComputeSha256(candidate.AssemblyPath);
+        if (candidate.Manifest is { } packageManifest)
+            _allowlist?.EnsureAllowed(packageManifest.Id, packageManifest.Version, assemblyHash);
         if (!string.IsNullOrWhiteSpace(candidate.Manifest?.AssemblySha256) &&
             !string.Equals(candidate.Manifest.AssemblySha256, assemblyHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"Assembly SHA-256 mismatch for '{candidate.Manifest.Id}'. Expected {candidate.Manifest.AssemblySha256}, actual {assemblyHash}.");

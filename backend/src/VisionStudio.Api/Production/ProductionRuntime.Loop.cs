@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using VisionStudio.Engine;
 using VisionStudio.Engine.Diagnostics;
+using VisionStudio.Engine.Runtime;
 using VisionStudio.Api.Infrastructure;
 
 namespace VisionStudio.Api;
@@ -84,8 +85,16 @@ internal sealed partial class ProductionStationRuntime
                         executionSlotAcquired = true;
                     }
 
+                    var realtime = config.Realtime ?? _hostRealtime;
+                    if (!TryAdmitCycle(realtime, runId, cycleClock, out var refused))
+                    {
+                        result = refused!;
+                    }
+                    else
+                    {
                     // Q01：副作用流程在**执行任何设备动作之前**耐久登记意图（RunId + 锁定清单 + 指纹）。
                     // 先获得执行槽，避免排队超时产生一个从未派发到硬件的未决动作标记。
+                    // 磁盘和内存预算也在登记之前拒绝，避免一次没派发的周期留下未决动作。
                     var intentRecorded = !sideEffectsAtStart || RecordDeviceActionIntent(locked.DependencyManifest, runId);
                     if (!intentRecorded)
                     {
@@ -102,15 +111,25 @@ internal sealed partial class ProductionStationRuntime
                         var remainingMs = config.MaxCycleMs - (int)Math.Ceiling(cycleClock.Elapsed.TotalMilliseconds);
                         if (remainingMs <= 0)
                             throw new OperationCanceledException("Production cycle budget expired before workflow dispatch.", cycleBudget.Token);
+                        if (realtime.RunTimeoutMs > 0)
+                            remainingMs = Math.Min(remainingMs, realtime.RunTimeoutMs);
 
                         // A02：生产循环的真实派发携带生产租约令牌——令牌被换代/撤销后，
                         // 旧周期的后续设备命令在派发边界被拒绝。
                         using var commandScope = DeviceCommandOwnership.Enter(_lease);
                         result = await _runner.RunAsync(
                             locked.Workflow,
-                            new VisionRunOptions(DebugRunMode.Full, TimeoutMs: remainingMs, Artifacts: writer.ArtifactOptions),
+                            new VisionRunOptions(DebugRunMode.Full, TimeoutMs: remainingMs, Artifacts: writer.ArtifactOptions)
+                            {
+                                Trace = new ExecutionTraceContext(
+                                    RecipeVersion: locked.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                                    FrameId: triggerEvent?.EventId,
+                                    HostTimestamp: DateTimeOffset.UtcNow),
+                                Realtime = realtime
+                            },
                             runId: runId,
                             cancellationToken: cycleBudget.Token);
+                    }
                     }
                 }
                 catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
@@ -559,5 +578,32 @@ internal sealed partial class ProductionStationRuntime
         await _alarms.RecoverAsync("PROD-PTP-NOT-READY", _alarmSource, ct);
         await _alarms.RecoverAsync("PROD-PTP-DRIFT", _alarmSource, ct);
         await _alarms.RecoverAsync("PROD-PTP-MASTER-CLOCK", _alarmSource, ct);
+    }
+
+    private bool TryAdmitCycle(RealtimeResourcePolicy realtime, string runId, Stopwatch cycleClock, out WorkflowRunResult? refused)
+    {
+        refused = null;
+        if (!MemoryBudget.TryAdmit(ExecutionDiagnostics.SampleWorkingSet(), realtime.MemoryBudgetBytes, out var memoryReason))
+        {
+            refused = new WorkflowRunResult(runId, false, cycleClock.Elapsed.TotalMilliseconds, false, 0, 0, [], [], null, memoryReason, "Error")
+            {
+                ErrorCode = VisionRunErrorCodes.MemoryBudget
+            };
+            return false;
+        }
+
+        if (realtime.MinFreeDiskBytes <= 0) return true;
+        var free = _storageCapacity.TryReadAvailableFreeBytes();
+        if (free is not null && DiskSpaceGate.TryAdmit(free.Value, realtime.MinFreeDiskBytes, out _))
+            return true;
+
+        var detail = free is null
+            ? "Free disk could not be measured. The cycle was refused."
+            : $"Free disk {free.Value} bytes is at or below the {realtime.MinFreeDiskBytes} byte reserve. New cycles are refused until space is freed.";
+        refused = new WorkflowRunResult(runId, false, cycleClock.Elapsed.TotalMilliseconds, false, 0, 0, [], [], null, detail, "Error")
+        {
+            ErrorCode = VisionRunErrorCodes.DiskSpace
+        };
+        return false;
     }
 }

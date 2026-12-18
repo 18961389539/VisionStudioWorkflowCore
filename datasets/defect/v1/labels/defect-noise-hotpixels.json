@@ -1,0 +1,11 @@
+{
+  "sampleId": "defect-noise-hotpixels",
+  "condition": "noise",
+  "nodeType": "defect.referenceCompare",
+  "image": "images/defect-noise-hotpixels.png",
+  "reference": "images/defect-ref-640.png",
+  "groundTruth": {
+    "isPositive": false,
+    "found": false
+  }
+}

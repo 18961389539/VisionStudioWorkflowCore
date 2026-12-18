@@ -302,6 +302,8 @@ export type Parity_VisionTransform2D = BackendFitsFrontend<Frontend.VisionTransf
 export type Parity_WorkflowModulePort = BackendFitsFrontend<Frontend.WorkflowModulePort, Normalize<Schema<'WorkflowModulePort'>>>;
 export type Parity_NodeSpanRecord = BackendFitsFrontend<Frontend.NodeSpanRecord, Normalize<Schema<'NodeSpanRecord'>>>;
 export type Parity_NodeSpanSnapshot = BackendFitsFrontend<Frontend.NodeSpanSnapshot, Normalize<Schema<'NodeSpanSnapshot'>>>;
+export type Parity_ParameterPreset = BackendFitsFrontend<Frontend.ParameterPreset, Normalize<Schema<'ParameterPreset'>>>;
+export type Parity_CalibrationScaleCheckPair = BackendFitsFrontend<Frontend.CalibrationScaleCheckPair, Normalize<Schema<'CalibrationScaleCheckPair'>>>;
 
 /**
  * 请求方向（2026-11-12）：上面的 170 条都是**响应方向**（后端 DTO 能喂给前端类型）。

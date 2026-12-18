@@ -1,0 +1,9 @@
+{
+  "sampleId": "inf-defect-pose",
+  "condition": "defect",
+  "nodeType": "inference.pose",
+  "image": "images/inf-defect-pose.png",
+  "groundTruth": {
+    "expectCountAtLeast": 1
+  }
+}

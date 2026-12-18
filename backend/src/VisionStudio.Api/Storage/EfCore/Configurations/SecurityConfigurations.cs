@@ -9,7 +9,10 @@ internal sealed class SecurityUserConfiguration : IEntityTypeConfiguration<Secur
     public void Configure(EntityTypeBuilder<SecurityUserEntity> b)
     {
         b.ToTable("security_users", table => table.HasCheckConstraint(
-            "ck_security_users_role", "role IN ('Operator','Engineer','Administrator')"));
+            // 2026-12-18 权限细化：7 角色（含遗留 Engineer）。字符串必须与迁移 v44 的
+            // 重建表 CHECK 逐字一致，EfCoreSchemaParityTests 会比较 CHECK 表达式。
+            "ck_security_users_role",
+            "role IN ('Operator','ProcessEngineer','VisionEngineer','DeviceEngineer','Engineer','Administrator','Auditor')"));
         b.HasKey(x => x.Id);
         b.Property(x => x.Id).HasColumnName("id");
         b.Property(x => x.Username).HasColumnName("username");
@@ -105,5 +108,39 @@ internal sealed class AuditEventConfiguration : IEntityTypeConfiguration<AuditEv
         b.HasIndex(x => x.At).HasDatabaseName("ix_audit_events_at").IsDescending();
         b.HasIndex(x => new { x.Username, x.At }).HasDatabaseName("ix_audit_events_user_at").IsDescending(false, true);
         b.HasIndex(x => new { x.Action, x.At }).HasDatabaseName("ix_audit_events_action_at").IsDescending(false, true);
+    }
+}
+
+internal sealed class CriticalActionApprovalConfiguration : IEntityTypeConfiguration<CriticalActionApprovalEntity>
+{
+    public void Configure(EntityTypeBuilder<CriticalActionApprovalEntity> b)
+    {
+        b.ToTable("critical_action_approvals", table => table.HasCheckConstraint(
+            "ck_critical_action_approvals_status",
+            "status IN ('Pending','Approved','Rejected','Consumed','Expired')"));
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.ActionId).HasColumnName("action_id");
+        b.Property(x => x.Target).HasColumnName("target");
+        b.Property(x => x.PayloadSha256).HasColumnName("payload_sha256");
+        b.Property(x => x.Summary).HasColumnName("summary");
+        b.Property(x => x.RequestedBy).HasColumnName("requested_by");
+        b.Property(x => x.RequestedByUserId).HasColumnName("requested_by_user_id");
+        b.Property(x => x.RequestedAt).HasColumnName("requested_at");
+        b.Property(x => x.Status).HasColumnName("status");
+        b.Property(x => x.DecidedBy).HasColumnName("decided_by");
+        b.Property(x => x.DecidedAt).HasColumnName("decided_at");
+        b.Property(x => x.Note).HasColumnName("note");
+        b.Property(x => x.ConsumedBy).HasColumnName("consumed_by");
+        b.Property(x => x.ConsumedAt).HasColumnName("consumed_at");
+
+        b.HasIndex(x => new { x.Status, x.RequestedAt }).HasDatabaseName("ix_critical_action_approvals_status_requested_at");
+        b.HasIndex(x => x.ActionId).HasDatabaseName("ix_critical_action_approvals_action_id");
+        // 幂等申请：同一请求者对同一动作+载荷只允许存在一张 Pending 单（部分唯一索引，
+        // 状态离开 Pending 后约束自动让位）。filter 文本与迁移 v44 必须一致（parity 比较 /filter）。
+        b.HasIndex(x => new { x.ActionId, x.Target, x.PayloadSha256, x.RequestedBy })
+            .IsUnique()
+            .HasDatabaseName("ux_critical_action_approvals_pending")
+            .HasFilter("status = 'Pending'");
     }
 }

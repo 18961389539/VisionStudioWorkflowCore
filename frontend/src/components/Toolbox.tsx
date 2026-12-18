@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { Input, Select, type InputRef } from 'antd';
 import type { NodeCatalogItem } from '../domain/types';
 import { compatiblePorts, isMultiOperatorEntry, matchTaskScenes, nodePresentation, searchTools, type PortRecommendation } from '../editor/toolboxModel';
+import { catalogDataTypes, emptyNodeScaleFilters, matchesNodeScaleFilters, nodeRecommendation, nodeScaleFiltersActive, type NodeScaleFilters } from '../editor/nodeScale';
 import { useI18n } from '../i18n/provider';
 import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../services/storage';
 import { portDisplayName } from '../i18n/catalog';
@@ -9,7 +10,7 @@ import { pinyinMatchRange } from '../domain/pinyinSearch';
 import { maturityLabel, maturityLevel, maturityTitle } from '../domain/nodeMaturity';
 import NodeCategoryIcon from './NodeCategoryIcon';
 import NodeDescription from './NodeDescription';
-import NodeUsageHints from './NodeUsageHints';
+import NodeGuideView from './NodeGuideView';
 import { morphologySearchPreset } from '../i18n/labels/morphologyTasks';
 
 type Props = {
@@ -18,6 +19,9 @@ type Props = {
   onAddNode: (typeKey: string, portName?: string, preset?: Record<string, unknown>) => void;
   connection?: PortRecommendation;
   onClose?: () => void;
+  /** 操作员只浏览 P0、收藏和最近使用。只读运行禁止添加到画布。 */
+  persona?: 'engineer' | 'operator';
+  readOnly?: boolean;
 };
 
 const COLLAPSED_KEY = STORAGE_KEYS.toolboxCollapsed;
@@ -40,7 +44,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
     : <>{text}</>;
 }
 
-export default function Toolbox({ catalog, recentTypes, onAddNode, connection, onClose }: Props) {
+export default function Toolbox({ catalog, recentTypes, onAddNode, connection, onClose, persona = 'engineer', readOnly = false }: Props) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => lang === 'en' ? en : zh;
   const portLabel = (port: { name: string; label?: string }) => portDisplayName(port.name, port.label, lang);
@@ -52,6 +56,8 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
   const [selectedType, setSelectedType] = useState<string>();
   const [selectedPort, setSelectedPort] = useState<string>();
   const [feedback, setFeedback] = useState('');
+  const [filters, setFilters] = useState<NodeScaleFilters>(emptyNodeScaleFilters);
+  const setFilter = (patch: Partial<NodeScaleFilters>) => setFilters((current) => ({ ...current, ...patch }));
   const inputRef = useRef<InputRef>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const keyword = query.trim();
@@ -70,9 +76,17 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       window.removeEventListener(FAVORITES_EVENT, refreshFavorites);
     };
   }, []);
-  const results = useMemo(() => searchTools(catalog, query).filter((item) =>
-    (tab === 'all' || favorites.includes(item.type)) && (!connection || compatiblePorts(item, connection).length > 0)),
-  [catalog, query, tab, favorites, connection]);
+  const scoped = useMemo(() => persona === 'operator'
+    ? catalog.filter((item) => nodeRecommendation(item.type) === 'P0' || favorites.includes(item.type) || recentTypes.includes(item.type))
+    : catalog, [catalog, favorites, persona, recentTypes]);
+  const results = useMemo(() => searchTools(scoped, query).filter((item) =>
+    (tab === 'all' || favorites.includes(item.type))
+    && matchesNodeScaleFilters(item, filters)
+    && (!connection || compatiblePorts(item, connection).length > 0)),
+  [scoped, query, tab, favorites, connection, filters]);
+  const inputTypes = useMemo(() => catalogDataTypes(scoped, 'inputs'), [scoped]);
+  const outputTypes = useMemo(() => catalogDataTypes(scoped, 'outputs'), [scoped]);
+  const filtersActive = nodeScaleFiltersActive(filters);
   const taskScenes = useMemo(() => matchTaskScenes(query), [query]);
   /** 工具箱分组按节点自身的目录分类，而不是按配色用的粗分类：后者会把测量、缺陷和
    *  JLVision 节点混进同一组，并用第一个节点的分类命名整组。顺序沿用目录中的分类顺序。 */
@@ -95,14 +109,15 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
   // 收藏数量此前在渲染里直接 searchTools(catalog, '')（对 171 条目录做一遍打分排序），
   // 每次输入框变化都要重跑；收藏集合与目录不变时没必要重算。
   const favoriteCount = useMemo(
-    () => searchTools(catalog, '').filter((item) => favorites.includes(item.type)).length,
-    [catalog, favorites]
+    () => searchTools(scoped, '').filter((item) => favorites.includes(item.type)).length,
+    [scoped, favorites]
   );
   const recentItems = recentTypes.map((type) => results.find((item) => item.type === type))
     .filter((item): item is NodeCatalogItem => Boolean(item));
   const favoriteItems = results.filter((item) => favorites.includes(item.type));
   const allGroupsCollapsed = groups.length > 0 && groups.every((group) => collapsed.includes(group.key) || collapsed.includes(group.label));
-  const visibleItems = keyword || tab === 'favorites' || connection ? results : [
+  const flatList = Boolean(keyword || tab === 'favorites' || connection || filtersActive);
+  const visibleItems = flatList ? results : [
     ...favoriteItems.slice(0, 3),
     ...recentItems.slice(0, showAllRecent ? undefined : 3),
     ...groups.filter((group) => !collapsed.includes(group.key) && !collapsed.includes(group.label)).flatMap((group) => group.items)
@@ -110,7 +125,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
   const navigationItems = [...new Map(visibleItems.map((item) => [item.type, item])).values()];
   const selected = catalog.find((item) => item.type === selectedType);
   const selectedVisible = navigationItems.some((item) => item.type === selectedType);
-  const activeType = selectedVisible ? selectedType : keyword || connection ? navigationItems[0]?.type : undefined;
+  const activeType = selectedVisible ? selectedType : keyword || connection || filtersActive ? navigationItems[0]?.type : undefined;
   const ports = selected && connection ? compatiblePorts(selected, connection) : [];
 
   useEffect(() => {
@@ -124,6 +139,10 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
     setFeedback(item ? text(`已选「${item.displayName}」· 回车添加`, `Selected ${item.displayName} · Enter to add`) : '');
   };
   const add = (item: NodeCatalogItem) => {
+    if (readOnly) {
+      setFeedback(text('只读运行不能添加节点', 'Read-only run cannot add nodes'));
+      return;
+    }
     const compatible = connection ? compatiblePorts(item, connection) : [];
     if (connection && compatible.length === 0) return;
     const port = compatible.length === 1 ? compatible[0].name : selectedType === item.type ? selectedPort : undefined;
@@ -166,10 +185,11 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
     const favorite = favorites.includes(item.type);
     const active = item.type === activeType;
     const maturity = maturityLevel(item);
+    const tier = nodeRecommendation(item.type);
     const purpose = (item.description || text('添加后配置参数并连接到流程。', 'Add, configure and connect to the workflow.')).trim().split(/[。！？]|\.(?:\s|$)/)[0];
     return <div key={item.type} className={`toolbox-item${active ? ' active' : ''}`} data-tool-active={active}
       style={{ '--node-accent': nodePresentation(item.type).color } as CSSProperties}
-      draggable={!connection} onDragStart={(event) => {
+      draggable={!connection && !readOnly} onDragStart={(event) => {
         event.dataTransfer.setData('application/vision-node', item.type);
         event.dataTransfer.effectAllowed = 'copy';
       }}>
@@ -180,6 +200,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
         <NodeCategoryIcon type={item.type} label={item.displayName} /><span className="toolbox-item-copy"><span className="toolbox-item-name"><Highlight text={item.displayName} query={query} /></span>
           {(keyword || connection) && <small className="toolbox-item-purpose">{purpose}</small>}
         </span>
+        {tier && <span className={`maturity-badge priority-${tier.toLowerCase()}`} title={text(tier === 'P0' ? '产线主路径优先使用' : '主路径的下一步', tier === 'P0' ? 'Preferred on the main production path' : 'Next step on the main path')}>{tier}</span>}
         {maturity !== 'stable' && <span className={`maturity-badge maturity-${maturity}`} data-maturity={maturity}
           title={maturityTitle(maturity, lang)}>{maturityLabel(maturity, lang)}</span>}
         {isMultiOperatorEntry(item.type) && <span className="maturity-badge entry-advanced"
@@ -189,7 +210,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       <button type="button" className={`toolbox-action${favorite ? ' favorited' : ''}`} aria-label={text(`${favorite ? '取消收藏' : '收藏'} ${item.displayName}`, `${favorite ? 'Unfavorite' : 'Favorite'} ${item.displayName}`)}
         aria-pressed={favorite} title={text(favorite ? '取消收藏' : '收藏', favorite ? 'Unfavorite' : 'Favorite')}
         onClick={() => toggleFavorite(item.type)}>{favorite ? '★' : '☆'}</button>
-      <button type="button" className="toolbox-action toolbox-add" aria-label={text(`添加 ${item.displayName}`, `Add ${item.displayName}`)}
+      <button type="button" className="toolbox-action toolbox-add" disabled={readOnly} aria-label={text(`添加 ${item.displayName}`, `Add ${item.displayName}`)}
         title={text('添加到画布', 'Add to canvas')} onClick={() => add(item)}>＋</button>
     </div>;
   };
@@ -220,7 +241,37 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
         <button type="button" aria-pressed={tab === 'all'} onClick={() => setTab('all')}>{text('全部', 'All')}</button>
         <button type="button" aria-pressed={tab === 'favorites'} onClick={() => setTab('favorites')}>{text('收藏', 'Favorites')} <small>{favoriteCount}</small></button>
       </div>}
-      {!connection && !keyword && tab === 'all' && <div className="toolbox-category-actions">
+      {!connection && <div className="toolbox-filters">
+        <select aria-label={text('按输入类型筛选', 'Filter by input type')} value={filters.inputType} onChange={(event) => setFilter({ inputType: event.target.value })}>
+          <option value="">{text('输入类型', 'Input type')}</option>
+          {inputTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+        </select>
+        <select aria-label={text('按输出类型筛选', 'Filter by output type')} value={filters.outputType} onChange={(event) => setFilter({ outputType: event.target.value })}>
+          <option value="">{text('输出类型', 'Output type')}</option>
+          {outputTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+        </select>
+        <select aria-label={text('按平台筛选', 'Filter by platform')} value={filters.platform} onChange={(event) => setFilter({ platform: event.target.value as NodeScaleFilters['platform'] })}>
+          <option value="">{text('平台', 'Platform')}</option>
+          <option value="cross">{text('未声明平台差异', 'No platform variance')}</option>
+          <option value="variance">{text('有平台差异', 'Platform variance')}</option>
+        </select>
+        <select aria-label={text('按硬件筛选', 'Filter by hardware')} value={filters.hardware} onChange={(event) => setFilter({ hardware: event.target.value as NodeScaleFilters['hardware'] })}>
+          <option value="">{text('硬件', 'Hardware')}</option>
+          <option value="none">{text('不需要硬件', 'No hardware')}</option>
+          <option value="camera">{text('相机', 'Camera')}</option>
+          <option value="device">{text('PLC / 设备', 'PLC / device')}</option>
+          <option value="robot">{text('机器人', 'Robot')}</option>
+          <option value="calibration">{text('标定', 'Calibration')}</option>
+        </select>
+        <select aria-label={text('按推荐等级筛选', 'Filter by recommendation')} value={filters.priority} onChange={(event) => setFilter({ priority: event.target.value as NodeScaleFilters['priority'] })}>
+          <option value="">{text('推荐', 'Recommendation')}</option>
+          <option value="P0">P0</option>
+          <option value="P1">P1</option>
+        </select>
+        {filtersActive && <button type="button" className="toolbox-link" onClick={() => setFilters(emptyNodeScaleFilters)}>{text('清空筛选', 'Clear filters')}</button>}
+      </div>}
+      {persona === 'operator' && <div className="toolbox-hint">{text('操作员模式只显示 P0 推荐、收藏和最近使用。', 'Operator mode shows P0 recommendations, favorites and recent nodes.')}</div>}
+      {!connection && !keyword && !filtersActive && tab === 'all' && <div className="toolbox-category-actions">
         <button type="button" className="toolbox-link" onClick={() => setCollapsed(allGroupsCollapsed ? [] : groups.map((group) => group.key))}>
           {text(allGroupsCollapsed ? '展开全部分类' : '折叠全部分类', allGroupsCollapsed ? 'Expand all groups' : 'Collapse all groups')}
         </button>
@@ -232,7 +283,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
         {keyword ? text(`未找到「${keyword}」`, `No results for “${keyword}”`) : text(tab === 'favorites' ? '还没有收藏的节点' : connection ? '暂无兼容节点' : '暂无可用节点', tab === 'favorites' ? 'No favorite nodes yet' : connection ? 'No compatible nodes' : 'No nodes available')}
         <small>{text(tab === 'favorites' ? '在全部节点中点击 ☆ 收藏' : '尝试其他名称、别名、类型或拼音首字母', tab === 'favorites' ? 'Use ☆ in All to save favorites' : 'Try another name, alias, type or pinyin initials')}</small>
         {keyword && <button type="button" className="toolbox-link" onClick={() => setQuery('')}>{text('清空搜索', 'Clear search')}</button>}
-      </div> : keyword || tab === 'favorites' || connection ? <>
+      </div> : flatList ? <>
         <div className="toolbox-hint">{text(`${results.length} 个结果 · ↑↓ 选择 · 回车添加`, `${results.length} results · ↑↓ select · Enter to add`)}</div>
         {results.map(renderItem)}
       </> : <>
@@ -261,7 +312,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       <div className="toolbox-detail-heading"><NodeCategoryIcon type={selected.type} label={selected.displayName} /><strong>{selected.displayName}</strong><button type="button" className="toolbox-close" aria-label={text('关闭节点详情', 'Close node details')} onClick={() => setSelectedType(undefined)}>×</button></div>
       <code>{selected.type}</code>
       <NodeDescription text={selected.description || text('添加到画布后，双击节点打开配置弹窗。', 'Add to canvas, then double-click the node to configure it.')} />
-      <NodeUsageHints type={selected.type} catalog={catalog} />
+      <NodeGuideView item={selected} />
       <div className="toolbox-badges">
         {selected.pluginId && selected.pluginId !== 'builtin' && <span>{text('来源', 'Source')} · {selected.pluginId}</span>}
         {['image.acquire', 'camera.syncCapture'].includes(selected.type) && <span>{text('需要相机', 'Camera required')}</span>}
@@ -275,7 +326,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       })}
       {connection && ports.length > 1 && <Select className="toolbox-port-select" size="small" value={selectedPort} aria-label={text('选择连接端口', 'Choose connection port')}
         placeholder={text('选择要连接的端口', 'Choose a port to connect')} onChange={setSelectedPort} options={ports.map((port) => ({ value: port.name, label: `${portLabel(port)} · ${port.dataType}` }))} />}
-      <button type="button" className="toolbox-detail-add" disabled={Boolean(connection && ports.length > 1 && !selectedPort)} onClick={() => add(selected)}>{text(connection ? '添加并连接' : '＋ 添加到画布', connection ? 'Add and connect' : '＋ Add to canvas')}</button>
+      <button type="button" className="toolbox-detail-add" disabled={readOnly || Boolean(connection && ports.length > 1 && !selectedPort)} onClick={() => add(selected)}>{text(connection ? '添加并连接' : '＋ 添加到画布', connection ? 'Add and connect' : '＋ Add to canvas')}</button>
     </section>}
     <div className="toolbox-feedback" role="status" aria-live="polite">{feedback || text('单击节点查看详情', 'Click a node for details')}</div>
   </div>;

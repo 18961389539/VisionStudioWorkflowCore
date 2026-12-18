@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! getent group visionstudio >/dev/null 2>&1; then
+  groupadd --system visionstudio
+fi
+if ! getent passwd visionstudio >/dev/null 2>&1; then
+  useradd --system --gid visionstudio --home-dir /var/lib/visionstudio --shell /usr/sbin/nologin visionstudio
+fi
+
+mkdir -p /var/lib/visionstudio /etc/visionstudio
+if [ ! -f /etc/visionstudio/visionstudio.env ] && [ -f /opt/visionstudio/systemd/visionstudio-api.env.example ]; then
+  cp /opt/visionstudio/systemd/visionstudio-api.env.example /etc/visionstudio/visionstudio.env
+fi
+
+chown -R visionstudio:visionstudio /var/lib/visionstudio /etc/visionstudio
+chmod 0750 /var/lib/visionstudio /etc/visionstudio
+chmod 0640 /etc/visionstudio/visionstudio.env || true
+chmod +x /opt/visionstudio/app/VisionStudio.Api /opt/visionstudio/tools/VisionStudio.OfflineTool 2>/dev/null || true
+chmod +x /opt/visionstudio/install.sh /opt/visionstudio/upgrade.sh /opt/visionstudio/uninstall.sh 2>/dev/null || true
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+  systemctl enable visionstudio-api.service || true
+  systemctl restart visionstudio-api.service || true
+fi

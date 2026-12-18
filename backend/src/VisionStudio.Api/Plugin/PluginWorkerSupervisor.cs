@@ -14,6 +14,7 @@ public sealed class PluginWorkerOptions : WorkerPoolOptionsBase
     public PluginWorkerOptions()
     {
         SharedMemoryRootPath = "data/plugin-workers/shared-memory";
+        RuntimeRootPath = "data/plugin-workers/runtime";
     }
 
     public int DefaultPoolSize { get; set; } = 1;
@@ -22,6 +23,19 @@ public sealed class PluginWorkerOptions : WorkerPoolOptionsBase
     public int PerformanceMinimumSamples { get; set; } = 30;
     public double AdaptiveTargetUtilization { get; set; } = 0.70;
     public double AdaptiveQueuePressureRatio { get; set; } = 0.15;
+
+    // 沙箱策略：默认拒绝网络、只放行插件包目录/独立运行目录/共享内存目录；
+    // 输出预算在 Worker 侧编码后强制校验，防止单个节点用超大图像拖垮 IPC 与宿主内存。
+    public bool DenyNetworkByDefault { get; set; } = true;
+    public IReadOnlyList<string> SandboxAllowedRoots { get; set; } = [];
+    public IReadOnlyList<string> SandboxAllowedHosts { get; set; } = [];
+    public bool ScrubSensitiveEnvironment { get; set; } = true;
+    public long MaxOutputImagePixels { get; set; } = 64_000_000;
+    public long MaxOutputImageBytes { get; set; } = 512L * 1024 * 1024;
+    public long MaxOutputJsonBytes { get; set; } = 8L * 1024 * 1024;
+    public int MaxOutputEntries { get; set; } = 512;
+    /// <summary>单次执行允许的新增托管分配量；0 或负数表示不限制。</summary>
+    public long MaxAllocatedBytesPerExecution { get; set; } = 512L * 1024 * 1024;
 }
 
 public sealed record PluginWorkerInstanceStatus(
@@ -34,7 +48,8 @@ public sealed record PluginWorkerInstanceStatus(
     long WorkingSetBytes,
     string? LastError,
     bool CircuitOpen,
-    bool Busy);
+    bool Busy,
+    string? RuntimeDirectory = null);
 
 public sealed record PluginWorkerStatus(
     string PluginId,
@@ -54,7 +69,11 @@ public sealed record PluginWorkerStatus(
     long SharedMemoryTransfers,
     string ImageTransport,
     int SharedMemoryThresholdBytes,
-    IReadOnlyList<PluginWorkerInstanceStatus> Workers);
+    IReadOnlyList<PluginWorkerInstanceStatus> Workers,
+    long TotalCalls = 0,
+    long TotalFailures = 0,
+    double TotalDurationMs = 0,
+    double AverageDurationMs = 0);
 
 public sealed record PluginWorkerBenchmarkExecution<T>(
     T Result,
@@ -77,6 +96,7 @@ public sealed class PluginWorkerSupervisor : IDisposable
     private readonly ILogger<PluginWorkerSupervisor> _logger;
     private readonly string _workerAssemblyPath;
     private readonly string _sharedMemoryRoot;
+    private readonly string _runtimeRoot;
     private readonly AsyncLocal<BenchmarkOverride?> _benchmarkOverride = new();
 
     public PluginWorkerSupervisor(IWebHostEnvironment environment, IOptions<PluginWorkerOptions> options, ILogger<PluginWorkerSupervisor> logger)
@@ -85,7 +105,9 @@ public sealed class PluginWorkerSupervisor : IDisposable
         _logger = logger;
         _workerAssemblyPath = _options.ResolveWorkerAssemblyPath(environment.ContentRootPath, "VisionStudio.Plugin.Worker.dll");
         _sharedMemoryRoot = _options.ResolveSharedMemoryRoot(environment.ContentRootPath);
+        _runtimeRoot = _options.ResolveRuntimeRoot(environment.ContentRootPath);
         Directory.CreateDirectory(_sharedMemoryRoot);
+        Directory.CreateDirectory(_runtimeRoot);
     }
 
     public IReadOnlyList<PluginWorkerStatus> Status => _workers.Values
@@ -127,6 +149,7 @@ public sealed class PluginWorkerSupervisor : IDisposable
                 poolSize,
                 threshold,
                 PluginSharedRoot(pluginId),
+                _runtimeRoot,
                 _options,
                 _logger);
         });
@@ -269,7 +292,8 @@ public sealed class PluginWorkerSupervisor : IDisposable
             throw new InvalidOperationException("Nested plugin worker benchmark scopes are not supported.");
 
         var benchmarkRoot = Path.Combine(PluginSharedRoot(pluginId), "benchmark-" + Guid.NewGuid().ToString("N"));
-        var pool = new WorkerPool(pluginId, active.AssemblyPath, _workerAssemblyPath, poolSize, active.SharedMemoryThresholdBytes, benchmarkRoot, _options, _logger);
+        var pool = new WorkerPool(pluginId, active.AssemblyPath, _workerAssemblyPath, poolSize, active.SharedMemoryThresholdBytes, benchmarkRoot,
+            Path.Combine(_runtimeRoot, "benchmark-" + Guid.NewGuid().ToString("N")), _options, _logger);
         var previous = _benchmarkOverride.Value;
         _benchmarkOverride.Value = new BenchmarkOverride(pluginId, pool);
         try

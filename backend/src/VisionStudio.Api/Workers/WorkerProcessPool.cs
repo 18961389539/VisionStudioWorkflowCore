@@ -31,6 +31,7 @@ internal sealed class WorkerPool : IDisposable
         int poolSize,
         int sharedMemoryThresholdBytes,
         string sharedMemoryRoot,
+        string runtimeRoot,
         PluginWorkerOptions options,
         ILogger logger)
     {
@@ -51,7 +52,7 @@ internal sealed class WorkerPool : IDisposable
             SharedMemory.CleanupStaleFiles(_sharedMemoryStaleAge);
         }
         _clients = Enumerable.Range(0, poolSize)
-            .Select(index => new WorkerClient(pluginId, index, assemblyPath, workerAssemblyPath, SharedMemory?.RootPath, sharedMemoryThresholdBytes, options, logger))
+            .Select(index => new WorkerClient(pluginId, index, assemblyPath, workerAssemblyPath, SharedMemory?.RootPath, runtimeRoot, sharedMemoryThresholdBytes, options, logger))
             .ToArray();
         foreach (var client in _clients) _available.Enqueue(client);
         _availableCount = new SemaphoreSlim(poolSize, poolSize);
@@ -76,6 +77,7 @@ internal sealed class WorkerPool : IDisposable
             var busy = instances.Count(x => x.Busy);
             var circuit = instances.Any(x => x.CircuitOpen);
             var state = circuit ? "Degraded" : running > 0 ? "Running" : "Stopped";
+            var performance = Performance;
             return new PluginWorkerStatus(
                 PluginId,
                 state,
@@ -94,7 +96,11 @@ internal sealed class WorkerPool : IDisposable
                 Interlocked.Read(ref _sharedMemoryTransfers),
                 SharedMemory is null ? nameof(PluginWorkerImageTransport.Png) : nameof(PluginWorkerImageTransport.FileBackedSharedMemory),
                 SharedMemoryThresholdBytes,
-                instances);
+                instances,
+                performance.TotalRequests,
+                performance.TotalFailures,
+                performance.TotalDurationMs,
+                performance.AverageDurationMs);
         }
     }
 
@@ -158,6 +164,8 @@ internal sealed class WorkerClient : IDisposable
     private readonly int _workerIndex;
     private readonly string _workerAssemblyPath;
     private readonly string? _sharedMemoryRoot;
+    private readonly string _runtimeDirectory;
+    private readonly string _packageDirectory;
     private readonly int _sharedMemoryThresholdBytes;
     private readonly PluginWorkerOptions _options;
     private readonly ILogger _logger;
@@ -181,6 +189,7 @@ internal sealed class WorkerClient : IDisposable
         string assemblyPath,
         string workerAssemblyPath,
         string? sharedMemoryRoot,
+        string? runtimeRoot,
         int sharedMemoryThresholdBytes,
         PluginWorkerOptions options,
         ILogger logger)
@@ -188,6 +197,13 @@ internal sealed class WorkerClient : IDisposable
         _pluginId = pluginId;
         _workerIndex = workerIndex;
         AssemblyPath = Path.GetFullPath(assemblyPath);
+        _packageDirectory = Path.GetDirectoryName(AssemblyPath) ?? AppContext.BaseDirectory;
+        var safeId = string.Concat(pluginId.Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.' ? ch : '_'));
+        _runtimeDirectory = Path.Combine(
+            runtimeRoot ?? Path.Combine(Path.GetTempPath(), "visionstudio-plugin-runtime"),
+            safeId,
+            $"worker-{workerIndex}");
+        Directory.CreateDirectory(_runtimeDirectory);
         _workerAssemblyPath = workerAssemblyPath;
         _sharedMemoryRoot = sharedMemoryRoot;
         _sharedMemoryThresholdBytes = sharedMemoryThresholdBytes;
@@ -207,7 +223,8 @@ internal sealed class WorkerClient : IDisposable
         _workingSet,
         _lastError,
         _circuitOpen,
-        Volatile.Read(ref _busy) != 0);
+        Volatile.Read(ref _busy) != 0,
+        _runtimeDirectory);
 
     public async Task<WorkerClientExchange> SendAsync(PluginWorkerRequest request, bool startup, CancellationToken cancellationToken, int? nodeTimeoutMs = null)
     {
@@ -307,13 +324,41 @@ internal sealed class WorkerClient : IDisposable
             FileName = "dotnet",
             UseShellExecute = false,
             CreateNoWindow = true,
+            WorkingDirectory = _runtimeDirectory,
             RedirectStandardError = false,
             RedirectStandardOutput = false
         };
+        // 凭据类环境变量默认不下发给插件进程；Host 自用变量仍由 dotnet 启动链读取。
+        if (_options.ScrubSensitiveEnvironment)
+        {
+            var sensitive = new[] { "TOKEN", "PASSWORD", "PASSWD", "SECRET", "CREDENTIAL", "APIKEY", "API_KEY", "ACCESSKEY", "PRIVATE_KEY" };
+            foreach (var key in start.Environment.Keys.Where(k => sensitive.Any(s => k.Contains(s, StringComparison.OrdinalIgnoreCase))).ToArray())
+                start.Environment.Remove(key);
+        }
         start.ArgumentList.Add(_workerAssemblyPath);
         start.ArgumentList.Add("--pipe"); start.ArgumentList.Add(pipeName);
         start.ArgumentList.Add("--assembly"); start.ArgumentList.Add(AssemblyPath);
         start.ArgumentList.Add("--plugin-id"); start.ArgumentList.Add(_pluginId);
+        start.ArgumentList.Add("--runtime-dir"); start.ArgumentList.Add(_runtimeDirectory);
+        var allowedRoots = new[] { _packageDirectory, _runtimeDirectory, _sharedMemoryRoot }
+            .Concat(_options.SandboxAllowedRoots ?? [])
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => Path.GetFullPath(x!))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in allowedRoots)
+        {
+            start.ArgumentList.Add("--allowed-root"); start.ArgumentList.Add(root);
+        }
+        start.ArgumentList.Add("--network-mode"); start.ArgumentList.Add(_options.DenyNetworkByDefault ? "deny" : "allow");
+        foreach (var host in _options.SandboxAllowedHosts ?? [])
+        {
+            start.ArgumentList.Add("--allowed-host"); start.ArgumentList.Add(host);
+        }
+        start.ArgumentList.Add("--max-output-image-pixels"); start.ArgumentList.Add(_options.MaxOutputImagePixels.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        start.ArgumentList.Add("--max-output-image-bytes"); start.ArgumentList.Add(_options.MaxOutputImageBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        start.ArgumentList.Add("--max-output-json-bytes"); start.ArgumentList.Add(_options.MaxOutputJsonBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        start.ArgumentList.Add("--max-output-entries"); start.ArgumentList.Add(_options.MaxOutputEntries.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        start.ArgumentList.Add("--max-allocated-bytes"); start.ArgumentList.Add(Math.Max(0, _options.MaxAllocatedBytesPerExecution).ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (!string.IsNullOrWhiteSpace(_sharedMemoryRoot) && _sharedMemoryThresholdBytes > 0)
         {
             start.ArgumentList.Add("--shared-memory-root"); start.ArgumentList.Add(_sharedMemoryRoot);
@@ -322,14 +367,15 @@ internal sealed class WorkerClient : IDisposable
         _process = Process.Start(start) ?? throw new InvalidOperationException("Could not start plugin worker process.");
         var memoryLimitMb = _options.JobObjectMemoryLimitMb;
         var cpuRatePercent = _options.JobObjectCpuRatePercent;
-        if (memoryLimitMb > 0 || cpuRatePercent > 0)
+        var cpuTimeMs = _options.MaxCpuTimeMs;
+        if (memoryLimitMb > 0 || cpuRatePercent > 0 || cpuTimeMs > 0)
         {
-            _job = WindowsJobObject.TryAssign(_process, memoryLimitMb, cpuRatePercent, out var jobWarning);
+            _job = WindowsJobObject.TryAssign(_process, memoryLimitMb, cpuRatePercent, cpuTimeMs, out var jobWarning);
             if (jobWarning is not null)
                 _logger.LogWarning("Worker {PluginId}[{WorkerIndex}] job-object hardening is inactive: {Warning}", _pluginId, _workerIndex, jobWarning);
             else
-                _logger.LogInformation("Worker {PluginId}[{WorkerIndex}] job-object limits applied (memory={MemoryMb} MB, cpu={CpuPercent}%).",
-                    _pluginId, _workerIndex, memoryLimitMb, cpuRatePercent);
+                _logger.LogInformation("Worker {PluginId}[{WorkerIndex}] job-object limits applied (memory={MemoryMb} MB, cpu={CpuPercent}%, cpuTime={CpuTimeMs} ms).",
+                    _pluginId, _workerIndex, memoryLimitMb, cpuRatePercent, cpuTimeMs);
         }
         _process.EnableRaisingEvents = true;
         _process.Exited += (_, _) =>

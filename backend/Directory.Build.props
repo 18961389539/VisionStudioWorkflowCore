@@ -17,4 +17,17 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Net.Compilers.Toolset" PrivateAssets="all" />
   </ItemGroup>
+
+  <Target Name="PreserveZXingCppNativeSubdir" AfterTargets="_ComputeResolvedFilesToPublishTypes" BeforeTargets="_HandleFileConflictsForPublish" Condition="'$(RuntimeIdentifier)' != '' And $(RuntimeIdentifier.StartsWith('win-', StringComparison.OrdinalIgnoreCase))">
+    <ItemGroup>
+      <_ZXingNative Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.NuGetPackageId)' == 'ZXingCpp' And '%(ResolvedFileToPublish.AssetType)' == 'native'" />
+      <ResolvedFileToPublish Remove="@(_ZXingNative)" />
+      <ResolvedFileToPublish Include="@(_ZXingNative)" RelativePath="runtimes\$(RuntimeIdentifier)\native\%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="ExcludeJlVisionOnLinux" AfterTargets="_ComputeResolvedFilesToPublishTypes" BeforeTargets="_HandleFileConflictsForPublish;GeneratePublishDependencyFile" Condition="'$(VisionLinuxX64)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'JLVisionLib' Or '%(Filename)' == 'JLVisionCore' Or '%(Filename)' == 'VisionStudio.Algorithms.JLVision'" />
+    </ItemGroup>
+  </Target>
 </Project>

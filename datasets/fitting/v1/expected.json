@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "fitting-v1",
+  "category": "fitting",
+  "expectedErrorRange": {
+    "maxMeanGeometryErrorPx": 2.0,
+    "maxSampleGeometryErrorPx": 3.5
+  },
+  "runtimeRangeMs": {
+    "minMs": 0.01,
+    "maxP50Ms": 120.0,
+    "maxP95Ms": 550.0,
+    "maxSingleMs": 800.0
+  },
+  "memoryLimitMb": {
+    "maxDeltaMb": 64.0,
+    "maxWorkingSetMb": 1024.0
+  },
+  "thresholds": {
+    "maxMeanGeometryErrorPx": 2.0,
+    "maxOutlierRatio": 0.25,
+    "maxFitFailureRate": 0.0
+  },
+  "windowsResult": {
+    "platform": "Windows",
+    "expectedMeanGeometryErrorPx": 0.85,
+    "expectedFitFailureRate": 0.0
+  },
+  "linuxResult": {
+    "platform": "Linux",
+    "expectedMeanGeometryErrorPx": 0.85,
+    "expectedFitFailureRate": 0.0
+  },
+  "samples": [
+    {
+      "sampleId": "fit-good-line",
+      "condition": "good",
+      "imagePath": "images/fit-good-line.png",
+      "labelPath": "labels/fit-good-line.json",
+      "nodeType": "measure.caliperLine",
+      "parameters": {
+        "startX": 320,
+        "startY": 140,
+        "endX": 320,
+        "endY": 340,
+        "edgeLength": 200,
+        "caliperCount": 11,
+        "sampleWidth": 5,
+        "minContrast": 18,
+        "polarity": "rising"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 320.0,
+        "centerY": 240.0,
+        "angleDeg": 8.530765609948133,
+        "maxGeometryErrorPx": 1.25
+      }
+    },
+    {
+      "sampleId": "fit-good-ellipse",
+      "condition": "good",
+      "imagePath": "images/fit-good-ellipse.png",
+      "labelPath": "labels/fit-good-ellipse.json",
+      "nodeType": "feature.ellipse",
+      "parameters": {
+        "cannyLow": 40,
+        "cannyHigh": 120,
+        "minArea": 500,
+        "maxArea": 500000,
+        "minAspectRatio": 0.3,
+        "maxAspectRatio": 1.0
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 320.0,
+        "centerY": 240.0,
+        "majorAxis": 220.0,
+        "minorAxis": 120.0,
+        "maxGeometryErrorPx": 2.5
+      }
+    },
+    {
+      "sampleId": "fit-defect-empty",
+      "condition": "defect",
+      "imagePath": "images/fit-defect-empty.png",
+      "labelPath": "labels/fit-defect-empty.json",
+      "nodeType": "feature.ellipse",
+      "parameters": {
+        "cannyLow": 50,
+        "cannyHigh": 150,
+        "minArea": 500,
+        "maxArea": 500000,
+        "minAspectRatio": 0.3,
+        "maxAspectRatio": 1.0
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": false
+      }
+    },
+    {
+      "sampleId": "fit-boundary-arc",
+      "condition": "boundary",
+      "imagePath": "images/fit-boundary-arc.png",
+      "labelPath": "labels/fit-boundary-arc.json",
+      "nodeType": "measure.caliperCircle",
+      "parameters": {
+        "centerX": 320,
+        "centerY": 240,
+        "radius": 100,
+        "angleStartDeg": 0,
+        "angleEndDeg": 180,
+        "caliperCount": 14,
+        "radialBand": 8,
+        "minContrast": 18,
+        "sampleWidth": 5
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 320.0,
+        "centerY": 240.0,
+        "radius": 100.0,
+        "maxGeometryErrorPx": 1.8
+      }
+    },
+    {
+      "sampleId": "fit-illumination-ellipse",
+      "condition": "illumination",
+      "imagePath": "images/fit-illumination-ellipse.png",
+      "labelPath": "labels/fit-illumination-ellipse.json",
+      "nodeType": "feature.ellipse",
+      "parameters": {
+        "cannyLow": 30,
+        "cannyHigh": 90,
+        "minArea": 500,
+        "maxArea": 500000,
+        "minAspectRatio": 0.3,
+        "maxAspectRatio": 1.0
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 318.5,
+        "centerY": 241.5,
+        "majorAxis": 200.0,
+        "minorAxis": 110.0,
+        "maxGeometryErrorPx": 3.0
+      }
+    },
+    {
+      "sampleId": "fit-blur-ellipse",
+      "condition": "blur",
+      "imagePath": "images/fit-blur-ellipse.png",
+      "labelPath": "labels/fit-blur-ellipse.json",
+      "nodeType": "feature.ellipse",
+      "parameters": {
+        "cannyLow": 30,
+        "cannyHigh": 100,
+        "minArea": 500,
+        "maxArea": 500000,
+        "minAspectRatio": 0.3,
+        "maxAspectRatio": 1.0
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 320.0,
+        "centerY": 240.0,
+        "majorAxis": 210.0,
+        "minorAxis": 124.0,
+        "maxGeometryErrorPx": 3.0
+      }
+    },
+    {
+      "sampleId": "fit-noise-line",
+      "condition": "noise",
+      "imagePath": "images/fit-noise-line.png",
+      "labelPath": "labels/fit-noise-line.json",
+      "nodeType": "measure.caliperLine",
+      "parameters": {
+        "startX": 320,
+        "startY": 140,
+        "endX": 320,
+        "endY": 340,
+        "edgeLength": 220,
+        "caliperCount": 13,
+        "sampleWidth": 5,
+        "minContrast": 15,
+        "polarity": "rising",
+        "maxFitOutliers": 3,
+        "fitOutlierThreshold": 1.0
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 320.0,
+        "centerY": 240.0,
+        "angleDeg": 0.0,
+        "maxGeometryErrorPx": 0.85
+      }
+    },
+    {
+      "sampleId": "fit-scale-ellipse",
+      "condition": "scale",
+      "imagePath": "images/fit-scale-ellipse.png",
+      "labelPath": "labels/fit-scale-ellipse.json",
+      "nodeType": "feature.ellipse",
+      "parameters": {
+        "cannyLow": 40,
+        "cannyHigh": 120,
+        "minArea": 1000,
+        "maxArea": 800000,
+        "minAspectRatio": 0.3,
+        "maxAspectRatio": 1.0
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 480.0,
+        "centerY": 360.0,
+        "majorAxis": 300.0,
+        "minorAxis": 160.0,
+        "maxGeometryErrorPx": 3.5
+      }
+    },
+    {
+      "sampleId": "fit-camera-color-ellipse",
+      "condition": "camera_lens",
+      "imagePath": "images/fit-camera-color-ellipse.png",
+      "labelPath": "labels/fit-camera-color-ellipse.json",
+      "nodeType": "feature.ellipse",
+      "parameters": {
+        "cannyLow": 40,
+        "cannyHigh": 120,
+        "minArea": 500,
+        "maxArea": 500000,
+        "minAspectRatio": 0.3,
+        "maxAspectRatio": 1.0
+      },
+      "repeatCount": 1,
+      "expected": {
+        "found": true,
+        "centerX": 315.0,
+        "centerY": 245.0,
+        "majorAxis": 190.0,
+        "minorAxis": 105.0,
+        "maxGeometryErrorPx": 3.0
+      }
+    }
+  ]
+}

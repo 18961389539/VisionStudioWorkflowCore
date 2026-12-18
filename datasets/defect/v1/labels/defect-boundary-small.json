@@ -1,0 +1,12 @@
+{
+  "sampleId": "defect-boundary-small",
+  "condition": "boundary",
+  "nodeType": "defect.referenceCompare",
+  "image": "images/defect-boundary-small.png",
+  "reference": "images/defect-ref-640.png",
+  "groundTruth": {
+    "isPositive": true,
+    "found": true,
+    "minCount": 1
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "sampleId": "scratch-good-texture",
+  "condition": "good",
+  "nodeType": "defect.scratch",
+  "image": "images/scratch-good-texture.png",
+  "groundTruth": {
+    "isPositive": false,
+    "found": false,
+    "expectedCount": 0
+  }
+}

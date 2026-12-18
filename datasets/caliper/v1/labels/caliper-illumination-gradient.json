@@ -1,0 +1,12 @@
+{
+  "sampleId": "caliper-illumination-gradient",
+  "condition": "illumination",
+  "nodeType": "measure.caliper",
+  "image": "images/caliper-illumination-gradient.png",
+  "groundTruth": {
+    "found": true,
+    "x": 295.6,
+    "y": 240.0,
+    "maxPositionErrorPx": 0.45
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "sampleId": "fit-illumination-ellipse",
+  "condition": "illumination",
+  "nodeType": "feature.ellipse",
+  "image": "images/fit-illumination-ellipse.png",
+  "groundTruth": {
+    "found": true,
+    "centerX": 318.5,
+    "centerY": 241.5,
+    "majorAxis": 200.0,
+    "minorAxis": 110.0,
+    "maxGeometryErrorPx": 3.0
+  }
+}

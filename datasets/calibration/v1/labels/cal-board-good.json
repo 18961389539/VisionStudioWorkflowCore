@@ -1,0 +1,10 @@
+{
+  "sampleId": "cal-board-good",
+  "condition": "good",
+  "nodeType": "calibration.charuco",
+  "image": "images/cal-board-good.png",
+  "groundTruth": {
+    "expectFound": true,
+    "minCorners": 24
+  }
+}

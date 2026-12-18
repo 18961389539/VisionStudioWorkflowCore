@@ -16,7 +16,8 @@ type ServiceTokenDto = ContractDto<'ServiceTokenDto'>;
 type ServiceTokenCreated = ContractDto<'ServiceTokenCreated'>;
 type AuditEventDto = ContractDto<'AuditEventDto'>;
 type AuditChainVerification = ContractDto<'AuditChainVerification'>;
-type UserRole = 'Operator' | 'Engineer' | 'Administrator';
+// 2026-12-18 权限细化：6 角色 + 遗留 Engineer（存量账号保留，持有全部工程域能力）。
+type UserRole = 'Operator' | 'ProcessEngineer' | 'VisionEngineer' | 'DeviceEngineer' | 'Engineer' | 'Administrator' | 'Auditor';
 
 const txt = (lang: Lang, zh: string, en: string) => (lang === 'en' ? en : zh);
 
@@ -24,8 +25,12 @@ function roleOptions(lang: Lang): Array<{ value: UserRole; label: string }> {
   const text = (zh: string, en: string) => txt(lang, zh, en);
   return [
     { value: 'Operator', label: text('操作员 (Operator)', 'Operator') },
-    { value: 'Engineer', label: text('工程师 (Engineer)', 'Engineer') },
+    { value: 'ProcessEngineer', label: text('工艺工程师 (Process Engineer)', 'Process Engineer') },
+    { value: 'VisionEngineer', label: text('视觉工程师 (Vision Engineer)', 'Vision Engineer') },
+    { value: 'DeviceEngineer', label: text('设备工程师 (Device Engineer)', 'Device Engineer') },
     { value: 'Administrator', label: text('管理员 (Administrator)', 'Administrator') },
+    { value: 'Auditor', label: text('审计员 (Auditor)', 'Auditor') },
+    { value: 'Engineer', label: text('工程师-兼容 (Engineer, legacy)', 'Engineer (legacy)') },
   ];
 }
 
@@ -308,7 +313,7 @@ export default function SecurityAdminPanel({ open, onClose }: Props) {
                       columns={[
                         { title: text('用户名', 'Username'), dataIndex: 'username' },
                         { title: text('显示名称', 'Display name'), dataIndex: 'displayName' },
-                        { title: text('角色', 'Role'), dataIndex: 'role', width: 130, render: (v: string) => <Tag color={v === 'Administrator' ? 'red' : v === 'Engineer' ? 'blue' : 'green'}>{localizeStatus(v)}</Tag> },
+                        { title: text('角色', 'Role'), dataIndex: 'role', width: 150, render: (v: string) => <Tag color={v === 'Administrator' ? 'red' : v === 'Auditor' ? 'purple' : v === 'Engineer' ? 'blue' : v === 'Operator' ? 'green' : 'geekblue'}>{localizeStatus(v)}</Tag> },
                         { title: text('状态', 'Status'), width: 90, render: (_, row) => <Tag color={row.enabled ? 'green' : 'default'}>{row.enabled ? text('启用', 'Enabled') : text('停用', 'Disabled')}</Tag> },
                         { title: text('最近登录', 'Last login'), width: 170, render: (_, row) => row.lastLoginAt ? new Date(row.lastLoginAt).toLocaleString('zh-CN') : '—' },
                         {

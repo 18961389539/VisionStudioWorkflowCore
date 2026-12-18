@@ -1,0 +1,10 @@
+Package: visionstudio-workflowcore
+Version: __VERSION__
+Section: misc
+Priority: optional
+Architecture: __ARCH__
+Maintainer: VisionStudio Maintainers <ops@visionstudio.local>
+Depends: libc6 (>= 2.31), libstdc++6, libgcc-s1, zlib1g, libssl3 | libssl1.1
+Description: VisionStudio WorkflowCore industrial machine vision orchestration host
+ Offline-ready runtime package with separated configuration/data root,
+ systemd service integration, SBOM, SHA-256 verification, and rollback tooling.

@@ -1,0 +1,27 @@
+{
+  "sampleId": "cal-planar-blur-jitter",
+  "condition": "blur",
+  "nodeType": "calibration.planar",
+  "image": "images/cal-planar-blur-jitter.png",
+  "groundTruth": {
+    "expectFound": true,
+    "holdoutPairs": [
+      {
+        "imageX": 196.95440650074363,
+        "imageY": 208.63035019408886,
+        "worldX": 25.0,
+        "worldY": 25.0
+      },
+      {
+        "imageX": 274.27072729631124,
+        "imageY": 327.4248579060906,
+        "worldX": 50.0,
+        "worldY": 50.0
+      }
+    ],
+    "maxReprojectionErrorMm": 0.4,
+    "maxScaleErrorRatio": 0.02,
+    "maxHoldoutErrorMm": 0.45,
+    "isFaultInjection": false
+  }
+}

@@ -17,21 +17,27 @@
 | `backend/src/VisionStudio.Abstractions` | 跨层契约：图定义、目录条目、数据值、相机/溯源/标定/卡尺诊断 DTO、成熟度 |
 | `backend/src/VisionStudio.Hardware.Abstractions` | 硬件适配契约：`ICameraDevice` 与 6 个 provider 接口、`VisionFrame`、`HardwareProvenanceData`、适配器共用辅助（SDK 诊断 / profile 哈希 / PTP 映射 / 帧池） |
 | `backend/src/VisionStudio.Imaging` | 图像基础类型：`VisionImage` / `VisionRoi` / `VisionDomainImage` / `VisionFrameSet`、执行上下文取图扩展 |
-| `backend/src/VisionStudio.Algorithms` | 算法内核：JLVision 算子封装、几何拟合、形状匹配评分、OCR、标定分析 |
+| `backend/src/VisionStudio.Algorithms.Contracts` | 算法契约与授权：纯托管包注册、商业授权验签（`algorithm-license.json`）与后端接口（零原生依赖） |
+| `backend/src/VisionStudio.Algorithms.OpenCv` | OpenCV 算法包：跨平台传统视觉、几何拟合、度量与标定分析 |
+| `backend/src/VisionStudio.Algorithms.JLVision` | JLVision 商业算法包（仅 Windows x64）：原生算子、模板匹配、平面映射与轮廓测量 |
+| `backend/src/VisionStudio.Algorithms.Onnx` | ONNX Runtime 推理算法包：CPU/CUDA/DirectML 会话管理与张量推理 |
+| `backend/src/VisionStudio.Algorithms.Ocr` | Tesseract OCR 算法包：引擎池与多语言字符布局识别 |
+| `backend/src/VisionStudio.Algorithms.ThreeD` | 3D 商业算法包：3D 手眼标定、双相机立体外参、PnP 与三角测量 |
 | `backend/src/VisionStudio.Camera.*` | 厂商相机适配（Basler pylon / 海康 MVS），只依赖 `Hardware.Abstractions`，按需装载 |
 | `backend/src/VisionStudio.Plugin.*` | 插件打包、Worker、示例插件与 PP-OCR 文字识别插件（自带 ONNX 模型，WorkerProcess 隔离） |
-| `backend/src/VisionStudio.*Tool`/`SqliteSnapshot`/`Benchmark.Cli` | 目录导出、快照维护、基准 CLI |
+| `backend/src/VisionStudio.*Tool`/`SqliteSnapshot`/`Benchmark.Cli` | 目录导出、快照维护、基准 CLI、离线部署工具 |
 | `backend/tests` | xUnit：`VisionStudio.Api.Tests`（宿主/接口）、`VisionStudio.Engine.Tests`（算法/调度）；`Contracts/AssemblyBoundaryTests` 守护程序集依赖方向 |
 | `frontend/src` | 编辑器：画布、节点配置、调参工作区、配方与生产面板 |
 | `frontend/src/generated` | 生成物：目录快照、OpenAPI 快照、由快照生成的 TS 类型 |
 | `scripts` | 开发/发布/质量门禁脚本（见下） |
-| `samples` | 可直接导入的示例流程 |
+| `samples` | 可直接导入的示例流程；`samples/commercial/` 是完整行业工序 |
 
 ### 后端程序集依赖方向
 
 ```
-Api ──► Engine ──► Algorithms ──► Imaging ──► Abstractions
- │        │            │
+Api ──► Engine ──► Algorithms.{OpenCv,JLVision(win-x64)} ──► Algorithms.Contracts ──► Imaging ──► Abstractions
+ │        │                                                        ▲
+ │        ├──► (按需/插件化装载) Algorithms.{Onnx,Ocr,ThreeD} ────────┘
  │        └──► Hardware.Abstractions ──► Abstractions
  └──► Camera.Basler / Camera.Hikrobot ──► Hardware.Abstractions
 ```
@@ -80,6 +86,9 @@ Linux x64 使用 OpenCvSharp 的官方原生库。Windows x64 保留原有 JLVis
 dotnet test backend/tests/VisionStudio.Engine.Tests -m:1 --filter 'FullyQualifiedName~RuntimeChecksActualNativeOperatorsAndInferenceDependency|FullyQualifiedName~UnsupportedNativeNode|FullyQualifiedName~OpenCvExtraNodeTests|FullyQualifiedName~AssemblyBoundaryTests|FullyQualifiedName~CompileWarningTests|FullyQualifiedName~NodeDurationStatisticsTests'
 ```
 
+Linux 专项门禁（原生库加载、节点目录可执行性、文件权限/路径、IPC/持久化、发布包启动）见
+`scripts/linux-platform-gate.sh`，CI 矩阵见「4. 质量门禁」。
+
 ### Windows Web 开发
 
 ```powershell
@@ -118,6 +127,27 @@ cd frontend; npm install; npm run dev
 - 数据根必须在版本目录**之外**，升级换目录不会迁移或重建数据库；
 - 目录快照过期会直接失败（`--check`），不允许发布与代码不一致的节点目录；
 - 老数据迁移是"暂存 → 校验 → 标记 → 原子切换"，中断重试不会留下半份数据。
+
+### 离线部署与现场升级包
+
+针对工业现场断网/弱网环境，仓库提供独立的离线打包与现场升级工具链（[`VisionStudio.OfflineTool`](backend/src/VisionStudio.OfflineTool/VisionStudio.OfflineTool.csproj)）：
+
+```powershell
+# 1. 在联网构建机生成离线 NuGet + npm 依赖缓存（可复现断网还原）
+./scripts/create-offline-cache.ps1 -OutputDir artifacts/offline-cache
+# Linux: bash scripts/create-offline-cache.sh artifacts/offline-cache
+
+# 2. 生成带 CycloneDX 1.5 SBOM、SHA256SUMS 与 X.509 RSA/ECDSA 签名的离线安装包
+./scripts/package-offline.ps1 -Runtime win-x64 -OfflineCache artifacts/offline-cache -SigningPfx <release.pfx> -SigningPassword <pwd>
+./scripts/package-offline.ps1 -Runtime linux-x64 -OfflineCache artifacts/offline-cache -SigningPfx <release.pfx> -SigningPassword <pwd>
+# Linux 打包脚本同时产出 .tar.gz 与 .deb：bash scripts/package-offline.sh --offline-cache artifacts/offline-cache --signing-pfx <release.pfx> --signing-password <pwd>
+```
+
+离线包内自带一键操作入口（均先校验 `SHA256SUMS`、版本签名与 SBOM）：
+
+- **Windows**：`install.cmd` / `install.ps1`（注册 Windows 服务与 WER 崩溃转储 + 健康检查）、`upgrade.cmd` / `upgrade.ps1`、一键卸载 `uninstall.cmd` / `uninstall.ps1`（默认保留配置与数据根，仅 `-PurgeData` 才清理）
+- **Linux（`.tar.gz` 与 `.deb`）**：`install.sh`、`upgrade.sh`、`uninstall.sh` 与 [`deploy/systemd/visionstudio-api.service`](deploy/systemd/visionstudio-api.service)（优雅 `SIGTERM` 停机、`TimeoutStopSec=90`、数据根 `/var/lib/visionstudio` 与环境配置 `/etc/visionstudio/visionstudio.env` 隔离）
+- **升级闭环**：`VisionStudio.OfflineTool upgrade` 按「升级前检查（路径隔离 / 包签名与 SHA-256 / SBOM / 磁盘空间 / SQLite 完整性 / 插件 API 2 & Worker 协议 v3 兼容性预检查 / 在线配方兼容性）→ 停服 → 配置（`config/`）与数据（`data/` + SQLite Online Backup）独立双轨备份 → 暂存与原子切换 → 启服 → 升级后健康检查（`/healthz` + 前端 + 匿名 401 + 插件日志）」执行；任一环节失败时自动将旧包与备份的配置/数据库一并回滚并复检健康状态。
 
 ### 现场配置要点
 
@@ -161,6 +191,30 @@ cd frontend; npm install; npm run dev
 > 脚本被系统执行策略拦下（`因为在此系统上禁止运行脚本`）时，用进程级放开即可，不改机器策略：
 > `powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/quality-gate.ps1 -Scope Backend`
 > 或在当前会话先执行 `Set-ExecutionPolicy -Scope Process Bypass -Force`。
+
+### CI 门禁矩阵（.github/workflows/quality-gate.yml）
+
+| 任务 | 平台 | 职责 |
+| --- | --- | --- |
+| `backend` | Windows x64 | 后端全量质量门（JLVision 初始化、Windows 服务/厂商相机默认宿主） |
+| `backend-linux` | Ubuntu 22.04 / 24.04 x64 | 同一套质量门（`quality-gate.sh --scope Backend`）：OpenCV Linux 运行时、无硬件模拟环境的算法与引擎回归 |
+| `linux-platform` | Ubuntu 24.04 x64 | Linux 专项门禁（`linux-platform-gate.sh`）：OpenCvSharp 原生库加载、节点目录 Linux 可执行性矩阵（`artifacts/test-results/linux-node-executability.json`）、文件权限/路径回归（`scripts/tests/test-linux-fs.sh`）、SQLite/共享内存/管道通信专项、发布包启动测试（`scripts/test-publish-boot.sh`） |
+| `cross-platform-report` | Ubuntu 24.04 | Windows × Linux 按用例对账 TRX（`scripts/compare-test-results.py`）：平台行为差异、仅单侧运行、跳过差异、耗时异常。报告性质，不阻塞门禁 |
+| `linux-arm64` | Ubuntu 24.04 arm64（实验性，`workflow_dispatch` 开关） | 边缘设备/工控机目标。前置条件未齐（OpenCvSharp 官方 runtime pack 仅 linux-x64，`VisionLinuxX64` 判定只覆盖 X64），当前只跑托管编译 + 无原生依赖回归子集，`continue-on-error` |
+| `frontend` / `e2e` | Windows x64 | 前端门与 Playwright 真浏览器（同前） |
+
+`soak-gate.yml` 长稳同样双平台（Windows + Ubuntu 24.04）。引擎/插件性能门禁（`engine-performance-gate.yml`、
+`plugin-performance-gate.yml`）刻意留在固定 self-hosted 机器上：绝对耗时基线绑定机器指纹，换平台就没有可比性。
+
+Linux 侧的跨平台脚本入口：
+
+```bash
+bash scripts/quality-gate.sh --scope Backend     # 与 Windows 腿同一口径的后端质量门
+./scripts/linux-platform-gate.sh                 # Linux 专项门禁（--skip-publish-boot 跳过发布冒烟）
+./scripts/test-publish-boot.sh                   # 发布包启动测试（发布 → 最终包启动 → SQLite 落位 → 优雅退出）
+bash scripts/tests/test-linux-fs.sh              # 文件权限/路径回归
+python3 scripts/compare-test-results.py --windows <dir> --linux <dir>   # 两侧 TRX 差异报告
+```
 
 ## 5. 契约生成链（改了后端 DTO 就看这里）
 
@@ -220,3 +274,19 @@ Windows x64 使用 JLVision。Linux 的扫描带采用列均值、相邻差分�
 
 Windows x64 的轮廓合并三种模式使用 JLVision XLD。Linux 按输入顺序选择最近的兼容端点，避免丢失原生属性时会拒绝带属性的轮廓。
 Linux 的局部熵使用滑动直方图，分水岭使用 OpenCV 彩色梯度。不同后端的响应尺度、边界和分割结果可能不同，请分别验证样本与阈值。
+
+## 8. 坐标系与单位约定
+
+| 类型 | 约定 |
+|---|---|
+| 图像坐标 | X 向右，Y 向下（`LeftHanded`） |
+| 机器人坐标 | 右手坐标系（`RightHanded`） |
+| 世界坐标 | 由标定资产（`VisionFrameContract`）显式定义 |
+| 像素坐标 | `px` |
+| 机械坐标 | `mm`（默认工程机械单位；严禁把未标定 `px` 当 `mm` 使用） |
+| 角度 | 统一使用度（`deg`）；明确标注为弧度（`rad`）的原生算子除外 |
+
+- 节点不得通过参数隐式猜测或升级坐标系（例如裸 `Point2D`/`Line2D` 不得仅凭参数标注为 `mm` 或机器人/世界坐标系；`robot.j4TcpCompensation` 统一使用 `deg`）。
+- 所有坐标、角度、矩阵与误差计算统一使用双精度 `double`，禁止用 `float` 作为内部计算类型；禁止将 `NaN` / `Infinity` 传递到下游（[`VisionNodeDispatcher`](backend/src/VisionStudio.Engine/Runtime/VisionNodeDispatcher.cs) 输出守卫拦截），禁止用 `0` 表示计算失败，禁止用空字符串表示坐标系缺失。
+- 相关契约与校验集中定义在 [`CoordinateConventions.cs`](backend/src/VisionStudio.Abstractions/CoordinateConventions.cs)、[`CoordinateValidation.cs`](backend/src/VisionStudio.Abstractions/CoordinateValidation.cs) 与 [`unifiedCoordinate.ts`](frontend/src/domain/unifiedCoordinate.ts)。
+

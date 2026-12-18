@@ -1,0 +1,11 @@
+{
+  "sampleId": "ocr-boundary-status",
+  "condition": "boundary",
+  "nodeType": "recognition.ppocr",
+  "image": "images/ocr-boundary-status.png",
+  "groundTruth": {
+    "expectedText": "STATUS PASS",
+    "minCharAccuracy": 0.9,
+    "expectExactLine": true
+  }
+}

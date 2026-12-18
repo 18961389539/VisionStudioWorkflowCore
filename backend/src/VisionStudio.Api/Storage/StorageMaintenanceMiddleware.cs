@@ -45,7 +45,10 @@ public sealed class StorageMaintenanceMiddleware(RequestDelegate next)
         // 排他操作（恢复与创建备份）自行进入维护窗口：若它们持有请求 lease，BeginExclusiveAsync
         // 排空时会等待当前请求自身而死锁——与 restore 相同地豁免（维护已激活时仍走拒绝路径）。
         var isExclusiveOperation = context.Request.Path.StartsWithSegments("/api/storage/restore") ||
-            (HttpMethods.IsPost(context.Request.Method) && context.Request.Path.Equals("/api/storage/backups", StringComparison.OrdinalIgnoreCase));
+            (HttpMethods.IsPost(context.Request.Method) && (
+                context.Request.Path.Equals("/api/storage/backups", StringComparison.OrdinalIgnoreCase) ||
+                context.Request.Path.Equals("/api/upgrade/preflight", StringComparison.OrdinalIgnoreCase) ||
+                context.Request.Path.Equals("/api/workflows/migrate-contracts", StringComparison.OrdinalIgnoreCase)));
         if (isExclusiveOperation && !coordinator.IsMaintenanceActive) { await next(context); return; }
 
         using var lease = coordinator.TryEnterRequest();

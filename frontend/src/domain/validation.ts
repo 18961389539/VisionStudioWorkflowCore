@@ -6,6 +6,7 @@ export { validateParameterValues, isParameterVisible, parameterPresentation } fr
 import type { Edge, Node } from '@xyflow/react';
 import type { NodeCatalogItem, ParameterDescriptor, PortDescriptor } from './types';
 import { localizePortName, portDisplayName } from '../i18n/catalog';
+import { contractDriftIssue } from '../i18n/labels/editorScaleCopy';
 
 /**
  * 校验问题：节点/连线问题列表与端口兼容高亮共用的一套判定逻辑。
@@ -145,6 +146,18 @@ export function validateWorkflow(nodes: Node[], catalog: NodeCatalogItem[], edge
         nodeId: node.id,
         parameter: issue.parameter,
         message: `节点「${nodeLabel(node.id)}」参数 ${issue.message}`
+      });
+    }
+
+    const catalogSchema = Number((item as { contract?: { schemaVersion?: number | string } | null } | undefined)?.contract?.schemaVersion);
+    const nodeSchema = Number((node.data as { schemaVersion?: unknown }).schemaVersion);
+    if (item && Number.isFinite(catalogSchema) && Number.isFinite(nodeSchema) && nodeSchema > 0 && nodeSchema < catalogSchema) {
+      issues.push({
+        id: `contract-${node.id}`,
+        severity: 'warning',
+        source: 'client',
+        nodeId: node.id,
+        message: contractDriftIssue(nodeLabel(node.id), nodeSchema, catalogSchema)
       });
     }
 

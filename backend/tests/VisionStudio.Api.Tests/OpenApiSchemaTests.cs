@@ -27,7 +27,12 @@ public class OpenApiSchemaTests
         [typeof(AlarmRecord)],
         [typeof(RunTraceRecord)],
         [typeof(TracePage)],
-        [typeof(WorkflowRunResult)]
+        [typeof(WorkflowRunResult)],
+        [typeof(NodeContractMetadata)],
+        [typeof(UpgradePreflightBundle)],
+        [typeof(ContractMigrationExecutionResult)],
+        [typeof(FieldObservabilityReport)],
+        [typeof(ResultTraceChain)]
     ];
 
     [Theory]

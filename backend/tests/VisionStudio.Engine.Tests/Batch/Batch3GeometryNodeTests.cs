@@ -132,6 +132,8 @@ public sealed class Batch3GeometryNodeTests
         var rejected = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await new PlanarHandEyeCalibrationNode().ExecuteAsync(new(new Dictionary<string,VisionValue>()),Node("calibration.handEye2D",JsonSerializer.Serialize(new{mode="eyeInHand",samplesJson=json,sourceUnit="px",unit="mm",confirmUnitScale=true})),default));
         Assert.Contains("calibration.handEye2D.unconverged", rejected.Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await new PlanarHandEyeCalibrationNode().ExecuteAsync(new(new Dictionary<string,VisionValue>()),Node("calibration.handEye2D",JsonSerializer.Serialize(new{mode="eyeInHand",samplesJson=json,sourceUnit="px",unit="px"})),default));
     }
 
     [Fact]

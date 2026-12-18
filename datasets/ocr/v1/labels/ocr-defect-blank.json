@@ -1,0 +1,11 @@
+{
+  "sampleId": "ocr-defect-blank",
+  "condition": "defect",
+  "nodeType": "recognition.ppocr",
+  "image": "images/ocr-defect-blank.png",
+  "groundTruth": {
+    "expectedText": "",
+    "minCharAccuracy": 1.0,
+    "expectExactLine": true
+  }
+}

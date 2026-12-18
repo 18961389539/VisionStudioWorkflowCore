@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "inference-v1",
+  "category": "inference",
+  "expectedErrorRange": {
+    "minDetectedRate": 1.0
+  },
+  "runtimeRangeMs": {
+    "minMs": 0.05,
+    "maxP50Ms": 60.0,
+    "maxP95Ms": 150.0,
+    "maxSingleMs": 400.0
+  },
+  "memoryLimitMb": {
+    "maxDeltaMb": 128.0,
+    "maxWorkingSetMb": 1536.0
+  },
+  "thresholds": {
+    "maxSingleImageLatencyMs": 100.0,
+    "minThroughputFps": 10.0,
+    "maxPeakMemoryDeltaMb": 128.0
+  },
+  "windowsResult": {
+    "platform": "Windows",
+    "expectedLatencyMs": 4.0,
+    "expectedThroughputFps": 250.0
+  },
+  "linuxResult": {
+    "platform": "Linux",
+    "expectedLatencyMs": 4.0,
+    "expectedThroughputFps": 250.0
+  },
+  "samples": [
+    {
+      "sampleId": "inf-good-obb",
+      "condition": "good",
+      "imagePath": "images/inf-good-obb.png",
+      "labelPath": "labels/inf-good-obb.json",
+      "nodeType": "inference.obb",
+      "parameters": {
+        "modelPath": "models/inference-obb.onnx",
+        "inputWidth": 32,
+        "inputHeight": 32,
+        "confidenceThreshold": 0.5,
+        "nmsThreshold": 0.45
+      },
+      "repeatCount": 5,
+      "expected": {
+        "expectCountAtLeast": 1
+      }
+    },
+    {
+      "sampleId": "inf-defect-pose",
+      "condition": "defect",
+      "imagePath": "images/inf-defect-pose.png",
+      "labelPath": "labels/inf-defect-pose.json",
+      "nodeType": "inference.pose",
+      "parameters": {
+        "modelPath": "models/inference-pose.onnx",
+        "inputWidth": 32,
+        "inputHeight": 32,
+        "confidenceThreshold": 0.5,
+        "nmsThreshold": 0.45,
+        "numKeypoints": 17
+      },
+      "repeatCount": 5,
+      "expected": {
+        "expectCountAtLeast": 1
+      }
+    },
+    {
+      "sampleId": "inf-boundary-seg",
+      "condition": "boundary",
+      "imagePath": "images/inf-boundary-seg.png",
+      "labelPath": "labels/inf-boundary-seg.json",
+      "nodeType": "inference.instanceSegmentation",
+      "parameters": {
+        "modelPath": "models/inference-instance-seg.onnx",
+        "inputWidth": 32,
+        "inputHeight": 32,
+        "confidenceThreshold": 0.5,
+        "nmsThreshold": 0.45
+      },
+      "repeatCount": 5,
+      "expected": {
+        "expectCountAtLeast": 1
+      }
+    },
+    {
+      "sampleId": "inf-illumination-obb",
+      "condition": "illumination",
+      "imagePath": "images/inf-illumination-obb.png",
+      "labelPath": "labels/inf-illumination-obb.json",
+      "nodeType": "inference.obb",
+      "parameters": {
+        "modelPath": "models/inference-obb.onnx",
+        "inputWidth": 32,
+        "inputHeight": 32,
+        "confidenceThreshold": 0.5,
+        "nmsThreshold": 0.45
+      },
+      "repeatCount": 5,
+      "expected": {
+        "expectCountAtLeast": 1
+      }
+    },
+    {
+      "sampleId": "inf-blur-pose",
+      "condition": "blur",
+      "imagePath": "images/inf-blur-pose.png",
+      "labelPath": "labels/inf-blur-pose.json",
+      "nodeType": "inference.pose",
+      "parameters": {
+        "modelPath": "models/inference-pose.onnx",
+        "inputWidth": 32,
+        "inputHeight": 32,
+        "confidenceThreshold": 0.5,
+        "nmsThreshold": 0.45,
+        "numKeypoints": 17
+      },
+      "repeatCount": 5,
+      "expected": {
+        "expectCountAtLeast": 1
+      }
+    },
+    {
+      "sampleId": "inf-noise-seg",
+      "condition": "noise",
+      "imagePath": "images/inf-noise-seg.png",
+      "labelPath": "labels/inf-noise-seg.json",
+      "nodeType": "inference.instanceSegmentation",
+      "parameters": {
+        "modelPath": "models/inference-instance-seg.onnx",
+        "inputWidth": 32,
+        "inputHeight": 32,
+        "confidenceThreshold": 0.5,
+        "nmsThreshold": 0.45
+      },
+      "repeatCount": 5,
+      "expected": {
+        "expectCountAtLeast": 1
+      }
+    },
+    {
+      "sampleId": "inf-scale-hd-obb",
+      "condition": "scale",
+      "imagePath": "images/inf-scale-hd-obb.png",
+      "labelPath": "labels/inf-scale-hd-obb.json",
+      "nodeType": "inference.obb",
+      "parameters": {
+        "modelPath": "models/inference-obb.onnx",
+        "inputWidth": 32,
+        "inputHeight": 32,
+        "confidenceThreshold": 0.5,
+        "nmsThreshold": 0.45
+      },
+      "repeatCount": 5,
+      "expected": {
+        "expectCountAtLeast": 1
+      }
+    },
+    {
+      "sampleId": "inf-camera-lens-pose",
+      "condition": "camera_lens",
+      "imagePath": "images/inf-camera-lens-pose.png",
+      "labelPath": "labels/inf-camera-lens-pose.json",
+      "nodeType": "inference.pose",
+      "parameters": {
+        "modelPath": "models/inference-pose.onnx",
+        "inputWidth": 32,
+        "inputHeight": 32,
+        "confidenceThreshold": 0.5,
+        "nmsThreshold": 0.45,
+        "numKeypoints": 17
+      },
+      "repeatCount": 5,
+      "expected": {
+        "expectCountAtLeast": 1
+      }
+    }
+  ]
+}

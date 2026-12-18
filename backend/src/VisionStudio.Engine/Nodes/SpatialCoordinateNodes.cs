@@ -19,6 +19,7 @@ public sealed class CoordinatePoint3DNode : IVisionNodeExecutor
         if (string.IsNullOrWhiteSpace(frame))
             throw new InvalidOperationException("coordinate.point3D frame must be a non-empty name.");
         var unit = CoordinateValidation.RequireUnit(node.GetString("unit", "mm"), "unit", "mm", "cm", "m");
+        CoordinateValidation.RequireFrameAndUnitConsistent(frame, unit, Type);
         var frameValidation = "unverified";
         if (context.TryGetValue("tree", out var treeValue))
         {
@@ -36,7 +37,9 @@ public sealed class CoordinatePoint3DNode : IVisionNodeExecutor
         if (frameValidation == "unverified" && node.GetBool("requireVerifiedFrame", false))
             throw new InvalidOperationException(
                 $"coordinate.point3D frame '{frame}' is unverified because no frame tree is connected; connect a tree or disable requireVerifiedFrame.");
-        var point = new VisionCoordinatePoint3D(x, y, z, frame, unit);
+        var metadata = CoordinateLiteral.ReadMetadata(node, frame, unit, Type);
+        var point = new VisionCoordinatePoint3D(x, y, z, frame, unit,
+            metadata.Timestamp, metadata.Valid, metadata.Uncertainty);
         var xyMagnitude = double.Hypot(x, y);
         var magnitude = double.Hypot(xyMagnitude, z);
         if (!double.IsFinite(magnitude) || !double.IsFinite(xyMagnitude))
@@ -50,8 +53,13 @@ public sealed class CoordinatePoint3DNode : IVisionNodeExecutor
             ("azimuthDeg", azimuthDeg), ("elevationDeg", elevationDeg),
             ("isOrigin", isOrigin), ("frame", frame), ("unit", unit), ("azimuthDefined",azimuthDefined),
             ("frameValidation", frameValidation),
+            ("timestamp", point.Timestamp?.ToString("o") ?? ""), ("valid", point.Valid),
+            ("sigmaX", point.Uncertainty?.SigmaX ?? 0), ("sigmaY", point.Uncertainty?.SigmaY ?? 0), ("sigmaZ", point.Uncertainty?.SigmaZ ?? 0),
+            ("frameContractDefined", metadata.FrameContract is not null),
             ("azimuthConvention","atan2(Y,X), +X=0, CCW positive, (-180,180]; 0 when XY projection is zero"),
             ("elevationConvention","atan2(Z,hypot(X,Y)), [-90,90]"),("sources",CoordinateLiteral.Sources(context,"x","y","z")));
+        var coordinateJson = point.ToUnified().ToJson();
+        var frameContractJson = metadata.FrameContract?.ToJson() ?? "";
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
@@ -63,13 +71,15 @@ public sealed class CoordinatePoint3DNode : IVisionNodeExecutor
                 ["elevationDeg"] = VisionValue.Double(elevationDeg),
                 ["frame"] = VisionValue.String(frame), ["unit"] = VisionValue.String(unit),
                 ["frameValidation"] = VisionValue.String(frameValidation),
+                ["coordinateJson"] = VisionValue.String(coordinateJson), ["frameContractJson"] = VisionValue.String(frameContractJson),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>
             {
                 ["point"] = point, ["magnitude"] = magnitude, ["xyMagnitude"] = xyMagnitude,
                 ["azimuthDeg"] = azimuthDeg, ["elevationDeg"] = elevationDeg, ["isOrigin"] = isOrigin,
-                ["frame"] = frame, ["unit"] = unit, ["frameValidation"] = frameValidation, ["diagnostics"] = diagnostics
+                ["frame"] = frame, ["unit"] = unit, ["frameValidation"] = frameValidation,
+                ["coordinateJson"] = coordinateJson, ["frameContractJson"] = frameContractJson, ["diagnostics"] = diagnostics
             }));
 
         double ReadNumber(string name, double fallback)
@@ -110,13 +120,17 @@ var point = context.Require<VisionCoordinatePoint3D>("point");
         var z = m[8] * point.X + m[9] * point.Y + m[10] * point.Z + m[11];
         if (new[] { x, y, z }.Any(value => !double.IsFinite(value) || Math.Abs(value) > 1e12))
             throw new InvalidOperationException("coordinate.transformPoint3D.rangeExceeded: transformed coordinates are non-finite or beyond +/-1e12.");
-        var result = new VisionCoordinatePoint3D(x, y, z, transform.TargetFrame, transform.Unit);
+        // Rigid 4x4 transform: translation does not change uncertainty and rotation preserves the
+        // magnitude of per-axis sigma, so carrying them over is exact in norm (correlation is not modeled).
+        var result = new VisionCoordinatePoint3D(x, y, z, transform.TargetFrame, transform.Unit,
+            point.Timestamp, point.Valid, point.Uncertainty);
         var sourceImageId = (context.TryGetValue("sourceImageId", out var sourceValue)
             ? sourceValue.Require<string>("sourceImageId")
             : node.GetString("sourceImageId", "unattributed")).Trim();
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("sourceFrame", sourceFrame), ("targetFrame", transform.TargetFrame),
             ("sourceUnit", sourceUnit), ("unit", transform.Unit), ("x", x), ("y", y), ("z", z),
             ("transformId",node.Id),("sourceImageId",sourceImageId),("rigidValidation",rigid),
+            ("timestamp", point.Timestamp?.ToString("o") ?? ""), ("valid", point.Valid),
             ("convention","row-major 4x4; column vectors p'=M*p; active rotation; translation in target unit"));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -124,9 +138,10 @@ var point = context.Require<VisionCoordinatePoint3D>("point");
                 ["point"] = VisionValue.CoordinatePoint3D(result), ["x"] = VisionValue.Double(x),
                 ["y"] = VisionValue.Double(y), ["z"] = VisionValue.Double(z),
                 ["frame"] = VisionValue.String(transform.TargetFrame), ["unit"] = VisionValue.String(transform.Unit),
-                ["transformId"] = VisionValue.String(node.Id), ["diagnostics"] = VisionValue.String(diagnostics)
+                ["transformId"] = VisionValue.String(node.Id), ["coordinateJson"] = VisionValue.String(result.ToUnified().ToJson()),
+                ["diagnostics"] = VisionValue.String(diagnostics)
             },
-            new Dictionary<string, object?> { ["point"] = result, ["transformId"] = node.Id, ["diagnostics"] = diagnostics }));
+            new Dictionary<string, object?> { ["point"] = result, ["transformId"] = node.Id, ["coordinateJson"] = result.ToUnified().ToJson(), ["diagnostics"] = diagnostics }));
     }
 
     private static object ValidateTransform(VisionTransform3D transform)

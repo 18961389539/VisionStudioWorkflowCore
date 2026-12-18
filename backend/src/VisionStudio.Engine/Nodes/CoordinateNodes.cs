@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 namespace VisionStudio.Engine.Nodes;
 public sealed record CalibrationPair(double ImageX, double ImageY, double WorldX, double WorldY);
@@ -170,6 +171,12 @@ List<CalibrationPair> pairs;
         var source=CoordinateValidation.RequireFrame(node.GetString("sourceFrame","ImagePixel"),"sourceFrame");
         var target=CoordinateValidation.RequireFrame(node.GetString("targetFrame","Workpiece"),"targetFrame");
         var unit=CoordinateValidation.RequireUnit(node.GetString("targetUnit","mm"),"targetUnit","mm","cm","m","px");
+        if (!VisionCoordinateConventions.IsPixelUnit(unit) && source.Equals(target, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"calibration.planar.implicitCoordinateGuess: sourceFrame '{source}' and targetFrame '{target}' cannot share the same name when targetUnit is physical ('{unit}').");
+        if (VisionCoordinateConventions.IsKnownRobotFrameName(target) && VisionCoordinateConventions.IsPixelUnit(unit))
+            throw new InvalidOperationException(
+                $"calibration.planar.implicitCoordinateGuess: robot target frame '{target}' requires a mechanical unit (such as 'mm'), not 'px'.");
         var assetVersion=node.GetInt("assetVersion",0);
         if (assetVersion < 0) throw new InvalidOperationException("calibration.planar assetVersion must be >= 0.");
         for (var i = 0; i < pairs.Count; i++)
@@ -213,14 +220,17 @@ List<CalibrationPair> pairs;
         var imageHull = CalibrationPlanarInsights.ConvexHull(pairs.Select(pair => (pair.ImageX, pair.ImageY)).ToArray());
         var worldHull = CalibrationPlanarInsights.ConvexHull(pairs.Select(pair => (pair.WorldX, pair.WorldY)).ToArray());
         var frameSignature = CalibrationPlanarInsights.DescribeFrame(transform);
+        var worldFrameContract = CalibrationPlanarInsights.ResolveWorldFrameContract(
+            node.GetString("worldFrameContractJson", ""), transform, frameSignature, Type);
+        var worldFrameContractJson = worldFrameContract.ToJson();
         var overlays = CalibrationPlanarInsights.BuildOverlays(
             residuals.Select(residual => (residual.pairIndex, residual.imageX, residual.imageY, residual.dx, residual.dy)).ToArray(),
             transform, imageHull, worst);
         var residualsJson=JsonSerializer.Serialize(residuals);
-        var diag=CoordinateValidation.Diagnostics(Type,("pointCount",pairs.Count),("rmse",rmse),("maxError",max),("worstPairIndex",worst),("maxRmse",maxRmse),("maxPointError",maxPointError),("maxRelativeScaleError",maxRelativeScaleError),("determinant",det),("sourceFrame",source),("targetFrame",target),("unit",unit),("gateUnit",unit),("minHullAreaRatio",minHullAreaRatio),("imageDistribution",imageDistribution),("worldDistribution",worldDistribution),("extrapolationPolicy","outside-coverage-is-extrapolation"),("imageCoverage",CalibrationPlanarInsights.CoveragePayload(imageHull)),("worldCoverage",CalibrationPlanarInsights.CoveragePayload(worldHull)),("frameSignature",CalibrationPlanarInsights.FramePayload(frameSignature)),("scaleCheck",CalibrationPlanarInsights.ScalePayload(scaleCheck)));
+        var diag=CoordinateValidation.Diagnostics(Type,("pointCount",pairs.Count),("rmse",rmse),("maxError",max),("worstPairIndex",worst),("maxRmse",maxRmse),("maxPointError",maxPointError),("maxRelativeScaleError",maxRelativeScaleError),("determinant",det),("sourceFrame",source),("targetFrame",target),("unit",unit),("gateUnit",unit),("minHullAreaRatio",minHullAreaRatio),("imageDistribution",imageDistribution),("worldDistribution",worldDistribution),("extrapolationPolicy","outside-coverage-is-extrapolation"),("imageCoverage",CalibrationPlanarInsights.CoveragePayload(imageHull)),("worldCoverage",CalibrationPlanarInsights.CoveragePayload(worldHull)),("frameSignature",CalibrationPlanarInsights.FramePayload(frameSignature)),("worldFrameContract",worldFrameContract),("imageCoordinateConvention","X right, Y down (px)"),("angleUnit","deg"),("scaleCheck",CalibrationPlanarInsights.ScalePayload(scaleCheck)));
         return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(transform)},{"rmse",VisionValue.Double(rmse)},{"maxError",VisionValue.Double(max)},{"pointCount",VisionValue.Integer(pairs.Count)},{"worstPairIndex",VisionValue.Integer(worst)},{"residualsJson",VisionValue.String(residualsJson)},{"diagnostics",VisionValue.String(diag)}},
-            new Dictionary<string,object?>{{"points",pairs.Count},{"sourceFrame",source},{"targetFrame",target},{"unit",unit},{"gateUnit",unit},{"minHullAreaRatio",minHullAreaRatio},{"imageDistribution",imageDistribution},{"worldDistribution",worldDistribution},{"assetId",string.IsNullOrWhiteSpace(node.GetString("assetId",""))?null:node.GetString("assetId","")},{"assetVersion",assetVersion>0?assetVersion:null},{"rmse",Math.Round(rmse,6)},{"maxError",Math.Round(max,6)},{"worstPairIndex",worst},{"scaleCheck",scaleCheck is null ? null : new { scaleCheck.IndependentCount, scaleCheck.ReusedFitCount, scaleCheck.MaxRelativeError, scaleCheck.WorstIndex }},{"residualsJson",residualsJson},{"diagnostics",diag}},
+            new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(transform)},{"rmse",VisionValue.Double(rmse)},{"maxError",VisionValue.Double(max)},{"pointCount",VisionValue.Integer(pairs.Count)},{"worstPairIndex",VisionValue.Integer(worst)},{"residualsJson",VisionValue.String(residualsJson)},{"worldFrameContractJson",VisionValue.String(worldFrameContractJson)},{"diagnostics",VisionValue.String(diag)}},
+            new Dictionary<string,object?>{{"points",pairs.Count},{"sourceFrame",source},{"targetFrame",target},{"unit",unit},{"gateUnit",unit},{"minHullAreaRatio",minHullAreaRatio},{"imageDistribution",imageDistribution},{"worldDistribution",worldDistribution},{"assetId",string.IsNullOrWhiteSpace(node.GetString("assetId",""))?null:node.GetString("assetId","")},{"assetVersion",assetVersion>0?assetVersion:null},{"rmse",Math.Round(rmse,6)},{"maxError",Math.Round(max,6)},{"worstPairIndex",worst},{"worldFrameContract",worldFrameContract},{"worldFrameContractJson",worldFrameContractJson},{"scaleCheck",scaleCheck is null ? null : new { scaleCheck.IndependentCount, scaleCheck.ReusedFitCount, scaleCheck.MaxRelativeError, scaleCheck.WorstIndex }},{"residualsJson",residualsJson},{"diagnostics",diag}},
             overlays));
     }
     private static object AnalyzeDistribution((double X, double Y)[] points, double minHullAreaRatio, string space)
@@ -259,12 +269,14 @@ var p=CoordinateValidation.RequireFinitePoint(context.Require<VisionPoint2D>("po
         var det=CoordinateValidation.ValidateTransform(t,"transform");
         var q=CoordinateValidation.RequireFinitePoint(t.Apply(p),"transformed point");
         CoordinateValidation.RequireMagnitude(q.X,"transformed point.x",1e12); CoordinateValidation.RequireMagnitude(q.Y,"transformed point.y",1e12);
-        var world=new VisionCoordinatePoint2D(q.X,q.Y,t.TargetFrame,t.TargetUnit);
+        var timestamp = CoordinateLiteral.ReadTimestamp(node, Type);
+        var world=new VisionCoordinatePoint2D(q.X,q.Y,t.TargetFrame,t.TargetUnit,0,timestamp,true,default);
         var sourceImageId=CoordinateValidation.RequireNonEmpty(context.TryGetValue("sourceImageId",out var sourceValue)?sourceValue.Require<string>("sourceImageId"):node.GetString("sourceImageId","unattributed"),"sourceImageId");
         var transformId=CoordinateValidation.RequireNonEmpty(node.Id,"transformId");
         var provenanceComplete = !sourceImageId.Equals("unattributed", StringComparison.OrdinalIgnoreCase);
-        var diag=CoordinateValidation.Diagnostics(Type,("inputX",p.X),("inputY",p.Y),("outputX",q.X),("outputY",q.Y),("determinant",det),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("sourceImageId",sourceImageId),("transformId",transformId),("provenanceComplete",provenanceComplete),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("transformType",CoordinateValidation.MatrixType(t)));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"point",VisionValue.CoordinatePoint(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"sourceImageId",VisionValue.String(sourceImageId)},{"sourcePixelX",VisionValue.Double(p.X)},{"sourcePixelY",VisionValue.Double(p.Y)},{"transformId",VisionValue.String(transformId)},{"provenanceComplete",VisionValue.Boolean(provenanceComplete)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"point",$"({q.X:0.###},{q.Y:0.###}) {t.TargetUnit}"},{"frame",t.TargetFrame},{"sourceImageId",sourceImageId},{"transformId",transformId},{"provenanceComplete",provenanceComplete},{"diagnostics",diag}}));
+        var diag=CoordinateValidation.Diagnostics(Type,("inputX",p.X),("inputY",p.Y),("outputX",q.X),("outputY",q.Y),("determinant",det),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("sourceImageId",sourceImageId),("transformId",transformId),("provenanceComplete",provenanceComplete),("timestamp",timestamp?.ToString("o") ?? ""),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("transformType",CoordinateValidation.MatrixType(t)));
+        var coordinateJson = world.ToUnified().ToJson();
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"point",VisionValue.CoordinatePoint(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"sourceImageId",VisionValue.String(sourceImageId)},{"sourcePixelX",VisionValue.Double(p.X)},{"sourcePixelY",VisionValue.Double(p.Y)},{"transformId",VisionValue.String(transformId)},{"provenanceComplete",VisionValue.Boolean(provenanceComplete)},{"coordinateJson",VisionValue.String(coordinateJson)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"point",$"({q.X:0.###},{q.Y:0.###}) {t.TargetUnit}"},{"frame",t.TargetFrame},{"sourceImageId",sourceImageId},{"transformId",transformId},{"provenanceComplete",provenanceComplete},{"coordinateJson",coordinateJson},{"diagnostics",diag}}));
     }
 }
 public sealed class TransformLineNode : IVisionNodeExecutor
@@ -320,9 +332,11 @@ var pose=context.Require<VisionPose2D>("pose");
                 $"coordinate.transformPose.handednessChanged: determinant {det:0.####} is negative, so the transform mirrors orientation. Set allowReflection=true only when the mirror is intentional.");
         var q=CoordinateValidation.RequireFinitePoint(t.Apply(new VisionPoint2D(pose.X,pose.Y)),"transformed pose");
         var angle=CoordinateValidation.RequireFinite(t.ApplyAngleDeg(new VisionPoint2D(pose.X,pose.Y),pose.ThetaDeg),"transformed pose.thetaDeg");
-        var world=new VisionCoordinatePose2D(q.X,q.Y,angle,t.TargetFrame,t.TargetUnit);
-        var diag=CoordinateValidation.Diagnostics(Type,("sourcePixelX",pose.X),("sourcePixelY",pose.Y),("inputThetaDeg",pose.ThetaDeg),("outputX",q.X),("outputY",q.Y),("outputThetaDeg",angle),("determinant",det),("handedness",handednessChanged?"mirrored":"preserved"),("handednessChanged",handednessChanged),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("transformId",node.Id),("transformType",CoordinateValidation.MatrixType(t)),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("orientationRule","Jacobian local-X-axis mapping"),("angleInterval","(-180,180]"));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"pose",VisionValue.CoordinatePose(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"thetaDeg",VisionValue.Double(angle)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"handednessChanged",VisionValue.Boolean(handednessChanged)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"x",Math.Round(q.X,4)},{"y",Math.Round(q.Y,4)},{"thetaDeg",Math.Round(angle,4)},{"frame",t.TargetFrame},{"unit",t.TargetUnit},{"handednessChanged",handednessChanged},{"diagnostics",diag}}));
+        var timestamp = CoordinateLiteral.ReadTimestamp(node, Type);
+        var world=new VisionCoordinatePose2D(q.X,q.Y,angle,t.TargetFrame,t.TargetUnit,0,timestamp,true,default);
+        var diag=CoordinateValidation.Diagnostics(Type,("sourcePixelX",pose.X),("sourcePixelY",pose.Y),("inputThetaDeg",pose.ThetaDeg),("outputX",q.X),("outputY",q.Y),("outputThetaDeg",angle),("determinant",det),("handedness",handednessChanged?"mirrored":"preserved"),("handednessChanged",handednessChanged),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("transformId",node.Id),("timestamp",timestamp?.ToString("o") ?? ""),("transformType",CoordinateValidation.MatrixType(t)),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("orientationRule","Jacobian local-X-axis mapping"),("angleInterval","(-180,180]"));
+        var coordinateJson = world.ToUnified().ToJson();
+        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"pose",VisionValue.CoordinatePose(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"thetaDeg",VisionValue.Double(angle)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"handednessChanged",VisionValue.Boolean(handednessChanged)},{"coordinateJson",VisionValue.String(coordinateJson)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"x",Math.Round(q.X,4)},{"y",Math.Round(q.Y,4)},{"thetaDeg",Math.Round(angle,4)},{"frame",t.TargetFrame},{"unit",t.TargetUnit},{"handednessChanged",handednessChanged},{"coordinateJson",coordinateJson},{"diagnostics",diag}}));
     }
 }
 public sealed class CoordinatePointNode : IVisionNodeExecutor
@@ -334,7 +348,14 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-        var p = CoordinateLiteral.Point(context, node, 20, 10, "Workpiece");
+        var literal = CoordinateLiteral.Point(context, node, 20, 10, "Workpiece");
+        var metadata = CoordinateLiteral.ReadMetadata(node, literal.Frame, literal.Unit, Type);
+        var p = literal with
+        {
+            Timestamp = metadata.Timestamp,
+            Valid = metadata.Valid,
+            Uncertainty = metadata.Uncertainty
+        };
         CoordinateValidation.RequireFinitePoint(p, "point");
         CoordinateValidation.RequireFrame(p.Frame, "point.frame");
         CoordinateValidation.RequireUnit(p.Unit, "point.unit");
@@ -346,19 +367,26 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
                 $"coordinate.point frame '{p.Frame}' is unverified because no frame tree is connected; connect a tree or disable requireVerifiedFrame.");
         var diag = CoordinateValidation.Diagnostics(Type, ("x", p.X), ("y", p.Y), ("frame", p.Frame), ("unit", p.Unit),
             ("magnitude", double.Hypot(p.X, p.Y)), ("frameValidation", frameValidation),
+            ("timestamp", p.Timestamp?.ToString("o") ?? ""), ("valid", p.Valid),
+            ("sigmaX", p.Uncertainty?.SigmaX ?? 0), ("sigmaY", p.Uncertainty?.SigmaY ?? 0), ("sigmaZ", p.Uncertainty?.SigmaZ ?? 0),
+            ("frameContractDefined", metadata.FrameContract is not null),
             ("unverifiedPolicy", "publish with frameValidation=unverified unless requireVerifiedFrame=true"),
             ("sources", CoordinateLiteral.Sources(context, "x", "y")));
+        var coordinateJson = p.ToUnified().ToJson();
+        var frameContractJson = metadata.FrameContract?.ToJson() ?? "";
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["point"] = VisionValue.CoordinatePoint(p), ["x"] = VisionValue.Double(p.X), ["y"] = VisionValue.Double(p.Y),
                 ["frame"] = VisionValue.String(p.Frame), ["unit"] = VisionValue.String(p.Unit), ["frameValidation"] = VisionValue.String(frameValidation),
+                ["coordinateJson"] = VisionValue.String(coordinateJson), ["frameContractJson"] = VisionValue.String(frameContractJson),
                 ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>
             {
                 ["point"] = $"({p.X:0.###},{p.Y:0.###}) {p.Unit}", ["frame"] = p.Frame, ["unit"] = p.Unit,
-                ["frameValidation"] = frameValidation, ["diagnostics"] = diag
+                ["frameValidation"] = frameValidation, ["coordinateJson"] = coordinateJson,
+                ["frameContractJson"] = frameContractJson, ["diagnostics"] = diag
             }));
     }
 }
@@ -400,6 +428,56 @@ var a=CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordinatePo
 
 internal static class CoordinateLiteral
 {
+    /// <summary>Metadata authored on a literal coordinate node, shared by point/point3D/pose.</summary>
+    public readonly record struct Metadata(
+        DateTimeOffset? Timestamp, bool Valid, VisionCoordinateUncertainty Uncertainty, VisionFrameContract? FrameContract);
+
+    /// <summary>
+    /// Read the unified-coordinate metadata fields from node parameters. Empty timestamp means "not stamped";
+    /// a supplied timestamp must be ISO-8601 UTC. A frame contract, when supplied, must describe this frame/unit.
+    /// </summary>
+    /// <summary>Parse the optional ISO-8601 UTC timestamp parameter; empty means not stamped.</summary>
+    public static DateTimeOffset? ReadTimestamp(NodeDefinition node, string nodeType)
+    {
+        var timestampText = node.GetString("timestamp", "").Trim();
+        if (timestampText.Length == 0) return null;
+        if (!DateTimeOffset.TryParse(timestampText, CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out var parsed))
+            throw new InvalidOperationException($"{nodeType} timestamp '{timestampText}' is not a valid ISO-8601 timestamp.");
+        if (parsed.Offset != TimeSpan.Zero)
+            throw new InvalidOperationException($"{nodeType} timestamp must be UTC (Z or +00:00); got '{timestampText}'.");
+        return parsed.ToUniversalTime();
+    }
+
+    public static Metadata ReadMetadata(NodeDefinition node, string frame, string unit, string nodeType)
+    {
+        var timestamp = ReadTimestamp(node, nodeType);
+        var valid = node.GetBool("valid", true);
+        var uncertainty = new VisionCoordinateUncertainty(
+            CoordinateValidation.RequireFinite(node.GetDouble("sigmaX", 0), "sigmaX"),
+            CoordinateValidation.RequireFinite(node.GetDouble("sigmaY", 0), "sigmaY"),
+            CoordinateValidation.RequireFinite(node.GetDouble("sigmaZ", 0), "sigmaZ"));
+        VisionCoordinateUncertainty.RequireWellFormed(uncertainty, nodeType);
+
+        VisionFrameContract? contract = null;
+        var contractJson = node.GetString("frameContractJson", "").Trim();
+        if (contractJson.Length > 0)
+        {
+            contract = VisionFrameContract.Parse(contractJson, "frameContractJson");
+            if (!contract.Name.Equals(frame, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"{nodeType} frameContractJson describes frame '{contract.Name}' but the point uses '{frame}'.");
+            if (!contract.Unit.Equals(unit, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"{nodeType} frameContractJson declares unit '{contract.Unit}' but the point uses '{unit}'.");
+            if (VisionCoordinateConventions.IsKnownRobotFrameName(frame)
+                && contract.Handedness == VisionCoordinateHandedness.LeftHanded)
+                throw new InvalidOperationException(
+                    $"{nodeType}.robotHandednessConflict: robot frame '{frame}' uses a right-handed coordinate system, cannot declare LeftHanded.");
+        }
+        return new Metadata(timestamp, valid, uncertainty, contract);
+    }
+
     public static VisionCoordinatePoint2D Point(NodeExecutionContext context, NodeDefinition node, double defaultX, double defaultY, string defaultFrame)
     {
         var (x, y, frame, unit) = Read(context, node, defaultX, defaultY, defaultFrame, "coordinate.point");
@@ -424,6 +502,7 @@ internal static class CoordinateLiteral
         var unit = unitText.Trim().ToLowerInvariant();
         if (unit is not ("mm" or "cm" or "m"))
             throw new InvalidOperationException($"{nodeType} unit '{unitText}' is not supported. Allowed units: mm, cm, m.");
+        CoordinateValidation.RequireFrameAndUnitConsistent(frame, unit, nodeType);
         if (context.TryGetValue("tree", out var treeValue))
         {
             var tree = treeValue.Require<VisionFrameTree2D>("tree");

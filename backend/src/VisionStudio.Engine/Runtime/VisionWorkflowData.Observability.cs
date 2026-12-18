@@ -35,8 +35,9 @@ public sealed partial class VisionWorkflowData
         return origin == 0 ? 0 : Stopwatch.GetElapsedTime(origin).TotalMilliseconds;
     }
 
-    public void AddReport(NodeRunReport report)
+    public void AddReport(NodeRunReport report, ExecutionSample? sample = null)
     {
+        report = ExecutionDiagnostics.StampNode(report, RunId, Trace, sample);
         if (ParallelDispositions.TryGetBranchScope(report.NodeId, out var regionId, out var branchName))
             report = report with
             {

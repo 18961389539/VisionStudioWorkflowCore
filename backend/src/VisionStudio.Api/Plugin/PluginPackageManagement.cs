@@ -1,4 +1,5 @@
 using VisionStudio.Api.Infrastructure;
+using VisionStudio.Abstractions;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -12,6 +13,8 @@ namespace VisionStudio.Api;
 public sealed class PluginPackageOptions
 {
     public bool RequireTrustedSignature { get; set; } = true;
+    /// <summary>true = 未在白名单登记插件 id 的包一律拒绝；false = 仅对已有白名单条目的插件生效。</summary>
+    public bool RequireAssemblyAllowlist { get; set; }
     public long MaxPackageBytes { get; set; } = 256L * 1024 * 1024;
     public long MaxExpandedBytes { get; set; } = 768L * 1024 * 1024;
     public int MaxEntries { get; set; } = 4096;
@@ -24,6 +27,20 @@ public sealed record PluginPackageSignatureManifest
     public string CertificateFile { get; init; } = "publisher.cer";
     public string ContentSha256 { get; init; } = "";
     public string SignatureBase64 { get; init; } = "";
+}
+
+/// <summary>
+/// 可选的 compatibility.json：把插件声明的 API 区间、工作协议版本与宿主能力写成独立清单，
+/// 便于安装前对照（plugin.json 仍是身份与区间的单一事实源，二者不一致即拒绝安装）。
+/// </summary>
+public sealed class PluginCompatibilityManifest
+{
+    public int SchemaVersion { get; init; } = 1;
+    public string? PluginId { get; init; }
+    public int MinimumSdkApiVersion { get; init; }
+    public int MaximumSdkApiVersion { get; init; }
+    public int? WorkerProtocolVersion { get; init; }
+    public IReadOnlyList<string>? HostCapabilities { get; init; }
 }
 
 public sealed record TrustedPluginPublisher(
@@ -49,7 +66,8 @@ public sealed record PluginPackageMetadata(
     string? PublisherSubject,
     DateTimeOffset InstalledAt,
     string SourceFileName,
-    string PackageFormat = "vspkg-v1");
+    string PackageFormat = "vspkg-v1",
+    string InstalledBy = "system");
 
 public sealed record PluginPackageVersionInfo(
     string Id,
@@ -67,7 +85,8 @@ public sealed record PluginPackageVersionInfo(
     bool Active,
     bool Pending,
     bool RestartRequired,
-    string PackageFormat);
+    string PackageFormat,
+    string InstalledBy = "system");
 
 public sealed record PluginPackagePreflightResult(
     bool Valid,
@@ -84,7 +103,9 @@ public sealed record PluginPackagePreflightResult(
     bool PublisherTrusted,
     string? PublisherThumbprint,
     string? PublisherSubject,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    bool AssemblyAllowed = true,
+    string? AssemblySha256 = null);
 
 public sealed record PluginPackageInstallResult(
     PluginPackageVersionInfo Package,
@@ -111,6 +132,9 @@ internal sealed record PluginPackagePointerState(
 public sealed class PluginPackageService
 {
     private const string SignatureFileName = "signature.json";
+    private const string ManifestHashFileName = "manifest.sha256";
+    private const string RawSignatureFileName = "signature.sig";
+    private const string CompatibilityFileName = "compatibility.json";
     private const string MetadataFileName = ".package-metadata.json";
     private const string ArchiveFileName = ".package.vspkg";
     private const string ManagedMarker = ".visionstudio-managed-package";
@@ -124,9 +148,10 @@ public sealed class PluginPackageService
     private readonly string _pointerFile;
     private readonly PluginPackageOptions _options;
     private readonly ILogger<PluginPackageService> _logger;
+    private readonly PluginAssemblyAllowlist _allowlist;
     private string? _pluginsRoot;
 
-    public PluginPackageService(IWebHostEnvironment environment, IOptions<PluginPackageOptions> options, ILogger<PluginPackageService> logger, IConfiguration? configuration = null)
+    public PluginPackageService(IWebHostEnvironment environment, IOptions<PluginPackageOptions> options, ILogger<PluginPackageService> logger, IConfiguration? configuration = null, PluginAssemblyAllowlist? allowlist = null)
     {
         _repositoryRoot = Path.Combine(VisionStudioDataRoot.Resolve(environment.ContentRootPath, configuration), "plugin-packages");
         _trustRoot = Path.Combine(VisionStudioDataRoot.Resolve(environment.ContentRootPath, configuration), "plugin-trust");
@@ -134,6 +159,7 @@ public sealed class PluginPackageService
         _pointerFile = Path.Combine(_repositoryRoot, "active-pointers.json");
         _options = options.Value;
         _logger = logger;
+        _allowlist = allowlist ?? new PluginAssemblyAllowlist(Path.Combine(_trustRoot, "allowed-assemblies.json"), _options.RequireAssemblyAllowlist);
         Directory.CreateDirectory(_repositoryRoot);
         Directory.CreateDirectory(_trustRoot);
     }
@@ -188,19 +214,19 @@ public sealed class PluginPackageService
     {
         try
         {
-            var inspected = InspectArchive(packageBytes, sourceFileName);
+            var inspected = InspectArchive(packageBytes, sourceFileName, "system");
             return inspected.Preflight;
         }
         catch (Exception ex)
         {
             var packageHash = Convert.ToHexString(SHA256.HashData(packageBytes)).ToLowerInvariant();
-            return new PluginPackagePreflightResult(false, ex.Message, null, null, null, null, null, packageHash, "", false, false, false, null, null, []);
+            return new PluginPackagePreflightResult(false, ex.Message, null, null, null, null, null, packageHash, "", false, false, false, null, null, [], false, null);
         }
     }
 
-    public async Task<PluginPackageInstallResult> InstallAsync(byte[] packageBytes, string sourceFileName, CancellationToken ct = default)
+    public async Task<PluginPackageInstallResult> InstallAsync(byte[] packageBytes, string sourceFileName, string installedBy = "system", CancellationToken ct = default)
     {
-        var inspected = await Task.Run(() => InspectArchive(packageBytes, sourceFileName), ct).ConfigureAwait(false);
+        var inspected = await Task.Run(() => InspectArchive(packageBytes, sourceFileName, installedBy), ct).ConfigureAwait(false);
         var staging = await PrepareInstallStagingAsync(inspected, packageBytes, sourceFileName, ct).ConfigureAwait(false);
         try
         {
@@ -221,9 +247,9 @@ public sealed class PluginPackageService
         }
     }
 
-    public PluginPackageInstallResult Install(byte[] packageBytes, string sourceFileName)
+    public PluginPackageInstallResult Install(byte[] packageBytes, string sourceFileName, string installedBy = "system")
     {
-        var inspected = InspectArchive(packageBytes, sourceFileName);
+        var inspected = InspectArchive(packageBytes, sourceFileName, installedBy);
         var staging = PrepareInstallStaging(inspected, packageBytes, sourceFileName);
         try
         {
@@ -263,7 +289,7 @@ public sealed class PluginPackageService
         {
             ExtractPayload(inspected.ArchiveEntries, temp);
             File.WriteAllBytes(Path.Combine(temp, ArchiveFileName), packageBytes);
-            WriteJsonAtomic(Path.Combine(temp, MetadataFileName), BuildInstallMetadata(inspected, sourceFileName));
+            WriteJsonAtomic(Path.Combine(temp, MetadataFileName), BuildInstallMetadata(inspected));
             return (versionDirectory, temp);
         }
         catch
@@ -293,7 +319,7 @@ public sealed class PluginPackageService
         {
             await ExtractPayloadAsync(inspected.ArchiveEntries, temp, ct).ConfigureAwait(false);
             await File.WriteAllBytesAsync(Path.Combine(temp, ArchiveFileName), packageBytes, ct).ConfigureAwait(false);
-            await WriteJsonAtomicAsync(Path.Combine(temp, MetadataFileName), BuildInstallMetadata(inspected, sourceFileName), ct).ConfigureAwait(false);
+            await WriteJsonAtomicAsync(Path.Combine(temp, MetadataFileName), BuildInstallMetadata(inspected), ct).ConfigureAwait(false);
             return (versionDirectory, temp);
         }
         catch
@@ -309,9 +335,11 @@ public sealed class PluginPackageService
             throw new InvalidOperationException(inspected.Preflight.Error ?? "Plugin package preflight failed.");
         if (_options.RequireTrustedSignature && (!inspected.Preflight.Signed || !inspected.Preflight.SignatureValid || !inspected.Preflight.PublisherTrusted))
             throw new InvalidOperationException("Plugin package installation requires a valid signature from a trusted publisher.");
+        if (!inspected.Preflight.AssemblyAllowed)
+            _allowlist.EnsureAllowed(inspected.Manifest.Id, inspected.Manifest.Version, inspected.Preflight.AssemblySha256 ?? "");
     }
 
-    private static PluginPackageMetadata BuildInstallMetadata(InspectedPackage inspected, string sourceFileName)
+    private static PluginPackageMetadata BuildInstallMetadata(InspectedPackage inspected)
     {
         var manifest = inspected.Manifest;
         return new PluginPackageMetadata(
@@ -327,7 +355,8 @@ public sealed class PluginPackageService
             inspected.Preflight.PublisherThumbprint,
             inspected.Preflight.PublisherSubject,
             DateTimeOffset.UtcNow,
-            Path.GetFileName(sourceFileName));
+            Path.GetFileName(inspected.SourceFileName),
+            InstalledBy: inspected.Installer);
     }
 
     private PluginPackageInstallResult CommitInstallUnderGate(InspectedPackage inspected, string versionDirectory, string? tempDirectory)
@@ -509,13 +538,13 @@ public sealed class PluginPackageService
                     ReadTrustedPublishersSnapshot().Any(x => x.Enabled && string.Equals(x.Thumbprint, metadata.PublisherThumbprint, StringComparison.OrdinalIgnoreCase));
                 result.Add(new PluginPackageVersionInfo(metadata.Id, metadata.Name, metadata.Version, metadata.Vendor, metadata.PackageSha256, metadata.ContentSha256,
                     metadata.Signed, metadata.SignatureValid, trustedNow, metadata.PublisherThumbprint, metadata.PublisherSubject, metadata.InstalledAt,
-                    active, pending, pending, metadata.PackageFormat));
+                    active, pending, pending, metadata.PackageFormat, metadata.InstalledBy));
             }
         }
         return result.OrderBy(x => x.Id, StringComparer.OrdinalIgnoreCase).ThenByDescending(x => x.InstalledAt).ToArray();
     }
 
-    private InspectedPackage InspectArchive(byte[] packageBytes, string sourceFileName)
+    private InspectedPackage InspectArchive(byte[] packageBytes, string sourceFileName, string installedBy)
     {
         if (packageBytes.Length == 0) throw new InvalidOperationException("Plugin package is empty.");
         if (packageBytes.LongLength > _options.MaxPackageBytes) throw new InvalidOperationException($"Plugin package exceeds {_options.MaxPackageBytes} bytes.");
@@ -536,7 +565,9 @@ public sealed class PluginPackageService
         if (!entries.TryGetValue(VisionStudio.Abstractions.VisionPluginSdk.PackageManifestFileName, out var manifestBytes))
             throw new InvalidOperationException(".vspkg requires plugin.json at the archive root.");
         var manifest = JsonSerializer.Deserialize<PluginPackageManifest>(manifestBytes, Json) ?? throw new InvalidOperationException("Could not parse plugin.json.");
-        ValidateManifest(manifest, entries);
+        var assemblyHash = ValidateManifest(manifest, entries);
+        ValidatePackageAddendum(manifest, manifestBytes, entries);
+        var assemblyAllowed = _allowlist.IsAllowed(manifest.Id, manifest.Version, assemblyHash);
 
         var contentHash = ComputeContentHash(entries);
         var signed = entries.TryGetValue(SignatureFileName, out var signatureBytes);
@@ -567,12 +598,13 @@ public sealed class PluginPackageService
         else warnings.Add("Package is unsigned.");
 
         if (_options.RequireTrustedSignature && (!signed || !signatureValid || !publisherTrusted)) warnings.Add("Host policy requires a valid signature from a trusted publisher before installation.");
+        if (!assemblyAllowed) warnings.Add($"Assembly SHA-256 {assemblyHash} for '{manifest.Id}' {manifest.Version} is not approved in the host allowlist.");
         var result = new PluginPackagePreflightResult(true, null, manifest.Id, manifest.Name, manifest.Version, manifest.Vendor, manifest.EntryAssembly,
-            packageHash, contentHash, signed, signatureValid, publisherTrusted, thumbprint, subject, warnings);
-        return new InspectedPackage(manifest, entries, result, packageBytes, sourceFileName);
+            packageHash, contentHash, signed, signatureValid, publisherTrusted, thumbprint, subject, warnings, assemblyAllowed, assemblyHash);
+        return new InspectedPackage(manifest, entries, result, packageBytes, sourceFileName, installedBy);
     }
 
-    private static void ValidateManifest(PluginPackageManifest manifest, IReadOnlyDictionary<string, byte[]> entries)
+    private static string ValidateManifest(PluginPackageManifest manifest, IReadOnlyDictionary<string, byte[]> entries)
     {
         if (manifest.SchemaVersion != VisionStudio.Abstractions.VisionPluginSdk.PackageManifestSchemaVersion)
             throw new InvalidOperationException($"Unsupported plugin.json schemaVersion {manifest.SchemaVersion}.");
@@ -580,14 +612,17 @@ public sealed class PluginPackageService
             throw new InvalidOperationException("plugin.json requires id, name and version.");
         ValidatePathSegment(manifest.Id, "plugin id");
         ValidatePathSegment(manifest.Version, "plugin version");
+        if (manifest.MinimumSdkApiVersion > manifest.MaximumSdkApiVersion)
+            throw new InvalidOperationException("plugin.json minimumSdkApiVersion cannot exceed maximumSdkApiVersion.");
+        if (VisionPluginSdk.ApiVersion < manifest.MinimumSdkApiVersion || VisionPluginSdk.ApiVersion > manifest.MaximumSdkApiVersion)
+            throw new InvalidOperationException(
+                $"Package '{manifest.Id}' supports SDK API {manifest.MinimumSdkApiVersion}..{manifest.MaximumSdkApiVersion}; host API is {VisionPluginSdk.ApiVersion}.");
         var entryAssembly = NormalizeArchivePath(manifest.EntryAssembly);
         if (!entries.TryGetValue(entryAssembly, out var assemblyBytes)) throw new InvalidOperationException($"Entry assembly '{manifest.EntryAssembly}' is missing.");
-        if (!string.IsNullOrWhiteSpace(manifest.AssemblySha256))
-        {
-            var actual = Convert.ToHexString(SHA256.HashData(assemblyBytes)).ToLowerInvariant();
-            if (!string.Equals(actual, manifest.AssemblySha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"Entry assembly SHA-256 mismatch. Expected {manifest.AssemblySha256}, actual {actual}.");
-        }
+        var actualHash = Convert.ToHexString(SHA256.HashData(assemblyBytes)).ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(manifest.AssemblySha256) &&
+            !string.Equals(actualHash, manifest.AssemblySha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Entry assembly SHA-256 mismatch. Expected {manifest.AssemblySha256}, actual {actualHash}.");
         if (manifest.IsolationMode != VisionPluginIsolationMode.WorkerProcess &&
             (manifest.WorkerPoolSize is not null || manifest.WorkerSharedMemoryThresholdBytes is not null))
             throw new InvalidOperationException("workerPoolSize/workerSharedMemoryThresholdBytes are only valid for WorkerProcess plugins.");
@@ -595,6 +630,64 @@ public sealed class PluginPackageService
             throw new InvalidOperationException("workerPoolSize must be greater than zero.");
         if (manifest.WorkerSharedMemoryThresholdBytes is < 0)
             throw new InvalidOperationException("workerSharedMemoryThresholdBytes cannot be negative.");
+        return actualHash;
+    }
+
+    /// <summary>
+    /// SDK 2.0 推荐包中的附加清单。均是可选文件，但一旦出现就必须与 plugin.json / 实际内容一致，
+    /// 绝不允许"多放一份看起来更可信的元数据"绕过校验。
+    /// </summary>
+    private static void ValidatePackageAddendum(
+        PluginPackageManifest manifest,
+        byte[] manifestBytes,
+        IReadOnlyDictionary<string, byte[]> entries)
+    {
+        if (entries.TryGetValue(ManifestHashFileName, out var manifestHashBytes))
+        {
+            var declared = Encoding.UTF8.GetString(manifestHashBytes).Trim();
+            if (declared.Length != 64 || !declared.All(Uri.IsHexDigit))
+                throw new InvalidOperationException("manifest.sha256 must contain exactly 64 hexadecimal characters.");
+            var actual = Convert.ToHexString(SHA256.HashData(manifestBytes)).ToLowerInvariant();
+            if (!string.Equals(declared, actual, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"manifest.sha256 mismatch. Expected {actual}, declared {declared}.");
+        }
+
+        if (entries.TryGetValue(RawSignatureFileName, out var rawSignature))
+        {
+            if (!entries.TryGetValue(SignatureFileName, out var signatureBytes))
+                throw new InvalidOperationException("signature.sig requires signature.json with the signature metadata.");
+            var signature = JsonSerializer.Deserialize<PluginPackageSignatureManifest>(signatureBytes, Json)
+                ?? throw new InvalidOperationException("Could not parse signature.json.");
+            byte[] embedded;
+            try { embedded = Convert.FromBase64String(signature.SignatureBase64); }
+            catch (FormatException) { throw new InvalidOperationException("signature.json signatureBase64 is invalid."); }
+            if (!CryptographicOperations.FixedTimeEquals(embedded, rawSignature))
+                throw new InvalidOperationException("signature.sig does not match the signature recorded in signature.json.");
+        }
+
+        if (entries.TryGetValue(CompatibilityFileName, out var compatibilityBytes))
+        {
+            var compatibility = JsonSerializer.Deserialize<PluginCompatibilityManifest>(compatibilityBytes, Json)
+                ?? throw new InvalidOperationException("Could not parse compatibility.json.");
+            if (compatibility.SchemaVersion != 1)
+                throw new InvalidOperationException($"Unsupported compatibility.json schemaVersion {compatibility.SchemaVersion}.");
+            if (!string.IsNullOrWhiteSpace(compatibility.PluginId) &&
+                !string.Equals(compatibility.PluginId, manifest.Id, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("compatibility.json pluginId does not match plugin.json.");
+            if (compatibility.MinimumSdkApiVersion != manifest.MinimumSdkApiVersion ||
+                compatibility.MaximumSdkApiVersion != manifest.MaximumSdkApiVersion)
+                throw new InvalidOperationException("compatibility.json SDK API range does not match plugin.json.");
+            if (compatibility.WorkerProtocolVersion is { } protocol && protocol != VisionPluginWorkerProtocol.Version)
+                throw new InvalidOperationException(
+                    $"compatibility.json workerProtocolVersion {protocol} is incompatible with host protocol {VisionPluginWorkerProtocol.Version}.");
+        }
+
+        foreach (var fileName in new[] { "plugin.deps.json", "plugin.runtimeconfig.json" })
+        {
+            if (!entries.TryGetValue(fileName, out var bytes)) continue;
+            try { using var document = JsonDocument.Parse(bytes); }
+            catch (JsonException ex) { throw new InvalidOperationException($"{fileName} is not valid JSON: {ex.Message}"); }
+        }
     }
 
     private static bool VerifySignature(X509Certificate2 certificate, PluginPackageSignatureManifest signature, byte[] digest)
@@ -620,7 +713,10 @@ public sealed class PluginPackageService
         using var incremental = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Span<byte> intBuffer = stackalloc byte[4];
         Span<byte> longBuffer = stackalloc byte[8];
-        foreach (var pair in entries.Where(x => !string.Equals(x.Key, SignatureFileName, StringComparison.OrdinalIgnoreCase)).OrderBy(x => x.Key, StringComparer.Ordinal))
+        foreach (var pair in entries.Where(x =>
+                     !string.Equals(x.Key, SignatureFileName, StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(x.Key, RawSignatureFileName, StringComparison.OrdinalIgnoreCase))
+                 .OrderBy(x => x.Key, StringComparer.Ordinal))
         {
             var pathBytes = Encoding.UTF8.GetBytes(pair.Key.Replace('\\', '/'));
             var contentDigest = SHA256.HashData(pair.Value);
@@ -656,7 +752,8 @@ public sealed class PluginPackageService
     {
         foreach (var pair in entries)
         {
-            if (string.Equals(pair.Key, SignatureFileName, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(pair.Key, SignatureFileName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pair.Key, RawSignatureFileName, StringComparison.OrdinalIgnoreCase)) continue;
             var path = Path.GetFullPath(Path.Combine(destination, pair.Key.Replace('/', Path.DirectorySeparatorChar)));
             var prefix = destination.EndsWith(Path.DirectorySeparatorChar) ? destination : destination + Path.DirectorySeparatorChar;
             if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Package extraction escaped the staging directory.");
@@ -671,7 +768,8 @@ public sealed class PluginPackageService
         foreach (var pair in entries)
         {
             ct.ThrowIfCancellationRequested();
-            if (string.Equals(pair.Key, SignatureFileName, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(pair.Key, SignatureFileName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pair.Key, RawSignatureFileName, StringComparison.OrdinalIgnoreCase)) continue;
             var path = Path.GetFullPath(Path.Combine(destination, pair.Key.Replace('/', Path.DirectorySeparatorChar)));
             if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Package extraction escaped the staging directory.");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -784,5 +882,6 @@ public sealed class PluginPackageService
         IReadOnlyDictionary<string, byte[]> ArchiveEntries,
         PluginPackagePreflightResult Preflight,
         byte[] PackageBytes,
-        string SourceFileName);
+        string SourceFileName,
+        string Installer);
 }

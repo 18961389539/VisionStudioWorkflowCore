@@ -65,6 +65,15 @@ export class GraphHistory {
     return this.redoStack[this.redoStack.length - 1]?.label;
   }
 
+  /** Oldest first. The toolbar reverses this so the latest edit is on top. */
+  undoEntries(): string[] {
+    return this.undoStack.map((entry) => entry.label);
+  }
+
+  redoEntries(): string[] {
+    return this.redoStack.map((entry) => entry.label);
+  }
+
   /** Records the pre-mutation state. Any push invalidates the redo branch. */
   push(label: string, snapshot: GraphSnapshot, coalesceKey?: string): void {
     const now = Date.now();

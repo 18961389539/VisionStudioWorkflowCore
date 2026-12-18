@@ -1,0 +1,27 @@
+{
+  "sampleId": "cal-planar-camera-lens",
+  "condition": "camera_lens",
+  "nodeType": "calibration.planar",
+  "image": "images/cal-planar-camera-lens.png",
+  "groundTruth": {
+    "expectFound": true,
+    "holdoutPairs": [
+      {
+        "imageX": 240.39433119871,
+        "imageY": 275.35007892263116,
+        "worldX": 25.0,
+        "worldY": 25.0
+      },
+      {
+        "imageX": 360.67344305119326,
+        "imageY": 460.6803093996365,
+        "worldX": 50.0,
+        "worldY": 50.0
+      }
+    ],
+    "maxReprojectionErrorMm": 0.25,
+    "maxScaleErrorRatio": 0.01,
+    "maxHoldoutErrorMm": 0.25,
+    "isFaultInjection": false
+  }
+}

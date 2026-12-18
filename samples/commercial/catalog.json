@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "recipes": [
+    {
+      "id": "electronic-dimension",
+      "title": "电子元件尺寸检测",
+      "industry": "SMT / 电子组装",
+      "directory": "electronic-dimension",
+      "workflow": "electronic-dimension/electronic-dimension-workflow.json"
+    },
+    {
+      "id": "injection-appearance",
+      "title": "注塑件外观检测",
+      "industry": "注塑",
+      "directory": "injection-appearance",
+      "workflow": "injection-appearance/injection-appearance-workflow.json"
+    },
+    {
+      "id": "hardware-defect",
+      "title": "五金件缺陷检测",
+      "industry": "冲压 / 机加",
+      "directory": "hardware-defect",
+      "workflow": "hardware-defect/hardware-defect-workflow.json"
+    },
+    {
+      "id": "thread-inspection",
+      "title": "螺纹检测",
+      "industry": "紧固件",
+      "directory": "thread-inspection",
+      "workflow": "thread-inspection/thread-inspection-workflow.json"
+    },
+    {
+      "id": "glue-bead",
+      "title": "胶路检测",
+      "industry": "点胶",
+      "directory": "glue-bead",
+      "workflow": "glue-bead/glue-bead-workflow.json"
+    },
+    {
+      "id": "vacuum-part",
+      "title": "吸尘器零部件检测",
+      "industry": "小家电",
+      "directory": "vacuum-part",
+      "workflow": "vacuum-part/vacuum-part-workflow.json"
+    },
+    {
+      "id": "battery-housing",
+      "title": "电池壳体检测",
+      "industry": "电池",
+      "directory": "battery-housing",
+      "workflow": "battery-housing/battery-housing-workflow.json"
+    },
+    {
+      "id": "connector-pins",
+      "title": "连接器检测",
+      "industry": "连接器",
+      "directory": "connector-pins",
+      "workflow": "connector-pins/connector-pins-workflow.json"
+    },
+    {
+      "id": "traceability",
+      "title": "OCR 和条码追溯",
+      "industry": "追溯",
+      "directory": "traceability",
+      "workflow": "traceability/traceability-workflow.json"
+    },
+    {
+      "id": "multi-camera",
+      "title": "多相机联合检测",
+      "industry": "多工位 / 多相机",
+      "directory": "multi-camera",
+      "workflow": "multi-camera/multi-camera-workflow.json"
+    }
+  ]
+}

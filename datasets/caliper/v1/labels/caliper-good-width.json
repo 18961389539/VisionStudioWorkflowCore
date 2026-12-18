@@ -1,0 +1,11 @@
+{
+  "sampleId": "caliper-good-width",
+  "condition": "good",
+  "nodeType": "measure.caliperWidth",
+  "image": "images/caliper-good-width.png",
+  "groundTruth": {
+    "found": true,
+    "width": 80.5,
+    "maxWidthErrorPx": 0.45
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "sampleId": "inf-blur-pose",
+  "condition": "blur",
+  "nodeType": "inference.pose",
+  "image": "images/inf-blur-pose.png",
+  "groundTruth": {
+    "expectCountAtLeast": 1
+  }
+}

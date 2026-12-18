@@ -75,6 +75,8 @@ type EditorShortcutHandlers = {
   searchInputRef: { current: InputRef | null };
   clipboardRef: { current: EditorClipboard | null };
   pasteIndexRef: { current: number };
+  /** 只读运行 / 操作员模式：复制和运行仍可用，粘贴、删除、撤销不可用。 */
+  editsLocked?: boolean;
 };
 
 export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
@@ -82,7 +84,7 @@ export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
     nodeConfigurationId, overlayOpen, save, openShortcuts, undo, redo, copySelection, selectAllNodes, duplicateSelection, fitView, runWorkflow,
     requestRenameNode, debugSessionActive, debugBusy, continueDebugSession, runSelectedNodeInSession, endDebugSession,
     deleteElements, pushHistory, setNodes, setEdges, setSelectedId, messageApi, nodes, selectedNodeIds, selectedEdgeIds,
-    searchInputRef, clipboardRef, pasteIndexRef
+    searchInputRef, clipboardRef, pasteIndexRef, editsLocked = false
   } = handlers;
 
   useEffect(() => {
@@ -117,6 +119,7 @@ export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
       // 输入控件内只保留原生编辑行为（保存与查找已在上面处理）。
       if (isEditableTarget(event.target as Element | null)) return;
       if (event.key === 'F2') {
+        if (editsLocked) return;
         const explicitlySelected = nodes.find((node) => node.selected)?.id;
         const targetId = explicitlySelected ?? (selectedEdgeIds.length > 0 ? undefined : selectedNodeIds[0]);
         if (targetId && requestRenameNode) {
@@ -148,6 +151,7 @@ export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
           return;
         }
         if (comboKey === 'd' && !event.shiftKey) {
+          if (editsLocked) return;
           if (duplicateSelection?.()) event.preventDefault();
           return;
         }
@@ -159,14 +163,15 @@ export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
           if (runWorkflow) { event.preventDefault(); runWorkflow(); }
           return;
         }
-        if (comboKey === 'z' && !event.shiftKey) { event.preventDefault(); undo(); return; }
-        if ((comboKey === 'z' && event.shiftKey) || comboKey === 'y') { event.preventDefault(); redo(); return; }
+        if (comboKey === 'z' && !event.shiftKey) { if (editsLocked) return; event.preventDefault(); undo(); return; }
+        if ((comboKey === 'z' && event.shiftKey) || comboKey === 'y') { if (editsLocked) return; event.preventDefault(); redo(); return; }
         if (comboKey === 'c' && !event.shiftKey) {
           if (!copySelection()) return;
           event.preventDefault();
           return;
         }
         if (comboKey === 'v' && !event.shiftKey) {
+          if (editsLocked) return;
           const clip = clipboardRef.current;
           if (!clip || clip.nodes.length === 0) return;
           event.preventDefault();
@@ -214,11 +219,12 @@ export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
         ? explicitlySelectedNodeIds
         : selectedEdgeIds.length > 0 ? [] : selectedNodeIds;
       if (nodeIdsToDelete.length === 0 && selectedEdgeIds.length === 0) return;
+      if (editsLocked) return;
       event.preventDefault();
       deleteElements(nodeIdsToDelete, selectedEdgeIds, event.altKey);
     };
     // 捕获阶段监听：避免画布内部对按键的 stopPropagation 把删除快捷键吃掉
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [copySelection, continueDebugSession, debugBusy, debugSessionActive, deleteElements, duplicateSelection, endDebugSession, fitView, messageApi, nodeConfigurationId, overlayOpen, nodes, openShortcuts, pushHistory, redo, requestRenameNode, runSelectedNodeInSession, runWorkflow, save, selectAllNodes, selectedEdgeIds, selectedNodeIds, setEdges, setNodes, setSelectedId, undo, searchInputRef, clipboardRef, pasteIndexRef]);
+  }, [copySelection, continueDebugSession, debugBusy, debugSessionActive, deleteElements, duplicateSelection, editsLocked, endDebugSession, fitView, messageApi, nodeConfigurationId, overlayOpen, nodes, openShortcuts, pushHistory, redo, requestRenameNode, runSelectedNodeInSession, runWorkflow, save, selectAllNodes, selectedEdgeIds, selectedNodeIds, setEdges, setNodes, setSelectedId, undo, searchInputRef, clipboardRef, pasteIndexRef]);
 }

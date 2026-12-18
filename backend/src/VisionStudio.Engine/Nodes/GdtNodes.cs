@@ -76,7 +76,7 @@ internal static class GdtMath
         var unit = node.GetString("unit", "px").Trim();
         if (unit.Length is < 1 or > 16)
             throw new InvalidOperationException($"{nodeType} unit must be 1..16 characters (label only; no conversion is applied).");
-        return unit;
+        return CoordinateValidation.RequirePixelOrMechanicalUnit(unit, $"{nodeType} unit");
     }
 }
 

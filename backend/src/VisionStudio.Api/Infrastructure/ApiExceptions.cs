@@ -24,6 +24,10 @@ public sealed class ApiUnauthorizedException(string detail, Exception? inner = n
 public sealed class ApiNotFoundException(string detail, Exception? inner = null)
     : ApiProblemException(StatusCodes.Status404NotFound, "Resource not found", detail, "not_found", inner);
 
+/// <summary>已认证但缺少能力/权限（2026-12-18 权限细化：如审批人未持有该操作的能力）。</summary>
+public sealed class ApiForbiddenException(string detail, Exception? inner = null)
+    : ApiProblemException(StatusCodes.Status403Forbidden, "Permission denied", detail, "forbidden", inner);
+
 public sealed class ApiConflictException(string detail, Exception? inner = null)
     : ApiProblemException(StatusCodes.Status409Conflict, "Operation conflicts with current state", detail, "conflict", inner);
 

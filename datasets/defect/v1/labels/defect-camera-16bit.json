@@ -1,0 +1,12 @@
+{
+  "sampleId": "defect-camera-16bit",
+  "condition": "camera_lens",
+  "nodeType": "defect.referenceCompare",
+  "image": "images/defect-camera-16bit.png",
+  "reference": "images/defect-ref-16bit.png",
+  "groundTruth": {
+    "isPositive": true,
+    "found": true,
+    "minCount": 1
+  }
+}

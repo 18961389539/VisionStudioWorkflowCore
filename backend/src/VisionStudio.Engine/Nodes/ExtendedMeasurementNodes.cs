@@ -45,15 +45,18 @@ var point = context.Require<VisionPoint2D>("point"); var line = context.Require<
         var requireWithinSegment = node.GetBool("requireWithinSegment", false);
         // 单位/坐标系标签必须随距离一起传播：px 距离若被下游标定流程当毫米使用会静默放大 1/像素尺寸。
         var sourceFrame = CoordinateValidation.RequireFrame(node.GetString("sourceFrame", "image"), "sourceFrame");
-        var sourceUnit = CoordinateValidation.RequireUnit(node.GetString("sourceUnit", "px"), "sourceUnit");
-        var pixelUnitPolicy = (node.GetString("pixelUnitPolicy", "warn") ?? "warn").Trim().ToLowerInvariant();
-        if (pixelUnitPolicy is not ("allow" or "warn" or "reject"))
-            throw new InvalidOperationException("measure.pointLineDistance pixelUnitPolicy must be allow, warn or reject.");
-        var pixelUnitUncalibrated = string.Equals(sourceUnit, "px", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(sourceFrame, "image", StringComparison.OrdinalIgnoreCase);
+        var sourceUnit = CoordinateValidation.RequirePixelOrMechanicalUnit(node.GetString("sourceUnit", "px"), "sourceUnit");
+        if (!VisionCoordinateConventions.IsPixelUnit(sourceUnit))
+            throw new InvalidOperationException(
+                "measure.pointLineDistance.physicalUnitRequiresProvenance: Point2D and Line2D carry no frame/unit provenance, so sourceUnit cannot promote pixel coordinates to a physical unit. Transform geometry with coordinate.transformPoint / coordinate.transformLine first.");
+        var pixelUnitPolicy = (node.GetString("pixelUnitPolicy", "reject") ?? "reject").Trim().ToLowerInvariant();
+        if (pixelUnitPolicy is not ("warn" or "reject"))
+            throw new InvalidOperationException("measure.pointLineDistance pixelUnitPolicy must be reject or warn.");
+        var pixelUnitUncalibrated = VisionCoordinateConventions.IsPixelUnit(sourceUnit)
+            && !VisionCoordinateConventions.IsKnownImageFrameName(sourceFrame);
         if (pixelUnitUncalibrated && pixelUnitPolicy == "reject")
             throw new InvalidOperationException(
-                $"measure.pointLineDistance sourceUnit=px cannot be used in frame '{sourceFrame}'; calibrate to a physical unit or set pixelUnitPolicy=warn/allow.");
+                $"measure.pointLineDistance pixelUnitPolicy=reject: sourceUnit=px cannot be used in frame '{sourceFrame}'; calibrate to a physical unit before assigning a world/robot frame.");
         var warningCount = pixelUnitUncalibrated && pixelUnitPolicy == "warn" ? 1 : 0;
         var gateEnabled = maxDistance > 0 || requireWithinSegment;
         var segmentPassed = !requireWithinSegment || within;
@@ -151,9 +154,9 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
         // Point-to-circumference gap equals centre distance when the allowed zero-radius
         // circle is external. Contained/tangent point circles still have no clearance gap.
         var gapValid = pointCircleAllowed && !contained && !boundariesIntersect;
-        var gap = gapValid ? centers - a.Radius - b.Radius : double.NaN;
-        var gapConfidenceLower = gapValid ? gap - gapUncertainty : double.NaN;
-        var gapConfidenceUpper = gapValid ? gap + gapUncertainty : double.NaN;
+        double? gap = gapValid ? centers - a.Radius - b.Radius : null;
+        double? gapConfidenceLower = gap is { } gapVal ? gapVal - gapUncertainty : null;
+        double? gapConfidenceUpper = gap is { } gapVal2 ? gapVal2 + gapUncertainty : null;
         var tangentBandLow = externalGap - gapUncertainty;
         var tangentBandHigh = externalGap + gapUncertainty;
         var relation = boundariesIntersect ? "tangent" : contained ? "contained" : disksIntersect ? "overlapping" : "separate";
@@ -174,16 +177,16 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
         string toleranceReason;
         if (!toleranceEnabled) toleranceReason = "not-evaluated";
         else if (maxCenterDistance > 0 && centers > maxCenterDistance + 1e-9) toleranceReason = "center-distance-exceeded";
-        // 内含/相切时 gap 无物理意义，配置了间隙门限就必须显式失败，不能把 NaN 当合格。
-        else if (gapGatesEnabled && !gapValid) toleranceReason = "gap-undefined";
-        else if (minGap > 0 && gap < minGap - 1e-9) toleranceReason = "gap-below-minimum";
-        else if (maxGap > 0 && gap > maxGap + 1e-9) toleranceReason = "gap-above-maximum";
+        // 内含/相切时 gap 无物理意义，配置了间隙门限就必须显式失败，不能把缺失值当合格。
+        else if (gapGatesEnabled && gap is null) toleranceReason = "gap-undefined";
+        else if (minGap > 0 && gap is { } gMin && gMin < minGap - 1e-9) toleranceReason = "gap-below-minimum";
+        else if (maxGap > 0 && gap is { } gMax && gMax > maxGap + 1e-9) toleranceReason = "gap-above-maximum";
         else
         {
             // 原始值在限内但不确定度区间越限：不能直接放行，要求提高拟合质量/复测。
             var centerUncertaintyExceeded = maxCenterDistance > 0 && centers + centerDistanceUncertainty > maxCenterDistance + 1e-9;
-            var minGapUncertaintyExceeded = minGap > 0 && gapConfidenceLower < minGap - 1e-9;
-            var maxGapUncertaintyExceeded = maxGap > 0 && gapConfidenceUpper > maxGap + 1e-9;
+            var minGapUncertaintyExceeded = minGap > 0 && gapConfidenceLower is { } low && low < minGap - 1e-9;
+            var maxGapUncertaintyExceeded = maxGap > 0 && gapConfidenceUpper is { } high && high > maxGap + 1e-9;
             if (centerUncertaintyExceeded || minGapUncertaintyExceeded || maxGapUncertaintyExceeded)
             {
                 denseResampleRequired = true;
@@ -208,14 +211,13 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
             ("pointCircleAllowed", pointCircleAllowed),
             ("gapDefinition", "centerDistance - radiusA - radiusB; only for non-contained, non-intersecting circles (allowed point circles included)"),
             ("reason", toleranceReason), ("evaluationState", evaluationState));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue> {
-            ["centerDistance"] = VisionValue.Double(centers), ["gap"] = VisionValue.Double(gap),
+        var outputs = new Dictionary<string, VisionValue> {
+            ["centerDistance"] = VisionValue.Double(centers),
             ["gapValid"] = VisionValue.Boolean(gapValid),
             ["hasPointCircle"] = VisionValue.Boolean(hasPointCircle),
             ["zeroRadiusPolicy"] = VisionValue.String(zeroRadiusPolicy == "allowpointcircle" ? "allowPointCircle" : "reject"),
             ["pointCircleAllowed"] = VisionValue.Boolean(pointCircleAllowed),
             ["gapDefinition"] = VisionValue.String("centerDistance - radiusA - radiusB; only for non-contained, non-intersecting circles (allowed point circles included)"),
-            ["measurement"] = VisionValue.Measurement(new VisionMeasurement(gap, "px", "minimumCircumferenceGap")),
             ["relation"] = VisionValue.String(relation), ["overlapping"] = VisionValue.Boolean(disksIntersect && !boundariesIntersect),
             ["disksIntersect"] = VisionValue.Boolean(disksIntersect), ["boundariesIntersect"] = VisionValue.Boolean(boundariesIntersect),
             ["contained"] = VisionValue.Boolean(contained),
@@ -227,10 +229,16 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
             ["effectiveRelationTolerancePx"] = VisionValue.Double(effectiveTolerance),
             ["tangentBandLow"] = VisionValue.Double(tangentBandLow),
             ["tangentBandHigh"] = VisionValue.Double(tangentBandHigh),
-            ["gapConfidenceLower"] = VisionValue.Double(gapConfidenceLower),
-            ["gapConfidenceUpper"] = VisionValue.Double(gapConfidenceUpper),
             ["denseResampleRequired"] = VisionValue.Boolean(denseResampleRequired),
-            ["diagnostics"] = VisionValue.String(diag) },
+            ["diagnostics"] = VisionValue.String(diag) };
+        if (gap is { } validGap)
+        {
+            outputs["gap"] = VisionValue.Double(validGap);
+            outputs["measurement"] = VisionValue.Measurement(new VisionMeasurement(validGap, "px", "minimumCircumferenceGap"));
+            outputs["gapConfidenceLower"] = VisionValue.Double(gapConfidenceLower!.Value);
+            outputs["gapConfidenceUpper"] = VisionValue.Double(gapConfidenceUpper!.Value);
+        }
+        return ValueTask.FromResult(new NodeExecutorResult(outputs,
             new Dictionary<string, object?> { ["centerDistance"] = centers, ["gap"] = gap, ["gapValid"] = gapValid,
                 ["hasPointCircle"] = hasPointCircle, ["zeroRadiusPolicy"] = zeroRadiusPolicy, ["pointCircleAllowed"] = pointCircleAllowed,
                 ["overlapping"] = disksIntersect && !boundariesIntersect, ["disksIntersect"] = disksIntersect,

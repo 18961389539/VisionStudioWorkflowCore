@@ -1,0 +1,9 @@
+{
+  "sampleId": "inf-boundary-seg",
+  "condition": "boundary",
+  "nodeType": "inference.instanceSegmentation",
+  "image": "images/inf-boundary-seg.png",
+  "groundTruth": {
+    "expectCountAtLeast": 1
+  }
+}

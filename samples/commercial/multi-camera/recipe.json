@@ -1,0 +1,138 @@
+{
+  "id": "multi-camera",
+  "title": "多相机联合检测",
+  "industry": "多工位 / 多相机",
+  "summary": "顶视看宽度，侧视看高度，两路都在窗口内才放行。离线图像代替两台相机，连接顺序与现场同步采集后的处理一致。",
+  "workflow": "multi-camera-workflow.json",
+  "pixelScaleMm": 0.05,
+  "parameters": [
+    {
+      "nodeId": "load-top",
+      "name": "path",
+      "note": "顶视离线图，代替顶视相机。现场改成 camera.syncCapture 加 frameset.image。"
+    },
+    {
+      "nodeId": "load-side",
+      "name": "path",
+      "note": "侧视离线图。两路像素当量不要混用。"
+    },
+    {
+      "nodeId": "threshold-top",
+      "name": "threshold",
+      "note": "80。顶视零件约 220，背景约 30。"
+    },
+    {
+      "nodeId": "threshold-side",
+      "name": "threshold",
+      "note": "80。侧视与顶视分开设，侧光往往更暗。"
+    },
+    {
+      "nodeId": "range-width",
+      "name": "min/max",
+      "note": "310–330。顶视名义宽度 320 px。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "min/max",
+      "note": "270–290。侧视名义高度 280 px。"
+    },
+    {
+      "nodeId": "judge",
+      "name": "op",
+      "note": "and。任一路 NG，整件 NG。"
+    }
+  ],
+  "graph": "flowchart LR\r\n  top[顶视读图] --> topTh[顶视阈值]\r\n  topTh --> topBlobs[顶视斑点]\r\n  topBlobs --> width[宽度窗口]\r\n  width --> side[侧视读图]\r\n  side --> sideTh[侧视阈值]\r\n  sideTh --> sideBlobs[侧视斑点]\r\n  sideBlobs --> height[高度窗口]\r\n  width --> judge[与]\r\n  height --> judge\r\n  judge --> result[OK/NG]",
+  "runs": [
+    {
+      "name": "ok",
+      "disposition": "OK",
+      "symptom": "顶视宽 320，侧视高 280",
+      "images": {
+        "load-top": "images/top-ok.png",
+        "load-side": "images/side-ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs-top",
+          "field": "width",
+          "equals": 320
+        },
+        {
+          "nodeId": "blobs-side",
+          "field": "height",
+          "equals": 280
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "ng-top-wide",
+      "disposition": "NG",
+      "symptom": "顶视宽 400，侧视仍合格",
+      "images": {
+        "load-top": "images/top-wide.png",
+        "load-side": "images/side-ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs-top",
+          "field": "width",
+          "equals": 400
+        },
+        {
+          "nodeId": "blobs-side",
+          "field": "height",
+          "equals": 280
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    },
+    {
+      "name": "ng-side-short",
+      "disposition": "NG",
+      "symptom": "侧视高 180，顶视仍合格",
+      "images": {
+        "load-top": "images/top-ok.png",
+        "load-side": "images/side-short.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs-top",
+          "field": "width",
+          "equals": 320
+        },
+        {
+          "nodeId": "blobs-side",
+          "field": "height",
+          "equals": 180
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "budgetMs": 5000,
+    "referenceMs": 9,
+    "note": "参考值是开发机上合格件的第二次运行（避开冷启动）。测试只要求单次低于预算。产线节拍还要加上曝光、传输和触发等待，工控机请用同一配方复测后再写入节拍。"
+  },
+  "deployment": [
+    "现场把两个 image.load 换成 camera.syncCapture 和 frameset.image，相机号与组号要和同步组配置一致。处理节点和窗口可以不动。",
+    "顶视和侧视各自标定。这个示例顶视名义宽 320 px、侧视名义高 280 px，不能共用一个毫米当量去解释两个数。",
+    "任一路 NG 整件 NG。不要因为顶视合格就把侧视短料放行。",
+    "同步触发的时间差要进同步组的容差。离线示例没有触发等待，测得的耗时不含曝光和传输。",
+    "两路照明独立。侧视往往更暗，阈值不要复制顶视后就不再看前景比例。"
+  ]
+}

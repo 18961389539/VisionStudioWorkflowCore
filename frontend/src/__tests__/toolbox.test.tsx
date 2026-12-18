@@ -69,6 +69,23 @@ describe('toolbox shortcuts and discovery', () => {
     expect(within(preview).getByText('预览').getAttribute('title')).toContain('适用范围');
   });
 
+  it('filters the toolbox by output type and recommendation tier', () => {
+    const typed: NodeCatalogItem[] = [
+      { type: 'image.threshold', displayName: '图像阈值分割', category: '图像处理', inputs: [{ name: 'image', dataType: 'Image' }], outputs: [{ name: 'image', dataType: 'Image' }], parameters: [], description: '阈值。' },
+      { type: 'measure.caliperWidth', displayName: '卡尺测宽', category: '测量', inputs: [{ name: 'image', dataType: 'Image' }], outputs: [{ name: 'width', dataType: 'Double' }], parameters: [], description: '测宽。' },
+      { type: 'image.clahe', displayName: '局部对比度', category: '图像处理', inputs: [{ name: 'image', dataType: 'Image' }], outputs: [{ name: 'image', dataType: 'Image' }], parameters: [], description: '增强。' }
+    ];
+    render(<Toolbox catalog={typed} recentTypes={[]} onAddNode={vi.fn()} />);
+    fireEvent.change(screen.getByRole('combobox', { name: '按推荐等级筛选' }), { target: { value: 'P0' } });
+    expect(screen.getAllByRole('button', { name: '图像阈值分割' }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: '卡尺测宽' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '局部对比度' })).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: '按推荐等级筛选' }), { target: { value: '' } });
+    fireEvent.change(screen.getByRole('combobox', { name: '按输出类型筛选' }), { target: { value: 'Double' } });
+    expect(screen.getByRole('button', { name: '卡尺测宽' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '图像阈值分割' })).toBeNull();
+  });
+
   it('悬停提示先给完整节点名，其次才是描述', () => {
     render(<Toolbox catalog={catalog} recentTypes={[]} onAddNode={vi.fn()} />);
     const button = screen.getAllByRole('button', { name: '图像阈值分割' })[0];

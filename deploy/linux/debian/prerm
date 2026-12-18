@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "${1:-}" = "remove" ] || [ "${1:-}" = "purge" ]; then
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl stop visionstudio-api.service || true
+    systemctl disable visionstudio-api.service || true
+  fi
+fi

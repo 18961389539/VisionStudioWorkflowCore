@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>视觉算法契约层：纯托管算法包注册、商业授权校验与后端接口抽象（零原生库依赖）</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\VisionStudio.Abstractions\VisionStudio.Abstractions.csproj" />
+    <ProjectReference Include="..\VisionStudio.Imaging\VisionStudio.Imaging.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.OpenCv" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.JLVision" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.Onnx" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.Ocr" />
+    <InternalsVisibleTo Include="VisionStudio.Algorithms.ThreeD" />
+    <InternalsVisibleTo Include="VisionStudio.Engine" />
+    <InternalsVisibleTo Include="VisionStudio.Api" />
+    <InternalsVisibleTo Include="VisionStudio.Engine.Tests" />
+    <InternalsVisibleTo Include="VisionStudio.Api.Tests" />
+  </ItemGroup>
+</Project>

@@ -62,3 +62,38 @@ public sealed class AuditEventEntity
     public string? PrevHash { get; set; }
     public string? Hash { get; set; }
 }
+
+/// <summary>
+/// 关键操作审批单（2026-12-18）。状态机：Pending → Approved → Consumed / Rejected / Expired。
+/// PayloadSha256 把批准绑定到具体请求体（方法+路径+请求体摘要）：批准的是 A 就不能拿去执行 B。
+/// </summary>
+public sealed class CriticalActionApprovalEntity
+{
+    public string Id { get; set; } = string.Empty;
+    public string ActionId { get; set; } = string.Empty;
+    public string Target { get; set; } = string.Empty;
+    public string PayloadSha256 { get; set; } = string.Empty;
+    public string Summary { get; set; } = string.Empty;
+    public string RequestedBy { get; set; } = string.Empty;
+    public string? RequestedByUserId { get; set; }
+    public DateTimeOffset RequestedAt { get; set; }
+    public string Status { get; set; } = CriticalActionApprovalStatuses.Pending;
+    public string? DecidedBy { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+    public string? Note { get; set; }
+    public string? ConsumedBy { get; set; }
+    public DateTimeOffset? ConsumedAt { get; set; }
+}
+
+public static class CriticalActionApprovalStatuses
+{
+    public const string Pending = "Pending";
+    public const string Approved = "Approved";
+    public const string Rejected = "Rejected";
+    public const string Consumed = "Consumed";
+    public const string Expired = "Expired";
+
+    public static readonly string[] All = [Pending, Approved, Rejected, Consumed, Expired];
+
+    public static bool IsValid(string status) => All.Contains(status, StringComparer.OrdinalIgnoreCase);
+}

@@ -91,7 +91,7 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
                     ["image"] = VisionValue.Image(noFeatureImage),
                     ["found"] = VisionValue.Boolean(false), ["score"] = VisionValue.Double(0),
                     ["matchCount"] = VisionValue.Integer(0), ["inlierCount"] = VisionValue.Integer(0),
-                    ["inlierRatio"] = VisionValue.Double(0), ["reprojErrorPx"] = VisionValue.Double(0),
+                    ["inlierRatio"] = VisionValue.Double(0),
                     ["templateKeypoints"] = VisionValue.Integer(0), ["sceneKeypoints"] = VisionValue.Integer(sceneKeypoints.Length),
                     ["diagnostics"] = VisionValue.String(diagnostics)
                 }, new Dictionary<string, object?>
@@ -135,9 +135,9 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ("matchCount", outcome.MatchCount),
                 ("inlierCount", outcome.InlierCount),
                 ("inlierRatio", outcome.InlierRatio),
-                ("reprojRmsPx", outcome.ReprojRmsPx),
-                ("angleDeg", outcome.AngleDeg),
-                ("scale", outcome.Scale),
+                ("reprojRmsPx", double.IsFinite(outcome.ReprojRmsPx) ? outcome.ReprojRmsPx : (double?)null),
+                ("angleDeg", double.IsFinite(outcome.AngleDeg) ? outcome.AngleDeg : (double?)null),
+                ("scale", double.IsFinite(outcome.Scale) ? outcome.Scale : (double?)null),
                 ("maxTargets", maxTargets),
                 ("targetCount", multi.Targets.Count),
                 ("rejectedAttempts", multi.RejectedAttempts),
@@ -152,7 +152,6 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["matchCount"] = VisionValue.Integer(outcome.MatchCount),
                 ["inlierCount"] = VisionValue.Integer(outcome.InlierCount),
                 ["inlierRatio"] = VisionValue.Double(outcome.InlierRatio),
-                ["reprojErrorPx"] = VisionValue.Double(outcome.ReprojRmsPx),
                 ["templateKeypoints"] = VisionValue.Integer(outcome.TemplateKeypointCount),
                 ["sceneKeypoints"] = VisionValue.Integer(outcome.SceneKeypointCount),
                 ["targetCount"] = VisionValue.Integer(multi.Targets.Count),
@@ -164,6 +163,8 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
             // 与 match.template 把 x/y/angle/scale 标记为可选端口的口径一致。
             if (outcome.HasGeometry)
             {
+                if (double.IsFinite(outcome.ReprojRmsPx))
+                    outputs["reprojErrorPx"] = VisionValue.Double(outcome.ReprojRmsPx);
                 outputs["x"] = VisionValue.Double(outcome.X);
                 outputs["y"] = VisionValue.Double(outcome.Y);
                 outputs["angle"] = VisionValue.Double(outcome.AngleDeg);
@@ -210,9 +211,9 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["matchCount"] = outcome.MatchCount,
                 ["inlierCount"] = outcome.InlierCount,
                 ["inlierRatio"] = outcome.InlierRatio,
-                ["reprojRmsPx"] = outcome.ReprojRmsPx,
-                ["angleDeg"] = outcome.AngleDeg,
-                ["scale"] = outcome.Scale,
+                ["reprojRmsPx"] = double.IsFinite(outcome.ReprojRmsPx) ? outcome.ReprojRmsPx : (double?)null,
+                ["angleDeg"] = double.IsFinite(outcome.AngleDeg) ? outcome.AngleDeg : (double?)null,
+                ["scale"] = double.IsFinite(outcome.Scale) ? outcome.Scale : (double?)null,
                 ["maxTargets"] = maxTargets,
                 ["targetCount"] = multi.Targets.Count,
                 ["roiApplied"] = options.SceneRoi is not null,

@@ -4,14 +4,34 @@ namespace VisionStudio.Api.Security;
 
 public static class SecurityRoles
 {
+    /// <summary>操作员：运行配方、查看结果。</summary>
     public const string Operator = "Operator";
-    public const string Engineer = "Engineer";
+
+    /// <summary>工艺工程师：修改参数、调试流程。</summary>
+    public const string ProcessEngineer = "ProcessEngineer";
+
+    /// <summary>视觉工程师：修改节点和算法参数、标定。</summary>
+    public const string VisionEngineer = "VisionEngineer";
+
+    /// <summary>设备工程师：修改设备配置、相机参数。</summary>
+    public const string DeviceEngineer = "DeviceEngineer";
+
     public const string Administrator = "Administrator";
+
+    /// <summary>审计员：只读查看变更和追溯（无任何修改/运行能力）。</summary>
+    public const string Auditor = "Auditor";
+
+    /// <summary>
+    /// 历史遗留的"工程师"角色（2026-12-18 细化前的唯一工程角色）：保留并持有全部三个
+    /// 工程域能力，存量账号无需迁移；新账号用细粒度角色。新增用户不再分配此角色，
+    /// 但 <see cref="IsValid"/> 继续接受它。
+    /// </summary>
+    public const string Engineer = "Engineer";
 
     /// <summary>服务令牌主体角色（P3-6）。只经作用域策略授权，刻意不在 <see cref="All"/> 里：不能分配给登录用户。</summary>
     public const string Service = "Service";
 
-    public static readonly string[] All = [Operator, Engineer, Administrator];
+    public static readonly string[] All = [Operator, ProcessEngineer, VisionEngineer, DeviceEngineer, Engineer, Administrator, Auditor];
 
     public static bool IsValid(string role) => All.Contains(role, StringComparer.OrdinalIgnoreCase);
 }
@@ -22,10 +42,22 @@ public static class SecurityPolicies
     public const string Engineer = "EngineerOrAbove";
     public const string Administrator = "AdministratorOnly";
 
-    /// <summary>追溯结果读取：人类 Operator 及以上，或持有 results:read 的服务令牌。</summary>
+    /// <summary>修改参数、调试流程（工艺工程师及以上）。</summary>
+    public const string ProcessEdit = "ProcessEditOrAdmin";
+
+    /// <summary>修改节点和算法参数、标定（视觉工程师及以上）。</summary>
+    public const string VisionEdit = "VisionEditOrAdmin";
+
+    /// <summary>修改设备配置、相机参数（设备工程师及以上）。</summary>
+    public const string DeviceEdit = "DeviceEditOrAdmin";
+
+    /// <summary>只读查看变更与追溯（审计员及以上）。</summary>
+    public const string AuditRead = "AuditReadOrAdmin";
+
+    /// <summary>追溯结果读取：人类 run-control / audit-read 能力，或持有 results:read 的服务令牌。</summary>
     public const string ResultsRead = "ResultsReadOrScope";
 
-    /// <summary>触发流程运行：人类 Engineer 及以上，或持有 runs:run 的服务令牌。</summary>
+    /// <summary>触发流程运行：人类 run-control 能力（含操作员——运行配方是操作员职责），或 runs:run 服务令牌。</summary>
     public const string RunTrigger = "RunTriggerOrScope";
     public const string StationRead = "StationReadOrScope";
     public const string StationDelivery = "StationRecipeDeliveryScope";
@@ -190,4 +222,20 @@ public static class SecurityEndpointExtensions
     /// <summary>人类 Engineer 及以上或服务令牌 runs:run；触发运行始终留审计。</summary>
     public static TBuilder RequireRunTrigger<TBuilder>(this TBuilder builder, string action, string resource) where TBuilder : IEndpointConventionBuilder
     { builder.RequireAuthorization(SecurityPolicies.RunTrigger); builder.WithAudit(action, resource); return builder; }
+
+    /// <summary>工艺工程师域（修改参数、调试流程）；始终留审计。</summary>
+    public static TBuilder RequireProcessEdit<TBuilder>(this TBuilder builder, string action, string resource) where TBuilder : IEndpointConventionBuilder
+    { builder.RequireAuthorization(SecurityPolicies.ProcessEdit); builder.WithAudit(action, resource); return builder; }
+
+    /// <summary>视觉工程师域（节点/算法参数、标定）；始终留审计。</summary>
+    public static TBuilder RequireVisionEdit<TBuilder>(this TBuilder builder, string action, string resource) where TBuilder : IEndpointConventionBuilder
+    { builder.RequireAuthorization(SecurityPolicies.VisionEdit); builder.WithAudit(action, resource); return builder; }
+
+    /// <summary>设备工程师域（设备配置、相机参数）；始终留审计。</summary>
+    public static TBuilder RequireDeviceEdit<TBuilder>(this TBuilder builder, string action, string resource) where TBuilder : IEndpointConventionBuilder
+    { builder.RequireAuthorization(SecurityPolicies.DeviceEdit); builder.WithAudit(action, resource); return builder; }
+
+    /// <summary>审计员只读域（变更记录、追溯）；服务令牌不适用。</summary>
+    public static TBuilder RequireAuditRead<TBuilder>(this TBuilder builder, string action, string resource) where TBuilder : IEndpointConventionBuilder
+    { builder.RequireAuthorization(SecurityPolicies.AuditRead); builder.WithAudit(action, resource); return builder; }
 }

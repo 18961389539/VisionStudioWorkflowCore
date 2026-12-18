@@ -1,0 +1,12 @@
+{
+  "sampleId": "caliper-good-step",
+  "condition": "good",
+  "nodeType": "measure.caliper",
+  "image": "images/caliper-good-step.png",
+  "groundTruth": {
+    "found": true,
+    "x": 312.4,
+    "y": 240.0,
+    "maxPositionErrorPx": 0.3
+  }
+}

@@ -62,6 +62,9 @@ public sealed class ProductionRuntimeService
         authorization?.AttachSafetyLedgers(_safetyLedgers);
         var maxConcurrent = configuration?.GetValue<int?>("Production:MaxConcurrentCycles") ?? 0;
         if (maxConcurrent > 0) _executionSlotGate = new SemaphoreSlim(maxConcurrent, maxConcurrent);
+        var hostRealtime = new RealtimeResourcePolicy();
+        configuration?.GetSection("Production:Realtime").Bind(hostRealtime);
+        hostRealtime.Validate();
         _fallbackRoot = Path.Combine(Path.GetTempPath(), "visionstudio-stations", Guid.NewGuid().ToString("N"));
         _shared = new ProductionStationSharedServices(
             jobs,
@@ -82,7 +85,8 @@ public sealed class ProductionRuntimeService
             workloads ?? new RuntimeWorkloadGate(),
             _executionSlotGate,
             PublishStationResult,
-            _safetyLedgers);
+            _safetyLedgers,
+            hostRealtime);
 
         _defaultStation = new ProductionStationRuntime(
             ProductionRuntimeStationIds.DefaultStationId,

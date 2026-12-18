@@ -14,12 +14,13 @@ export function useEditorProviderValues(input: {
     history: g.history, historyVersion: g.historyVersion, undo: g.undo, redo: g.redo, addNode: g.addNode,
     deleteElements: g.deleteElements, updateNodeParameter: g.updateNodeParameter, updateNodeParameters: g.updateNodeParameters, updateCanvasAnnotation: g.updateCanvasAnnotation,
     addCanvasNote: g.addCanvasNote, createGroup: g.createGroup, alignSelection: g.alignSelection, autoLayout: g.autoLayout,
+    replaceNodes: g.replaceNodes,
     fitView: g.fitView, flowAreaRef: g.flowAreaRef, onDrop: g.onDrop, cancelLongPress: g.cancelLongPress,
     longPressRef: g.longPressRef, catalog: g.catalog, recentNodeTypes: g.recentNodeTypes, nodeLabels: g.nodeLabels,
   }), [g.nodes, g.edges, g.displayEdges, g.isValidConnection, g.handleNodesChange, g.handleEdgesChange,
     g.onConnect, g.onReconnect, g.onReconnectStart, g.onReconnectEnd, g.onConnectEnd, g.setDragging, g.pushHistory,
     g.history, g.historyVersion, g.undo, g.redo, g.addNode, g.deleteElements, g.updateNodeParameter, g.updateNodeParameters, g.updateCanvasAnnotation,
-    g.addCanvasNote, g.createGroup, g.alignSelection, g.autoLayout, g.fitView, g.flowAreaRef, g.onDrop,
+    g.addCanvasNote, g.createGroup, g.alignSelection, g.autoLayout, g.replaceNodes, g.fitView, g.flowAreaRef, g.onDrop,
     g.cancelLongPress, g.longPressRef, g.catalog, g.recentNodeTypes, g.nodeLabels]);
   const selection = useMemo<EditorSelectionValue>(() => ({
     selectedNodeLabel: s.selectedNodeLabel, selectedNodeConfigurable: s.selectedNodeConfigurable,
@@ -38,8 +39,10 @@ export function useEditorProviderValues(input: {
     layout: l.layout, applyLayoutPreset: l.applyLayoutPreset, focusMode: l.focusMode, toggleFocusMode: l.toggleFocusMode,
     exitFocusMode: l.exitFocusMode, compactNodes: l.compactNodes, setCompactNodes: l.setCompactNodes,
     imagePreviewOpen: l.imagePreviewOpen, setImagePreviewOpen: l.setImagePreviewOpen, themeMode: l.themeMode, locale: l.locale,
+    editorPersona: l.editorPersona, readOnlyRun: l.readOnlyRun, canvasLocked: l.canvasLocked, batchReplaceTick: l.batchReplaceTick,
   }), [l.layout, l.applyLayoutPreset, l.focusMode, l.toggleFocusMode, l.exitFocusMode, l.compactNodes,
-    l.setCompactNodes, l.imagePreviewOpen, l.setImagePreviewOpen, l.themeMode, l.locale]);
+    l.setCompactNodes, l.imagePreviewOpen, l.setImagePreviewOpen, l.themeMode, l.locale,
+    l.editorPersona, l.readOnlyRun, l.canvasLocked, l.batchReplaceTick]);
 
   // Event handlers always read the last committed render, not an aborted concurrent render.
   const committedRun = useRef(r);

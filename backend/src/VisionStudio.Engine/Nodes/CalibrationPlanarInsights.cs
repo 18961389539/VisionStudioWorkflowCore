@@ -284,6 +284,66 @@ public static class CalibrationPlanarInsights
         handedness = signature.Handedness
     };
 
+    /// <summary>
+    /// Build an explicit world-coordinate <see cref="VisionFrameContract"/> from a planar calibration transform.
+    /// Image coordinates are +X right, +Y down (left-handed); a mirrored homography flips to right-handed world axes.
+    /// </summary>
+    public static VisionFrameContract ToFrameContract(VisionTransform2D transform, PlanarFrameSignature? signature = null)
+    {
+        var sig = signature ?? DescribeFrame(transform);
+        var handedness = sig.Handedness switch
+        {
+            "mirrored" => VisionCoordinateHandedness.RightHanded,
+            "preserved" => VisionCoordinateHandedness.LeftHanded,
+            _ => VisionCoordinateHandedness.Unspecified
+        };
+        var origin = sig.OriginFinite
+            ? $"calibrated origin at image ({sig.OriginImageX:0.##}, {sig.OriginImageY:0.##}) px"
+            : "projective origin outside finite image";
+        var xAxis = sig.OriginFinite ? $"+X ({sig.AxisXDeg:0.##} deg in image)" : "+X (calibrated world)";
+        var yAxis = sig.OriginFinite ? $"+Y ({sig.AxisYDeg:0.##} deg in image)" : "+Y (calibrated world)";
+        var det = Math.Abs(transform.H00 * transform.H11 - transform.H01 * transform.H10);
+        var unitPerPixel = double.IsFinite(det) && det > 0 ? Math.Sqrt(det) : (double?)null;
+        return new VisionFrameContract(
+            transform.TargetFrame,
+            transform.TargetUnit,
+            origin,
+            xAxis,
+            yAxis,
+            "n/a (planar z=0)",
+            handedness,
+            unitPerPixel).Validate();
+    }
+
+    public static VisionFrameContract ResolveWorldFrameContract(
+        string? contractJson,
+        VisionTransform2D transform,
+        PlanarFrameSignature signature,
+        string nodeType)
+    {
+        if (string.IsNullOrWhiteSpace(contractJson))
+            return ToFrameContract(transform, signature);
+
+        var contract = VisionFrameContract.Parse(contractJson, "worldFrameContractJson");
+        if (!contract.Name.Equals(transform.TargetFrame, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"{nodeType} worldFrameContractJson describes frame '{contract.Name}', but targetFrame is '{transform.TargetFrame}'.");
+        if (!contract.Unit.Equals(transform.TargetUnit, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"{nodeType} worldFrameContractJson declares unit '{contract.Unit}', but targetUnit is '{transform.TargetUnit}'.");
+        if (contract.Handedness != VisionCoordinateHandedness.Unspecified && signature.Handedness != "undefined")
+        {
+            var solvedHandedness = signature.Handedness == "mirrored"
+                ? VisionCoordinateHandedness.RightHanded
+                : VisionCoordinateHandedness.LeftHanded;
+            if (contract.Handedness != solvedHandedness)
+                throw new InvalidOperationException(
+                    $"{nodeType}.worldFrameHandednessMismatch: worldFrameContractJson declares {contract.Handedness}, " +
+                    $"but the solved calibration mapping from image (+X right, +Y down) is '{signature.Handedness}' ({solvedHandedness}).");
+        }
+        return contract;
+    }
+
     public static object ScalePayload(PlanarScaleCheckReport? report) => report is null
         ? new { enabled = false, independentCount = 0, reusedFitCount = 0 }
         : new

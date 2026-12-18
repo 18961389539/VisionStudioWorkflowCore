@@ -1,0 +1,27 @@
+{
+  "sampleId": "cal-planar-good",
+  "condition": "good",
+  "nodeType": "calibration.planar",
+  "image": "images/cal-planar-good.png",
+  "groundTruth": {
+    "expectFound": true,
+    "holdoutPairs": [
+      {
+        "imageX": 197.06781077385193,
+        "imageY": 208.59800093466748,
+        "worldX": 25.0,
+        "worldY": 25.0
+      },
+      {
+        "imageX": 274.05239935688553,
+        "imageY": 327.17407015496974,
+        "worldX": 50.0,
+        "worldY": 50.0
+      }
+    ],
+    "maxReprojectionErrorMm": 0.25,
+    "maxScaleErrorRatio": 0.01,
+    "maxHoldoutErrorMm": 0.25,
+    "isFaultInjection": false
+  }
+}

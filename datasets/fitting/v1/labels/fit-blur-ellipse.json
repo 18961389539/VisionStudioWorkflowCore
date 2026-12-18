@@ -1,0 +1,14 @@
+{
+  "sampleId": "fit-blur-ellipse",
+  "condition": "blur",
+  "nodeType": "feature.ellipse",
+  "image": "images/fit-blur-ellipse.png",
+  "groundTruth": {
+    "found": true,
+    "centerX": 320.0,
+    "centerY": 240.0,
+    "majorAxis": 210.0,
+    "minorAxis": 124.0,
+    "maxGeometryErrorPx": 3.0
+  }
+}

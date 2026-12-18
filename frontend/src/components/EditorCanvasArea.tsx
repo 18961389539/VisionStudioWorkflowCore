@@ -3,7 +3,7 @@
  * React Flow 画布、草稿恢复提示、端口连接选点与节点右键菜单、图像预览。
  * 纯展示：状态与回调由 4 个域 Context 注入（见 ../editorContexts），行为与拆分前一致。
  */
-import { lazy, memo, Suspense, useCallback, useEffect, type KeyboardEvent } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Dropdown, Tag } from 'antd';
 import { Background, Controls, ReactFlow, useReactFlow } from '@xyflow/react';
 import Toolbox from './Toolbox';
@@ -19,6 +19,7 @@ import { isCanvasAnnotation } from '../domain/canvasAnnotations';
 const OnboardingCard = lazy(() => import('./OnboardingCard'));
 const PracticeCard = lazy(() => import('./PracticeCard'));
 import WorkflowImagePreview from './WorkflowImagePreview';
+import BatchReplaceDialog from './BatchReplaceDialog';
 import { CANVAS_FIT_PADDING, nodeTypes } from '../editor/appEditorShared';
 
 
@@ -29,7 +30,7 @@ function EditorCanvasArea() {
     nodes, edges, displayEdges, isValidConnection, handleNodesChange, handleEdgesChange, onConnect, onReconnect,
     onReconnectStart, onReconnectEnd, onConnectEnd,
     setDragging, pushHistory, history, undo, redo, addNode, deleteElements, updateNodeParameter, updateNodeParameters, addCanvasNote, createGroup, alignSelection, autoLayout, fitView,
-    flowAreaRef, onDrop, cancelLongPress, longPressRef, catalog, recentNodeTypes, nodeLabels
+    flowAreaRef, onDrop, cancelLongPress, longPressRef, catalog, recentNodeTypes, nodeLabels, replaceNodes
   } = useEditorGraph();
   const {
     selectedNodeLabel, selectedNodeConfigurable, selectedId, setSelectedId, selectedNodeIds, selectedEdgeIds, openNodeConfiguration, focusNode,
@@ -39,8 +40,17 @@ function EditorCanvasArea() {
   } = useEditorSelection();
   const {
     focusMode, exitFocusMode, compactNodes, setCompactNodes,
-    imagePreviewOpen, setImagePreviewOpen, themeMode
+    imagePreviewOpen, setImagePreviewOpen, themeMode,
+    canvasLocked = false, editorPersona = 'engineer', batchReplaceTick = 0
   } = useEditorLayout();
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const seenReplaceTick = useRef(batchReplaceTick);
+  useEffect(() => {
+    if (batchReplaceTick !== seenReplaceTick.current) {
+      seenReplaceTick.current = batchReplaceTick;
+      if (batchReplaceTick > 0) setReplaceOpen(true);
+    }
+  }, [batchReplaceTick]);
   const {
     result, resultStale, running, debugBusy, anyBusy,
     showTemplates, openWorkflowPicker, importWorkflowJson, designerWorkflowId, onboarding, practice, onApplyQuickTemplate,
@@ -87,9 +97,14 @@ function EditorCanvasArea() {
           openNodeConfiguration={openNodeConfiguration} imagePreviewOpen={imagePreviewOpen} focusMode={focusMode}
           exitFocusMode={exitFocusMode} setImagePreviewOpen={setImagePreviewOpen} addCanvasNote={addCanvasNote}
           createGroup={createGroup} alignSelection={alignSelection} searchInputRef={searchInputRef} searchQuery={searchQuery}
-          setSearchQuery={setSearchQuery} searchOpen={searchOpen} setSearchOpen={setSearchOpen} searchMatches={searchMatches} focusNode={focusNode} />
+          setSearchQuery={setSearchQuery} searchOpen={searchOpen} setSearchOpen={setSearchOpen} searchMatches={searchMatches} focusNode={focusNode}
+          canvasLocked={canvasLocked} onReplaceNodes={() => setReplaceOpen(true)}
+          undoEntries={history.undoEntries()} redoEntries={history.redoEntries()} />
         <CanvasLayoutToolbar hasNodes={nodes.length > 0} anyBusy={anyBusy} autoLayout={autoLayout} fitView={fitView} />
       </div>
+      {canvasLocked && <div className="canvas-readonly-banner" role="status">{editorPersona === 'operator'
+        ? text('操作员模式：可以运行和查看，不能修改流程。', 'Operator mode: run and inspect, without editing the workflow.')
+        : text('只读运行：可以运行和查看，不能修改流程。', 'Read-only run: inspect and run, without editing the workflow.')}</div>}
       <div className={`editor-content${imagePreviewOpen && !focusMode ? ' has-preview' : ''}`}>
         {/* 触屏长按等价右键（2026-10-25）：React Flow 没有 onNodePointerDown，
             用容器上的指针事件做委托；移动超过 10px 或抬起即取消，避免与拖拽/平移打架。 */}
@@ -213,6 +228,9 @@ function EditorCanvasArea() {
             // 性能（2026-10-26）：只渲染视口内的节点与连线。大流程（100+ 节点）平移到局部时，
             // 不再为视口外的节点维护 DOM 与 Konva/React 更新。
             onlyRenderVisibleElements
+            nodesDraggable={!canvasLocked}
+            nodesConnectable={!canvasLocked}
+            edgesReconnectable={!canvasLocked}
           >
             <Background gap={18} size={1} />
             <Controls />
@@ -254,7 +272,7 @@ function EditorCanvasArea() {
           {/* 节点右键菜单：锚点为不可见占位，Dropdown 受控打开；点击菜单项或菜单外自动关闭 */}
           {connectionPicker && (
             <div className="connection-node-picker" ref={connectionPickerRef} style={{ left: connectionPicker.x, top: connectionPicker.y }} role="dialog" aria-modal="true" aria-label="添加兼容节点">
-              <Toolbox catalog={catalog} recentTypes={recentNodeTypes} connection={connectionPicker}
+              <Toolbox catalog={catalog} recentTypes={recentNodeTypes} connection={connectionPicker} persona={editorPersona} readOnly={canvasLocked}
                 onClose={() => setConnectionPicker(undefined)}
                 onAddNode={(type, port, preset) => { if (port) addNode(type, connectionPicker.position, { ...connectionPicker, newPort: port }, preset); }} />
             </div>
@@ -276,6 +294,9 @@ function EditorCanvasArea() {
           onParameterChange={updateNodeParameter} onParameterPatch={updateNodeParameters} onOpenConfiguration={openNodeConfiguration}
           onClose={() => setImagePreviewOpen(false)} />}
       </div>
+      <BatchReplaceDialog open={replaceOpen} nodes={nodes} edges={edges} nodeIds={selectedNodeIds} catalog={catalog} locked={canvasLocked}
+        onClose={() => setReplaceOpen(false)}
+        onApply={(ids, targetType) => { replaceNodes?.(ids, targetType); setReplaceOpen(false); }} />
     </section>
   );
 }

@@ -1,0 +1,12 @@
+{
+  "sampleId": "caliper-blur-defocus",
+  "condition": "blur",
+  "nodeType": "measure.caliper",
+  "image": "images/caliper-blur-defocus.png",
+  "groundTruth": {
+    "found": true,
+    "x": 340.5,
+    "y": 240.0,
+    "maxPositionErrorPx": 0.5
+  }
+}

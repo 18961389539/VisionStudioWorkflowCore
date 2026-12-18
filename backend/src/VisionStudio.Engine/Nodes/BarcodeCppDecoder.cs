@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using OpenCvSharp;
 
 namespace VisionStudio.Engine.Nodes;
@@ -18,6 +19,26 @@ namespace VisionStudio.Engine.Nodes;
 /// </summary>
 internal static class BarcodeCppDecoder
 {
+    static BarcodeCppDecoder()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(ZXingCpp.BarcodeReader).Assembly, static (libraryName, assembly, searchPath) =>
+        {
+            if (OperatingSystem.IsWindows() && libraryName.Contains("ZXing", StringComparison.OrdinalIgnoreCase))
+            {
+                var rid = RuntimeInformation.ProcessArchitecture switch
+                {
+                    Architecture.Arm64 => "win-arm64",
+                    Architecture.X86 => "win-x86",
+                    _ => "win-x64"
+                };
+                var candidate = Path.Combine(AppContext.BaseDirectory, "runtimes", rid, "native", "ZXing.dll");
+                if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
+                    return handle;
+            }
+            return IntPtr.Zero;
+        });
+    }
+
     internal sealed record CppBarcode(
         string Text,
         string Format,

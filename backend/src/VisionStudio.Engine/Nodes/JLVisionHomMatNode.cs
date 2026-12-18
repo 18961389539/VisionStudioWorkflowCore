@@ -98,7 +98,8 @@ public sealed class JLVisionHomMatNode : IVisionNodeExecutor
                 ("conditionNumber", result.Matrix is null ? null : ConditionNumber(result.Matrix))))
         };
         if (result.Matrix is not null)
-            outputs["transform"] = VisionValue.Transform(JlHomMatOperations.ToPlatform(result.Matrix, "image", "world"));
+            outputs["transform"] = VisionValue.Transform(JlHomMatOperations.ToPlatform(
+                result.Matrix, VisionCoordinateConventions.DefaultImageFrame, VisionCoordinateConventions.DefaultImageFrame));
 
         var summary = new Dictionary<string, object?>
         {

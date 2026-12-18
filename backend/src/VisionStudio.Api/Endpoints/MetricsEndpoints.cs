@@ -33,7 +33,8 @@ public static class MetricsEndpoints
             ProductionRuntimeService production,
             AuditEventStore audits,
             RollingFileLoggerProvider logs,
-            ScriptWorkerSupervisor scriptWorkers) =>
+            ScriptWorkerSupervisor scriptWorkers,
+            ObservabilityRuntime observability) =>
         {
             var body = Build(
                 spans.Snapshot(0),
@@ -44,7 +45,9 @@ public static class MetricsEndpoints
                 audits.PersistFailures,
                 logs,
                 scriptWorkers.Status,
-                CameraSdkDiagnostics.Snapshot());
+                CameraSdkDiagnostics.Snapshot(),
+                observability.Sample(),
+                ObservabilitySignals.Snapshot());
             return Results.Text(body, "text/plain; version=0.0.4; charset=utf-8");
         })
         .RequireOperator("diagnostics.metrics", "diagnostics");
@@ -61,7 +64,9 @@ public static class MetricsEndpoints
         long auditPersistFailures,
         RollingFileLoggerProvider logs,
         PluginWorkerStatus scriptWorker,
-        IReadOnlyList<CameraSdkDiagnostic> cameraSdk)
+        IReadOnlyList<CameraSdkDiagnostic> cameraSdk,
+        ObservabilitySample observability,
+        ObservabilitySignalSnapshot signals)
     {
         var builder = new StringBuilder(4096);
         builder.AppendLine("# HELP visionstudio_build_info Static build identity of the VisionStudio host.");
@@ -182,6 +187,7 @@ public static class MetricsEndpoints
                 .Append("\",operation=\"").Append(Escape(diagnostic.Operation)).Append("\"} ")
                 .AppendLine(diagnostic.Failures.ToString(CultureInfo.InvariantCulture));
 
+        ObservabilityPrometheus.Append(builder, observability, signals);
         return builder.ToString();
     }
 

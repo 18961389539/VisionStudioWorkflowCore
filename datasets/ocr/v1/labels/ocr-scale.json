@@ -1,0 +1,11 @@
+{
+  "sampleId": "ocr-scale",
+  "condition": "scale",
+  "nodeType": "recognition.ppocr",
+  "image": "images/ocr-scale.png",
+  "groundTruth": {
+    "expectedText": "LOT 20261203\nSN 006731\nSTATUS PASS",
+    "minCharAccuracy": 0.85,
+    "expectExactLine": false
+  }
+}

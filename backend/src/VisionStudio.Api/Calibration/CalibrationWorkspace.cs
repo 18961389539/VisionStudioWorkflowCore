@@ -139,6 +139,10 @@ public sealed class CalibrationWorkspaceService
         var sourceFrame = CoordinateValidation.RequireFrame(request.SourceFrame, "sourceFrame");
         var targetFrame = CoordinateValidation.RequireFrame(request.TargetFrame, "targetFrame");
         var targetUnit = CoordinateValidation.RequireUnit(request.TargetUnit, "targetUnit", "mm", "cm", "m", "px");
+        if (!VisionCoordinateConventions.IsPixelUnit(targetUnit) && sourceFrame.Equals(targetFrame, StringComparison.OrdinalIgnoreCase))
+            throw new ApiValidationException($"sourceFrame '{sourceFrame}' and targetFrame '{targetFrame}' cannot share the same name when targetUnit is physical ('{targetUnit}').");
+        if (VisionCoordinateConventions.IsKnownRobotFrameName(targetFrame) && VisionCoordinateConventions.IsPixelUnit(targetUnit))
+            throw new ApiValidationException($"Robot target frame '{targetFrame}' requires a mechanical unit (such as 'mm'), not 'px'.");
         var used = request.Points.Where(x => x.Enabled).OrderBy(x => x.Index).ToArray();
         if (used.Length < 4) throw new ApiValidationException("At least 4 enabled calibration points are required.");
         var pairs = used.Select(x => new CalibrationPair(x.ImageX, x.ImageY, x.WorldX, x.WorldY)).ToArray();

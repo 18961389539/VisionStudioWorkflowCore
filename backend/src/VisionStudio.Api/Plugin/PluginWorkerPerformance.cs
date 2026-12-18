@@ -58,7 +58,11 @@ public sealed record PluginWorkerPerformanceProfile(
     PluginWorkerLatencyDistribution WorkerOutputEncode,
     PluginWorkerLatencyDistribution HostOutputDecode,
     PluginWorkerLatencyDistribution Total,
-    IReadOnlyList<PluginWorkerToolPerformanceProfile> Tools);
+    IReadOnlyList<PluginWorkerToolPerformanceProfile> Tools,
+    long TotalRequests = 0,
+    long TotalFailures = 0,
+    double TotalDurationMs = 0,
+    double AverageDurationMs = 0);
 
 /// <summary>
 /// Rolling in-memory profiler for one plugin worker pool. The recommendation is advisory only: V0.59 never
@@ -73,6 +77,9 @@ public sealed class PluginWorkerPerformanceProfiler
     private readonly int _maxPoolSize;
     private readonly double _targetUtilization;
     private readonly double _queuePressureRatio;
+    private long _totalRequests;
+    private long _totalFailures;
+    private double _totalDurationMs;
 
     public PluginWorkerPerformanceProfiler(
         int capacity,
@@ -94,9 +101,13 @@ public sealed class PluginWorkerPerformanceProfiler
         {
             _samples.Enqueue(sample);
             while (_samples.Count > _capacity) _samples.Dequeue();
+            _totalRequests++;
+            if (!sample.Success) _totalFailures++;
+            if (double.IsFinite(sample.TotalMs)) _totalDurationMs += Math.Max(0, sample.TotalMs);
         }
     }
 
+    /// <summary>只清空滚动窗口，累计调用次数/耗时保留，便于长期核对插件负载。</summary>
     public void Reset()
     {
         lock (_sync) _samples.Clear();
@@ -105,7 +116,15 @@ public sealed class PluginWorkerPerformanceProfiler
     public PluginWorkerPerformanceProfile Snapshot(string pluginId, int poolSize)
     {
         PluginWorkerPerformanceSample[] all;
-        lock (_sync) all = _samples.ToArray();
+        long totalRequests, totalFailures;
+        double totalDurationMs;
+        lock (_sync)
+        {
+            all = _samples.ToArray();
+            totalRequests = _totalRequests;
+            totalFailures = _totalFailures;
+            totalDurationMs = _totalDurationMs;
+        }
         var successful = all.Where(x => x.Success).ToArray();
         var started = all.FirstOrDefault()?.RecordedAt;
         var ended = all.LastOrDefault()?.RecordedAt;
@@ -181,7 +200,11 @@ public sealed class PluginWorkerPerformanceProfiler
             workerEncode,
             hostDecode,
             total,
-            tools);
+            tools,
+            totalRequests,
+            totalFailures,
+            Round(totalDurationMs),
+            Round(totalRequests > 0 ? totalDurationMs / totalRequests : 0));
     }
 
     private (int Size, string Reason) Recommend(

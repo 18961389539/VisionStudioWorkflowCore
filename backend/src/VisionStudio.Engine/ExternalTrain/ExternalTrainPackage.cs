@@ -221,7 +221,8 @@ public static class ExternalTrainPackage
                     {
                         try
                         {
-                            using var session = new Microsoft.ML.OnnxRuntime.InferenceSession(modelPath);
+                            var backend = AlgorithmPackageRegistry.Default.RequireBackend<IOnnxInferenceBackend>(AlgorithmPackageIds.Onnx);
+                            using var session = backend.LoadSession(modelPath, "cpu");
                             if (session.InputMetadata.Count < 1)
                                 throw new InvalidOperationException("ONNX model has no inputs.");
                             checks.Add("onnx-session");

@@ -36,6 +36,7 @@ public static partial class BuiltInNodeCatalog
         .Select(ParameterTierCatalog.Apply)
         .Select(ParameterPresetCatalog.Apply)
         .Select(NodeMaturityCatalog.Apply)
+        .Select(NodeContractCatalog.Apply)
         .ToArray();
 
     /// <summary>

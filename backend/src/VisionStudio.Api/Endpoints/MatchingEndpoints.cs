@@ -6,6 +6,7 @@ using OpenCvSharp;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Security;
 using VisionStudio.Algorithms;
+using VisionStudio.Algorithms.Contracts;
 
 namespace VisionStudio.Api.Endpoints;
 
@@ -109,12 +110,14 @@ public static class MatchingEndpoints
             LockedParameters: request.LockedParameters,
             Parameters: request.Parameters);
 
+        var autoTuneBackend = AlgorithmPackageRegistry.Default.RequireBackend<IMatchingAutoTuneBackend>(AlgorithmPackageIds.JlVision);
+        Cv2.ImEncode(".png", template, out var templatePng);
         var recommendation = BuiltInNodeTypes.Is(nodeType, BuiltInNodeTypes.MatchTemplate)
-            ? MatchingAutoTune.DetermineNcc(template, tuneRequest)
-            : MatchingAutoTune.DetermineShape(template, tuneRequest);
+            ? autoTuneBackend.DetermineNcc(templatePng, tuneRequest)
+            : autoTuneBackend.DetermineShape(templatePng, tuneRequest);
 
         var templateSha = Sha256(template);
-        var reportId = Sha256Text($"{MatchingAutoTune.Version}|{nodeType}|{templateSha}|{JsonSerializer.Serialize(request)}")[..16];
+        var reportId = Sha256Text($"{MatchingAutoTuneContract.Version}|{nodeType}|{templateSha}|{JsonSerializer.Serialize(request)}")[..16];
         var apply = new Dictionary<string, object?>(recommendation.ToNodeParameters(), StringComparer.OrdinalIgnoreCase)
         {
             ["autoTuneReportId"] = reportId
@@ -133,8 +136,8 @@ public static class MatchingEndpoints
             recommendation.Raw,
             apply,
             new MatchingAutoTuneProvenance(
-                MatchingAutoTune.Version,
-                MatchingAutoTune.NativeLibraryVersion,
+                MatchingAutoTuneContract.Version,
+                autoTuneBackend.NativeLibraryVersion,
                 templateSha,
                 template.Width,
                 template.Height,
@@ -167,8 +170,8 @@ public static class MatchingEndpoints
             throw new ApiValidationException("roi values must be finite.");
         if (Math.Abs(roi.AngleDeg) > 1e-9)
             throw new ApiValidationException("roi.angleDeg must be 0; pre-rotate the template into an axis-aligned crop before auto-tuning.");
-        if (roi.Width < MatchingAutoTune.MinTemplateSize || roi.Height < MatchingAutoTune.MinTemplateSize)
-            throw new ApiValidationException($"roi must be at least {MatchingAutoTune.MinTemplateSize}x{MatchingAutoTune.MinTemplateSize} px.");
+        if (roi.Width < MatchingAutoTuneContract.MinTemplateSize || roi.Height < MatchingAutoTuneContract.MinTemplateSize)
+            throw new ApiValidationException($"roi must be at least {MatchingAutoTuneContract.MinTemplateSize}x{MatchingAutoTuneContract.MinTemplateSize} px.");
 
         var x = (int)Math.Round(roi.X);
         var y = (int)Math.Round(roi.Y);

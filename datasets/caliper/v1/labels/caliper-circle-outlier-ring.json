@@ -1,0 +1,14 @@
+{
+  "sampleId": "caliper-circle-outlier-ring",
+  "condition": "defect",
+  "nodeType": "measure.caliperCircle",
+  "image": "images/caliper-circle-outlier-ring.png",
+  "groundTruth": {
+    "found": true,
+    "centerX": 319.6,
+    "centerY": 240.3,
+    "radius": 120.5,
+    "maxPositionErrorPx": 0.55,
+    "maxRadiusErrorPx": 0.5
+  }
+}

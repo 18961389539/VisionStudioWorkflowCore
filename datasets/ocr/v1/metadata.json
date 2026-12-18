@@ -1,0 +1,25 @@
+{
+  "datasetId": "ocr-v1",
+  "category": "ocr",
+  "version": "v1",
+  "title": "Industrial OCR Acceptance Dataset",
+  "description": "Evaluates character accuracy and full-line accuracy for PP-OCRv3 / OCR recognition nodes.",
+  "nodeTypes": [
+    "recognition.ppocr",
+    "recognition.ocr"
+  ],
+  "requiredConditions": [
+    "good",
+    "defect",
+    "boundary",
+    "illumination",
+    "blur",
+    "noise",
+    "scale",
+    "camera_lens"
+  ],
+  "metrics": [
+    "characterAccuracy",
+    "lineAccuracy"
+  ]
+}

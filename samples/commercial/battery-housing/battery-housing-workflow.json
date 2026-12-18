@@ -1,0 +1,270 @@
+{
+  "id": "battery-housing",
+  "name": "电池壳体检测",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "image.load",
+      "name": "读入工件图",
+      "position": {
+        "x": 40,
+        "y": 180
+      },
+      "parameters": {
+        "path": "samples/commercial/battery-housing/images/ok.png",
+        "pathMode": "file",
+        "colorMode": "gray"
+      }
+    },
+    {
+      "id": "threshold",
+      "type": "image.threshold",
+      "name": "分割前景",
+      "position": {
+        "x": 310,
+        "y": 180
+      },
+      "parameters": {
+        "mode": "manual",
+        "threshold": 80
+      }
+    },
+    {
+      "id": "blobs",
+      "type": "measure.blobs",
+      "name": "斑点测量",
+      "position": {
+        "x": 580,
+        "y": 180
+      },
+      "parameters": {
+        "mode": "all",
+        "minArea": 1000,
+        "threshold": 0,
+        "maxCount": 32
+      }
+    },
+    {
+      "id": "range-width",
+      "type": "value.range",
+      "name": "壳体宽度",
+      "position": {
+        "x": 850,
+        "y": 180
+      },
+      "parameters": {
+        "min": 390,
+        "max": 410
+      }
+    },
+    {
+      "id": "range-height",
+      "type": "value.range",
+      "name": "壳体高度",
+      "position": {
+        "x": 1120,
+        "y": 180
+      },
+      "parameters": {
+        "min": 230,
+        "max": 250
+      }
+    },
+    {
+      "id": "range-area",
+      "type": "value.range",
+      "name": "壳体面积",
+      "position": {
+        "x": 1390,
+        "y": 180
+      },
+      "parameters": {
+        "min": 95500,
+        "max": 96500
+      }
+    },
+    {
+      "id": "judge-1",
+      "type": "logic.boolean",
+      "name": "合并判定",
+      "position": {
+        "x": 1660,
+        "y": 180
+      },
+      "parameters": {
+        "op": "and"
+      }
+    },
+    {
+      "id": "judge",
+      "type": "logic.boolean",
+      "name": "合并判定",
+      "position": {
+        "x": 1930,
+        "y": 180
+      },
+      "parameters": {
+        "op": "and"
+      }
+    },
+    {
+      "id": "result",
+      "type": "flow.result",
+      "name": "放行判定",
+      "position": {
+        "x": 2200,
+        "y": 180
+      },
+      "parameters": {
+        "okLabel": "OK",
+        "ngLabel": "NG"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "c1",
+      "sourceNodeId": "load",
+      "sourcePort": "next",
+      "targetNodeId": "threshold",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c2",
+      "sourceNodeId": "threshold",
+      "sourcePort": "next",
+      "targetNodeId": "blobs",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c3",
+      "sourceNodeId": "blobs",
+      "sourcePort": "next",
+      "targetNodeId": "range-width",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c4",
+      "sourceNodeId": "range-width",
+      "sourcePort": "next",
+      "targetNodeId": "range-height",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c5",
+      "sourceNodeId": "range-height",
+      "sourcePort": "next",
+      "targetNodeId": "range-area",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c6",
+      "sourceNodeId": "range-area",
+      "sourcePort": "next",
+      "targetNodeId": "judge-1",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c7",
+      "sourceNodeId": "judge-1",
+      "sourcePort": "next",
+      "targetNodeId": "judge",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c8",
+      "sourceNodeId": "judge",
+      "sourcePort": "next",
+      "targetNodeId": "result",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d9",
+      "sourceNodeId": "load",
+      "sourcePort": "image",
+      "targetNodeId": "threshold",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "d10",
+      "sourceNodeId": "threshold",
+      "sourcePort": "image",
+      "targetNodeId": "blobs",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "d11",
+      "sourceNodeId": "blobs",
+      "sourcePort": "width",
+      "targetNodeId": "range-width",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "d12",
+      "sourceNodeId": "blobs",
+      "sourcePort": "height",
+      "targetNodeId": "range-height",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "d13",
+      "sourceNodeId": "blobs",
+      "sourcePort": "area",
+      "targetNodeId": "range-area",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "d14",
+      "sourceNodeId": "range-width",
+      "sourcePort": "pass",
+      "targetNodeId": "judge-1",
+      "targetPort": "a",
+      "kind": "data"
+    },
+    {
+      "id": "d15",
+      "sourceNodeId": "range-height",
+      "sourcePort": "pass",
+      "targetNodeId": "judge-1",
+      "targetPort": "b",
+      "kind": "data"
+    },
+    {
+      "id": "d16",
+      "sourceNodeId": "judge-1",
+      "sourcePort": "result",
+      "targetNodeId": "judge",
+      "targetPort": "a",
+      "kind": "data"
+    },
+    {
+      "id": "d17",
+      "sourceNodeId": "range-area",
+      "sourcePort": "pass",
+      "targetNodeId": "judge",
+      "targetPort": "b",
+      "kind": "data"
+    },
+    {
+      "id": "d18",
+      "sourceNodeId": "judge",
+      "sourcePort": "result",
+      "targetNodeId": "result",
+      "targetPort": "pass",
+      "kind": "data"
+    }
+  ]
+}

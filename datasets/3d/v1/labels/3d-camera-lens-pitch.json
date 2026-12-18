@@ -1,0 +1,17 @@
+{
+  "sampleId": "3d-camera-lens-pitch",
+  "condition": "camera_lens",
+  "nodeType": "image.depthScale",
+  "image": "images/3d-camera-lens-pitch.png",
+  "groundTruth": {
+    "mmPerCount": 0.005,
+    "mmPerPixel": 0.2,
+    "baseHeightMm": 8.0,
+    "expectedHeightMm": 6.0,
+    "expectedVolumeMm3": 1920.0,
+    "expectedMissingRate": 0.009909,
+    "maxHeightErrorMm": 0.15,
+    "maxVolumeErrorRatio": 0.05,
+    "maxMissingRate": 0.02
+  }
+}

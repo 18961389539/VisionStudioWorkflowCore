@@ -18,6 +18,8 @@ export const STORAGE_KEYS = {
   layout: 'layout',
   nodeCompact: 'node-compact',
   recentNodeTypes: 'recent-node-types',
+  editorPersona: 'editor-persona',
+  readOnlyRun: 'read-only-run',
   minimap: 'minimap',
   viewerPixelated: 'viewer-pixelated',
   toolboxCollapsed: 'toolbox-collapsed',

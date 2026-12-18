@@ -7,7 +7,9 @@ namespace VisionStudio.Engine.Diagnostics;
 /// <see cref="ActivitySource.StartActivity(string)"/> 返回 null，开销是几次静态判断，
 /// 不改变任何执行语义，也不引入 OpenTelemetry 依赖。
 ///
-/// 现场排障需要接 Jaeger/OTLP 时，在宿主侧注册监听即可：
+/// 现场排障需要接 Jaeger/OTLP 时，打开宿主配置 <c>OpenTelemetry:OtlpEnabled</c>。
+/// 宿主把本 Source 与 <c>VisionStudio.Observability</c> Meter 交给 OpenTelemetry SDK 导出。
+/// 不打开导出器时，进程内监听与 Prometheus 文本仍然可用。手动监听示例：
 /// <code>
 /// using var listener = new ActivityListener
 /// {

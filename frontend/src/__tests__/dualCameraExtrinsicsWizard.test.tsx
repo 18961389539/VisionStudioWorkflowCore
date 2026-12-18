@@ -74,8 +74,8 @@ const view: DualCameraSolveView = {
     supportingPairCount: 6, fitPairCount: 9, supportRatio: 6 / 9,
     minoritySupported: false, ambiguousSupport: true,
     clusters: [
-      { majority: true, minoritySolution: false, pairCount: 6, pairIndices: [0, 1, 2, 3, 4, 5], baseline: 200, internalTranslationRms: 0.1 },
-      { majority: false, minoritySolution: true, pairCount: 3, pairIndices: [6, 7, 8], baseline: 100, internalTranslationRms: 0.2 }
+      { majority: true, minoritySolution: false, pairCount: 6, pairIndices: [0, 1, 2, 3, 4, 5], baseline: 200, internalTranslationRms: 0.1, internalRotationRmsDeg: 0.05 },
+      { majority: false, minoritySolution: true, pairCount: 3, pairIndices: [6, 7, 8], baseline: 100, internalTranslationRms: 0.2, internalRotationRmsDeg: 0.1 }
     ],
     influences: [{
       index: 5, baseline: 96, baselineDelta: -4.2, translationRms: 1,

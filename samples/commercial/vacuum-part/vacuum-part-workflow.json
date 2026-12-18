@@ -1,0 +1,205 @@
+{
+  "id": "vacuum-part",
+  "name": "吸尘器零部件检测",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "image.load",
+      "name": "读入工件图",
+      "position": {
+        "x": 40,
+        "y": 180
+      },
+      "parameters": {
+        "path": "samples/commercial/vacuum-part/images/ok.png",
+        "pathMode": "file",
+        "colorMode": "gray"
+      }
+    },
+    {
+      "id": "threshold",
+      "type": "image.threshold",
+      "name": "分割前景",
+      "position": {
+        "x": 310,
+        "y": 180
+      },
+      "parameters": {
+        "mode": "manual",
+        "threshold": 80
+      }
+    },
+    {
+      "id": "blobs",
+      "type": "measure.blobs",
+      "name": "斑点测量",
+      "position": {
+        "x": 580,
+        "y": 180
+      },
+      "parameters": {
+        "mode": "all",
+        "minArea": 200,
+        "threshold": 0,
+        "maxCount": 32
+      }
+    },
+    {
+      "id": "range-count",
+      "type": "value.range",
+      "name": "轮毂加叶片",
+      "position": {
+        "x": 850,
+        "y": 180
+      },
+      "parameters": {
+        "min": 7,
+        "max": 7
+      }
+    },
+    {
+      "id": "range-width",
+      "type": "value.range",
+      "name": "轮毂宽度",
+      "position": {
+        "x": 1120,
+        "y": 180
+      },
+      "parameters": {
+        "min": 76,
+        "max": 84
+      }
+    },
+    {
+      "id": "judge",
+      "type": "logic.boolean",
+      "name": "合并判定",
+      "position": {
+        "x": 1390,
+        "y": 180
+      },
+      "parameters": {
+        "op": "and"
+      }
+    },
+    {
+      "id": "result",
+      "type": "flow.result",
+      "name": "放行判定",
+      "position": {
+        "x": 1660,
+        "y": 180
+      },
+      "parameters": {
+        "okLabel": "OK",
+        "ngLabel": "NG"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "c1",
+      "sourceNodeId": "load",
+      "sourcePort": "next",
+      "targetNodeId": "threshold",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c2",
+      "sourceNodeId": "threshold",
+      "sourcePort": "next",
+      "targetNodeId": "blobs",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c3",
+      "sourceNodeId": "blobs",
+      "sourcePort": "next",
+      "targetNodeId": "range-count",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c4",
+      "sourceNodeId": "range-count",
+      "sourcePort": "next",
+      "targetNodeId": "range-width",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c5",
+      "sourceNodeId": "range-width",
+      "sourcePort": "next",
+      "targetNodeId": "judge",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c6",
+      "sourceNodeId": "judge",
+      "sourcePort": "next",
+      "targetNodeId": "result",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d7",
+      "sourceNodeId": "load",
+      "sourcePort": "image",
+      "targetNodeId": "threshold",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "d8",
+      "sourceNodeId": "threshold",
+      "sourcePort": "image",
+      "targetNodeId": "blobs",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "d9",
+      "sourceNodeId": "blobs",
+      "sourcePort": "count",
+      "targetNodeId": "range-count",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "d10",
+      "sourceNodeId": "blobs",
+      "sourcePort": "width",
+      "targetNodeId": "range-width",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "d11",
+      "sourceNodeId": "range-count",
+      "sourcePort": "pass",
+      "targetNodeId": "judge",
+      "targetPort": "a",
+      "kind": "data"
+    },
+    {
+      "id": "d12",
+      "sourceNodeId": "range-width",
+      "sourcePort": "pass",
+      "targetNodeId": "judge",
+      "targetPort": "b",
+      "kind": "data"
+    },
+    {
+      "id": "d13",
+      "sourceNodeId": "judge",
+      "sourcePort": "result",
+      "targetNodeId": "result",
+      "targetPort": "pass",
+      "kind": "data"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "sampleId": "ocr-illumination-lowcontrast",
+  "condition": "illumination",
+  "nodeType": "recognition.ppocr",
+  "image": "images/ocr-illumination-lowcontrast.png",
+  "groundTruth": {
+    "expectedText": "LOT 20261204\nSN 007512\nSTATUS PASS",
+    "minCharAccuracy": 0.85,
+    "expectExactLine": false
+  }
+}

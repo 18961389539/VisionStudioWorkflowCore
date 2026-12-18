@@ -193,6 +193,16 @@ public sealed class Doc04P1ContractTests
             new() { ["point"] = VisionValue.Point(new(1, 1)), ["line"] = VisionValue.Line(new VisionLine2D(new(0, 0), new(10, 0))) },
             new { sourceFrame = "RobotBase", sourceUnit = "px", pixelUnitPolicy = "reject" }));
         Assert.Contains("pixelUnitPolicy", error.Message);
+
+        var defaultPolicyError = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new PointLineDistanceNode(),
+            new() { ["point"] = VisionValue.Point(new(1, 1)), ["line"] = VisionValue.Line(new VisionLine2D(new(0, 0), new(10, 0))) },
+            new { sourceFrame = "RobotBase" }));
+        Assert.Contains("pixelUnitPolicy", defaultPolicyError.Message);
+
+        var promotionError = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new PointLineDistanceNode(),
+            new() { ["point"] = VisionValue.Point(new(1, 1)), ["line"] = VisionValue.Line(new VisionLine2D(new(0, 0), new(10, 0))) },
+            new { sourceFrame = "Workpiece", sourceUnit = "mm" }));
+        Assert.Contains("physicalUnitRequiresProvenance", promotionError.Message);
     }
 
     [Fact]

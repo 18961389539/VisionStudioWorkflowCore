@@ -1,0 +1,17 @@
+{
+  "sampleId": "3d-good-step",
+  "condition": "good",
+  "nodeType": "image.depthScale",
+  "image": "images/3d-good-step.png",
+  "groundTruth": {
+    "mmPerCount": 0.01,
+    "mmPerPixel": 0.25,
+    "baseHeightMm": 10.0,
+    "expectedHeightMm": 5.0,
+    "expectedVolumeMm3": 2500.0,
+    "expectedMissingRate": 0.0,
+    "maxHeightErrorMm": 0.15,
+    "maxVolumeErrorRatio": 0.05,
+    "maxMissingRate": 0.02
+  }
+}

@@ -25,6 +25,7 @@ public sealed class ScriptWorkerOptions : WorkerPoolOptionsBase
         ExecutionTimeoutMs = 15_000;
         MaxWorkingSetMb = 1024;
         SharedMemoryRootPath = "data/script-workers/shared-memory";
+        RuntimeRootPath = "data/script-workers/runtime";
         JobObjectMemoryLimitMb = 1024;
     }
 
@@ -44,7 +45,9 @@ public sealed class ScriptWorkerOptions : WorkerPoolOptionsBase
         SharedMemoryRootPath = resolvedSharedRoot,
         SharedMemoryStaleMinutes = SharedMemoryStaleMinutes,
         JobObjectMemoryLimitMb = JobObjectMemoryLimitMb,
-        JobObjectCpuRatePercent = JobObjectCpuRatePercent
+        JobObjectCpuRatePercent = JobObjectCpuRatePercent,
+        MaxCpuTimeMs = MaxCpuTimeMs,
+        RuntimeRootPath = RuntimeRootPath
     };
 }
 
@@ -81,6 +84,7 @@ public sealed class ScriptWorkerSupervisor : IScriptExecutionBackend, IDisposabl
             Math.Max(1, _options.PoolSize),
             threshold,
             sharedRoot,
+            _options.ResolveRuntimeRoot(environment.ContentRootPath),
             _options.ToPoolOptions(sharedRoot),
             logger);
     }

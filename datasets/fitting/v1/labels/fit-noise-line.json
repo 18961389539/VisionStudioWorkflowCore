@@ -1,0 +1,13 @@
+{
+  "sampleId": "fit-noise-line",
+  "condition": "noise",
+  "nodeType": "measure.caliperLine",
+  "image": "images/fit-noise-line.png",
+  "groundTruth": {
+    "found": true,
+    "centerX": 320.0,
+    "centerY": 240.0,
+    "angleDeg": 0.0,
+    "maxGeometryErrorPx": 0.85
+  }
+}

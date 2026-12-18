@@ -1,0 +1,11 @@
+{
+  "sampleId": "caliper-scale-array-1280",
+  "condition": "scale",
+  "nodeType": "measure.caliperArray",
+  "image": "images/caliper-scale-array-1280.png",
+  "groundTruth": {
+    "found": true,
+    "width": 160.6,
+    "maxWidthErrorPx": 0.55
+  }
+}

@@ -10,6 +10,7 @@ import type {
   NodeFrameRule,
   NodeTransformFrameDeclaration,
   NodeCatalogItem,
+  ParameterPreset,
   NodeRunReport,
   VisionOverlay,
   PluginLoadInfo,
@@ -35,6 +36,7 @@ import type {
   ParameterTuningPreviewResult,
   VisionTransform2D,
   CalibrationWorkspaceRequest,
+  CalibrationScaleCheckPair,
   ProductionRuntimeStatus,
   ProductionSynchronizationGuardSnapshot,
   DiagnosticsSummary,
@@ -62,6 +64,8 @@ type B_NodeTransformFrameDeclaration = components['schemas']['NodeTransformFrame
 export type K_NodeTransformFrameDeclaration = Assert<KeysOf<NodeTransformFrameDeclaration> extends KeysOf<B_NodeTransformFrameDeclaration> ? true : false>;
 type B_NodeCatalogItem = components['schemas']['NodeCatalogItem'];
 export type K_NodeCatalogItem = Assert<KeysOf<NodeCatalogItem> extends KeysOf<B_NodeCatalogItem> ? true : false>;
+type B_ParameterPreset = components['schemas']['ParameterPreset'];
+export type K_ParameterPreset = Assert<KeysOf<ParameterPreset> extends KeysOf<B_ParameterPreset> ? true : false>;
 type B_NodeRunReport = components['schemas']['NodeRunReport'];
 export type K_NodeRunReport = Assert<KeysOf<NodeRunReport> extends KeysOf<B_NodeRunReport> ? true : false>;
 type B_VisionOverlay = components['schemas']['VisionOverlay'];
@@ -112,6 +116,8 @@ type B_VisionTransform2D = components['schemas']['VisionTransform2D'];
 export type K_VisionTransform2D = Assert<KeysOf<VisionTransform2D> extends KeysOf<B_VisionTransform2D> ? true : false>;
 type B_CalibrationWorkspaceRequest = components['schemas']['CalibrationWorkspaceRequest'];
 export type K_CalibrationWorkspaceRequest = Assert<KeysOf<CalibrationWorkspaceRequest> extends KeysOf<B_CalibrationWorkspaceRequest> ? true : false>;
+type B_CalibrationScaleCheckPair = components['schemas']['CalibrationScaleCheckPair'];
+export type K_CalibrationScaleCheckPair = Assert<KeysOf<CalibrationScaleCheckPair> extends KeysOf<B_CalibrationScaleCheckPair> ? true : false>;
 type B_ProductionRuntimeStatus = components['schemas']['ProductionRuntimeStatus'];
 export type K_ProductionRuntimeStatus = Assert<KeysOf<ProductionRuntimeStatus> extends KeysOf<B_ProductionRuntimeStatus> ? true : false>;
 type B_ProductionSynchronizationGuardSnapshot = components['schemas']['ProductionSynchronizationGuardSnapshot'];

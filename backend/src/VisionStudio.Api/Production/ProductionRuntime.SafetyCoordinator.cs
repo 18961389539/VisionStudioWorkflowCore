@@ -23,7 +23,8 @@ internal sealed record ProductionStationSharedServices(
     RuntimeWorkloadGate Workloads,
     SemaphoreSlim? ExecutionSlotGate,
     Action<ProductionStationResultSnapshot>? OnCycleCompleted,
-    ProductionSafetyLedgerRegistry? SafetyLedgers);
+    ProductionSafetyLedgerRegistry? SafetyLedgers,
+    RealtimeResourcePolicy HostRealtime);
 
 /// <summary>
 /// Owns one production station's persisted device-action safety state machine (intent registration,

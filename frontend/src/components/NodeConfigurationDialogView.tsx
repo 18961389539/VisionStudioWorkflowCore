@@ -9,7 +9,7 @@ import type { Node } from '@xyflow/react';
 import { Alert, Button, Collapse, InputNumber, Popconfirm, Segmented, Select, Space, Tag, Tooltip } from 'antd';
 import type { VisionRoi, PortDescriptor, NodeCatalogItem } from '../domain/types';
 import NodeDescription from './NodeDescription';
-import NodeUsageHints from './NodeUsageHints';
+import NodeGuideView from './NodeGuideView';
 import MetrologyObjectEditor from './MetrologyObjectEditor';
 import ImageViewer from './ImageViewer';
 import PropertyPanel from './PropertyPanel';
@@ -75,7 +75,7 @@ function PortTable({ ports, input, switchOutputs, focusPort, focusTick }: {
   </table></div>;
 }
 
-export function NodeConfigurationDetails({ model, focusPort, catalog }: {
+export function NodeConfigurationDetails({ model, focusPort }: {
   model: NodeConfigurationView;
   focusPort?: { name: string; tick: number };
   catalog?: NodeCatalogItem[];
@@ -85,7 +85,7 @@ export function NodeConfigurationDetails({ model, focusPort, catalog }: {
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   return <div className="node-info">
     <NodeDescription text={catalogItem.description ?? undefined} />
-    <NodeUsageHints type={catalogItem.type} catalog={catalog} />
+    <NodeGuideView item={catalogItem} nodeSchemaVersion={typeof (model.node.data as { schemaVersion?: unknown }).schemaVersion === 'number' ? (model.node.data as { schemaVersion?: number }).schemaVersion : undefined} />
     <h3>{text('输入端口', 'Input ports')}</h3><PortTable ports={catalogItem.inputs} input focusPort={focusPort?.name} focusTick={focusPort?.tick} />
     <h3>{text('输出端口', 'Output ports')}</h3><PortTable ports={withSwitchPorts(catalogItem, draft).outputs} switchOutputs={catalogItem.type === 'flow.switch'} />
     {catalogItem.parameters.some((parameter) => !parameter.internal) && <>

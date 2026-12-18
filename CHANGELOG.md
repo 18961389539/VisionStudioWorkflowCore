@@ -14,6 +14,30 @@
 
 ### 新增
 
+- **统一坐标契约**：所有坐标值统一携带 `x/y/z/frame/unit/timestamp/valid/uncertainty{sigmaX,sigmaY,sigmaZ}`；
+  坐标系名称、单位、原点定义、轴方向与左/右手约定由 `VisionFrameContract` 定义一次，不再靠口头约定。
+  `coordinate.point` / `coordinate.point3D` / `coordinate.pose` 新增时间戳（ISO-8601 UTC）、有效性、
+  1σ 不确定度与可选坐标系定义 JSON 参数，并输出 `coordinateJson` / `frameContractJson`；
+  坐标系间变换保留时间戳与有效性，并按变换 Jacobian 传播位置不确定度。`VisionRobotTarget2D`
+  也携带同一组元数据，OpenAPI 中这些后加字段保持可选。
+  **升级注意**：新增字段均为可选且有默认值，现有工作流与已编译插件无需改动；
+  时间戳必须写 UTC（`Z` 或 `+00:00`），`valid=false` 只做标记，几何消费方需显式拒绝。
+
+- **商业化工序示例**：`samples/commercial/` 提供 10 条可导入的完整工序（电子元件尺寸、注塑外观、五金缺陷、螺纹、胶路、吸尘器零部件、电池壳体、连接器、条码/OCR 追溯、多相机联合），每条带合成图像、参数说明、节点连接、预期结果、耗时预算、错误样本和现场注意事项。图像是与窗口对齐的合成件，不是产线照片。`CommercialRecipeTests` 会实际跑通合格件和错误件。
+- **插件安全与生命周期加固**：插件安装与运行时加载共用同一份 DLL SHA-256 白名单
+  （`data/plugin-trust/allowed-assemblies.json`，管理接口 `/api/plugin-assembly-allowlist` 增删改；
+  `PluginPackages:RequireAssemblyAllowlist=true` 时对未登记 id 一律拒绝，默认 false 只约束已登记插件）。
+  安装包元数据新增安装人（`InstalledBy`）与来源文件，安装接口从登录身份记录操作者；
+  `.vspkg` 支持并交叉校验 `manifest.sha256` / `signature.sig` / `compatibility.json`，
+  `plugin.deps.json` / `plugin.runtimeconfig.json` 存在时必须为合法 JSON，Packager 自动产出这些附加清单。
+- **Plugin Worker 沙箱与资源预算**：每个 Worker 使用独立运行目录作为工作目录，默认剥离凭据类环境变量、
+  默认拒绝网络地址；路径白名单只含插件包目录、运行目录与共享内存目录，额外放行由
+  `PluginWorkers:SandboxAllowedRoots` / `SandboxAllowedHosts` 显式配置。新增单次执行托管分配上限
+  （`MaxAllocatedBytesPerExecution`）、输出图像像素/字节与条目数预算，Windows Job Object 增加累计
+  CPU 时间上限（`MaxCpuTimeMs`）。被取消或越预算的执行不再回传成功结果。
+  运行状态/性能画像新增累计调用次数、失败次数与总耗时（滚动窗口 reset 不清零）。
+  **升级注意**：现有包无需附加清单即可继续使用；开启白名单前必须先登记对应 DLL 哈希。
+  插件若依赖"工作目录=宿主根目录"或任意网络/文件访问，需显式配置放行根目录/主机，否则会报沙箱拒绝。
 - **条码质量分级补全 FPD/GN 与完整分级输出（`recognition.barcodeQuality`）**：新增网格不均匀性
   （GN：扫描线灰度中点穿越拟合均匀网格后取模块中心最大偏移/节距，阈值 A≤0.38 / B≤0.50 / C≤0.63 / D≤0.75）
   与固定图形损伤（FPD：`symbolType=auto/qr/dataMatrix` 按 QR 定位图形/时钟轨或 DataMatrix L 边/时钟轨的

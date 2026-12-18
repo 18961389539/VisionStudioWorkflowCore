@@ -9,6 +9,7 @@ export const portNamesWZ: Record<string, string> = {
  workspaceChecked: '已校验工作空间',
   "writeOutcome": "写入结果",
   worldPose: '平面位姿',
+  worldFrameContractJson: '世界坐标系定义 JSON',
   widthMean: '平均宽度',
  widthMin: '最小宽度',
  widthMax: '最大宽度',

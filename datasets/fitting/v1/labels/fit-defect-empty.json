@@ -1,0 +1,9 @@
+{
+  "sampleId": "fit-defect-empty",
+  "condition": "defect",
+  "nodeType": "feature.ellipse",
+  "image": "images/fit-defect-empty.png",
+  "groundTruth": {
+    "found": false
+  }
+}

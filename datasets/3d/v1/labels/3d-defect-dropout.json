@@ -1,0 +1,17 @@
+{
+  "sampleId": "3d-defect-dropout",
+  "condition": "defect",
+  "nodeType": "image.depthScale",
+  "image": "images/3d-defect-dropout.png",
+  "groundTruth": {
+    "mmPerCount": 0.01,
+    "mmPerPixel": 0.25,
+    "baseHeightMm": 10.0,
+    "expectedHeightMm": 5.0,
+    "expectedVolumeMm3": 2500.0,
+    "expectedMissingRate": 0.2,
+    "maxHeightErrorMm": 0.2,
+    "maxVolumeErrorRatio": 0.1,
+    "maxMissingRate": 0.25
+  }
+}

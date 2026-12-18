@@ -1,7 +1,12 @@
 <Solution>
   <Folder Name="/Backend/">
     <Project Path="backend/src/VisionStudio.Abstractions/VisionStudio.Abstractions.csproj" />
-    <Project Path="backend/src/VisionStudio.Algorithms/VisionStudio.Algorithms.csproj" />
+    <Project Path="backend/src/VisionStudio.Algorithms.Contracts/VisionStudio.Algorithms.Contracts.csproj" />
+    <Project Path="backend/src/VisionStudio.Algorithms.JLVision/VisionStudio.Algorithms.JLVision.csproj" />
+    <Project Path="backend/src/VisionStudio.Algorithms.Ocr/VisionStudio.Algorithms.Ocr.csproj" />
+    <Project Path="backend/src/VisionStudio.Algorithms.Onnx/VisionStudio.Algorithms.Onnx.csproj" />
+    <Project Path="backend/src/VisionStudio.Algorithms.OpenCv/VisionStudio.Algorithms.OpenCv.csproj" />
+    <Project Path="backend/src/VisionStudio.Algorithms.ThreeD/VisionStudio.Algorithms.ThreeD.csproj" />
     <Project Path="backend/src/VisionStudio.Api/VisionStudio.Api.csproj" />
     <Project Path="backend/src/VisionStudio.Benchmark.Cli/VisionStudio.Benchmark.Cli.csproj" />
     <Project Path="backend/src/VisionStudio.Camera.Basler/VisionStudio.Camera.Basler.csproj" />
@@ -10,6 +15,7 @@
     <Project Path="backend/src/VisionStudio.Engine/VisionStudio.Engine.csproj" />
     <Project Path="backend/src/VisionStudio.Hardware.Abstractions/VisionStudio.Hardware.Abstractions.csproj" />
     <Project Path="backend/src/VisionStudio.Imaging/VisionStudio.Imaging.csproj" />
+    <Project Path="backend/src/VisionStudio.OfflineTool/VisionStudio.OfflineTool.csproj" />
     <Project Path="backend/src/VisionStudio.Plugin.Packager/VisionStudio.Plugin.Packager.csproj" />
     <Project Path="backend/src/VisionStudio.Plugin.PpOcr/VisionStudio.Plugin.PpOcr.csproj" />
     <Project Path="backend/src/VisionStudio.Plugin.Sample/VisionStudio.Plugin.Sample.csproj" />

@@ -244,7 +244,18 @@ def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
     algo_reads: set[str] = set()
     # 算法层已独立为 VisionStudio.Algorithms 程序集（2026-11-25），并保留 Engine 侧的
     # JLVisionMatching 节点实现：两边都要覆盖，否则"算法读了未声明参数"会漏检。
-    algo_sources = list((ctx.root / "backend/src/VisionStudio.Algorithms").glob("*.cs")) + matching_files
+    algo_sources = [
+        p
+        for rel in (
+            "backend/src/VisionStudio.Algorithms.Contracts",
+            "backend/src/VisionStudio.Algorithms.OpenCv",
+            "backend/src/VisionStudio.Algorithms.JLVision",
+            "backend/src/VisionStudio.Algorithms.Onnx",
+            "backend/src/VisionStudio.Algorithms.Ocr",
+            "backend/src/VisionStudio.Algorithms.ThreeD",
+        )
+        for p in (ctx.root / rel).glob("*.cs")
+    ] + matching_files
     for algo_path in sorted(algo_sources):
         algo_reads |= set(re.findall(r'node\.Get\w+\(\s*"([^"]+)"', algo_path.read_text(encoding="utf-8")))
     all_declared = set().union(*declared_parameters.values()) if declared_parameters else set()
@@ -495,8 +506,13 @@ def audit_opencv_node_calls(ctx: AuditContext) -> None:
             ctx.fail(f"OpenCV DNN dependency remains in node: {source.name}")
 
     ctx.ok("OpenCV node direct-call guard: no non-exempt algorithm calls")
-    algorithm_project = ctx.read_safe("backend/src/VisionStudio.Engine/VisionStudio.Engine.csproj")
-    for package in ["JLVisionLib", "Microsoft.ML.OnnxRuntime"]:
-        if f'Include="{package}"' not in algorithm_project:
-            ctx.fail(f"Missing algorithm backend dependency: {package}")
-    ctx.ok("JLVision + ONNX Runtime dependencies present; OpenCV remains available inside the algorithm layer")
+    jl_project = ctx.read_safe("backend/src/VisionStudio.Algorithms.JLVision/VisionStudio.Algorithms.JLVision.csproj")
+    onnx_project = ctx.read_safe("backend/src/VisionStudio.Algorithms.Onnx/VisionStudio.Algorithms.Onnx.csproj")
+    ocr_project = ctx.read_safe("backend/src/VisionStudio.Algorithms.Ocr/VisionStudio.Algorithms.Ocr.csproj")
+    if 'Include="JLVisionLib"' not in jl_project:
+        ctx.fail("Missing algorithm backend dependency: JLVisionLib in VisionStudio.Algorithms.JLVision")
+    if 'Include="Microsoft.ML.OnnxRuntime"' not in onnx_project:
+        ctx.fail("Missing algorithm backend dependency: Microsoft.ML.OnnxRuntime in VisionStudio.Algorithms.Onnx")
+    if 'Include="TesseractOCR"' not in ocr_project:
+        ctx.fail("Missing algorithm backend dependency: TesseractOCR in VisionStudio.Algorithms.Ocr")
+    ctx.ok("JLVision + ONNX Runtime + Tesseract dependencies isolated to their split algorithm packages")

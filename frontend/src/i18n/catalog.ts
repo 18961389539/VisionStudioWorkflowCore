@@ -26,6 +26,21 @@ export type CatalogLocaleData = {
 };
 
 let data: CatalogLocaleData | undefined;
+const sourceDisplayNames = new Map<string, string>();
+
+/** 记住本地化之前的目录英文名，供中文界面按英文名搜索。已记录的不再覆盖。 */
+export function rememberSourceDisplayName(type: string, name: string) {
+  if (name && !sourceDisplayNames.has(type)) sourceDisplayNames.set(type, name);
+}
+
+export function sourceDisplayName(type: string): string | undefined {
+  return sourceDisplayNames.get(type);
+}
+
+/** 已安装的中文节点名。英文界面在词表加载后也能按中文名搜索。 */
+export function installedNodeName(type: string): string | undefined {
+  return data?.nodeNames[type];
+}
 
 /** 由 catalog.zh.ts 在模块求值时调用；重复加载（测试 / HMR）以最后一次为准。 */
 export function installCatalogData(next: CatalogLocaleData) {
@@ -77,6 +92,7 @@ export function canonicalParameterGroup(group?: string | null): string {
 /** Localize a backend catalog for the active language. English keeps backend labels unless a port has a unit or measurement qualifier.
  *  `lang` defaults to Chinese so pre-existing single-argument call sites keep compiling. */
 export function localizeCatalog(items: NodeCatalogItem[], lang: Lang = 'zh'): NodeCatalogItem[] {
+  for (const item of items) rememberSourceDisplayName(item.type, item.displayName);
   if (lang === 'en') return items.map((item) => item.type === 'measure.thread'
     ? { ...item, outputs: item.outputs.map((port) => threadOutputLabels[port.name]
       ? { ...port, label: threadOutputLabels[port.name].en }

@@ -30,7 +30,8 @@ public static class CameraFeatureProfileEndpoints
         {
             production.EnsureDependencyMutationAllowed("camera", id);
             return Results.Ok(await cameras.ApplyCommissioningProfileAsync(id, request, ct));
-        }).Produces<CameraCommissioningApplyResult>().RequireEngineer("camera.commissioning.apply", "camera");
+        }).Produces<CameraCommissioningApplyResult>().RequireDeviceEdit("camera.commissioning.apply", "camera")
+          .WithCriticalAction(CriticalActionCatalog.CameraParameters);
 
         app.MapPut("/api/cameras/{id}/features/{key}", async (
             string id, string key, CameraFeatureValueRequest request, CameraManager cameras, ProductionRuntimeService production, CancellationToken ct) =>
@@ -39,7 +40,8 @@ public static class CameraFeatureProfileEndpoints
             production.EnsureDependencyMutationAllowed("camera", id);
             await cameras.SetFeatureAsync(id, key, request.Value, ct);
             return Results.Ok(new CameraFeatureUpdateResponse(id, key, request.Value, cameras.GetCommissioningProfileHash(id)));
-        }).Produces<CameraFeatureUpdateResponse>().RequireEngineer("camera.feature.update", "camera");
+        }).Produces<CameraFeatureUpdateResponse>().RequireDeviceEdit("camera.feature.update", "camera")
+          .WithCriticalAction(CriticalActionCatalog.CameraParameters);
 
         app.MapGet("/api/camera-feature-profiles", async (string? driver, CameraFeatureProfileStore store, CancellationToken ct) =>
             Results.Ok(await store.ListAsync(driver, ct)))
@@ -57,13 +59,15 @@ public static class CameraFeatureProfileEndpoints
             var camera = cameras.Get(request.CameraId);
             var profile = await cameras.ReadCommissioningProfileAsync(request.CameraId, ct);
             return Results.Ok(await store.UpsertAsync(request.Id, request.Name, camera.Driver, profile, request.CameraId, ct));
-        }).Produces<CameraFeatureProfileRecord>().RequireEngineer("camera.profile.capture", "camera-profile");
+        }).Produces<CameraFeatureProfileRecord>().RequireDeviceEdit("camera.profile.capture", "camera-profile")
+          .WithCriticalAction(CriticalActionCatalog.CameraParameters);
 
         app.MapPost("/api/camera-feature-profiles/import", async (
             CameraFeatureProfileImportRequest request, CameraFeatureProfileStore store, CancellationToken ct) =>
             Results.Ok(await store.UpsertAsync(request.Id, request.Name, request.Driver, request.Profile, request.SourceCameraId, ct)))
             .Produces<CameraFeatureProfileRecord>()
-            .RequireEngineer("camera.profile.import", "camera-profile");
+            .RequireDeviceEdit("camera.profile.import", "camera-profile")
+            .WithCriticalAction(CriticalActionCatalog.CameraParameters);
 
         app.MapPost("/api/camera-feature-profiles/{profileId}/apply/{cameraId}", async (
             string profileId, string cameraId, CameraFeatureProfileStore store, CameraManager cameras, ProductionRuntimeService production, CancellationToken ct) =>
@@ -75,13 +79,15 @@ public static class CameraFeatureProfileEndpoints
                 throw new ApiConflictException($"Profile '{profileId}' targets driver '{saved.Driver}' but camera '{cameraId}' uses '{camera.Driver}'.");
             var result = await cameras.ApplyCommissioningProfileAsync(cameraId, saved.Profile, ct);
             return Results.Ok(new CameraFeatureProfileApplyResponse(saved, result));
-        }).Produces<CameraFeatureProfileApplyResponse>().RequireEngineer("camera.profile.apply", "camera-profile");
+        }).Produces<CameraFeatureProfileApplyResponse>().RequireDeviceEdit("camera.profile.apply", "camera-profile")
+          .WithCriticalAction(CriticalActionCatalog.CameraParameters);
 
         app.MapDelete("/api/camera-feature-profiles/{id}", async (string id, CameraFeatureProfileStore store, CancellationToken ct) =>
         {
             await store.DeleteAsync(id, ct);
             return Results.NoContent();
-        }).RequireEngineer("camera.profile.delete", "camera-profile");
+        }).RequireDeviceEdit("camera.profile.delete", "camera-profile")
+          .WithCriticalAction(CriticalActionCatalog.CameraParameters);
 
         return app;
     }

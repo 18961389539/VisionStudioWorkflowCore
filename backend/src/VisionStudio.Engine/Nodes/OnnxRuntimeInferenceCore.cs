@@ -1,5 +1,3 @@
-using Microsoft.ML.OnnxRuntime;
-using Microsoft.ML.OnnxRuntime.Tensors;
 using OpenCvSharp;
 using VisionStudio.Algorithms;
 
@@ -7,84 +5,27 @@ namespace VisionStudio.Engine.Nodes;
 
 internal sealed class OnnxModelSession : IDisposable
 {
-    private sealed class CachedSession : IDisposable
-    {
-        public CachedSession(InferenceSession session, string provider, string? fallbackReason)
-        {
-            Session = session; Provider = provider; FallbackReason = fallbackReason;
-        }
-        public InferenceSession Session { get; }
-        public string Provider { get; }
-        public string? FallbackReason { get; }
-        public void Dispose() => Session.Dispose();
-    }
-
-    private readonly JLVisionModelCache.Lease _lease;
-    public InferenceSession Session { get; }
-    public DenseTensor<float>? Input { get; set; }
-    public string ExecutionProvider { get; }
-    public string? ProviderFallbackReason { get; }
-    public string ModelPath { get; }
-    public string ModelSha256 { get; }
-    public long ModelSizeBytes { get; }
-    public DateTime ModelLastWriteUtc { get; }
+    public IOnnxSessionHandle Handle { get; }
+    public OnnxPreparedTensor? Input { get; set; }
+    public string ExecutionProvider => Handle.ExecutionProvider;
+    public string? ProviderFallbackReason => Handle.ProviderFallbackReason;
+    public string ModelPath => Handle.ModelPath;
+    public string ModelSha256 => Handle.ModelSha256;
+    public long ModelSizeBytes => Handle.ModelSizeBytes;
+    public DateTime ModelLastWriteUtc => Handle.ModelLastWriteUtc;
+    public IReadOnlyDictionary<string, OnnxTensorMetadata> InputMetadata => Handle.InputMetadata;
+    public IReadOnlyDictionary<string, OnnxTensorMetadata> OutputMetadata => Handle.OutputMetadata;
+    public OnnxModelMetadataInfo ModelMetadata => Handle.ModelMetadata;
 
     public OnnxModelSession(string path, string executionProvider = "cpu")
     {
-        ModelPath = path;
-        var file = new FileInfo(path);
-        ModelSizeBytes = file.Length;
-        ModelLastWriteUtc = file.LastWriteTimeUtc;
-        using var stream = File.OpenRead(file.FullName);
-        ModelSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
-        var provider = string.IsNullOrWhiteSpace(executionProvider) ? "cpu" : executionProvider.Trim().ToLowerInvariant();
-        // Metadata alone cannot distinguish an in-place replacement that preserves length and
-        // LastWriteTimeUtc. Bind the cached native session to the bytes that were actually loaded,
-        // and to the requested execution provider so CPU/GPU sessions never alias.
-        _lease = JLVisionModelCache.Acquire(
-            $"onnx:{file.FullName}:{file.Length}:{file.LastWriteTimeUtc.Ticks}:{ModelSha256}:provider={provider}",
-            () => CreateCachedSession(path, provider));
-        var cached = (CachedSession)_lease.Model;
-        Session = cached.Session;
-        ExecutionProvider = cached.Provider;
-        ProviderFallbackReason = cached.FallbackReason;
+        var backend = AlgorithmPackageRegistry.Default.RequireBackend<IOnnxInferenceBackend>(AlgorithmPackageIds.Onnx);
+        Handle = backend.LoadSession(path, executionProvider);
     }
 
-    private static CachedSession CreateCachedSession(string path, string requested)
-    {
-        if (requested == "cpu") return new CachedSession(new InferenceSession(path), "cpu", null);
-        var candidates = requested == "auto" ? new[] { "cuda", "dml", "cpu" } : new[] { requested };
-        var errors = new List<string>();
-        foreach (var candidate in candidates)
-        {
-            if (candidate == "cpu")
-                return new CachedSession(new InferenceSession(path), "cpu", requested == "auto" && errors.Count > 0 ? string.Join("; ", errors) : null);
-            var options = new SessionOptions();
-            try
-            {
-                if (candidate == "cuda") options.AppendExecutionProvider_CUDA(0);
-                else if (candidate == "dml") options.AppendExecutionProvider_DML(0);
-                else throw new InvalidOperationException($"unknown provider '{candidate}'");
-                var session = new InferenceSession(path, options);
-                options.Dispose();
-                return new CachedSession(session, candidate, null);
-            }
-            catch (Exception ex)
-            {
-                options.Dispose();
-                errors.Add($"{candidate}: {ex.Message}");
-                if (requested != "auto") break;
-            }
-        }
-        if (requested == "auto")
-            return new CachedSession(new InferenceSession(path), "cpu", string.Join("; ", errors));
-        throw new InvalidOperationException(
-            $"[execution-provider-unavailable] Execution provider '{requested}' is not available in this ONNX Runtime build ({string.Join("; ", errors)}). Use an ONNX Runtime package that ships that provider, or select cpu/auto.");
-    }
-
-    public void Dispose() { Input = null; _lease.Dispose(); }
+    public void Dispose() { Input = null; Handle.Dispose(); }
 }
-internal sealed record OnnxPreparedInput(DenseTensor<float> Tensor) : IDisposable { public void Dispose() { } }
+internal sealed record OnnxPreparedInput(OnnxPreparedTensor Tensor) : IDisposable { public void Dispose() { } }
 internal sealed record OnnxOutputTensor(float[] Values, int[] Dimensions, string Name) : IDisposable { public void Dispose() { } }
 
 /// <summary>ONNX Runtime inference. Image normalization preserves BGR/RGB, means and NCHW node contracts.</summary>
@@ -122,7 +63,9 @@ internal static class OnnxInferenceHelpers
         if (!File.Exists(resolved))
             throw DetectionReasons.Error(DetectionReasons.ModelNotFound, $"ONNX model '{resolved}' does not exist.");
         try { return new OnnxModelSession(resolved, executionProvider); }
-        catch (InvalidOperationException ex) when (ex.Message.StartsWith("[execution-provider-unavailable]", StringComparison.Ordinal)) { throw; }
+        catch (InvalidOperationException ex) when (
+            ex.Message.StartsWith("[execution-provider-unavailable]", StringComparison.Ordinal) ||
+            ex.Message.StartsWith("[algorithm-", StringComparison.Ordinal)) { throw; }
         catch (Exception ex) { throw DetectionReasons.Error(DetectionReasons.ModelLoadFailed, $"Could not load ONNX model '{resolved}': {ex.Message}"); }
     }
 
@@ -137,8 +80,8 @@ internal static class OnnxInferenceHelpers
         var channelsLast = layout == "nhwc";
         var values = new float[checked(3 * width * height)];
         NormalizeInto(values, 0, source, width, height, node, letterbox, swapRB, channelsLast, padValue);
-        var tensor = new DenseTensor<float>(values, channelsLast ? new[] { 1, height, width, 3 } : new[] { 1, 3, height, width });
-        RequireSingleInput(net);
+        var (inputName, _) = RequireSingleInput(net);
+        var tensor = new OnnxPreparedTensor(values, channelsLast ? [1, height, width, 3] : [1, 3, height, width], inputName);
         net.Input = tensor;
         return (new(tensor), node.GetString("outputName", string.Empty).Trim(), width, height);
     }
@@ -147,7 +90,7 @@ internal static class OnnxInferenceHelpers
     public static bool SupportsBatch(OnnxModelSession net, int count)
     {
         if (count < 2) return false;
-        var metadata = net.Session.InputMetadata;
+        var metadata = net.InputMetadata;
         if (metadata.Count != 1) return false;
         var dimensions = metadata.Single().Value.Dimensions;
         return dimensions.Length == 4 && (dimensions[0] <= 0 || dimensions[0] == count);
@@ -166,8 +109,8 @@ internal static class OnnxInferenceHelpers
         var values = new float[checked(sources.Count * viewLength)];
         for (var index = 0; index < sources.Count; index++)
             NormalizeInto(values, index * viewLength, sources[index], width, height, node);
-        var tensor = new DenseTensor<float>(values, new[] { sources.Count, 3, height, width });
-        RequireSingleInput(net);
+        var (inputName, _) = RequireSingleInput(net);
+        var tensor = new OnnxPreparedTensor(values, [sources.Count, 3, height, width], inputName);
         net.Input = tensor;
         return new(tensor);
     }
@@ -200,9 +143,9 @@ internal static class OnnxInferenceHelpers
         return new LetterboxMapping(sourceWidth, sourceHeight, mapWidth, mapHeight, letterbox: true);
     }
 
-    public static KeyValuePair<string, NodeMetadata> RequireSingleInput(OnnxModelSession net)
+    public static KeyValuePair<string, OnnxTensorMetadata> RequireSingleInput(OnnxModelSession net)
     {
-        var inputs = net.Session.InputMetadata;
+        var inputs = net.InputMetadata;
         if (inputs.Count != 1) throw new InvalidOperationException("Image inference requires a model with exactly one input tensor.");
         return inputs.Single();
     }
@@ -293,37 +236,10 @@ internal static class OnnxInferenceHelpers
     /// </summary>
     public static OnnxOutputTensor[] ForwardOutputs(OnnxModelSession net, IReadOnlyList<string>? outputNames, string modelPath, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         if (net.Input is null) throw new InvalidOperationException("ONNX image input has not been prepared.");
-        var name = net.Session.InputMetadata.Keys.Single();
-        string[] requested;
-        if (outputNames is null || outputNames.Count == 0)
-            requested = net.Session.OutputMetadata.Keys.ToArray();
-        else
-        {
-            requested = outputNames.Select(n => n.Trim()).Where(n => n.Length > 0).ToArray();
-            if (requested.Length == 0) requested = net.Session.OutputMetadata.Keys.ToArray();
-            foreach (var output in requested)
-                if (!net.Session.OutputMetadata.ContainsKey(output))
-                    throw new InvalidOperationException($"ONNX output '{output}' does not exist.");
-        }
-        if (requested.Length == 0) throw new InvalidOperationException("ONNX model has no outputs.");
-        using var options = new RunOptions();
-        using var cancellation = cancellationToken.Register(() => options.Terminate = true);
-        try
-        {
-            using var result = net.Session.Run(new[] { NamedOnnxValue.CreateFromTensor(name, net.Input) }, requested, options);
-            var list = new OnnxOutputTensor[requested.Length];
-            for (var i = 0; i < requested.Length; i++)
-            {
-                var tensor = result[i].AsTensor<float>();
-                list[i] = new(tensor.ToArray(), tensor.Dimensions.ToArray(), result[i].Name);
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            return list;
-        }
-        catch (Exception) when (cancellationToken.IsCancellationRequested) { throw new OperationCanceledException(cancellationToken); }
-        catch (Exception ex) { throw new InvalidOperationException($"ONNX model '{modelPath}' inference failed: {ex.Message}", ex); }
+        var backend = AlgorithmPackageRegistry.Default.RequireBackend<IOnnxInferenceBackend>(AlgorithmPackageIds.Onnx);
+        var raw = backend.RunInference(net.Handle, net.Input, outputNames, modelPath, cancellationToken);
+        return raw.Select(x => new OnnxOutputTensor(x.Values, x.Dimensions, x.Name)).ToArray();
     }
     public static float[] ReadFloatTensor(OnnxOutputTensor tensor, string contract)
     {

@@ -58,6 +58,8 @@ app.UseAuthentication();
 app.UseMiddleware<CookieCsrfMiddleware>();
 app.UseMiddleware<RuntimeOnlyMiddleware>();
 app.UseAuthorization();
+// 关键操作闸门（2026-12-18）：认证/授权之后、端点之前——二次确认/审批要读用户身份与端点元数据。
+app.UseMiddleware<CriticalActionMiddleware>();
 
 // OpenAPI 是完整攻击面清单：Development 保留匿名（导出/契约对账依赖），生产要求管理员。
 var openApi = app.MapOpenApi();

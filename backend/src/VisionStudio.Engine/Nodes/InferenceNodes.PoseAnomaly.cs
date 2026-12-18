@@ -520,7 +520,7 @@ var source = context.RequireImage("image").Mat;
 
     private static string ValidateAnomalyMetadata(OnnxModelSession net, string[]? requested, string scoreOutputName, string mapOutputName, string mapLayout)
     {
-        var metadata = net.Session.OutputMetadata;
+        var metadata = net.OutputMetadata;
         if (metadata.Count == 0) throw new InvalidOperationException("Anomaly model exposes no outputs.");
         var names = requested ?? metadata.Keys.ToArray();
         if (names.Length is < 1 or > 2)

@@ -9,8 +9,9 @@ public static class CalibrationEndpoints
     {
         // 标定与内参发布直接改写所有产品的测量基准（2026-12-01）：此前这些端点没有任何显式授权，
         // 只落在 fallback「任意已认证用户」上——任何一个 Operator 账号都能发布或回滚标定版本。
-        // 收紧到 Engineer 及以上，与生产控制（StationControl）同级。
-        var api = app.MapGroup(string.Empty).RequireAuthorization(SecurityPolicies.Engineer);
+        // 2026-12-18 权限细化：标定域收紧到视觉工程师（VisionEdit，旧 Engineer 账号兼容）；
+        // 资产级变更再叠关键操作二次确认（calibration.modify）。
+        var api = app.MapGroup(string.Empty).RequireAuthorization(SecurityPolicies.VisionEdit);
         api.MapGet("/api/calibration/providers", (IEnumerable<ICalibrationPointProvider> providers) =>
             Results.Ok(providers.Select(x => x.Descriptor))).Produces<IReadOnlyList<CalibrationProviderDescriptor>>();
 
@@ -45,7 +46,8 @@ public static class CalibrationEndpoints
             Results.Ok(await store.ListAsync(ct))).Produces<IReadOnlyList<CalibrationAssetDescriptor>>();
 
         api.MapPost("/api/calibrations", async (CreateCalibrationAssetRequest request, CalibrationAssetStore store, CancellationToken ct) =>
-            Results.Ok(await store.CreateAsync(request, ct))).RequireEngineer("calibration.create", "calibration")
+            Results.Ok(await store.CreateAsync(request, ct))).RequireVisionEdit("calibration.create", "calibration")
+            .WithCriticalAction(CriticalActionCatalog.CalibrationModify)
             .Produces<CalibrationAssetDescriptor>();
 
         api.MapGet("/api/calibrations/{id}", async (string id, CalibrationAssetStore store, CancellationToken ct) =>
@@ -55,7 +57,8 @@ public static class CalibrationEndpoints
         }).Produces<CalibrationAssetDescriptor>();
 
         api.MapPost("/api/calibrations/{id}/versions", async (string id, SaveCalibrationVersionRequest request, CalibrationAssetStore store, CancellationToken ct) =>
-            Results.Ok(await store.AddVersionAsync(id, request, ct))).RequireEngineer("calibration.version.create", "calibration")
+            Results.Ok(await store.AddVersionAsync(id, request, ct))).RequireVisionEdit("calibration.version.create", "calibration")
+            .WithCriticalAction(CriticalActionCatalog.CalibrationModify)
             .Produces<CalibrationVersionSnapshot>();
 
         api.MapGet("/api/calibrations/{id}/versions/{version:int}", async (string id, int version, CalibrationAssetStore store, CancellationToken ct) =>
@@ -68,18 +71,21 @@ public static class CalibrationEndpoints
             Results.Ok(await store.GetPublishedAsync(id, ct))).Produces<CalibrationVersionSnapshot>();
 
         api.MapPost("/api/calibrations/{id}/versions/{version:int}/publish", async (string id, int version, CalibrationAssetStore store, CancellationToken ct) =>
-            Results.Ok(await store.PublishAsync(id, version, "Publish", ct))).RequireEngineer("calibration.publish", "calibration")
+            Results.Ok(await store.PublishAsync(id, version, "Publish", ct))).RequireVisionEdit("calibration.publish", "calibration")
+            .WithCriticalAction(CriticalActionCatalog.CalibrationModify)
             .Produces<CalibrationAssetDescriptor>();
 
         api.MapPost("/api/calibrations/{id}/rollback/{version:int}", async (string id, int version, CalibrationAssetStore store, CancellationToken ct) =>
-            Results.Ok(await store.PublishAsync(id, version, "Rollback", ct))).RequireEngineer("calibration.rollback", "calibration")
+            Results.Ok(await store.PublishAsync(id, version, "Rollback", ct))).RequireVisionEdit("calibration.rollback", "calibration")
+            .WithCriticalAction(CriticalActionCatalog.CalibrationModify)
             .Produces<CalibrationAssetDescriptor>();
 
         api.MapGet("/api/camera-intrinsics", async (CameraIntrinsicAssetStore store, CancellationToken ct) =>
             Results.Ok(await store.ListAsync(ct))).Produces<IReadOnlyList<CameraIntrinsicAssetDescriptor>>();
 
         api.MapPost("/api/camera-intrinsics", async (CreateCameraIntrinsicAssetFromSessionRequest request, CalibrationWizardService wizard, CancellationToken ct) =>
-            Results.Ok(await wizard.CreateIntrinsicAssetAsync(request, ct))).RequireEngineer("calibration.intrinsic-asset.create", "calibration")
+            Results.Ok(await wizard.CreateIntrinsicAssetAsync(request, ct))).RequireVisionEdit("calibration.intrinsic-asset.create", "calibration")
+            .WithCriticalAction(CriticalActionCatalog.CalibrationModify)
             .Produces<CameraIntrinsicAssetDescriptor>();
 
         api.MapGet("/api/camera-intrinsics/{id}", async (string id, CameraIntrinsicAssetStore store, CancellationToken ct) =>
@@ -89,7 +95,8 @@ public static class CalibrationEndpoints
         }).Produces<CameraIntrinsicAssetDescriptor>();
 
         api.MapPost("/api/camera-intrinsics/{id}/versions", async (string id, SaveCameraIntrinsicVersionFromSessionRequest request, CalibrationWizardService wizard, CancellationToken ct) =>
-            Results.Ok(await wizard.AddIntrinsicVersionAsync(id, request, ct))).RequireEngineer("calibration.intrinsic-asset.version.create", "calibration")
+            Results.Ok(await wizard.AddIntrinsicVersionAsync(id, request, ct))).RequireVisionEdit("calibration.intrinsic-asset.version.create", "calibration")
+            .WithCriticalAction(CriticalActionCatalog.CalibrationModify)
             .Produces<CameraIntrinsicVersionSnapshot>();
 
         api.MapGet("/api/camera-intrinsics/{id}/versions/{version:int}", async (string id, int version, CameraIntrinsicAssetStore store, CancellationToken ct) =>
@@ -102,11 +109,13 @@ public static class CalibrationEndpoints
             Results.Ok(await store.GetPublishedAsync(id, ct))).Produces<CameraIntrinsicVersionSnapshot>();
 
         api.MapPost("/api/camera-intrinsics/{id}/versions/{version:int}/publish", async (string id, int version, CameraIntrinsicAssetStore store, CancellationToken ct) =>
-            Results.Ok(await store.PublishAsync(id, version, "Publish", ct))).RequireEngineer("calibration.intrinsic-asset.publish", "calibration")
+            Results.Ok(await store.PublishAsync(id, version, "Publish", ct))).RequireVisionEdit("calibration.intrinsic-asset.publish", "calibration")
+            .WithCriticalAction(CriticalActionCatalog.CalibrationModify)
             .Produces<CameraIntrinsicAssetDescriptor>();
 
         api.MapPost("/api/camera-intrinsics/{id}/rollback/{version:int}", async (string id, int version, CameraIntrinsicAssetStore store, CancellationToken ct) =>
-            Results.Ok(await store.PublishAsync(id, version, "Rollback", ct))).RequireEngineer("calibration.intrinsic-asset.rollback", "calibration")
+            Results.Ok(await store.PublishAsync(id, version, "Rollback", ct))).RequireVisionEdit("calibration.intrinsic-asset.rollback", "calibration")
+            .WithCriticalAction(CriticalActionCatalog.CalibrationModify)
             .Produces<CameraIntrinsicAssetDescriptor>();
 
         // --- Guided camera-intrinsics wizard (HALCON-assistant style slice) ---

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using OpenCvSharp;
 using VisionStudio.Abstractions;
 
 namespace VisionStudio.Engine.Nodes;
@@ -87,7 +86,7 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
             throw new InvalidOperationException("crossCheckTranslationLimit must be finite and between 0 and 1000000 (0 disables).");
         if (!double.IsFinite(crossCheckRotationLimitDeg) || crossCheckRotationLimitDeg is < 0 or > 180)
             throw new InvalidOperationException("crossCheckRotationLimitDeg must be finite and between 0 and 180 (0 disables).");
-        var method = ParseMethod(methodName);
+        var method = methodName;
         ValidateMotion(samples);
         var robotTranslationSpan = TranslationSpan(samples);
         if (minTranslationSpan > 0 && robotTranslationSpan < minTranslationSpan)
@@ -123,7 +122,7 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
                     var trial = kept.Where((_, j) => j != k).ToList();
                     double[] trialFit;
                     try { trialFit = SolveBudgeted(() => SolveSubset(samples, trial, eyeInHand, method), "trial"); }
-                    catch (Exception ex) when (ex is OpenCVException or InvalidOperationException and not SolverBudgetExceededException) { continue; }
+                    catch (Exception ex) when (ex is InvalidOperationException and not SolverBudgetExceededException) { continue; }
                     var trialRms = KeptTranslationRms(samples, trial, trialFit, eyeInHand);
                     if (trialRms < bestRms) { bestRms = trialRms; bestPosition = k; bestFit = trialFit; }
                 }
@@ -202,11 +201,11 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
         {
             try
             {
-                var crossFit = SolveBudgeted(() => SolveSubset(samples, kept, eyeInHand, ParseMethod(crossCheckMethodName)), "cross-check");
+                var crossFit = SolveBudgeted(() => SolveSubset(samples, kept, eyeInHand, crossCheckMethodName), "cross-check");
                 crossCheckTranslationDelta = TranslationDistance(cameraToRobot, crossFit);
                 crossCheckAngleDeltaDeg = RotationDistanceDeg(cameraToRobot, crossFit);
             }
-            catch (Exception ex) when (ex is OpenCVException or InvalidOperationException and not SolverBudgetExceededException)
+            catch (Exception ex) when (ex is InvalidOperationException and not SolverBudgetExceededException)
             {
                 if (crossCheckTranslationLimit > 0 || crossCheckRotationLimitDeg > 0)
                     throw new InvalidOperationException($"Cross-check method {crossCheckMethodName} failed while a publication gate was enabled: {ex.Message}", ex);
@@ -228,7 +227,10 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
         var targetFrameValue = node.GetString("targetFrame", defaultTarget);
         if (string.IsNullOrWhiteSpace(targetFrameValue)) targetFrameValue = defaultTarget;
         var targetFrame = CoordinateValidation.RequireFrame(targetFrameValue, "targetFrame");
-        var unit = CoordinateValidation.RequireUnit(node.GetString("unit", "mm"), "unit");
+        var unit = CoordinateValidation.RequireMechanicalUnit(node.GetString("unit", "mm"), "unit");
+        var targetFrameContract = VisionCoordinateConventions.IsKnownRobotFrameName(targetFrame)
+            ? VisionCoordinateConventions.RobotFrameContract(targetFrame, unit)
+            : new VisionFrameContract(targetFrame, unit, "calibrated 3D hand-eye target origin", "+X right-handed", "+Y right-handed", "+Z up (right-handed)", VisionCoordinateHandedness.RightHanded).Validate();
         var transform = new VisionTransform3D(sourceFrame, targetFrame, unit, [.. cameraToRobot]);
         var canonicalMode = eyeInHand ? "eyeInHand" : "eyeToHand";
         var calibrationModel = new HandEye3DCalibrationModel(canonicalMode, methodName, sourceFrame, targetFrame, unit, cameraToRobot, outlierRejection);
@@ -288,60 +290,21 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
             ("crossCheckMethod", crossCheckMethodName), ("crossCheckTranslationDelta", crossCheckTranslationDelta), ("crossCheckAngleDeltaDeg", crossCheckAngleDeltaDeg),
             ("solverCalls", solverCalls), ("maxSolverCalls", maxSolverCalls),
             ("solverElapsedMs", Stopwatch.GetElapsedTime(solverStarted).TotalMilliseconds), ("maxSolverMs", maxSolverMs),
-            ("sourceFrame", sourceFrame), ("targetFrame", targetFrame), ("unit", unit));
+            ("sourceFrame", sourceFrame), ("targetFrame", targetFrame), ("unit", unit),
+            ("targetFrameContract", targetFrameContract),
+            ("robotHandedness", targetFrameContract.Handedness.ToString()),
+            ("angleUnit", VisionCoordinateConventions.CanonicalAngleUnit));
         outputs["diagnostics"] = VisionValue.String(diag); summary["diagnostics"] = diag;
         return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
     }
 
-    private static HandEyeCalibrationMethod ParseMethod(string name) => name switch    {
-        "TSAI" => HandEyeCalibrationMethod.TSAI,
-        "PARK" => HandEyeCalibrationMethod.PARK,
-        "HORAUD" => HandEyeCalibrationMethod.HORAUD,
-        "ANDREFF" => HandEyeCalibrationMethod.ANDREFF,
-        "DANIILIDIS" => HandEyeCalibrationMethod.DANIILIDIS,
-        _ => throw new InvalidOperationException("method must be TSAI, PARK, HORAUD, ANDREFF, or DANIILIDIS.")
-    };
-
-    private static double[] SolveSubset(List<HandEye3DSample> samples, IReadOnlyList<int> indices, bool eyeInHand, HandEyeCalibrationMethod method)
+    private static double[] SolveSubset(List<HandEye3DSample> samples, IReadOnlyList<int> indices, bool eyeInHand, string method)
     {
-        var mats = new List<Mat>(indices.Count * 4);
-        try
-        {
-            var robotRotations = new List<Mat>(indices.Count);
-            var robotTranslations = new List<Mat>(indices.Count);
-            var targetRotations = new List<Mat>(indices.Count);
-            var targetTranslations = new List<Mat>(indices.Count);
-            foreach (var index in indices)
-            {
-                var sample = samples[index];
-                var robot = eyeInHand ? sample.RobotToBase : Inverse(sample.RobotToBase);
-                var robotR = ToRotationMat(robot);
-                var robotT = ToTranslationMat(robot);
-                var targetR = ToRotationMat(sample.TargetToCamera);
-                var targetT = ToTranslationMat(sample.TargetToCamera);
-                robotRotations.Add(robotR); robotTranslations.Add(robotT);
-                targetRotations.Add(targetR); targetTranslations.Add(targetT);
-                mats.AddRange([robotR, robotT, targetR, targetT]);
-            }
-            using var outputRotation = new Mat();
-            using var outputTranslation = new Mat();
-            Cv2.CalibrateHandEye(robotRotations, robotTranslations, targetRotations, targetTranslations,
-                outputRotation, outputTranslation, method);
-            if (outputRotation.Empty() || outputTranslation.Empty())
-                throw new InvalidOperationException("OpenCV returned an empty 3D hand-eye solution; collect more varied poses.");
-            var cameraToRobot = Identity();
-            for (var row = 0; row < 3; row++)
-            for (var col = 0; col < 3; col++) cameraToRobot[row * 4 + col] = outputRotation.At<double>(row, col);
-            cameraToRobot[3] = outputTranslation.At<double>(0, 0);
-            cameraToRobot[7] = outputTranslation.Rows == 3 ? outputTranslation.At<double>(1, 0) : outputTranslation.At<double>(0, 1);
-            cameraToRobot[11] = outputTranslation.Rows == 3 ? outputTranslation.At<double>(2, 0) : outputTranslation.At<double>(0, 2);
-            ValidateRigid(cameraToRobot, "calibration output");
-            return cameraToRobot;
-        }
-        finally
-        {
-            foreach (var mat in mats) mat.Dispose();
-        }
+        var backend = AlgorithmPackageRegistry.Default.RequireBackend<IThreeDAlgorithmBackend>(AlgorithmPackageIds.ThreeD);
+        var inputs = samples.Select(s => new HandEye3DSampleInput(s.RobotToBase, s.TargetToCamera)).ToArray();
+        var cameraToRobot = backend.SolveHandEye3DSubset(inputs, indices, eyeInHand, method);
+        ValidateRigid(cameraToRobot, "calibration output");
+        return cameraToRobot;
     }
 
     private static double[] StationaryPose(HandEye3DSample sample, double[] cameraToRobot, bool eyeInHand)
@@ -410,19 +373,6 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
         var determinant = matrix[0] * (matrix[5] * matrix[10] - matrix[6] * matrix[9]) - matrix[1] * (matrix[4] * matrix[10] - matrix[6] * matrix[8]) + matrix[2] * (matrix[4] * matrix[9] - matrix[5] * matrix[8]);
         if (error > 1e-3 || Math.Abs(determinant - 1) > 1e-3)
             throw new InvalidOperationException($"{name} rotation must be orthonormal with determinant +1; measured orthogonality error {error:0.####}, determinant {determinant:0.####}.");
-    }
-
-    private static Mat ToRotationMat(double[] t)
-    {
-        var mat = new Mat(3, 3, MatType.CV_64FC1);
-        for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) mat.Set(r, c, t[r * 4 + c]);
-        return mat;
-    }
-    private static Mat ToTranslationMat(double[] t)
-    {
-        var mat = new Mat(3, 1, MatType.CV_64FC1);
-        mat.Set(0, 0, t[3]); mat.Set(1, 0, t[7]); mat.Set(2, 0, t[11]);
-        return mat;
     }
 
     private static double[] Identity() => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];

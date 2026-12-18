@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Modal, Popconfirm, Space, Statistic, Switch, Table, Tag, Typography, message } from 'antd';
 import type { SchemaMigrationStatus, StorageBackupDescriptor, StorageCapacityStatus, StorageRestoreResult } from '../domain/types';
 import { localizeStatus } from '../i18n';
@@ -6,6 +6,8 @@ import { useI18n } from '../i18n/provider';
 import { apiFetch, apiJson, NO_TIMEOUT, readJsonResponse } from '../services/apiClient';
 import { responseErrorMessage } from '../services/apiErrors';
 import { apiUrl, storage, workflows } from '../services/endpoints';
+
+const UpgradePreflightModal = lazy(() => import('./UpgradePreflightModal'));
 
 type LegacyNodeReference = { documentId: string; nodeId: string; legacyType: string; canonicalType: string };
 type LegacyNodeReport = {
@@ -25,7 +27,8 @@ const mb = (bytes?: number) => ((bytes ?? 0) / 1024 / 1024).toFixed(1);
 const gb = (bytes?: number) => ((bytes ?? 0) / 1024 / 1024 / 1024).toFixed(2);
 
 export default function StoragePanel({ open, onClose }: Props) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [capacity, setCapacity] = useState<StorageCapacityStatus>();
   const [schema, setSchema] = useState<SchemaMigrationStatus>();
   const [backups, setBackups] = useState<StorageBackupDescriptor[]>([]);
@@ -35,6 +38,7 @@ export default function StoragePanel({ open, onClose }: Props) {
   // R05：恢复成功后的"待重启"结果——主机在重启前会对业务请求返回 503（restart_required）。
   const [restartNotice, setRestartNotice] = useState<string>();
   const [legacy, setLegacy] = useState<LegacyNodeReport>();
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [messageApi, contextHolder] = message.useMessage();
 
   const refresh = async () => {
@@ -174,9 +178,12 @@ export default function StoragePanel({ open, onClose }: Props) {
           </span>
           <span>一键迁移只改写已保存的流程。配方和模块的内容哈希属于发布记录，打开编辑器重新保存后才会换成规范类型。编译时仍会在内存里改写，节点可以继续运行。</span>
           {legacy.errors.length > 0 && <span>未能读取：{legacy.errors.slice(0, 3).join('；')}</span>}
-          <Popconfirm title="把已保存流程中的旧节点改成现在的规范类型？" okText="迁移" cancelText="取消" onConfirm={() => void migrateLegacyNodes()}>
-            <Button size="small" type="primary" disabled={legacy.workflowReferences.length === 0} loading={busy === 'legacy'}>迁移已保存流程</Button>
-          </Popconfirm>
+          <Space wrap>
+            <Popconfirm title="把已保存流程中的旧节点改成现在的规范类型？" okText="迁移" cancelText="取消" onConfirm={() => void migrateLegacyNodes()}>
+              <Button size="small" type="primary" disabled={legacy.workflowReferences.length === 0} loading={busy === 'legacy'}>迁移已保存流程</Button>
+            </Popconfirm>
+            <Button size="small" onClick={() => setUpgradeOpen(true)}>{text('升级前兼容检查与5项报告', 'Pre-Upgrade Check & 5 Reports')}</Button>
+          </Space>
         </Space>} />}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -204,5 +211,8 @@ export default function StoragePanel({ open, onClose }: Props) {
 
       <Typography.Text type="secondary">备份包含 SQLite 元数据和可选的追溯预览文件。插件二进制文件和外部控制器程序通过运行时依赖清单进行漂移校验，不会复制到备份中。</Typography.Text>
     </Space>
+    <Suspense fallback={null}>
+      {upgradeOpen && <UpgradePreflightModal open={upgradeOpen} onClose={() => setUpgradeOpen(false)} onMigrated={() => void refresh()} />}
+    </Suspense>
   </Modal>;
 }

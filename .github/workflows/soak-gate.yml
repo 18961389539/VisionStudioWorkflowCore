@@ -15,9 +15,15 @@ on:
     - cron: '30 18 * * 1-5'
 
 jobs:
+  # Windows 与 Linux 双腿：长稳（内存/句柄/IPC 退化）在两个平台的失败模式不同——
+  # Windows 侧看 Job Object 与句柄回收，Linux 侧看共享内存/管道与 GC/文件描述符行为。
   soak:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
     env:
       VISION_SOAK_WORKFLOW_ITERATIONS: ${{ inputs.workflow_iterations || '250' }}
       VISION_SOAK_ROBOT_ITERATIONS: ${{ inputs.robot_iterations || '50' }}
@@ -28,5 +34,9 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Run soak tests
+        if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/soak-test.ps1
+      - name: Run soak tests (Linux)
+        if: runner.os == 'Linux'
+        run: ./scripts/soak-test.sh

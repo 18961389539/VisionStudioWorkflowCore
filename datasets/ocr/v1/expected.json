@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "ocr-v1",
+  "category": "ocr",
+  "expectedErrorRange": {
+    "minCharacterAccuracy": 0.9,
+    "minLineAccuracy": 0.25
+  },
+  "runtimeRangeMs": {
+    "minMs": 0.5,
+    "maxP50Ms": 450.0,
+    "maxP95Ms": 1300.0,
+    "maxSingleMs": 1600.0
+  },
+  "memoryLimitMb": {
+    "maxDeltaMb": 256.0,
+    "maxWorkingSetMb": 1536.0
+  },
+  "thresholds": {
+    "minCharacterAccuracy": 0.9,
+    "minLineAccuracy": 0.25
+  },
+  "windowsResult": {
+    "platform": "Windows",
+    "expectedCharacterAccuracy": 0.96,
+    "expectedLineAccuracy": 0.5
+  },
+  "linuxResult": {
+    "platform": "Linux",
+    "expectedCharacterAccuracy": 0.96,
+    "expectedLineAccuracy": 0.5
+  },
+  "samples": [
+    {
+      "sampleId": "ocr-good-lines",
+      "condition": "good",
+      "imagePath": "images/ocr-good-lines.png",
+      "labelPath": "labels/ocr-good-lines.json",
+      "nodeType": "recognition.ppocr",
+      "parameters": {
+        "resizeMode": "long",
+        "minScore": 0.3,
+        "threads": 2
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectedText": "LOT 20261203\nSN 006731\nSTATUS PASS",
+        "minCharAccuracy": 0.9,
+        "expectExactLine": false
+      }
+    },
+    {
+      "sampleId": "ocr-defect-blank",
+      "condition": "defect",
+      "imagePath": "images/ocr-defect-blank.png",
+      "labelPath": "labels/ocr-defect-blank.json",
+      "nodeType": "recognition.ppocr",
+      "parameters": {
+        "resizeMode": "long",
+        "minScore": 0.3,
+        "threads": 2
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectedText": "",
+        "minCharAccuracy": 1.0,
+        "expectExactLine": true
+      }
+    },
+    {
+      "sampleId": "ocr-boundary-status",
+      "condition": "boundary",
+      "imagePath": "images/ocr-boundary-status.png",
+      "labelPath": "labels/ocr-boundary-status.json",
+      "nodeType": "recognition.ppocr",
+      "parameters": {
+        "resizeMode": "long",
+        "minScore": 0.3,
+        "threads": 2
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectedText": "STATUS PASS",
+        "minCharAccuracy": 0.9,
+        "expectExactLine": true
+      }
+    },
+    {
+      "sampleId": "ocr-illumination-lowcontrast",
+      "condition": "illumination",
+      "imagePath": "images/ocr-illumination-lowcontrast.png",
+      "labelPath": "labels/ocr-illumination-lowcontrast.json",
+      "nodeType": "recognition.ppocr",
+      "parameters": {
+        "resizeMode": "long",
+        "minScore": 0.3,
+        "threads": 2
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectedText": "LOT 20261204\nSN 007512\nSTATUS PASS",
+        "minCharAccuracy": 0.85,
+        "expectExactLine": false
+      }
+    },
+    {
+      "sampleId": "ocr-blur",
+      "condition": "blur",
+      "imagePath": "images/ocr-blur.png",
+      "labelPath": "labels/ocr-blur.json",
+      "nodeType": "recognition.ppocr",
+      "parameters": {
+        "resizeMode": "long",
+        "minScore": 0.3,
+        "threads": 2
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectedText": "LOT 20261203\nSN 006731\nSTATUS PASS",
+        "minCharAccuracy": 0.85,
+        "expectExactLine": false
+      }
+    },
+    {
+      "sampleId": "ocr-noise",
+      "condition": "noise",
+      "imagePath": "images/ocr-noise.png",
+      "labelPath": "labels/ocr-noise.json",
+      "nodeType": "recognition.ppocr",
+      "parameters": {
+        "resizeMode": "long",
+        "minScore": 0.3,
+        "threads": 2
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectedText": "LOT 20261203\nSN 006731\nSTATUS PASS",
+        "minCharAccuracy": 0.85,
+        "expectExactLine": false
+      }
+    },
+    {
+      "sampleId": "ocr-scale",
+      "condition": "scale",
+      "imagePath": "images/ocr-scale.png",
+      "labelPath": "labels/ocr-scale.json",
+      "nodeType": "recognition.ppocr",
+      "parameters": {
+        "resizeMode": "long",
+        "minScore": 0.3,
+        "threads": 2
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectedText": "LOT 20261203\nSN 006731\nSTATUS PASS",
+        "minCharAccuracy": 0.85,
+        "expectExactLine": false
+      }
+    },
+    {
+      "sampleId": "ocr-camera-rgb",
+      "condition": "camera_lens",
+      "imagePath": "images/ocr-camera-rgb.png",
+      "labelPath": "labels/ocr-camera-rgb.json",
+      "nodeType": "recognition.ppocr",
+      "parameters": {
+        "resizeMode": "long",
+        "minScore": 0.3,
+        "threads": 2
+      },
+      "repeatCount": 1,
+      "expected": {
+        "expectedText": "LOT 20261203\nSN 006731\nSTATUS PASS",
+        "minCharAccuracy": 0.9,
+        "expectExactLine": false
+      }
+    }
+  ]
+}

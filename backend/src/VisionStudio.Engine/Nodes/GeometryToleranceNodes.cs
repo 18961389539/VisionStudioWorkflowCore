@@ -50,7 +50,7 @@ public sealed class ContourFromPointsNode : IVisionNodeExecutor
         // 闭合轮廓至少需要 3 个不同点才有多边形面积；两点只能作为开放折线输出。
         if (distinctCount < 2 || (closed && distinctCount < 3))
             return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, closed && distinctCount == 2 ? "closed-contour-needs-three-distinct-points" : "insufficient-points", new() { ["contours"] = VisionValue.Contours([]), ["count"] = VisionValue.Integer(0),["warningCount"]=VisionValue.Integer(removedCount),["sourceIndicesJson"]=VisionValue.String(indexMap),["inputSource"]=VisionValue.String(source),["distinctPointCount"]=VisionValue.Integer(distinctCount),["closed"]=VisionValue.Boolean(closed) }, nodeType: Type));
-        using var curve = ToleranceGeometry.Curve(points, closed);
+        using var curve = ToleranceGeometryJl.Curve(points, closed);
         using var length = curve.LengthXld();
         var area = closed && points.Length >= 3 ? Math.Abs(curve.AreaCenterXld(out double _, out double _, out string _)) : 0;
         curve.SmallestRectangle1Xld(out double top, out double left, out double bottom, out double right);

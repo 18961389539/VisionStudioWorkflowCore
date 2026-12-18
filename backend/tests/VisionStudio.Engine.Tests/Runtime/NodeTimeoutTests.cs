@@ -240,7 +240,7 @@ public sealed class NodeTimeoutTests
             VisionStudio.Algorithms.ChamferShapeMatching.DistanceTransform(edges, cts.Token));
         Assert.Throws<OperationCanceledException>(() =>
             VisionStudio.Algorithms.ChamferShapeMatching.Search(
-                new float[64, 64],
+                new double[64, 64],
                 model,
                 new VisionStudio.Algorithms.ChamferShapeMatching.Options(),
                 cancellationToken: cts.Token));

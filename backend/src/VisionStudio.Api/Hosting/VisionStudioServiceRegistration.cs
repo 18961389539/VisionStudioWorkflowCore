@@ -1,4 +1,5 @@
 using VisionStudio.Abstractions;
+using System.Security.Claims;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http.Features;
@@ -117,6 +118,7 @@ public static class VisionStudioServiceRegistration
     {
         ValidateStartupSecurityBoundaries(configuration, environment);
         var dataRoot = VisionStudioDataRoot.Resolve(environment.ContentRootPath, configuration);
+        services.AddVisionObservability(configuration);
         services.AddVisionInfrastructureAndSecurity(configuration, dataRoot);
         services.AddVisionStorageAndMaintenance(configuration, environment, dataRoot);
         services.AddVisionHardwareAndAdapters(configuration, dataRoot);
@@ -211,6 +213,7 @@ public static class VisionStudioServiceRegistration
             sp.GetRequiredService<IVisionStudioDbFactory>(),
             sp.GetRequiredService<IOptions<SecurityOptions>>()));
         services.AddSingleton<ServiceTokenStore>(sp => new ServiceTokenStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
+        services.AddSingleton<CriticalActionApprovalStore>(sp => new CriticalActionApprovalStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
         services.Configure<AuditQueueOptions>(configuration.GetSection("Security:AuditQueue"));
         services.AddSingleton<AuditEventStore>(sp => new AuditEventStore(
             sp.GetRequiredService<IVisionStudioDbFactory>(),
@@ -230,23 +233,41 @@ public static class VisionStudioServiceRegistration
                 .RequireAuthenticatedUser()
                 .RequireAssertion(context => !context.User.HasClaim(claim => claim.Type == SecurityClaims.ServiceTokenId))
                 .Build())
-            .AddPolicy(SecurityPolicies.Operator, policy => policy.RequireRole(SecurityRoles.Operator, SecurityRoles.Engineer, SecurityRoles.Administrator))
-            .AddPolicy(SecurityPolicies.Engineer, policy => policy.RequireRole(SecurityRoles.Engineer, SecurityRoles.Administrator))
-            .AddPolicy(SecurityPolicies.Administrator, policy => policy.RequireRole(SecurityRoles.Administrator))
+            // 2026-12-18 权限细化：角色清单不再逐条写在策略里，统一由 SecurityCapabilities
+            // （角色→能力唯一映射表）推导。旧 "Engineer" 账号持有全部工程域能力，行为不变。
+            .AddPolicy(SecurityPolicies.Operator, policy => policy.RequireAssertion(context =>
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.RunControl)))
+            .AddPolicy(SecurityPolicies.Engineer, policy => policy.RequireAssertion(context =>
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.ProcessEdit) ||
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.VisionEdit) ||
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.DeviceEdit)))
+            .AddPolicy(SecurityPolicies.Administrator, policy => policy.RequireAssertion(context =>
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.Administration)))
+            .AddPolicy(SecurityPolicies.ProcessEdit, policy => policy.RequireAssertion(context =>
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.ProcessEdit)))
+            .AddPolicy(SecurityPolicies.VisionEdit, policy => policy.RequireAssertion(context =>
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.VisionEdit)))
+            .AddPolicy(SecurityPolicies.DeviceEdit, policy => policy.RequireAssertion(context =>
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.DeviceEdit)))
+            .AddPolicy(SecurityPolicies.AuditRead, policy => policy.RequireAssertion(context =>
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.AuditRead)))
             // 人类角色或服务作用域二选一；服务令牌的 role=Service 不在上述角色列表里。
+            // 审计员可读追溯（只读查看追溯是其职责），但不能触发运行。
             .AddPolicy(SecurityPolicies.ResultsRead, policy => policy.RequireAssertion(context =>
-                context.User.IsInRole(SecurityRoles.Operator) || context.User.IsInRole(SecurityRoles.Engineer) || context.User.IsInRole(SecurityRoles.Administrator) ||
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.RunControl) ||
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.AuditRead) ||
                 context.User.HasClaim(SecurityClaims.Scope, ServiceScopes.ResultsRead)))
             .AddPolicy(SecurityPolicies.StationRead, policy => policy.RequireAssertion(context =>
-                context.User.IsInRole(SecurityRoles.Operator) || context.User.IsInRole(SecurityRoles.Engineer) || context.User.IsInRole(SecurityRoles.Administrator) ||
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.RunControl) ||
                 context.User.HasClaim(SecurityClaims.Scope, ServiceScopes.StationRead)))
             .AddPolicy(SecurityPolicies.StationDelivery, policy => policy.RequireRole(SecurityRoles.Service)
                 .RequireClaim(SecurityClaims.Scope, ServiceScopes.StationDelivery))
             .AddPolicy(SecurityPolicies.StationControl, policy => policy.RequireAssertion(context =>
-                context.User.IsInRole(SecurityRoles.Operator) || context.User.IsInRole(SecurityRoles.Engineer) || context.User.IsInRole(SecurityRoles.Administrator) ||
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.RunControl) ||
                 context.User.HasClaim(SecurityClaims.Scope, ServiceScopes.StationControl)))
+            // 2026-12-18：运行配方是操作员职责（角色矩阵），RunTrigger 从"工程师及以上"扩到 run-control 能力。
             .AddPolicy(SecurityPolicies.RunTrigger, policy => policy.RequireAssertion(context =>
-                context.User.IsInRole(SecurityRoles.Engineer) || context.User.IsInRole(SecurityRoles.Administrator) ||
+                SecurityCapabilities.Satisfies(context.User.FindFirstValue(ClaimTypes.Role), SecurityCapabilities.RunControl) ||
                 context.User.HasClaim(SecurityClaims.Scope, ServiceScopes.RunsRun)));
         services.AddRateLimiter(options =>
         {
@@ -305,6 +326,15 @@ public static class VisionStudioServiceRegistration
         services.Configure<VendorProvenanceOptions>(configuration.GetSection("VendorProvenance"));
         services.Configure<CameraAdapterOptions>(configuration.GetSection("CameraAdapters"));
         services.Configure<PluginPackageOptions>(configuration.GetSection("PluginPackages"));
+        // 插件 DLL SHA-256 白名单与信任发布者共用同一数据根；安装与运行时加载读取同一份判定。
+        services.AddSingleton(sp =>
+        {
+            var host = sp.GetRequiredService<IWebHostEnvironment>();
+            var config = sp.GetRequiredService<IConfiguration>();
+            var path = Path.Combine(VisionStudioDataRoot.Resolve(host.ContentRootPath, config), "plugin-trust", "allowed-assemblies.json");
+            var strict = sp.GetRequiredService<IOptions<PluginPackageOptions>>().Value.RequireAssemblyAllowlist;
+            return new PluginAssemblyAllowlist(path, strict);
+        });
 
         services.AddSingleton<SqliteMetadataDatabase>();
         // 启动即完成建库/迁移，运行期连接只走已初始化的快路径。
@@ -465,6 +495,8 @@ public static class VisionStudioServiceRegistration
         // 必须由宿主启动时解析一次：单例是惰性的，只 AddSingleton 不 AddHostedService 的话，
         // 监听器要等到第一个诊断请求才注册，之前的 span 全部丢失（真后端冒烟抓到的坑）。
         services.AddHostedService<NodeSpanTelemetryHostedService>();
+        services.AddSingleton<ObservabilityRuntime>();
+        services.AddSingleton<FieldObservabilityService>();
 
         // 设备监视推送（2026-11-12）：单例保存订阅数，后台每秒采集一次描述符，
         // 内容变化才广播。没有订阅者时不做序列化。
@@ -502,6 +534,7 @@ public static class VisionStudioServiceRegistration
     {
         services.AddSingleton<RunStore>();
         services.AddSingleton<WorkflowStore>();
+        services.AddSingleton<UpgradeCompatibilityService>();
         services.AddSingleton<RecipeParameterStore>(sp => new RecipeParameterStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
         services.AddSingleton<JobStore>(sp => new JobStore(
             sp.GetRequiredService<IVisionStudioDbFactory>(),
@@ -606,6 +639,7 @@ public static class VisionStudioServiceRegistration
         services.AddHostedService<RuntimeBootstrapHostedService>();
         services.AddHostedService<VendorProvenanceBootstrapHostedService>();
         services.AddHostedService<DiagnosticsCenterService>(sp => sp.GetRequiredService<DiagnosticsCenterService>());
+        services.AddHostedService(sp => sp.GetRequiredService<ObservabilityRuntime>());
         services.AddHostedService<ProductionRuntimeHostedService>();
         services.AddHostedService<TraceRetentionHostedService>();
         services.AddHostedService<RobotTraceRetentionHostedService>();

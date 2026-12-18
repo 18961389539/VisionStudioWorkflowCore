@@ -24,9 +24,12 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\VisionStudio.Api\VisionStudio.Api.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.Plugin.Sample\VisionStudio.Plugin.Sample.csproj" />
+    <!-- Worker 强制终止/自动重启回归测试需要真实 Plugin.Worker 进程随测试一起构建。 -->
+    <ProjectReference Include="..\..\src\VisionStudio.Plugin.Worker\VisionStudio.Plugin.Worker.csproj" />
     <!-- Q01/Q02/Q04（2026-10-13 审查）：离线维护工具的集成测试以真实子进程运行本 DLL。
          引用项目保证 dotnet test 总会构建它（含 artifacts-path 隔离布局）。 -->
     <ProjectReference Include="..\..\src\VisionStudio.SqliteSnapshot\VisionStudio.SqliteSnapshot.csproj" />
+    <ProjectReference Include="..\..\src\VisionStudio.OfflineTool\VisionStudio.OfflineTool.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="..\..\..\contracts\api-required-endpoints.json" Link="contracts\api-required-endpoints.json" CopyToOutputDirectory="PreserveNewest" />

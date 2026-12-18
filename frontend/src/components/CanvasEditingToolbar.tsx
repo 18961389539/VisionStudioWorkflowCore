@@ -34,6 +34,10 @@ type Props = {
   setSearchOpen: (value: boolean) => void;
   searchMatches: { id: string; label: string }[];
   focusNode: (id: string) => void;
+  canvasLocked?: boolean;
+  onReplaceNodes?: () => void;
+  undoEntries?: string[];
+  redoEntries?: string[];
 };
 
 function CanvasEditingToolbar(props: Props) {
@@ -92,10 +96,22 @@ function CanvasEditingToolbar(props: Props) {
         )}
       </div>
       <span className="canvas-toolbar-divider" />
-      <Button size="small" className="canvas-history-button" disabled={!props.canUndo || props.anyBusy}
+      <Button size="small" className="canvas-history-button" disabled={!props.canUndo || props.anyBusy || props.canvasLocked}
         title={`${text('撤销', 'Undo')}${props.undoLabel ? ` · ${props.undoLabel}` : ''}（Ctrl+Z）`} aria-label={text('撤销', 'Undo')} onClick={props.undo}>↶</Button>
-      <Button size="small" className="canvas-history-button" disabled={!props.canRedo || props.anyBusy}
+      <Button size="small" className="canvas-history-button" disabled={!props.canRedo || props.anyBusy || props.canvasLocked}
         title={`${text('重做', 'Redo')}${props.redoLabel ? ` · ${props.redoLabel}` : ''}（Ctrl+Shift+Z）`} aria-label={text('重做', 'Redo')} onClick={props.redo}>↷</Button>
+      {(props.undoEntries || props.redoEntries) && <details className="canvas-history-list">
+        <summary>{text('历史', 'History')}</summary>
+        <div>
+          <strong>{text('可撤销', 'Undo')}</strong>
+          {(props.undoEntries ?? []).length === 0 ? <span>{text('无', 'None')}</span> : [...(props.undoEntries ?? [])].reverse().slice(0, 8).map((label, index) => <span key={`undo-${index}`}>{label}</span>)}
+          <strong>{text('可重做', 'Redo')}</strong>
+          {(props.redoEntries ?? []).length === 0 ? <span>{text('无', 'None')}</span> : [...(props.redoEntries ?? [])].reverse().slice(0, 8).map((label, index) => <span key={`redo-${index}`}>{label}</span>)}
+        </div>
+      </details>}
+      {props.onReplaceNodes && <Button size="small" disabled={props.anyBusy || props.canvasLocked || props.selectedCount === 0}
+        title={text('把选中节点换成另一个类型，并预览参数与连线变化', 'Replace selected nodes and preview parameter and edge changes')}
+        onClick={props.onReplaceNodes}>{text('批量替换', 'Replace')}</Button>}
       {props.selectedEdgeIds.length > 0 && <Button size="small" danger disabled={props.anyBusy}
         aria-label={text(`删除选中连线 ${props.selectedEdgeIds.length} 条`, `Delete ${props.selectedEdgeIds.length} selected edges`)}
         title={text('删除选中的连线（Delete / Backspace）', 'Delete selected edges (Delete / Backspace)')}

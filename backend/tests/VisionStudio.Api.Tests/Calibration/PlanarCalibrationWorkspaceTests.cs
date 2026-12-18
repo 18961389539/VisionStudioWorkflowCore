@@ -48,6 +48,18 @@ public sealed class PlanarCalibrationWorkspaceTests
         Assert.Contains("does not reuse fit points", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void RejectsRobotTargetInPixelsOrSameFramePhysicalCalibration()
+    {
+        var sameFrame = Assert.Throws<ApiValidationException>(() => new CalibrationWorkspaceService().Solve(
+            Grid() with { SourceFrame = "Workpiece", TargetFrame = "Workpiece", TargetUnit = "mm" }));
+        Assert.Contains("Workpiece", sameFrame.Message);
+
+        var robotPx = Assert.Throws<ApiValidationException>(() => new CalibrationWorkspaceService().Solve(
+            Grid() with { TargetFrame = "RobotBase", TargetUnit = "px" }));
+        Assert.Contains("mechanical unit", robotPx.Message);
+    }
+
     private static CalibrationWorkspaceRequest Grid()
     {
         var points = new List<CalibrationWorkspacePoint>();

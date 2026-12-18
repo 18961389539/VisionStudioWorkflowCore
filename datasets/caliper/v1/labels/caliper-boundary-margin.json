@@ -1,0 +1,12 @@
+{
+  "sampleId": "caliper-boundary-margin",
+  "condition": "boundary",
+  "nodeType": "measure.caliper",
+  "image": "images/caliper-boundary-margin.png",
+  "groundTruth": {
+    "found": true,
+    "x": 618.3,
+    "y": 240.0,
+    "maxPositionErrorPx": 0.35
+  }
+}

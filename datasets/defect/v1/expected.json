@@ -1,0 +1,232 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "defect-v1",
+  "category": "defect",
+  "expectedErrorRange": {
+    "minPrecision": 0.9,
+    "minRecall": 0.9,
+    "minF1": 0.9,
+    "maxFalseAlarmRate": 0.1
+  },
+  "runtimeRangeMs": {
+    "minMs": 0.05,
+    "maxP50Ms": 250.0,
+    "maxP95Ms": 650.0,
+    "maxSingleMs": 900.0
+  },
+  "memoryLimitMb": {
+    "maxDeltaMb": 256.0,
+    "maxWorkingSetMb": 1536.0
+  },
+  "thresholds": {
+    "minPrecision": 0.9,
+    "minRecall": 0.9,
+    "minF1": 0.9,
+    "maxFalseAlarmRate": 0.1
+  },
+  "windowsResult": {
+    "platform": "Windows",
+    "expectedPrecision": 1.0,
+    "expectedRecall": 1.0,
+    "expectedF1": 1.0,
+    "expectedFalseAlarmRate": 0.0
+  },
+  "linuxResult": {
+    "platform": "Linux",
+    "expectedPrecision": 1.0,
+    "expectedRecall": 1.0,
+    "expectedF1": 1.0,
+    "expectedFalseAlarmRate": 0.0
+  },
+  "samples": [
+    {
+      "sampleId": "defect-good-aligned",
+      "condition": "good",
+      "imagePath": "images/defect-good-aligned.png",
+      "referencePath": "images/defect-ref-640.png",
+      "labelPath": "labels/defect-good-aligned.json",
+      "nodeType": "defect.referenceCompare",
+      "parameters": {
+        "polarity": "both",
+        "threshold": 25,
+        "minArea": 16,
+        "registrationTolerance": 3,
+        "edgeMarginPx": 6
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": false,
+        "found": false
+      }
+    },
+    {
+      "sampleId": "defect-good-shifted",
+      "condition": "good",
+      "imagePath": "images/defect-good-shifted.png",
+      "referencePath": "images/defect-ref-640.png",
+      "labelPath": "labels/defect-good-shifted.json",
+      "nodeType": "defect.referenceCompare",
+      "parameters": {
+        "polarity": "both",
+        "threshold": 25,
+        "minArea": 16,
+        "registrationTolerance": 3,
+        "edgeMarginPx": 6,
+        "registrationMode": "euclidean"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": false,
+        "found": false
+      }
+    },
+    {
+      "sampleId": "defect-bad-chip",
+      "condition": "defect",
+      "imagePath": "images/defect-bad-chip.png",
+      "referencePath": "images/defect-ref-640.png",
+      "labelPath": "labels/defect-bad-chip.json",
+      "nodeType": "defect.referenceCompare",
+      "parameters": {
+        "polarity": "both",
+        "threshold": 25,
+        "minArea": 16,
+        "registrationTolerance": 3,
+        "edgeMarginPx": 6
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "defect-boundary-small",
+      "condition": "boundary",
+      "imagePath": "images/defect-boundary-small.png",
+      "referencePath": "images/defect-ref-640.png",
+      "labelPath": "labels/defect-boundary-small.json",
+      "nodeType": "defect.referenceCompare",
+      "parameters": {
+        "polarity": "both",
+        "threshold": 25,
+        "minArea": 16,
+        "registrationTolerance": 3,
+        "edgeMarginPx": 6
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "defect-illumination-gain",
+      "condition": "illumination",
+      "imagePath": "images/defect-illumination-gain.png",
+      "referencePath": "images/defect-ref-640.png",
+      "labelPath": "labels/defect-illumination-gain.json",
+      "nodeType": "defect.referenceCompare",
+      "parameters": {
+        "polarity": "both",
+        "threshold": 25,
+        "minArea": 16,
+        "registrationTolerance": 3,
+        "edgeMarginPx": 6,
+        "normalization": "meanStd"
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "defect-blur-stain",
+      "condition": "blur",
+      "imagePath": "images/defect-blur-stain.png",
+      "referencePath": "images/defect-ref-640.png",
+      "labelPath": "labels/defect-blur-stain.json",
+      "nodeType": "defect.referenceCompare",
+      "parameters": {
+        "polarity": "both",
+        "threshold": 25,
+        "minArea": 16,
+        "registrationTolerance": 3,
+        "edgeMarginPx": 6
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "defect-noise-hotpixels",
+      "condition": "noise",
+      "imagePath": "images/defect-noise-hotpixels.png",
+      "referencePath": "images/defect-ref-640.png",
+      "labelPath": "labels/defect-noise-hotpixels.json",
+      "nodeType": "defect.referenceCompare",
+      "parameters": {
+        "polarity": "both",
+        "threshold": 25,
+        "minArea": 16,
+        "registrationTolerance": 3,
+        "edgeMarginPx": 6,
+        "morphologyOpen": 3
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": false,
+        "found": false
+      }
+    },
+    {
+      "sampleId": "defect-scale-960",
+      "condition": "scale",
+      "imagePath": "images/defect-scale-960.png",
+      "referencePath": "images/defect-ref-960.png",
+      "labelPath": "labels/defect-scale-960.json",
+      "nodeType": "defect.referenceCompare",
+      "parameters": {
+        "polarity": "both",
+        "threshold": 25,
+        "minArea": 16,
+        "registrationTolerance": 3,
+        "edgeMarginPx": 6
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "minCount": 1
+      }
+    },
+    {
+      "sampleId": "defect-camera-16bit",
+      "condition": "camera_lens",
+      "imagePath": "images/defect-camera-16bit.png",
+      "referencePath": "images/defect-ref-16bit.png",
+      "labelPath": "labels/defect-camera-16bit.json",
+      "nodeType": "defect.referenceCompare",
+      "parameters": {
+        "polarity": "both",
+        "threshold": 4000,
+        "minArea": 16,
+        "registrationTolerance": 2,
+        "edgeMarginPx": 6
+      },
+      "repeatCount": 1,
+      "expected": {
+        "isPositive": true,
+        "found": true,
+        "minCount": 1
+      }
+    }
+  ]
+}

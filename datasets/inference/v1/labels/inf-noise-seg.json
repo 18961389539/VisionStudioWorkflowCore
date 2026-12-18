@@ -1,0 +1,9 @@
+{
+  "sampleId": "inf-noise-seg",
+  "condition": "noise",
+  "nodeType": "inference.instanceSegmentation",
+  "image": "images/inf-noise-seg.png",
+  "groundTruth": {
+    "expectCountAtLeast": 1
+  }
+}

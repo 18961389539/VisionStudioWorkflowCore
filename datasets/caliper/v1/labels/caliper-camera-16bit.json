@@ -1,0 +1,12 @@
+{
+  "sampleId": "caliper-camera-16bit",
+  "condition": "camera_lens",
+  "nodeType": "measure.caliper",
+  "image": "images/caliper-camera-16bit.png",
+  "groundTruth": {
+    "found": true,
+    "x": 305.5,
+    "y": 240.0,
+    "maxPositionErrorPx": 0.35
+  }
+}

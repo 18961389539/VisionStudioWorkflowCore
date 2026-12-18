@@ -121,12 +121,17 @@ if ($runBackend) {
         dotnet run --project src/VisionStudio.CatalogExporter/VisionStudio.CatalogExporter.csproj --no-restore -- --check (Join-Path $root 'frontend/src/generated/catalog.generated.json')
         Assert-LastExitCode 'generated frontend catalog staleness check'
 
+        # TRX（2026-12-18）：跨平台结果差异报告（scripts/compare-test-results.py）按用例对账
+        # Windows 与 Linux 的测试结果。不指定 LogFileName，每个测试程序集自动生成唯一文件名，
+        # 落在 backend-coverage 目录里随 artifacts/test-results 上传；check-coverage 只认
+        # coverage.cobertura.xml，不受影响。
         dotnet test VisionStudio.slnx `
             --configuration Release `
             --no-restore `
             --filter "Category!=Soak" `
             --settings coverage.runsettings `
             --collect:"XPlat Code Coverage" `
+            --logger "trx" `
             --results-directory $backendCoverage
         Assert-LastExitCode 'dotnet test'
     }

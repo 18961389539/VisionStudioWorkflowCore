@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using VisionStudio.Engine;
+using VisionStudio.Engine.Diagnostics;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Storage.EfCore;
 using VisionStudio.Api.Storage.EfCore.Entities;
@@ -294,6 +295,7 @@ public sealed partial class JobStore
         });
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        ObservabilitySignals.RecordRecipePublish(action);
         return (await GetAsync(id, ct))!;
     }
 

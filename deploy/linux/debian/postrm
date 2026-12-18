@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+fi
+
+if [ "${1:-}" = "purge" ]; then
+  echo "VisionStudio deb purged; production data at /var/lib/visionstudio and /etc/visionstudio was preserved for safety."
+  echo "Remove /var/lib/visionstudio and /etc/visionstudio manually if a full wipe is intended."
+fi

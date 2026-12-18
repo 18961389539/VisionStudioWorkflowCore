@@ -1,0 +1,31 @@
+{
+  "datasetId": "caliper-v1",
+  "category": "caliper",
+  "version": "v1",
+  "title": "Caliper 2.0 Edge, Width, Line & Circle Benchmark",
+  "description": "Fixed regression & acceptance benchmark for Caliper 2.0 (ESF/parabolic subpixel edge, pair width, RANSAC+Huber line fit, outlier-resistant circle fit).",
+  "nodeTypes": [
+    "measure.caliper",
+    "measure.caliperWidth",
+    "measure.caliperArray",
+    "measure.caliperLine",
+    "measure.caliperCircle"
+  ],
+  "requiredConditions": [
+    "good",
+    "defect",
+    "boundary",
+    "illumination",
+    "blur",
+    "noise",
+    "scale",
+    "camera_lens"
+  ],
+  "metrics": [
+    "positionErrorPx",
+    "repeatabilityPx",
+    "missRate",
+    "falseDetectionRate"
+  ],
+  "caliper2Benchmark": true
+}

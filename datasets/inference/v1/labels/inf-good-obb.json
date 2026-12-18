@@ -1,0 +1,9 @@
+{
+  "sampleId": "inf-good-obb",
+  "condition": "good",
+  "nodeType": "inference.obb",
+  "image": "images/inf-good-obb.png",
+  "groundTruth": {
+    "expectCountAtLeast": 1
+  }
+}

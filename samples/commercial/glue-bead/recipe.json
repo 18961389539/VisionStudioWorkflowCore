@@ -1,0 +1,115 @@
+{
+  "id": "glue-bead",
+  "title": "胶路检测",
+  "industry": "点胶",
+  "summary": "水平胶路用连通域数量判断是否断开，用外接高度判断胶宽。过细和过宽走同一个高度窗口。",
+  "workflow": "glue-bead-workflow.json",
+  "pixelScaleMm": 0.02,
+  "parameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "note": "80。胶路约 235，背景约 30。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "note": "80。断胶后每一段仍要能留下。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min/max",
+      "note": "1–1。两段及以上就是断胶。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "min/max",
+      "note": "16–20 px。水平胶路的外接高度就是胶宽，名义 18 px。过细、过宽都出这个窗口。"
+    }
+  ],
+  "graph": "flowchart LR\r\n  load[读图] --> threshold[阈值]\r\n  threshold --> blobs[胶路斑点]\r\n  blobs --> count[必须一段]\r\n  blobs --> height[胶宽窗口]\r\n  count --> judge[与]\r\n  height --> judge\r\n  judge --> result[OK/NG]",
+  "runs": [
+    {
+      "name": "ok",
+      "disposition": "OK",
+      "symptom": "一段 520×18 的胶",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 18
+        },
+        {
+          "nodeId": "blobs",
+          "field": "width",
+          "equals": 520
+        }
+      ]
+    },
+    {
+      "name": "ng-break",
+      "disposition": "NG",
+      "symptom": "中间断开，变成两段",
+      "images": {
+        "load": "images/ng-break.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 2
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    },
+    {
+      "name": "ng-thin",
+      "disposition": "NG",
+      "symptom": "胶宽只剩 6 px",
+      "images": {
+        "load": "images/ng-thin.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 6
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "budgetMs": 5000,
+    "referenceMs": 4,
+    "note": "参考值是开发机上合格件的第二次运行（避开冷启动）。测试只要求单次低于预算。产线节拍还要加上曝光、传输和触发等待，工控机请用同一配方复测后再写入节拍。"
+  },
+  "deployment": [
+    "示例胶路是水平直线，外接高度等于胶宽。弯胶、折线胶不能用外接矩形当胶宽，应沿骨架或卡尺法向取样。",
+    "断胶的间隙必须在二值图里断开。照明把间隙补亮时，数量仍是 1，漏检。",
+    "胶宽窗口 16–20 对应名义 18 px、约 0.36 mm。换针头后重做像素当量，不要只改窗口。",
+    "透明胶在浅色件上对比会反转。先确认胶是亮是暗，再决定要不要反相。",
+    "节拍紧时不要加很大的闭运算去“补”断胶，那会把真断胶补成合格。"
+  ]
+}
