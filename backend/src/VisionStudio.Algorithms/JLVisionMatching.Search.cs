@@ -300,7 +300,10 @@ internal static partial class JLVisionMatching
             using var result = new Mat();
             var mode = squaredDifference ? TemplateMatchModes.SqDiffNormed : TemplateMatchModes.CCoeffNormed;
             if (probeMask is not null)
+            {
                 Cv2.MatchTemplate(scoreScene, probe, result, mode, probeMask);
+                SuppressDegenerateMaskedResponses(scoreScene, probeMask, result, token);
+            }
             else
                 Cv2.MatchTemplate(scoreScene, probe, result, mode);
             if (squaredDifference)
@@ -341,6 +344,43 @@ internal static partial class JLVisionMatching
             rotatedMaskOwned?.Dispose();
             rotatedOwned?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// OpenCV 的掩膜归一化相关在"滑窗内场景方差为零/极小"的退化位置返回 NaN/Inf 或放大值
+    /// （例如模板盖在纯黑背景上），字节缩放后变成假的 255 峰，MinMaxLoc 会把它当匹配位置。
+    /// 这里按滑窗方差把退化位置清零，再兜底清掉非有限值，让峰值只来自有定义的相关性。
+    /// </summary>
+    private static void SuppressDegenerateMaskedResponses(Mat scoreScene, Mat probeMask, Mat result, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var mask01 = new Mat();
+        probeMask.ConvertTo(mask01, MatType.CV_32FC1, 1d / 255);
+        using var scene32 = new Mat();
+        scoreScene.ConvertTo(scene32, MatType.CV_32FC1);
+        using var sceneSq = new Mat();
+        Cv2.Multiply(scene32, scene32, sceneSq);
+        using var sumMap = new Mat();
+        using var sumSqMap = new Mat();
+        Cv2.MatchTemplate(scene32, mask01, sumMap, TemplateMatchModes.CCorr);
+        Cv2.MatchTemplate(sceneSq, mask01, sumSqMap, TemplateMatchModes.CCorr);
+        var pixelCount = Math.Max(1, Cv2.CountNonZero(probeMask));
+        using var meanMap = new Mat();
+        using var meanSqMap = new Mat();
+        using var meanSq = new Mat();
+        using var variance = new Mat();
+        sumMap.ConvertTo(meanMap, MatType.CV_32FC1, 1d / pixelCount);
+        sumSqMap.ConvertTo(meanSqMap, MatType.CV_32FC1, 1d / pixelCount);
+        Cv2.Multiply(meanMap, meanMap, meanSq);
+        Cv2.Subtract(meanSqMap, meanSq, variance);
+        using var degenerate = new Mat();
+        // 8 位灰度场景下方差 ≤ 1e-3（≈0.03 灰度标准差）没有任何纹理信息，相关无定义。
+        Cv2.Threshold(variance, degenerate, 1e-3, 255, ThresholdTypes.BinaryInv);
+        degenerate.ConvertTo(degenerate, MatType.CV_8UC1);
+        result.SetTo(Scalar.All(0), degenerate);
+        using var nonFinite = new Mat();
+        Cv2.Compare(result, result, nonFinite, CmpTypes.NE); // NaN != NaN 成立
+        result.SetTo(Scalar.All(0), nonFinite);
     }
 
     private static Mat BuildUnitScaleNccScoreMap(

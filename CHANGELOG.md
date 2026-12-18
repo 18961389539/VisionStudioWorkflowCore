@@ -112,6 +112,11 @@
 
 ### 变更
 
+- **match.template 掩膜计分图峰值修复（`scoreMapWeighting=templateMask`）**：OpenCV 掩膜归一化相关在
+  滑窗内场景方差为零的退化位置（如模板盖在纯黑背景）返回 NaN/Inf，字节缩放后成为假的 255 峰，
+  `scoreMapPeakX/Y` 会指向假位置。现按滑窗方差把退化位置清零并兜底清除非有限值，峰值只来自有定义的
+  相关性（真实匹配位置）。使用 templateMask 加权且依赖 scoreMap 峰值坐标的流程行为变正确；
+  canvas 加权路径不受影响。
 - **jlvision 生成器算子拆分为独立节点（`jlvision.imageGen` / `jlvision.regionGen` / `jlvision.contourGen`）**：
   imageOp 的 genImageGrayRamp/genImageSurface*、regionOp 的 gen*（14 个）、contourOp 的 genCircle/genEllipse/
   genRectangle2/genCross/genContourPolygonRoundedXld 从万能节点拆出为无数据输入的生成器节点（沿用

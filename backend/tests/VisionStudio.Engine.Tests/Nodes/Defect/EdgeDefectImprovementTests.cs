@@ -361,8 +361,9 @@ public sealed class EdgeDefectImprovementTests
         var tight = await Run(samples, """{"maxDeviation":1,"minSegmentLength":2,"emitPreview":true,"calibrationId":"replay","calibrationVersion":"edge-defect-2"}""", Line(90, 15));
         Assert.Equal(0L, Integer(loose, "count"));
         Assert.Equal(1L, Integer(tight, "count"));
-        Assert.Equal(1, ((VisionImage)loose.Outputs["preview"].Value!).Width);
-        Assert.True(((VisionImage)tight.Outputs["preview"].Value!).Width > 1);
+        // 输出键是 overlay（与目录/实现一致）：emitPreview=false 时为 1px 占位图，true 时为真实预览。
+        Assert.Equal(1, ((VisionImage)loose.Outputs["overlay"].Value!).Width);
+        Assert.True(((VisionImage)tight.Outputs["overlay"].Value!).Width > 1);
         Assert.NotEmpty(tight.Overlays!);
         Assert.Contains("edge-defect-2", Text(tight, "evidenceJson"));
         Assert.Contains("replay", Text(tight, "evidenceJson"));
