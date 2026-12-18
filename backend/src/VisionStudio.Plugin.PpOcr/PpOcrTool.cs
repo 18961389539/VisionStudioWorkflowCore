@@ -58,7 +58,7 @@ public sealed class PpOcrTool : VisionToolBase, IDisposable
             new("threads", "ONNX Threads", "number", 4, 1, 64, 1, Group: "Performance",
                 Description: "Intra-op threads per session. On a shared IPC set this to physical cores divided by concurrent stations; leaving it at the ONNX default causes thread oversubscription and much worse latency.")
         ],
-        "PaddleOCR PP-OCRv3 mobile on ONNX Runtime (CPU). DB text detection then CTC recognition; the character dictionary is read from the model metadata. Returns joined text, per-line JSON with source-image quads, and detection overlays.",
+        "PaddleOCR PP-OCRv3 mobile on ONNX Runtime (CPU). DB text detection then CTC recognition; the character dictionary is read from the model metadata. lines/count/confidence match recognition.ocr: lines is a JSON array of {text, confidence, score, x, y, width, height, quad} in source pixels (score repeats confidence; quad is TL, TR, BR, BL; the box is the quad's axis-aligned bounds), and count is the line count, so a workflow can switch to Tesseract OCR without rewiring those ports. Also returns joined text and detection overlays.",
         Capabilities: new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: true));
 
     public override NodeCatalogItem Descriptor => ToolDescriptor;
@@ -90,14 +90,8 @@ public sealed class PpOcrTool : VisionToolBase, IDisposable
 
         var joined = string.Join("\n", result.Lines.Select(line => line.Text));
         var averageScore = result.Lines.Count == 0 ? 0 : result.Lines.Average(line => line.Score);
-        var linesJson = JsonSerializer.Serialize(
-            result.Lines.Select(line => new
-            {
-                text = line.Text,
-                score = Math.Round(line.Score, 4),
-                quad = line.Quad.Select(p => new[] { p.X, p.Y }).ToArray()
-            }),
-            JsonOptions);
+        var linesJson = OcrTextLineContract.Serialize(result.Lines.Select(line =>
+            OcrTextLineContract.FromQuad(line.Text, line.Score, line.Quad.Select(point => (point.X, point.Y)).ToArray())));
 
         var diagnostics = JsonSerializer.Serialize(new
         {

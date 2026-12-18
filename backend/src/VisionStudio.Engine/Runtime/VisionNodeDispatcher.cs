@@ -73,7 +73,8 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         string? enclosingLoopId = null,
         int? loopIteration = null,
         int? loopTotal = null,
-        double? loopElapsedMs = null)
+        double? loopElapsedMs = null,
+        bool dryRun = false)
     {
         var registration = registry.Require(node.Type);
         var ports = Ports(registration.Catalog);
@@ -83,6 +84,7 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         using var activity = EngineTelemetry.ActivitySource.StartActivity("node.execute");
         activity?.SetTag("vision.node.id", node.Id);
         activity?.SetTag("vision.node.type", node.Type);
+        if (dryRun) activity?.SetTag("vision.node.dry_run", true);
         if (runId is not null) activity?.SetTag("vision.run.id", runId);
         if (workflowScope is not null) activity?.SetTag("vision.scope", workflowScope);
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -91,20 +93,27 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         NodeExecutorResult result;
         try
         {
-            if (!Algorithms.VisionAlgorithmRuntime.SupportsJLVision &&
-                node.Type.StartsWith("jlvision.", StringComparison.OrdinalIgnoreCase))
-                throw new PlatformNotSupportedException($"Node '{node.Type}' requires JLVision on Windows x64.");
-
-            var context = new NodeExecutionContext(inputs, workflowScope, runId, modelAssets)
+            if (dryRun)
             {
-                WorkflowId = workflowId,
-                IsDebugRun = isDebugRun,
-                EnclosingLoopId = enclosingLoopId,
-                LoopIteration = loopIteration,
-                LoopTotal = loopTotal,
-                LoopElapsedMs = loopElapsedMs
-            };
-            result = await ExecuteWithTimeoutAsync(registration, node, context, timeoutMs, cancellationToken);
+                result = DryRunSideEffectExecutor.Execute(node, registration.Catalog, inputs);
+            }
+            else
+            {
+                if (!Algorithms.VisionAlgorithmRuntime.SupportsJLVision &&
+                    node.Type.StartsWith("jlvision.", StringComparison.OrdinalIgnoreCase))
+                    throw new PlatformNotSupportedException($"Node '{node.Type}' requires JLVision on Windows x64.");
+
+                var context = new NodeExecutionContext(inputs, workflowScope, runId, modelAssets)
+                {
+                    WorkflowId = workflowId,
+                    IsDebugRun = isDebugRun,
+                    EnclosingLoopId = enclosingLoopId,
+                    LoopIteration = loopIteration,
+                    LoopTotal = loopTotal,
+                    LoopElapsedMs = loopElapsedMs
+                };
+                result = await ExecuteWithTimeoutAsync(registration, node, context, timeoutMs, cancellationToken);
+            }
         }
         catch (DllNotFoundException ex) when (!Algorithms.VisionAlgorithmRuntime.SupportsJLVision &&
             ex.Message.Contains("JLVisionCore", StringComparison.OrdinalIgnoreCase))
@@ -177,7 +186,14 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         nodeBudget.CancelAfter(timeoutMs);
         try
         {
-            return await registration.ExecuteAsync(context, node, nodeBudget.Token);
+            var result = await registration.ExecuteAsync(context, node, nodeBudget.Token);
+            // 同步或未轮询取消令牌的原生调用可能在超时后才返回结果：按节点超时处理并释放产出资源。
+            if (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
+            {
+                DisposeReturnedResources(context.Inputs, result);
+                throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(started));
+            }
+            return result;
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
         {
@@ -185,6 +201,15 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
             // 否则会被误报成某个节点的责任。
             throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(started), ex);
         }
+    }
+
+    private static void DisposeReturnedResources(IReadOnlyDictionary<string, VisionValue> inputs, NodeExecutorResult result)
+    {
+        var released = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        foreach (var value in result.Outputs.Values)
+            if (value.Value is IDisposable disposable && released.Add(disposable)
+                && !inputs.Values.Any(input => ReferenceEquals(input.Value, disposable)))
+                try { disposable.Dispose(); } catch { /* preserve NodeTimeoutException */ }
     }
 
     private static NodeExecutorResult AttachImageCoordinateFrames(

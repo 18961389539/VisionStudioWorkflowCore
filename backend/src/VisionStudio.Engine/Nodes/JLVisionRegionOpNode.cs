@@ -21,10 +21,22 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
         NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var source = context.Require<VisionRegion>("region");
         var key = node.GetString("operator", "complement").Trim();
         var op = JlRegionOperations.Resolve(key);
+        // 生成器算子不强制 region 输入（IgnoresInput）：未连接时取 canvasWidth/canvasHeight 参数
+        // （生成器专属，见目录 Contract 分组）；但连接时仍以输入区域的画布为准，保证与下游区域可组合。
+        VisionRegion? source = op.IgnoresInput
+            ? context.TryGetValue("region", out var optionalInput) && optionalInput.Value is VisionRegion connected
+                ? connected
+                : null
+            : context.Require<VisionRegion>("region");
         OperatorParameterForms.Validate(node);
+
+        var canvasWidth = source?.Width ?? (int)Math.Round(OperatorParameterForms.Number(node, "canvasWidth", 1024));
+        var canvasHeight = source?.Height ?? (int)Math.Round(OperatorParameterForms.Number(node, "canvasHeight", 1024));
+        if (op.IgnoresInput && source is null && (canvasWidth is < 1 or > 16384 || canvasHeight is < 1 or > 16384))
+            throw new InvalidOperationException(
+                $"jlvision.regionOp canvasWidth/canvasHeight must be within 1..16384; got {canvasWidth}x{canvasHeight}.");
 
         var regionSize = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "size", 5), "size");
         CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "row", 10), "row");
@@ -57,8 +69,9 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
         if (op.NeedsImage && !context.TryGetValue("image", out _))
             throw new InvalidOperationException($"JLVision region operator '{key}' requires an image input.");
 
-        using var native = JLVisionRegions.ToNative(source);
-        var inputArea = JLVisionRegions.PixelArea(source);
+        // 生成器算子的 lambda 不读 Region/Second：用空句柄占位，避免为无输入路径伪造区域。
+        using var native = source is not null ? JLVisionRegions.ToNative(source) : new JlRegion();
+        var inputArea = source is not null ? JLVisionRegions.PixelArea(source) : 0L;
         JlRegion? second = null;
         JlRegion? structuringElement = null;
         JlImage? image = null;
@@ -68,7 +81,7 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
             second = context.TryGetValue("region2", out var secondValue) && secondValue.Value is VisionRegion secondRegion
                 ? JLVisionRegions.ToNative(secondRegion)
                 : native;
-            if (context.TryGetValue("region2", out var secondCheck) && secondCheck.Value is VisionRegion checkedSecond)
+            if (source is not null && context.TryGetValue("region2", out var secondCheck) && secondCheck.Value is VisionRegion checkedSecond)
                 RegionNodeHelpers.ValidateCompatible(source, checkedSecond, $"jlvision.regionOp/{key}");
 
             if (op.NeedsStructuringElement)
@@ -108,14 +121,14 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
             result = op.Run(args);
             // 补集/平移/缩放等算子会把结果推出图像范围；平台区域要求 run 落在图像内，这里统一裁到画幅。
             using var domain = new JlRegion();
-            domain.GenRectangle1(new JlTuple(0d), new JlTuple(0d), new JlTuple((double)(source.Height - 1)), new JlTuple((double)(source.Width - 1)));
+            domain.GenRectangle1(new JlTuple(0d), new JlTuple(0d), new JlTuple((double)(canvasHeight - 1)), new JlTuple((double)(canvasWidth - 1)));
             using var clipped = result.Intersection(domain);
-            var output = JLVisionRegions.FromNative(clipped, source.Width, source.Height, cancellationToken);
+            var output = JLVisionRegions.FromNative(clipped, canvasWidth, canvasHeight, cancellationToken);
             var area = 0L;
             foreach (var component in output.Components)
                 foreach (var run in component.Runs)
                     area += run.EndColumn - run.StartColumn + 1;
-            using var overlaySurface = JLVisionNodeSupport.Canvas(source.Width, source.Height);
+            using var overlaySurface = JLVisionNodeSupport.Canvas(canvasWidth, canvasHeight);
             JLVisionNodeSupport.DrawRegionRuns(overlaySurface, output, new OpenCvSharp.Scalar(0, 200, 0));
             var actualParameters = new
             {
@@ -130,10 +143,11 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
             var parametersJson = System.Text.Json.JsonSerializer.Serialize(actualParameters);
             var warnings = new List<object>();
             if (output.Components.Count == 0) warnings.Add(new { code = "empty-output", message = "Operator produced an empty region." });
-            if (output.Components.Count > source.Components.Count || area > Math.Max(1000, inputArea * 4))
+            // abnormal-growth 需要输入基线；生成器（无 region 输入）没有可比较的输入，跳过。
+            if (source is not null && (output.Components.Count > source.Components.Count || area > Math.Max(1000, inputArea * 4)))
                 warnings.Add(new { code = "abnormal-growth", inputArea, outputArea = area, inputObjects = source.Components.Count, outputObjects = output.Components.Count });
             var diagnostics = JLVisionNodeSupport.Diagnostics(
-                node.Type, warnings.Count > 0 ? "warning" : "standard", warnings.Count, ("operator", key), ("inputComponents", source.Components.Count),
+                node.Type, warnings.Count > 0 ? "warning" : "standard", warnings.Count, ("operator", key), ("inputComponents", source?.Components.Count ?? 0),
                 ("outputComponents", output.Components.Count), ("inputArea", inputArea), ("outputArea", area),
                 ("secondRegionParticipated", op.NeedsSecondRegion), ("imageParticipated", op.NeedsImage),
                 ("nativeReturnCode", 0), ("parameters", actualParameters), ("warnings", warnings));
@@ -154,7 +168,7 @@ public sealed class JLVisionRegionOpNode : IVisionNodeExecutor
                 ["operator"] = key,
                 ["operatorLabel"] = op.Label,
                 ["parametersUsed"] = op.Note,
-                ["inputComponents"] = source.Components.Count,
+                ["inputComponents"] = source?.Components.Count ?? 0,
                 ["outputComponents"] = output.Components.Count,
                 ["inputArea"] = inputArea, ["outputArea"] = area,
                 ["secondRegionParticipated"] = op.NeedsSecondRegion, ["imageParticipated"] = op.NeedsImage,

@@ -144,4 +144,34 @@ public sealed class NodeActionContractTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             manifest.ExtractReferencesAsync(broken, default));
     }
+
+    [Fact]
+    public async Task DeclaredFileAndDatasetResources_AreExtractedIntoReferences()
+    {
+        var registry = new VisionNodeRegistry();
+        foreach (var type in new[] { "device.readTable", "output.database", "output.saveImage", "output.exportResult" })
+            registry.Register(BuiltInNodeCatalog.Require(type), new StubExecutor(type), "builtin");
+
+        var workflow = new WorkflowDefinition(
+            "io-resources",
+            "IO Resources",
+            [
+                new NodeDefinition("tbl", "device.readTable", "Table", null, new() { ["path"] = System.Text.Json.JsonSerializer.SerializeToElement("orders/batch.csv") }),
+                new NodeDefinition("db", "output.database", "DB", null, new() { ["dataset"] = System.Text.Json.JsonSerializer.SerializeToElement("inspection-lot-1") }),
+                new NodeDefinition("img", "output.saveImage", "SaveImg", null, new() { ["path"] = System.Text.Json.JsonSerializer.SerializeToElement("artifacts/out.png") }),
+                new NodeDefinition("exp", "output.exportResult", "Export", null, new() { ["path"] = System.Text.Json.JsonSerializer.SerializeToElement("artifacts/out.json") })
+            ],
+            []);
+
+        var manifest = new RuntimeDependencyManifestService(
+            registry, plugins: null!, cameras: null!, devices: null!, deviceProfiles: null!,
+            robots: null!, calibrations: null!, hardwareProvenance: null!);
+
+        var references = await manifest.ExtractReferencesAsync(workflow, default);
+        Assert.Contains("orders/batch.csv", references.Files);
+        Assert.Contains("artifacts/out.png", references.Files);
+        Assert.Contains("artifacts/out.json", references.Files);
+        Assert.Equal(["inspection-lot-1"], references.Datasets);
+        Assert.Empty(DeviceLeaseResource.FromReferences(references));
+    }
 }

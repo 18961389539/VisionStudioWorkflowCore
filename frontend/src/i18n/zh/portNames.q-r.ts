@@ -1,5 +1,8 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesQR: Record<string, string> = {
+  reconnectCount: '重连次数',
+  recordIds: '记录 ID 列表',
+  retransmissions: '重传次数',
   rightX: '右边缘横坐标',
   quotaStopped: '配额已停止',
   rotationDeg: '旋转角（度）',

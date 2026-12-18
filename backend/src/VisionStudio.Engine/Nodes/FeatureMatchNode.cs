@@ -24,7 +24,10 @@ namespace VisionStudio.Engine.Nodes;
 /// 输出可被 `roi.transform`、`coordinate.*` 直接消费的 pose。
 ///
 /// 关键取舍：
-/// - 只做单目标对齐（首个一致变换），不做多目标穷举——多目标场景应由 shape match 负责；
+/// - maxTargets（2026-12-18）：默认 1 保持单目标口径；>1 时用多假设 RANSAC 逐目标提取
+///   （估变换 → 收内点 → 剔除内点再估），targetsJson/targetCount/detections 输出全部目标，
+///   主输出（x/y/angle/scale/pose/transformJson）= 内点最多的目标。极高重复纹理/超多实例
+///   场景仍建议 match.shape（旋转训练 + 金字塔搜索），本节点做兜底与中等数量实例；
 /// - SIFT 负责旋转 + 缩放 + 轻度透视，ORB 负责高节拍（二进制描述子，Hamming 距离）；
 /// - 变换方向固定为"模板 → 场景"，因为下游需要的是"模板上的 ROI 跟随"而不是反向查表；
 /// - 匹配不足不抛异常，返回 found=false 并在 diagnostics 里写明 reason（与 match.shape 一致），
@@ -99,12 +102,17 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
             }, cancellationToken));
         }
 
-        var outcome = Match(options, sceneGray, templateGray, sceneDescriptors, templateDescriptors,
-            sceneKeypoints, templateKeypoints, cancellationToken);
+        var maxTargets = node.GetInt("maxTargets", 1);
+        if (maxTargets is < 1 or > 20)
+            throw new InvalidOperationException("match.feature maxTargets must be within 1..20.");
+        var multi = MatchMulti(options, sceneGray, templateGray, sceneDescriptors, templateDescriptors,
+            sceneKeypoints, templateKeypoints, maxTargets, cancellationToken);
+        var outcome = multi.Primary;
 
         // 叠加图在 BuildOverlayImage 内部完成 Mat → VisionImage 的所有权移交；
         // 结果组装失败时由 CreateOwnedResult 负责释放，这里不再需要 try/finally。
-        var image = BuildOverlayImage(scene.Mat, outcome, cancellationToken);
+        var overlayTargets = multi.Targets.Count > 0 ? multi.Targets : new[] { outcome };
+        var image = BuildOverlayImage(scene.Mat, overlayTargets, cancellationToken);
         timer.Stop();
 
         return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
@@ -130,6 +138,9 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ("reprojRmsPx", outcome.ReprojRmsPx),
                 ("angleDeg", outcome.AngleDeg),
                 ("scale", outcome.Scale),
+                ("maxTargets", maxTargets),
+                ("targetCount", multi.Targets.Count),
+                ("rejectedAttempts", multi.RejectedAttempts),
                 ("roiApplied", options.SceneRoi is not null),
                 ("elapsedMs", timer.Elapsed.TotalMilliseconds));
 
@@ -144,6 +155,8 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["reprojErrorPx"] = VisionValue.Double(outcome.ReprojRmsPx),
                 ["templateKeypoints"] = VisionValue.Integer(outcome.TemplateKeypointCount),
                 ["sceneKeypoints"] = VisionValue.Integer(outcome.SceneKeypointCount),
+                ["targetCount"] = VisionValue.Integer(multi.Targets.Count),
+                ["targetsJson"] = VisionValue.String(BuildTargetsJson(multi.Targets)),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             };
 
@@ -175,7 +188,8 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
                     templateFingerprint = templateFingerprint
                 }));
                 outputs["inlierPoints"] = VisionValue.PointList(outcome.InlierScenePoints);
-                outputs["detections"] = VisionValue.Detections(BuildDetections(outcome));
+                outputs["detections"] = VisionValue.Detections(BuildDetections(
+                    multi.Targets.Count > 0 ? multi.Targets : new[] { outcome }));
             }
 
             return new NodeExecutorResult(outputs, new Dictionary<string, object?>
@@ -199,6 +213,8 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["reprojRmsPx"] = outcome.ReprojRmsPx,
                 ["angleDeg"] = outcome.AngleDeg,
                 ["scale"] = outcome.Scale,
+                ["maxTargets"] = maxTargets,
+                ["targetCount"] = multi.Targets.Count,
                 ["roiApplied"] = options.SceneRoi is not null,
                 ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                 ["algorithmBackend"] = "opencv",
@@ -337,6 +353,41 @@ public sealed class FeatureMatchNode : IVisionNodeExecutor, IVisionNodeDefinitio
     // ---------------------------------------------------------------- 匹配
 
     // ---------------------------------------------------------------- 输出组装
+
+    /// <summary>逐目标位姿/变换/得分的结构化列表（targetsJson），供下游循环与统计消费。</summary>
+    private static string BuildTargetsJson(IReadOnlyList<MatchOutcome> targets)
+        => JsonSerializer.Serialize(targets.Select((target, index) => new
+        {
+            index,
+            x = target.X,
+            y = target.Y,
+            angle = target.AngleDeg,
+            scale = target.Scale,
+            score = target.InlierRatio,
+            inlierCount = target.InlierCount,
+            inlierRatio = target.InlierRatio,
+            reprojRmsPx = target.ReprojRmsPx,
+            boundingBox = new
+            {
+                x = target.BoundingBox.X,
+                y = target.BoundingBox.Y,
+                width = target.BoundingBox.Width,
+                height = target.BoundingBox.Height
+            },
+            templateToScene = new[]
+            {
+                new[] { target.Matrix[0], target.Matrix[1], target.Matrix[2] },
+                new[] { target.Matrix[3], target.Matrix[4], target.Matrix[5] },
+                new[] { target.Matrix[6], target.Matrix[7], target.Matrix[8] }
+            }
+        }));
+
+    private static IReadOnlyList<VisionDetection> BuildDetections(IReadOnlyList<MatchOutcome> outcomes)
+    {
+        var detections = new List<VisionDetection>(outcomes.Count);
+        foreach (var outcome in outcomes) detections.AddRange(BuildDetections(outcome));
+        return detections;
+    }
 
     private static IReadOnlyList<VisionDetection> BuildDetections(MatchOutcome outcome)
     {

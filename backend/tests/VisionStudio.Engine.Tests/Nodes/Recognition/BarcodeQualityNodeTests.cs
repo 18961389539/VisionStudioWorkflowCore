@@ -212,7 +212,115 @@ public sealed class BarcodeQualityNodeTests
         Assert.False(result.Outputs.ContainsKey("axialNonUniformity"));
     }
 
+    [Fact]
+    public async Task GridNonUniformityIsSmallOnPerfectGridAndLargeOnJitteredGrid()
+    {
+        using var perfect = Checkerboard(cells: 12, cellPx: 8, dark: 20, light: 220);
+        var clean = await Run(perfect, Node(("rows", "12"), ("cols", "12")));
+        Assert.True(clean.Outputs["gnApplicable"].Require<bool>("gnApplicable"));
+        Assert.True(clean.Outputs["gridNonUniformity"].Require<double>("gridNonUniformity") < 0.15);
+
+        // 前半列边界整体 +0.45 模块、后半列 −0.45 模块：模块中心相对拟合网格显著偏移。
+        using var jittered = JitteredGrid(cells: 12, cellPx: 16, jitterPx: 0.45 * 16);
+        var dirty = await Run(jittered, Node(("rows", "12"), ("cols", "12")));
+        Assert.True(dirty.Outputs["gnApplicable"].Require<bool>("gnApplicable"));
+        var jitteredGn = dirty.Outputs["gridNonUniformity"].Require<double>("gridNonUniformity");
+        Assert.True(jitteredGn > 0.25);
+        Assert.True(jitteredGn > clean.Outputs["gridNonUniformity"].Require<double>("gridNonUniformity") + 0.15);
+    }
+
+    [Theory]
+    [InlineData(0.1, "A")]
+    [InlineData(0.38, "A")]
+    [InlineData(0.45, "B")]
+    [InlineData(0.55, "C")]
+    [InlineData(0.7, "D")]
+    [InlineData(0.9, "F")]
+    public void GridNonUniformityGradeTableMatchesIsoThresholds(double gn, string grade)
+        => Assert.Equal(grade, VisionStudio.Algorithms.BarcodeQualityGrading.GradeGridNonUniformity(gn));
+
+    [Theory]
+    [InlineData(0, 100, "A")]
+    [InlineData(8, 100, "B")]
+    [InlineData(12, 100, "C")]
+    [InlineData(16, 100, "D")]
+    [InlineData(20, 100, "F")]
+    public void FixedPatternComponentGradeTableMatchesIncorrectModulePercentages(int incorrect, int total, string grade)
+        => Assert.Equal(grade, VisionStudio.Algorithms.BarcodeQualityGrading.GradeFixedPatternComponent(incorrect, total));
+
+    [Fact]
+    public async Task FixedPatternDamageRecognisesQrFindersAndScoresDamage()
+    {
+        using var clean = QrSkeleton(cellPx: 6, dark: 20, light: 220);
+        var result = await Run(clean, Node(("rows", "21"), ("cols", "21"), ("decodePolicy", "requireDecode")),
+            ("decodeOk", VisionValue.Boolean(true)));
+
+        Assert.True(result.Outputs["fpdApplicable"].Require<bool>("fpdApplicable"));
+        Assert.Equal("qr", result.Outputs["symbolType"].Require<string>("symbolType"));
+        Assert.Equal(0d, result.Outputs["fixedPatternDamage"].Require<double>("fixedPatternDamage"), 1e-9);
+        Assert.Equal("A", result.Outputs["fpdGrade"].Require<string>("fpdGrade"));
+        Assert.Equal("A", Get(result, "decodeGrade"));
+
+        // 打坏左上定位图形中心 3x3：9/49 错误模块，FPD 必须掉级。
+        using var damaged = QrSkeleton(cellPx: 6, dark: 20, light: 220, damageFinderCenter: true);
+        var degraded = await Run(damaged, Node(("rows", "21"), ("cols", "21")));
+        Assert.True(degraded.Outputs["fpdApplicable"].Require<bool>("fpdApplicable"));
+        Assert.True(degraded.Outputs["fixedPatternDamage"].Require<double>("fixedPatternDamage") > 0.02);
+        Assert.NotEqual("A", degraded.Outputs["fpdGrade"].Require<string>("fpdGrade"));
+    }
+
+    [Fact]
+    public async Task FixedPatternDamageRecognisesDataMatrixFinder()
+    {
+        using var clean = DataMatrixSkeleton(size: 14, cellPx: 8, dark: 20, light: 220);
+        var result = await Run(clean, Node(("rows", "14"), ("cols", "14")));
+
+        Assert.True(result.Outputs["fpdApplicable"].Require<bool>("fpdApplicable"));
+        Assert.Equal("dataMatrix", result.Outputs["symbolType"].Require<string>("symbolType"));
+        Assert.Equal(0d, result.Outputs["fixedPatternDamage"].Require<double>("fixedPatternDamage"), 1e-9);
+        Assert.Equal("A", result.Outputs["fpdGrade"].Require<string>("fpdGrade"));
+    }
+
+    [Fact]
+    public async Task GenericSymbolsSkipFixedPatternDamageInsteadOfGuessing()
+    {
+        using var image = Checkerboard(cells: 10, cellPx: 8, dark: 20, light: 220);
+
+        var result = await Run(image, Node(("rows", "10"), ("cols", "10")));
+
+        Assert.False(result.Outputs["fpdApplicable"].Require<bool>("fpdApplicable"));
+        Assert.False(result.Outputs.ContainsKey("fpdGrade"));
+        Assert.False(result.Outputs.ContainsKey("fixedPatternDamage"));
+        Assert.Equal("generic", result.Outputs["symbolType"].Require<string>("symbolType"));
+    }
+
+    [Fact]
+    public async Task GradeReportJsonListsEveryParameterWithThresholdsAndDisclaimer()
+    {
+        using var image = Checkerboard(cells: 10, cellPx: 8, dark: 20, light: 220);
+
+        var result = await Run(image, Node(("rows", "10"), ("cols", "10"), ("minGrade", "B")));
+        var report = JsonDocument.Parse(result.Outputs["gradeReportJson"].Require<string>("gradeReportJson"));
+
+        Assert.False(report.RootElement.GetProperty("certified").GetBoolean());
+        var names = report.RootElement.GetProperty("parameters").EnumerateArray()
+            .Select(parameter => parameter.GetProperty("Name").GetString()).ToArray();
+        Assert.Contains("SC", names);
+        Assert.Contains("MOD", names);
+        Assert.Contains("AN", names);
+        Assert.Contains("GN", names);
+        Assert.Contains("FPD", names);
+        var overall = report.RootElement.GetProperty("overall");
+        Assert.Equal("A", overall.GetProperty("grade").GetString());
+        Assert.Equal("B", overall.GetProperty("minGrade").GetString());
+        Assert.True(overall.GetProperty("pass").GetBoolean());
+        Assert.Contains("UEC", report.RootElement.GetProperty("missingParameters").GetString());
+    }
+
     // ===== 夹具 =====
+
+    private static string Get(NodeExecutorResult result, string port)
+        => result.Outputs.ContainsKey(port) ? result.Outputs[port].Require<string>(port) : "(none)";
 
     private static VisionImage Checkerboard(int cells, int cellPx, byte dark, byte light)
     {
@@ -222,6 +330,70 @@ public sealed class BarcodeQualityNodeTests
             for (var col = 0; col < cells; col++)
                 if ((row + col) % 2 == 0)
                     Cv2.Rectangle(mat, new Rect(col * cellPx, row * cellPx, cellPx, cellPx), Scalar.All(dark), -1);
+        return VisionImage.Own(mat);
+    }
+
+    /// <summary>列边界前半 +jitter、后半 −jitter 的网格：模块中心相对拟合均匀网格稳定偏移。</summary>
+    private static VisionImage JitteredGrid(int cells, int cellPx, double jitterPx)
+    {
+        var size = cells * cellPx;
+        var mat = new Mat(size, size, MatType.CV_8UC1, Scalar.All(220));
+        double Edge(int k)
+        {
+            var jitter = k <= cells / 2 ? jitterPx : -jitterPx;
+            return Math.Clamp(k * cellPx + jitter, 0, size);
+        }
+        for (var row = 0; row < cells; row++)
+        for (var col = 0; col < cells; col++)
+        {
+            if ((row + col) % 2 != 0) continue;
+            var x0 = (int)Math.Round(Edge(col));
+            var x1 = (int)Math.Round(Edge(col + 1));
+            if (x1 <= x0) continue;
+            Cv2.Rectangle(mat, new Rect(x0, row * cellPx, x1 - x0, cellPx), Scalar.All(20), -1);
+        }
+        return VisionImage.Own(mat);
+    }
+
+    private static bool QrFinderModuleDark(int r, int c)
+        => r is 0 or 6 || c is 0 or 6 || (r is >= 2 and <= 4 && c is >= 2 and <= 4);
+
+    /// <summary>21×21 QR 骨架：三个定位图形 + 行/列时钟轨，数据区全亮。</summary>
+    private static VisionImage QrSkeleton(int cellPx, byte dark, byte light, bool damageFinderCenter = false)
+    {
+        const int Cells = 21;
+        var mat = new Mat(Cells * cellPx, Cells * cellPx, MatType.CV_8UC1, Scalar.All(light));
+        void Fill(int row, int col, bool isDark)
+        {
+            if (!isDark) return;
+            Cv2.Rectangle(mat, new Rect(col * cellPx, row * cellPx, cellPx, cellPx), Scalar.All(dark), -1);
+        }
+        foreach (var (rowOffset, colOffset) in new[] { (0, 0), (0, Cells - 7), (Cells - 7, 0) })
+        for (var r = 0; r < 7; r++)
+        for (var c = 0; c < 7; c++)
+        {
+            if (damageFinderCenter && rowOffset == 0 && colOffset == 0 && r is >= 2 and <= 4 && c is >= 2 and <= 4)
+                continue; // 左上定位图形中心 3x3 损坏（应为暗却留亮）
+            Fill(rowOffset + r, colOffset + c, QrFinderModuleDark(r, c));
+        }
+        for (var c = 8; c <= Cells - 9; c++) Fill(6, c, c % 2 == 0);
+        for (var r = 8; r <= Cells - 9; r++) Fill(r, 6, r % 2 == 0);
+        return VisionImage.Own(mat);
+    }
+
+    /// <summary>N×N DataMatrix 骨架：左/底 L 边 + 上/右时钟轨，数据区全亮。</summary>
+    private static VisionImage DataMatrixSkeleton(int size, int cellPx, byte dark, byte light)
+    {
+        var mat = new Mat(size * cellPx, size * cellPx, MatType.CV_8UC1, Scalar.All(light));
+        void Fill(int row, int col, bool isDark)
+        {
+            if (!isDark) return;
+            Cv2.Rectangle(mat, new Rect(col * cellPx, row * cellPx, cellPx, cellPx), Scalar.All(dark), -1);
+        }
+        for (var r = 0; r < size; r++) Fill(r, 0, true);
+        for (var c = 0; c < size; c++) Fill(size - 1, c, true);
+        for (var c = 1; c < size - 1; c++) Fill(0, c, c % 2 == 0);
+        for (var r = 0; r < size - 1; r++) Fill(r, size - 1, (size - 1 - r) % 2 == 0);
         return VisionImage.Own(mat);
     }
 

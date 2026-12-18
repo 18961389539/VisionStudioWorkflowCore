@@ -62,10 +62,25 @@ public static class OcrTextParsing
         return chars.ToArray();
     }
 
-    public static OcrWord[] ParseTsvWords(string? tsv, double scale, double offsetX, double offsetY)
+    /// <summary>A Tesseract TSV word that still knows which text line it belongs to.</summary>
+    public sealed record OcrSourceWord(string Text, double Confidence, double X, double Y, double Width, double Height, int Block, int Paragraph, int Line);
+
+    /// <summary>One text line in source pixels. Confidence is the mean of its words, in 0-1.</summary>
+    public sealed record OcrLine(string Text, double Confidence, double X, double Y, double Width, double Height);
+
+    public static OcrWord[] ParseTsvWords(string? tsv, double scale, double offsetX, double offsetY) =>
+        ParseTsvSourceWords(tsv, scale, offsetX, offsetY)
+            .Select(word => new OcrWord(word.Text, word.Confidence, word.X, word.Y, word.Width, word.Height))
+            .ToArray();
+
+    /// <summary>
+    /// Level-5 TSV rows, mapped back to source pixels. Block/paragraph/line indexes are kept so
+    /// <see cref="GroupIntoLines"/> can rebuild the same lines Tesseract laid out.
+    /// </summary>
+    public static OcrSourceWord[] ParseTsvSourceWords(string? tsv, double scale, double offsetX, double offsetY)
     {
         if (string.IsNullOrWhiteSpace(tsv) || !(scale > 0) || !double.IsFinite(scale)) return [];
-        var words = new List<OcrWord>();
+        var words = new List<OcrSourceWord>();
         var lines = tsv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         for (var i = 1; i < lines.Length; i++)
         {
@@ -79,8 +94,50 @@ public static class OcrTextParsing
                 !double.TryParse(columns[7], NumberStyles.Float, CultureInfo.InvariantCulture, out var top) ||
                 !double.TryParse(columns[8], NumberStyles.Float, CultureInfo.InvariantCulture, out var width) ||
                 !double.TryParse(columns[9], NumberStyles.Float, CultureInfo.InvariantCulture, out var height)) continue;
-            words.Add(new(text, Math.Clamp(confidence / 100d, 0, 1), left / scale + offsetX, top / scale + offsetY, width / scale, height / scale));
+            _ = int.TryParse(columns[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var block);
+            _ = int.TryParse(columns[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var paragraph);
+            _ = int.TryParse(columns[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out var line);
+            words.Add(new(text, Math.Clamp(confidence / 100d, 0, 1),
+                left / scale + offsetX, top / scale + offsetY, width / scale, height / scale,
+                block, paragraph, line));
         }
         return words.ToArray();
+    }
+
+    /// <summary>
+    /// Groups words that share a Tesseract block/paragraph/line into reading order.
+    /// The line box is the union of its word boxes; confidence is the mean word confidence.
+    /// </summary>
+    public static OcrLine[] GroupIntoLines(IReadOnlyList<OcrSourceWord> words)
+    {
+        if (words.Count == 0) return [];
+        var groups = new List<List<OcrSourceWord>>();
+        var index = new Dictionary<(int Block, int Paragraph, int Line), List<OcrSourceWord>>();
+        foreach (var word in words)
+        {
+            var key = (word.Block, word.Paragraph, word.Line);
+            if (!index.TryGetValue(key, out var group))
+            {
+                group = [];
+                index[key] = group;
+                groups.Add(group);
+            }
+            group.Add(word);
+        }
+
+        var lines = new OcrLine[groups.Count];
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var group = groups[i];
+            var x = group.Min(word => word.X);
+            var y = group.Min(word => word.Y);
+            var right = group.Max(word => word.X + word.Width);
+            var bottom = group.Max(word => word.Y + word.Height);
+            lines[i] = new OcrLine(
+                string.Join(' ', group.Select(word => word.Text)),
+                Math.Clamp(group.Average(word => word.Confidence), 0, 1),
+                x, y, right - x, bottom - y);
+        }
+        return lines;
     }
 }

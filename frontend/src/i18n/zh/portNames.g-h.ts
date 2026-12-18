@@ -80,4 +80,8 @@ export const portNamesGH: Record<string, string> = {
   gapDetected: '检测到轮廓缺口',
   gapSegmentCount: '缺口段数',
   gapIntervalsJson: '缺口区间 JSON',
+  gnApplicable: 'GN 适用',
+  gnGrade: '网格不均匀性等级',
+  gradeReportJson: '分级报告 JSON',
+  gridNonUniformity: '网格不均匀性',
 };

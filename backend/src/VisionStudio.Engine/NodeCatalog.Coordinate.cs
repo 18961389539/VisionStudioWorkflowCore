@@ -6,14 +6,14 @@ public static partial class BuiltInNodeCatalog
     [
         new(
             "coordinate.transformPoint",
-            "Transform Point",
+            "Transform Pixel Point to Coordinate",
             "Coordinate",
             [ExecIn, new("point", VisionDataType.Point2D), new("transform", VisionDataType.Transform2D), new("sourceImageId", VisionDataType.String, Required: false)],
             [new("point", VisionDataType.CoordinatePoint2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("sourceImageId", VisionDataType.String), new("sourcePixelX", VisionDataType.Double), new("sourcePixelY", VisionDataType.Double), new("transformId", VisionDataType.String), new("provenanceComplete", VisionDataType.Boolean, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
                 new("sourceImageId", "Source Image ID", "text", "unattributed", Description: "Provenance identifier for the source image; a connected sourceImageId port takes precedence. Required to distinguish equal pixels from different cameras/ROIs.")
             ],
-            "Map an image-space Point2D through a validated Transform2D into a frame/unit-aware point. Outputs retain sourceImageId, source pixel coordinates and transformId; rejects non-finite/out-of-range results and singular transforms.",
+            "Pixel-to-frame point transform: maps an image-space Point2D (pixels) through a validated Transform2D into a frame/unit-aware CoordinatePoint2D. Outputs retain sourceImageId, source pixel coordinates and transformId; rejects non-finite/out-of-range results and singular transforms. Use coordinate.transformCoordinatePoint to transform an already frame-aware CoordinatePoint2D between engineering frames.",
             "builtin"),
         new(
             "coordinate.transformPoint3D",
@@ -39,14 +39,14 @@ public static partial class BuiltInNodeCatalog
             "builtin"),
         new(
             "coordinate.transformPose",
-            "Transform Pose",
+            "Transform Pixel Pose to Coordinate",
             "Coordinate",
             [ExecIn, new("pose", VisionDataType.Pose2D), new("transform", VisionDataType.Transform2D)],
             [new("pose", VisionDataType.CoordinatePose2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("handednessChanged", VisionDataType.Boolean, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
                 new("allowReflection", "Allow Mirrored Transform", "boolean", false, Description: "Off by default: a transform with a negative determinant mirrors orientation and is rejected. Enable only when the mirror is intentional (for example a documented axis flip)."),
                 ],
-            "Transform X/Y and local orientation into a named target frame through a validated Transform2D. Orientation is the normalized Jacobian local-X-axis mapping (correct for shear/nonuniform scale); diagnostics identify rigid vs non-rigid distortion, handedness (mirror) changes, and retain source pixels/transform ID. Mirrored transforms are rejected unless allowReflection=true.",
+            "Pixel-to-frame pose transform: transforms an image-space Pose2D (X/Y/theta) and its local orientation into a named target frame as a CoordinatePose2D through a validated Transform2D. Orientation is the normalized Jacobian local-X-axis mapping (correct for shear/nonuniform scale); diagnostics identify rigid vs non-rigid distortion, handedness (mirror) changes, and retain source pixels/transform ID. Mirrored transforms are rejected unless allowReflection=true. Use coordinate.transformCoordinatePose to transform an already frame-aware CoordinatePose2D between engineering frames.",
             "builtin"),
         new(
             "coordinate.point",
@@ -199,22 +199,22 @@ public static partial class BuiltInNodeCatalog
             "builtin"),
         new(
             "coordinate.transformCoordinatePoint",
-            "Transform Coordinate Point",
+            "Transform Coordinate Point (Frame to Frame)",
             "Coordinate",
             [ExecIn, new("point", VisionDataType.CoordinatePoint2D), new("transform", VisionDataType.Transform2D)],
             [new("point", VisionDataType.CoordinatePoint2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("sourceFrame", VisionDataType.String), new("determinant", VisionDataType.Double), new("conditionNumber", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String), Next],
             [
                 ],
-            "Transform a frame-aware point through another engineering-frame Transform2D. Mismatch diagnostics list both frame/unit values; transformed coordinates are finite and bounded, with input/output, determinant and a scale-aware condition-number gate recorded.",
+            "Frame-to-frame point transform: transforms a frame-aware CoordinatePoint2D through an engineering-frame Transform2D into another CoordinatePoint2D, verifying frame and unit compatibility. Mismatch diagnostics list both frame/unit values; transformed coordinates are finite and bounded, with input/output, determinant and a scale-aware condition-number gate recorded. Use coordinate.transformPoint for raw image-space Point2D input.",
             "builtin"),
         new(
             "coordinate.transformCoordinatePose",
-            "Transform Coordinate Pose",
+            "Transform Coordinate Pose (Frame to Frame)",
             "Coordinate",
             [ExecIn, new("pose", VisionDataType.CoordinatePose2D), new("transform", VisionDataType.Transform2D)],
             [new("pose", VisionDataType.CoordinatePose2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double), new("thetaDeg", VisionDataType.Double), new("frame", VisionDataType.String), new("unit", VisionDataType.String), new("conditionNumber", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String), Next],
             [],
-            "Transform a frame-aware pose through another engineering-frame Transform2D. Orientation uses normalized Jacobian local-X-axis mapping; diagnostics flag shear/nonuniform-scale distortion, list both frame/unit values on mismatch, and record the condition number and Jacobian columns. Degenerate or ill-conditioned Jacobians are rejected.",
+            "Frame-to-frame pose transform: transforms a frame-aware CoordinatePose2D through an engineering-frame Transform2D into another CoordinatePose2D, verifying frame and unit compatibility. Orientation uses normalized Jacobian local-X-axis mapping; diagnostics flag shear/nonuniform-scale distortion, list both frame/unit values on mismatch, and record the condition number and Jacobian columns. Degenerate or ill-conditioned Jacobians are rejected. Use coordinate.transformPose for raw image-space Pose2D input.",
             "builtin"),
     ];
 }

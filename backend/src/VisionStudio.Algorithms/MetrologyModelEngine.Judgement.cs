@@ -20,6 +20,9 @@ public static partial class MetrologyModelEngine
             ["acceptCondition"] = AcceptCondition(definition.Kind),
             ["datumBasis"] = definition.DatumIds.Length == 0 ? null : string.Join("|", definition.DatumIds),
             ["spatialScope"] = definition.Kind is "flatness" or "cylindricity" or "totalrunout" ? "planar-projection" : "planar",
+            ["projectionAssumption"] = "2d-planar-projection",
+            ["cmmEquivalent"] = false,
+            ["requires3DChain"] = definition.Kind is "flatness" or "cylindricity" or "totalrunout",
             ["reused"] = false
         };
         if (definition.Kind is "cylindricity" or "totalrunout")

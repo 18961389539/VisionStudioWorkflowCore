@@ -369,4 +369,210 @@ public sealed class DebugSessionsAndSideEffectTests
                 new Dictionary<string, object?> { ["released"] = node.Id });
         }
     }
+
+    [Fact]
+    public async Task Session_BreakpointsInsideParallelBranches_HaltAndResumeToCompleteJoin()
+    {
+        ProduceExecutor.Reset();
+        await using var provider = BuildFlowProvider();
+        var sessions = provider.GetRequiredService<WorkflowDebugSessionService>();
+        var workflow = new WorkflowDefinition(
+            "parallel-debug",
+            "Parallel Debug",
+            [
+                new NodeDefinition("par", BuiltInNodeTypes.FlowParallel, "par", null, null),
+                new NodeDefinition("a1", ProduceExecutor.NodeType, "a1", null, Param("increment", 2)),
+                new NodeDefinition("a2", ProduceExecutor.NodeType, "a2", null, Param("increment", 3)),
+                new NodeDefinition("b1", ProduceExecutor.NodeType, "b1", null, Param("increment", 5)),
+                new NodeDefinition("b2", ProduceExecutor.NodeType, "b2", null, Param("increment", 7)),
+                new NodeDefinition("join", BuiltInNodeTypes.FlowJoin, "join", null, null)
+            ],
+            [
+                new EdgeDefinition("c1", "par", "branch1", "a1", "exec", "control"),
+                new EdgeDefinition("c2", "a1", "next", "a2", "exec", "control"),
+                new EdgeDefinition("c3", "a2", "next", "join", "branch1", "control"),
+                new EdgeDefinition("c4", "par", "branch2", "b1", "exec", "control"),
+                new EdgeDefinition("c5", "b1", "next", "b2", "exec", "control"),
+                new EdgeDefinition("c6", "b2", "next", "join", "branch2", "control"),
+                new EdgeDefinition("d1", "a1", "value", "a2", "value"),
+                new EdgeDefinition("d2", "b1", "value", "b2", "value")
+            ]);
+
+        var (session, seg1) = await sessions.StartAsync(workflow, new VisionRunOptions(DebugRunMode.Breakpoints, null, ["b2"]));
+        Assert.True(seg1.Success, seg1.Error);
+        Assert.Equal("Breakpoint", seg1.DebugState);
+        Assert.Equal("b2", seg1.HaltNodeId);
+        Assert.Equal(1, ProduceExecutor.Count("b1"));
+        Assert.Equal(0, ProduceExecutor.Count("b2"));
+
+        var seg2 = await sessions.ContinueAsync(session, default);
+        Assert.True(seg2.Success, seg2.Error);
+        Assert.Equal("Complete", seg2.DebugState);
+        Assert.Equal(5, ProduceExecutor.Value("a2"));
+        Assert.Equal(12, ProduceExecutor.Value("b2"));
+        var joinReport = Assert.Single(seg2.NodeReports, r => r.NodeId == "join");
+        Assert.Equal(2L, Convert.ToInt64(joinReport.Outputs!["completedCount"].Value));
+        var completedBranches = Assert.IsAssignableFrom<IReadOnlyList<string>>(joinReport.Summary[NodeSummaryKeys.BranchCompleted]);
+        Assert.Equal(2, completedBranches.Count);
+        session.Dispose();
+    }
+
+    [Fact]
+    public async Task DebugRun_DryRunSideEffects_SkipsHardwareWritesAndNeverAppliesInFullMode()
+    {
+        EffectExecutor.Reset();
+        ProduceExecutor.Reset();
+        await using var provider = BuildFlowProvider();
+        var runner = provider.GetRequiredService<WorkflowCoreVisionRunner>();
+        var workflow = new WorkflowDefinition(
+            "dry-run-debug",
+            "DryRun Debug",
+            [
+                new NodeDefinition("eff", EffectWithOutputExecutor.NodeType, "eff", null, null),
+                new NodeDefinition("compute", ProduceExecutor.NodeType, "compute", null, Param("increment", 4))
+            ],
+            [
+                new EdgeDefinition("c1", "eff", "next", "compute", "exec", "control"),
+                new EdgeDefinition("d1", "eff", "value", "compute", "value")
+            ]);
+
+        var dry = await runner.RunAsync(workflow, new VisionRunOptions(DebugRunMode.RunNode, "compute") { DryRunSideEffects = true });
+        Assert.True(dry.Success, dry.Error);
+        Assert.Equal(0, EffectWithOutputExecutor.Invocations);
+        var effReport = Assert.Single(dry.NodeReports, r => r.NodeId == "eff");
+        Assert.Equal(true, effReport.Summary["dryRun"]);
+        Assert.Equal(true, effReport.Summary["sideEffectSkipped"]);
+        Assert.Equal(4d, ProduceExecutor.Value("compute"));
+
+        // Full mode MUST NEVER skip real side-effect writes even if DryRunSideEffects=true.
+        var full = await runner.RunAsync(workflow, new VisionRunOptions(DebugRunMode.Full) { DryRunSideEffects = true });
+        Assert.True(full.Success, full.Error);
+        Assert.Equal(1, EffectWithOutputExecutor.Invocations);
+        Assert.Equal(104d, ProduceExecutor.Value("compute"));
+    }
+
+    [Fact]
+    public async Task DebugRun_ConditionalSideEffect_UntakenBranchAllowed_TakenBranchBlockedAtRuntime()
+    {
+        EffectExecutor.Reset();
+        ProduceExecutor.Reset();
+        await using var provider = BuildFlowProvider();
+        var runner = provider.GetRequiredService<WorkflowCoreVisionRunner>();
+
+        WorkflowDefinition BuildConditional(bool branchTrue) => new(
+            "cond-guard",
+            "Conditional Guard",
+            [
+                new NodeDefinition("flag", BoolConstExecutor.NodeType, "flag", null, Param("value", branchTrue)),
+                new NodeDefinition("ifn", BuiltInNodeTypes.FlowIf, "ifn", null, Param("mode", "boolean")),
+                new NodeDefinition("safe", ProduceExecutor.NodeType, "safe", null, Param("increment", 1)),
+                new NodeDefinition("risky", EffectExecutor.NodeType, "risky", null, null),
+                new NodeDefinition("merge", BuiltInNodeTypes.FlowMerge, "merge", null, null),
+                new NodeDefinition("tail", ProduceExecutor.NodeType, "tail", null, Param("increment", 2))
+            ],
+            [
+                new EdgeDefinition("c1", "flag", "next", "ifn", "exec", "control"),
+                new EdgeDefinition("d1", "flag", "result", "ifn", "condition"),
+                new EdgeDefinition("c2", "ifn", "true", "safe", "exec", "control"),
+                new EdgeDefinition("c3", "ifn", "false", "risky", "exec", "control"),
+                new EdgeDefinition("c4", "safe", "next", "merge", "case1", "control"),
+                new EdgeDefinition("c5", "risky", "next", "merge", "case2", "control"),
+                new EdgeDefinition("c6", "merge", "next", "tail", "exec", "control")
+            ]);
+
+        // False branch has side-effect node, but runtime takes True branch -> succeeds without AllowSideEffects!
+        var untaken = await runner.RunAsync(BuildConditional(true), new VisionRunOptions(DebugRunMode.RunNode, "tail"));
+        Assert.True(untaken.Success, untaken.Error);
+        Assert.Equal(0, EffectExecutor.Invocations);
+
+        // Runtime actually takes False branch -> blocked at runtime before executing risky!
+        var taken = await runner.RunAsync(BuildConditional(false), new VisionRunOptions(DebugRunMode.RunNode, "tail"));
+        Assert.False(taken.Success);
+        Assert.Contains("external side effects", taken.Error);
+        Assert.Equal(0, EffectExecutor.Invocations);
+    }
+
+    private static Dictionary<string, System.Text.Json.JsonElement> Param(string key, object value)
+        => new() { [key] = System.Text.Json.JsonSerializer.SerializeToElement(value) };
+
+    private static ServiceProvider BuildFlowProvider()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddWorkflow();
+        services.AddWorkflowDSL();
+
+        var registry = new VisionNodeRegistry();
+        registry.Register(ProduceExecutor.Catalog, new ProduceExecutor(), "test");
+        registry.Register(EffectExecutor.Catalog, new EffectExecutor(), "test");
+        registry.Register(EffectWithOutputExecutor.Catalog, new EffectWithOutputExecutor(), "test");
+        registry.Register(BoolConstExecutor.Catalog, new BoolConstExecutor(), "test");
+        registry.Register(BuiltInNodeCatalog.Require(BuiltInNodeTypes.FlowParallel), new VisionStudio.Engine.Nodes.ParallelMarkerNode(), "builtin");
+        registry.Register(BuiltInNodeCatalog.Require(BuiltInNodeTypes.FlowJoin), new VisionStudio.Engine.Nodes.JoinNode(), "builtin");
+        registry.Register(BuiltInNodeCatalog.Require(BuiltInNodeTypes.FlowIf), new VisionStudio.Engine.Nodes.IfConditionNode(), "builtin");
+        registry.Register(BuiltInNodeCatalog.Require(BuiltInNodeTypes.FlowMerge), new VisionStudio.Engine.Nodes.FlowMergeNode(), "builtin");
+        services.AddSingleton(registry);
+        services.AddSingleton<WorkflowPlanCache>();
+        services.AddSingleton<VisionNodeDispatcher>();
+        services.AddSingleton<VisionNodeRuntime>();
+        services.AddSingleton<VisionPipelineExecutor>();
+        services.AddSingleton<VisionWorkflowCompiler>();
+        services.AddTransient<VisionNodeStep>();
+        services.AddTransient<VisionPipelineStep>();
+        services.AddTransient<WorkflowCoreVisionRunner>();
+        services.AddSingleton<WorkflowDebugSessionService>();
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class EffectWithOutputExecutor : IVisionNodeExecutor
+    {
+        public const string NodeType = "test.effectOutput";
+        public string Type => NodeType;
+        public static int Invocations;
+
+        public static NodeCatalogItem Catalog { get; } = new(
+            NodeType, "EffectOutput", "Test",
+            [new PortDescriptor("exec", VisionDataType.Control)],
+            [
+                new PortDescriptor("written", VisionDataType.Boolean),
+                new PortDescriptor("value", VisionDataType.Double),
+                new PortDescriptor("diagnostics", VisionDataType.String),
+                new PortDescriptor("next", VisionDataType.Control)
+            ],
+            [],
+            Actions: [new NodeActionDeclaration(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)]);
+
+        public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Invocations);
+            return ValueTask.FromResult(new NodeExecutorResult(
+                new Dictionary<string, VisionValue>
+                {
+                    ["written"] = VisionValue.Boolean(true),
+                    ["value"] = VisionValue.Double(100),
+                    ["diagnostics"] = VisionValue.String("{}")
+                },
+                new Dictionary<string, object?> { ["executed"] = node.Id }));
+        }
+    }
+
+    private sealed class BoolConstExecutor : IVisionNodeExecutor
+    {
+        public const string NodeType = "test.boolConst";
+        public string Type => NodeType;
+
+        public static NodeCatalogItem Catalog { get; } = new(
+            NodeType, "BoolConst", "Test",
+            [new PortDescriptor("exec", VisionDataType.Control)],
+            [new PortDescriptor("result", VisionDataType.Boolean), new PortDescriptor("next", VisionDataType.Control)],
+            [new ParameterDescriptor("value", "Value", "boolean", true)]);
+
+        public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+        {
+            var value = node.GetBool("value", true);
+            return ValueTask.FromResult(new NodeExecutorResult(
+                new Dictionary<string, VisionValue> { ["result"] = VisionValue.Boolean(value) },
+                new Dictionary<string, object?> { ["value"] = value }));
+        }
+    }
 }

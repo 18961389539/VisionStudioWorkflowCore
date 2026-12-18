@@ -73,7 +73,7 @@ public sealed partial class VisionWorkflowCompiler
         foreach (var node in workflow.Nodes.Where(n => BuiltInNodeTypes.Is(n, BuiltInNodeTypes.GeometryIntersections)))
         {
             var operation = node.GetString("operator", "lineCircle");
-            string[] ports = operation == "circles" ? ["circle", "circle2"] : operation == "segments" ? ["line", "line2"] : ["line", "circle"];
+            string[] ports = operation == "circles" ? ["circle", "circle2"] : operation is "segments" or "line" ? ["line", "line2"] : ["line", "circle"];
             var frames = ports.Select(p => FindInputEdge(workflow.Edges, node.Id, p)).Where(e => e is not null)
                 .Select(e => ResolveGeometryFrame(e!.SourceNodeId, e.SourcePort, workflow, byId, new(StringComparer.OrdinalIgnoreCase)))
                 .Where(f => f is { IsTraceable: true }).ToArray();

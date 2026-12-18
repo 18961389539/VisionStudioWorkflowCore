@@ -26,7 +26,7 @@
 | --- | --- |
 | `linear-workflow.json` | 线性执行：合成图 → 阈值 → blob |
 | `if-workflow.json` | `flow.if` 条件分支 |
-| `if-boolean-workflow.json` | `flow.ifBoolean` 布尔分支 |
+| `if-boolean-workflow.json` | `flow.if` 布尔分支（mode=boolean） |
 | `switch-workflow.json` | `flow.switch` 多路分支 |
 | `try-catch-workflow.json` | `flow.try` 异常捕获与合并 |
 | `while-loop-workflow.json` | `flow.while` 条件循环 |

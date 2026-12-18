@@ -96,6 +96,9 @@ public sealed class CounterState
     /// <summary>Count confirmed by the most recent successful snapshot flush.</summary>
     public long LastSnapshotCount { get; set; }
 
+    /// <summary>Sequence of the most recent WAL entry reflected by this state (0 when WAL is unused).</summary>
+    public long LastWalSequence { get; set; }
+
     /// <summary>
     /// 最近一次被节点访问的时间（UTC），由 <see cref="IRunCounterStore.GetOrAdd"/> 刷新。
     ///
@@ -112,6 +115,7 @@ public sealed class CounterState
         Pass = 0;
         Fail = 0;
     }
+
 }
 
 /// <summary>一个计数器的可持久化快照（作用域 + 计数器 ID + 四个计数值 + 最后访问时间）。</summary>
@@ -126,7 +130,8 @@ public sealed record RunCounterSnapshot(
     long Total,
     long Pass,
     long Fail,
-    DateTimeOffset LastTouchedAt = default);
+    DateTimeOffset LastTouchedAt = default,
+    long LastWalSequence = 0);
 
 /// <summary>进程内实现：不落盘，重启即清零。需要跨重启保留时由宿主替换实现。</summary>
 public sealed class InMemoryRunCounterStore : IRunCounterStore
@@ -177,7 +182,7 @@ public sealed class InMemoryRunCounterStore : IRunCounterStore
             {
                 snapshots.Add(new RunCounterSnapshot(entry.Scope, entry.CounterId,
                     entry.State.Count, entry.State.Total, entry.State.Pass, entry.State.Fail,
-                    entry.State.LastTouchedAt));
+                    entry.State.LastTouchedAt, entry.State.LastWalSequence));
             }
         }
         snapshots.Sort(static (left, right) =>
@@ -206,6 +211,7 @@ public sealed class InMemoryRunCounterStore : IRunCounterStore
                 state.Pass = snapshot.Pass;
                 state.Fail = snapshot.Fail;
                 state.LastTouchedAt = snapshot.LastTouchedAt;
+                state.LastWalSequence = snapshot.LastWalSequence;
             }
         }
     }

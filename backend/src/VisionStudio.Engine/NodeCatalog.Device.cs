@@ -39,18 +39,10 @@ public static partial class BuiltInNodeCatalog
                 new("autoConnect", "Auto Connect", "boolean", true, Group: "Device", Description: "Connect the device automatically if it is currently disconnected."),
                 new("requireGoodQuality", "Require Good Quality", "boolean", false, Group: "Read", Description: "Fail the node when the sample quality is not Good."),
                 new("maxAgeMs", "Max Sample Age (ms, 0=off)", "number", 0, 0, 86400000, 100, Group: "Read", Description: "Reject samples older than this age in milliseconds; 0 disables the freshness gate. Missing, default or future timestamps are invalid and are rejected whenever this gate is enabled."),
-                new("rejectNullValue", "Reject Null Value", "boolean", false, Group: "Read", Description: "Fail when the tag sample value is null after a successful read.")
-            ,
-
-
-
-
-
-
-
-
-
-                ],
+                new("rejectNullValue", "Reject Null Value", "boolean", false, Group: "Read", Description: "Fail when the tag sample value is null after a successful read."),
+                new("timeoutMs", "Timeout", "number", 5000, 50, 120000, 50, Unit: "ms", Group: "Read", Description: "Overall timeout in milliseconds for reading the tag (including retries)."),
+                new("retryPolicy", "Retry Policy", "select", "none", Group: "Read", Options: [new("None", "none"), new("Once", "once"), new("Backoff", "backoff")], Description: "Retry policy for transient driver/IO failures when reading this idempotent tag.")
+            ],
             "Read a typed device tag, quality and timestamp. fromCache/readAttempts/driverRoundTripMs distinguish a cached sample from a live driver read. hasValue/textValueValid separate null from an empty string; timestampValid rejects missing/default/future timestamps from the maxAgeMs gate; integerValue preserves Int64 and numberValueLossless reports whether the Double conversion is exact. boolValueValid/numberValueValid distinguish a converted false/zero from conversion failure.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false),
@@ -100,15 +92,11 @@ public static partial class BuiltInNodeCatalog
                 new("autoConnect", "Auto Connect", "boolean", true, Group: "Device", Description: "Connect the device first when it is disconnected."),
                 new("valueTolerance", "Read-back Tolerance", "number", 1e-9, 0, 1000000, 1e-9, Group: "Verification", Description: "Absolute tolerance for Double read-back comparison. Boolean, Integer (Int64) and String require exact equality; Good quality is always required for confirmed=true."),
                 new("requireConfirmation", "Require Confirmation", "boolean", false, Group: "Verification",
-                    Description: "When true, a write whose read-back differs (wrong value or bad quality) fails the node with device.writeTag.unconfirmed instead of succeeding with confirmed=false. Unconfirmed and outcomeUnknown writes expose reconciliationRequired=true/recoveryAction=manual-intent and are never automatically retried.")
-            ,
-
-
-
-
-
-
-                ],
+                    Description: "When true, a write whose read-back differs (wrong value or bad quality) fails the node with device.writeTag.unconfirmed instead of succeeding with confirmed=false. Unconfirmed and outcomeUnknown writes expose reconciliationRequired=true/recoveryAction=manual-intent and are never automatically retried."),
+                new("timeoutMs", "Timeout", "number", 5000, 50, 120000, 50, Unit: "ms", Group: "Verification", Description: "Overall timeout in milliseconds for connecting, writing and reading back the tag."),
+                new("retryPolicy", "Retry Policy", "select", "none", Group: "Verification", Options: [new("None", "none"), new("Once", "once"), new("Backoff", "backoff")], Description: "Retry policy for pre-write failures only when Allow Write Retry is explicitly enabled; unconfirmed/outcomeUnknown writes are never retried."),
+                new("allowWriteRetry", "Allow Pre-Write Retry", "boolean", false, Group: "Verification", VisibleWhen: new("retryPolicy", ["once", "backoff"]), Description: "Explicitly opt in to retrying pre-write connection/lookup failures before the write command enters the driver. Never retries after write dispatch.")
+            ],
             "Write a typed device tag and read it back inside one command critical section, so a competing write cannot land between the write and verification. Connected input overrides both fallback parameters. Int64 inputs retain their integer precision and numeric conversions reject non-finite values. retryAllowed is always false. writeOutcome is confirmed, unconfirmed, or outcomeUnknown; unconfirmed/unknown writes set reconciliationRequired=true and recoveryAction=manual-intent so the existing action-intent recovery path requires audited manual reconciliation. requireConfirmation turns an unconfirmed write into a failure. Conversion validity ports describe the read-back sample.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
@@ -137,6 +125,10 @@ public static partial class BuiltInNodeCatalog
                 new("sequence", VisionDataType.Integer),
                 new("sequenceFormat", VisionDataType.String),
                 new("automaticRetry", VisionDataType.Boolean),
+                new("connectionReused", VisionDataType.Boolean),
+                new("tls", VisionDataType.Boolean),
+                new("connectAttempts", VisionDataType.Integer),
+                new("reconnectCount", VisionDataType.Integer),
                 new("trailingBytes", VisionDataType.Integer, Required: false),
                 new("trailingHex", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String),
@@ -148,6 +140,19 @@ public static partial class BuiltInNodeCatalog
                 new("port", "Port", "number", 5000, 1, 65535, 1, Group: "Endpoint", Description: "Peer TCP port (1-65535)."),
                 new("timeoutMs", "Timeout", "number", 1000, 50, 60000, 50, Unit: "ms", Group: "Endpoint", Description: "Overall budget for connect + send + read. On expiry the connection is closed and the node fails; the request may already have reached the peer, so verify device state before retrying."),
                 new("interByteTimeoutMs", "Inter-byte Timeout", "number", 1000, 10, 60000, 10, Unit: "ms", Group: "Endpoint", Description: "Maximum silence between response bytes. A partial frame that stalls fails as incomplete; total timeoutMs remains the overall budget."),
+                new("connectionMode", "Connection Mode", "select", "perRequest", Group: "Connection",
+                    Options: [new("Per Request (default)", "perRequest"), new("Persistent Pooled Connection", "persistent")],
+                    Description: "perRequest opens and closes one connection per request. persistent reuses one connection per endpoint from the host pool, probes liveness before reuse, and reconnects automatically when the peer closed or stale bytes are pending. persistent requires sequenceFormat other than none so a late reply cannot be mistaken for the current request."),
+                new("connectRetries", "Connect Retries", "number", 0, 0, 5, 1, Group: "Connection",
+                    Description: "Extra connect attempts only while the request has not been sent (safe retry). Failures after send are never retried automatically."),
+                new("connectRetryDelayMs", "Connect Retry Delay", "number", 100, 0, 5000, 10, Unit: "ms", Group: "Connection",
+                    Description: "Delay between connect attempts; bounded by the overall timeoutMs budget."),
+                new("useTls", "Use TLS", "boolean", false, Group: "TLS",
+                    Description: "Wrap the TCP stream in TLS (system default protocol versions) before sending the request."),
+                new("tlsServerName", "TLS Server Name (SNI, empty=host)", "text", "", Group: "TLS",
+                    VisibleWhen: new("useTls", ["true"]), Description: "Server name used for SNI and certificate validation; empty uses host."),
+                new("tlsAllowUntrustedCertificate", "Allow Untrusted TLS Certificate", "boolean", false, Group: "TLS",
+                    VisibleWhen: new("useTls", ["true"]), Description: "Explicit opt-in for self-signed or untrusted certificates on isolated industrial networks. Leave off to validate the certificate chain."),
                 new("payload", "Request Payload", "textarea", "", Group: "Request", Description: "Bytes to send. Overridden by the payload input port. Compose dynamic payloads with value.string first.") { OverriddenByPorts = ["payload"] },
                 new("payloadEncoding", "Payload Encoding", "select", "text", Options: [new("Text (UTF-8)", "text"), new("Hex", "hex")], Group: "Request", Description: "text sends the UTF-8 bytes of the payload; hex parses pairs such as '02 31 0D' (spaces, '-' and ':' are ignored)."),
                 new("sendTerminator", "Send Terminator", "select", "none", Options: [new("None", "none"), new("CR", "cr"), new("LF", "lf"), new("CRLF", "crlf")], Group: "Request", Description: "Bytes appended after the payload."),
@@ -161,7 +166,7 @@ public static partial class BuiltInNodeCatalog
                 new("ignoreCase", "Ignore Case", "boolean", false, Group: "Validation", Description: "Case-insensitive expectPattern matching."),
                 new("responseSequenceOffset", "Sequence Field Offset (-1=search)", "number", -1, -1, 65535, 1, Unit: "bytes", Group: "Profile", Description: "Exact zero-based byte offset of the correlation sequence in the reply. -1 keeps the legacy search-anywhere echo; a fixed offset requires sequenceFormat other than none and compares only that field instead of scanning the whole reply.")
                 ],
-            "Talk to devices that only speak a private TCP protocol (scanners, light controllers, torque tools). One connection per request: connect, send, read per readMode, close. The request may be binary (payloadEncoding=hex) and the reply is exposed both as UTF-8 text and as hex. untilTerminator returns the first complete frame and reports any trailing bytes from the same read instead of gluing multiple frames together. responseSequenceOffset locates the correlation sequence at an exact byte offset instead of a whole-reply substring search. Responses are capped by maxResponseBytes; timeouts close the connection and fail with a message that states the request may already have reached the peer. The dispatch is guarded by the device ownership permit for deviceId, so a released lease blocks the send.",
+            "Talk to devices that only speak a private TCP protocol (scanners, light controllers, torque tools). Default per-request mode opens one connection per request: connect, send, read per readMode, close. connectionMode=persistent reuses a pooled connection per endpoint, probes liveness/leftover bytes before reuse and reconnects automatically when the connection is dead; it requires sequenceFormat other than none so stale replies are rejected. connectRetries retries only the connect phase before anything is sent. useTls wraps the stream in TLS with optional SNI and an explicit untrusted-certificate opt-in. The request may be binary (payloadEncoding=hex) and the reply is exposed both as UTF-8 text and as hex. untilTerminator returns the first complete frame and reports any trailing bytes from the same read. responseSequenceOffset locates the correlation sequence at an exact byte offset. Responses are capped by maxResponseBytes; timeouts close the connection and fail with a message that states the request may already have reached the peer. The dispatch is guarded by the device ownership permit for deviceId.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -192,6 +197,9 @@ public static partial class BuiltInNodeCatalog
                 new("trailingHex", VisionDataType.String, Required: false),
                 new("warningCount", VisionDataType.Integer),
                 new("warnings", VisionDataType.String),
+                new("attempts", VisionDataType.Integer),
+                new("retransmissions", VisionDataType.Integer),
+                new("ignoredReplies", VisionDataType.Integer),
                 new("diagnostics", VisionDataType.String),
                 Next
             ],
@@ -199,11 +207,13 @@ public static partial class BuiltInNodeCatalog
                 new("deviceId", "Device ID", "text", "udp-1", Group: "Device", Description: "Logical device name used for the dispatch permit and audit trail (max 128 chars)."),
                 new("host", "Host", "text", "127.0.0.1", Group: "Endpoint", Description: "Peer host name or IPv4 address."),
                 new("port", "Port", "number", 5001, 1, 65535, 1, Group: "Endpoint", Description: "Peer UDP port (1-65535)."),
-                new("timeoutMs", "Timeout", "number", 1000, 50, 60000, 50, Unit: "ms", Group: "Endpoint", Description: "Budget for sending and for waiting for the reply datagram."),
+                new("timeoutMs", "Timeout", "number", 1000, 50, 60000, 50, Unit: "ms", Group: "Endpoint", Description: "Reply budget per attempt (or total budget when retries=0)."),
+                new("retries", "Retries", "number", 0, 0, 5, 1, Group: "Reliability", Description: "Extra retransmissions of the same datagram after a per-attempt timeout. Opt-in only and requires expectReply=true and a correlation sequenceFormat so the peer can deduplicate by the unchanged request sequence; the datagram may already have been executed by the peer."),
+                new("retryDelayMs", "Retry Delay", "number", 100, 0, 5000, 10, Unit: "ms", Group: "Reliability", Description: "Delay between retransmissions."),
                 new("payload", "Payload", "textarea", "", Group: "Request", Description: "Datagram contents. Overridden by the payload input port.") { OverriddenByPorts = ["payload"] },
                 new("payloadEncoding", "Payload Encoding", "select", "text", Options: [new("Text (UTF-8)", "text"), new("Hex", "hex")], Group: "Request", Description: "text sends UTF-8 bytes; hex parses pairs such as '02 31 0D'."),
                 new("sendTerminator", "Send Terminator", "select", "none", Options: [new("None", "none"), new("CR", "cr"), new("LF", "lf"), new("CRLF", "crlf")], Group: "Request", Description: "Bytes appended after the payload."),
-                new("sequenceFormat", "Correlation Sequence", "select", "ascii", Options: [new("None (legacy)", "none"), new("ASCII decimal", "ascii"), new("ASCII hex32", "hex"), new("Binary uint16 LE", "binary2"), new("Binary uint32 LE", "binary4")], Group: "Request", Description: "Appends a process-unique request sequence, or substitutes {sequence}, and is on by default. A reply must echo it in the same representation; mismatched/old replies are discarded until the budget expires. none is an explicit legacy protocol mode: it warns, marks the accepted reply responseUncorrelated and never claims a confirmed correlation. Automatic retry after send is forbidden."),
+                new("sequenceFormat", "Correlation Sequence", "select", "ascii", Options: [new("None (legacy)", "none"), new("ASCII decimal", "ascii"), new("ASCII hex32", "hex"), new("Binary uint16 LE", "binary2"), new("Binary uint32 LE", "binary4")], Group: "Request", Description: "Appends a process-unique request sequence, or substitutes {sequence}, and is on by default. A reply must echo it in the same representation; mismatched/old replies are discarded until the budget expires and counted in ignoredReplies. Retransmissions reuse the same sequence. none is an explicit legacy protocol mode: it warns, marks the accepted reply responseUncorrelated and never claims a confirmed correlation. Automatic retry after send is forbidden unless retries is explicitly set."),
                 new("expectReply", "Expect Reply", "boolean", true, Group: "Response", Description: "When true the node waits for one correlated reply datagram within timeoutMs; when false it only sends and reports matched=false/matchEvaluated=false. Response matching parameters must be disabled."),
                 new("allowUncorrelatedReply", "Allow Uncorrelated Reply", "boolean", false, Group: "Response", Description: "Legacy escape hatch for sequenceFormat=none: accepts the first reply datagram even though it cannot be correlated to this request, and reports requestState=responseUncorrelated with a warning instead of a confirmed response. Only enable for a peer that is the sole sender on the socket."),
                 new("maxResponseBytes", "Max Response Bytes", "number", 4096, 16, 1048576, 1, Group: "Response", Description: "Hard reply datagram cap. Oversized datagrams fail with their actual length and are never truncated."),
@@ -211,7 +221,7 @@ public static partial class BuiltInNodeCatalog
                 new("requireMatch", "Require Match", "boolean", false, Group: "Validation", Description: "Fail when the reply does not match expectPattern instead of only reporting matched=false."),
                 new("ignoreCase", "Ignore Case", "boolean", false, Group: "Validation", Description: "Case-insensitive expectPattern matching.")
                 ],
-            "Send one UDP datagram to a private-protocol device and optionally wait for a single reply datagram. Same payload encoding, terminator and expectPattern semantics as TCP Request, but no connection state: suitable for broadcast-style devices and simple ASCII protocols over Ethernet. Correlation is on by default (sequenceFormat=ascii): only a reply echoing the request sequence is accepted and reported as responseConfirmed. sequenceFormat=none is an explicit legacy mode that warns and reports an accepted reply as responseUncorrelated instead of claiming confirmation.",
+            "Send one UDP datagram to a private-protocol device and optionally wait for a single reply datagram. Same payload encoding, terminator and expectPattern semantics as TCP Request, but no connection state: suitable for broadcast-style devices and simple ASCII protocols over Ethernet. Correlation is on by default (sequenceFormat=ascii): only a reply echoing the request sequence is accepted and reported as responseConfirmed, while unmatched data is counted in ignoredReplies. retries>0 explicitly retransmits the same datagram (same sequence) after per-attempt timeouts; the peer must deduplicate by sequence. sequenceFormat=none is an explicit legacy mode that warns and reports an accepted reply as responseUncorrelated instead of claiming confirmation.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -252,8 +262,9 @@ public static partial class BuiltInNodeCatalog
                 new("dataBits", "Data Bits", "number", 8, 5, 8, 1, Group: "Endpoint", Description: "Data bits (5-8)."),
                 new("parity", "Parity", "select", "none", Options: [new("None", "none"), new("Odd", "odd"), new("Even", "even"), new("Mark", "mark"), new("Space", "space")], Group: "Endpoint", Description: "Parity mode."),
                 new("stopBits", "Stop Bits", "select", "one", Options: [new("1", "one"), new("1.5", "onePointFive"), new("2", "two")], Group: "Endpoint", Description: "Stop bits."),
+                new("flowControl", "Flow Control", "select", "none", Options: [new("None", "none"), new("XON/XOFF", "xonxoff"), new("RTS/CTS", "rtscts")], Group: "Endpoint", Description: "Serial handshake: none, software XON/XOFF or hardware RTS/CTS. Cannot be combined with rtsEnable=true since flowControl then drives RTS."),
                 new("dtrEnable", "DTR", "boolean", false, Group: "Endpoint", Description: "Assert DTR while the port is open; some RS-485 converters need it."),
-                new("rtsEnable", "RTS", "boolean", false, Group: "Endpoint", Description: "Assert RTS while the port is open; no handshake is used."),
+                new("rtsEnable", "RTS", "boolean", false, Group: "Endpoint", Description: "Assert RTS while the port is open; only valid with flowControl=none."),
                 new("timeoutMs", "Timeout", "number", 1000, 50, 60000, 50, Unit: "ms", Group: "Endpoint", Description: "Budget for write + read. On expiry the port is closed and the node fails; the command may already have reached the device."),
                 new("interByteTimeoutMs", "Inter-byte Timeout", "number", 1000, 10, 60000, 10, Unit: "ms", Group: "Endpoint", Description: "Maximum silence between response bytes. Distinguishes no response from a stalled partial frame; the input buffer is discarded before sending."),
                 new("payload", "Request Payload", "textarea", "", Group: "Request", Description: "Bytes to send. Overridden by the payload input port.") { OverriddenByPorts = ["payload"] },
@@ -274,7 +285,7 @@ public static partial class BuiltInNodeCatalog
                 new("responseChecksum", "Response Checksum", "select", "none", Options: [new("None", "none"), new("XOR8", "xor8"), new("Sum8", "sum8"), new("CRC-16/MODBUS (LE)", "crc16modbus")], Group: "Profile", Description: "Checksum over the bytes between prefix and checksum; the checksum is the last 1 (xor8/sum8) or 2 (crc16) bytes before the suffix."),
                 new("responseSequenceOffset", "Sequence Field Offset (-1=search)", "number", -1, -1, 65535, 1, Unit: "bytes", Group: "Profile", Description: "Exact zero-based byte offset of the correlation sequence in the reply. -1 keeps the legacy search-anywhere behaviour; a fixed offset requires sequenceFormat other than none.")
                 ],
-            "Talk to RS-232/485 devices that only speak a private ASCII or binary protocol (light controllers, handheld scanners, torque tools): open the port, send, read per readMode, close — the port is not held between requests so a stuck recipe cannot block the station. Same payload encoding, terminator and expectPattern semantics as TCP Request. Optional fixed response profile: prefix/suffix, exact frame length, XOR8/Sum8/CRC-16-MODBUS checksum and a fixed sequence-field offset instead of a search-anywhere echo. UnauthorizedAccessException is reported as 'port held by another program'. Because the .NET serial stream ignores cancellation, replies are read byte by byte with ReadTimeout and a cancellation check between bytes; on timeout the port is closed and the reader is given a bounded grace period before disposal.",
+            "Talk to RS-232/485 devices that only speak a private ASCII or binary protocol (light controllers, handheld scanners, torque tools): open the port, send, read per readMode, close — the port is not held between requests so a stuck recipe cannot block the station. Same payload encoding, terminator and expectPattern semantics as TCP Request. flowControl selects none/XON/XOFF/RTS/CTS handshake; DTR/RTS are configurable independently. Transport is injectable (ISerialTransportFactory) so CI can verify baud/parity/stop/flow settings and framing with a loopback transport while real hardware remains a field validation item. Optional fixed response profile: prefix/suffix, exact frame length, XOR8/Sum8/CRC-16-MODBUS checksum and a fixed sequence-field offset instead of a search-anywhere echo. UnauthorizedAccessException is reported as 'port held by another program'. Because the .NET serial stream ignores cancellation, replies are read byte by byte with ReadTimeout and a cancellation check between bytes; on timeout the port is closed and the reader is given a bounded grace period before disposal.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false, SupportsRunNode: false),
             Actions: [new(NodeActionKind.DeviceWrite, NodeActionCompletion.Synchronous)],
@@ -370,7 +381,10 @@ public static partial class BuiltInNodeCatalog
                 new("resultAckTag", "Result Ack Tag", "text", "", Group: "Mapping", Description: "Optional PLC acknowledgement tag. When set, both Ready and Ack must be false before the previous result is considered consumed."),
                 new("waitForPreviousResult", "Wait For Previous Result", "boolean", true, Group: "Handshake", Description: "Read Ready (and optional Ack) before writing and refuse to overwrite a result the PLC has not consumed."),
                 new("previousResultTimeoutMs", "Previous Result Timeout ms", "number", 1000, 0, 60000, 50, Group: "Handshake", Description: "How long to wait for the previous Ready/Ack handshake to clear before failing without writing payload."),
-                new("autoConnect", "Auto Connect", "boolean", true, Group: "Device", Description: "Connect the device first when it is disconnected.")
+                new("autoConnect", "Auto Connect", "boolean", true, Group: "Device", Description: "Connect the device first when it is disconnected."),
+                new("timeoutMs", "Timeout", "number", 5000, 50, 120000, 50, Unit: "ms", Group: "Handshake", Description: "Overall timeout in milliseconds for waiting on the previous handshake and writing the result sequence."),
+                new("retryPolicy", "Retry Policy", "select", "none", Group: "Handshake", Options: [new("None", "none"), new("Once", "once"), new("Backoff", "backoff")], Description: "Retry policy for pre-write handshake/connection failures only when Allow Write Retry is enabled; once payload writes start, retries remain forbidden."),
+                new("allowWriteRetry", "Allow Pre-Write Retry", "boolean", false, Group: "Handshake", VisibleWhen: new("retryPolicy", ["once", "backoff"]), Description: "Explicitly opt in to retrying pre-write connection/handshake polling failures before any PLC tag is modified. Payload writes are never retried.")
             ,
 
 
@@ -431,15 +445,10 @@ public static partial class BuiltInNodeCatalog
                 new("expectedFrame", "Expected Frame (empty=any)", "text", "", Group: "Gates", Description: "When non-empty, fail if the reported pose frame does not match exactly."),
                 new("maxDataAgeMs", "Max Data Age (ms, 0=off)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Freshness", Description: "Reject missing/future timestamps or snapshots older than this age. 0 disables the age gate but timestamp validity is still enforced."),
                 new("maxPoseAgeMs", "Max Pose Age (ms, 0=inherit)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Freshness", Description: "Separate age gate for the pose snapshot. 0 inherits Max Data Age. Handshake age is checked independently."),
-                new("maxHandshakeAgeMs", "Max Handshake Age (ms, 0=inherit)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Freshness", Description: "Separate age gate for the handshake signals. 0 inherits Max Data Age. Command ids and handshake timestamps must not move backwards between reads.")
-            ,
-
-
-
-
-
-
-                ],
+                new("maxHandshakeAgeMs", "Max Handshake Age (ms, 0=inherit)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Freshness", Description: "Separate age gate for the handshake signals. 0 inherits Max Data Age. Command ids and handshake timestamps must not move backwards between reads."),
+                new("timeoutMs", "Timeout", "number", 5000, 50, 120000, 50, Unit: "ms", Group: "Robot", Description: "Overall timeout in milliseconds for reading the robot pose (including retries)."),
+                new("retryPolicy", "Retry Policy", "select", "none", Group: "Robot", Options: [new("None", "none"), new("Once", "once"), new("Backoff", "backoff")], Description: "Retry policy for transient adapter connection/read errors when reading the robot pose.")
+            ],
             "Read the current planar robot pose and neutral handshake state from RobotManager with id validation and diagnostics. Pose and handshake freshness are validated independently, handshake command ids/timestamps must not move backwards, and autoConnect defaults off so a read does not open a motion connection. Vendor protocol objects remain outside Workflow Core.",
             "builtin",
             new VisionToolCapabilities(Deterministic: false, SupportsParallel: false),

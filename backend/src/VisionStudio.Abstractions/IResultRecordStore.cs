@@ -52,4 +52,13 @@ public interface IResultRecordStore
     Task<(string RecordId, int PayloadBytes, bool Reused, bool Conflict, string CommittedPayloadSha256)> AppendCheckedIdempotentAsync(
         ResultRecord record, string idempotencyKey, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This result store does not support idempotent conflict checks.");
+
+    /// <summary>
+    /// Append a batch of records in one atomic unit (either all records are committed or none).
+    /// Implementations should use a single transaction and validate all records before writing.
+    /// Stores that do not implement transactional batches fail explicitly instead of silently
+    /// degrading to non-atomic single-row appends.
+    /// </summary>
+    Task AppendBatchAsync(IReadOnlyList<ResultRecord> records, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This result store does not support transactional batch writes.");
 }

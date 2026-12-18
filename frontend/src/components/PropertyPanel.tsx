@@ -2,7 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AutoComplete, Button, Empty, Input, InputNumber, Select, Switch, Tag, Tooltip } from 'antd';
 import { parameterHelp } from '../i18n/labels/parameterHelp';
 import type { Node } from '@xyflow/react';
-import type { CameraDescriptor, DeviceDescriptor, MediaSourceDescriptor, NodeCatalogItem, ParameterDescriptor, RobotDescriptor, VisionRoi } from '../domain/types';
+import type { CameraDescriptor, DeviceDescriptor, MediaSourceDescriptor, NodeCatalogItem, ParameterDescriptor, ParameterPreset, RobotDescriptor, VisionRoi } from '../domain/types';
+import { parameterPresetText, readParameterPresets } from '../i18n/labels/parameterPresets';
 import { isParameterVisible, parameterPresentation, validateParameterValues } from '../domain/validation';
 import { MAX_ROI_POLYGON_POINTS, roiConfigurationIssue } from '../editor/nodeConfigurationState';
 import { apiFetch, readJsonResponse } from '../services/apiClient';
@@ -19,6 +20,8 @@ type Props = {
   node?: Node;
   catalogItem?: NodeCatalogItem;
   onChange: (key: string, value: unknown) => void;
+  /** 一次写入一组参数。配置弹窗和画布快速调参用它，避免多次历史记录。 */
+  onChangeMany?: (patch: Record<string, unknown>) => void;
   /** 运行/调试在飞时冻结参数编辑：结果对应提交时的流程，边跑边改会让人误以为新参数已被验证 */
   disabled?: boolean;
   /** 在图像查看器中居中显示当前节点的 ROI */
@@ -50,6 +53,17 @@ const polygonVertexPageSize = 50;
 function sameValue(a: unknown, b: unknown) {
   if (typeof a === 'number' && typeof b === 'number') return a === b;
   return String(a) === String(b);
+}
+
+function presetIsActive(preset: ParameterPreset, parameters: Record<string, unknown>, descriptors: ParameterDescriptor[]) {
+  return Object.entries(preset.values).every(([name, expected]) => {
+    const current = parameters[name] !== undefined
+      ? parameters[name]
+      : descriptors.find((parameter) => parameter.name === name)?.defaultValue;
+    if (typeof expected === 'boolean') return Boolean(current) === expected;
+    if (typeof expected === 'number') return Number(current) === expected;
+    return String(current ?? '') === String(expected);
+  });
 }
 
 function formatCameraRangeValue(value: number | string | null | undefined): string {
@@ -210,7 +224,7 @@ function buildSections(catalogItem: NodeCatalogItem | undefined, lang: string): 
   return sections;
 }
 
-export default function PropertyPanel({ node, catalogItem, onChange, disabled = false, onLocateRoi, roiFields, hiddenParameterNames, connectedInputPorts,
+export default function PropertyPanel({ node, catalogItem, onChange, onChangeMany, disabled = false, onLocateRoi, roiFields, hiddenParameterNames, connectedInputPorts,
   onRunPreview, onOpenResourcePanel, previewBusy, scriptPreview, scriptPreviewBlockedReason, focusParameter,
   changedParameterNames: sessionChangedNames }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -581,11 +595,32 @@ export default function PropertyPanel({ node, catalogItem, onChange, disabled = 
     );
   };
 
+  const presets = readParameterPresets(catalogItem);
+  const applyPreset = (preset: ParameterPreset) => {
+    if (onChangeMany) onChangeMany(preset.values);
+    else Object.entries(preset.values).forEach(([key, value]) => onChange(key, value));
+  };
+
   return (
     <div className="property-panel" ref={panelRef}>
       {disabled && (
         <div className="property-frozen-note">{text('运行/调试进行中：参数编辑已冻结，结果对应提交时的流程；结束后可继续编辑。', 'Run or debug in progress: parameter editing is frozen and results match the submitted workflow; editing resumes when it ends.')}</div>
       )}
+      {presets.length > 0 && <div className="property-presets" role="group" aria-label={text('场景预设', 'Scene presets')}>
+        <span className="property-presets-label">{text('场景预设', 'Scene presets')}</span>
+        <div className="property-presets-buttons">
+          {presets.map((preset) => {
+            const copy = parameterPresetText(catalogItem.type, preset, lang);
+            const selected = presetIsActive(preset, parameters, catalogItem.parameters);
+            return <Button key={preset.id} size="small" type={selected ? 'primary' : 'default'}
+              aria-pressed={selected} disabled={disabled} title={copy.description}
+              onClick={() => applyPreset(preset)}>{copy.label}</Button>;
+          })}
+        </div>
+        <p className="property-presets-note">{text(
+          '一次写入这一组联动参数。搜索几何、模型文件和网络输入尺寸保持不变。',
+          'Writes this linked set. Search geometry, model files, and network input size stay as they are.')}</p>
+      </div>}
       {catalogItem.parameters.length > 0 && <div className="property-subtitle property-actions">
         {filterableParameterCount > PARAMETER_FILTER_THRESHOLD && <Button size="small" type={reviewMode ? 'primary' : 'text'}
           aria-pressed={reviewMode} disabled={reviewCount === 0 && !reviewMode}

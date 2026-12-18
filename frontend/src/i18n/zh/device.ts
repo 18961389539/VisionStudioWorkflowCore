@@ -14,6 +14,8 @@ export const categories: Record<string, string> = {
 };
 
 export const parameterGroups: Record<string, string> = {
+  TLS: 'TLS',
+  Reliability: '可靠性',
 };
 
 export const portNames: Record<string, string> = {
@@ -24,9 +26,9 @@ export const descriptions: Record<string, string> = {
   'device.waitTag': '轮询设备标签，直到条件或边沿满足稳定保持时间，或超时。计时不受系统时间调整影响，整数比较保留 64 位精度。可设置质量门槛及超时后 matched=false 并继续；外部取消仍停止等待。转换有效端口表示最后样本是否可转换。',
   "device.writeTag": "在同一个命令临界区内写入类型化设备标签并读回，避免竞争写入落在写入与验证之间。连接 value 输入时覆盖备用类型和值；Int64 保持整数精度，数值转换拒绝非有限值。confirmed 要求回读质量为 Good、类型匹配且值匹配（Double 按 valueTolerance，其余类型精确相等）。retryAllowed 始终为 false；writeOutcome 为 confirmed、unconfirmed 或 outcomeUnknown。未确认或未知结果置 reconciliationRequired=true、recoveryAction=manual-intent，必须经审计人工核对；requireConfirmation 可把未确认写入变为失败，绝不自动重试。",
   'device.writeVisionResult': '按 Ready=0、OK/NG 与启用的坐标、已配置的坐标有效位、Ready=1 顺序写入。成功时 writeOutcome=published、writeConfirmed=true。缺失坐标按策略跳过、报错或写零。PLC 可根据有效位区分上游实值和跳过或补零的坐标。结果序号由宿主持久化分配，重启不重复；相同 resultId 重试复用同一序号。写入失败时报告阶段及最后确认的标签，并在有界补偿（Ready=0、有效位=false）后读回确认；失败数据带 writeOutcome（Ready=1 结果未知时为 readyPublishUnknown）、compensationConfirmed 与 compensationReadback。tagsWritten 统计实际写操作次数，包含两次 Ready 写入。',
-  'device.tcpRequest': '面向只说私有 TCP 协议的设备（扫码枪、光源控制器、拧紧枪）：一次请求一条连接，连接→发送→按读取模式收应答→关闭。报文可用文本或十六进制（如 02 31 0D），应答同时以 UTF-8 文本与十六进制输出。可用 responseSequenceOffset 把关联序号定位到应答的精确字节偏移，替代整包子串搜索。应答受 maxResponseBytes 硬上限约束，超限直接失败而不是截断；超时会关闭连接并提示"请求可能已到达对端"，避免上层自动重发造成重复动作。真实发送前持有 deviceId 对应的设备派发许可，租约释放后请求不会发出。',
-  'device.udpMessage': '向私有协议设备发送一个 UDP 数据报，可选等待一个应答数据报。编码、终止符与期望正言语义与 TCP 请求一致，但没有连接状态，适合广播式设备与简单的以太网 ASCII 协议。默认开启关联号（sequenceFormat=ascii）：只有回显请求序号的应答才会被接受并报 responseConfirmed；sequenceFormat=none 是显式旧协议模式，会输出警告并把放行的应答标为 responseUncorrelated，不再误报已确认。',
-  'device.serialPort': '面向只有 RS-232/485 私有协议的设备（光源控制器、手持扫码枪、拧紧枪）：打开串口→发送→按读取模式收应答→关闭，请求之间不占用串口，避免一条卡住的配方把工位锁死。DTR/RTS 可配（部分 485 转换器与老设备依赖电平）。可选固定应答档案：前缀/后缀、精确帧长、XOR8/Sum8/CRC-16-MODBUS 校验，以及固定偏移的序号字段，替代“任意位置包含序号”的模糊匹配。端口被其他程序占用时明确提示；由于 .NET 串口流不支持取消，应答按字节读取并在字节间检查取消，超时后关闭端口并在释放前给读取任务有限宽限期。',
+  'device.tcpRequest': '面向只说私有 TCP 协议的设备（扫码枪、光源控制器、拧紧枪）。默认单次请求模式：连接→发送→按读取模式收应答→关闭。connectionMode=persistent 使用宿主连接池按端点复用长连接，复用前探活并清理残留数据，连接失效自动重连；该模式要求 sequenceFormat 非 none，避免迟到应答被误认为当前请求的应答。connectRetries 只在连接建立阶段重试（请求尚未发出，重试安全）；发送后仍不自动重试。useTls 启用 TLS（可选 SNI 与显式允许自签证书）。应答受 maxResponseBytes 硬上限约束，超限直接失败而不是截断；超时会关闭连接并提示“请求可能已到达对端”。真实发送前持有 deviceId 对应的设备派发许可。',
+  'device.udpMessage': '向私有协议设备发送一个 UDP 数据报，可选等待一个应答数据报。编码、终止符与期望正言语义与 TCP 请求一致，但没有连接状态，适合广播式设备与简单的以太网 ASCII 协议。默认开启关联号（sequenceFormat=ascii）：只有回显请求序号的应答才会被接受并报 responseConfirmed，不匹配的数据报会丢弃并计入 ignoredReplies。retries>0 时在单次尝试超时后原样重传（同一序号），需 expectReply=true 且非 none 序号格式，对端应按序号去重。sequenceFormat=none 是显式旧协议模式，会输出警告并把放行的应答标为 responseUncorrelated。',
+  'device.serialPort': '面向只有 RS-232/485 私有协议的设备（光源控制器、手持扫码枪、拧紧枪）：打开串口→发送→按读取模式收应答→关闭，请求之间不占用串口，避免一条卡住的配方把工位锁死。flowControl 可选无、XON/XOFF 软件流控或 RTS/CTS 硬件流控；DTR/RTS 可独立配置。传输层经 ISerialTransportFactory 注入，CI 可用内存环回验证波特率/校验位/停止位/流控参数传播与帧逻辑，真实串口电气特性仍需现场验证。可选固定应答档案：前缀/后缀、精确帧长、XOR8/Sum8/CRC-16-MODBUS 校验，以及固定偏移的序号字段。',
   'device.readTable': '按 sequence 逐行读取 CSV/TSV，让流程被工单表驱动（一行一个 SN）。RFC4180 引号规则、空行跳过、按（路径+修改时间+长度+编码+分隔符）缓存，一次跑批只解析一次。读盘必须经宿主授权（IReplayInputResolver），越界不循环时返回 found=false。编码支持 UTF-8 / GB18030（中文 Excel 默认 GBK）/ Latin-1。文件可能在两次运行之间被改动，因此声明为不确定结果，不进自动重试。',
 };
 
@@ -46,10 +48,19 @@ export const parameterDescriptions: Record<string, string> = {
   'device.tcpRequest.requireMatch': '为真时正则不匹配即失败；为假只置 matched=false。',
   'device.tcpRequest.responseSequenceOffset': '关联序号在应答中的精确 0 基偏移。-1 保留旧的任意位置搜索；固定偏移要求 sequenceFormat 非 none，ascii/hex/binary 均只比对该字段，不再整包搜子串。',
   'device.tcpRequest.ignoreCase': '正则匹配忽略大小写。',
+  'device.tcpRequest.connectionMode': 'perRequest 每次请求新建并关闭连接；persistent 按端点复用连接池中的长连接，复用前探活并检测残留字节，连接失效自动重连。persistent 要求 sequenceFormat 非 none，防止迟到应答被误认作当前请求的应答。',
+  'device.tcpRequest.connectRetries': '仅在请求尚未发送的连接建立阶段重试（安全重试）；发送后失败仍禁止自动重试。',
+  'device.tcpRequest.connectRetryDelayMs': '两次连接尝试之间的等待时间，受整体 timeoutMs 预算约束。',
+  'device.tcpRequest.useTls': '在发送请求前用 TLS 包装 TCP 流（系统默认协议版本）。',
+  'device.tcpRequest.tlsServerName': '用于 SNI 与证书校验的服务器名；留空使用 host。',
+  'device.tcpRequest.tlsAllowUntrustedCertificate': '显式允许自签或不受信任的证书，仅建议在隔离工业网络使用；默认关闭以校验证书链。',
+  'device.udpMessage.retries': '单次尝试超时后重传同一数据报的额外次数；仅在显式开启且 expectReply=true、sequenceFormat 非 none 时允许，对端可能已执行该报文，需按序号幂等去重。',
+  'device.udpMessage.retryDelayMs': '两次重传之间的等待时间。',
+  'device.udpMessage.timeoutMs': '每次尝试的应答预算（retries=0 时为总预算）。',
+  'device.serialPort.flowControl': '串口流控：none、XON/XOFF 软件流控或 RTS/CTS 硬件流控；非 none 时不能再单独设置 rtsEnable=true。',
   'device.udpMessage.deviceId': '用于派发许可与审计的逻辑设备名。',
   'device.udpMessage.host': '对端主机名或 IPv4 地址。',
   'device.udpMessage.port': '对端 UDP 端口（1-65535）。',
-  'device.udpMessage.timeoutMs': '发送与等待应答数据报的预算。',
   'device.udpMessage.payload': '数据报内容；payload 端口接线时覆盖此参数。',
   'device.udpMessage.payloadEncoding': 'text 发送 UTF-8；hex 解析字节对。',
   'device.udpMessage.sendTerminator': '追加在报文之后的字节。',
@@ -147,6 +158,14 @@ export const parameterDescriptions: Record<string, string> = {
   "device.writeTag.valueTolerance": "Double 读回比较的绝对容差。Boolean、Integer(Int64) 和 String 要求完全相等；confirmed=true 始终要求 Good 质量。",
   "device.writeVisionResult.waitForPreviousResult": "执行器读取该参数，用于调优与追溯。原文：Read Ready (and optional Ack) before writing and refuse to overwrite a result the PLC has not consumed.",
   "device.writeVisionResult.previousResultTimeoutMs": "执行器读取该参数，用于调优与追溯。原文：How long to wait for the previous Ready/Ack handshake to clear before failing without writing payload.",
+  'device.readTag.timeoutMs': '读取设备标签的总超时时间（毫秒，含重试）。',
+  'device.readTag.retryPolicy': '读取幂等标签时遇到瞬时驱动/IO 故障的重试策略。',
+  'device.writeTag.timeoutMs': '连接、写入并回读验证标签的总超时时间（毫秒）。',
+  'device.writeTag.retryPolicy': '仅在显式开启允许写入前重试时生效；未确认或结果未知的写入永不自动重试。',
+  'device.writeTag.allowWriteRetry': '显式允许在写入指令进入驱动前重试连接或查找故障；派发写入后永不重试。',
+  'device.writeVisionResult.timeoutMs': '等待上一结果消费握手与写入结果序列的总超时时间（毫秒）。',
+  'device.writeVisionResult.retryPolicy': '仅在开启允许写入前重试时对写入前连接/握手轮询生效；开始写负载后禁止重试。',
+  'device.writeVisionResult.allowWriteRetry': '显式允许在修改任何 PLC 标签前重试连接或握手轮询故障；写负载阶段永不重试。',
 };
 
 export const statusNames: Record<string, string> = {

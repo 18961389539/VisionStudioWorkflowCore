@@ -989,6 +989,7 @@ function Editor() {
     onReconnectEnd: graph.onReconnectEnd, onConnectEnd: graph.onConnectEnd,
     setDragging, pushHistory, history, historyVersion, undo, redo,
     addNode: graph.addNode, deleteElements: graph.deleteElements, updateNodeParameter: graph.updateNodeParameter,
+    updateNodeParameters: graph.updateNodeParameters,
     updateCanvasAnnotation: graph.updateCanvasAnnotation, addCanvasNote: graph.addCanvasNote, createGroup: graph.createGroup,
     alignSelection: graph.alignSelection, autoLayout: graph.autoLayout,
     fitView, flowAreaRef, onDrop: graph.onDrop, cancelLongPress, longPressRef,

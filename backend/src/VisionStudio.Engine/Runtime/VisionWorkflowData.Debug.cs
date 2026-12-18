@@ -4,6 +4,12 @@ public sealed partial class VisionWorkflowData
 {
     public DebugRunMode DebugMode { get; private set; } = DebugRunMode.Full;
     public string? TargetNodeId { get; private set; }
+    public bool AllowSideEffects { get; private set; }
+    public bool DryRunSideEffects { get; private set; }
+    private HashSet<string> _dryRunNodeIds = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _conditionalSideEffectNodeIds = new(StringComparer.OrdinalIgnoreCase);
+    private Func<NodeDefinition, bool>? _requiresSideEffectApproval;
+    private string? _explicitSingleNodeId;
     public bool Halted { get; private set; }
     public string? HaltNodeId { get; private set; }
     public string? HaltReason { get; private set; }
@@ -14,11 +20,43 @@ public sealed partial class VisionWorkflowData
         options ??= new VisionRunOptions();
         DebugMode = options.Mode;
         TargetNodeId = options.TargetNodeId;
+        AllowSideEffects = options.AllowSideEffects;
+        DryRunSideEffects = options.Mode != DebugRunMode.Full && options.DryRunSideEffects;
+        _dryRunNodeIds = options.Mode != DebugRunMode.Full && options.DryRunNodeIds is { Count: > 0 }
+            ? new HashSet<string>(options.DryRunNodeIds, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _breakpoints = new HashSet<string>(options.Breakpoints ?? [], StringComparer.OrdinalIgnoreCase);
         ReportStartReached = DebugMode is not (DebugRunMode.RunFromNode or DebugRunMode.RunNode);
         CaptureNodeImages = options.CaptureNodeImages;
         _progressObserver = options.ProgressObserver;
         _completedNodeCount = 0;
+    }
+
+    public void ConfigureSideEffectGuard(
+        Func<NodeDefinition, bool> requiresSideEffectApproval,
+        IReadOnlyList<StructuredControlRegion> regions)
+    {
+        _requiresSideEffectApproval = requiresSideEffectApproval;
+        _conditionalSideEffectNodeIds = DebugSideEffectPolicy.CollectConditionalBranchNodeIds(regions);
+    }
+
+    public bool RequiresSideEffectApproval(NodeDefinition node)
+        => _requiresSideEffectApproval?.Invoke(node) == true;
+
+    public bool IsDryRunNode(NodeDefinition node)
+        => DebugMode != DebugRunMode.Full &&
+           (DryRunSideEffects || _dryRunNodeIds.Contains(node.Id) || node.GetBool("__dryRun", false));
+
+    public bool ShouldBlockConditionalSideEffect(NodeDefinition node)
+    {
+        if (DebugMode == DebugRunMode.Full || AllowSideEffects || IsDryRunNode(node)) return false;
+        if (!_conditionalSideEffectNodeIds.Contains(node.Id)) return false;
+        if (string.Equals(node.Id, Volatile.Read(ref _explicitSingleNodeId), StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (DebugMode is DebugRunMode.RunNode or DebugRunMode.RunFromNode &&
+            string.Equals(node.Id, TargetNodeId, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return RequiresSideEffectApproval(node);
     }
 
     public StepDebugDecision BeforeNode(string nodeId)
@@ -108,8 +146,14 @@ public sealed partial class VisionWorkflowData
     /// <summary>Forces the next observation of <paramref name="nodeId"/> to execute (debug-session run-node).</summary>
     public void ForceExecuteNode(string nodeId)
     {
-        lock (_debugGate) _forceExecuteNodeId = nodeId;
+        lock (_debugGate)
+        {
+            _forceExecuteNodeId = nodeId;
+            Volatile.Write(ref _explicitSingleNodeId, nodeId);
+        }
     }
+
+    public void ClearExplicitSingleNode() => Volatile.Write(ref _explicitSingleNodeId, null);
 
     public bool HasExecuted(string nodeId) => _executedNodes.ContainsKey(nodeId);
 

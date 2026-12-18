@@ -20,7 +20,7 @@ export const descriptions: Record<string, string> = {
   'output.saveImage': '支持连续图像归档：时间戳/模板/固定命名、按日期与 OK/NG 分类、同名报错/覆盖/另存/跳过。path/partId 可动态接入，sequence 来自上游，runId 使用本次流程运行标识。临时文件先刷盘再原子发布，published/persisted 区分重命名可见与内容持久化；saved=false 时通过 reason 区分跳过原因。旧流程保留固定路径与覆盖语义。',
   'output.exportResult': '将结果写为 JSON 或 CSV，支持编码、换行、创建目录、文件冲突策略和原子写入。临时文件先刷盘再重命名，persisted/published 区分持久化与发布。',
   'output.httpRequest': '支持动态 url、body 原文或 value JSON 输入及幂等键。GET/HEAD 默认可按 retries 重试；写请求须显式开启并提供幂等键才重试，未开启时抑制重试并报告诊断。服务端必须支持幂等去重。总截止时间限制全部尝试，429 的 Retry-After 会在有界范围内采用。请求/响应均有大小上限，非 2xx 最终使节点失败。',
-  'output.database': '将输入结果写入宿主存储。同一数据集内，幂等键标识一次业务操作，重试复用首次记录。业务键或结果内容不一致时，可选择告警后复用或报错。告警会输出幂等冲突标志。业务键可重复，用于按产品或批次查询。留空幂等键时每次追加。',
+  'output.database': '将输入结果写入宿主存储。同一数据集内，幂等键标识一次业务操作，重试复用首次记录。业务键或结果内容不一致时，可选择告警后复用或报错。告警会输出幂等冲突标志。业务键可重复，用于按产品或批次查询。留空幂等键时每次追加。也可连接 batch（Json 数组，元素为 {value,key} 对象）：节点先完成全部校验与序列化，再一次性调用 AppendBatchAsync，Sqlite 在单个事务中提交整批，任一条失败整批回滚。批量模式拒绝节点级 key/idempotencyKey，输出 recordIds 与 batchCount。',
   'output.notify': '把告警送出流程：Webhook（结构化 JSON POST）、企业微信群机器人（文本）、SMTP 邮件。接了 value 会一并序列化进 webhook 载荷（图像降级成宽高）。只对可恢复错误重试（超时/连接失败/5xx），4xx 立即失败；默认发不出去就让流程失败——静默成功会让"告警已上报"变成假象。每条告警带稳定 notificationId，接收方可对超时重试去重；显式 ID 在本进程已送达时按配置跳过。响应体按 maxResponseBytes 有界读取并标记 responseTruncated。凭据只从服务端 credentialRef 读取，配方不保存明文；webhook/企业微信/SMTP 目的地逐跳做 egress 校验，跨主机重定向被拒绝，SMTP TLS 不能静默关闭。本节点声明外部副作用，调试运行需要审批。',
 };
 
@@ -29,7 +29,10 @@ export const parameterDescriptions: Record<string, string> = {
   'output.database.key': '可选业务键（产品序列号、批次号），便于按件追溯；key 端口接线时覆盖此参数，最长 256 字符。',
   'output.database.idempotencyKey': '可选，最长 256 字符，接线优先。在同一数据集内，同一次业务操作的重试复用同一幂等键，返回首次落库的记录；新操作使用新键。留空时每次追加。',
   'output.database.idempotencyConflictPolicy': '仅在提供幂等键时生效。默认复用首条记录。选择告警或报错时，会比对规范化后的业务键和序列化后的完整结果。',
-  'output.database.maxPayloadBytes': '超过上限直接拒绝写入，而不是截断后落库。',
+  'output.database.maxPayloadBytes': '超过上限直接拒绝写入，而不是截断后落库；批量模式下按每条记录生效。',
+  'output.database.maxBatchRecords': '单次 batch 输入允许的最大记录数；超过时在写入前失败。',
+  'output.database.timeoutMs': '写入结果记录的总超时时间（毫秒，含重试）。',
+  'output.database.retryPolicy': '瞬时存储故障的重试策略。仅在提供幂等键时生效；空幂等键和批量写入会抑制自动重试。',
   'output.exportResult.conflictPolicy': '失败：拒绝已有文件；覆盖：原子替换；后缀：按 _1、_2 等生成不冲突的文件名。',
   'output.saveImage.format': '按扩展名选择编码，或指定 PNG/JPEG/BMP；指定格式必须与文件扩展名一致。',
   'output.saveImage.pixelPolicy': '写出前按所选位深做饱和转换，不做灰度归一化。',

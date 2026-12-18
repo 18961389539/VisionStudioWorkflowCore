@@ -18,8 +18,8 @@ internal static class JlVisionOperatorCatalog
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "abs", Group: "Operation", Options:
-                    [.. JlImageOperations.All.Values.OrderBy(op => op.Key, StringComparer.Ordinal)
-                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
+                    [.. JlImageOperations.All.Values.Where(op => !op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                        .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.imageOp", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision JlImage operator to run. Spatial operations use explicit pixel-affine mappings and also emit transform; other entries map to the native operation. Parameters adapt to the selected operation."),
                 new("lutJson", "Gray Lookup Table", "textarea", System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(0, 256)), Group: "Parameters", Description: "JSON array of 256 integers in 0..255; entry i defines the output for input gray i."),
                 new("row", "Row", "number", 0, -10000000, 10000000, 1, Unit: "px", Group: "Parameters", Description: "Crop origin row or top margin for the selected operation."),
@@ -32,15 +32,39 @@ internal static class JlVisionOperatorCatalog
                 new("count", "Count / Shift", "number", 1, 0, 32, 1, Group: "Parameters", Description: "Integer argument: bit shift, bit mask, bit slice index."),
                 new("mode", "Mode", "text", "byte", Group: "Parameters", Description: "Operator-specific string: pixel type for convertType, encode flag for gamma, result type for laplace, filter type for sobelAmp/smooth, base for exp/log."),
                 new("maxOutputPixels", "Max Output Pixels", "number", 100000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
-                    Description: "Output allocation budget for spatial operators (crop/rotate/zoom/border/changeFormat) and genImage* operators. Rejected before the native call so a 32768-square request cannot exhaust memory.")
+                    Description: "Output allocation budget for spatial operators (crop/rotate/zoom/border/changeFormat) and genImageProto. Rejected before the native call so a 32768-square request cannot exhaust memory.")
             ],
             "Runs one native JLVision JlImage operator selected by the Operator parameter and returns the resulting image. " +
             "This exposes the point-arithmetic, trigonometry, bitwise, filter and gray-morphology operators that previously had no node: the table covers abs/invert/sqrt/exp/log/pow/scale/gamma/convertType, sin/cos/tan/asin/acos/atan/atan2, " +
             "add/sub/mult/div/absDiff/min/max, bit and/or/xor/not/shift/mask/slice, gauss/gaussImage/mean/binomial/medianRect/sigma/laplace/laplaceOfGauss/sobelAmp/smooth, " +
             "gray erosion/dilation/opening/closing/top-hat/bottom-hat/skeleton/inside, channel compose/append/split and domain helpers, plus mean/deviation/equalisation/topographic/noise. " +
             "Gray morphology uses image2 as the structuring element image and, when image2 is absent, generates a flat size x size structuring element; operators that need a second image use the connected image2 or fall back to the image itself, and an empty connected image2 fails. " +
-            "Pixel-type errors surface as a node error naming the operator and the parameters it consumes, never as a silent no-op.",
-            "builtin", new VisionToolCapabilities(EmitsOverlay: true), Frames: [new(NodeImageFramePolicy.NewSpatialFrame, FrameLabel: "operator spatial frame", Transform: NodeTransformFramePolicy.Spatial, WhenParameter: "operator", WhenValues: ["cropPart", "cropRectangle2", "cropDomainRel", "rotateImage", "zoomImageFactor", "addBorder", "changeFormat"]), new(NodeImageFramePolicy.PreserveInput)]),
+            "Pixel-type errors surface as a node error naming the operator and the parameters it consumes, never as a silent no-op. " +
+            "Generator operators (genImageGrayRamp/genImageSurfaceFirstOrder/genImageSurfaceSecondOrder) live on jlvision.imageGen; " +
+            "genImageProto is template-based and stays here because the output size follows the input image. " +
+            "Options marked 'prefer <standard node>' duplicate a standard node; use the standard entry for single-step workflows (it adds ROI, pixel budgets and quality diagnostics).",
+            // addNoiseWhite 会重采样噪声：按 image.synthetic 先例标 Deterministic=false（重试会得到另一张图，不进自动重试）。
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true, Deterministic: false), Frames: [new(NodeImageFramePolicy.NewSpatialFrame, FrameLabel: "operator spatial frame", Transform: NodeTransformFramePolicy.Spatial, WhenParameter: "operator", WhenValues: ["cropPart", "cropRectangle2", "cropDomainRel", "rotateImage", "zoomImageFactor", "addBorder", "changeFormat"]), new(NodeImageFramePolicy.PreserveInput)]),
+
+        new("jlvision.imageGen", "Image Generator", "Preprocess",
+            [new("exec", VisionDataType.Control)],
+            [new("image", VisionDataType.Image), new("overlay", VisionDataType.Image), new("operator", VisionDataType.String),
+                new("width", VisionDataType.Integer), new("height", VisionDataType.Integer),
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+            [
+                new("operator", "Operator", "select", "genImageGrayRamp", Group: "Operation", Options:
+                    [.. JlImageOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
+                    Description: "JLVision JlImage generator to run. The node synthesises an image without any input."),
+                new("size", "Width", "number", 256, 1, 32768, 1, Unit: "px", Group: "Parameters", Description: "Output width in pixels."),
+                new("size2", "Height", "number", 256, 1, 32768, 1, Unit: "px", Group: "Parameters", Description: "Output height in pixels."),
+                new("maxOutputPixels", "Max Output Pixels", "number", 100000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
+                    Description: "Output allocation budget, rejected before generation so a 32768-square request cannot exhaust memory.")
+            ],
+            "Generates a synthetic image without any input: gray ramp, first-order surface or second-order surface. " +
+            "Split from jlvision.imageOp so the generator entry carries no unused image input; the operators themselves are the same native JlImage calls. " +
+            "Width/Height drive the generated canvas; the allocation is checked against Max Output Pixels before the native call.",
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
 
         new("jlvision.regionFeature", "Region Feature Extraction", "Measurement",
             [new("exec", VisionDataType.Control), new("region", VisionDataType.Region), new("image", VisionDataType.Image, Required: false)],
@@ -56,7 +80,7 @@ internal static class JlVisionOperatorCatalog
             [
                 new("feature", "Feature", "select", "area", Group: "Operation", Options:
                     [.. JlRegionFeatures.All.Values.OrderBy(f => f.Key, StringComparer.Ordinal)
-                        .Select(f => new ParameterOption($"{f.Label} ({f.Key})", f.Key))],
+                        .Select(f => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.regionFeature", $"{f.Label} ({f.Key})", f.Key), f.Key))],
                     Description: "JLVision JlRegion feature to compute. Value is the primary number; Values carries every named component as JSON."),
                 new("size", "Size", "number", 5, 1, 511, 1, Group: "Parameters", Description: "Secondary integer argument (cpar for fuzzy features, kernel size for noise estimation)."),
                 new("count", "Count", "number", 1, 1, 10000, 1, Group: "Parameters", Description: "Integer argument: apar for fuzzy features, character height for text orientation, histogram quantisation."),
@@ -84,8 +108,8 @@ internal static class JlVisionOperatorCatalog
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "complement", Group: "Operation", Options:
-                    [.. JlRegionOperations.All.Values.OrderBy(op => op.Key, StringComparer.Ordinal)
-                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
+                    [.. JlRegionOperations.All.Values.Where(op => !op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                        .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.regionOp", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision JlRegion operator to run. The node generates a rectangular structuring element from Size for the structural morphology entries."),
                 new("size", "Size", "number", 5, 1, 511, 1, Group: "Parameters", Description: "Structuring element size (square), circle diameter, or generator width depending on the operator."),
                 new("count", "Count / Iterations", "number", 1, 0, 100000, 1, Group: "Parameters", Description: "Iteration count for morphology, or the integer argument of pruning/eliminateRuns/hammingChangeRegion."),
@@ -105,8 +129,40 @@ internal static class JlVisionOperatorCatalog
             "geometric transforms (clip/move/zoom/mirror/transpose/partition/interjacent), selection and ordering (selectShapeStd/selectShapeProto/selectRegionPoint/sortRegion/expandRegion/removeNoiseRegion/fillUpShape/hammingChangeRegion), " +
             "gray-driven selection, and region generators (rectangle2/ellipse/circle sector/line/polygon/checker/random/struct element). " +
             "Ergonomics: no hand-drawn structuring element is required; Size drives a square SE, and reference-point operators read Row/Column. " +
-            "Region2 and Image inputs are validated before execution, so a missing input fails with an actionable message instead of a native error code.",
+            "Region2 and Image inputs are validated before execution, so a missing input fails with an actionable message instead of a native error code. " +
+            "Generator operators (genRectangle2/genEllipse/genCircleSector/genRegionLine/genRegionPolygon/genCheckerRegion/genRandomRegion/genStructElements/genEmptyRegion/genEllipseSector/genGridRegion/genRandomRegions/genRegionHline/genRegionPoints) live on jlvision.regionGen. " +
+            "Options marked 'prefer <standard node>' duplicate a standard node; use the standard entry for single-step workflows (it adds ROI, pixel budgets and quality diagnostics).",
             "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
+
+        new("jlvision.regionGen", "Region Generator", "Region",
+            [new("exec", VisionDataType.Control)],
+            [new("region", VisionDataType.Region), new("overlay", VisionDataType.Image), new("operator", VisionDataType.String),
+                new("components", VisionDataType.Integer), new("area", VisionDataType.Integer),
+                new("parametersJson", VisionDataType.String), new("warningCount", VisionDataType.Integer),
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+            [
+                new("operator", "Operator", "select", "genRectangle2", Group: "Operation", Options:
+                    [.. JlRegionOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
+                    Description: "JLVision JlRegion generator to run. The node synthesises a region without any input."),
+                new("size", "Size", "number", 5, 1, 511, 1, Group: "Parameters", Description: "Generator size: rectangle/ellipse radius, line end row, checker width, grid row step or point row depending on the operator."),
+                new("count", "Count", "number", 1, 1, 100000, 1, Group: "Parameters", Description: "Integer argument: checker block size or random region count."),
+                new("row", "Row", "number", 10, -100000, 100000, 0.5, Group: "Parameters", Description: "Reference / generator row."),
+                new("column", "Column", "number", 10, -100000, 100000, 0.5, Group: "Parameters", Description: "Reference / generator column."),
+                new("phi", "Phi", "number", 0, -180, 180, 0.5, Unit: "deg", Group: "Parameters", Description: "Orientation for the generator operators."),
+                new("length1", "Length 1", "number", 10, 0, 100000, 0.5, Group: "Parameters", Description: "Second radius / height / end coordinate depending on the operator."),
+                new("length2", "Length 2", "number", 10, 0, 100000, 0.5, Group: "Parameters", Description: "Second length for generators that need it (ellipse sector sweep, random range)."),
+                new("mode", "Mode", "text", "", Group: "Parameters", Description: "Operator-specific string: structuring element type or grid type."),
+                new("canvasWidth", "Canvas Width", "number", 1024, 1, 16384, 1, Unit: "px", Group: "Canvas",
+                    Description: "Canvas width of the generated region. This node has no region input, so the canvas is explicit; jlvision.regionOp operators define the canvas from their input region."),
+                new("canvasHeight", "Canvas Height", "number", 1024, 1, 16384, 1, Unit: "px", Group: "Canvas",
+                    Description: "Canvas height of the generated region. This node has no region input, so the canvas is explicit; jlvision.regionOp operators define the canvas from their input region.")
+            ],
+            "Generates a region without any input: rectangle2, ellipse, circle sector, line, polygon, checker, random, structuring element, empty region, ellipse sector, grid, random regions, horizontal line or points. " +
+            "Split from jlvision.regionOp so the generator entry carries no unused region input; the operators themselves are the same native JlRegion calls. " +
+            "Canvas Width/Height define the coordinate space of the output region (generated shapes outside the canvas are clipped). genRandomRegion/genRandomRegions are non-deterministic: a retry produces a different region.",
+            // genRandomRegion/genRandomRegions 随机生成：按 image.synthetic 先例标 Deterministic=false（重试会得到另一个区域）。
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true, Deterministic: false)),
 
         new("jlvision.geometry", "Geometry Operations", "Geometry",
             [new("exec", VisionDataType.Control)],
@@ -119,7 +175,7 @@ internal static class JlVisionOperatorCatalog
             [
                 new("operator", "Operator", "select", "distancePp", Group: "Operation", Options:
                     [.. JlGeometryOperations.All.Values.OrderBy(op => op.Key, StringComparer.Ordinal)
-                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
+                        .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.geometry", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision JlMisc geometry operator. Required parameters are validated per operator; angle results are radians. values carries numeric components and componentUnits records each component unit."),
                 new("row1", "Row 1", "number", 0, -1e9, 1e9, 0.5, Group: "Geometry", Description: "First point row / line A start row."),
                 new("column1", "Column 1", "number", 0, -1e9, 1e9, 0.5, Group: "Geometry", Description: "First point column / line A start column."),
@@ -144,7 +200,9 @@ internal static class JlVisionOperatorCatalog
             "Angle outputs are radians; Value is the primary scalar and Values holds every named component (row/column/min/max/phiDeg). " +
             "point/points/count/found describe computed 2D points only (intersection, projection, ellipse point or line centre); parallel lines have no point. inputPoints are debug inputs; componentCount counts named scalar fields. " +
             "This node covers the geometry math that used to be hand-written inside scripts when converting a located pose into robot offsets.",
-            "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
+            // fileExists/listFiles/getCurrentDir 读文件系统（只读、WorkspacePathSecurity 限根）：
+            // 按 match.template 先例标 Deterministic=false（文件在两次尝试间可变，不进自动重试）。
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true, Deterministic: false)),
 
         new("jlvision.matrixOp", "Matrix Operations", "Geometry",
             [new("exec", VisionDataType.Control), new("matrixA", VisionDataType.String, Required: false), new("matrixB", VisionDataType.String, Required: false)],
@@ -207,15 +265,15 @@ internal static class JlVisionOperatorCatalog
             "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
 
         new("jlvision.contourOp", "Contour Operator", "Contour",
-            [new("exec", VisionDataType.Control), new("contour", VisionDataType.Contour, Required: false) { RequiredWhen = new("operator", JlContourOperations.All.Where(p => !p.Value.IgnoresInput).Select(p => p.Key).ToArray()) },
+            [new("exec", VisionDataType.Control), new("contour", VisionDataType.Contour),
                 new("contour2", VisionDataType.Contour, Required: false), new("region", VisionDataType.Region, Required: false)],
             [new("contours", VisionDataType.Contour), new("overlay", VisionDataType.Image), new("count", VisionDataType.Integer),
                 new("pointCount", VisionDataType.Integer), new("operator", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "smoothContours", Group: "Operation", Options:
-                    [.. JlContourOperations.All.Values.OrderBy(op => op.Key, StringComparer.Ordinal)
-                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
+                    [.. JlContourOperations.All.Values.Where(op => !op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                        .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.contourOp", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision XLD contour operator, applied to each input contour; set/region operators use contour2 or region."),
                 new("size", "Size", "number", 5, 0, 100000, 0.5, Group: "Parameters", Description: "Distance/radius/line distance depending on the operator."),
                 new("count", "Count", "number", 3, 0, 100000, 1, Group: "Parameters", Description: "Regression point count for smoothing, smooth count for segmentation."),
@@ -226,15 +284,41 @@ internal static class JlVisionOperatorCatalog
                 new("length2", "Length 2", "number", 10, 0, 1e9, 0.5, Group: "Parameters", Description: "Second length for rectangle2 and crop."),
                 new("min", "Min", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Lower bound for the selection operators."),
                 new("max", "Max", "number", 1e9, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Upper bound for the selection operators."),
-                new("mode", "Mode", "text", "", Group: "Parameters", Description: "Operator-specific string: parallel mode, crop close flag, merge mode, selection feature name."),
-                new("coordinateFrame", "Generated Frame", "text", "ImagePixel", Group: "Contract", VisibleWhen: new("operator", JlContourOperations.All.Where(p=>p.Value.IgnoresInput).Select(p=>p.Key).ToArray()), Description: "Coordinate frame stamped on generated contours; must be explicit and non-empty."),
-                new("unit", "Generated Unit", "text", "px", Group: "Contract", VisibleWhen: new("operator", JlContourOperations.All.Where(p=>p.Value.IgnoresInput).Select(p=>p.Key).ToArray()), Description: "Unit stamped on generated contours; downstream transforms must match it.")
+                new("mode", "Mode", "text", "", Group: "Parameters", Description: "Operator-specific string: parallel mode, crop close flag, merge mode, selection feature name.")
             ],
             "Runs a JLVision XLD contour operator on every input contour and returns the resulting contour list: " +
-            "generators (circle/ellipse/rectangle2/cross), close/smooth/segment/parallel, rectangle clipping and cropping, " +
+            "close/smooth/segment/parallel, rectangle clipping and cropping, " +
             "shape-based and point-based selection, adjacent/collinear/cocircular union, closed-contour union/difference/intersection, and region intersection. " +
+            "Generator operators (genCircle/genEllipse/genRectangle2/genCross/genContourPolygonRoundedXld) live on jlvision.contourGen. " +
             "Each output XLD object becomes one platform contour with area/perimeter/circularity/bounding box recomputed, so downstream contour.properties and geometry fitting keep working. " +
-            "Set operators read contour2 and region intersection reads region; a missing input fails before the native call with a readable message. Non-default parameters not used by the selected operator are rejected. Set inputs must share coordinate frame/unit; generators stamp the configured Generated Frame/Unit.",
+            "Set operators read contour2 and region intersection reads region; a missing input fails before the native call with a readable message. Non-default parameters not used by the selected operator are rejected. Set inputs must share coordinate frame/unit. " +
+            "Options marked 'prefer <standard node>' duplicate a standard node; use the standard entry for single-step workflows (it adds ROI, pixel budgets and quality diagnostics).",
+            // addNoiseWhiteContourXld 随机加噪：按 image.synthetic 先例标 Deterministic=false（重试会得到另一条轮廓）。
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true, Deterministic: false)),
+
+        new("jlvision.contourGen", "Contour Generator", "Contour",
+            [new("exec", VisionDataType.Control)],
+            [new("contours", VisionDataType.Contour), new("overlay", VisionDataType.Image), new("count", VisionDataType.Integer),
+                new("pointCount", VisionDataType.Integer), new("operator", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+            [
+                new("operator", "Operator", "select", "genCircle", Group: "Operation", Options:
+                    [.. JlContourOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
+                    Description: "JLVision XLD contour generator to run. The node synthesises contours without any input."),
+                new("size", "Size", "number", 5, 0, 100000, 0.5, Group: "Parameters", Description: "Radius (circle/cross) or half width (rectangle2) depending on the generator."),
+                new("row", "Row", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Generator centre row / first polygon row."),
+                new("column", "Column", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Generator centre column / first polygon column."),
+                new("phi", "Phi", "number", 0, -6.2832, 6.2832, 0.001, Unit: "rad", Group: "Parameters", Description: "Generator orientation."),
+                new("length1", "Length 1", "number", 10, 0, 1e9, 0.5, Group: "Parameters", Description: "Second radius (ellipse) or half height (rectangle2)."),
+                new("coordinateFrame", "Generated Frame", "text", "ImagePixel", Group: "Contract",
+                    Description: "Coordinate frame stamped on generated contours; must be explicit and non-empty."),
+                new("unit", "Generated Unit", "text", "px", Group: "Contract",
+                    Description: "Unit stamped on generated contours; downstream transforms must match it.")
+            ],
+            "Generates XLD contours without any input: circle, ellipse, rectangle2, cross or rounded polygon. " +
+            "Split from jlvision.contourOp so the generator entry carries no unused contour input; the operators themselves are the same native XLD calls. " +
+            "Every generated contour is stamped with the configured Generated Frame/Unit; downstream transforms must match that unit.",
             "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
 
         new("jlvision.threshold", "Threshold and Region Segmentation", "Preprocess",
@@ -245,7 +329,7 @@ internal static class JlVisionOperatorCatalog
             [
                 new("operator", "Operator", "select", "threshold", Group: "Operation", Options:
                     [.. JlThresholdOperations.All.Values.OrderBy(op => op.Key, StringComparer.Ordinal)
-                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
+                        .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.threshold", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision threshold / segmentation operator. Image in, region out."),
                 new("min", "Min", "number", 0, -1e9, 1e9, 1, Group: "Threshold", Description: "Lower gray value (or low hysteresis threshold)."),
                 new("max", "Max", "number", 128, -1e9, 1e9, 1, Group: "Threshold", Description: "Upper gray value (or high hysteresis threshold)."),
@@ -261,7 +345,8 @@ internal static class JlVisionOperatorCatalog
             "binary histogram threshold, dual threshold, fast threshold, hysteresis threshold, local threshold (adapted_std_deviation), variance threshold, " +
             "dynamic threshold against a second image, local maxima/minima and region growing. " +
             "Area and component count are reported so a threshold that silently selects nothing is visible immediately. " +
-            "Operators that need a second image fail up front when image2 is missing.",
+            "Operators that need a second image fail up front when image2 is missing. " +
+            "Options marked 'prefer <standard node>' duplicate a standard node; use the standard entry for single-step workflows (it adds ROI, pixel budgets and quality diagnostics).",
             "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
 
         new("jlvision.contourFeature", "Contour Feature Extraction", "Measurement",
@@ -278,7 +363,7 @@ internal static class JlVisionOperatorCatalog
             [
                 new("feature", "Feature", "select", "areaCenter", Group: "Operation", Options:
                     [.. JlContourFeatures.All.Values.OrderBy(f => f.Key, StringComparer.Ordinal)
-                        .Select(f => new ParameterOption($"{f.Label} ({f.Key})", f.Key))],
+                        .Select(f => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.contourFeature", $"{f.Label} ({f.Key})", f.Key), f.Key))],
                     Description: "JLVision XLD contour feature. Value is the primary number, Values carries every named component."),
                 new("selectedIndex", "Computed Contour Index", "number", 0, 0, 9999, 1, Description: "Zero-based input contour index; the numeric result, contour output, point count and overlay all refer to this contour. Out-of-range values fail explicitly."),
                 new("secondIndex", "Reference Contour Index", "number", 0, 0, 9999, 1, Description: "Selects the reference contour from contour2 when a second contour is required."),

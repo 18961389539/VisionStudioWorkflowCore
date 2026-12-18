@@ -9,15 +9,20 @@ internal static class OperatorParameterForms
     internal static NodeCatalogItem Apply(NodeCatalogItem item)
     {
         if (!OperatorParameterUsage.ByNode.TryGetValue(item.Type, out var usage)) return item;
+        // 生成器拆分（imageGen/regionGen/contourGen）后同一张算子表按 IgnoresInput 归属两个节点；
+        // notes/usage 必须同口径过滤，否则下面的对账断言会红。
         var notes = item.Type switch
         {
-            "jlvision.imageOp" => JlImageOperations.All.ToDictionary(p => p.Key, p => p.Value.Note + (p.Value.NeedsStructuringElement ? "; size=自动结构元尺寸（未连接 image2 时）" : "")),
-            "jlvision.regionOp" => JlRegionOperations.All.ToDictionary(p => p.Key, p => p.Value.Note + (p.Value.NeedsStructuringElement ? "; size=自动结构元尺寸" : "")),
+            "jlvision.imageOp" => JlImageOperations.All.Where(p => !p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note + (p.Value.NeedsStructuringElement ? "; size=自动结构元尺寸（未连接 image2 时）" : "")),
+            "jlvision.imageGen" => JlImageOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.regionOp" => JlRegionOperations.All.Where(p => !p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note + (p.Value.NeedsStructuringElement ? "; size=自动结构元尺寸" : "")),
+            "jlvision.regionGen" => JlRegionOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note),
             "jlvision.regionFeature" => JlRegionFeatures.All.ToDictionary(p => p.Key, p => p.Value.Note),
             "jlvision.geometry" => JlGeometryOperations.All.ToDictionary(p => p.Key, p => p.Value.Note),
             "jlvision.matrixOp" => JlMatrixOperations.All.ToDictionary(p => p.Key, p => p.Value.Note),
             "jlvision.homMat" => JlHomMatOperations.All.ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.contourOp" => JlContourOperations.All.ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.contourOp" => JlContourOperations.All.Where(p => !p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.contourGen" => JlContourOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note),
             "jlvision.threshold" => JlThresholdOperations.All.ToDictionary(p => p.Key, p => p.Value.Note),
             "jlvision.contourFeature" => JlContourFeatures.All.ToDictionary(p => p.Key, p => p.Value.Note),
             _ => throw new InvalidOperationException(item.Type)
@@ -43,7 +48,14 @@ internal static class OperatorParameterForms
             if (parameter.Name == controller) operations = usage.Keys.ToArray();
             return parameter with
             {
-                VisibleWhen = parameter.Name == controller ? null : new ParameterVisibility(controller, operations),
+                // usage 只描述 lambda 消费的参数；执行器消费的参数（maxOutputPixels、maxConditionDimension、
+                // coordinateFrame/unit、canvasWidth/canvasHeight）算出的 operations 为空。此时保留目录里
+                // 显式声明的可见性（null=常显），而不是覆盖成"永不显示"的空值列表。
+                VisibleWhen = parameter.Name == controller
+                    ? null
+                    : operations.Length > 0
+                        ? new ParameterVisibility(controller, operations)
+                        : parameter.VisibleWhen,
                 VariantParameter = controller,
                 Variants = operations.ToDictionary(key => key, key =>
                 {

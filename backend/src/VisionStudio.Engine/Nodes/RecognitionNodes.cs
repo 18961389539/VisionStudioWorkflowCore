@@ -529,7 +529,7 @@ var source = context.RequireImage("image").Mat;
                 using var image = TesseractPixImage.LoadFromMemory(encoded);
                 using var page = engine.Process(image, psm);
                 cancellationToken.ThrowIfCancellationRequested();
-                var allWords = OcrTextParsing.ParseTsvWords(page.TsvText, scale, offsetX, offsetY);
+                var allWords = OcrTextParsing.ParseTsvSourceWords(page.TsvText, scale, offsetX, offsetY);
                 // Per-character boxes and confidences come from the page layout iterator; Tesseract's
                 // box output has no confidence and a bottom-left origin, so it stays as a fallback
                 // for engines that expose no symbols. Empty is reported, never invented.
@@ -560,12 +560,18 @@ var source = context.RequireImage("image").Mat;
                 var confidence = words.Length > 0
                     ? Math.Clamp(words.Average(w => w.Confidence), 0, 1)
                     : Math.Clamp(double.IsFinite(page.MeanConfidence) ? page.MeanConfidence : 0, 0, 1);
-                var wordsJson = JsonSerializer.Serialize(words.Select(w => new { text = w.Text, confidence = w.Confidence, x = w.X, y = w.Y, width = w.Width, height = w.Height }));
+                var wordPayload = words.Select(w => new { text = w.Text, confidence = w.Confidence, x = w.X, y = w.Y, width = w.Width, height = w.Height }).ToArray();
+                var wordsJson = JsonSerializer.Serialize(wordPayload);
+                // lines/count use the same JSON shape as recognition.ppocr so a workflow can switch engines.
+                var textLines = OcrTextParsing.GroupIntoLines(words)
+                    .Select(line => OcrTextLineContract.FromAxisAligned(line.Text, line.Confidence, line.X, line.Y, line.Width, line.Height))
+                    .ToArray();
+                var linesJson = OcrTextLineContract.Serialize(textLines);
                 var ocrDiag = CoordinateValidation.Diagnostics(Type,
                     ("language", language), ("psm", psmName), ("oem", oemName), ("confidence", confidence),
                     ("found", found), ("reason", reason), ("minConfidence", minConfidence),
                     ("rawWordCount", allWords.Length), ("filteredCharCount", chars.Length - filteredChars.Length),
-                    ("wordCount", words.Length), ("charCount", filteredChars.Length), ("textLength", text.Length),
+                    ("wordCount", words.Length), ("lineCount", textLines.Length), ("charCount", filteredChars.Length), ("textLength", text.Length),
                     ("engineReused", engineLease.Reused), ("warningCount", warnings.Count),
                     ("warnings", JsonSerializer.Serialize(warnings)));
                 return ValueTask.FromResult(new NodeExecutorResult(
@@ -575,13 +581,15 @@ var source = context.RequireImage("image").Mat;
                         ["found"] = VisionValue.Boolean(found),
                         ["reason"] = VisionValue.String(reason),
                         ["confidence"] = VisionValue.Double(confidence),
+                        [OcrTextLineContract.CountPort] = VisionValue.Integer(textLines.Length),
+                        [OcrTextLineContract.LinesPort] = VisionValue.String(linesJson),
                         ["wordCount"] = VisionValue.Integer(words.Length),
                         ["words"] = VisionValue.String(wordsJson),
                         ["chars"] = VisionValue.String(JsonSerializer.Serialize(filteredChars.Select(ch => new { text = ch.Text, confidence = ch.Confidence, x = ch.X, y = ch.Y, width = ch.Width, height = ch.Height }))),
-                        ["result"] = VisionValue.String(JsonSerializer.Serialize(new { text, found, confidence, language, psm = psmName, oem = oemName, wordCount = words.Length, words })),
+                        ["result"] = VisionValue.String(JsonSerializer.Serialize(new { text, found, confidence, language, psm = psmName, oem = oemName, wordCount = words.Length, lineCount = textLines.Length, words = wordPayload })),
                         ["diagnostics"] = VisionValue.String(ocrDiag)
                     },
-                    new Dictionary<string, object?> { ["language"] = language, ["psm"] = psmName, ["oem"] = oemName, ["confidence"] = confidence, ["found"] = found, ["reason"] = reason, ["characters"] = text.Length, ["wordCount"] = words.Length, ["charCount"] = filteredChars.Length, ["lowConfidenceWordCount"] = allWords.Length - words.Length, ["blacklist"] = blacklist.Length > 0, ["engineReused"] = engineLease.Reused, ["warnings"] = warnings, ["diagnostics"] = ocrDiag, ["recognitionBackend"] = "tesseract", ["algorithmBackend"] = "tesseract" }));
+                    new Dictionary<string, object?> { ["language"] = language, ["psm"] = psmName, ["oem"] = oemName, ["confidence"] = confidence, ["found"] = found, ["reason"] = reason, ["characters"] = text.Length, ["wordCount"] = words.Length, ["lineCount"] = textLines.Length, ["charCount"] = filteredChars.Length, ["lowConfidenceWordCount"] = allWords.Length - words.Length, ["blacklist"] = blacklist.Length > 0, ["engineReused"] = engineLease.Reused, ["warnings"] = warnings, ["diagnostics"] = ocrDiag, ["recognitionBackend"] = "tesseract", ["algorithmBackend"] = "tesseract" }));
             }
             catch (Exception ex) when (ex is not (InvalidOperationException or OperationCanceledException))
             {

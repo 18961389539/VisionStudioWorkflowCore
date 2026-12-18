@@ -12,13 +12,13 @@ export function useEditorProviderValues(input: {
     onReconnect: g.onReconnect, onReconnectStart: g.onReconnectStart, onReconnectEnd: g.onReconnectEnd,
     onConnectEnd: g.onConnectEnd, setDragging: g.setDragging, pushHistory: g.pushHistory,
     history: g.history, historyVersion: g.historyVersion, undo: g.undo, redo: g.redo, addNode: g.addNode,
-    deleteElements: g.deleteElements, updateNodeParameter: g.updateNodeParameter, updateCanvasAnnotation: g.updateCanvasAnnotation,
+    deleteElements: g.deleteElements, updateNodeParameter: g.updateNodeParameter, updateNodeParameters: g.updateNodeParameters, updateCanvasAnnotation: g.updateCanvasAnnotation,
     addCanvasNote: g.addCanvasNote, createGroup: g.createGroup, alignSelection: g.alignSelection, autoLayout: g.autoLayout,
     fitView: g.fitView, flowAreaRef: g.flowAreaRef, onDrop: g.onDrop, cancelLongPress: g.cancelLongPress,
     longPressRef: g.longPressRef, catalog: g.catalog, recentNodeTypes: g.recentNodeTypes, nodeLabels: g.nodeLabels,
   }), [g.nodes, g.edges, g.displayEdges, g.isValidConnection, g.handleNodesChange, g.handleEdgesChange,
     g.onConnect, g.onReconnect, g.onReconnectStart, g.onReconnectEnd, g.onConnectEnd, g.setDragging, g.pushHistory,
-    g.history, g.historyVersion, g.undo, g.redo, g.addNode, g.deleteElements, g.updateNodeParameter, g.updateCanvasAnnotation,
+    g.history, g.historyVersion, g.undo, g.redo, g.addNode, g.deleteElements, g.updateNodeParameter, g.updateNodeParameters, g.updateCanvasAnnotation,
     g.addCanvasNote, g.createGroup, g.alignSelection, g.autoLayout, g.fitView, g.flowAreaRef, g.onDrop,
     g.cancelLongPress, g.longPressRef, g.catalog, g.recentNodeTypes, g.nodeLabels]);
   const selection = useMemo<EditorSelectionValue>(() => ({

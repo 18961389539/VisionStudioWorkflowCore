@@ -323,6 +323,9 @@ public static class VisionStudioServiceRegistration
         services.AddSingleton<IRunCounterStore>(provider => provider.GetRequiredService<InMemoryRunCounterStore>());
         services.AddSingleton<IDurableRunCounterStore>(sp => new SqliteDurableRunCounterStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
         services.AddSingleton<IRunCounterSnapshotFlusher, RunCounterSnapshotFlusher>();
+        var counterWalPath = Path.Combine(dataRoot, "runtime", "counters.wal");
+        services.AddSingleton(sp => new RunCounterWal(counterWalPath));
+        services.AddSingleton<IRunCounterWal>(sp => sp.GetRequiredService<RunCounterWal>());
         services.AddSingleton<LegacyStorageMigrationService>(sp => new LegacyStorageMigrationService(
             sp.GetRequiredService<IVisionStudioDbFactory>(),
             sp.GetRequiredService<IWebHostEnvironment>(),
@@ -405,6 +408,8 @@ public static class VisionStudioServiceRegistration
         // "管理器 → 闸门 → 注册表 → 活动探针 → 管理器" 的构造环。
         services.AddSingleton<IDeviceCommandOwnershipGate>(sp =>
             new LazyDeviceCommandOwnershipGate(() => sp.GetRequiredService<DeviceLeaseRegistry>()));
+        // device.tcpRequest 的长连接池按 endpoint 复用连接；跨节点实例共享同一端点连接。
+        services.AddSingleton<ITcpRequestConnectionPool, TcpRequestConnectionPool>();
         return services;
     }
 

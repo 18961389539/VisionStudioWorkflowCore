@@ -65,55 +65,55 @@ public static class NodeMaturityCatalog
             // 判据：有行为基线，但文档（docs/*.md 或目录长描述）写明了适用范围/近似口径。
 
             ["contour.fromMask"] = new(NodeMaturity.Preview,
-                "支持 8 位掩码和浮点概率图。轮廓数及单轮廓点数有硬预算（docs/mask-to-region-contour.md）。"),
+                "支持 8 位掩码和浮点概率图。maxContours/maxPoints/maxTotalPoints 可配，overflowPolicy 支持原子失败/按面积截断/点数抽稀；抽稀与截断显式计数，不静默丢数据。"),
 
             ["device.serialPort"] = new(NodeMaturity.Preview,
-                "CI 无串口硬件：只有配置校验与协议帧测试，真实波特率/流控需现场验证（docs/custom-protocol-nodes.md）。"),
+                "CI 无真实串口硬件：已用可注入传输与内存环回验证帧/波特率/流控参数传播，真实串口电气特性与抖动仍需现场验证。"),
 
             ["device.tcpRequest"] = new(NodeMaturity.Preview,
-                "不做长连接/重连与 TLS，只有单次请求-响应语义（docs/custom-protocol-nodes.md）。"),
+                "已支持连接池/自动重连/连接阶段重试与 TLS；真实设备长连接行为与证书链部署仍需现场验证，发送后仍不自动重试。"),
 
             ["device.udpMessage"] = new(NodeMaturity.Preview,
-                "无重传与分片重组，丢包由业务侧承担（docs/custom-protocol-nodes.md）。"),
+                "已支持显式按序号重传与忽略应答统计；不做应用层分片重组，重传去重依赖对端按序号幂等，可靠传输需现场验证。"),
 
             ["image.load"] = new(NodeMaturity.Preview,
-                "支持回放清单和 TIFF 页选择。RAW/DNG 与视频仍不在支持范围内（docs/image-load-node.md）。"),
+                "支持回放清单、TIFF 页选择、视频帧序列（sequence 选帧）与基础 DNG（未压缩/PackBits TIFF-CFA 双线性去马赛克）。厂商私有裸流、压缩/平铺 DNG 不支持（docs/image-load-node.md）。"),
 
             ["match.feature"] = new(NodeMaturity.Preview,
-                "目录长描述自述 single-target：只取首个一致变换，不做旋转训练的多目标搜索（多目标用 match.shape）。"),
+                "maxTargets>1 提供多假设 RANSAC 多目标（逐目标剔除内点），主输出仍取最佳目标；密集重复纹理/几十实例仍应改用 match.shape。"),
 
             ["measure.metrologyModel"] = new(NodeMaturity.Preview,
-                "平面投影口径：圆柱度、平面度和全跳动按二维截面计算，不能替代三坐标计量报告。"),
+                "平面投影口径：输出诊断显式声明 2D 投影假设（cmmEquivalent=false），圆柱度/平面度/全跳动按二维截面计算；require3D=true 直接拒绝，三坐标三维计量仍需接入点云/3D 标定链路，本节点不替代 CMM 报告。"),
 
             ["measure.gear"] = new(NodeMaturity.Preview,
-                "纯算量节点（无图像输入）：只做直齿轮，螺旋角按 0，变位系数限 ±2（docs/measurement-gap-nodes.md）。"),
+                "纯算量节点（无图像输入）：支持直齿与 ISO 21771 外啮合斜齿（螺旋角 0..45°），变位系数限 ±2；仍不提取图像齿廓、不支持内齿轮，跨棒距为理论计算值。"),
 
             ["measure.profileFilter"] = new(NodeMaturity.Preview,
-                "ISO 16610-21 高斯滤波要求输入是已采样且名义上直的轮廓；曲面先给名义线，否则形状误差会混进波纹度。"),
+                "ISO 16610-21 高斯滤波保留名义直线默认；可拟合扣除直线/圆弧/三次样条名义基准，但圆弧按局部单值分支近似、闭合轮廓尚不支持。"),
 
             ["measure.roughness"] = new(NodeMaturity.Preview,
-                "影像法 Ra/Rq/Rz 只当趋势，不替代触针；输入轮廓必须来自直线边的采样（docs/measurement-gap-nodes.md）。"),
+                "影像法 Ra/Rq/Rz 仍只作趋势，不替代触针；已增加输入直线度前置校验/告警，直线度残差超限可拒绝，但无法修正已混入的形状误差。"),
 
             ["measure.thread"] = new(NodeMaturity.Preview,
-                "轮廓法（silhouette）看不到中径牙根，pitchDiameter 只是 (大径+小径)/2 的估计（docs/measurement-gap-nodes.md）。"),
+                "轮廓法（silhouette）看不到中径牙根：中径按实测牙型角/齿距做基本牙型几何推算并标出误差界，条件不满足时回退算术平均；仍不是认证中径测量，certifiedUseAllowed 恒为 false（docs/measurement-gap-nodes.md）。"),
 
             ["output.database"] = new(NodeMaturity.Preview,
-                "只追加、单条事务、无查询/更新/删除；批量吞吐要靠上游攒列表（docs/result-database-node.md）。"),
+                "已支持批量事务写入（Sqlite 单事务整批提交/回滚），仍只追加、无查询/更新/删除。"),
 
             ["recognition.barcodeQuality"] = new(NodeMaturity.Preview,
-                "MOD 是模块均值偏离中值的近似，只有 SC/MOD/AN，缺固定图形损伤，不能用于出具合规报告（docs/barcode-quality-node.md）。"),
+                "SC/MOD/AN 为近似测量，GN 由扫描线拟合估计，FPD 按 QR/DataMatrix 固定图形核对（generic 不适用）；逐参数等级 + gradeReportJson，但缺 UEC 与校准反射率，仍是指示性等级而非认证合规报告（docs/barcode-quality-node.md）。"),
 
             ["region.fromMask"] = new(NodeMaturity.Preview,
-                "支持 8 位掩码和浮点概率图。连通域数和行程量仍受 VisionRegion 预算约束（docs/mask-to-region-contour.md）。"),
+                "支持 8 位掩码和浮点概率图。minArea 滤噪，maxComponents/maxRuns 可在 VisionRegion 硬上限内收紧，overflowPolicy 支持原子失败/按面积保留，丢弃显式计数。"),
 
             ["script.csharp"] = new(NodeMaturity.Preview,
                 "trusted-code 运行时：宿主可配置进程内或 WorkerProcess，生产配置默认 WorkerProcess；两者均不是 OS 沙箱，语法树 denylist 不会阻止所有 BCL/OpenCV API。发布含脚本的流程必须显式确认，导入的第三方流程按代码审批。"),
 
             ["tolerance.stackup"] = new(NodeMaturity.Preview,
-                "RSS 按各环独立 ±3σ 假设，不处理相关环；增减环靠 sign 显式给出（docs/measurement-gap-nodes.md）。"),
+                "支持相关环（相关系数矩阵校验半正定）与确定性蒙特卡洛分位区间；RSS/MC 仍假设各环完整公差带为 ±3σ（六西格玛），仅适用于一维尺寸链（docs/measurement-gap-nodes.md）。"),
 
             ["value.counter"] = new(NodeMaturity.Preview,
-                "周期快照存在尚未写盘的窗口。按事件持久化可以去重，要求输入稳定的业务事件 ID。")
+                "新增写前日志 durability=wal 把掉电丢计数窗口缩到单次事件；WAL 依赖宿主磁盘刷盘与启动重放，周期快照仍为单文件写入。")
         };
 
     /// <summary>按类型取声明；未声明即 Stable。</summary>

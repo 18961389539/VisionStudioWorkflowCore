@@ -16,6 +16,9 @@ public sealed class JlVisionOperatorSurfaceTests
     public static IEnumerable<object[]> ImageOperators()
         => JlImageOperations.Keys.Select(key => new object[] { key });
 
+    public static IEnumerable<object[]> GeneratorOperators()
+        => JlImageOperations.All.Where(pair => pair.Value.IgnoresInput).Select(pair => new object[] { pair.Key });
+
     [Theory]
     [MemberData(nameof(ImageOperators))]
     public async Task ImageOperator_ExecutesOnSyntheticImage(string key)
@@ -30,6 +33,43 @@ public sealed class JlVisionOperatorSurfaceTests
         Assert.Equal(key, Convert.ToString(result.Summary["operator"]));
         Assert.Equal("jlvision", Convert.ToString(result.Summary["algorithmBackend"]));
         Assert.True(Convert.ToInt32(result.Summary["outputWidth"]) > 0);
+    }
+
+    [Theory]
+    [MemberData(nameof(GeneratorOperators))]
+    public async Task ImageGenerator_ExecutesWithoutImageInput(string key)
+    {
+        // 生成器算子（IgnoresInput）不读输入图：不给 image 输入也必须跑通，端口不再无条件必填。
+        var inputs = new Dictionary<string, VisionValue>();
+        var node = new NodeDefinition("n1", "jlvision.imageOp", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                $$"""{"operator":"{{key}}","size":16,"size2":12}"""));
+        try
+        {
+            var result = await new JLVisionImageOpNode().ExecuteAsync(new NodeExecutionContext(inputs), node, CancellationToken.None);
+
+            var image = result.Outputs["image"].Require<VisionImage>("image");
+            Assert.False(image.Mat.Empty());
+            Assert.Equal(key, Convert.ToString(result.Summary["operator"]));
+            Assert.Equal("jlvision", Convert.ToString(result.Summary["algorithmBackend"]));
+        }
+        finally
+        {
+            foreach (var value in inputs.Values) (value.Value as VisionImage)?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ImageOperator_MissingImageInput_IsRejectedForNonGenerators()
+    {
+        var inputs = new Dictionary<string, VisionValue>();
+        var node = new NodeDefinition("n1", "jlvision.imageOp", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"abs"}"""));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await new JLVisionImageOpNode().ExecuteAsync(new NodeExecutionContext(inputs), node, CancellationToken.None));
+
+        Assert.Contains("Input 'image' is missing", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

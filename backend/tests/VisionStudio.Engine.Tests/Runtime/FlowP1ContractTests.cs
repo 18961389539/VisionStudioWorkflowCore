@@ -446,7 +446,7 @@ public sealed class FlowP1ContractTests
     private static WorkflowDefinition MergeWorkflow(string policy)
     {
         return new WorkflowDefinition("merge-" + policy, "Merge " + policy,
-            [Node("start", "test.boolSource"), Node("if", "flow.ifBoolean", """{"trueLabel":"yes","falseLabel":"no"}"""),
+            [Node("start", "test.boolSource"), Node("if", "flow.if", """{"mode":"boolean","trueLabel":"yes","falseLabel":"no"}"""),
              Node("trueTail", "test.mark"), Node("falseTail", "test.mark"), Node("merge", "flow.merge", JsonSerializer.Serialize(new { policy })),
              Node("after", "test.mark")],
             [C("s-if", "start", "next", "if", "exec"), D("cond", "start", "condition", "if", "condition"),
@@ -500,7 +500,7 @@ public sealed class FlowP1ContractTests
         registry.Register(BuiltInNodeCatalog.Require("flow.delay"), new DelayNode(), "builtin");
         registry.Register(BuiltInNodeCatalog.Require("flow.log"), new FlowLogNode(), "builtin");
         registry.Register(BuiltInNodeCatalog.Require("flow.fail"), new FlowFailNode(), "builtin");
-        registry.Register(BuiltInNodeCatalog.Require("flow.ifBoolean"), new BooleanIfConditionNode(), "builtin");
+        registry.Register(BuiltInNodeCatalog.Require("flow.if"), new IfConditionNode(), "builtin");
         registry.Register(BuiltInNodeCatalog.Require("flow.merge"), new FlowMergeNode(), "builtin");
         registry.Register(BuiltInNodeCatalog.Require("flow.forEach"), new DetectionForEachNode(), "builtin");
         registry.Register(BuiltInNodeCatalog.Require("flow.loopEnd"), new LoopEndNode(), "builtin");

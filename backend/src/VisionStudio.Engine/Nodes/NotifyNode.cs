@@ -70,7 +70,11 @@ public sealed class NotifyNode(HttpClient? httpClient = null, INotificationCrede
             throw new InvalidOperationException("output.notify needs a message (connected or configured) or a value input.");
 
         var timeoutMs = ProtocolFraming.RequireRange(node.GetInt("timeoutMs", 5000), 200, 120_000, "output.notify timeoutMs");
-        var retries = ProtocolFraming.RequireRange(node.GetInt("retries", 1), 0, 5, "output.notify retries");
+        var retries = node.Parameters?.ContainsKey("retries") == true
+            ? ProtocolFraming.RequireRange(node.GetInt("retries", 1), 0, 5, "output.notify retries")
+            : node.Parameters?.ContainsKey("retryPolicy") == true
+                ? NodeCompletionGuards.RetryAttempts(NodeCompletionGuards.RetryPolicy(node)) - 1
+                : 1;
         var retryDelayMs = ProtocolFraming.RequireRange(node.GetInt("retryDelayMs", 500), 0, 10_000, "output.notify retryDelayMs");
         var failOnError = node.GetBool("failOnError", true);
         var maxPayloadBytes = ProtocolFraming.RequireRange(node.GetInt("maxPayloadBytes", 32768), 256, 1_048_576, "output.notify maxPayloadBytes");

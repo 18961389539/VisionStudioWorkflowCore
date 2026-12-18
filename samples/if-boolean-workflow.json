@@ -41,10 +41,11 @@
     },
     {
       "id": "if-1",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": "Branch On Area",
       "position": { "x": 1160, "y": 200 },
       "parameters": {
+        "mode": "boolean",
         "trueLabel": "in-range",
         "falseLabel": "out-of-range"
       }

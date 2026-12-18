@@ -174,7 +174,7 @@ public sealed class Batch2UtilityNodeTests
         // 而不是只报"期望 10 实际 11"。
         string[] expected =
         [
-            "flow.delay", "flow.ifBoolean", "flow.merge", "flow.switch", "flow.try",
+            "flow.delay", "flow.merge", "flow.switch", "flow.try",
             "flow.log", "flow.fail",
             "output.saveImage", "output.exportResult", "output.httpRequest", "output.database"
         ];

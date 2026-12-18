@@ -37,6 +37,7 @@ export type EditorGraphValue = {
   addNode: (typeKey: string, position?: { x: number; y: number }, attachment?: NodeAttachment, preset?: Record<string, unknown>) => void;
   deleteElements: (nodeIds: string[], edgeIds: string[], bridge?: boolean) => void;
   updateNodeParameter: (nodeId: string, key: string, value: unknown) => void;
+  updateNodeParameters: (nodeId: string, patch: Record<string, unknown>) => void;
   updateCanvasAnnotation: (nodeId: string, patch: Record<string, unknown>) => void;
   addCanvasNote: () => void;
   createGroup: () => void;

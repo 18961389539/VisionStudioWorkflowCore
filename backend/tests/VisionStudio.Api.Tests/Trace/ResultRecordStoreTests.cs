@@ -221,6 +221,48 @@ public sealed class ResultRecordStoreTests
         });
     }
 
+    [Fact]
+    public async Task BatchAppendCommitsAllRecordsInOneTransaction()
+    {
+        using var env = new TempWebHostEnvironment();
+        var db = new SqliteMetadataDatabase(env);
+        await db.EnsureInitializedAsync();
+        var store = new SqliteResultRecordStore(db);
+        var now = DateTimeOffset.UtcNow;
+        var records = Enumerable.Range(0, 25)
+            .Select(index => new ResultRecord($"batch-{index}", "batch-ds", $"SN-{index}",
+                $$"""{"type":"Integer","value":{{index}}}""", "run-1", "scope-1", "node-1", now.AddMilliseconds(index)))
+            .ToArray();
+
+        await store.AppendBatchAsync(records);
+
+        var stored = await store.ReadAsync("batch-ds", 100);
+        Assert.Equal(25, stored.Count);
+        foreach (var record in records) Assert.Contains(stored, item => item.Id == record.Id && item.PayloadJson == record.PayloadJson);
+    }
+
+    [Fact]
+    public async Task BatchAppendRollsBackEveryRecordWhenAnyRowFails()
+    {
+        using var env = new TempWebHostEnvironment();
+        var db = new SqliteMetadataDatabase(env);
+        await db.EnsureInitializedAsync();
+        var store = new SqliteResultRecordStore(db);
+        var now = DateTimeOffset.UtcNow;
+        await store.AppendAsync(new ResultRecord("dup", "batch-ds", null, "{}", "run", null, "node", now));
+
+        var error = await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => store.AppendBatchAsync(
+        [
+            new ResultRecord("new-1", "batch-ds", "SN-1", """{"type":"Integer","value":1}""", "run", null, "node", now),
+            new ResultRecord("dup", "batch-ds", "SN-2", """{"type":"Integer","value":2}""", "run", null, "node", now),
+            new ResultRecord("new-3", "batch-ds", "SN-3", """{"type":"Integer","value":3}""", "run", null, "node", now)
+        ]));
+        Assert.Contains("UNIQUE", error.Message, StringComparison.OrdinalIgnoreCase);
+        // The first new row must not become visible when a later row in the same batch fails.
+        var stored = await store.ReadAsync("batch-ds", 100);
+        Assert.Equal("dup", Assert.Single(stored).Id);
+    }
+
     private static async Task<string?> ScalarAsync(SqliteMetadataDatabase db, string sql)
     {
         await using var connection = await db.OpenConnectionAsync();

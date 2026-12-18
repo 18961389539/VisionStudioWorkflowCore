@@ -49,6 +49,7 @@ public sealed class MetrologyModelNode : IVisionNodeExecutor
             GuardBand = node.GetBool("guardBand", true),
             RequireFullyConstrained = node.GetBool("requireFullyConstrained", true),
             RequireQualityGate = node.GetBool("requireQualityGate", true),
+            Require3D = node.GetBool("require3D", false),
             MaxFitError = maxFitError,
             MinSupportLength = minSupport,
             ChangedFeatureIds = node.GetString("changedFeatureIds", "")
@@ -70,6 +71,11 @@ public sealed class MetrologyModelNode : IVisionNodeExecutor
             ["report"] = VisionValue.String(report.ReportJson),
             ["spc"] = VisionValue.String(report.SpcJson),
             ["diagnostics"] = VisionValue.String(report.DiagnosticsJson),
+            ["assumptionsJson"] = VisionValue.String(report.AssumptionsJson),
+            ["spatialScope"] = VisionValue.String("planar-projection"),
+            ["projectionAssumption"] = VisionValue.String("2d-planar-projection"),
+            ["cmmEquivalent"] = VisionValue.Boolean(false),
+            ["threeDSupported"] = VisionValue.Boolean(false),
             ["cache"] = VisionValue.String(report.CacheJson),
             ["instanceCount"] = VisionValue.Integer(report.InstanceCount)
         };
@@ -81,6 +87,10 @@ public sealed class MetrologyModelNode : IVisionNodeExecutor
             ["overallStatus"] = report.OverallStatus,
             ["datumStatus"] = report.DatumStatus,
             ["remainingDegreesOfFreedom"] = report.RemainingDegreesOfFreedom,
+            ["spatialScope"] = "planar-projection",
+            ["projectionAssumption"] = "2d-planar-projection",
+            ["cmmEquivalent"] = false,
+            ["threeDSupported"] = false,
             ["instanceCount"] = report.InstanceCount,
             ["errorCodes"] = report.Issues.Where(issue => issue.Severity == "error").Select(issue => issue.Code).Distinct().ToArray()
         };

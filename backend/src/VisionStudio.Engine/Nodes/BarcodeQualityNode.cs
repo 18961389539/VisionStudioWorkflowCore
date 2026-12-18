@@ -5,20 +5,24 @@ using VisionStudio.Algorithms;
 namespace VisionStudio.Engine.Nodes;
 
 /// <summary>
-/// 条码质量分级（recognition.barcodeQuality，2026-10-26 · 缺口分析 P1-15）。
+/// 条码质量分级（recognition.barcodeQuality，2026-10-26 · 缺口分析 P1-15；2026-12-18 补 FPD/GN/完整分级）。
 ///
 /// **能力边界必须先说清楚**：完整的 ISO/IEC 15415（2D）/15416（1D）认证评级需要标准光源、规定光圈、
-/// 校准的反射率基准，以及固定图形损伤、未使用纠错、网格非均匀性等参数。本节点只实现**其中三项**
-/// 可由普通工业图直接测得的参数，并据此给出"指示性等级"：
+/// 校准的反射率基准，以及参考译码算法。本节点用普通工业图**近似**估计下列参数并给出"指示性等级"：
 ///
 /// | 参数 | 本节点做法 | ISO 阈值（15415） |
 /// |---|---|---|
 /// | 符号对比度 SC | ROI 内灰度 5%/95% 分位之差（抗孤立热点） | A≥70 B≥55 C≥40 D≥20 |
 /// | 调制比 MOD | 各模块单元灰度偏离全局中值的程度，取最小值 | A≥0.50 B≥0.40 C≥0.30 D≥0.20 |
 /// | 轴向非均匀性 AN | 左右半个符号与上下半个符号的均值差比 | A≤0.06 B≤0.08 C≤0.10 D≤0.12 |
+/// | 网格非均匀性 GN | 扫描线穿越位置拟合均匀网格后模块中心最大偏移/节距 | A≤0.38 B≤0.50 C≤0.63 D≤0.75 |
+/// | 固定图形损伤 FPD | QR 定位图形/时钟轨、DataMatrix L 边/时钟轨的单元极性核对 | 组件错误率 0/<9/<13/<17%；总评按均值 |
 ///
-/// 因此输出叫 `grade`（指示等级）而不是"符合 ISO 15415"；诊断里会写明覆盖了哪几项。
-/// 需要认证级报告时仍应使用专用条码检测仪。
+/// 因此输出叫 `grade`（指示等级）而不是"符合 ISO 15415"；`gradeReportJson` 逐参数给出值/等级/阈值/
+/// 测量方法与近似声明，诊断里写明覆盖了哪几项。需要认证级报告时仍应使用专用条码检测仪。
+///
+/// FPD 依赖码制布局：`symbolType` 提示 qr/dataMatrix，auto 自动识别；识别不出（generic）时
+/// FPD 不适用（fpdApplicable=false），而不是给一个假分数。
 ///
 /// 单轴一维码（15416）的 SC 同样适用，但 MOD 语义不同；本节点按"模块网格"计算，对 1D 码请把网格配成
 /// 沿条码方向的单元数，并在报告里注明这是近似。
@@ -91,9 +95,11 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
             ["symbolContrast"] = VisionValue.Double(symbolContrast),
             ["darkFraction"] = VisionValue.Double(darkFraction)
         };
-        var grades = new List<string> { GradeContrast(symbolContrast) };
+        var grades = new List<string> { BarcodeQualityGrading.GradeContrast(symbolContrast) };
         double? modulation = null;
         double? axial = null;
+        double? gnValue = null;
+        string? gnReason = "grid-not-applicable";
 
         if (gridMode != "whole")
         {
@@ -116,15 +122,41 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
                 detail["axialApplicable"] = axial is not null;
             }
             outputs["modulation"] = VisionValue.Double(modulation.Value);
-            grades.Add(GradeModulation(modulation.Value));
+            grades.Add(BarcodeQualityGrading.GradeModulation(modulation.Value));
             if (axial is not null)
             {
                 outputs["axialNonUniformity"] = VisionValue.Double(axial.Value);
-                grades.Add(GradeAxial(axial.Value));
+                grades.Add(BarcodeQualityGrading.GradeAxial(axial.Value));
                 detail["axialNonUniformity"] = axial;
             }
             detail["modulation"] = modulation;
+
+            // GN（2026-12-18）：扫描线穿越位置拟合均匀网格后取模块中心最大偏移；2D 网格才有意义。
+            var gn = BarcodeQualityGrading.MeasureGridNonUniformity(gray, region, rows, cols, mid);
+            gnReason = gn.Reason;
+            if (gn.Available)
+            {
+                gnValue = gn.Value;
+                grades.Add(BarcodeQualityGrading.GradeGridNonUniformity(gn.Value));
+            }
+            detail["gnMeasuredCenters"] = gn.MeasuredCenters;
+            detail["gnObservedBoundaries"] = gn.ObservedBoundaries;
+            detail["gnReason"] = gn.Reason;
         }
+
+        // FPD（2026-12-18）：按码制核对定位图形/时钟轨；识别不出码制时不适用，不给假分数。
+        var symbolTypeHint = node.GetString("symbolType", "auto").Trim();
+        var fpd = gridMode == "whole"
+            ? new BarcodeQualityGrading.FpdMeasurement(false, "generic", "grid-mode-whole", null, null, null, [])
+            : BarcodeQualityGrading.MeasureFixedPatternDamage(means, rows, cols, mid, symbolTypeHint);
+        if (fpd.Applicable && fpd.Grade is not null)
+            grades.Add(fpd.Grade);
+        detail["symbolType"] = fpd.SymbolType;
+        detail["fpdDetection"] = fpd.Detection;
+        detail["fpdApplicable"] = fpd.Applicable;
+        if (fpd.DamageRatio is not null) detail["fixedPatternDamage"] = fpd.DamageRatio;
+        foreach (var component in fpd.Components)
+            detail[$"fpd.{component.Name}"] = $"{component.Incorrect}/{component.Total} ({component.Grade})";
 
         bool? decodeOk = context.TryGetValue("decodeOk", out var decodeValue) ? decodeValue.Require<bool>("decodeOk") : null;
         var decodeStatus = decodeOk switch { true => "decoded", false => "failed", null => "unverified" };
@@ -133,21 +165,60 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
         detail["decodePolicy"] = decodePolicy;
         outputs["decodeStatus"] = VisionValue.String(decodeStatus);
         var enableGrade = node.GetBool("enableGrade", true);
+        var minGrade = node.GetString("minGrade", "C").Trim().ToUpperInvariant();
+        if (minGrade is not ("A" or "B" or "C" or "D"))
+            throw new InvalidOperationException("recognition.barcodeQuality minGrade must be A, B, C or D.");
         if (decodeOk is null && decodePolicy == "legacy" && enableGrade)
             detail["warning"] = "Legacy grading with no decode result. Connect recognition.barcode.found and select Require Decode Result to verify the symbol.";
         // The contrast-derived indicator remains available without a decoder. Release requires an observed decode.
-        var grade = decodeOk == false ? "F" : Worst(grades);
-        var numericGrade = NumericGrade(grade);
+        var grade = decodeOk == false ? "F" : BarcodeQualityGrading.Worst(grades);
+        var numericGrade = BarcodeQualityGrading.NumericGrade(grade);
+
+        // 完整分级输出（2026-12-18）：逐参数等级 + 结构化报告，graph 侧可逐项门控。
+        var scGrade = BarcodeQualityGrading.GradeContrast(symbolContrast);
+        string? modGrade = modulation is null ? null : BarcodeQualityGrading.GradeModulation(modulation.Value);
+        string? anGrade = axial is null ? null : BarcodeQualityGrading.GradeAxial(axial.Value);
+        string? gnGrade = gnValue is null ? null : BarcodeQualityGrading.GradeGridNonUniformity(gnValue.Value);
+        string? decodeGrade = decodeOk switch { true => "A", false => "F", null => null };
+        outputs["symbolType"] = VisionValue.String(fpd.SymbolType);
+        outputs["scGrade"] = VisionValue.String(scGrade);
+        if (modGrade is not null) outputs["modGrade"] = VisionValue.String(modGrade);
+        if (anGrade is not null) outputs["anGrade"] = VisionValue.String(anGrade);
+        if (gnGrade is not null) outputs["gnGrade"] = VisionValue.String(gnGrade);
+        if (fpd.Grade is not null) outputs["fpdGrade"] = VisionValue.String(fpd.Grade);
+        if (decodeGrade is not null) outputs["decodeGrade"] = VisionValue.String(decodeGrade);
+        outputs["gnApplicable"] = VisionValue.Boolean(gnValue is not null);
+        outputs["fpdApplicable"] = VisionValue.Boolean(fpd.Applicable);
+        if (gnValue is not null) outputs["gridNonUniformity"] = VisionValue.Double(gnValue.Value);
+        if (fpd.DamageRatio is not null) outputs["fixedPatternDamage"] = VisionValue.Double(fpd.DamageRatio.Value);
+
+        var covered = new List<string> { "SC" };
+        if (gridMode != "whole") { covered.Add("MOD"); if (axial is not null) covered.Add("AN"); if (gnValue is not null) covered.Add("GN"); }
+        if (fpd.Applicable) covered.Add("FPD");
+        if (decodeOk.HasValue) covered.Add("DEC");
+        detail["coveredParameters"] = string.Join(",", covered);
+        var gradeReportJson = BarcodeQualityGrading.BuildGradeReportJson(
+            [
+                new("SC", symbolContrast, "gray", scGrade, "A>=70 B>=55 C>=40 D>=20", "5%-95% percentile contrast (Rmax-Rmin proxy)", true),
+                new("MOD", modulation, "ratio", modGrade, "A>=0.50 B>=0.40 C>=0.30 D>=0.20", "worst cell deviation from global threshold", true),
+                new("AN", axial, "ratio", anGrade, "A<=0.06 B<=0.08 C<=0.10 D<=0.12", "half-symbol mean difference ratio", true),
+                new("GN", gnValue, "module", gnGrade, "A<=0.38 B<=0.50 C<=0.63 D<=0.75", "scanline crossings vs fitted uniform grid", true),
+                new("FPD", fpd.DamageRatio, "ratio", fpd.Grade, "component incorrect modules 0/<9/<13/<17%; average 4.0/3.5/3.0/2.5", $"fixed pattern cell polarity ({fpd.SymbolType})", true),
+                new("DEC", decodeOk.HasValue ? (double?)(decodeOk.Value ? 1 : 0) : null, "bool", decodeGrade, "decoded=A failed=F", "decode result input", true)
+            ],
+            enableGrade ? grade : null, enableGrade ? numericGrade : null, minGrade,
+            enableGrade ? decodeOk != false && numericGrade >= BarcodeQualityGrading.NumericGrade(minGrade) : null,
+            fpd.SymbolType, detail["coveredParameters"] as string ?? "",
+            "UEC (unused error correction); ISO/IEC 15415:2024 print growth; certified reflectance/optics calibration");
+        outputs["gradeReportJson"] = VisionValue.String(gradeReportJson);
+        detail["gradeReportJson"] = gradeReportJson;
 
         if (enableGrade)
         {
             outputs["grade"] = VisionValue.String(grade);
             outputs["numericGrade"] = VisionValue.Double(numericGrade);
-            var minGrade = node.GetString("minGrade", "C").Trim().ToUpperInvariant();
-            if (minGrade is not ("A" or "B" or "C" or "D"))
-                throw new InvalidOperationException("recognition.barcodeQuality minGrade must be A, B, C or D.");
             if (decodeOk.HasValue || decodePolicy == "legacy")
-                outputs["pass"] = VisionValue.Boolean(numericGrade >= NumericGrade(minGrade));
+                outputs["pass"] = VisionValue.Boolean(numericGrade >= BarcodeQualityGrading.NumericGrade(minGrade));
             detail["minGrade"] = minGrade;
         }
 
@@ -162,10 +233,14 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
                 ("symbolContrast", symbolContrast),
                 ("modulation", modulation),
                 ("axialNonUniformity", axial),
+                ("gridNonUniformity", gnValue),
+                ("gridNonUniformityReason", gnReason),
+                ("fixedPatternDamage", fpd.DamageRatio),
+                ("symbolType", fpd.SymbolType),
                 ("grade", grade),
                 ("numericGrade", numericGrade),
                 ("coveredParameters", detail["coveredParameters"]),
-                ("standard", "ISO/IEC 15415 partial (SC/MOD/AN) - indicator grade, not a certified report")
+                ("standard", "ISO/IEC 15415 indicative (per-parameter grades in gradeReportJson) - not a certified report")
             }, .. detail.Select(pair => (pair.Key, pair.Value))]);
         outputs["diagnostics"] = VisionValue.String(diagnostics);
 
@@ -174,6 +249,9 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
             ["symbolContrast"] = symbolContrast,
             ["modulation"] = modulation,
             ["axialNonUniformity"] = axial,
+            ["gridNonUniformity"] = gnValue,
+            ["fixedPatternDamage"] = fpd.DamageRatio,
+            ["symbolType"] = fpd.SymbolType,
             ["grade"] = grade,
             ["numericGrade"] = numericGrade,
             ["diagnostics"] = diagnostics
@@ -308,21 +386,4 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
         var denominator = first + second;
         return denominator <= 0 ? 0 : Math.Abs(first - second) / denominator;
     }
-
-    private static string GradeContrast(double sc) => sc >= 70 ? "A" : sc >= 55 ? "B" : sc >= 40 ? "C" : sc >= 20 ? "D" : "F";
-
-    private static string GradeModulation(double mod) => mod >= 0.50 ? "A" : mod >= 0.40 ? "B" : mod >= 0.30 ? "C" : mod >= 0.20 ? "D" : "F";
-
-    private static string GradeAxial(double an) => an <= 0.06 ? "A" : an <= 0.08 ? "B" : an <= 0.10 ? "C" : an <= 0.12 ? "D" : "F";
-
-    private static string Worst(IEnumerable<string> grades) => grades.OrderByDescending(NumericGrade).Last();
-
-    private static double NumericGrade(string grade) => grade switch
-    {
-        "A" => 4,
-        "B" => 3,
-        "C" => 2,
-        "D" => 1,
-        _ => 0
-    };
 }

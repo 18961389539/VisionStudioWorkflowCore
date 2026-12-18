@@ -58,29 +58,41 @@ public static class ChamferShapeMatching
         return result;
     }
 
-    public static float[,] DistanceTransform(bool[,] edges)
+    public static float[,] DistanceTransform(bool[,] edges, CancellationToken cancellationToken = default)
     {
         var h = edges.GetLength(0); var w = edges.GetLength(1);
         const float inf = 1e6f; const float d2 = 1.41421356f;
         var dist = new float[h, w];
-        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) dist[y, x] = edges[y, x] ? 0f : inf;
-        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++)
+        for (var y = 0; y < h; y++)
         {
-            var v = dist[y, x];
-            if (x > 0) v = Math.Min(v, dist[y, x - 1] + 1);
-            if (y > 0) v = Math.Min(v, dist[y - 1, x] + 1);
-            if (x > 0 && y > 0) v = Math.Min(v, dist[y - 1, x - 1] + d2);
-            if (x < w - 1 && y > 0) v = Math.Min(v, dist[y - 1, x + 1] + d2);
-            dist[y, x] = v;
+            if ((y & 0x3F) == 0) cancellationToken.ThrowIfCancellationRequested();
+            for (var x = 0; x < w; x++) dist[y, x] = edges[y, x] ? 0f : inf;
         }
-        for (var y = h - 1; y >= 0; y--) for (var x = w - 1; x >= 0; x--)
+        for (var y = 0; y < h; y++)
         {
-            var v = dist[y, x];
-            if (x < w - 1) v = Math.Min(v, dist[y, x + 1] + 1);
-            if (y < h - 1) v = Math.Min(v, dist[y + 1, x] + 1);
-            if (x < w - 1 && y < h - 1) v = Math.Min(v, dist[y + 1, x + 1] + d2);
-            if (x > 0 && y < h - 1) v = Math.Min(v, dist[y + 1, x - 1] + d2);
-            dist[y, x] = v;
+            if ((y & 0x3F) == 0) cancellationToken.ThrowIfCancellationRequested();
+            for (var x = 0; x < w; x++)
+            {
+                var v = dist[y, x];
+                if (x > 0) v = Math.Min(v, dist[y, x - 1] + 1);
+                if (y > 0) v = Math.Min(v, dist[y - 1, x] + 1);
+                if (x > 0 && y > 0) v = Math.Min(v, dist[y - 1, x - 1] + d2);
+                if (x < w - 1 && y > 0) v = Math.Min(v, dist[y - 1, x + 1] + d2);
+                dist[y, x] = v;
+            }
+        }
+        for (var y = h - 1; y >= 0; y--)
+        {
+            if ((y & 0x3F) == 0) cancellationToken.ThrowIfCancellationRequested();
+            for (var x = w - 1; x >= 0; x--)
+            {
+                var v = dist[y, x];
+                if (x < w - 1) v = Math.Min(v, dist[y, x + 1] + 1);
+                if (y < h - 1) v = Math.Min(v, dist[y + 1, x] + 1);
+                if (x < w - 1 && y < h - 1) v = Math.Min(v, dist[y + 1, x + 1] + d2);
+                if (x > 0 && y < h - 1) v = Math.Min(v, dist[y + 1, x - 1] + d2);
+                dist[y, x] = v;
+            }
         }
         return dist;
     }
@@ -255,7 +267,7 @@ public static class ChamferShapeMatching
             => (_x, _y, _head, _next, _stamp, _cellsX, _cellsY, _cell, _originX, _originY)
                 = (x, y, head, next, stamp, cellsX, cellsY, cell, originX, originY);
 
-        public static ClutterEdgeIndex? Build(bool[,] sceneEdges, double tolerancePx, int roiX, int roiY, int roiW, int roiH)
+        public static ClutterEdgeIndex? Build(bool[,] sceneEdges, double tolerancePx, int roiX, int roiY, int roiW, int roiH, CancellationToken cancellationToken = default)
         {
             var h = sceneEdges.GetLength(0); var w = sceneEdges.GetLength(1);
             var x0 = Math.Clamp(roiX, 0, w); var y0 = Math.Clamp(roiY, 0, h);
@@ -264,8 +276,11 @@ public static class ChamferShapeMatching
 
             var xs = new List<int>(); var ys = new List<int>();
             for (var y = y0; y < y1; y++)
-            for (var x = x0; x < x1; x++)
-                if (sceneEdges[y, x]) { xs.Add(x); ys.Add(y); }
+            {
+                if ((y & 0x3F) == 0) cancellationToken.ThrowIfCancellationRequested();
+                for (var x = x0; x < x1; x++)
+                    if (sceneEdges[y, x]) { xs.Add(x); ys.Add(y); }
+            }
             if (xs.Count == 0) return null;
 
             // 单元格边长不小于 tolerance：任意"距离 ≤ tolerance"的边缘像素必落在该点的 3×3 邻域内。
@@ -332,8 +347,10 @@ public static class ChamferShapeMatching
     public static IReadOnlyList<Hit> Search(
         float[,] dist, IReadOnlyList<ModelPoint> model, Options o,
         bool[,]? sceneEdges = null, float[,]? gradX = null, float[,]? gradY = null,
-        List<SuppressedHit>? suppressed = null)
+        List<SuppressedHit>? suppressed = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (model.Count < 8) throw new InvalidOperationException("Chamfer shape model needs at least 8 contour points.");
         var h = dist.GetLength(0); var w = dist.GetLength(1);
         var levels = Math.Clamp(o.PyramidLevels <= 0 ? 1 : o.PyramidLevels, 1, 4);
@@ -343,7 +360,7 @@ public static class ChamferShapeMatching
         var clutterTol = o.ClutterTolerancePx > 0 ? o.ClutterTolerancePx : o.TolerancePx * 1.5;
         // 边缘像素索引只建一次：同一 Search 的所有候选共用同一场景与 ROI。
         var clutterIndex = o.ClutterEnabled && sceneEdges is not null
-            ? ClutterEdgeIndex.Build(sceneEdges, clutterTol, o.ClutterRoiX, o.ClutterRoiY, o.ClutterRoiWidth, o.ClutterRoiHeight)
+            ? ClutterEdgeIndex.Build(sceneEdges, clutterTol, o.ClutterRoiX, o.ClutterRoiY, o.ClutterRoiWidth, o.ClutterRoiHeight, cancellationToken)
             : null;
         var candidates = new List<Hit>();
         // 位姿（scale × angle）彼此独立：按位姿并行，每位姿内部保持原来的 y/x 顺序，
@@ -358,17 +375,20 @@ public static class ChamferShapeMatching
         if (poses.Count > 0)
         {
             var perPose = new List<Hit>[poses.Count];
-            Parallel.For(0, poses.Count, poseIndex =>
+            Parallel.For(0, poses.Count, new ParallelOptions { CancellationToken = cancellationToken }, poseIndex =>
             {
                 var (angle, scale) = poses[poseIndex];
                 var prepared = PrepareModel(coarse, angle, scale);
                 var scoredHits = new List<Hit>();
                 for (var y = stride / 2; y < h; y += stride)
-                for (var x = stride / 2; x < w; x += stride)
                 {
-                    var scored = ScorePrepared(dist, prepared, x, y, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
-                    if (scored.Score >= o.MinScore * 0.75)
-                        scoredHits.Add(ToHit(x, y, angle, scale, scored, coarse.Length, nativeOnly: true) with { PyramidLevelUsed = levels });
+                    cancellationToken.ThrowIfCancellationRequested();
+                    for (var x = stride / 2; x < w; x += stride)
+                    {
+                        var scored = ScorePrepared(dist, prepared, x, y, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
+                        if (scored.Score >= o.MinScore * 0.75)
+                            scoredHits.Add(ToHit(x, y, angle, scale, scored, coarse.Length, nativeOnly: true) with { PyramidLevelUsed = levels });
+                    }
                 }
                 perPose[poseIndex] = scoredHits;
             });
@@ -376,11 +396,13 @@ public static class ChamferShapeMatching
         }
         for (var level = levels - 1; level >= 1; level--)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fineStride = Math.Max(1, o.CoarseStride * Math.Max(1, level));
             var seeds = candidates.OrderByDescending(c => c.Score).Take(24).ToList();
             var next = new List<Hit>();
             foreach (var seed in seeds)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var best = seed;
                 // 种子位姿固定，邻域搜索复用同一份预变换模型点。
                 var prepared = PrepareModel(coarse, seed.AngleDeg, seed.Scale);
@@ -398,6 +420,7 @@ public static class ChamferShapeMatching
         var refined = new List<Hit>();
         foreach (var c in candidates.OrderByDescending(c => c.Score).Take(40))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var best = Refine(dist, model, c, o, gradX, gradY);
             if (o.ContinuousPoseRefine)
                 best = RefineContinuousPose(dist, model, best, o, gradX, gradY);
@@ -415,6 +438,7 @@ public static class ChamferShapeMatching
             .ThenBy(r => r.X).ThenBy(r => r.Y).ToArray();
         for (var index = 0; index < ordered.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var hit = ordered[index];
             if (hits.Any(k => Math.Sqrt((k.X - hit.X) * (k.X - hit.X) + (k.Y - hit.Y) * (k.Y - hit.Y)) < o.MinCenterDistance))
             {

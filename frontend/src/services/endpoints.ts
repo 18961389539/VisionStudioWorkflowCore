@@ -150,6 +150,8 @@ export const workflows = {
   list: apiUrl('workflows'),
   byId: (id: string) => apiUrl(`workflows/${encodeURIComponent(id)}`),
   withExpectedRevision: (id: string, revision: string) => apiUrl(`workflows/${encodeURIComponent(id)}?expectedRevision=${encodeURIComponent(revision)}`),
+  legacyNodes: apiUrl('workflows/legacy-nodes'),
+  migrateLegacyNodes: apiUrl('workflows/legacy-nodes/migrate'),
   /** 工作流创作操作：POST /api/validate 与 /api/compile。 */
   operation: (action: 'validate' | 'compile') => apiUrl(action)
 } as const;

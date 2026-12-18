@@ -29,7 +29,7 @@ export const descriptions: Record<string, string> = {
   'value.string': '对条码文本、OCR 文本、时间戳等字符串做加工，补齐此前只能原样转交下发的空白。接线：可选字符串输入 a/b/c/d 与可选数值输入 value；textValue 为结果，charCount 是 UTF-16 码元长度，truncated 表示子串被裁剪，numberValue 仅由"文本转数值"输出。模板模式用 {a}..{d}、{value} 与 {0}..{3} 组装，{{ 与 }} 输出字面花括号；拼接跳过空段；数值转文本用固定区域性的格式串；文本转数值按浮点规则严格解析，非数字与非有限值直接失败；截取越界自动裁剪并置 truncated；去空白、替换、补齐、大小写与求长度都作用于输入 a。查找内容为空、补齐字符不是单字符、占位符未知、数字格式非法都会明确失败；未接线的字符串输入按空串处理。',
   'value.jsonBuild': '把最多 6 个标量打包成一份 JSON：a..f 按 keys 指定的键名组装，数值/整数/布尔/文本各自保留 JSON 类型，图像、区域、检测列表一律拒绝（避免把内部字段整坨发出去）。适合"SN + OK/NG + X/Y + 时间戳"这类 device.writeVisionResult 表达不了的报文。键重复、超长、负载超 maxBytes 都直接失败。只做标量组包，嵌套结构请串两次 value.jsonParse/jsonBuild 或用 script.csharp。',
   'value.jsonParse': '按固定路径从 JSON 里取一个字段：$.a.b[0].c，空路径或 $ 取整份文档。对象/数组原样返回 JSON 文本（再串一个节点继续下钻），text/number/boolean 按所选类型返回。路径缺失默认硬失败（静默给 null 会在几轮之后才炸），required=false 时返回 found=false 交给 flow.if。负载超过 maxBytes 在解析前就拒绝。',
-  'value.counter': '跨轮计数和良率统计。复位在计数之前生效。周期快照模式按工作流或单次运行隔离。按事件持久化模式需要连接 eventId，同一工作流和计数器内重复提交返回首次结果。',
+  'value.counter': '跨轮计数和良率统计。复位在计数之前生效。周期快照模式按工作流或单次运行隔离；wal 模式先把本次绝对计数追加到刷盘的写前日志再更新内存，宿主快照会压缩 WAL 并在重启时重放，把掉电丢计数窗口缩到单次事件；按事件持久化模式需要连接 eventId，同一工作流和计数器内重复提交返回首次结果。',
 };
 
 export const parameterDescriptions: Record<string, string> = {
@@ -78,7 +78,7 @@ export const parameterDescriptions: Record<string, string> = {
   'value.jsonParse.maxBytes': '解析前先拒绝超大载荷。100 MB 的错误页不该变成一次 JSON 解析尝试。',
   'value.counter.counterId': '计数器在本作用域内的名字。两个节点共用同一个 id 就共享状态——"连续 NG"与"班次总数"正是这样挂在同一条分支上的。',
   'value.counter.step': '每次执行加到 count 上的值；做剩余件数倒计时用 -1。',
-  'value.counter.durability': '按事件持久化模式使用工作流作用域，要求接入稳定的业务事件 ID。调试运行只预演。',
+  'value.counter.durability': 'snapshot 使用宿主周期快照（断电最多丢一个刷新周期）；wal 先追加刷盘写前日志再更新内存，重启时重放，无需稳定事件 ID；durable 按事件 ID 在事务中提交，需要工作流作用域与稳定 eventId。调试运行只预览 durable/wal 变更。',
   'value.counter.scope': '工作流作用域跨 run 累计，用于班次良率与连续 NG；run 作用域每轮重置，适合单件内的多次采样。',
   'value.counter.resetOnPass': 'pass 为真时清零，并把这次执行算作第 1 件。这是连续 NG 计数器的复位点。',
   'value.counter.resetOnFail': 'pass 为假时清零，并把这次执行算作第 1 件。用于连续 OK / 无故障连击。',
@@ -89,7 +89,7 @@ export const parameterDescriptions: Record<string, string> = {
   "value.jsonParse.duplicatePropertyPolicy": "执行器读取该参数，用于调优与追溯。原文：How repeated object property names are handled. fail terminates parsing with errorCode=duplicateKey; first/last select that occurrence.",
   "value.range.boundOrderPolicy": "默认 fail 拒绝 min>max；swap 使用排序后的窗口，并在诊断中记录原始边界和有效边界。",
   "value.counter.resetScope": "streak 只清计数，保留 total/passCount/failCount；all 在计数前清除全部统计。新定义的目录默认值为 streak；历史定义缺省该键时按 all 处理。",
-  "value.counter.flushOnRunEnd": "执行器读取该参数，用于调优与追溯。原文：Snapshot mode flushes before reporting success and emits lastSnapshotCount plus snapshotPersisted. A flush failure reports snapshotPersisted=false, keeps lastSnapshotCount at the previous durable value and never claims the new count was persisted; durable debug previews never flush or commit.",
+  "value.counter.flushOnRunEnd": "snapshot/wal 模式在执行后同步刷写快照并输出 lastSnapshotCount 与 snapshotPersisted。刷写失败时 snapshotPersisted=false，lastSnapshotCount 保持上次已持久化的值，绝不声称新计数已落盘；durable 调试预览不刷写也不提交。",
   "value.statistics.capabilityMethod": "执行器读取该参数，用于调优与追溯。原文：within emits cp/cpk using the selected standard deviation; overall emits pp/ppk using the whole-batch population deviation.",
   "value.statistics.passPolicy": "执行器读取该参数，用于调优与追溯。原文：Default allSamples fails if any sample is outside LSL/USL, even when the mean is inside.",
   "value.statistics.cpkMin": "执行器读取该参数，用于调优与追溯。原文：Minimum cpk or ppk required by passPolicy=cpkMin.",

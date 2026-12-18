@@ -26,7 +26,9 @@ public sealed class NodeCatalogContractTests
 
     private static readonly HashSet<string> RetryPolicyTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "output.saveImage", "output.exportResult", "output.httpRequest"
+        "output.saveImage", "output.exportResult", "output.httpRequest",
+        "output.notify", "output.database",
+        "device.readTag", "device.writeTag", "device.writeVisionResult", "robot.currentPose"
     };
 
     private static readonly HashSet<string> OverlayProducers = new(StringComparer.OrdinalIgnoreCase)
@@ -35,7 +37,11 @@ public sealed class NodeCatalogContractTests
         "recognition.aruco", "calibration.charuco",
         "jlvision.contourOp", "jlvision.contourFeature", "jlvision.geometry", "jlvision.homMat",
         "jlvision.matrixOp", "jlvision.measure1d", "jlvision.imageOp", "jlvision.regionFeature",
-        "jlvision.regionOp", "jlvision.threshold"
+        "jlvision.regionOp", "jlvision.threshold",
+        "jlvision.imageGen", "jlvision.regionGen", "jlvision.contourGen",
+        // defect 三节点的 overlay 由实现产出（InspectionDefects.Scratches / DefectNodes.ReferenceCompare /
+        // DefectAnalysisNodes.Edge），补录以完成 overlay 承诺面。
+        "defect.scratch", "defect.referenceCompare", "defect.edgeDefect"
     };
 
     [Fact]

@@ -97,6 +97,49 @@ public sealed class SqliteResultRecordStore(IVisionStudioDbFactory dbFactory) : 
         return (record.Id, record.PayloadBytes, false, false, newHash);
     }
 
+    public async Task AppendBatchAsync(IReadOnlyList<ResultRecord> records, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        if (records.Count == 0) return;
+        foreach (var record in records)
+        {
+            ArgumentNullException.ThrowIfNull(record);
+            if (string.IsNullOrWhiteSpace(record.Id)) throw new ArgumentException("Record id must be non-empty.", nameof(records));
+            if (string.IsNullOrWhiteSpace(record.Dataset)) throw new ArgumentException("Dataset must be non-empty.", nameof(records));
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken, strongDurability: true);
+        // One IMMEDIATE transaction for the whole batch: a failure on any row rolls back every row,
+        // so a high-rate station never observes a partially committed batch.
+        await using var transaction = await dbFactory.BeginImmediateTransactionAsync(db, cancellationToken);
+        foreach (var record in records)
+        {
+            db.ResultRecords.Add(new ResultRecordEntity
+            {
+                Id = record.Id,
+                Dataset = record.Dataset,
+                RecordKey = record.RecordKey,
+                PayloadJson = record.PayloadJson,
+                RunId = record.RunId,
+                WorkflowScope = record.WorkflowScope,
+                NodeId = record.NodeId,
+                CreatedAt = record.CreatedAt,
+                IdempotencyKey = null,
+                PayloadSha256 = record.PayloadSha256,
+                RecordKeyNormalizationVersion = record.RecordKeyNormalizationVersion
+            });
+        }
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqliteException sqliteEx)
+        {
+            ExceptionDispatchInfo.Capture(sqliteEx).Throw();
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
     /// <summary>按数据集读取最近的记录（新的在前）。报表与对账使用，节点不调用。</summary>
     public async Task<IReadOnlyList<ResultRecord>> ReadAsync(string dataset, int limit = 100, CancellationToken cancellationToken = default)
     {

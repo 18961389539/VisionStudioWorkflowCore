@@ -18,13 +18,14 @@ type Props = {
   running: boolean;
   onClose: () => void;
   onParameterChange?: (nodeId: string, key: string, value: unknown) => void;
+  onParameterPatch?: (nodeId: string, patch: Record<string, unknown>) => void;
   onOpenConfiguration?: (nodeId: string) => void;
 };
 
 const quickParameterTypes = new Set(['number', 'boolean', 'string', 'enum', 'select']);
 
 export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLabels, catalog = [], result, stale, running, onClose,
-  onParameterChange = () => {}, onOpenConfiguration = () => {} }: Props) {
+  onParameterChange = () => {}, onParameterPatch, onOpenConfiguration = () => {} }: Props) {
   const [pinnedId, setPinnedId] = useState<string>();
   // 删除固定的节点后立即跟随当前选择，避免固定入口指向不存在的节点。
   const pinned = Boolean(pinnedId && nodes.some((node) => node.id === pinnedId));
@@ -94,7 +95,8 @@ export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLab
       </div>
       {targetNode && targetCatalog && quickParameters.length
         ? <PropertyPanel node={targetNode} catalogItem={targetCatalog} hiddenParameterNames={hiddenQuickParameterNames} disabled={running}
-          onChange={(key, value) => onParameterChange(targetNode.id, key, value)} />
+          onChange={(key, value) => onParameterChange(targetNode.id, key, value)}
+          onChangeMany={onParameterPatch ? (patch) => onParameterPatch(targetNode.id, patch) : undefined} />
         : <small className="preview-quick-empty">{targetNode ? '此节点没有可快速调整的标量参数。' : '选择节点后可在此调整常用参数。'}</small>}
     </section>
   </aside>;

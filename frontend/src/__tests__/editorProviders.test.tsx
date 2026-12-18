@@ -18,7 +18,7 @@ const nodes: Node[] = [{ id: 'a', position: { x: 0, y: 0 }, data: {} }];
 const graph: EditorGraphValue = {
   nodes, edges: [], displayEdges: [], isValidConnection: () => true, handleNodesChange: noop, handleEdgesChange: noop,
   onConnect: noop, onConnectEnd: noop, setDragging: noop, pushHistory: noop, history, historyVersion: 0,
-  undo: noop, redo: noop, addNode: noop, deleteElements: noop, updateNodeParameter: noop,
+  undo: noop, redo: noop, addNode: noop, deleteElements: noop, updateNodeParameter: noop, updateNodeParameters: noop,
   updateCanvasAnnotation: noop, addCanvasNote: noop, createGroup: noop, alignSelection: noop,
   fitView, flowAreaRef: createRef(), onDrop: noop, cancelLongPress: noop, longPressRef: { current: undefined },
   catalog: [], recentNodeTypes: [], nodeLabels: {},

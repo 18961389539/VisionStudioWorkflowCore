@@ -550,6 +550,80 @@ public sealed class DeviceRobotP0SafetyTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    [Fact]
+    public async Task ReadTag_RetriesTransientFailureAndEnforcesTimeoutMs()
+    {
+        var flaky = new FlakyReadDriver(failReadsBeforeSuccess: 1);
+        await using var devices = new DeviceManager();
+        devices.Register(flaky);
+        var node = new DeviceReadTagNode(devices);
+
+        var ok = await node.ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue>()),
+            Def("device.readTag", new() { ["deviceId"] = flaky.Id, ["tagId"] = "trigger", ["retryPolicy"] = "once", ["timeoutMs"] = 5000 }),
+            CancellationToken.None);
+        Assert.Equal(2L, ok.Outputs["attemptCount"].Require<long>("attemptCount"));
+        Assert.Equal("ok", ok.Outputs["textValue"].Require<string>("textValue"));
+
+        flaky.DelayReadMs = 300;
+        await Assert.ThrowsAsync<TimeoutException>(() => node.ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue>()),
+            Def("device.readTag", new() { ["deviceId"] = flaky.Id, ["tagId"] = "trigger", ["fresh"] = true, ["timeoutMs"] = 50 }),
+            CancellationToken.None).AsTask());
+    }
+
+    [Fact]
+    public async Task WriteTag_SuppressesRetryWithoutOptIn_AndNeverRetriesDispatchedWrites()
+    {
+        var driver = new P0DeviceDriver([new("status", "Status", "0", DeviceTagDataType.Integer, true)]);
+        await using var devices = new DeviceManager();
+        devices.Register(driver);
+        var node = new DeviceWriteTagNode(devices);
+
+        var suppressed = await node.ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue>()),
+            Def("device.writeTag", new() { ["deviceId"] = driver.Id, ["tagId"] = "status", ["fallbackValue"] = "1", ["valueType"] = "Integer", ["retryPolicy"] = "once" }),
+            CancellationToken.None);
+        Assert.Equal(1L, suppressed.Outputs["warningCount"].Require<long>("warningCount"));
+        Assert.Contains("\"retrySuppressed\":true", suppressed.Outputs["diagnostics"].Require<string>("diagnostics"));
+
+        driver.Writes.Clear();
+        driver.FailWrites = _ => true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => node.ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue>()),
+            Def("device.writeTag", new() { ["deviceId"] = driver.Id, ["tagId"] = "status", ["fallbackValue"] = "1", ["valueType"] = "Integer", ["retryPolicy"] = "backoff", ["allowWriteRetry"] = true }),
+            CancellationToken.None).AsTask());
+        Assert.Empty(driver.Writes);
+    }
+
+    private sealed class FlakyReadDriver(int failReadsBeforeSuccess) : IDeviceDriver
+    {
+        private int _reads;
+        private DeviceConnectionState _state = DeviceConnectionState.Connected;
+        public int DelayReadMs { get; set; }
+        public string Id => "flaky-device";
+        public string Name => "Flaky";
+        public string Vendor => "Test";
+        public string Model => "Test";
+        public string Driver => "Test";
+        public string Protocol => "Test";
+        public string Endpoint => "Test";
+        public DeviceConnectionState ConnectionState => _state;
+        public string? Error => null;
+        public DeviceDriverCapabilities Capabilities => new();
+        public IReadOnlyList<DeviceTagDefinition> Tags { get; } = [new("trigger", "Trigger", "", DeviceTagDataType.String, true)];
+        public Task ConnectAsync(CancellationToken cancellationToken = default) { _state = DeviceConnectionState.Connected; return Task.CompletedTask; }
+        public Task DisconnectAsync(CancellationToken cancellationToken = default) { _state = DeviceConnectionState.Disconnected; return Task.CompletedTask; }
+        public async Task<DeviceTagSample> ReadAsync(string tagId, CancellationToken cancellationToken = default)
+        {
+            if (DelayReadMs > 0) await Task.Delay(DelayReadMs, cancellationToken);
+            if (++_reads <= failReadsBeforeSuccess) throw new IOException("transient read error");
+            return new DeviceTagSample(Id, tagId, DeviceTagDataType.String, "ok", DeviceTagQuality.Good, DateTimeOffset.UtcNow);
+        }
+        public Task WriteAsync(string tagId, object? value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     private sealed class BusyRobotAdapter : IRobot2DAdapter
     {
         private long _commandId;

@@ -2,7 +2,11 @@ using JLVisionLib;
 
 namespace VisionStudio.Algorithms;
 
-/// <summary>区域算子条目：输入一个区域（可选第二区域/图像），输出一个新区域。</summary>
+/// <summary>
+/// 区域算子条目：输入一个区域（可选第二区域/图像），输出一个新区域。
+/// <see cref="IgnoresInput"/> 标记生成器算子：不读输入区域，region 端口对它们不做必填校验；
+/// 无 region 输入时画布尺寸取节点的 canvasWidth/canvasHeight 参数（对齐 jlvision.contourOp 的 IgnoresInput 模式）。
+/// </summary>
 public sealed record JlRegionOperator(
     string Key,
     string Label,
@@ -10,7 +14,8 @@ public sealed record JlRegionOperator(
     Func<JlRegionOperatorArgs, JlRegion> Run,
     bool NeedsStructuringElement = false,
     bool NeedsSecondRegion = false,
-    bool NeedsImage = false);
+    bool NeedsImage = false,
+    bool IgnoresInput = false);
 
 /// <summary>区域算子统一入参。结构元由节点按 <see cref="Size"/> 自动生成，不需要用户手画。</summary>
 public sealed class JlRegionOperatorArgs
@@ -99,14 +104,14 @@ public static class JlRegionOperations
         ["expandGray"] = new("expandGray", "Expand gray", "image, 第二区域=禁区, count=迭代", a => a.Region.ExpandGray(a.Image!, a.Second, new JlTuple(a.Count), "image", new JlTuple((int)a.Min)), NeedsImage: true, NeedsSecondRegion: true),
 
         // ── 生成器 ─────────────────────────────────────────────────
-        ["genRectangle2"] = new("genRectangle2", "Generate rectangle2", "row, column, phi(deg), size, length1", a => Generated(region => region.GenRectangle2(a.Row, a.Column, a.Phi * Math.PI / 180d, a.Size, a.Length1))),
-        ["genEllipse"] = new("genEllipse", "Generate ellipse", "row, column, phi(deg), size, length1", a => Generated(region => region.GenEllipse(a.Row, a.Column, a.Phi * Math.PI / 180d, a.Size, a.Length1))),
-        ["genCircleSector"] = new("genCircleSector", "Generate circle sector", "row, column, size=半径, phi..length1 为起止角", a => Generated(region => region.GenCircleSector(a.Row, a.Column, a.Size, a.Phi * Math.PI / 180d, (a.Phi + a.Length1) * Math.PI / 180d))),
-        ["genRegionLine"] = new("genRegionLine", "Generate line region", "row, column, size=终点行, length1=终点列", a => Generated(region => region.GenRegionLine(a.Row, a.Column, a.Size, a.Length1))),
-        ["genRegionPolygon"] = new("genRegionPolygon", "Generate polygon", "row/column 起点, size/length1 第二点", a => Generated(region => region.GenRegionPolygon(new JlTuple(new[] { a.Row, a.Size, a.Row + a.Size }), new JlTuple(new[] { a.Column, a.Length1, a.Column + a.Length1 })))),
-        ["genCheckerRegion"] = new("genCheckerRegion", "Generate checker", "size=宽, length1=高, count=块尺寸", a => Generated(region => region.GenCheckerRegion((int)a.Size, (int)a.Length1, a.Count, a.Count))),
-        ["genRandomRegion"] = new("genRandomRegion", "Generate random region", "size=宽, length1=高", a => Generated(region => region.GenRandomRegion((int)a.Size, (int)a.Length1))),
-        ["genStructElements"] = new("genStructElements", "Generate struct element", "mode=类型（默认 rectangle）, row, column", a => Generated(region => region.GenStructElements(a.Mode.Length == 0 ? "rectangle" : a.Mode, (int)a.Row, (int)a.Column))),
+        ["genRectangle2"] = new("genRectangle2", "Generate rectangle2", "row, column, phi(deg), size, length1", a => Generated(region => region.GenRectangle2(a.Row, a.Column, a.Phi * Math.PI / 180d, a.Size, a.Length1)), IgnoresInput: true),
+        ["genEllipse"] = new("genEllipse", "Generate ellipse", "row, column, phi(deg), size, length1", a => Generated(region => region.GenEllipse(a.Row, a.Column, a.Phi * Math.PI / 180d, a.Size, a.Length1)), IgnoresInput: true),
+        ["genCircleSector"] = new("genCircleSector", "Generate circle sector", "row, column, size=半径, phi..length1 为起止角", a => Generated(region => region.GenCircleSector(a.Row, a.Column, a.Size, a.Phi * Math.PI / 180d, (a.Phi + a.Length1) * Math.PI / 180d)), IgnoresInput: true),
+        ["genRegionLine"] = new("genRegionLine", "Generate line region", "row, column, size=终点行, length1=终点列", a => Generated(region => region.GenRegionLine(a.Row, a.Column, a.Size, a.Length1)), IgnoresInput: true),
+        ["genRegionPolygon"] = new("genRegionPolygon", "Generate polygon", "row/column 起点, size/length1 第二点", a => Generated(region => region.GenRegionPolygon(new JlTuple(new[] { a.Row, a.Size, a.Row + a.Size }), new JlTuple(new[] { a.Column, a.Length1, a.Column + a.Length1 }))), IgnoresInput: true),
+        ["genCheckerRegion"] = new("genCheckerRegion", "Generate checker", "size=宽, length1=高, count=块尺寸", a => Generated(region => region.GenCheckerRegion((int)a.Size, (int)a.Length1, a.Count, a.Count)), IgnoresInput: true),
+        ["genRandomRegion"] = new("genRandomRegion", "Generate random region", "size=宽, length1=高", a => Generated(region => region.GenRandomRegion((int)a.Size, (int)a.Length1)), IgnoresInput: true),
+        ["genStructElements"] = new("genStructElements", "Generate struct element", "mode=类型（默认 rectangle）, row, column", a => Generated(region => region.GenStructElements(a.Mode.Length == 0 ? "rectangle" : a.Mode, (int)a.Row, (int)a.Column)), IgnoresInput: true),
 
         // ── Golay 形态学 / 命中击不中 / Minkowski ─────────────────────
         ["closingGolay"] = new("closingGolay", "Closing (Golay)", "mode=golay 元素（默认 l）, count=旋转角", a => a.Region.ClosingGolay(Golay(a.Mode), a.Count)),
@@ -135,20 +140,20 @@ public static class JlRegionOperations
         }),
 
         // ── 生成器 ─────────────────────────────────────────────────
-        ["genEmptyRegion"] = new("genEmptyRegion", "Generate empty region", "无参数", a => Generated(region => region.GenEmptyRegion())),
+        ["genEmptyRegion"] = new("genEmptyRegion", "Generate empty region", "无参数", a => Generated(region => region.GenEmptyRegion()), IgnoresInput: true),
         ["genEllipseSector"] = new("genEllipseSector", "Generate ellipse sector", "row, column, phi, size/length1=半径, length2=扇区角", a =>
-            Generated(region => region.GenEllipseSector(a.Row, a.Column, a.Phi, a.Size, a.Length1, a.Phi, a.Phi + Math.Clamp(a.Length2, 0.1, Math.PI * 2)))),
+            Generated(region => region.GenEllipseSector(a.Row, a.Column, a.Phi, a.Size, a.Length1, a.Phi, a.Phi + Math.Clamp(a.Length2, 0.1, Math.PI * 2))), IgnoresInput: true),
         ["genGridRegion"] = new("genGridRegion", "Generate grid region", "size=行步长, length1=列步长, mode=类型（默认 lines）", a =>
-            Generated(region => region.GenGridRegion((int)a.Size, (int)a.Length1, a.Mode.Length == 0 ? "lines" : a.Mode, 64, 64))),
+            Generated(region => region.GenGridRegion((int)a.Size, (int)a.Length1, a.Mode.Length == 0 ? "lines" : a.Mode, 64, 64)), IgnoresInput: true),
         ["genRandomRegions"] = new("genRandomRegions", "Generate random regions", "size/length1=宽范围, row/length2=高范围（column 未使用）, count=个数", a =>
             Generated(region => region.GenRandomRegions("ellipse",
                 Math.Max(1, a.Size), Math.Max(2, a.Size) + Math.Max(1, a.Length1),
                 Math.Max(1, a.Row), Math.Max(2, a.Row) + Math.Max(1, a.Length2),
-                0, 0, Math.Max(1, a.Count), 64, 64))),
+                0, 0, Math.Max(1, a.Count), 64, 64)), IgnoresInput: true),
         ["genRegionHline"] = new("genRegionHline", "Generate horizontal line region", "phi=方向, size=距离", a =>
-            Generated(region => region.GenRegionHline(a.Phi, a.Size))),
+            Generated(region => region.GenRegionHline(a.Phi, a.Size)), IgnoresInput: true),
         ["genRegionPoints"] = new("genRegionPoints", "Generate point region", "row/column 与 size/length1=两点", a =>
-            Generated(region => region.GenRegionPoints(new JlTuple(new[] { (int)a.Row, (int)a.Size }), new JlTuple(new[] { (int)a.Column, (int)a.Length1 }))))
+            Generated(region => region.GenRegionPoints(new JlTuple(new[] { (int)a.Row, (int)a.Size }), new JlTuple(new[] { (int)a.Column, (int)a.Length1 }))), IgnoresInput: true)
     };
 
     public static IReadOnlyDictionary<string, JlRegionOperator> All => Table;

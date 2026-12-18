@@ -119,7 +119,11 @@ public sealed record RuntimeDependencyValidation(
 public sealed record WorkflowRuntimeReferences(
     IReadOnlyList<string> Cameras,
     IReadOnlyList<string> Devices,
-    IReadOnlyList<string> Robots);
+    IReadOnlyList<string> Robots)
+{
+    public IReadOnlyList<string> Files { get; init; } = [];
+    public IReadOnlyList<string> Datasets { get; init; } = [];
+}
 
 /// <summary>恢复前设备状态核对结果；不通过时必须禁止自动恢复新周期。</summary>
 public sealed record DeviceStateVerification(bool Ok, IReadOnlyList<string> Issues)

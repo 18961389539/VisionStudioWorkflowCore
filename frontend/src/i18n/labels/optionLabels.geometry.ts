@@ -15,6 +15,7 @@ export const optionLabelsGeometry: Record<string, Record<string, Record<string, 
   'geometry.intersections': {
     'operator': {
       'circles': '圆与圆',
+      'line': '直线与直线',
       'lineCircle': '直线与圆',
       'segments': '线段与线段',
     },

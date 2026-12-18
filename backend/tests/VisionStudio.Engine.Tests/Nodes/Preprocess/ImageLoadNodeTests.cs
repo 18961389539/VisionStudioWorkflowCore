@@ -404,7 +404,7 @@ public sealed class ImageLoadNodeTests : IDisposable
     public void Catalog_DeclaresWhitelistHashToggleExifOptionAndEndpointOutputs()
     {
         var item = BuiltInNodeCatalog.Require("image.load");
-        Assert.Equal(".png,.bmp,.jpg,.jpeg,.tif,.tiff", Assert.Single(item.Parameters, parameter => parameter.Name == "allowedExtensions").DefaultValue);
+        Assert.Equal(".png,.bmp,.jpg,.jpeg,.tif,.tiff,.dng", Assert.Single(item.Parameters, parameter => parameter.Name == "allowedExtensions").DefaultValue);
         Assert.Equal(true, Assert.Single(item.Parameters, parameter => parameter.Name == "verifyManifestHashes").DefaultValue);
         var exif = Assert.Single(item.Parameters, parameter => parameter.Name == "exifOrientation");
         Assert.Equal("auto", exif.DefaultValue);
@@ -413,6 +413,74 @@ public sealed class ImageLoadNodeTests : IDisposable
         Assert.Contains(exif.Options!, option => option.Value == "ignore");
         Assert.Contains(item.Outputs, port => port.Name == "firstFile" && port.DataType == VisionDataType.String);
         Assert.Contains(item.Outputs, port => port.Name == "lastFile" && port.DataType == VisionDataType.String);
+    }
+
+    [Fact]
+    public async Task DngFile_DecodesBilinearDemosaic()
+    {
+        // 4x4 RGGB 马赛克：R=100 G=200 B=40（16 位存储，1/257 口径应回到 8 位原值）。
+        var mosaic = new ushort[16];
+        for (var y = 0; y < 4; y++)
+        for (var x = 0; x < 4; x++)
+            mosaic[y * 4 + x] = (ushort)((x % 2 == 0, y % 2 == 0) switch
+            {
+                (true, true) => 257 * 100,   // R
+                (false, true) => 257 * 200,  // G
+                (true, false) => 257 * 200,  // G
+                _ => 257 * 40                // B
+            });
+        var path = WriteDng("sample.dng", 4, 4, 16, mosaic);
+
+        var result = await Run(Node(), S(("path", path)));
+
+        using var image = Image(result);
+        Assert.Equal(4, image.Width);
+        Assert.Equal(4, image.Height);
+        Assert.Equal(3, image.Mat.Channels());
+        var centre = image.Mat.At<Vec3b>(1, 1);
+        Assert.Equal(40, centre.Item0);   // B
+        Assert.Equal(200, centre.Item1);  // G
+        Assert.Equal(100, centre.Item2);  // R
+        Assert.Contains("dng-demosaic", result.Outputs["diagnostics"].Require<string>("diagnostics"));
+    }
+
+    [Fact]
+    public async Task DngFile_RejectsUnsupportedCompressionWithReasonCode()
+    {
+        var path = WriteDng("lzw.dng", 4, 4, 8, new ushort[16], compression: 5);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(Node(), S(("path", path))));
+        Assert.Contains("unsupported: compression=5", error.Message);
+    }
+
+    [Fact]
+    public async Task VideoFile_LoadsIndexedFrames()
+    {
+        var path = Path.Combine(_root, "clip.avi");
+        var writer = new VideoWriter(path, VideoWriter.FourCC('M', 'J', 'P', 'G'), 10, new Size(16, 12), true);
+        Assert.True(writer.IsOpened(), "VideoWriter (MJPG/AVI) unavailable in this environment");
+        for (var frame = 0; frame < 8; frame++)
+        {
+            using var mat = new Mat(12, 16, MatType.CV_8UC3, new Scalar(frame * 30, 100, 200));
+            writer.Write(mat);
+        }
+        writer.Release();
+
+        var result = await Run(Node(("index", "3")), S(("path", path)));
+        using var image = Image(result);
+        Assert.Equal(8L, result.Outputs["frameCount"].Require<long>("frameCount"));
+        Assert.Equal(3L, result.Outputs["sequence"].Require<long>("sequence"));
+        // MJPG 有损，只断言通道趋势：第 3 帧 B≈90 明显亮于第 0 帧的 0。
+        Assert.True(image.Mat.At<Vec3b>(6, 8).Item0 > 20);
+
+        var first = await Run(Node(), S(("path", path)));
+        using var firstImage = Image(first);
+        Assert.Equal(0L, first.Outputs["sequence"].Require<long>("sequence"));
+        Assert.True(firstImage.Mat.At<Vec3b>(6, 8).Item0 < 25);
+
+        var outOfRange = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(Node(("index", "99")), S(("path", path))));
+        Assert.Contains("out of range", outOfRange.Message);
     }
 
     // ===== 夹具 =====
@@ -450,6 +518,53 @@ public sealed class ImageLoadNodeTests : IDisposable
         var type = channels == 3 ? MatType.CV_8UC3 : MatType.CV_8UC1;
         using var mat = new Mat(height, width, type, Scalar.All(200));
         Cv2.ImWrite(path, mat);
+        return path;
+    }
+
+    /// <summary>手写最小 TIFF-CFA（未压缩条带，8/16 位，单采样，CFAPattern=RGGB）作为 DNG 夹具。</summary>
+    private string WriteDng(string name, int width, int height, byte bits, ushort[] mosaic, ushort compression = 1)
+    {
+        var bytesPerSample = bits == 8 ? 1 : 2;
+        var strip = new byte[width * height * bytesPerSample];
+        for (var i = 0; i < mosaic.Length; i++)
+        {
+            if (bits == 8) strip[i] = (byte)mosaic[i];
+            else BinaryPrimitives.WriteUInt16LittleEndian(strip.AsSpan(i * 2), mosaic[i]);
+        }
+
+        const int ifdOffset = 8;
+        const int entryCount = 11;
+        var dataOffset = ifdOffset + 2 + entryCount * 12 + 4;
+        var file = new byte[dataOffset + strip.Length];
+        file[0] = (byte)'I';
+        file[1] = (byte)'I';
+        BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(2), 42);
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(4), ifdOffset);
+        BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(ifdOffset), entryCount);
+        var entry = ifdOffset + 2;
+        void Entry(ushort tag, ushort type, uint count, uint value)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(entry), tag);
+            BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(entry + 2), type);
+            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(entry + 4), count);
+            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(entry + 8), value);
+            entry += 12;
+        }
+        Entry(254, 4, 1, 0);                          // NewSubfileType 主图
+        Entry(256, 4, 1, (uint)width);
+        Entry(257, 4, 1, (uint)height);
+        Entry(258, 3, 1, bits);
+        Entry(259, 3, 1, compression);
+        Entry(262, 3, 1, 32803);                      // PhotometricInterpretation = CFA
+        Entry(273, 4, 1, (uint)dataOffset);           // StripOffsets
+        Entry(277, 3, 1, 1);                          // SamplesPerPixel
+        Entry(278, 4, 1, (uint)height);               // RowsPerStrip
+        Entry(279, 4, 1, (uint)strip.Length);         // StripByteCounts
+        Entry(33423, 1, 4, BitConverter.ToUInt32([0, 1, 1, 2], 0)); // CFAPattern RGGB
+        Array.Copy(strip, 0, file, dataOffset, strip.Length);
+
+        var path = Path.Combine(_root, name);
+        File.WriteAllBytes(path, file);
         return path;
     }
 

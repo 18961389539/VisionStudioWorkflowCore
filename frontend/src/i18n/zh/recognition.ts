@@ -16,9 +16,9 @@ export const portNames: Record<string, string> = {
 };
 
 export const descriptions: Record<string, string> = {
-  'recognition.ocr': '文字识别（algorithmBackend=tesseract，Tesseract 5）。接线：image + 可选矩形 ROI → text、meanConfidence、words/chars JSON。关键参数：语言包（tessdata 须齐全）、页面分割/引擎模式、字符白名单、DPI、放大与二值化、低置信过滤。引擎按目录/语言/模式池化且每次清自适应状态，结果不依赖上一张图。不支持字体训练/示教。失败：语言包缺失、分辨率过低、白名单过严、版面分割模式不匹配。',
+  'recognition.ocr': '文字识别（algorithmBackend=tesseract，Tesseract 5）。接线：image + 可选矩形 ROI → text、confidence、words/chars JSON。lines、count、confidence 与 recognition.ppocr 相同：lines 是 JSON 数组，每行含 text、confidence（0–1，score 为同值）、水平框 x/y/width/height 和四点 quad（左上、右上、右下、左下，原图像素），count 为行数，因此接到这几个端口后可与 PP-OCR 互换而不改接线。关键参数：语言包（tessdata 须齐全）、页面分割/引擎模式、字符白名单、DPI、放大与二值化、低置信过滤。引擎按目录/语言/模式池化且每次清自适应状态，结果不依赖上一张图。不支持字体训练/示教。失败：语言包缺失、分辨率过低、白名单过严、版面分割模式不匹配。',
   'recognition.barcode': '工业读码（algorithmBackend=zxing-cpp，整图无结果时回退 ZXing.Net）：QR、DataMatrix、PDF417、Aztec 与常见一维码。接线：image → text/format/count/points；可限 ROI；预览叠加定位点。关键参数：解码引擎（auto/zxingcpp/zxingnet）、码制过滤、多码数量、预处理链（灰度/Otsu/自适应/反色，仅回退链路使用）、极性重试。原生引擎单次调用已含降采样/旋转/反色，实测比旧链路快约 70 倍；同一符号被多次命中会合并，不同位置相同内容计为多条。失败：对比度低、模糊、ROI 切掉静区、未启用码制、透视过强。',
-  'recognition.barcodeQuality': '测量符号对比度、模块调制比近似值和轴向非均匀性，输出指示等级。把条码识别的 found 接到 decodeOk 后才能获得默认策略下的放行判定。解码失败判 F，未验证时仍可查看指标。整块 ROI 模式只测对比度。认证评级需使用专用检测仪。',
+  'recognition.barcodeQuality': '测量符号对比度、模块调制比近似值、轴向非均匀性（AN）、网格不均匀性（GN）与固定图形损伤（FPD），逐参数输出指示等级与 gradeReportJson 结构化报告。把条码识别的 found 接到 decodeOk 后才能获得默认策略下的放行判定。解码失败判 F，未验证时仍可查看指标。FPD 按 symbolType 核对 QR 定位图形/时钟轨或 DataMatrix L 边/时钟轨（auto 自动识别，识别不出则不适用而非给假分）；GN 用扫描线穿越拟合均匀网格估计模块中心偏移。UEC 与校准反射率不在范围内，认证评级需使用专用检测仪。整块 ROI 模式只测对比度。',
   'recognition.aruco': '识别 ArUco/AprilTag 标记，并在提供相机标定时求解标记到相机的 3D 位姿。输出标记 ID、类型化检测列表、角点 JSON；有 calibrationJson 时额外输出 poses JSON 与首个标记的 Transform3D。位姿使用针孔 Brown-Conrady 模型，鱼眼/远心模型会被拒绝。失败：空图、未知字典、标记数超过上限、标定 JSON 非法或位姿参数非法。algorithmBackend=opencv。',
 };
 
@@ -30,6 +30,7 @@ export const parameterDescriptions: Record<string, string> = {
   'recognition.barcodeQuality.enableGrade': '开启后输出指示等级，并按解码判定策略提供可选的合格判定。',
   'recognition.barcodeQuality.decodePolicy': '把条码识别的 found 接到 decodeOk。要求解码结果时，未接线仍可查看指标和指示等级，pass 端口无值。旧配方的兼容模式在未接线时仍会给出判定，并记录提示。',
   'recognition.barcodeQuality.minGrade': '最低合格等级。具备判定条件时，达到此等级输出 pass=true。',
+  'recognition.barcodeQuality.symbolType': '固定图形损伤（FPD）按码制核对：auto 从模块网格自动识别 QR/DataMatrix；识别不出的符号用 generic 跳过 FPD（fpdApplicable=false），不给假分数。',
   'recognition.barcode.preprocess': '自动模式依次尝试原始灰度、Otsu 阈值和自适应阈值。光照不均或背景渐变时可用自适应模式。',
   'recognition.barcode.tryInverted': '常规极性未读到码时自动尝试反色；多码模式也会检查反色结果，以支持同一画面内混合极性。',
   'recognition.barcode.dedupRadiusPx': '同一码制、同一内容的两条读数只有中心距离不超过该值才合并：位置不同的同内容码按两个零件计数，同一码被不同预处理或反色重复读到只计一次。',

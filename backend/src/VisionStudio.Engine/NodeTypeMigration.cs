@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using VisionStudio.Abstractions;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Engine;
 
@@ -17,21 +18,35 @@ namespace VisionStudio.Engine;
 /// jlvision.worldPlane 同样按 operator 拆成四个独立节点；其中 applyMap 旧版的三路映射输入
 /// （mapRows/mapColumns/mapInfo）被收拢成一条 mapRef 引用边，指向生成节点迁移后的 mapRef 输出，
 /// 其余指向已移除端口的边一并剪掉。
+/// 合并规则也可能改名输入端口：geometry.intersection 的 lineA/lineB 并入
+/// geometry.intersections(operator=line) 的 line/line2，Normalize 会同步改写这些目标端口；
+/// flow.ifBoolean 并入 flow.if(mode=boolean) 则端口保持一致，无需改边。
 /// </summary>
 public static class NodeTypeMigration
 {
     /// <summary>
+    /// 按旧参数取值选择目标类型，例如 jlvision.dxf 按 operator 分流到导入/导出节点。
+    /// <see cref="DefaultTarget"/> 为 null 表示「部分分流」：取值不在 <see cref="Targets"/> 时保持
+    /// 原类型不迁移（imageOp/regionOp/contourOp 的生成器分流用，类型本身没有废弃）。
+    /// <see cref="RemoveSelector"/> 控制分支参数是否删除：新节点不再声明它时删（dxf），
+    /// 新节点仍用同名参数时保留（imageGen 的 operator 仍是下拉选项）。
+    /// </summary>
+    private sealed record BranchRule(
+        string Parameter,
+        IReadOnlyDictionary<string, string> Targets,
+        string? DefaultTarget,
+        bool RemoveSelector = true);
+
+    /// <summary>
     /// 一条迁移规则：目标类型 + 需要补齐的参数（已存在的同名参数不覆盖）。
     /// <paramref name="Remap"/> 用于“旧参数取值 → 新参数”的映射，例如 image.grayscale 的
     /// mode(luminance/average/max) → image.channel 的 channel(gray/average/max)。
-    /// <paramref name="Branch"/> 用于按旧参数取值选择目标类型，例如 jlvision.dxf 按 operator
-    /// 分流到导入/导出节点；分支参数在迁移后删除，因为新节点不再声明它。
     /// </summary>
     private sealed record Rule(
         string Target,
         (string Key, string Value)[] Parameters,
         (string From, string To, IReadOnlyDictionary<string, string> Values)? Remap = null,
-        (string Parameter, IReadOnlyDictionary<string, string> Targets, string DefaultTarget)? Branch = null);
+        BranchRule? Branch = null);
 
     /// <summary>旧类型 → 规范类型 + 参数改写规则。</summary>
     private static readonly Dictionary<string, Rule> Rules =
@@ -49,6 +64,8 @@ public static class NodeTypeMigration
             ["region.fromThreshold"] = new("region.fromRange", [("mode", "gray")]),
             ["region.fromColorRange"] = new("region.fromRange", [("mode", "color")]),
             ["measure.perpendicularity"] = new("measure.parallelism", [("mode", "perpendicular")]),
+            ["geometry.intersection"] = new("geometry.intersections", [("operator", "line")]),
+            ["flow.ifBoolean"] = new("flow.if", [("mode", "boolean")]),
             ["image.threshold.adaptive"] = new("image.threshold", [("mode", "adaptive")]),
             ["image.threshold.otsu"] = new("image.threshold", [("mode", "otsu")]),
             ["text.match"] = new("text.validate", []),
@@ -60,26 +77,44 @@ public static class NodeTypeMigration
                 ["average"] = "average", ["mean"] = "average", ["max"] = "max"
             })),
             ["jlvision.dxf"] = new("jlvision.dxfImport", [],
-                Branch: ("operator", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                Branch: new("operator", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["write"] = "jlvision.dxfExport"
                 }, "jlvision.dxfImport")),
             ["jlvision.worldPlane"] = new("jlvision.worldPlaneDirect", [],
-                Branch: ("operator", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                Branch: new("operator", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["map"] = "jlvision.worldPlaneMap",
                     ["applyMap"] = "jlvision.worldPlaneApply",
                     ["contour"] = "jlvision.worldPlaneContour"
-                }, "jlvision.worldPlaneDirect"))
+                }, "jlvision.worldPlaneDirect")),
+            // 生成器拆分（P2）：按 operator 部分分流，其余算子保持原类型；分流目标仍声明 operator，
+            // 分支参数保留。分流表从算子表的 IgnoresInput 动态生成，加/删生成器不需要改这里。
+            ["jlvision.imageOp"] = new("jlvision.imageOp", [],
+                Branch: new("operator",
+                    JlImageOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, _ => "jlvision.imageGen", StringComparer.Ordinal),
+                    DefaultTarget: null, RemoveSelector: false)),
+            ["jlvision.regionOp"] = new("jlvision.regionOp", [],
+                Branch: new("operator",
+                    JlRegionOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, _ => "jlvision.regionGen", StringComparer.Ordinal),
+                    DefaultTarget: null, RemoveSelector: false)),
+            ["jlvision.contourOp"] = new("jlvision.contourOp", [],
+                Branch: new("operator",
+                    JlContourOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, _ => "jlvision.contourGen", StringComparer.Ordinal),
+                    DefaultTarget: null, RemoveSelector: false))
         };
 
-    /// <summary>旧类型 → 规范类型；不是旧类型时返回 null。按参数分流到多个目标的旧类型返回默认目标。</summary>
+    /// <summary>旧类型 → 规范类型；不是旧类型时返回 null。按参数分流到多个目标的旧类型返回默认目标；
+    /// 部分分流规则（DefaultTarget=null，类型本身未废弃）返回 null。</summary>
     public static string? CanonicalType(string? type) =>
-        type is not null && Rules.TryGetValue(type, out var rule) ? rule.Target : null;
+        type is not null && Rules.TryGetValue(type, out var rule) && rule.Branch is not { DefaultTarget: null }
+            ? rule.Target
+            : null;
 
     /// <summary>旧类型 → 它的替代类型（含已合并但端口不兼容、仍需单独告警的类型）。</summary>
     public static IReadOnlyDictionary<string, string> ReplacementMap { get; } =
-        Rules.ToDictionary(pair => pair.Key, pair => pair.Value.Target, StringComparer.OrdinalIgnoreCase);
+        Rules.Where(pair => pair.Value.Branch is not { DefaultTarget: null })
+            .ToDictionary(pair => pair.Key, pair => pair.Value.Target, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>按需改写单个节点；不是旧类型时返回 false。</summary>
     public static bool TryMigrate(NodeDefinition node, out NodeDefinition migrated)
@@ -107,14 +142,27 @@ public static class NodeTypeMigration
         var target = rule.Target;
         if (rule.Branch is { } branch)
         {
-            if (parameters.TryGetValue(branch.Parameter, out var selector)
+            string? branchTarget = null;
+            var matched = parameters.TryGetValue(branch.Parameter, out var selector)
                 && selector.ValueKind == JsonValueKind.String
                 && selector.GetString() is { } selected
-                && branch.Targets.TryGetValue(selected.Trim(), out var branchTarget))
+                && branch.Targets.TryGetValue(selected.Trim(), out branchTarget);
+            if (matched && branchTarget is not null)
+            {
                 target = branchTarget;
+                if (branch.RemoveSelector) parameters.Remove(branch.Parameter);
+            }
+            else if (branch.DefaultTarget is null)
+            {
+                // 部分分流（生成器拆分）：取值不在这条规则的分流表里，节点保持原类型不迁移。
+                migrated = node;
+                return false;
+            }
             else
+            {
                 target = branch.DefaultTarget;
-            parameters.Remove(branch.Parameter);
+                if (branch.RemoveSelector) parameters.Remove(branch.Parameter);
+            }
         }
         foreach (var (key, value) in rule.Parameters)
             parameters.TryAdd(key, JsonSerializer.SerializeToElement(value));
@@ -123,8 +171,12 @@ public static class NodeTypeMigration
         return true;
     }
 
-    /// <summary>改写整份流程；没有旧类型时原样返回同一实例。</summary>
-    public static WorkflowDefinition Normalize(WorkflowDefinition workflow)
+    /// <summary>
+    /// 改写整份流程；没有旧类型时原样返回同一实例。
+    /// <paramref name="recordTelemetry"/> 为 true 时，每个被改写的节点计入编译期弃用计数。
+    /// 批量迁移写回文档时传 false，避免把一次清理记成仍在编译旧类型。
+    /// </summary>
+    public static WorkflowDefinition Normalize(WorkflowDefinition workflow, bool recordTelemetry = true)
     {
         ArgumentNullException.ThrowIfNull(workflow);
         // 先探测再分配：绝大多数文档没有旧类型，这条热路径（每次编译计划 key）不应为
@@ -137,15 +189,18 @@ public static class NodeTypeMigration
             break;
         }
         if (!changed) return workflow;
+        if (recordTelemetry) LegacyNodeDeprecation.Observe(workflow, LegacyNodeStage.Compile);
 
         var nodes = new List<NodeDefinition>(workflow.Nodes.Count);
         var migratedTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var legacyTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var node in workflow.Nodes)
         {
             if (TryMigrate(node, out var migrated))
             {
                 nodes.Add(migrated);
                 migratedTypes[node.Id] = migrated.Type;
+                legacyTypes[node.Id] = node.Type;
             }
             else nodes.Add(node);
         }
@@ -160,6 +215,12 @@ public static class NodeTypeMigration
             var edgesChanged = false;
             foreach (var edge in workflow.Edges)
             {
+                if (TryRewriteMigratedPort(edge, legacyTypes, migratedTypes, out var rewritten))
+                {
+                    kept.Add(rewritten);
+                    edgesChanged = true;
+                    continue;
+                }
                 if (!IsRemovedPortEdge(edge, migratedTypes))
                 {
                     kept.Add(edge);
@@ -182,6 +243,30 @@ public static class NodeTypeMigration
     private static bool IsLegacyPlaneMapPort(string port) =>
         IsOneOf(port, "mapRows", "mapColumns", "mapInfo");
 
+    /// <summary>
+    /// 合并后端口改名的旧边改写：geometry.intersection 的 lineA/lineB 并入
+    /// geometry.intersections 的 line/line2（两端口数据类型相同，仅改名）。
+    /// </summary>
+    private static bool TryRewriteMigratedPort(EdgeDefinition edge, IReadOnlyDictionary<string, string> legacyTypes,
+        IReadOnlyDictionary<string, string> migratedTypes, out EdgeDefinition rewritten)
+    {
+        rewritten = edge;
+        if (!legacyTypes.TryGetValue(edge.TargetNodeId, out var legacyType)
+            || !string.Equals(legacyType, "geometry.intersection", StringComparison.OrdinalIgnoreCase)
+            || !migratedTypes.TryGetValue(edge.TargetNodeId, out var targetType)
+            || !string.Equals(targetType, "geometry.intersections", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var port = edge.TargetPort.ToLowerInvariant() switch
+        {
+            "linea" => "line",
+            "lineb" => "line2",
+            _ => null
+        };
+        if (port is null) return false;
+        rewritten = edge with { TargetPort = port };
+        return true;
+    }
+
     private static bool IsRemovedPortEdge(EdgeDefinition edge, IReadOnlyDictionary<string, string> migratedTypes)
     {
         if (migratedTypes.TryGetValue(edge.TargetNodeId, out var targetType))
@@ -189,15 +274,33 @@ public static class NodeTypeMigration
             if (string.Equals(targetType, "jlvision.dxfImport", StringComparison.OrdinalIgnoreCase)
                 && edge.TargetPort.Equals("contours", StringComparison.OrdinalIgnoreCase)) return true;
             if (IsRemovedPlaneInput(targetType, edge.TargetPort)) return true;
+            if (IsRemovedGeneratorInput(targetType, edge.TargetPort)) return true;
         }
         if (migratedTypes.TryGetValue(edge.SourceNodeId, out var sourceType))
         {
             if (string.Equals(sourceType, "jlvision.dxfExport", StringComparison.OrdinalIgnoreCase)
                 && edge.SourcePort.Equals("importSummary", StringComparison.OrdinalIgnoreCase)) return true;
             if (IsRemovedPlaneOutput(sourceType, edge.SourcePort)) return true;
+            if (IsRemovedGeneratorOutput(sourceType, edge.SourcePort)) return true;
         }
         return false;
     }
+
+    /// <summary>生成器节点没有数据输入口：指向它们的输入边在迁移后剪掉（旧万能节点时代的残留连线）。</summary>
+    private static bool IsRemovedGeneratorInput(string type, string port) => type.ToLowerInvariant() switch
+    {
+        "jlvision.imagegen" => IsOneOf(port, "image", "image2", "image3"),
+        "jlvision.regiongen" => IsOneOf(port, "region", "region2", "image"),
+        "jlvision.contourgen" => IsOneOf(port, "contour", "contour2", "region"),
+        _ => false
+    };
+
+    /// <summary>imageGen 不输出 transform（生成器没有空间变换）：旧生成器节点从 transform 连出的边剪掉。</summary>
+    private static bool IsRemovedGeneratorOutput(string type, string port) => type.ToLowerInvariant() switch
+    {
+        "jlvision.imagegen" => IsOneOf(port, "transform"),
+        _ => false
+    };
 
     private static bool IsRemovedPlaneInput(string type, string port) => type.ToLowerInvariant() switch
     {

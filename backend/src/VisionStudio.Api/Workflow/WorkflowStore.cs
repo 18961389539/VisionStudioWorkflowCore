@@ -153,6 +153,7 @@ public sealed class WorkflowStore
             var workflow = JsonSerializer.Deserialize<WorkflowDefinition>(bytes, _json);
             if (workflow is null) return null;
             EnsureSupportedSchema(workflow, safeId);
+            LegacyNodeDeprecation.Observe(workflow, LegacyNodeStage.Load);
             return (workflow, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant());
         }
         finally { _gate.Release(); }
@@ -172,7 +173,11 @@ public sealed class WorkflowStore
         if (!File.Exists(path)) return null;
         await using var stream = File.OpenRead(path);
         var workflow = await JsonSerializer.DeserializeAsync<WorkflowDefinition>(stream, _json, cancellationToken);
-        if (workflow is not null) EnsureSupportedSchema(workflow, id);
+        if (workflow is not null)
+        {
+            EnsureSupportedSchema(workflow, id);
+            LegacyNodeDeprecation.Observe(workflow, LegacyNodeStage.Load);
+        }
         return workflow;
     }
 
@@ -234,6 +239,42 @@ public sealed class WorkflowStore
         using var stream = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
+
+    /// <summary>Maintenance read: every workflow file, without counting a deprecation load.</summary>
+    public async Task<IReadOnlyList<StoredWorkflowRead>> ReadAllAsync(CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            var documents = new List<StoredWorkflowRead>();
+            foreach (var path in Directory.EnumerateFiles(_root, "*.json", SearchOption.TopDirectoryOnly)
+                         .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            {
+                var fileName = Path.GetFileName(path);
+                if (fileName.EndsWith(".revision.json", StringComparison.OrdinalIgnoreCase)) continue;
+                var id = Path.GetFileNameWithoutExtension(path);
+                try
+                {
+                    var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
+                    var workflow = JsonSerializer.Deserialize<WorkflowDefinition>(bytes, _json);
+                    if (workflow is null)
+                    {
+                        documents.Add(new StoredWorkflowRead(id, null, null, $"{id}: document is empty."));
+                        continue;
+                    }
+                    documents.Add(new StoredWorkflowRead(id, workflow, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), null));
+                }
+                catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+                {
+                    documents.Add(new StoredWorkflowRead(id, null, null, $"{id}: {ex.Message}"));
+                }
+            }
+            return documents;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public sealed record StoredWorkflowRead(string Id, WorkflowDefinition? Workflow, string? Revision, string? Error);
 
     public sealed record SaveOutcome(string Revision)
     {

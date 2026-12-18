@@ -26,7 +26,9 @@ public sealed class NodeTypeMigrationTests
         ("image.bottomHat", "image.morphology", "operation", "blackBottomHat"),
         ("image.morphGradient", "image.morphology", "operation", "gradient"),
         ("region.fromThreshold", "region.fromRange", "mode", "gray"),
-        ("measure.perpendicularity", "measure.parallelism", "mode", "perpendicular")
+        ("measure.perpendicularity", "measure.parallelism", "mode", "perpendicular"),
+        ("geometry.intersection", "geometry.intersections", "operator", "line"),
+        ("flow.ifBoolean", "flow.if", "mode", "boolean")
     ];
 
     [Fact]
@@ -248,6 +250,102 @@ public sealed class NodeTypeMigrationTests
         Assert.Equal("jlvision.dxfExport", normalized.Nodes.Single(node => node.Id == "write").Type);
         var edge = Assert.Single(normalized.Edges);
         Assert.Equal("keep", edge.Id);
+    }
+
+    [Fact]
+    public void NormalizeRewritesLegacyGeometryIntersectionLinePorts()
+    {
+        var workflow = new WorkflowDefinition("wf-intersection", "intersection",
+            [
+                new NodeDefinition("la", "plugin.custom", null, null, null),
+                new NodeDefinition("lb", "plugin.custom", null, null, null),
+                new NodeDefinition("intersect", "geometry.intersection", null, null,
+                    JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"requireWithinSegments":true}""")),
+                new NodeDefinition("sink", "plugin.custom", null, null, null)
+            ],
+            [
+                new EdgeDefinition("e-a", "la", "line", "intersect", "lineA"),
+                new EdgeDefinition("e-b", "lb", "line", "intersect", "lineB"),
+                new EdgeDefinition("e-out", "intersect", "point", "sink", "point")
+            ]);
+
+        var normalized = NodeTypeMigration.Normalize(workflow);
+        var node = normalized.Nodes.Single(candidate => candidate.Id == "intersect");
+        Assert.Equal("geometry.intersections", node.Type);
+        Assert.Equal("line", node.Parameters!["operator"].GetString());
+        Assert.True(node.Parameters["requireWithinSegments"].GetBoolean());
+        Assert.Equal("line", normalized.Edges.Single(edge => edge.Id == "e-a").TargetPort);
+        Assert.Equal("line2", normalized.Edges.Single(edge => edge.Id == "e-b").TargetPort);
+        Assert.Equal("point", normalized.Edges.Single(edge => edge.Id == "e-out").TargetPort);
+    }
+
+    [Fact]
+    public void NormalizeRewritesLegacyIfBooleanToIfWithBooleanMode()
+    {
+        var node = Assert.Single(NodeTypeMigration.Normalize(
+            Workflow("flow.ifBoolean", """{"trueLabel":"pass","falseLabel":"fail"}""")).Nodes);
+        Assert.Equal("flow.if", node.Type);
+        Assert.Equal("boolean", node.Parameters!["mode"].GetString());
+        Assert.Equal("pass", node.Parameters["trueLabel"].GetString());
+        Assert.Equal("fail", node.Parameters["falseLabel"].GetString());
+    }
+
+    // ── 生成器拆分（P2）：部分分流，operator 保留 ─────────────────────────
+
+    [Theory]
+    [InlineData("jlvision.imageOp", "genImageGrayRamp", "jlvision.imageGen")]
+    [InlineData("jlvision.imageOp", "genImageSurfaceFirstOrder", "jlvision.imageGen")]
+    [InlineData("jlvision.imageOp", "genImageSurfaceSecondOrder", "jlvision.imageGen")]
+    [InlineData("jlvision.regionOp", "genRectangle2", "jlvision.regionGen")]
+    [InlineData("jlvision.regionOp", "genEmptyRegion", "jlvision.regionGen")]
+    [InlineData("jlvision.regionOp", "genRandomRegions", "jlvision.regionGen")]
+    [InlineData("jlvision.contourOp", "genCircle", "jlvision.contourGen")]
+    [InlineData("jlvision.contourOp", "genContourPolygonRoundedXld", "jlvision.contourGen")]
+    public void NormalizeSplitsGeneratorOperatorsAndKeepsTheOperatorParameter(string legacyType, string operation, string expectedType)
+    {
+        var node = Assert.Single(NodeTypeMigration.Normalize(
+            Workflow(legacyType, $$"""{"operator":"{{operation}}","size":9}""")).Nodes);
+        Assert.Equal(expectedType, node.Type);
+        // 与 dxf/worldPlane 不同：生成器节点仍声明 operator 下拉，分支参数必须保留。
+        Assert.Equal(operation, node.Parameters!["operator"].GetString());
+        Assert.Equal(9, node.Parameters["size"].GetInt32());
+        var catalogTypes = BuiltInNodeCatalog.Items.Select(item => item.Type).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(expectedType, catalogTypes);
+    }
+
+    [Theory]
+    [InlineData("jlvision.imageOp", "gauss")]
+    [InlineData("jlvision.regionOp", "complement")]
+    [InlineData("jlvision.contourOp", "smoothContours")]
+    public void NormalizeKeepsNonGeneratorOperatorsOnTheMegaNode(string legacyType, string operation)
+    {
+        // 部分分流：非生成器算子是万能节点的合法用法，节点原样不动，也不算"旧类型"。
+        var workflow = Workflow(legacyType, $$"""{"operator":"{{operation}}","size":5}""");
+        Assert.Same(workflow, NodeTypeMigration.Normalize(workflow));
+        Assert.Null(NodeTypeMigration.CanonicalType(legacyType));
+    }
+
+    [Fact]
+    public void NormalizePrunesDataEdgesIntoSplitGenerators()
+    {
+        // 生成器没有数据输入口：旧万能节点时代连进来的 image/region 边在迁移后剪掉。
+        var workflow = new WorkflowDefinition("wf-gen", "gen",
+            [
+                new NodeDefinition("src", "plugin.custom", null, null, null),
+                new NodeDefinition("gen", "jlvision.imageOp", null, null,
+                    JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"genImageGrayRamp","size":16}""")),
+                new NodeDefinition("genRegion", "jlvision.regionOp", null, null,
+                    JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"genRectangle2"}"""))
+            ],
+            [
+                new EdgeDefinition("drop-image", "src", "image", "gen", "image"),
+                new EdgeDefinition("drop-region", "src", "region", "genRegion", "region")
+            ]);
+
+        var normalized = NodeTypeMigration.Normalize(workflow);
+        Assert.Equal("jlvision.imageGen", normalized.Nodes.Single(node => node.Id == "gen").Type);
+        Assert.Equal("jlvision.regionGen", normalized.Nodes.Single(node => node.Id == "genRegion").Type);
+        Assert.Empty(normalized.Edges);
     }
 
     private static WorkflowDefinition Workflow(string type, string? parametersJson) => new(

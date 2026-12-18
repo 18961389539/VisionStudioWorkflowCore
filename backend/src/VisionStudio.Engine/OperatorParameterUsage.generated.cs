@@ -108,13 +108,16 @@ internal static class OperatorParameterUsage
                 ["symmetry"] = ["image", "size"],
                 ["zoomImageFactor"] = ["image", "size", "size2"],
                 ["genImageProto"] = ["image", "mult"],
-                ["genImageGrayRamp"] = ["size", "size2"],
-                ["genImageSurfaceFirstOrder"] = ["size", "size2"],
-                ["genImageSurfaceSecondOrder"] = ["size", "size2"],
                 ["lutTrans"] = ["image", "lutJson"],
                 ["rgb1ToGray"] = ["image"],
                 ["rgb3ToGray"] = ["image", "secondary", "third"],
                 ["tileChannels"] = ["count", "image"],
+            },
+            ["jlvision.imageGen"] = new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["genImageGrayRamp"] = ["size", "size2"],
+                ["genImageSurfaceFirstOrder"] = ["size", "size2"],
+                ["genImageSurfaceSecondOrder"] = ["size", "size2"],
             },
             ["jlvision.regionOp"] = new Dictionary<string, string[]>(StringComparer.Ordinal)
             {
@@ -163,14 +166,6 @@ internal static class OperatorParameterUsage
                 ["hammingChangeRegion"] = ["count", "length1", "region", "size"],
                 ["selectGray"] = ["image", "max", "min", "mode", "region"],
                 ["expandGray"] = ["count", "image", "min", "region", "second"],
-                ["genRectangle2"] = ["column", "length1", "phi", "row", "size"],
-                ["genEllipse"] = ["column", "length1", "phi", "row", "size"],
-                ["genCircleSector"] = ["column", "length1", "phi", "row", "size"],
-                ["genRegionLine"] = ["column", "length1", "row", "size"],
-                ["genRegionPolygon"] = ["column", "length1", "row", "size"],
-                ["genCheckerRegion"] = ["count", "length1", "size"],
-                ["genRandomRegion"] = ["length1", "size"],
-                ["genStructElements"] = ["column", "mode", "row"],
                 ["closingGolay"] = ["count", "mode", "region"],
                 ["openingGolay"] = ["count", "mode", "region"],
                 ["erosionGolay"] = ["count", "mode", "phi", "region"],
@@ -189,6 +184,17 @@ internal static class OperatorParameterUsage
                 ["closeEdgesLength"] = ["image", "length1", "region", "size"],
                 ["splitSkeletonRegion"] = ["region", "size"],
                 ["junctionsSkeleton"] = ["region"],
+            },
+            ["jlvision.regionGen"] = new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["genRectangle2"] = ["column", "length1", "phi", "row", "size"],
+                ["genEllipse"] = ["column", "length1", "phi", "row", "size"],
+                ["genCircleSector"] = ["column", "length1", "phi", "row", "size"],
+                ["genRegionLine"] = ["column", "length1", "row", "size"],
+                ["genRegionPolygon"] = ["column", "length1", "row", "size"],
+                ["genCheckerRegion"] = ["count", "length1", "size"],
+                ["genRandomRegion"] = ["length1", "size"],
+                ["genStructElements"] = ["column", "mode", "row"],
                 ["genEmptyRegion"] = [],
                 ["genEllipseSector"] = ["column", "length1", "length2", "phi", "row", "size"],
                 ["genGridRegion"] = ["length1", "mode", "size"],
@@ -357,10 +363,6 @@ internal static class OperatorParameterUsage
             },
             ["jlvision.contourOp"] = new Dictionary<string, string[]>(StringComparer.Ordinal)
             {
-                ["genCircle"] = ["column", "phi", "row", "size"],
-                ["genEllipse"] = ["column", "length1", "phi", "row", "size"],
-                ["genRectangle2"] = ["column", "length1", "phi", "row", "size"],
-                ["genCross"] = ["column", "phi", "row", "size"],
                 ["closeContours"] = ["contour"],
                 ["smoothContours"] = ["contour", "count"],
                 ["segmentContours"] = ["contour", "count", "length1", "size"],
@@ -380,7 +382,6 @@ internal static class OperatorParameterUsage
                 ["sortContoursXld"] = ["contour", "mode"],
                 ["clipEndPointsContoursXld"] = ["contour", "length1", "mode"],
                 ["addNoiseWhiteContourXld"] = ["contour", "count", "size"],
-                ["genContourPolygonRoundedXld"] = ["column", "contour", "row", "size"],
                 ["unionCollinearContoursExtXld"] = ["contour", "length1", "min", "size"],
                 ["unionCotangentialContoursXld"] = ["contour", "length1", "min", "size"],
                 ["unionStraightContoursHistoXld"] = ["contour", "size"],
@@ -389,6 +390,14 @@ internal static class OperatorParameterUsage
                 ["removeXldCont"] = ["contour", "count"],
                 ["replaceXldCont"] = ["contour", "second"],
                 ["shapeTransXld"] = ["contour", "mode"],
+            },
+            ["jlvision.contourGen"] = new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["genCircle"] = ["column", "phi", "row", "size"],
+                ["genEllipse"] = ["column", "length1", "phi", "row", "size"],
+                ["genRectangle2"] = ["column", "length1", "phi", "row", "size"],
+                ["genCross"] = ["column", "phi", "row", "size"],
+                ["genContourPolygonRoundedXld"] = ["column", "contour", "row", "size"],
             },
             ["jlvision.threshold"] = new Dictionary<string, string[]>(StringComparer.Ordinal)
             {

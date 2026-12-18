@@ -309,7 +309,23 @@ public sealed record NodeCatalogItem(
 
     /// <summary>该目录是否声明了 ROI 与图像输入的绑定。</summary>
     public bool DeclaresRoiImageBindings => RoiImageBindings is not null;
+
+    /// <summary>
+    /// 场景化调参预设。null 表示该节点没有预设。
+    /// 只供配置页一次写入一组联动参数，执行器不读取这个字段。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ParameterPreset>? ParameterPresets { get; init; }
 }
+
+/// <summary>
+/// 一组可一次套用的场景参数。值只覆盖列出的键，不改搜索几何、模型文件或网络输入尺寸。
+/// </summary>
+public sealed record ParameterPreset(
+    string Id,
+    string Label,
+    string Description,
+    IReadOnlyDictionary<string, object> Values);
 
 /// <summary>
 /// 图像输出帧策略：节点执行后其 image 输出落在哪个坐标帧。

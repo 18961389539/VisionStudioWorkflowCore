@@ -616,6 +616,7 @@ public sealed class JlVisionAdvancedIntegrationTests
     [Theory]
     [InlineData("geometry.intersections", "lineCircle", "line")]
     [InlineData("geometry.intersections", "circles", "circle")]
+    [InlineData("geometry.intersections", "line", "line")]
     [InlineData("jlvision.dxfExport", "", "contours")]
     [InlineData("jlvision.worldPlaneContour", "", "contours")]
     [InlineData("jlvision.worldPlaneMap", "", "image")]
@@ -653,6 +654,43 @@ public sealed class JlVisionAdvancedIntegrationTests
             Assert.Equal("separated", result.Outputs["intersectionType"].Require<string>("intersectionType"));
         }
         finally { Release(result); }
+    }
+
+    [Fact]
+    public async Task Intersections_LineModeAbsorbsLegacyLineIntersectionSemantics()
+    {
+        var result = await Run(new JLVisionIntersectionsNode(), new { @operator = "line" }, new()
+        {
+            ["line"] = VisionValue.Line(new VisionLine2D(new(0, 0), new(10, 0))),
+            ["line2"] = VisionValue.Line(new VisionLine2D(new(5, -5), new(5, 5)))
+        });
+        try
+        {
+            Assert.Equal(new VisionPoint2D(5, 0), result.Outputs["point"].Require<VisionPoint2D>("point"));
+            Assert.Equal(5d, result.Outputs["x"].Require<double>("x"));
+            Assert.Equal(0.5d, result.Outputs["tA"].Require<double>("tA"));
+            Assert.Equal(0.5d, result.Outputs["tB"].Require<double>("tB"));
+            Assert.Equal("withinSegments", result.Outputs["intersectionType"].Require<string>("intersectionType"));
+            Assert.True(result.Outputs["withinSegments"].Require<bool>("withinSegments"));
+            Assert.Equal("line", result.Summary["operator"]?.ToString());
+        }
+        finally { Release(result); }
+
+        var parallel = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new JLVisionIntersectionsNode(), new { @operator = "line" }, new()
+            {
+                ["line"] = VisionValue.Line(new VisionLine2D(new(0, 0), new(10, 0))),
+                ["line2"] = VisionValue.Line(new VisionLine2D(new(0, 1), new(10, 1)))
+            }));
+        Assert.Contains("geometry.intersection.parallel", parallel.Message);
+
+        var outside = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(
+            new JLVisionIntersectionsNode(), new { @operator = "line", requireWithinSegments = true }, new()
+            {
+                ["line"] = VisionValue.Line(new VisionLine2D(new(0, 0), new(10, 0))),
+                ["line2"] = VisionValue.Line(new VisionLine2D(new(20, -5), new(20, 5)))
+            }));
+        Assert.Contains("geometry.intersection.outsideSegments", outside.Message);
     }
 
     [Fact]

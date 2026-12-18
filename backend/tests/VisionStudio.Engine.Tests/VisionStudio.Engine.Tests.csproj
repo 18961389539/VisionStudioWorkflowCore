@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\VisionStudio.Engine\VisionStudio.Engine.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.Plugin.Sample\VisionStudio.Plugin.Sample.csproj" />
+    <ProjectReference Include="..\..\src\VisionStudio.Plugin.PpOcr\VisionStudio.Plugin.PpOcr.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="VisionStudio.Imaging" />

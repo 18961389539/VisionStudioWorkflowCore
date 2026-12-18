@@ -24,15 +24,26 @@ public sealed class NodeExecutionModeTests
 
     [Theory]
     [InlineData("image.threshold", VisionExecutionMode.Pipeline)]
+    [InlineData("image.convolve", VisionExecutionMode.Pipeline)]
+    [InlineData("image.stitch", VisionExecutionMode.Pipeline)]
+    [InlineData("contour.extract", VisionExecutionMode.Pipeline)]
+    [InlineData("contour.properties", VisionExecutionMode.Pipeline)]
+    [InlineData("color.classify", VisionExecutionMode.Pipeline)]
+    [InlineData("recognition.aruco", VisionExecutionMode.Pipeline)]
+    [InlineData("recognition.barcode", VisionExecutionMode.Pipeline)]
+    [InlineData("recognition.ocr", VisionExecutionMode.Pipeline)]
+    [InlineData("jlvision.imageOp", VisionExecutionMode.Pipeline)]
+    [InlineData("jlvision.measure1d", VisionExecutionMode.Pipeline)]
     [InlineData("measure.caliper", VisionExecutionMode.Pipeline)]
     [InlineData("match.shape", VisionExecutionMode.Pipeline)]
     [InlineData("value.range", VisionExecutionMode.Pipeline)]
     [InlineData("robot.guidance2d", VisionExecutionMode.Pipeline)]
     [InlineData("flow.if", VisionExecutionMode.WorkflowCore)]
     [InlineData("device.writeTag", VisionExecutionMode.WorkflowCore)]
-    [InlineData("recognition.barcode", VisionExecutionMode.WorkflowCore)]
     [InlineData("inference.detection", VisionExecutionMode.WorkflowCore)]
     [InlineData("image.acquire", VisionExecutionMode.WorkflowCore)]
+    [InlineData("jlvision.dxfExport", VisionExecutionMode.WorkflowCore)]
+    [InlineData("jlvision.worldPlaneMap", VisionExecutionMode.WorkflowCore)]
     [InlineData("script.csharp", VisionExecutionMode.WorkflowCore)]
     public void KnownNodesResolveToExpectedMode(string type, VisionExecutionMode expected)
     {
@@ -51,9 +62,17 @@ public sealed class NodeExecutionModeTests
             .Select(item => $"{item.Type}={VisionExecutionPolicy.Resolve(item)}");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines)))).ToLowerInvariant();
 
-        // 2026-12-17：jlvision.worldPlane 拆分为 Direct/Map/Apply/Contour 四个入口；
-        // 四个节点都留在 WorkflowCore 侧，旧单节点的值也是 WorkflowCore。
-        Assert.Equal("9738a8d99f86e28591dd29b7731c74df22fdae1c11b45a66047af37745521589", hash);
+        // 2026-12-18：纯计算节点批次迁移到 Pipeline——Preprocess 8（flip/convolve/denoise/
+        // distanceTransform/fftFilter/fuse/gradient/stitch）、Contour 3（extract/filter/properties）、
+        // Recognition 4（color.classify/aruco/barcode/ocr）、JLVision 算子 15（imageOp/threshold/
+        // regionOp/contourOp/geometry/homMat/matrixOp/regionFeature/contourFeature/measure1d/
+        // featureExtract/segmentation/regionAnalysis/restoration/surface）。dxfImport/dxfExport 文件 I/O
+        // 与 worldPlane* 四节点保留 WorkflowCore。image.stitch 及 imageOp/regionOp/contourOp/geometry
+        // 的 Deterministic=false 不影响本哈希（只影响 flow.try 自动重试资格）。
+        // 2026-12-18 二批：生成器拆分 imageGen/regionGen/contourGen（纯计算）随各自万能节点进 Pipeline。
+        // 2026-12-17：geometry.intersection 并入 geometry.intersections(operator=line)，
+        // flow.ifBoolean 并入 flow.if(mode=boolean)；flow.if 留在 WorkflowCore 侧。
+        Assert.Equal("624851254273bb646b43b1fef4996764e6df35ba79c36ba56055ac9528044f36", hash);
     }
 
     [Fact]

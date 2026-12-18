@@ -22,7 +22,7 @@ export function nodeCategory(type: string): NodeCategory {
   if (['jlvision.worldplanedirect', 'jlvision.worldplanemap', 'jlvision.worldplaneapply', 'jlvision.worldplanecontour'].includes(normalized)) return 'calibration';
   if (['jlvision.geometry', 'jlvision.hommat', 'jlvision.matrixop'].includes(normalized)) return 'geometry';
   if (['jlvision.measure1d', 'jlvision.contourfeature', 'jlvision.regionfeature'].includes(normalized)) return 'measurement';
-  if (['jlvision.imageop', 'jlvision.threshold', 'jlvision.restoration', 'jlvision.surface'].includes(normalized)) return 'preprocess';
+  if (['jlvision.imageop', 'jlvision.imagegen', 'jlvision.threshold', 'jlvision.restoration', 'jlvision.surface'].includes(normalized)) return 'preprocess';
   if (normalized.startsWith('jlvision.')) return 'feature';
   if (normalized.startsWith('defect.')) return 'measurement';
   const prefix = normalized.split('.')[0];
@@ -96,6 +96,9 @@ const aliases: Record<string, string[]> = {
   'roi.fromGeometry': text('几何转 roi', '图形转选区', '几何生成选区'),
   'jlvision.dxfImport': text('dxf 导入', '导入轮廓', 'cad 轮廓', 'dxf import'),
   'jlvision.dxfExport': text('dxf 导出', '导出轮廓', 'dxf export'),
+  'jlvision.imageGen': text('生成图像', '生成灰度斜坡', '造图', '合成图像', 'generate image', 'gray ramp'),
+  'jlvision.regionGen': text('生成区域', '画矩形区域', '生成圆区域', 'generate region', 'gen rectangle'),
+  'jlvision.contourGen': text('生成轮廓', '画圆轮廓', '生成矩形轮廓', 'generate contour', 'gen circle'),
   'jlvision.worldPlaneDirect': text('标定平面', '平面映射', '图像映射到平面', 'world plane', 'plane map'),
   'jlvision.worldPlaneMap': text('映射表', '生成映射表', '映射图', 'plane map', 'generate map'),
   'jlvision.worldPlaneApply': text('应用映射表', '应用映射', '映射引用', 'apply plane map'),
@@ -109,6 +112,19 @@ const mergedLegacyTypes = new Set([
   'region.fromThreshold', 'region.fromColorRange', 'measure.blob',
   'contour.repair', 'contour.mergeLinear', 'contour.mergeCircular', 'jlvision.dxf', 'jlvision.worldPlane'
 ]);
+/**
+ * 万能算子节点（几十种算子共用一个节点，operator 下拉切换）。它们是原生算子全集入口，
+ * 大量算子与标准 image.* / region.* / contour.* 节点重复（重复项在下拉里标 "prefer X"），
+ * 因此搜索/浏览降权，让标准入口排在前面。按职责拆分的 jlvision.* 节点（dxf/worldPlane/
+ * segmentation/restoration 等）不算万能节点，不降权。与后端 JlVisionPreferredEntries 同步维护。
+ */
+const multiOperatorTypes = new Set([
+  'jlvision.imageOp', 'jlvision.regionOp', 'jlvision.regionFeature', 'jlvision.contourOp', 'jlvision.contourFeature',
+  'jlvision.threshold', 'jlvision.geometry', 'jlvision.matrixOp', 'jlvision.homMat', 'jlvision.measure1d'
+]);
+export function isMultiOperatorEntry(type: string): boolean {
+  return multiOperatorTypes.has(type.trim());
+}
 export function matchTaskScenes(query: string): TaskScene[] {
   const keyword = query.trim().toLowerCase();
   if (keyword.length < 2) return [];
@@ -139,9 +155,12 @@ export function searchTools(catalog: NodeCatalogItem[], query: string): NodeCata
   const scenes = matchTaskScenes(query);
   return catalog.map((item, index) => {
     const base = keyword ? score(item, keyword) : 1;
+    // 万能算子节点降权 0.2：重复算子的搜索词优先命中标准入口（"高斯滤波"→image.filter 而不是
+    // jlvision.imageOp），无关键词浏览时也排在同类别标准节点之后。
+    const demoted = multiOperatorTypes.has(item.type) ? base * 0.8 : base;
     // 任务词（取图/定位/测量/判定）不是节点名：优先给出该任务常用节点，但仍排在精确名称之后。
     const sceneRank = keyword ? scenes.findIndex((scene) => scene.preferredTypes.includes(item.type)) : -1;
-    const boosted = sceneRank >= 0 ? Math.max(base, 46 - sceneRank * 4) : base;
+    const boosted = sceneRank >= 0 ? Math.max(demoted, 46 - sceneRank * 4) : demoted;
     return { item, index, score: boosted };
   })
     .filter((entry) => entry.score > 0 && !mergedLegacyTypes.has(entry.item.type))

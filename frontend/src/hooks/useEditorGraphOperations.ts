@@ -405,6 +405,16 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       ? { ...item, data: { ...item.data, parameters: { ...((item.data.parameters ?? {}) as Record<string, unknown>), [key]: value } } }
       : item));
   }, [pushHistory, setNodes]);
+  const updateNodeParameters = useCallback((nodeId: string, patch: Record<string, unknown>) => {
+    const node = refsRef.current.nodesRef.current.find((item) => item.id === nodeId);
+    if (!node || isCanvasAnnotation(node)) return;
+    const current = (node.data.parameters ?? {}) as Record<string, unknown>;
+    if (Object.entries(patch).every(([key, value]) => Object.is(current[key], value))) return;
+    pushHistory('套用场景预设', `preset:${nodeId}`);
+    setNodes((currentNodes) => currentNodes.map((item) => item.id === nodeId
+      ? { ...item, data: { ...item.data, parameters: { ...((item.data.parameters ?? {}) as Record<string, unknown>), ...patch } } }
+      : item));
+  }, [pushHistory, setNodes]);
   const updateCanvasAnnotation = useCallback((nodeId: string, patch: Record<string, unknown>) => {
     const node = refsRef.current.nodesRef.current.find((item) => item.id === nodeId);
     if (!node || !isCanvasAnnotation(node)) return;
@@ -618,11 +628,11 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     onConnect, onReconnect, onReconnectStart, onReconnectEnd, handleNodesChange, handleEdgesChange, isValidConnection, rememberRecentNode, freeNodeSpot,
     addNode, onConnectEnd, onDrop, focusNode, alignSelection, autoLayout, toggleBreakpoint, copySelection,
     selectAllNodes, duplicateSelection, deleteElements, applyCalibrationParameters,
-    updateNodeParameter, updateCanvasAnnotation, addCanvasNote, createGroup
+    updateNodeParameter, updateNodeParameters, updateCanvasAnnotation, addCanvasNote, createGroup
   }), [
     onConnect, onReconnect, onReconnectStart, onReconnectEnd, handleNodesChange, handleEdgesChange, isValidConnection, rememberRecentNode, freeNodeSpot,
     addNode, onConnectEnd, onDrop, focusNode, alignSelection, autoLayout, toggleBreakpoint, copySelection,
     selectAllNodes, duplicateSelection, deleteElements, applyCalibrationParameters,
-    updateNodeParameter, updateCanvasAnnotation, addCanvasNote, createGroup
+    updateNodeParameter, updateNodeParameters, updateCanvasAnnotation, addCanvasNote, createGroup
   ]);
 }

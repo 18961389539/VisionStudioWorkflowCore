@@ -367,7 +367,7 @@ public sealed class LoopNodeTests
 
     private static WorkflowDefinition SkippedConditionWorkflow() => new("while-skipped", "While Skipped Condition",
         [Node("start", "test.mark"), Node("loop", "flow.while", "{\"maxIterations\":2}"),
-         Node("gate", "test.counter", "{\"stopAfter\":1}"), Node("if", "flow.ifBoolean"),
+         Node("gate", "test.counter", "{\"stopAfter\":1}"), Node("if", "flow.if", "{\"mode\":\"boolean\"}"),
          Node("source", "test.counter", "{\"stopAfter\":999}"), Node("skipped", "test.mark"),
          Node("join", "flow.join"), Node("loopEnd", "flow.loopEnd"), Node("after", "test.mark")],
         [C("s-l", "start", "next", "loop", "exec"), C("l-g", "loop", "body", "gate", "exec"),
@@ -408,7 +408,7 @@ public sealed class LoopNodeTests
         registry.Register(Catalog("flow.break"), new BreakLoopNode(), "builtin");
         registry.Register(Catalog("flow.forEach"), new DetectionForEachNode(), "builtin");
         registry.Register(Catalog("flow.loopEnd"), new LoopEndNode(), "builtin");
-        registry.Register(Batch2UtilityCatalog.Items.Single(x => x.Type == "flow.ifBoolean"), new BooleanIfConditionNode(), "builtin");
+        registry.Register(BuiltInNodeCatalog.Require("flow.if"), new IfConditionNode(), "builtin");
         registry.Register(BuiltInNodeCatalog.Require("flow.join"), new JoinNode(), "builtin");
         registry.Register(BuiltInNodeCatalog.Require("flow.parallel"), new ParallelMarkerNode(), "builtin");
         registry.Register(CounterCatalog, new CounterNode(), "test");

@@ -425,72 +425,38 @@ var sourceImage = context.RequireImage("image");
     }
 }
 
+/// <summary>
+/// 已合并节点的兼容别名执行器：原 geometry.intersection（两线求交）已并入
+/// geometry.intersections 的 operator=line 模式。端口名 lineA/lineB 映射到规范节点的
+/// line/line2，算法完全由规范执行器承担，不复制实现。
+/// </summary>
 public sealed class IntersectionNode : IVisionNodeExecutor
 {
     public string Type => "geometry.intersection";
+
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-var a = context.Require<VisionLine2D>("lineA"); var b = context.Require<VisionLine2D>("lineB");
-        var lenA = CoordinateValidation.RequireLine(a, "lineA"); var lenB = CoordinateValidation.RequireLine(b, "lineB");
-        var tolerance = node.GetDouble("parallelTolerance", 0.000001);
-        if (!double.IsFinite(tolerance) || tolerance < 0 || tolerance > 0.1) throw new InvalidOperationException("geometry.intersection parallelTolerance must be a finite angle in degrees within [0, 0.1].");
-        var endpointTolerance = node.GetDouble("endpointTolerance", 1e-6);
-        if (!double.IsFinite(endpointTolerance) || endpointTolerance < 0 || endpointTolerance > 1e6)
-            throw new InvalidOperationException("geometry.intersection endpointTolerance must be finite and non-negative.");
-        var requireWithin = node.GetBool("requireWithinSegments", false);
-        var ux = (a.End.X - a.Start.X) / lenA; var uy = (a.End.Y - a.Start.Y) / lenA;
-        var vx = (b.End.X - b.Start.X) / lenB; var vy = (b.End.Y - b.Start.Y) / lenB;
-        var denominator = ux * vy - uy * vx;
-        // parallelTolerance is an angular tolerance. Comparing sin(angle) keeps the decision
-        // invariant when either segment is scaled, unlike a raw determinant threshold.
-        var parallelThreshold = Math.Sin(tolerance * Math.PI / 180d);
-        var offsetX = CoordinateValidation.RequireFinite(b.Start.X - a.Start.X, "intersection.offsetX");
-        var offsetY = CoordinateValidation.RequireFinite(b.Start.Y - a.Start.Y, "intersection.offsetY");
-        if (Math.Abs(denominator) <= parallelThreshold)
+        var inputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in context.Inputs) inputs[pair.Key] = pair.Value;
+        if (context.TryGetValue("lineA", out var lineA)) inputs["line"] = lineA;
+        if (context.TryGetValue("lineB", out var lineB)) inputs["line2"] = lineB;
+        var mapped = new NodeExecutionContext(inputs, context.WorkflowScope, context.RunId, context.ModelAssets)
         {
-            var perpendicularDistance = Math.Abs(offsetX * -uy + offsetY * ux);
-            if (perpendicularDistance <= endpointTolerance)
-                throw new InvalidOperationException("geometry.intersection.coincident: lines are coincident; no unique intersection point exists.");
-            throw new InvalidOperationException($"geometry.intersection.parallel: lines are parallel (angleDeg={Math.Abs(denominator) * 180 / Math.PI:0.######}, toleranceDeg={tolerance:0.######}).");
-        }
-        var alongA = CoordinateValidation.RequireFinite((offsetX * vy - offsetY * vx) / denominator, "intersection.alongA");
-        var alongB = CoordinateValidation.RequireFinite((offsetX * uy - offsetY * ux) / denominator, "intersection.alongB");
-        var x = CoordinateValidation.RequireFinite(double.FusedMultiplyAdd(alongA, ux, a.Start.X), "intersection.x");
-        var y = CoordinateValidation.RequireFinite(double.FusedMultiplyAdd(alongA, uy, a.Start.Y), "intersection.y");
-        var tA = CoordinateValidation.RequireFinite(alongA / lenA, "intersection.tA");
-        var tB = CoordinateValidation.RequireFinite(alongB / lenB, "intersection.tB");
-        var endpointDistanceA = Math.Min(
-            double.Hypot(x - a.Start.X, y - a.Start.Y), double.Hypot(x - a.End.X, y - a.End.Y));
-        var endpointDistanceB = Math.Min(
-            double.Hypot(x - b.Start.X, y - b.Start.Y), double.Hypot(x - b.End.X, y - b.End.Y));
-        var endpointDistance = Math.Min(endpointDistanceA, endpointDistanceB);
-        var withinA = tA >= -endpointTolerance / lenA && tA <= 1 + endpointTolerance / lenA;
-        var withinB = tB >= -endpointTolerance / lenB && tB <= 1 + endpointTolerance / lenB;
-        var within = withinA && withinB;
-        if (requireWithin && !within) throw new InvalidOperationException($"geometry.intersection.outsideSegments: intersection lies outside the finite segments (tA={tA:0.###}, tB={tB:0.###}, endpointTolerance={endpointTolerance:0.######}); disable requireWithinSegments for infinite lines.");
-        var angle = VisionGeometryHelpers.NormalizeAngleDifference(a.AngleDeg, b.AngleDeg);
-        var point=new VisionPoint2D(x,y);
-        var intersectionType = endpointDistance <= endpointTolerance ? "endpoint" : within ? "withinSegments" : "infiniteLines";
-        var diag=CoordinateValidation.Diagnostics(Type,("x",x),("y",y),("tA",tA),("tB",tB),("withinSegments",within),("intersectionType",intersectionType),("endpointDistanceA",endpointDistanceA),("endpointDistanceB",endpointDistanceB),("endpointDistance",endpointDistance),("endpointTolerance",endpointTolerance),("parallelToleranceDeg",tolerance),("angleDeg",angle),("lineALength",lenA),("lineBLength",lenB));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>
-        {
-            {"point",VisionValue.Point(point)}, {"x",VisionValue.Double(x)}, {"y",VisionValue.Double(y)},
-            {"tA",VisionValue.Double(tA)}, {"tB",VisionValue.Double(tB)},
-            {"withinSegments",VisionValue.Boolean(within)}, {"intersectionType",VisionValue.String(intersectionType)},
-            {"endpointDistanceA",VisionValue.Double(endpointDistanceA)}, {"endpointDistanceB",VisionValue.Double(endpointDistanceB)},
-            {"endpointDistance",VisionValue.Double(endpointDistance)}, {"angleDeg",VisionValue.Double(angle)},
-            {"diagnostics",VisionValue.String(diag)}
-        }, new Dictionary<string,object?>
-        {
-            ["x"] = Math.Round(x,3), ["y"] = Math.Round(y,3), ["tA"] = tA, ["tB"] = tB,
-            ["withinSegments"] = within, ["intersectionType"] = intersectionType,
-            ["endpointDistanceA"] = endpointDistanceA, ["endpointDistanceB"] = endpointDistanceB,
-            ["endpointDistance"] = endpointDistance, ["diagnostics"] = diag
-        }, [new VisionOverlay("intersection",VisionOverlayType.Point,X:x,Y:y,Stroke:"#eb2f96",StrokeWidth:3)]));
+            WorkflowId = context.WorkflowId,
+            IsDebugRun = context.IsDebugRun,
+            EnclosingLoopId = context.EnclosingLoopId,
+            LoopIteration = context.LoopIteration,
+            LoopTotal = context.LoopTotal,
+            LoopElapsedMs = context.LoopElapsedMs
+        };
+        var parameters = node.Parameters is null
+            ? new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal)
+            : new Dictionary<string, System.Text.Json.JsonElement>(node.Parameters, StringComparer.Ordinal);
+        parameters["operator"] = System.Text.Json.JsonSerializer.SerializeToElement("line");
+        return new JLVisionIntersectionsNode().ExecuteAsync(mapped, node with { Parameters = parameters }, cancellationToken);
     }
 }
 public sealed class DistanceNode : IVisionNodeExecutor

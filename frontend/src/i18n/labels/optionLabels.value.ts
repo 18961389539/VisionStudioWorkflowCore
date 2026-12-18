@@ -21,6 +21,7 @@ export const optionLabelsValue: Record<string, Record<string, Record<string, str
   "value.counter": {
     "durability": {
       "snapshot": "周期快照",
+      "wal": "快照 + 写前日志（WAL）",
       "durable": "按事件持久化",
     },
     "scope": {

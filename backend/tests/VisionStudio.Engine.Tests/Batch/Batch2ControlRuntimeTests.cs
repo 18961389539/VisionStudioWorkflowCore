@@ -152,7 +152,7 @@ public sealed class Batch2ControlRuntimeTests
         Assert.Contains("after", executed);
         var decision = Assert.Single(result.ControlFlowDecisions!, x => x.NodeId == "if");
         Assert.Equal("false", decision.SelectedBranch);
-        Assert.Equal("flow.ifBoolean", decision.NodeType);
+        Assert.Equal("flow.if", decision.NodeType);
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public sealed class Batch2ControlRuntimeTests
 
     private static WorkflowDefinition BooleanIfWorkflow(bool condition) => new(
         "boolean-if-runtime", "Boolean If Runtime",
-        [Bool("condition", condition), Node("if", "flow.ifBoolean"), Node("true-node", "test.mark"), Node("false-node", "test.mark"), Node("merge", "flow.join"), Node("after", "test.mark")],
+        [Bool("condition", condition), Node("if", "flow.if", "{\"mode\":\"boolean\"}"), Node("true-node", "test.mark"), Node("false-node", "test.mark"), Node("merge", "flow.join"), Node("after", "test.mark")],
         [C("start", "condition", "next", "if", "exec"), D("condition-value", "condition", "value", "if", "condition"),
          C("true", "if", "true", "true-node", "exec"), C("false", "if", "false", "false-node", "exec"),
          C("to-join-true", "true-node", "next", "merge", "branch1"), C("to-join-false", "false-node", "next", "merge", "branch2"), C("after-merge", "merge", "next", "after", "exec")]);
@@ -180,7 +180,7 @@ public sealed class Batch2ControlRuntimeTests
         var nodes = new[]
         {
             Node("source", "test.string"), Node("switch", "flow.switch", "{\"casesJson\":" + JsonSerializer.Serialize(cases) + "}"),
-            Bool("inner-condition", innerCondition), Node("inner-if", "flow.ifBoolean"), Node("inner-true", "test.mark"), Node("inner-false", "test.mark"), Node("inner-join", "flow.join"),
+            Bool("inner-condition", innerCondition), Node("inner-if", "flow.if", "{\"mode\":\"boolean\"}"), Node("inner-true", "test.mark"), Node("inner-false", "test.mark"), Node("inner-join", "flow.join"),
             Node("a-tail", "test.mark"), Node("b-tail", "test.mark"), Node("fallback-tail", "test.mark"), Node("merge", "flow.merge"), Node("after", "test.mark")
         };
         var edges = new List<EdgeDefinition>
@@ -224,7 +224,7 @@ public sealed class Batch2ControlRuntimeTests
     private static VisionNodeRegistry Registry()
     {
         var registry = new VisionNodeRegistry();
-        registry.Register(Batch2UtilityCatalog.Items.Single(x => x.Type == "flow.ifBoolean"), new BooleanIfConditionNode(), "batch2-test");
+        registry.Register(BuiltInNodeCatalog.Require("flow.if"), new IfConditionNode(), "built-in-test");
         registry.Register(Batch2UtilityCatalog.Items.Single(x => x.Type == "flow.switch"), new SwitchNode(), "batch2-test");
         registry.Register(Batch2UtilityCatalog.Items.Single(x => x.Type == "flow.merge"), new FlowMergeNode(), "batch2-test");
         registry.Register(BuiltInNodeCatalog.Require("flow.join"), new JoinNode(), "built-in-test");

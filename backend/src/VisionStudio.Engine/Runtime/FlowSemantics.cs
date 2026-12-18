@@ -9,7 +9,8 @@ public static class FlowSemantics
 {
     private static bool Is(string type, string candidate) => BuiltInNodeTypes.Is(type, candidate);
 
-    public static bool IsConditional(string type) => Is(type, BuiltInNodeTypes.FlowIf) || Is(type, BuiltInNodeTypes.FlowIfBoolean);
+    // flow.ifBoolean 已合并为 flow.if(mode=boolean)；保留旧类型字面量识别，兼容未归一化的历史图。
+    public static bool IsConditional(string type) => Is(type, BuiltInNodeTypes.FlowIf) || Is(type, "flow.ifBoolean");
     public static bool IsForEach(string type) => Is(type, BuiltInNodeTypes.FlowForEach);
     public static bool IsLoop(string type) => IsForEach(type) || IsWhile(type) || IsRepeat(type);
     public static bool IsWhile(string type) => Is(type, BuiltInNodeTypes.FlowWhile);
@@ -29,5 +30,5 @@ public static class FlowSemantics
     public static string LoopKind(string type) =>
         IsWhile(type) ? "while" : IsRepeat(type) ? "repeat" : "forEach";
 
-    public static string ConditionalLabel(string type) => Is(type, BuiltInNodeTypes.FlowIfBoolean) ? "IfBoolean" : "If";
+    public static string ConditionalLabel(string type) => "If";
 }

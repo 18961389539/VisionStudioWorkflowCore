@@ -41,26 +41,49 @@ if (context is null) throw new ArgumentNullException(nameof(context));
         if (!double.IsFinite(maxHandshakeAgeMs) || maxHandshakeAgeMs < 0)
             throw new InvalidOperationException("robot.currentPose maxHandshakeAgeMs must be finite and >= 0 (0 inherits maxDataAgeMs).");
         var expectedFrame = node.GetString("expectedFrame", "").Trim();
+        var timeoutMs = ProtocolFraming.RequireRange(node.GetInt("timeoutMs", 5000), 50, 120_000, "robot.currentPose timeoutMs");
+        var retryPolicy = NodeCompletionGuards.RetryPolicy(node);
+        var maxAttempts = NodeCompletionGuards.RetryAttempts(retryPolicy);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeoutMs);
+
         RobotDescriptor snapshot;
         var autoConnected = false;
         var readStage = "snapshot";
-        try
+        var attempts = 0;
+        for (var attempt = 1; ; attempt++)
         {
-            snapshot = robots.Get(robotId);
-            if (snapshot.ConnectionState != RobotConnectionState.Connected)
+            attempts = attempt;
+            timeoutCts.Token.ThrowIfCancellationRequested();
+            try
             {
-                if (!autoConnect)
-                    throw new InvalidOperationException($"Robot '{robotId}' is disconnected and Auto Connect is disabled.");
-                readStage = "connect";
-                await robots.ConnectAsync(robotId, cancellationToken);
-                autoConnected = true;
-                readStage = "snapshot";
                 snapshot = robots.Get(robotId);
+                if (snapshot.ConnectionState != RobotConnectionState.Connected)
+                {
+                    if (!autoConnect)
+                        throw new InvalidOperationException($"Robot '{robotId}' is disconnected and Auto Connect is disabled.");
+                    readStage = "connect";
+                    await robots.ConnectAsync(robotId, timeoutCts.Token).ConfigureAwait(false);
+                    autoConnected = true;
+                    readStage = "snapshot";
+                    snapshot = robots.Get(robotId);
+                }
+                break;
             }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException and not InvalidOperationException)
-        {
-            throw new InvalidOperationException($"robot.currentPose failed for '{robotId}': {ex.Message}", ex);
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+            {
+                throw new TimeoutException($"robot.currentPose timed out after {timeoutMs} ms for '{robotId}' (attempts={attempts}).");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not InvalidOperationException)
+            {
+                if (attempt >= maxAttempts)
+                    throw new InvalidOperationException($"robot.currentPose failed for '{robotId}' after {attempts} attempt(s): {ex.Message}", ex);
+                try { await Task.Delay(100 * attempt, timeoutCts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"robot.currentPose timed out after {timeoutMs} ms for '{robotId}' (attempts={attempts}).");
+                }
+            }
         }
 
         var pose = snapshot.CurrentPose;
@@ -121,7 +144,7 @@ if (context is null) throw new ArgumentNullException(nameof(context));
             ("maxDataAgeMs", maxDataAgeMs), ("maxPoseAgeMs", poseMaxAgeMs), ("maxHandshakeAgeMs", handshakeMaxAgeMs),
             ("lastCommandId", snapshot.LastCommandId), ("handshakeCommandId", handshakeCommandId),
             ("simulated", snapshot.Simulated), ("driver", snapshot.Driver), ("capabilities", snapshot.Capabilities),
-            ("connectionReason", connectionReason),
+            ("connectionReason", connectionReason), ("timeoutMs", timeoutMs), ("retryPolicy", retryPolicy), ("attemptCount", attempts),
             ("requireInPosition", requireInPosition), ("requireNoError", requireNoError), ("expectedFrame", expectedFrame), ("hasError", errorText.Length > 0));
         return new NodeExecutorResult(
             new Dictionary<string, VisionValue>
@@ -149,6 +172,8 @@ if (context is null) throw new ArgumentNullException(nameof(context));
                 ["simulated"] = VisionValue.Boolean(snapshot.Simulated),
                 ["driver"] = VisionValue.String(snapshot.Driver),
                 ["commandId"] = VisionValue.Integer(handshakeCommandId),
+                ["warningCount"] = VisionValue.Integer(0),
+                ["attemptCount"] = VisionValue.Integer(attempts),
                 ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>

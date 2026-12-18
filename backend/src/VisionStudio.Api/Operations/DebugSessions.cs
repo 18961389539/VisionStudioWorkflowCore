@@ -79,11 +79,11 @@ public sealed class DebugSessionService : IDisposable, IAsyncDisposable
         // AllowSideEffects 只代表用户同意执行副作用，不代表上一动作已经安全核对。
         // N07：会话 ID 提前生成——意图的 RelatedRunId 必须能定位到本次调试会话（此前传 null）。
         var sessionId = Guid.NewGuid().ToString("N");
-        // N01：用**展开后的执行计划**判定副作用（模块内的设备动作不能被漏检）。
+        // N01：用**展开后的执行计划**判定副作用（模块内的设备动作不能被漏检）；全 Dry-Run 调试不登记动作意图。
         var effectiveWorkflow = (await _modules.ExpandAsync(workflow, ct)).Workflow;
         await _dependencies.ValidateCalibrationBindingsAsync(effectiveWorkflow, ct);
         DeviceActionHandle? guard = null;
-        if (DeviceSideEffectClassifier.HasDeviceSideEffects(effectiveWorkflow, _catalog))
+        if (DeviceSideEffectClassifier.HasDeviceSideEffects(effectiveWorkflow, options, _catalog))
             guard = await _authorization.BeginWorkflowIntentAsync("debug.session.create", effectiveWorkflow, sessionId, ct);
         try
         {
@@ -163,7 +163,7 @@ public sealed class DebugSessionService : IDisposable, IAsyncDisposable
         var effectiveWorkflow = (await _modules.ExpandAsync(entry.Session.Workflow, ct)).Workflow;
         await _dependencies.ValidateCalibrationBindingsAsync(effectiveWorkflow, ct);
         DeviceActionHandle? guard = null;
-        if (DeviceSideEffectClassifier.HasDeviceSideEffects(effectiveWorkflow, _catalog))
+        if (DeviceSideEffectClassifier.HasDeviceSideEffects(effectiveWorkflow, entry.Session.Options, _catalog))
             guard = await _authorization.BeginWorkflowIntentAsync("debug.session.continue", effectiveWorkflow, sessionId, ct);
         try
         {
@@ -201,7 +201,9 @@ public sealed class DebugSessionService : IDisposable, IAsyncDisposable
         var effectiveWorkflow = (await _modules.ExpandAsync(entry.Session.Workflow, ct)).Workflow;
         await _dependencies.ValidateCalibrationBindingsAsync(effectiveWorkflow, ct);
         DeviceActionHandle? guard = null;
-        if (DeviceSideEffectClassifier.HasDeviceSideEffects(effectiveWorkflow, _catalog))
+        var targetNode = entry.Session.Workflow.Nodes.First(n => n.Id.Equals(nodeId, StringComparison.OrdinalIgnoreCase));
+        if (!DebugSideEffectPolicy.IsDryRunSelected(targetNode, entry.Session.Options) &&
+            DeviceSideEffectClassifier.IsDeviceSideEffectNode(targetNode, _catalog))
             guard = await _authorization.BeginWorkflowIntentAsync("debug.session.run-node", effectiveWorkflow, sessionId, ct);
         try
         {

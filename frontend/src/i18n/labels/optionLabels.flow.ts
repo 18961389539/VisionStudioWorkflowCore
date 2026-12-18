@@ -8,6 +8,7 @@ export const optionLabelsFlow: Record<string, Record<string, Record<string, stri
   },
   'flow.if': {
     'mode': {
+      'boolean': '布尔条件',
       'range': '区间内',
       'threshold': '阈值比较',
     },

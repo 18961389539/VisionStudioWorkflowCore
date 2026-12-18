@@ -35,10 +35,38 @@ public sealed class DeviceReadTagNode(DeviceManager devices) : IVisionNodeExecut
         var maxAgeMs = node.GetDouble("maxAgeMs", 0);
         if (!double.IsFinite(maxAgeMs) || maxAgeMs < 0) throw new InvalidOperationException("device.readTag maxAgeMs must be finite and >= 0 (0 disables).");
         var rejectNullValue = node.GetBool("rejectNullValue", false);
+        var timeoutMs = ProtocolFraming.RequireRange(node.GetInt("timeoutMs", 5000), 50, 120_000, "device.readTag timeoutMs");
+        var retryPolicy = NodeCompletionGuards.RetryPolicy(node);
+        var maxAttempts = NodeCompletionGuards.RetryAttempts(retryPolicy);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeoutMs);
+
         DeviceTagReadResult read;
-        try { read = await devices.ReadTagDetailedAsync(deviceId, tagId, fresh, autoConnect, cancellationToken); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        { throw new InvalidOperationException($"device.readTag failed for '{deviceId}/{tagId}': {ex.Message}", ex); }
+        var attempts = 0;
+        for (var attempt = 1; ; attempt++)
+        {
+            attempts = attempt;
+            timeoutCts.Token.ThrowIfCancellationRequested();
+            try
+            {
+                read = await devices.ReadTagDetailedAsync(deviceId, tagId, fresh, autoConnect, timeoutCts.Token).ConfigureAwait(false);
+                break;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+            {
+                throw new TimeoutException($"device.readTag timed out after {timeoutMs} ms for '{deviceId}/{tagId}' (attempts={attempts}).");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (attempt >= maxAttempts)
+                    throw new InvalidOperationException($"device.readTag failed for '{deviceId}/{tagId}' after {attempts} attempt(s): {ex.Message}", ex);
+                try { await Task.Delay(100 * attempt, timeoutCts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"device.readTag timed out after {timeoutMs} ms for '{deviceId}/{tagId}' (attempts={attempts}).");
+                }
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
         var sample = read.Sample;
         cancellationToken.ThrowIfCancellationRequested();
@@ -52,12 +80,12 @@ public sealed class DeviceReadTagNode(DeviceManager devices) : IVisionNodeExecut
             throw new InvalidOperationException($"device.readTag sample age {ageMs:0} ms exceeds maxAgeMs {maxAgeMs:0} ms for '{deviceId}/{tagId}'.");
         if (rejectNullValue && sample.Value is null)
             throw new InvalidOperationException($"device.readTag rejectNullValue rejected null value for '{deviceId}/{tagId}'.");
-        return Result(sample, deviceId, fresh, autoConnect, requireGood, maxAgeMs, read.FromCache, read.Attempts, read.DriverRoundTripMs);
+        return Result(sample, deviceId, fresh, autoConnect, requireGood, maxAgeMs, read.FromCache, read.Attempts, read.DriverRoundTripMs, attempts, timeoutMs, retryPolicy);
     }
 
     internal static NodeExecutorResult Result(DeviceTagSample sample, string deviceId, bool? fresh = null, bool? autoConnect = null,
         bool? requireGoodQuality = null, double? maxAgeMs = null, bool? fromCache = null, int? readAttempts = null,
-        double? driverRoundTripMs = null)
+        double? driverRoundTripMs = null, int? nodeAttempts = null, int? timeoutMs = null, string? retryPolicy = null)
     {
         if (sample.Value is double d && !double.IsFinite(d) || sample.Value is float f && !float.IsFinite(f))
             throw new InvalidOperationException($"Device tag '{deviceId}/{sample.TagId}' returned a non-finite numeric value.");
@@ -78,10 +106,12 @@ public sealed class DeviceReadTagNode(DeviceManager devices) : IVisionNodeExecut
         var hasValue = sample.Value is not null;
         var textValueValid = hasValue;
         var textValue = sample.AsText();
+        var effectiveAttempts = nodeAttempts ?? readAttempts ?? 0;
         var diag = CoordinateValidation.Diagnostics("device.readTag",
             ("deviceId", deviceId), ("tagId", sample.TagId), ("dataType", sample.DataType.ToString()),
             ("quality", sample.Quality.ToString()), ("fresh", fresh), ("autoConnect", autoConnect),
-            ("fromCache", fromCache), ("readAttempts", readAttempts), ("driverRoundTripMs", driverRoundTripMs),
+            ("fromCache", fromCache), ("readAttempts", readAttempts), ("attemptCount", effectiveAttempts),
+            ("timeoutMs", timeoutMs), ("retryPolicy", retryPolicy), ("driverRoundTripMs", driverRoundTripMs),
             ("requireGoodQuality", requireGoodQuality), ("maxAgeMs", maxAgeMs), ("ageMs", observableAgeMs),
             ("timestampValid", timestampValid), ("hasValue", hasValue), ("boolValue", boolValue), ("numberValue", numberValue),
             ("boolValueValid", boolValueValid), ("numberValueValid", numberValueValid),
@@ -102,7 +132,7 @@ public sealed class DeviceReadTagNode(DeviceManager devices) : IVisionNodeExecut
                 ["textValueValid"] = VisionValue.Boolean(textValueValid),
                 ["fromCache"] = VisionValue.Boolean(fromCache ?? false),
                 ["readAttempts"] = VisionValue.Integer(readAttempts ?? 0),
-                ["attemptCount"] = VisionValue.Integer(readAttempts ?? 0),
+                ["attemptCount"] = VisionValue.Integer(effectiveAttempts),
                 ["warningCount"] = VisionValue.Integer(0),
                 ["driverRoundTripMs"] = VisionValue.Double(driverRoundTripMs ?? 0),
                 ["quality"] = VisionValue.String(sample.Quality.ToString()),
@@ -160,9 +190,19 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
         var valueTolerance = node.GetDouble("valueTolerance", 1e-9);
         if (!double.IsFinite(valueTolerance) || valueTolerance < 0)
             throw new InvalidOperationException("device.writeTag valueTolerance must be finite and >= 0.");
+        var timeoutMs = ProtocolFraming.RequireRange(node.GetInt("timeoutMs", 5000), 50, 120_000, "device.writeTag timeoutMs");
+        var retryPolicy = NodeCompletionGuards.RetryPolicy(node);
+        var requestedAttempts = NodeCompletionGuards.RetryAttempts(retryPolicy);
+        var allowWriteRetry = node.GetBool("allowWriteRetry", false);
+        var preWriteAttempts = allowWriteRetry ? requestedAttempts : 1;
+        var retrySuppressed = requestedAttempts > 1 && !allowWriteRetry;
+        var retrySuppressedReason = retrySuppressed ? "write-retry-disabled" : null;
         var commandId = Guid.NewGuid().ToString("N");
         object? value;
         var writeCompleted = false;
+        var attempts = 1;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeoutMs);
 
         try
         {
@@ -180,15 +220,51 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
             var definition = devices.Require(deviceId).Tags.FirstOrDefault(tag => tag.Id.Equals(tagId, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException($"device.writeTag tag '{tagId}' is not defined on '{deviceId}'.");
             var expectedValue = DeviceValueConversion.ConvertTo(definition.DataType, value);
+            if (autoConnect && devices.Get(deviceId).ConnectionState != DeviceConnectionState.Connected)
+            {
+                for (var attempt = 1; ; attempt++)
+                {
+                    attempts = attempt;
+                    try
+                    {
+                        await devices.ConnectAsync(deviceId, timeoutCts.Token).ConfigureAwait(false);
+                        break;
+                    }
+                    catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                    {
+                        var error = new TimeoutException($"device.writeTag timed out after {timeoutMs} ms while connecting to '{deviceId}' before writing.", ex);
+                        AttachRecoveryData(error, "notSent", false, commandId);
+                        throw error;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        if (attempt >= preWriteAttempts)
+                        {
+                            var error = new InvalidOperationException($"device.writeTag failed connecting to '{deviceId}' before write (attempts={attempts}): {ex.Message}", ex);
+                            AttachRecoveryData(error, "notSent", false, commandId);
+                            throw error;
+                        }
+                        await Task.Delay(100 * attempt, timeoutCts.Token).ConfigureAwait(false);
+                    }
+                }
+            }
+
             DeviceTagSample sample;
             try
             {
                 // Write and read-back share one command gate in DeviceManager, so a competing write
                 // cannot land inside the verification window. Any exception after entering this call
                 // is conservatively unknown: the manager may fail before or after the driver write.
-                sample = await devices.WriteTagAndReadBackAsync(deviceId, tagId, expectedValue, autoConnect, cancellationToken);
+                sample = await devices.WriteTagAndReadBackAsync(deviceId, tagId, expectedValue, autoConnect, timeoutCts.Token);
                 writeCompleted = true;
                 cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+            {
+                var error = new TimeoutException(
+                    $"device.writeTag outcomeUnknown: the write/read-back for '{deviceId}/{tagId}' timed out after {timeoutMs} ms and may already be applied (commandId={commandId}).", ex);
+                AttachRecoveryData(error, "outcomeUnknown", true, commandId);
+                throw error;
             }
             catch (OperationCanceledException ex)
             {
@@ -204,13 +280,14 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
                 AttachRecoveryData(error, "outcomeUnknown", true, commandId);
                 throw error;
             }
-            var result = DeviceReadTagNode.Result(sample, deviceId, fresh: true, autoConnect: autoConnect);
+            var result = DeviceReadTagNode.Result(sample, deviceId, fresh: true, autoConnect: autoConnect, nodeAttempts: attempts, timeoutMs: timeoutMs, retryPolicy: retryPolicy);
             var confirmed = sample.Quality == DeviceTagQuality.Good
                 && sample.DataType == definition.DataType
                 && ValuesMatch(sample.DataType, expectedValue, sample.Value, valueTolerance);
             var writeOutcome = confirmed ? "confirmed" : "unconfirmed";
             var reconciliationRequired = !confirmed;
             var recoveryAction = reconciliationRequired ? "manual-intent" : "none";
+            var warnings = retrySuppressed ? 1 : 0;
             var diag = CoordinateValidation.Diagnostics(Type,
                 ("deviceId", deviceId), ("tagId", tagId), ("operation", "WriteAndVerify"),
                 ("commandId", commandId), ("quality", sample.Quality.ToString()), ("autoConnect", autoConnect),
@@ -218,7 +295,10 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
                 ("valueType", hasInput ? definition.DataType.ToString() : node.GetString("valueType", "String")),
                 ("expectedValue", expectedValue), ("actualValue", sample.Value), ("valueTolerance", valueTolerance),
                 ("confirmed", confirmed), ("writeOutcome", writeOutcome), ("requireConfirmation", requireConfirmation),
-                ("retryAllowed", false), ("reconciliationRequired", reconciliationRequired), ("recoveryAction", recoveryAction),
+                ("retryAllowed", false), ("retryPolicy", retryPolicy), ("allowWriteRetry", allowWriteRetry),
+                ("retrySuppressed", retrySuppressed), ("retrySuppressedReason", retrySuppressedReason),
+                ("timeoutMs", timeoutMs), ("attemptCount", attempts), ("warningCount", warnings),
+                ("reconciliationRequired", reconciliationRequired), ("recoveryAction", recoveryAction),
                 ("boolValueValid", result.Summary["boolValueValid"]), ("numberValueValid", result.Summary["numberValueValid"]));
             if (requireConfirmation && !confirmed)
             {
@@ -239,7 +319,9 @@ public sealed class DeviceWriteTagNode(DeviceManager devices) : IVisionNodeExecu
                 ["commandId"] = VisionValue.String(commandId),
                 ["expectedValue"] = VisionValue.String(Convert.ToString(expectedValue, CultureInfo.InvariantCulture) ?? string.Empty),
                 ["actualValue"] = VisionValue.String(Convert.ToString(sample.Value, CultureInfo.InvariantCulture) ?? string.Empty),
-                ["valueTolerance"] = VisionValue.Double(valueTolerance)
+                ["valueTolerance"] = VisionValue.Double(valueTolerance),
+                ["attemptCount"] = VisionValue.Integer(attempts),
+                ["warningCount"] = VisionValue.Integer(warnings)
             };
             return result with
             {

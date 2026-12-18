@@ -31,6 +31,11 @@ export const optionLabelsContour: Record<string, Record<string, Record<string, s
       'all': '含孔洞',
       'external': '仅外轮廓',
     },
+    'overflowPolicy': {
+      'fail': '失败（原子）',
+      'keepLargest': '按面积保留最大',
+      'decimate': '点数抽稀',
+    },
   },
   'contour.merge': {
     'mode': {

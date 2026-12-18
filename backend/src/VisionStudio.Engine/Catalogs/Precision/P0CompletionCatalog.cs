@@ -132,7 +132,7 @@ internal static class P0CompletionCatalog
             ],
             "Read one data row out of a CSV/TSV table so the flow can be driven by a work order list (one SN per part). Wire: path + optional sequence -> row/rowJson/rowValues/rowObjectJson plus index/total/generation for loop control; the full parsed table is also published as a typed Table on the table port. Parsing follows RFC4180 quoting including newlines inside quoted fields, empty lines are skipped, and the parsed table is cached by (path, mtime, size, encoding, delimiter) so a batch run parses the file once. Reading requires host authorization (IReplayInputResolver). wrapMode=off/singlePass fail an out-of-range index with found=false; cycle wraps and increments generation per pass, while singlePass stops with table-exhausted-reset-required until reset. Deterministic=false: the file may change between runs.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false),
-            Actions: []),
+            Actions: [], Resources: [new("file", "path")]),
 
         new("output.notify", "Send Notification", "Output",
             [Exec, new("message", VisionDataType.String, Required: false),
@@ -179,6 +179,8 @@ internal static class P0CompletionCatalog
                     Description: "Per-attempt timeout. A notification must never hold the line: keep it well below the takt time."),
                 new("retries", "Retries", "number", 1, 0, 5, 1, Group: "Delivery",
                     Description: "Extra attempts for recoverable failures only (timeout, connection error, 5xx). 4xx is a configuration error and never retried."),
+                new("retryPolicy", "Retry Policy", "select", "none", Options: [new("None", "none"), new("Once", "once"), new("Backoff", "backoff")], Internal: true,
+                    Description: "Fallback retry policy used when retries is not explicitly configured."),
                 new("retryDelayMs", "Retry Delay", "number", 500, 0, 10000, 100, Unit: "ms", Group: "Delivery",
                     Description: "Wait between attempts so a briefly unavailable endpoint has time to come back."),
                 new("maxPayloadBytes", "Maximum Payload", "number", 32768, 256, 1048576, 1024, Group: "Delivery",
@@ -218,7 +220,8 @@ internal static class P0CompletionCatalog
             [
                 new("count", VisionDataType.Integer), new("total", VisionDataType.Integer),
                 new("passCount", VisionDataType.Integer), new("failCount", VisionDataType.Integer),
-                new("rate", VisionDataType.Double), new("reused", VisionDataType.Boolean), new("lastSnapshotCount", VisionDataType.Integer), new("snapshotPersisted", VisionDataType.Boolean), new("diagnostics", VisionDataType.String), Next
+                new("rate", VisionDataType.Double), new("reused", VisionDataType.Boolean), new("lastSnapshotCount", VisionDataType.Integer), new("snapshotPersisted", VisionDataType.Boolean),
+                new("walPersisted", VisionDataType.Boolean), new("walSequence", VisionDataType.Integer), new("walError", VisionDataType.String), new("diagnostics", VisionDataType.String), Next
             ],
             [
                 new("counterId", "Counter Id", "text", "counter", Group: "Counter",
@@ -226,8 +229,8 @@ internal static class P0CompletionCatalog
                 new("step", "Step", "number", 1, -1000000, 1000000, 1, Group: "Counter",
                     Description: "Added to count on every execution; use -1 for a remaining-parts countdown."),
                 new("durability", "Persistence", "select", "snapshot", Group: "Counter",
-                    Options: [new("Periodic Snapshot", "snapshot"), new("Durable per Event", "durable")],
-                    Description: "Durable mode uses workflow scope and a non-empty eventId. Same-ID retries return the original result; a different step/pass/reset/reset-policy operation fails with eventConflict. Debug runs preview the change."),
+                    Options: [new("Periodic Snapshot", "snapshot"), new("Snapshot + Write-Ahead Log", "wal"), new("Durable per Event", "durable")],
+                    Description: "snapshot uses host periodic snapshots (up to one flush interval can be lost on power loss). wal appends each change to a write-ahead log and flushes it before updating memory, then snapshots compact the log; walPersisted/walSequence/walError report the result. durable commits each event ID atomically inside a workflow and counter ID; same-ID retries return the original result and a different operation fails with eventConflict. Debug runs preview durable/wal changes."),
                 new("scope", "Scope", "select", "workflow", Group: "Counter", Options:
                 [
                     new("Workflow (survives across runs)", "workflow"),
@@ -238,9 +241,9 @@ internal static class P0CompletionCatalog
                 new("resetOnFail", "Reset On Fail", "boolean", false, Group: "Reset",
                     Description: "Clear the counter when the pass input is false, then count this execution. Use it for a consecutive-OK or no-fault streak."),
                 new("resetScope", "Reset Scope", "select", "streak", Group: "Reset", Options: [new("Streak only", "streak"), new("All statistics", "all")], Description: "streak clears only count and preserves total/passCount/failCount; all clears every statistic before counting the current event."),
-                new("flushOnRunEnd", "Flush Snapshot", "boolean", false, Group: "Persistence", Description: "Snapshot mode flushes before reporting success and emits lastSnapshotCount plus snapshotPersisted. A flush failure reports snapshotPersisted=false, keeps lastSnapshotCount at the previous durable value and never claims the new count was persisted; durable debug previews never flush or commit."),
+                new("flushOnRunEnd", "Flush Snapshot", "boolean", false, Group: "Persistence", Description: "snapshot/wal modes flush before reporting success and emit lastSnapshotCount plus snapshotPersisted. A flush failure reports snapshotPersisted=false, keeps lastSnapshotCount at the previous durable value and never claims the new count was persisted; durable debug previews never flush or commit."),
             ],
-            "Cross-run counter with yield statistics. Reset runs before incrementing. Snapshot mode uses the host's periodic snapshots. Durable mode commits each new event ID within a workflow and counter ID before reporting success. A retry returns the original result with reused=true. Event identity, counter values and yield statistics are committed atomically; reusing an event ID with a different operation fingerprint fails with eventConflict without changing any counts.",
+            "Cross-run counter with yield statistics. Reset runs before incrementing. Snapshot mode uses the host's periodic snapshots. WAL mode appends the absolute counter state to a flushed write-ahead log before updating memory; host snapshots compact the WAL and replay it on restart, narrowing the power-loss window to a single event without requiring stable event IDs. Durable mode commits each new event ID within a workflow and counter ID before reporting success. A retry returns the original result with reused=true. Event identity, counter values and yield statistics are committed atomically; reusing an event ID with a different operation fingerprint fails with eventConflict without changing any counts.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false),
             Actions: [])
     ];

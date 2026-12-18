@@ -136,7 +136,9 @@ public sealed class Batch5PrecisionIntegrationTests
         [
             new SyntheticImageNode(), new ImageCropNode(), matching ?? new ShapeMatchNode(), new RoiTransformNode(),
             new CaliperCircleNode(), new ValueRangeNode(), new ResultDispositionNode(), new ExportResultNode(),
-            new BooleanIfConditionNode(), new JoinNode()
+            // flow.ifBoolean 已并入 flow.if(mode=boolean)（NodeTypeMigration），模板也用规范类型；
+            // 注册规范执行器。别名 BooleanIfConditionNode 的 Type 不在目录，Register 校验会拒绝。
+            new IfConditionNode(), new JoinNode()
         ];
         foreach (var executor in executors)
             registry.Register(BuiltInNodeCatalog.Require(executor.Type), executor, "builtin");

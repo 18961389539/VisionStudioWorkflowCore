@@ -312,7 +312,9 @@ public sealed partial class RuntimeDependencyManifestService
         HashSet<string> cameraIds,
         HashSet<string> synchronizationGroupIds,
         HashSet<string> deviceIds,
-        HashSet<string> robotIds)
+        HashSet<string> robotIds,
+        HashSet<string>? filePaths = null,
+        HashSet<string>? datasets = null)
     {
         if (catalog.Resources is { Count: > 0 } declarations)
         {
@@ -320,10 +322,10 @@ public sealed partial class RuntimeDependencyManifestService
             {
                 // 契约校验与取值无关：类别写错必须在任何取值下都失败关闭。
                 var kind = declaration.Kind.Trim().ToLowerInvariant();
-                if (kind is not ("camera" or "camerasyncgroup" or "device" or "robot"))
+                if (kind is not ("camera" or "camerasyncgroup" or "device" or "robot" or "file" or "dataset"))
                     throw new InvalidOperationException(
                         $"Node catalog '{catalog.Type}' declares unknown resource kind '{declaration.Kind}' " +
-                        "(expected camera | cameraSyncGroup | device | robot).");
+                        "(expected camera | cameraSyncGroup | device | robot | file | dataset).");
                 var value = ResolveDeclaredResourceValue(node, catalog, declaration.Parameter);
                 if (string.IsNullOrWhiteSpace(value)) continue;
                 switch (kind)
@@ -332,6 +334,8 @@ public sealed partial class RuntimeDependencyManifestService
                     case "camerasyncgroup": synchronizationGroupIds.Add(value); break;
                     case "device": deviceIds.Add(value); break;
                     case "robot": robotIds.Add(value); break;
+                    case "file": filePaths?.Add(value); break;
+                    case "dataset": datasets?.Add(value); break;
                 }
             }
             return;

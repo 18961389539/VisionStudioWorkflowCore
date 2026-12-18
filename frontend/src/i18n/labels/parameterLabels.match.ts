@@ -10,6 +10,7 @@ export const parameterLabelsMatch: Record<string, string> = {
   'match.feature.detector': '检测器',
   'match.feature.matchRatio': 'Lowe 比值',
   'match.feature.maxFeatures': '最大关键点数',
+  'match.feature.maxTargets': '最大目标数',
   'match.feature.minInlierRatio': '最少内点比例',
   'match.feature.minInliers': '最少内点数',
   'match.feature.minMatches': '最少匹配数',

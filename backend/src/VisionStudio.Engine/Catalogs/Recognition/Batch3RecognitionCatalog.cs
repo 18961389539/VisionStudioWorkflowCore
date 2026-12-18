@@ -66,7 +66,7 @@ public static class Batch3RecognitionCatalog
             "Industrial barcode/QR decode (algorithmBackend=zxing-cpp, managed ZXing.Net fallback): QR, DataMatrix, PDF417, Aztec and common 1D. Wire: image → text/format/count/points; optional ROI; preview draws locators. Key params: decode engine, symbology filter, multi-symbol, preprocessing (gray/Otsu/adaptive/invert), polarity retries. Same symbol across passes merges; identical payloads at different places count separately. Failures: low contrast, blur, ROI clips quiet zone, disabled symbology, strong perspective.", "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true)),
         new("recognition.ocr", "OCR", "Recognition", [Exec, Image],
-            [new("text", VisionDataType.String), new("found", VisionDataType.Boolean, Required: false), new("reason", VisionDataType.String, Required: false), new("confidence", VisionDataType.Double), new("wordCount", VisionDataType.Integer), new("words", VisionDataType.String), new("chars", VisionDataType.String), new("result", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
+            [new("text", VisionDataType.String), new("found", VisionDataType.Boolean, Required: false), new("reason", VisionDataType.String, Required: false), new("confidence", VisionDataType.Double), new(OcrTextLineContract.CountPort, VisionDataType.Integer), new(OcrTextLineContract.LinesPort, VisionDataType.String), new("wordCount", VisionDataType.Integer), new("words", VisionDataType.String), new("chars", VisionDataType.String), new("result", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
             [
                 new("packagePath", "OCR Package Path", "text", string.Empty, Group: "Engine", Description: "Optional external-train OCR package path; resolves tessdata and languages. Takes precedence over the Tessdata Directory."),
                 new("dataPath", "Tessdata Directory", "text", string.Empty, Group: "Engine", Description: "Directory containing language .traineddata files."),
@@ -82,7 +82,7 @@ public static class Batch3RecognitionCatalog
                 new("minConfidence", "Minimum Word Confidence", "number", 0, 0, 1, 0.01, Group: "Output", Description: "Words below this confidence are dropped; when > 0, text is rebuilt from the kept words.")
             ,
                 ],
-            "Tesseract 5 OCR (algorithmBackend=tesseract). Wire: image + optional rectangular ROI → text, confidence, words/chars JSON. Key params: package path or tessdata directory + languages, page-seg/OEM, whitelist, DPI, upscale/binarize, low-confidence filter. Engines pooled per tessdata/lang/OEM with per-request adaptive reset. No font training/teaching. Failures: missing language data, low resolution, over-strict whitelist, wrong page segmentation.", "builtin",
+            "Tesseract 5 OCR (algorithmBackend=tesseract). Wire: image + optional rectangular ROI → text, confidence, words/chars JSON. lines/count/confidence match recognition.ppocr: lines is a JSON array of {text, confidence, score, x, y, width, height, quad} in source pixels (score repeats confidence; quad is TL, TR, BR, BL), and count is the line count, so a workflow can switch to PP-OCR without rewiring those ports. Key params: package path or tessdata directory + languages, page-seg/OEM, whitelist, DPI, upscale/binarize, low-confidence filter. Engines pooled per tessdata/lang/OEM with per-request adaptive reset. No font training/teaching. Failures: missing language data, low resolution, over-strict whitelist, wrong page segmentation.", "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false)),
         new("inference.classification", "ONNX Classification", "Inference", [Exec, Image],
             [new("result", VisionDataType.String), new("label", VisionDataType.String), new("classIndex", VisionDataType.Integer), new("confidence", VisionDataType.Double), new("accepted", VisionDataType.Boolean), new("margin", VisionDataType.Double), new("entropy", VisionDataType.Double), new("classCount", VisionDataType.Integer), new("viewVariance", VisionDataType.Double), new("maxViewDisagreement", VisionDataType.Double), new("aggregation", VisionDataType.String), new("diagnostics", VisionDataType.String), Next],
@@ -217,6 +217,13 @@ public static class Batch3RecognitionCatalog
             [Exec, Image, new("roi", VisionDataType.Roi, Required: false), new("decodeOk", VisionDataType.Boolean, Required: false)],
             [new("symbolContrast", VisionDataType.Double), new("modulation", VisionDataType.Double, Required: false),
                 new("axialNonUniformity", VisionDataType.Double, Required: false), new("axialApplicable", VisionDataType.Boolean, Required: false), new("darkFraction", VisionDataType.Double),
+                new("gridNonUniformity", VisionDataType.Double, Required: false), new("gnApplicable", VisionDataType.Boolean, Required: false),
+                new("fixedPatternDamage", VisionDataType.Double, Required: false), new("fpdApplicable", VisionDataType.Boolean, Required: false),
+                new("symbolType", VisionDataType.String, Required: false),
+                new("scGrade", VisionDataType.String, Required: false), new("modGrade", VisionDataType.String, Required: false),
+                new("anGrade", VisionDataType.String, Required: false), new("gnGrade", VisionDataType.String, Required: false),
+                new("fpdGrade", VisionDataType.String, Required: false), new("decodeGrade", VisionDataType.String, Required: false),
+                new("gradeReportJson", VisionDataType.String, Required: false),
                 new("roiMaskApplied", VisionDataType.Boolean, Required: false), new("bboxOnly", VisionDataType.Boolean, Required: false),
                 new("decodeStatus", VisionDataType.String), new("grade", VisionDataType.String, Required: false),
                 new("numericGrade", VisionDataType.Double, Required: false), new("pass", VisionDataType.Boolean, Required: false),
@@ -228,6 +235,9 @@ public static class Batch3RecognitionCatalog
                 new("rows", "Module Rows", "number", 20, 1, 256, 1, Group: "Grid", VisibleWhen: new("gridMode", ["modules"]), Description: "Number of module rows in the symbol.") { Integer = true },
                 new("cols", "Module Columns", "number", 20, 1, 256, 1, Group: "Grid", VisibleWhen: new("gridMode", ["modules"]), Description: "Number of module columns in the symbol.") { Integer = true },
                 new("cellSizePx", "Cell Size", "number", 4, 1, 512, 0.5, Unit: "px", Group: "Grid", VisibleWhen: new("gridMode", ["cellsize"]), Description: "Module pitch in pixels; the grid is derived from the ROI size divided by this pitch."),
+                new("symbolType", "Symbol Type", "select", "auto", Group: "Grading",
+                    Options: [new("Auto detect", "auto"), new("QR Code", "qr"), new("Data Matrix", "dataMatrix"), new("Generic (no FPD)", "generic")],
+                    Description: "Symbology used for fixed pattern damage (FPD). auto recognises QR finder patterns or the Data Matrix L/clock tracks from the module grid; generic skips FPD (fpdApplicable=false) instead of guessing."),
                 new("enableGrade", "Enable Grade", "boolean", true, Group: "Grading", Description: "Enable indicator grade and the optional pass output."),
                 new("decodePolicy", "Decode Policy", "select", "requireDecode", Group: "Grading",
                     VisibleWhen: new("enableGrade", ["true"]), Options: [new("Require Decode Result", "requireDecode"), new("Legacy: Allow Unverified Pass", "legacy")],
@@ -236,7 +246,7 @@ public static class Batch3RecognitionCatalog
                     Options: [new("A", "A"), new("B", "B"), new("C", "C"), new("D", "D")],
                     Description: "Minimum acceptable indicator grade when a pass output is available.")
             ],
-            "Measures symbol contrast, a module modulation proxy and axial non-uniformity to provide an indicator grade. Connect recognition.barcode.found to decodeOk for a pass or fail decision. decodeStatus is decoded, failed or unverified. A failed decode gives grade F; an unverified symbol still has image metrics and an indicator grade. Use a dedicated verifier for certification. Whole ROI mode computes contrast only.",
+            "Measures symbol contrast, modulation, axial non-uniformity (AN), grid non-uniformity (GN) and fixed pattern damage (FPD) and emits per-parameter indicator grades plus gradeReportJson. Connect recognition.barcode.found to decodeOk for a pass or fail decision. decodeStatus is decoded, failed or unverified; a failed decode gives grade F. GN estimates module centres from scanline crossings against a fitted uniform grid (A<=0.38 module). FPD checks QR finder/timing or Data Matrix L/clock cell polarity per symbolType (auto detects); generic symbols report fpdApplicable=false instead of a fake grade. UEC and certified reflectance calibration are out of scope, so this stays an indicator grade - use a dedicated verifier for certification. Whole ROI mode computes contrast only.",
             Capabilities: new VisionToolCapabilities(SupportsParallel: false, ExecutionMode: VisionExecutionMode.WorkflowCore), Actions: [])
     ];
 }

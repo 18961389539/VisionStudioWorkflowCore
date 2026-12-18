@@ -445,4 +445,11 @@ export const parameterLabelsMeasure: Record<string, string> = {
   'measure.wallThickness.innerUncertaintyPx': '内圆不确定度（px）',
   'measure.wallThickness.outerUncertaintyPx': '外圆不确定度（px）',
   'measure.wallThickness.calibrationUncertainty': '标定不确定度',
+  'measure.metrologyModel.require3D': '要求三维计量（无 3D 链路时拒绝）',
+  'measure.gear.helixAngleDeg': '螺旋角 β（0=直齿）',
+  'measure.gear.helixHand': '螺旋旋向',
+  'measure.roughness.maxInputStraightness': '输入最大直线度（0=仅告警）',
+  'measure.profileFilter.nominalForm': '名义轮廓拟合',
+  'measure.profileFilter.nominalSplineSegments': '名义样条分段数',
+  'measure.profileFilter.maxNominalFormResidual': '名义拟合残差上限（0=关）',
 };

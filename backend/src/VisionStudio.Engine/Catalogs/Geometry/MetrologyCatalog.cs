@@ -4,7 +4,7 @@ internal static class MetrologyCatalog
 {
     internal static readonly IReadOnlyList<NodeCatalogItem> Items =
     [
-        new("measure.metrology", "Metrology Model", "Measurement",
+        new("measure.metrology", "Multi-Object Metrology (JLVision)", "Measurement",
             [new("exec", VisionDataType.Control), new("image", VisionDataType.Image), new("pose", VisionDataType.Pose2D, Required: false)],
             [new("image", VisionDataType.Image), new("found", VisionDataType.Boolean), new("count", VisionDataType.Integer),
                 new("foundCount", VisionDataType.Integer), new("objectCount", VisionDataType.Integer),
@@ -52,7 +52,8 @@ internal static class MetrologyCatalog
                 new("requireQualityKnown", "Require Quality Known", "boolean", true, Group: "Result", Description: "true = an object whose quality is unknown blocks found; false = geometry alone decides. Ellipse/rectangle2 have no computable residual, so they stay qualityUnknown unless confirmed."),
                 new("maxResidualPx", "Max Per-Object Residual (0=off)", "number", 0, 0, 100000, 0.01, Unit: "px", Group: "Result", Description: "Per-object residual gate. residualRms averages bad objects away; this rejects any single object above the limit with qualityStatus=residual-exceeded.")
             ],
-            "One JLVision metrology model with mixed line / circle / ellipse / rectangle2 measurement objects, applied once per image. " +
+            "JLVision-backed multi-object image metrology: one JLVision metrology model with mixed line / circle / ellipse / rectangle2 measurement objects, applied once per image. " +
+            "Use this node to extract measured features directly from an image (image + objects JSON -> measurements/results); use measure.metrologyModel instead when you need datum establishment, GD&T constructions, tolerances and uncertainty evaluation. " +
             "Objects can be rigidly aligned by a pose input (dynamic ROI) or fixed offsets, which is the intended way to measure at a located position. " +
             "Outputs one JSON row per object in image coordinates: circle -> row/column/radius; ellipse -> row/column/phiDeg/radius1/radius2; " +
             "rectangle2 -> row/column/phiDeg/length1/length2; line -> ny/nx/distancePx (Hesse normal form) plus normalAngleDeg. " +
@@ -79,7 +80,7 @@ internal static class MetrologyCatalog
                 new("index", "Index", "number", 0, 0, 511, 1, VisibleWhen: new("name", [""]), Description: "Zero-based authored object index; failed objects retain their position.")],
             "Select one typed metrology result by name or authored index. resultsJson is versioned as {schemaVersion:1,results:[...]} and previews every authored object with index/name/kind/found/status/selected, compact geometry and failureReasons (including add-failure, quality-unknown and residual-exceeded), so the full result list is auditable before selecting; diagnostics repeat both selectedName and selectedIndex. Names are trimmed and validated on load: blank or duplicate names are listed in conflictsJson and the node returns found=false / status=name-conflict instead of silently taking the first match. Missing or failed objects return found=false, authoredId and status/reason, and geometryValid=false with no geometry ports assigned, so a downstream node cannot reuse stale cached geometry. Reject duplicate object indices, lists over 512 objects, and invalid geometry or residuals in a successful selected result.",
             "builtin", new VisionToolCapabilities(EmitsOverlay: false)),
-        new("measure.metrologyModel", "Comprehensive Metrology Model", "Measurement",
+        new("measure.metrologyModel", "GD&T Metrology Model", "Measurement",
             [new("exec", VisionDataType.Control),
                 new("features", VisionDataType.String, Required: false),
                 new("cache", VisionDataType.String, Required: false),
@@ -90,7 +91,12 @@ internal static class MetrologyCatalog
                 new("remainingDegreesOfFreedom", VisionDataType.Integer), new("coordinateFrame", VisionDataType.String),
                 new("datumDiagnostics", VisionDataType.String), new("items", VisionDataType.String),
                 new("report", VisionDataType.String), new("spc", VisionDataType.String),
-                new("diagnostics", VisionDataType.String), new("cache", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), new("assumptionsJson", VisionDataType.String, Required: false),
+                new("spatialScope", VisionDataType.String, Required: false),
+                new("projectionAssumption", VisionDataType.String, Required: false),
+                new("cmmEquivalent", VisionDataType.Boolean, Required: false),
+                new("threeDSupported", VisionDataType.Boolean, Required: false),
+                new("cache", VisionDataType.String),
                 new("instanceCount", VisionDataType.Integer), new("next", VisionDataType.Control)],
             [
                 new("modelJson", "Metrology Model", "textarea",
@@ -120,17 +126,21 @@ internal static class MetrologyCatalog
                     Description: "Comma-separated feature ids. With a cache input, only these features and their downstream items are recomputed."),
                 new("goldenJson", "Golden Samples", "textarea", "", Group: "Diagnostics",
                     Description: "Replay check: [{\"name\":\"HoleDiameter\",\"measured\":10.03,\"tolerance\":0.0001}]. A mismatch is replay-mismatch and blocks a pass."),
+                new("require3D", "Require 3D Metrology", "boolean", false, Group: "Scope",
+                    Description: "Explicit 3D metrology request. When true the node refuses with error 3d-chain-required instead of returning planar-projection numbers, because pointCloud/3dCalibration inputs are not connected. Default false reports planar results with explicit 2D projection assumptions."),
                 new ParameterDescriptor("monteCarloSamples", "Monte Carlo Samples", "number", 200, 20, 2000, 1, Group: "Measure",
                     VisibleWhen: new("propagation", ["monteCarlo"]),
                     Description: "Deterministic sample count for Monte Carlo propagation. The seed comes from the model id and the item name.")
                 { Integer = true }
             ],
-            "Comprehensive metrology model for size, datum and tolerance on one part. The pipeline is explicit: input features, preprocessing, datum establishment, coordinate transform, constructed geometry, dimensions, tolerance evaluation and structured output. " +
+            "Managed GD&T metrology model for size, datum and tolerance on one part (managed backend; does not measure image features itself). " +
+            "Use measure.metrology to extract circle/line/ellipse/rectangle features from an image, then pass them here as features or modelJson when you need datum establishment, GD&T evaluation and uncertainty. The pipeline is explicit: input features, preprocessing, datum establishment, coordinate transform, constructed geometry, dimensions, tolerance evaluation and structured output. " +
             "Datums are point, line, circle, axis, plane or frame, with A/B/C priority. A planar frame has three degrees of freedom (tx, ty, theta); datumStatus, remainingDegreesOfFreedom, coordinateFrame and datumDiagnostics say whether it is fully constrained. " +
             "Every item uses the same fields: nominal, measured, deviation, lowerTolerance, upperTolerance, evaluationState, pass, reason, plus uncertainty, expandedUncertainty and guardBandResult (Pass, Fail, PassWithGuardBand, Indeterminate). " +
             "computed means a number exists; qualityPassed means it may be released. An out-of-tolerance or unstable result keeps the measured value. " +
             "Tolerance kinds: bilateral, unilateral, position, straightness, flatness, roundness, cylindricity, parallelism, perpendicularity, coaxiality, concentricity, circularRunout, totalRunout, profile and datumReference. " +
             "Flatness, cylindricity and total runout are planar projections (threeDSupported=false) and are not a CMM judgement. " +
+            "Every result explicitly declares the 2D projection assumption (spatialScope=planar-projection, projectionAssumption=2d-planar-projection, cmmEquivalent=false, threeDSupported=false, threeDChainRequired=[pointCloud,3dCalibration]) in assumptionsJson, report and node diagnostics; require3D=true refuses with error 3d-chain-required because point-cloud/3D-calibration inputs are not connected. " +
             "Before evaluation the model checks missing features, type, frame, unit, part, handedness, upstream quality, NaN/Infinity and datum support, and returns codes such as missing-feature, type-mismatch, frame-mismatch, unit-mismatch, unstable-datum and insufficient-support. " +
             "Constructions cover line-from-points, intersection, point-line distance, circle-center distance, circle-line intersection, parallel, perpendicular, midline, symmetry axis, projected point and frame alignment. " +
             "Instances carry instance, batch, camera and station ids. changedFeatureIds plus the cache port recomputes only the dirty downstream items. " +

@@ -140,13 +140,13 @@
     },
     {
       "id": "found",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": null,
       "position": {
         "x": 1910,
         "y": 80
       },
-      "parameters": {}
+      "parameters": { "mode": "boolean" }
     },
     {
       "id": "result",

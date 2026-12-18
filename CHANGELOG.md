@@ -14,6 +14,35 @@
 
 ### 新增
 
+- **条码质量分级补全 FPD/GN 与完整分级输出（`recognition.barcodeQuality`）**：新增网格不均匀性
+  （GN：扫描线灰度中点穿越拟合均匀网格后取模块中心最大偏移/节距，阈值 A≤0.38 / B≤0.50 / C≤0.63 / D≤0.75）
+  与固定图形损伤（FPD：`symbolType=auto/qr/dataMatrix` 按 QR 定位图形/时钟轨或 DataMatrix L 边/时钟轨的
+  单元极性核对；generic 或识别不出时 `fpdApplicable=false`，不给假分数）。逐参数等级端口
+  `scGrade/modGrade/anGrade/gnGrade/fpdGrade/decodeGrade` 与 `gradeReportJson` 结构化报告
+  （值/单位/阈值/测量方法/近似声明 + 总评/覆盖与缺失清单）。MOD 仍为近似、UEC 与校准反射率仍缺失，
+  输出仍叫"指示性等级"（standard=ISO/IEC 15415 indicative），不能替代认证合规报告。
+- **match.feature 多目标匹配（`match.feature`）**：新增 `maxTargets`（默认 1，行为与旧版一致）。
+  大于 1 时用多假设 RANSAC 逐目标提取（估一致变换 → 收内点 → 从匹配池剔除内点再估），
+  输出 `targetCount` / `targetsJson`（逐目标位姿/变换/得分/包围盒）与逐目标 `detections`；
+  x/y/angle/scale/pose/transformJson 恒为内点最多的目标。密集重复纹理或几十个实例仍建议
+  `match.shape`（旋转训练 + 金字塔搜索），本节点为兜底。门限失败会终止后续假设并按单目标口径回报原因。
+- **image.load 视频帧序列与基础 DNG 解码**：视频文件（mp4/avi/mov/mkv/m4v/wmv/webm）在文件模式按
+  帧序列加载——`sequence`/`index` 选帧、`frameCount` 为容器总帧数、`indexPolicy`（fail/wrap）适用，
+  文件模式对视频不再要求 index=0；目录/清单模式不枚举视频（清单模式加载视频直接报错）。
+  基础 DNG（未压缩/PackBits TIFF-CFA、8/16 位、单采样条带）双线性去马赛克输出 8 位 BGR
+  （16 位按项目统一 1/257 线性口径）；厂商私有裸流、压缩/平铺/多采样 DNG 带 `unsupported:*` 原因码拒绝，
+  不静默出错图。扩展名白名单默认值加入 `.dng`。视频逐帧流式解码，不套 `maxMegabytes`
+  （像素预算在解码帧上执行）；诊断新增 `decoder`（imdecode/dng-demosaic/video-frame）与 `videoFps`。
+- **掩码预算可配与溢出策略（`region.fromMask` / `contour.fromMask`）**：`region.fromMask` 新增
+  `minArea`（组件级滤噪）、`maxComponents` / `maxRuns`（可在 VisionRegion 硬上限 10000 / 1000000 内收紧）
+  与 `overflowPolicy`（`fail` 默认原子失败；`keepLargest` 按面积从大到小保留到预算装下）。输出掩码改为
+  按保留组件渲染，region / image / area 三者口径一致；`truncated` / `droppedComponents` / `droppedPixels`
+  显式报告损耗。`contour.fromMask` 新增 `overflowPolicy`（`fail` 默认原子失败；`keepLargest` 按面积截断；
+  `decimate` 对超 `maxPoints` 的轮廓均匀抽稀（保留首末点）后再按面积截断），`truncated` /
+  `droppedContours` / `decimatedContours` 显式计数；被丢弃父轮廓的孔洞退化为无父（-1）。
+  **升级注意**：默认参数下行为不变；`region.fromMask` 预算失败信息里的 `runCount` 改为总行程数
+  （此前是触发上限那一刻的计数），依赖该字段做断言的配方需同步。
+
 - **双相机外参标定诊断（`calibration.dualCameraExtrinsics`）**：配对列表输出时间差、帧号和两相机中的共享板姿态，并标记时间差、帧号或板姿态不一致的疑似错配（`syncPairDiagnosticsJson`）。结果除矩阵外同时给出 A→B 与 B→A 的平移轴、旋转轴和基线（`axisBaselineJson`，基线长度相同、轴向随相机坐标系变化）。`heldOutPairIndices` 把未参与拟合的同步板单独用于双视图重投影和尺度偏差检查（`stereoHeldOutReportJson`，可用 `maxHeldOutReprojectionPx` / `maxHeldOutScaleDeviation` 设门限）。`excludedPairIndices` 对比剔除前后的基线与残差；`supportReportJson` 给出逐对剔除影响，并标出只由少数配对支撑的簇，`rejectMinoritySupport` 开启后才会因此拒绝结果。旧工作流不填写这些参数时求解结果不变。标定向导新增「双相机外参」页，可直接查看上述列表和对比。
 
 - **标定平面映射拆分为四个独立节点（`jlvision.worldPlaneDirect` / `jlvision.worldPlaneMap` /
@@ -83,6 +112,23 @@
 
 ### 变更
 
+- **jlvision 生成器算子拆分为独立节点（`jlvision.imageGen` / `jlvision.regionGen` / `jlvision.contourGen`）**：
+  imageOp 的 genImageGrayRamp/genImageSurface*、regionOp 的 gen*（14 个）、contourOp 的 genCircle/genEllipse/
+  genRectangle2/genCross/genContourPolygonRoundedXld 从万能节点拆出为无数据输入的生成器节点（沿用
+  jlvision.dxf/worldPlane 拆分先例）。旧流程自动按 operator 分流迁移（分支参数保留；指向生成器节点的
+  image/region/contour 输入边与 imageGen.transform 输出边剪除），非生成器算子留在原节点不受影响。
+  万能节点的数据端口恢复无条件必填；regionOp 的 canvasWidth/canvasHeight 移到 regionGen（生成器画布显式给出，
+  生成结果超出画布裁剪）；contourOp 的 Generated Frame/Unit 移到 contourGen。`genImageProto` 是模板式生成
+  （输出尺寸跟输入图）仍留在 imageOp。生成器节点归入 Pipeline 执行侧；regionGen 的随机生成算子
+  （genRandomRegion/genRandomRegions）标 Deterministic=false（重试得另一区域），原 regionOp 因此恢复确定性。
+- **jlvision 万能算子节点表单契约修复与"高级/兼容入口"标记（`jlvision.imageOp` / `jlvision.regionOp` 等）**：
+  生成器算子（imageOp 的 genImageGrayRamp/genImageSurface* 与 regionOp 的 gen* 共 17 个）不再要求
+  输入图/区域——对应端口改为按算子条件必填，旧流程不受影响（只放宽）；`genImageProto` 是模板式生成
+  （输出尺寸跟输入图）仍要求输入。regionOp 生成器新增 `canvasWidth`/`canvasHeight`（默认 1024×1024，
+  连接 region 输入时画布仍随输入）。修复执行器消费参数（`maxOutputPixels`/`maxConditionDimension`/
+  `contourOp.coordinateFrame/unit`）在配置表单里永不显示的缺陷。与 image.* / region.* / contour.*
+  标准节点重复的算子（约 90 个）在 operator/feature 下拉里标注 "prefer X"（中文"推荐 X"），
+  工具箱对万能节点搜索降权并加"高级"徽标；单步操作建议走标准节点（自带 ROI、像素预算与质量诊断）。
 - **椭圆拟合（`measure.fitEllipse`）改为鲁棒拟合（行为变更）**：默认 `fitMethod=auto` 使用确定性
   RANSAC 种子 → Taubin 代数拟合 → 几何距离 Levenberg-Marquardt 精修（Huber/Tukey 损失），
   不再只做单次原生代数拟合；离群点由 `outlierThreshold`（0 为按数据尺度自动确定）标为

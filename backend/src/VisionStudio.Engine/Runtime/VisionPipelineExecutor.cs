@@ -114,13 +114,19 @@ public sealed class VisionPipelineExecutor(VisionNodeRuntime nodeRuntime)
                     var started = Stopwatch.GetTimestamp();
                     try
                     {
+                        var haltedInBranch = false;
                         foreach (var nodeId in branch.NodeIds)
                         {
                             token.ThrowIfCancellationRequested();
                             var outcome = await nodeRuntime.ExecuteAsync(data, nodeId, token).ConfigureAwait(false);
-                            if (data.Halted || outcome == VisionNodeRuntimeOutcome.HaltedBefore) break;
+                            if (data.Halted || outcome == VisionNodeRuntimeOutcome.HaltedBefore)
+                            {
+                                haltedInBranch = true;
+                                break;
+                            }
                         }
-                        data.CompleteBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                        if (!haltedInBranch && !data.Halted)
+                            data.CompleteBranch(regionId, branch.BranchName, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {

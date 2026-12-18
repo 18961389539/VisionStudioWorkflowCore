@@ -256,7 +256,8 @@ export const statusNames: Record<string, string> = {
 
 installCatalogData({
   nodeNames, categories, parameterGroups, portNames, descriptions, parameterDescriptions, statusNames,
-  parameterLabels, optionLabels, variantLabels
+  parameterLabels, optionLabels, variantLabels,
+  preferredOptionSuffix: '（推荐 {0}）'
 });
 
 for (const key of ["image.topHat","image.bottomHat","image.morphGradient","region.skeleton.unionFirst","region.boundary.boundaryMode","region.boundary.unionFirst","region.convexHull.unionFirst","image.morphGradient.kernelHeight","image.morphGradient.kernelWidth","image.bottomHat.kernelHeight","image.bottomHat.kernelWidth","image.topHat.kernelHeight","image.topHat.kernelWidth","region.fromColorRange","image.grayscale","text.match","text.regex","inference.anomaly.scoreOutputName","inference.anomaly.mapOutputName","inference.anomaly.mapLayout","inference.anomaly.useSeparateMapThreshold","inference.anomaly.mapThreshold","inference.anomaly.thresholdMode","inference.anomaly.scoreMargin","inference.anomaly.minAnomalyAreaFraction","inference.anomaly.minMapRange","measure.blob","image.threshold.adaptive","image.blur.gaussian","image.blur.median","image.threshold.otsu","region.fromThreshold"]) delete descriptions[key];

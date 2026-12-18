@@ -10,12 +10,12 @@ export const nodeNames: Record<string, string> = {
   'coordinate.transformInverse': '逆变换',
  'coordinate.poseToTransform': '位姿转变换',
  'coordinate.frameResolve': '解析坐标变换',
-  'coordinate.transformCoordinatePoint': '坐标系间点变换',
- 'coordinate.transformCoordinatePose': '变换坐标位姿',
+  'coordinate.transformCoordinatePoint': '坐标系间点变换（Frame 到 Frame）',
+ 'coordinate.transformCoordinatePose': '坐标系间位姿变换（Frame 到 Frame）',
   'coordinate.transformLine': '变换直线',
- 'coordinate.transformPoint': '图像点坐标变换',
+ 'coordinate.transformPoint': '图像点变换为坐标点',
  'coordinate.transformPoint3D': '变换三维点',
- 'coordinate.transformPose': '变换位姿',
+ 'coordinate.transformPose': '图像位姿变换为坐标位姿',
   'coordinate.transformAffine': '仿射变换',
 };
 
@@ -39,12 +39,12 @@ export const descriptions: Record<string, string> = {
   'coordinate.transformInverse': '求二维变换的逆，并交换源坐标系、目标坐标系及其单位。',
   'coordinate.poseToTransform': '将相对父坐标系的位姿解释为从源坐标系到父坐标系的刚性变换。可用于动态工具坐标系变换。',
   'coordinate.frameResolve': '解析坐标系树中的最短变换路径，必要时自动使用逆向变换。',
-  'coordinate.transformCoordinatePoint': '使用工程坐标系变换点，并验证坐标系和单位。',
-  'coordinate.transformCoordinatePose': '使用工程坐标系变换位姿，并验证坐标系和单位。',
+  'coordinate.transformCoordinatePoint': '坐标系间点变换：通过工程坐标系 Transform2D 变换带坐标系的 CoordinatePoint2D，并验证坐标系和单位兼容性；诊断列出两侧的坐标系/单位值，输出保留输入/输出、行列式与尺度感知的条件数门限。输入是裸图像像素点 Point2D 时请用 coordinate.transformPoint。',
+  'coordinate.transformCoordinatePose': '坐标系间位姿变换：通过工程坐标系 Transform2D 变换带坐标系的 CoordinatePose2D，并验证坐标系和单位兼容性；方向使用归一化 Jacobian 局部 X 轴映射，诊断标记剪切/非均匀缩放畸变并记录条件数与 Jacobian 列。退化或病态 Jacobian 会被拒绝。输入是裸图像像素位姿 Pose2D 时请用 coordinate.transformPose。',
   'coordinate.transformLine': '将像素空间直线的两个端点转换为带坐标系信息的直线。',
-  'coordinate.transformPoint': '用已校验的 Transform2D 变换图像点，并带上坐标系/单位信息。接线：point + transform → 变换后点及 frame/unit/diagnostics。常接在模板/形状匹配或配准之后。点非有限或变换奇异会失败。不要对已变换过的几何重复乘同一变换。',
+  'coordinate.transformPoint': '图像像素点到坐标点的变换：用已校验的 Transform2D 把图像空间 Point2D（像素）映射为带坐标系/单位的 CoordinatePoint2D。接线：point + transform → 变换后点及 frame/unit/diagnostics。常接在模板/形状匹配或配准之后。点非有限或变换奇异会失败；不要对已变换过的几何重复乘同一变换。若输入已是带坐标系的 CoordinatePoint2D，请用 coordinate.transformCoordinatePoint。',
   'coordinate.transformPoint3D': '使用 4×4 刚性变换将三维坐标点映射到目标坐标系；源坐标系和长度单位必须完全匹配。',
-  'coordinate.transformPose': '将 X、Y 和局部方向转换到指定目标坐标系。',
+  'coordinate.transformPose': '图像像素位姿到坐标位姿的变换：通过已校验的 Transform2D 将图像空间 Pose2D（X/Y/theta）及其局部方向转换到指定目标坐标系，输出 CoordinatePose2D。方向为归一化 Jacobian 局部 X 轴映射（对剪切/非均匀缩放正确）；诊断标识刚性/非刚性畸变与手性（镜像）变化，并保留源像素与变换 ID。镜像变换默认拒绝，除非 allowReflection=true。若输入已是带坐标系的 CoordinatePose2D，请用 coordinate.transformCoordinatePose。',
   'coordinate.transformAffine': '非刚体仿射变换：缩放、剪切、旋转、平移，行列式可追溯。',
 };
 

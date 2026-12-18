@@ -1,5 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesCD: Record<string, string> = {
+  connectAttempts: '连接尝试次数',
+  connectionReused: '连接已复用',
   deviceName: '设备名称',
   distances: '逐点距离',
   coverage: '逐层特征覆盖率',
@@ -323,4 +325,9 @@ export const portNamesCD: Record<string, string> = {
   centerOffsetX: '圆心偏移 X',
   centerOffsetY: '圆心偏移 Y',
   diametralThickness: '直径差壁厚',
+  decodeGrade: '解码等级',
+  decimatedContours: '抽稀轮廓数',
+  droppedComponents: '丢弃组件数',
+  droppedContours: '丢弃轮廓数',
+  droppedPixels: '丢弃像素数',
 };

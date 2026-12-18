@@ -97,10 +97,12 @@ export function useEditorWorkflowDocument(options: EditorWorkflowDocumentOptions
     // 调用方如需绑定"本次实际加载"的修订基线，必须在 restore 之后重新设置（load 即如此）。
     if (!isWorkflowDocument(workflow)) throw new Error('工作流文档结构无效');
     const migratedTypes = new Map<string, string>();
+    const legacyTypes = new Map<string, string>();
     const restoredNodes: Node[] = workflow.nodes.map((item) => {
       // 已合并/拆分的旧节点类型在这里改写为规范类型并补齐参数，使旧流程仍可编辑与运行。
       const migrated = migrateNodeType(item.type, item.parameters ?? undefined);
       migratedTypes.set(item.id, migrated.type);
+      legacyTypes.set(item.id, item.type);
       const meta = catalog.find((x) => x.type === migrated.type);
       const parameters = migrated.parameters;
       const nodeMeta = meta ? withSwitchPorts(meta, parameters) : undefined;
@@ -123,7 +125,7 @@ export function useEditorWorkflowDocument(options: EditorWorkflowDocumentOptions
         }
       };
     });
-    const restoredEdges: Edge[] = migrateWorkflowEdges(workflow.edges, migratedTypes)
+    const restoredEdges: Edge[] = migrateWorkflowEdges(workflow.edges, migratedTypes, legacyTypes)
       .map((item) => ({
         id: item.id,
         source: item.sourceNodeId,

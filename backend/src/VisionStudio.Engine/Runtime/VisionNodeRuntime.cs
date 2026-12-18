@@ -66,12 +66,17 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
         {
             // A02：节点执行前重入所有权环境——真实派发（写设备/机器人指令/相机触发）据此校验租约代次。
             using var ownership = DeviceCommandOwnership.Enter(data.Ownership);
+            if (data.ShouldBlockConditionalSideEffect(node))
+                throw new InvalidOperationException(
+                    $"Debug run would execute conditional branch node '{node.Id}' ({node.Type}) with external side effects. " +
+                    "Approve with AllowSideEffects=true, or enable DryRunSideEffects / __dryRun to mock side effects.");
+            var dryRun = data.IsDryRunNode(node) && data.RequiresSideEffectApproval(node);
             inputs = dispatcher.ResolveInputs(data, node);
             NodeExecutorResult result;
             using (captureCaliperDiagnostic ? CaliperCircleDiagnosticCapture.Begin(diagnostic => caliperDiagnostic = diagnostic) : null)
             using (captureCaliperEdgeDiagnostic ? CaliperEdgeDiagnosticCapture.Begin(diagnostic => caliperEdgeDiagnostic = diagnostic) : null)
                 result = await dispatcher.ExecuteAsync(node, inputs, data.WorkflowScope, cancellationToken, data.RunId, data.ModelAssets,
-                    data.Definition.Id, data.DebugMode != DebugRunMode.Full, enclosingLoopId, loopIteration, loopTotal, loopElapsedMs);
+                    data.Definition.Id, data.DebugMode != DebugRunMode.Full, enclosingLoopId, loopIteration, loopTotal, loopElapsedMs, dryRun);
             if (FlowSemantics.IsTry(node.Type))
                 result = await ExecuteTryBodyAsync(data, node, result, cancellationToken,
                     enclosingLoopId, loopIteration, loopTotal, loopElapsedMs);

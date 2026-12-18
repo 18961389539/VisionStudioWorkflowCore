@@ -165,4 +165,7 @@ export const portNamesEF: Record<string, string> = {
   fitElapsedMs: '拟合耗时（ms）',
   fitIterations: '拟合迭代/评估次数',
   failedRegionCount: '失败区域数',
+  fixedPatternDamage: '固定图形损伤率',
+  fpdApplicable: 'FPD 适用',
+  fpdGrade: '固定图形损伤等级',
 };

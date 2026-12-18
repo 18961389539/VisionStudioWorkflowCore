@@ -88,10 +88,10 @@
     },
     {
       "id": "found",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": "Measurement Found?",
       "position": { "x": 1280, "y": 180 },
-      "parameters": {}
+      "parameters": { "mode": "boolean" }
     },
     {
       "id": "tol",
@@ -157,10 +157,10 @@
     },
     {
       "id": "locate-found",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": "Location Found?",
       "position": { "x": 700, "y": 180 },
-      "parameters": {}
+      "parameters": { "mode": "boolean" }
     },
     {
       "id": "locate-not-found-result",

@@ -10,8 +10,10 @@
 /// 行为与规范节点逐位一致。
 ///
 /// 注册表因此允许“目录之外的别名”，漂移检查对 <see cref="NodeTypeMigration.ReplacementMap"/>
-/// 中的类型豁免。新文档在编译/加载时由 <see cref="NodeTypeMigration"/> 改写为规范类型，
-/// 别名只服务历史文档；等到不再有旧文档时，整份文件可以删除。
+/// 中的类型豁免。新文档在编译入口由 <see cref="NodeTypeMigration"/> 改写为规范类型。
+/// 加载与编译会把仍出现的旧类型记入 <see cref="LegacyNodeDeprecation"/>；
+/// 确认计数和已保存文档都不再引用这些类型之后，再删除对应执行器。
+/// 已保存的流程用批量迁移写成规范类型，别名只服务尚未迁移的历史文档。
 /// </summary>
 public sealed class GaussianBlurNode : IVisionNodeExecutor
 {

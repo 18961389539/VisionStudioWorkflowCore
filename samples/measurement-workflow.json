@@ -76,13 +76,13 @@
     },
     {
       "id": "intersection-1",
-      "type": "geometry.intersection",
+      "type": "geometry.intersections",
       "name": null,
       "position": {
         "x": 610,
         "y": 120
       },
-      "parameters": {}
+      "parameters": { "operator": "line" }
     },
     {
       "id": "angle-1",
@@ -225,7 +225,7 @@
       "sourceNodeId": "line-a",
       "sourcePort": "line",
       "targetNodeId": "intersection-1",
-      "targetPort": "lineA",
+      "targetPort": "line",
       "kind": "data"
     },
     {
@@ -233,7 +233,7 @@
       "sourceNodeId": "line-b",
       "sourcePort": "line",
       "targetNodeId": "intersection-1",
-      "targetPort": "lineB",
+      "targetPort": "line2",
       "kind": "data"
     },
     {

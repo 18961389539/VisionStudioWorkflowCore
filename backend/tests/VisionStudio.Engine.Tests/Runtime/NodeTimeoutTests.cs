@@ -213,4 +213,58 @@ public sealed class NodeTimeoutTests
         public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
             => ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>(), new Dictionary<string, object?>()));
     }
+
+    [Fact]
+    public async Task UncooperativeSyncExecutor_OverNodeTimeout_StillThrowsNodeTimeoutAndDisposesOutputs()
+    {
+        var slow = new UncooperativeSlowExecutor();
+        await using var provider = BuildProvider(slow);
+        var runner = provider.GetRequiredService<WorkflowCoreVisionRunner>();
+
+        var result = await runner.RunAsync(CreateWorkflow(timeoutMs: 30), new VisionRunOptions(DebugRunMode.Full, TimeoutMs: 10000));
+
+        Assert.False(result.Success);
+        Assert.Equal(VisionRunErrorCodes.NodeTimeout, result.ErrorCode);
+        Assert.True(slow.LastReturnedDisposable?.Disposed == true);
+    }
+
+    [Fact]
+    public void ChamferShapeMatching_CancelledToken_AbortsPromptly()
+    {
+        var edges = new bool[64, 64];
+        var model = Enumerable.Range(0, 12).Select(i => new VisionStudio.Algorithms.ChamferShapeMatching.ModelPoint(i, 0)).ToArray();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() =>
+            VisionStudio.Algorithms.ChamferShapeMatching.DistanceTransform(edges, cts.Token));
+        Assert.Throws<OperationCanceledException>(() =>
+            VisionStudio.Algorithms.ChamferShapeMatching.Search(
+                new float[64, 64],
+                model,
+                new VisionStudio.Algorithms.ChamferShapeMatching.Options(),
+                cancellationToken: cts.Token));
+    }
+
+    private sealed class DisposableResource : IDisposable
+    {
+        public bool Disposed { get; private set; }
+        public void Dispose() => Disposed = true;
+    }
+
+    private sealed class UncooperativeSlowExecutor : IVisionNodeExecutor
+    {
+        public string Type => BlockingExecutor.NodeType;
+        public DisposableResource? LastReturnedDisposable { get; private set; }
+
+        public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+        {
+            Thread.Sleep(80);
+            var disposable = new DisposableResource();
+            LastReturnedDisposable = disposable;
+            return ValueTask.FromResult(new NodeExecutorResult(
+                new Dictionary<string, VisionValue> { ["res"] = new VisionValue(VisionDataType.Any, disposable) },
+                new Dictionary<string, object?>()));
+        }
+    }
 }

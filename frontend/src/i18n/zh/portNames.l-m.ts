@@ -279,4 +279,5 @@ export const portNamesLM: Record<string, string> = {
   minContourPosition: '最薄处轮廓位置',
   maxContourPosition: '最厚处轮廓位置',
   pointSpan: '点集跨度',
+  modGrade: '调制比等级',
 };

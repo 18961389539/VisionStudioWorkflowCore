@@ -38,12 +38,14 @@ public sealed partial class RuntimeDependencyManifestService
         var synchronizationGroupIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var deviceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var robotIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var filePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var datasets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var node in workflow.Nodes)
         {
             if (!registry.IsRegistered(node.Type)) continue;
             var registration = registry.Require(node.Type);
-            CollectNodeResources(node, registration.Catalog, cameraIds, synchronizationGroupIds, deviceIds, robotIds);
+            CollectNodeResources(node, registration.Catalog, cameraIds, synchronizationGroupIds, deviceIds, robotIds, filePaths, datasets);
         }
 
         if (synchronizationGroupIds.Count > 0 && synchronizationGroups is not null)
@@ -65,7 +67,11 @@ public sealed partial class RuntimeDependencyManifestService
         return new WorkflowRuntimeReferences(
             cameraIds.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
             deviceIds.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
-            robotIds.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray());
+            robotIds.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray())
+        {
+            Files = filePaths.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
+            Datasets = datasets.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray()
+        };
     }
 
     public async Task<RuntimeDependencyValidation> ValidateAsync(

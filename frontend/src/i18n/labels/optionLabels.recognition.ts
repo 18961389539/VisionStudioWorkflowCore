@@ -62,6 +62,12 @@ export const optionLabelsRecognition: Record<string, Record<string, Record<strin
       'C': 'C 级',
       'D': 'D 级',
     },
+    'symbolType': {
+      'auto': '自动识别',
+      'qr': 'QR Code（二维码）',
+      'dataMatrix': 'Data Matrix（数据矩阵码）',
+      'generic': '通用（不做 FPD）',
+    },
   },
   'recognition.ocr': {
     'binarize': {

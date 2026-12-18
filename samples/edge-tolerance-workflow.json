@@ -97,13 +97,13 @@
     },
     {
       "id": "gateFit",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": null,
       "position": {
         "x": 2260,
         "y": 180
       },
-      "parameters": {}
+      "parameters": { "mode": "boolean" }
     },
     {
       "id": "parallel",
@@ -141,13 +141,13 @@
     },
     {
       "id": "gateDeviation",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": null,
       "position": {
         "x": 3380,
         "y": 20
       },
-      "parameters": {}
+      "parameters": { "mode": "boolean" }
     },
     {
       "id": "tolerance",

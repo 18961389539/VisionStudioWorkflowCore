@@ -1,5 +1,8 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesWZ: Record<string, string> = {
+  walError: 'WAL 错误',
+  walPersisted: 'WAL 已持久化',
+  walSequence: 'WAL 序号',
   xWritten: 'X 已写入',
   workingProfileJson: '相机工作配置 JSON',
  yWritten: 'Y 已写入',

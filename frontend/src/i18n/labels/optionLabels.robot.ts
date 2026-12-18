@@ -1,5 +1,12 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const optionLabelsRobot: Record<string, Record<string, Record<string, string>>> = {
+  'robot.currentPose': {
+    'retryPolicy': {
+      'backoff': '退避',
+      'none': '无',
+      'once': '一次',
+    },
+  },
   'robot.executeTarget': {
     'action': {
       'Handshake': '工业握手',

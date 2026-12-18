@@ -21,6 +21,8 @@ export type CatalogLocaleData = {
   parameterLabels: Record<string, string>;
   optionLabels: Record<string, Record<string, Record<string, string>>>;
   variantLabels: Record<string, Record<string, Record<string, string>>>;
+  /** 万能算子下拉里重复项的后缀模板（{0}=标准节点名），如"（推荐 {0}）"。 */
+  preferredOptionSuffix: string;
 };
 
 let data: CatalogLocaleData | undefined;
@@ -118,9 +120,22 @@ export function localizeCatalog(items: NodeCatalogItem[], lang: Lang = 'zh'): No
       }])) } : {}),
       ...(parameter.group ? { group: parameterGroups[parameter.group] ?? parameter.group } : {}),
       description: parameterDescriptions[`${item.type}.${parameter.name}`] ?? parameter.description,
-      options: parameter.options?.map((option) => ({ ...option, label: optionLabels[item.type]?.[parameter.name]?.[option.value] ?? option.label }))
+      options: parameter.options?.map((option) => ({ ...option, label: withPreferredEntry(optionLabels[item.type]?.[parameter.name]?.[option.value], option.label) }))
     }))
   }));
+}
+
+/**
+ * 万能算子下拉里重复项的 "— prefer X" 后缀本地化：中文覆盖标签追加词表 preferredOptionSuffix，
+ * 无覆盖时保留英文原样（后端 Label 已带 prefer）。对照表只在后端 JlVisionPreferredEntries 一处，
+ * 前端不维护第二份算子清单。
+ */
+const preferredSuffixPattern = /— prefer ([a-z][a-zA-Z0-9.]*)$/;
+function withPreferredEntry(translated: string | undefined, backendLabel: string): string {
+  const label = translated ?? backendLabel;
+  const match = backendLabel.match(preferredSuffixPattern);
+  if (!match || label.includes(match[1])) return label;
+  return translated && data ? `${label}${data.preferredOptionSuffix.replace('{0}', match[1])}` : label;
 }
 
 export function localizePortName(name: string, lang: Lang = 'zh'): string {

@@ -18,9 +18,14 @@ namespace VisionStudio.Engine.Nodes;
 ///
 /// 先复位再计数，是为了让"复位后这一件"算作第 1 件，而不是第 0 件——这一步搞反会让
 /// 连续 NG 门限整体偏移一件，是最容易差一件的地方。
+///
+/// 持久化模式：
+/// - snapshot：宿主周期快照，存在未写盘窗口（可配 flushOnRunEnd 每次同步刷快照）；
+/// - wal：写前日志——先追加本次计数状态到 WAL 并刷盘，再更新内存，掉电窗口压到单次事件；
+/// - durable：逐事件 SQLite 事务，支持相同 eventId 去重与冲突检测（依赖稳定事件 ID）。
 /// </summary>
 public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRunCounterStore? durableStore = null,
-    IRunCounterSnapshotFlusher? snapshotFlusher = null)
+    IRunCounterSnapshotFlusher? snapshotFlusher = null, IRunCounterWal? wal = null)
     : IVisionNodeExecutor, IVisionNodeDefinitionValidator
 {
     public string Type => "value.counter";
@@ -42,8 +47,8 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
     private static string ReadDurability(NodeDefinition node)
     {
         var durability = node.GetString("durability", "snapshot").Trim().ToLowerInvariant();
-        if (durability is not ("snapshot" or "durable"))
-            throw new InvalidOperationException("value.counter durability must be snapshot or durable.");
+        if (durability is not ("snapshot" or "durable" or "wal"))
+            throw new InvalidOperationException("value.counter durability must be snapshot, durable or wal.");
         if (durability == "durable" && !node.GetString("scope", "workflow").Trim().Equals("workflow", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("value.counter durable mode requires workflow scope.");
         return durability;
@@ -90,6 +95,9 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
         RunCounterReading? before = null;
         var reused = false;
         long lastSnapshotCount = 0;
+        var walPersisted = true;
+        var walSequence = 0L;
+        string? walError = null;
         if (durability == "durable")
         {
             var eventId = context.Require<string>("eventId").Trim();
@@ -101,6 +109,50 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
             (reading, reused) = await target.ApplyAsync(
                 new DurableCounterEvent(context.WorkflowId, counterId, eventId, increment, passResult, reset, resetOnPass, resetOnFail, step, resetScope),
                 context.IsDebugRun, cancellationToken).ConfigureAwait(false);
+        }
+        else if (durability == "wal")
+        {
+            var scopeKey = scopeMode == "run" ? context.RunId ?? context.WorkflowScope : context.WorkflowScope;
+            if (string.IsNullOrWhiteSpace(scopeKey))
+                throw new InvalidOperationException(
+                    $"value.counter.scopeIdentityRequired: scope={scopeMode} needs a stable {(scopeMode == "run" ? "run or workflow" : "workflow")} identity from the host; refusing to share a process-local counter across workflows.");
+            var state = Store.GetOrAdd(scopeKey, counterId);
+            var target = wal;
+            lock (state)
+            {
+                before = new RunCounterReading(state.Count, state.Total, state.Pass, state.Fail);
+                lastSnapshotCount = state.LastSnapshotCount;
+                var candidate = before.Value.Apply(increment, passResult, reset, resetScope == "all");
+                if (context.IsDebugRun)
+                {
+                    // 调试运行只预览：不追加 WAL、不改内存状态，后续真实运行从原值继续。
+                    reading = candidate;
+                    walPersisted = false;
+                    walError = "debug-preview";
+                }
+                else
+                {
+                    if (target is null)
+                        throw new InvalidOperationException("value.counter durability=wal requires an IRunCounterWal host writer.");
+                    var append = target.Append(new RunCounterWalRecord(
+                        scopeKey, counterId, candidate.Count, candidate.Total, candidate.Pass, candidate.Fail, state.LastTouchedAt));
+                    if (append.Persisted)
+                    {
+                        walSequence = append.Sequence;
+                        state.LastWalSequence = append.Sequence;
+                    }
+                    else
+                    {
+                        walPersisted = false;
+                        walError = append.Error ?? "wal-append-failed";
+                        walSequence = state.LastWalSequence;
+                    }
+                    // 即使 WAL 追加失败也更新内存（计数是辅助信息，不能让产线停机），
+                    // 但通过 walPersisted=false/walError 显式暴露降级，而不是假装已持久化。
+                    (state.Count, state.Total, state.Pass, state.Fail) = candidate;
+                    reading = candidate;
+                }
+            }
         }
         else
         {
@@ -124,7 +176,7 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
 
         var snapshotPersisted = true;
         string? snapshotFlushError = null;
-        if (durability == "snapshot" && flushOnRunEnd && !context.IsDebugRun)
+        if (durability is "snapshot" or "wal" && flushOnRunEnd && !context.IsDebugRun)
         {
             if (snapshotFlusher is null)
                 throw new InvalidOperationException("value.counter flushOnRunEnd requires an IRunCounterSnapshotFlusher.");
@@ -144,6 +196,7 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
 
         var (count, total, passCount, failCount) = reading;
         var rate = total == 0 ? 0d : passCount / (double)total;
+        var preview = (durability is "durable" or "wal") && context.IsDebugRun;
         var diagnostics = CoordinateValidation.Diagnostics(
             Type, ("counterId", counterId), ("scope", scopeMode), ("count", count), ("total", total),
             ("passCount", passCount), ("failCount", failCount), ("rate", rate),
@@ -151,7 +204,8 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
             ("beforeReset", before), ("step", step), ("durability", durability), ("reused", reused),
             ("flushOnRunEnd", flushOnRunEnd), ("lastSnapshotCount", lastSnapshotCount),
             ("snapshotPersisted", snapshotPersisted), ("snapshotFlushError", snapshotFlushError),
-            ("preview", durability == "durable" && context.IsDebugRun));
+            ("walPersisted", walPersisted), ("walSequence", walSequence), ("walError", walError),
+            ("preview", preview));
 
         return new NodeExecutorResult(
             new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
@@ -164,6 +218,9 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
                 ["reused"] = VisionValue.Boolean(reused),
                 ["lastSnapshotCount"] = VisionValue.Integer(lastSnapshotCount),
                 ["snapshotPersisted"] = VisionValue.Boolean(snapshotPersisted),
+                ["walPersisted"] = VisionValue.Boolean(walPersisted),
+                ["walSequence"] = VisionValue.Integer(walSequence),
+                ["walError"] = VisionValue.String(walError ?? string.Empty),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>
@@ -174,7 +231,8 @@ public sealed class ValueCounterNode(IRunCounterStore? store = null, IDurableRun
                 ["step"] = step, ["durability"] = durability, ["reused"] = reused,
                 ["flushOnRunEnd"] = flushOnRunEnd, ["lastSnapshotCount"] = lastSnapshotCount,
                 ["snapshotPersisted"] = snapshotPersisted, ["snapshotFlushError"] = snapshotFlushError,
-                ["preview"] = durability == "durable" && context.IsDebugRun, ["diagnostics"] = diagnostics
+                ["walPersisted"] = walPersisted, ["walSequence"] = walSequence, ["walError"] = walError,
+                ["preview"] = preview, ["diagnostics"] = diagnostics
             });
     }
 }

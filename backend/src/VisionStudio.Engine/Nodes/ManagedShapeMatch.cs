@@ -89,7 +89,8 @@ internal static class ManagedShapeMatch
         }
 
         var edgeMask = EdgeMask(sceneEdges);
-        var dist = ChamferShapeMatching.DistanceTransform(edgeMask);
+        token.ThrowIfCancellationRequested();
+        var dist = ChamferShapeMatching.DistanceTransform(edgeMask, token);
         var angleMin = Math.Clamp(node.GetDouble("searchAngleStartDeg", -180), -180, 180);
         var angleMax = Math.Clamp(node.GetDouble("searchAngleEndDeg", 180), -180, 180);
         if (angleMin > angleMax) throw new InvalidOperationException("searchAngleStartDeg must be <= searchAngleEndDeg for managed chamfer matching.");
@@ -127,7 +128,7 @@ internal static class ManagedShapeMatch
             XldContourSnap: xldSnap);
 
         var suppressed = new List<ChamferShapeMatching.SuppressedHit>();
-        var hits = ChamferShapeMatching.Search(dist, model, options, edgeMask, gradX, gradY, suppressed);
+        var hits = ChamferShapeMatching.Search(dist, model, options, edgeMask, gradX, gradY, suppressed, token);
 
         var outputs = new Dictionary<string, VisionValue>
         {

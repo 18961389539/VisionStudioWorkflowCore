@@ -98,7 +98,8 @@ public sealed class MaskToVisionNodesTests
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new RegionFromMaskNode(), mask, Node()));
             Assert.Contains("1000000 run limit", error.Message);
             Assert.Contains("\"reason\":\"run-budget\"", error.Message);
-            Assert.Contains("\"runCount\":1000001", error.Message);
+            // 1000 条竖线 × 1001 行 = 1001000 条行程；预算失败报告总量而不是触发点。
+            Assert.Contains("\"runCount\":1001000", error.Message);
             Assert.Contains("\"runLimit\":1000000", error.Message);
         }
         else
@@ -261,6 +262,120 @@ public sealed class MaskToVisionNodesTests
         var badThreshold = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Run(executor, mask, Node(("maskMode", "probability"), ("probabilityThreshold", "1.01"))));
         Assert.Contains("probabilityThreshold", badThreshold.Message);
+    }
+
+    [Fact]
+    public async Task RegionFromMaskMinAreaFiltersSpeckleAndKeepsImageConsistent()
+    {
+        // 一个 12x12 方块 + 一个 2x2 噪点。
+        using var mask = Mask((64, 40, new Rect(4, 4, 12, 12)), (64, 40, new Rect(40, 30, 2, 2)));
+
+        var result = await Run(new RegionFromMaskNode(), mask, Node(("minArea", "10")));
+
+        Assert.Equal(1L, result.Outputs["count"].Require<long>("count"));
+        Assert.Equal(144L, result.Outputs["area"].Require<long>("area"));
+        Assert.False(result.Outputs["truncated"].Require<bool>("truncated"));
+        using var image = result.Outputs["image"].Require<VisionImage>("image");
+        // 输出掩码只渲染保留组件：噪点像素必须被抹掉，region/image/area 三者一致。
+        Assert.Equal((byte)255, image.Mat.At<byte>(8, 8));
+        Assert.Equal((byte)0, image.Mat.At<byte>(31, 41));
+    }
+
+    [Fact]
+    public async Task RegionFromMaskKeepLargestDropsOverflowAndReportsTruncation()
+    {
+        // 20x20 大块 + 10x10 小块；maxComponents=1 时只保留大块。
+        using var mask = Mask((64, 40, new Rect(4, 4, 20, 20)), (64, 40, new Rect(40, 20, 10, 10)));
+
+        var result = await Run(new RegionFromMaskNode(), mask,
+            Node(("maxComponents", "1"), ("overflowPolicy", "keepLargest")));
+
+        Assert.Equal(1L, result.Outputs["count"].Require<long>("count"));
+        Assert.Equal(400L, result.Outputs["area"].Require<long>("area"));
+        Assert.True(result.Outputs["truncated"].Require<bool>("truncated"));
+        Assert.Equal(1L, result.Outputs["droppedComponents"].Require<long>("droppedComponents"));
+        Assert.Equal(100L, result.Outputs["droppedPixels"].Require<long>("droppedPixels"));
+        using var image = result.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal((byte)255, image.Mat.At<byte>(10, 10));
+        Assert.Equal((byte)0, image.Mat.At<byte>(25, 45));
+    }
+
+    [Fact]
+    public async Task RegionFromMaskKeepLargestHonorsRunBudget()
+    {
+        // 两个 10x10 方块各 10 条行程（每行一条）；maxRuns=15 只装得下一个。
+        using var mask = Mask((64, 40, new Rect(4, 4, 10, 10)), (64, 40, new Rect(30, 20, 10, 10)));
+
+        var result = await Run(new RegionFromMaskNode(), mask,
+            Node(("maxRuns", "15"), ("overflowPolicy", "keepLargest")));
+
+        Assert.Equal(1L, result.Outputs["count"].Require<long>("count"));
+        Assert.True(result.Outputs["truncated"].Require<bool>("truncated"));
+        Assert.Equal(1L, result.Outputs["droppedComponents"].Require<long>("droppedComponents"));
+    }
+
+    [Fact]
+    public async Task RegionFromMaskFailPolicyUsesConfiguredLimit()
+    {
+        using var mask = Mask((64, 40, new Rect(4, 4, 10, 10)), (64, 40, new Rect(30, 20, 10, 10)));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new RegionFromMaskNode(), mask, Node(("maxComponents", "1"))));
+        Assert.Contains("the limit is 1", error.Message);
+        Assert.Contains("\"componentLimit\":1", error.Message);
+    }
+
+    [Fact]
+    public async Task ContourFromMaskKeepLargestDropsSmallestOnCountOverflow()
+    {
+        // 两个方块，maxContours=1：keepLargest 保留大面积的那条，丢弃另一条并报告。
+        using var mask = Mask((64, 40, new Rect(4, 4, 16, 16)), (64, 40, new Rect(40, 30, 4, 4)));
+
+        var result = await Run(new ContourFromMaskNode(), mask,
+            Node(("maxContours", "1"), ("overflowPolicy", "keepLargest")));
+
+        Assert.Equal(1L, result.Outputs["count"].Require<long>("count"));
+        Assert.True(result.Outputs["truncated"].Require<bool>("truncated"));
+        Assert.Equal(1L, result.Outputs["droppedContours"].Require<long>("droppedContours"));
+        var contour = Assert.Single(result.Outputs["contours"].Require<IReadOnlyList<VisionContour>>("contours"));
+        Assert.Equal(16, contour.BoundingBox.Width);
+    }
+
+    [Fact]
+    public async Task ContourFromMaskDecimateSubsamplesOversizedContours()
+    {
+        // 大圆周长约 600 点；maxPoints=100 + decimate 应均匀抽稀而不是失败。
+        using var mat = new Mat(240, 240, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Circle(mat, new Point(120, 120), 100, Scalar.All(255), -1);
+        using var mask = VisionImage.Own(mat.Clone());
+
+        var result = await Run(new ContourFromMaskNode(), mask,
+            Node(("maxPoints", "100"), ("overflowPolicy", "decimate")));
+
+        Assert.Equal(1L, result.Outputs["count"].Require<long>("count"));
+        Assert.True(result.Outputs["truncated"].Require<bool>("truncated"));
+        Assert.Equal(1L, result.Outputs["decimatedContours"].Require<long>("decimatedContours"));
+        Assert.Equal(0L, result.Outputs["droppedContours"].Require<long>("droppedContours"));
+        var contour = Assert.Single(result.Outputs["contours"].Require<IReadOnlyList<VisionContour>>("contours"));
+        Assert.Equal(100, contour.Points.Count);
+    }
+
+    [Fact]
+    public async Task ContourFromMaskKeepLargestDropsOverPointBudgetInsteadOfDecimating()
+    {
+        // keepLargest 对单轮廓点数超限是"整体丢弃"，不是抽稀。
+        using var mat = new Mat(240, 240, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Circle(mat, new Point(120, 120), 100, Scalar.All(255), -1);
+        Cv2.Rectangle(mat, new Rect(10, 10, 8, 8), Scalar.All(255), -1);
+        using var mask = VisionImage.Own(mat.Clone());
+
+        var result = await Run(new ContourFromMaskNode(), mask,
+            Node(("maxPoints", "50"), ("overflowPolicy", "keepLargest")));
+
+        Assert.Equal(1L, result.Outputs["count"].Require<long>("count"));
+        Assert.True(result.Outputs["truncated"].Require<bool>("truncated"));
+        Assert.Equal(1L, result.Outputs["droppedContours"].Require<long>("droppedContours"));
+        Assert.Equal(0L, result.Outputs["decimatedContours"].Require<long>("decimatedContours"));
     }
 
     // ===== 夹具 =====

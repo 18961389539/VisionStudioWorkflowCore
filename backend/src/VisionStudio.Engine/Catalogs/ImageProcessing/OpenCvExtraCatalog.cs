@@ -47,7 +47,8 @@ internal static class OpenCvExtraCatalog
                     VisibleWhen: new("mode", ["reference"]), Description: "Reference mode fails found=false when the fraction of ROI pixels outside every tolerance exceeds this value. Unknown colors remain label 0 and are never assigned to the dominant class."),
             ],
             "Cluster or classify colours in an 8-bit 1/3/4-channel image. cluster runs deterministic K-means on ROI pixels and emits a 1..N label map, class counts and dominant class; reference assigns pixels to configured colours within their tolerance and marks the rest as 0. Output image is a single-channel label map. Use ROI to exclude background. Failures: non-8-bit image, too few samples, empty reference list, duplicate names or invalid tolerances. algorithmBackend=opencv.",
-            "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
+            // 执行模式由 NodeExecutionModeCatalog 归类为 Pipeline（2026-12-18 纯计算迁移，原 2026-10-27 显式 WorkflowCore 声明随迁移移除）。
+            "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false, Deterministic: true),
             Actions: [], Frames: [new(NodeImageFramePolicy.PreserveInput)], RoiImageBindings: [new("roi", "image")]),
 
         new("image.denoise", "Non-Local Means Denoise", "Preprocess", [Exec, Image, Roi],
@@ -78,7 +79,8 @@ internal static class OpenCvExtraCatalog
                     Description: "When on, records before/after brightness, contrast, sharpness, noise sigma and saturation delta. Costs roughly two qualityMetrics runs, so keep it off in production loops."),
             ],
             "Fast non-local means denoising for low-light or high-gain images before measurement. Requires an 8-bit 1 or 3 channel image; 16-bit/float inputs must be converted first. ROI only replaces pixels inside the selection, leaving the rest of the image untouched. Failures: non-8-bit input, channel/mode mismatch, even window sizes, or out-of-range strengths. algorithmBackend=opencv.",
-            "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
+            // 执行模式由 NodeExecutionModeCatalog 归类为 Pipeline（2026-12-18 纯计算迁移，原 2026-10-27 显式 WorkflowCore 声明随迁移移除）。
+            "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false, Deterministic: true),
             Actions: [], Frames: [new(NodeImageFramePolicy.PreserveInput)], RoiImageBindings: [new("roi", "image")]),
 
         new("image.stitch", "Image Stitch", "Preprocess",
@@ -119,7 +121,9 @@ internal static class OpenCvExtraCatalog
                 new("cameraOrderMode", "Camera Order Mode", "text", "all", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
                 new("portPolicy", "Port Policy", "text", "reject", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
             "Stitch 2..8 overlapping 8-bit images into one panorama with OpenCV Stitcher (features, homography, bundle adjustment, seam and blend). Wire: image1..image8, or sourceMode=frameSet + frameSet (+ optional cameraOrder) for a synchronized capture. Inputs must share the same channel count. A stitch failure returns the OpenCV status in the error instead of a half-composed image. algorithmBackend=opencv.",
-            "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false, SupportsParallel: false, ExecutionMode: VisionExecutionMode.WorkflowCore),
+            // 执行模式由 NodeExecutionModeCatalog 归类为 Pipeline（2026-12-18 纯计算迁移，原 2026-10-27 显式 WorkflowCore 声明随迁移移除）。
+            // Deterministic=false 保持：pairDiagnosticBudgetMs 依赖墙钟决定诊断对内容，不进 flow.try 自动重试。
+            "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false, SupportsParallel: false),
             Actions: [], Frames: [new(NodeImageFramePolicy.NewSpatialFrame, InputPort: "image1", FrameLabel: "stitched frame")]),
 
         new("recognition.aruco", "ArUco Marker", "Recognition", [Exec, Image, new("calibrationJson", VisionDataType.String, Required: false)],
@@ -179,7 +183,8 @@ internal static class OpenCvExtraCatalog
                     { OverriddenByPorts = ["calibrationJson"] },
             ],
             "Detect ArUco/AprilTag markers and optionally solve their 3D pose. Outputs marker IDs, typed detections, corner JSON and, when calibrationJson is available, a marker-to-camera Transform3D plus poses JSON. Pose uses a pinhole Brown-Conrady model; fisheye and telecentric models are rejected because their Z interpretation differs. Failures: empty image, unknown dictionary, too many markers, invalid calibration JSON or pose-only parameters. algorithmBackend=opencv.",
-            "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: true, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
+            // 执行模式由 NodeExecutionModeCatalog 归类为 Pipeline（2026-12-18 纯计算迁移，原 2026-10-27 显式 WorkflowCore 声明随迁移移除）。
+            "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: true, Deterministic: true),
             Actions: [], Frames: [new(NodeImageFramePolicy.PreserveInput)], OutputFrames: [new(NodeOutputFrameSource.ImageInput, OutputPort: "detections", InputPort: "image")]),
 
         new("match.feature", "Feature Point Match", "Matching",
@@ -192,8 +197,9 @@ internal static class OpenCvExtraCatalog
                 new("pose", VisionDataType.Pose2D, Required: false), new("matchCount", VisionDataType.Integer),
                 new("inlierCount", VisionDataType.Integer), new("inlierRatio", VisionDataType.Double),
                 new("reprojErrorPx", VisionDataType.Double), new("templateKeypoints", VisionDataType.Integer),
-                new("sceneKeypoints", VisionDataType.Integer), new("transformJson", VisionDataType.String, Required: false),
+                new("sceneKeypoints", VisionDataType.Integer),                 new("transformJson", VisionDataType.String, Required: false),
                 new("inlierPoints", VisionDataType.PointList, Required: false), new("detections", VisionDataType.DetectionList, Required: false),
+                new("targetCount", VisionDataType.Integer, Required: false), new("targetsJson", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), Next
             ],
             [
@@ -242,8 +248,10 @@ internal static class OpenCvExtraCatalog
                     Description: "Lower accepted scale bound relative to the template. Results below it return found=false with reason=scale-out-of-range."),
                 new("scaleMaxPercent", "Maximum Scale", "number", 200, 10, 400, 1, Unit: "%", Group: "Gates",
                     Description: "Upper accepted scale bound relative to the template. Must be at least Minimum Scale."),
+                new("maxTargets", "Max Targets", "number", 1, 1, 20, 1, Group: "Matching",
+                    Description: "1 keeps the single-target behaviour. Above 1 a multi-hypothesis RANSAC loop extracts further consistent transforms after removing each target's inliers from the match pool. Targets are ordered by inlier count; x/y/pose/transformJson always describe the best target and targetsJson lists them all. For dense repeated textures or dozens of instances prefer match.shape.") { Integer = true },
             ],
-            "Descriptor-based alignment for the cases gray-edge shape match cannot hold: large rotation, noticeable scale change, weak edges with rich texture, or partial occlusion. SIFT/ORB keypoints are matched with KNN plus a Lowe ratio test, then RANSAC estimates the template-pixel to scene-pixel transform. Outputs the mapped template centre as x/y/pose plus angle (deg), scale, inlier statistics and a 3x3 transformJson that can feed jlvision.homMat. Insufficient matches return found=false with a reason in diagnostics instead of failing the run; configuration errors (no template descriptors, out-of-range parameters) fail hard. Single-target only, no rotation-trained multi-target search - use match.shape for that. algorithmBackend=opencv.",
+            "Descriptor-based alignment for the cases gray-edge shape match cannot hold: large rotation, noticeable scale change, weak edges with rich texture, or partial occlusion. SIFT/ORB keypoints are matched with KNN plus a Lowe ratio test, then RANSAC estimates the template-pixel to scene-pixel transform. Outputs the mapped template centre as x/y/pose plus angle (deg), scale, inlier statistics and a 3x3 transformJson that can feed jlvision.homMat. maxTargets>1 extracts multiple instances with iterative multi-hypothesis RANSAC and reports targetCount/targetsJson and one detection per target; the scalar geometry ports stay on the best target. Insufficient matches return found=false with a reason in diagnostics instead of failing the run; configuration errors (no template descriptors, out-of-range parameters) fail hard. For dense repeated textures or very high instance counts use match.shape with rotation training - this node is the fallback. algorithmBackend=opencv.",
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true, Deterministic: false, ExecutionMode: VisionExecutionMode.WorkflowCore),
             Actions: [], Frames: [new(NodeImageFramePolicy.PreserveInput)], RoiImageBindings: [new("roi", "image")])
     ];

@@ -243,9 +243,21 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
       "discard": "丢弃端部",
       "reflect": "端部镜像",
     },
+    "nominalForm": {
+      "none": "不扣除（按名义直线）",
+      "line": "拟合扣除直线",
+      "circle": "拟合扣除圆弧",
+      "spline": "拟合扣除三次样条",
+    },
     "reflectTruncationPolicy": {
       "report": "选项：Report",
       "fail": "选项：Fail",
+    },
+  },
+  "measure.gear": {
+    "helixHand": {
+      "right": "右旋",
+      "left": "左旋",
     },
   },
   'measure.regionIntensity': {

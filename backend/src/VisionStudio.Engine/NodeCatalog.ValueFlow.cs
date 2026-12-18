@@ -196,8 +196,20 @@ public static partial class BuiltInNodeCatalog
             "flow.if",
             "If",
             "Flow",
-            [ExecIn, new("value", VisionDataType.Double), new("previous", VisionDataType.Boolean, Required: false)],
-            [new("true", VisionDataType.Control), new("false", VisionDataType.Control), new("condition", VisionDataType.Boolean), new("value", VisionDataType.Double), new("margin", VisionDataType.Double), new("distanceToNearestBoundary", VisionDataType.Double, Required: false), new("diagnostics", VisionDataType.String)],
+            [ExecIn,
+                new("value", VisionDataType.Double, Required: false) { RequiredWhen = new("mode", ["threshold", "range"]) },
+                new("condition", VisionDataType.Boolean, Required: false) { RequiredWhen = new("mode", ["boolean"]) },
+                new("previous", VisionDataType.Boolean, Required: false)],
+            [new("true", VisionDataType.Control), new("false", VisionDataType.Control), new("condition", VisionDataType.Boolean),
+                new("value", VisionDataType.Double, Required: false) { RequiredWhen = new("mode", ["threshold", "range"]) },
+                new("margin", VisionDataType.Double, Required: false) { RequiredWhen = new("mode", ["threshold", "range"]) },
+                new("distanceToNearestBoundary", VisionDataType.Double, Required: false),
+                new("branch", VisionDataType.String, Required: false) { RequiredWhen = new("mode", ["boolean"]) },
+                new("branchId", VisionDataType.String, Required: false),
+                new("parentNodeId", VisionDataType.String, Required: false),
+                new("label", VisionDataType.String, Required: false) { RequiredWhen = new("mode", ["boolean"]) },
+                new("elapsedMs", VisionDataType.Double, Required: false),
+                new("diagnostics", VisionDataType.String)],
             [
                 new(
                     "operator",
@@ -218,18 +230,20 @@ public static partial class BuiltInNodeCatalog
                 new("mode", "Compare Mode", "select", "threshold", Group: "Condition", Options:
                 [
                     new("Threshold", "threshold"),
-                    new("Inside range", "range")
-                ], Description: "Threshold compares one value. Inside range checks a closed window and ignores the operator."),
+                    new("Inside range", "range"),
+                    new("Boolean condition", "boolean")
+                ], Description: "Threshold compares one value. Inside range checks a closed window and ignores the operator. Boolean condition branches on the condition input and ignores the numeric parameters."),
                 new("tolerance", "Tolerance", "number", 1e-9, 0, 1000000, 1e-9, Group: "Condition", Description: "Used only for == and != in threshold mode. Differences must be strictly less than this band; 0 requires exact equality.", VisibleWhen: new("mode", ["threshold"])) { VisibleWhenAll = [new("operator", ["==", "!="])] },
                 new("rangeMin", "Range Minimum", "number", 0, -99999999, 99999999, 1, Group: "Condition", Description: "Lower bound used only in range mode. Must not exceed Range Maximum.", VisibleWhen: new("mode", ["range"])),
                 new("rangeMax", "Range Maximum", "number", 100, -99999999, 99999999, 1, Group: "Condition", Description: "Upper bound used only in range mode.", VisibleWhen: new("mode", ["range"])),
                 new("includeMin", "Include Lower Bound", "boolean", true, Group: "Condition", Description: "true = value >= rangeMin; false = value > rangeMin.", VisibleWhen: new("mode", ["range"])),
                 new("includeMax", "Include Upper Bound", "boolean", true, Group: "Condition", Description: "true = value <= rangeMax; false = value < rangeMax.", VisibleWhen: new("mode", ["range"])),
-                new("hysteresis", "Hysteresis", "number", 0, 0, 1000000, 0.001, Group: "Hysteresis", Description: "Applied only when the previous condition input is connected. There is no memory across runs. 0 disables it.")
-            ,
-
+                new("hysteresis", "Hysteresis", "number", 0, 0, 1000000, 0.001, Group: "Hysteresis", Description: "Applied only when the previous condition input is connected. There is no memory across runs. 0 disables it.", VisibleWhen: new("mode", ["threshold", "range"])),
+                new("trueLabel", "True Branch Label", "text", "true", Group: "Condition", VisibleWhen: new("mode", ["boolean"]), Description: "Label recorded in diagnostics when the boolean condition is true. C0 control characters and DEL are always rejected."),
+                new("falseLabel", "False Branch Label", "text", "false", Group: "Condition", VisibleWhen: new("mode", ["boolean"]), Description: "Label recorded in diagnostics when the boolean condition is false. C0 control characters and DEL are always rejected."),
+                new("strictLabels", "Strict Labels", "boolean", true, Group: "Condition", VisibleWhen: new("mode", ["boolean"]), Description: "Reject blank or identical branch labels. C0 control characters and DEL are rejected regardless of this setting.")
                 ],
-            "Compare a number and branch true or false. Threshold mode keeps the original operators, with a configurable equality tolerance. Inside-range mode supports open/closed endpoints via includeMin/includeMax and reports distanceToNearestBoundary for process stability analysis. Hysteresis uses the optional previous condition and does not remember state across runs. Emits condition, echoed value, signed margin and JSON diagnostics.",
+            "Compare a number or branch on a Boolean condition, then take the true or false path. Threshold mode keeps the original operators, with a configurable equality tolerance. Inside-range mode supports open/closed endpoints via includeMin/includeMax and reports distanceToNearestBoundary for process stability analysis. Boolean condition mode reads the condition input, records branch/label/branchId/parentNodeId and rejects C0 control characters or DEL in branch labels; strictLabels additionally rejects blank or identical labels. Hysteresis uses the optional previous condition and does not remember state across runs. Emits condition, echoed value or branch metadata, signed margin and JSON diagnostics.",
             "builtin"),
         new(
             "flow.result",

@@ -62,6 +62,14 @@ public static partial class MetrologyModelEngine
             return Finish(request, model, [], issues, null, null, null);
         }
 
+        if (request.Require3D)
+        {
+            issues.Add(Issue("3d-chain-required", "error",
+                "require3D 需要接入点云/3D 标定链路；当前 measure.metrologyModel 只支持二维平面投影计量，拒绝以平面结果冒充三维结果。",
+                "model"));
+            return Finish(request, model, [], issues, null, null, null);
+        }
+
         var payload = ParsePayload(request.FeaturesJson, issues);
         var instances = ResolveInstances(model, payload, issues);
         var cache = ParseCache(request.CacheJson);
@@ -213,6 +221,17 @@ public static partial class MetrologyModelEngine
         var steps = outcomes.FirstOrDefault()?.Steps ?? StepIds.Select(id => Step(id, "skipped", "模型未执行。")).ToList();
         var graph = outcomes.Select(outcome => outcome.Graph).FirstOrDefault();
         var cache = BuildCache(outcomes);
+        // 投影口径必须随结果落盘：下游不能把平面投影值当作三坐标（CMM）三维计量。
+        var assumptions = new Dictionary<string, object?>
+        {
+            ["projectionAssumption"] = "2d-planar-projection",
+            ["spatialScope"] = "planar-projection",
+            ["cmmEquivalent"] = false,
+            ["threeDSupported"] = false,
+            ["threeDChainRequired"] = new[] { "pointCloud", "3dCalibration" },
+            ["require3D"] = request.Require3D,
+            ["note"] = "All dimensions, datums and GD&T values are evaluated on the 2D image plane. Cylindricity, flatness and total runout are planar projections and do not replace a CMM report."
+        };
         var document = new Dictionary<string, object?>
         {
             ["schemaVersion"] = SchemaVersion,
@@ -240,7 +259,13 @@ public static partial class MetrologyModelEngine
             ["compatibility"] = compatibility,
             ["spc"] = spc,
             ["replay"] = replay,
-            ["spatialScope"] = "planar"
+            ["spatialScope"] = "planar",
+            ["dimensionalScope"] = "2d-planar-projection",
+            ["projectionAssumption"] = "2d-planar-projection",
+            ["cmmEquivalent"] = false,
+            ["threeDSupported"] = false,
+            ["threeDChainRequired"] = new[] { "pointCloud", "3dCalibration" },
+            ["assumptions"] = assumptions
         };
 
         var reportJson = JsonSerializer.Serialize(document, JsonOptions);
@@ -259,8 +284,15 @@ public static partial class MetrologyModelEngine
             DiagnosticsJson = JsonSerializer.Serialize(new
             {
                 steps, issues, errorCodes = errors, graph, compatibility, replay,
-                spatialScope = "planar"
+                spatialScope = "planar",
+                dimensionalScope = "2d-planar-projection",
+                projectionAssumption = "2d-planar-projection",
+                cmmEquivalent = false,
+                threeDSupported = false,
+                threeDChainRequired = new[] { "pointCloud", "3dCalibration" },
+                assumptions
             }, JsonOptions),
+            AssumptionsJson = JsonSerializer.Serialize(assumptions, JsonOptions),
             SpcJson = JsonSerializer.Serialize(spc, JsonOptions),
             CacheJson = JsonSerializer.Serialize(cache, JsonOptions),
             Items = items,
@@ -426,6 +458,7 @@ public sealed class MetrologyEvaluationRequest
     public bool RequireQualityGate { get; init; } = true;
     public double MaxFitError { get; init; }
     public double MinSupportLength { get; init; }
+    public bool Require3D { get; init; }
     public IReadOnlyList<string>? ChangedFeatureIds { get; init; }
 }
 
@@ -438,6 +471,7 @@ public sealed class MetrologyEvaluationReport
     public int RemainingDegreesOfFreedom { get; init; } = 3;
     public bool ModelValid { get; init; }
     public string ReportJson { get; init; } = "{}";
+    public string AssumptionsJson { get; init; } = "{}";
     public string ItemsJson { get; init; } = "[]";
     public string CoordinateFrameJson { get; init; } = "null";
     public string DatumDiagnosticsJson { get; init; } = "{}";

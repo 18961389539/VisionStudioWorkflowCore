@@ -54,6 +54,11 @@ export const optionLabelsDevice: Record<string, Record<string, Record<string, st
       "lf": "LF 换行",
       "none": "无",
     },
+    "flowControl": {
+      "none": "无",
+      "xonxoff": "XON/XOFF 软件流控",
+      "rtscts": "RTS/CTS 硬件流控",
+    },
     "stopBits": {
       "one": "1 位",
       "onePointFive": "1.5 位",
@@ -73,6 +78,10 @@ export const optionLabelsDevice: Record<string, Record<string, Record<string, st
     },
   },
   "device.tcpRequest": {
+    "connectionMode": {
+      "perRequest": "单次请求（默认）",
+      "persistent": "长连接池",
+    },
     "payloadEncoding": {
       "hex": "十六进制",
       "text": "文本（UTF-8）",
@@ -150,7 +159,19 @@ export const optionLabelsDevice: Record<string, Record<string, Record<string, st
       'Rising': '上升沿',
     },
   },
+  'device.readTag': {
+    'retryPolicy': {
+      'backoff': '退避',
+      'none': '无',
+      'once': '一次',
+    },
+  },
   'device.writeTag': {
+    'retryPolicy': {
+      'backoff': '退避',
+      'none': '无',
+      'once': '一次',
+    },
     'valueType': {
       'Boolean': '布尔值',
       'Double': '双精度',
@@ -163,6 +184,11 @@ export const optionLabelsDevice: Record<string, Record<string, Record<string, st
       'fail': '报错并拒绝整次写入',
       'skip': '跳过该坐标',
       'zero': '显式写入零',
+    },
+    'retryPolicy': {
+      'backoff': '退避',
+      'none': '无',
+      'once': '一次',
     },
   },
 };

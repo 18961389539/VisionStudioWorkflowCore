@@ -33,6 +33,8 @@ export const parameterDescriptions: Record<string, string> = {
   'robot.currentPose.maxDataAgeMs': '描述符/位姿时间戳缺失、超前或超过该毫秒数时失败；0 关闭年龄门限，但仍校验时间戳有效。',
   'robot.currentPose.maxPoseAgeMs': '位姿快照的独立年龄门限；0 继承 Max Data Age。握手新鲜度单独检查。',
   'robot.currentPose.maxHandshakeAgeMs': '握手信号的独立年龄门限；0 继承 Max Data Age。多次读取间指令号与握手时间戳不得倒退。',
+  'robot.currentPose.timeoutMs': '读取机器人位姿的总超时时间（毫秒，含重试）。',
+  'robot.currentPose.retryPolicy': '读取机器人位姿时遇到瞬时适配器连接/读取故障的重试策略。',
   'robot.currentPose.requireInPosition': '机器人未上报 InPosition 时节点失败。',
   'robot.currentPose.requireNoError': '机器人上报握手/设备错误时节点失败。',
   'robot.j4TcpCompensation.tcpOffsetX': 'TCP 相对 J4 回转中心的 X 偏置。',

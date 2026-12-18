@@ -165,10 +165,10 @@ public static class WorkflowExecutionEndpoints
             using var lease = await production.AcquireRunLeaseAsync(runId, request.Workflow, $"Cannot debug-run workflow '{request.Workflow.Id}'", ct);
             // A02：进入所有权环境——节点真实派发边界据此校验租约代次（失去所有权的旧执行被拒绝）。
             using var commandScope = DeviceCommandOwnership.Enter(lease);
-            // N01/N06：展开执行计划后判定副作用；纯计算调试不登记动作意图。
+            // N01/N06：展开执行计划后判定副作用；纯计算或全 Dry-Run 调试不登记动作意图。
             var effectiveWorkflow = (await modules.ExpandAsync(request.Workflow, ct)).Workflow;
             await dependencies.ValidateCalibrationBindingsAsync(effectiveWorkflow, ct);
-            var hasSideEffects = DeviceSideEffectClassifier.HasDeviceSideEffects(effectiveWorkflow, nodes);
+            var hasSideEffects = DeviceSideEffectClassifier.HasDeviceSideEffects(effectiveWorkflow, options, nodes);
             using var actionIntent = hasSideEffects
                 ? await auth.BeginWorkflowIntentAsync("workflow.run.debug", effectiveWorkflow, runId, ct)
                 : null;

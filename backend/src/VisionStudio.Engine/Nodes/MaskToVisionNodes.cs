@@ -15,6 +15,28 @@ internal sealed class RegionMaskResourceException : InvalidOperationException
     public RegionMaskResourceException(object diagnostics, string message) : base(message) => Diagnostics = diagnostics;
 }
 
+/// <summary>连通域预算与溢出策略（region.fromMask，2026-12-18 · 改进建议"掩码预算可配"）。</summary>
+internal sealed record MaskComponentBudget(int MaxComponents, long MaxRuns, double MinAreaPixels, string OverflowPolicy)
+{
+    public const string PolicyFail = "fail";
+    public const string PolicyKeepLargest = "keepLargest";
+
+    public static MaskComponentBudget Default { get; } =
+        new(VisionRegion.MaxComponents, VisionRegion.MaxRuns, 0, PolicyFail);
+}
+
+/// <summary>连通域构建结果：保留部分 + 过滤/截断统计。</summary>
+internal sealed record MaskComponentBuild(
+    List<VisionRegionComponent> Components,
+    long PixelCount,
+    int CandidateCount,
+    int FilteredComponents,
+    int DroppedComponents,
+    long DroppedPixels)
+{
+    public bool Truncated => DroppedComponents > 0;
+}
+
 /// <summary>
 /// 掩码 → 区域（region.fromMask，2026-10-26 · 缺口分析 P1-17）。
 ///
@@ -24,6 +46,11 @@ internal sealed class RegionMaskResourceException : InvalidOperationException
 /// - `invert` 取反（深色缺陷掩码、反相输出的模型）；
 /// - 输出区域按 **8 邻域连通域** 拆成多个 component，与 native region 的语义一致，
 ///   下游 region.properties / region.filter 的连通域计数才有意义。
+///
+/// 预算与溢出（2026-12-18）：`minArea` 先滤噪点，`maxComponents`/`maxRuns` 可在硬上限
+/// （VisionRegion 10000 / 1000000）内收紧；`overflowPolicy=fail`（默认）保持原子失败，
+/// `keepLargest` 按面积从大到小保留组件直到预算装下，被丢弃的组件连像素一起从输出掩码里抹掉，
+/// 保证 region / image / area 三者一致（truncated=true + droppedComponents/droppedPixels 报告损耗）。
 /// </summary>
 public sealed class RegionFromMaskNode : IVisionNodeExecutor
 {
@@ -45,18 +72,20 @@ public sealed class RegionFromMaskNode : IVisionNodeExecutor
             throw new InvalidOperationException(
                 $"region.fromMask.pixelBudgetExceeded: mask is {binary.Width}x{binary.Height} ({(long)binary.Width * binary.Height} px), above maxPixels={maxPixels}; the label image would be allocated before the component budget is checked.");
 
-        List<VisionRegionComponent> components;
-        long pixelCount;
+        var budget = ReadBudget(node);
+        MaskComponentBuild build;
         try
         {
-            (components, pixelCount) = BuildComponents(binary, cancellationToken, threshold: mask.Value);
+            build = BuildComponentsBudgeted(binary, cancellationToken, threshold: mask.Value, budget: budget);
         }
         catch (RegionMaskResourceException ex)
         {
             throw new InvalidOperationException("region.fromMask resource budget failure: " + ex.Message + " " + JsonSerializer.Serialize(ex.Diagnostics), ex);
         }
-        var region = new VisionRegion(binary.Width, binary.Height, components);
-        var image = VisionImage.Own(binary.Clone());
+        var region = new VisionRegion(binary.Width, binary.Height, build.Components);
+        // 输出掩码从保留组件的行程渲染，minArea/溢出丢弃的组件不会出现在 image 里，
+        // region / image / area 三者口径一致。
+        var image = VisionImage.Own(RenderComponents(binary.Width, binary.Height, build.Components));
         return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
         {
             var diagnostics = CoordinateValidation.Diagnostics(
@@ -66,118 +95,254 @@ public sealed class RegionFromMaskNode : IVisionNodeExecutor
                 ("invert", mask.Invert),
                 ("width", binary.Width),
                 ("height", binary.Height),
-                ("componentCount", components.Count),
-                ("pixelCount", pixelCount));
+                ("componentCount", build.Components.Count),
+                ("pixelCount", build.PixelCount),
+                ("candidateCount", build.CandidateCount),
+                ("filteredComponents", build.FilteredComponents),
+                ("droppedComponents", build.DroppedComponents),
+                ("droppedPixels", build.DroppedPixels),
+                ("truncated", build.Truncated),
+                ("overflowPolicy", budget.OverflowPolicy),
+                ("maxComponents", budget.MaxComponents),
+                ("maxRuns", budget.MaxRuns),
+                ("minArea", budget.MinAreaPixels));
             return new NodeExecutorResult(
                 new Dictionary<string, VisionValue>
                 {
                     ["region"] = VisionValue.Region(region),
                     ["image"] = VisionValue.Image(image),
-                    ["count"] = VisionValue.Integer(components.Count),
-                    ["area"] = VisionValue.Integer(pixelCount),
-                    ["found"] = VisionValue.Boolean(components.Count > 0),
+                    ["count"] = VisionValue.Integer(build.Components.Count),
+                    ["area"] = VisionValue.Integer(build.PixelCount),
+                    ["found"] = VisionValue.Boolean(build.Components.Count > 0),
+                    ["truncated"] = VisionValue.Boolean(build.Truncated),
+                    ["droppedComponents"] = VisionValue.Integer(build.DroppedComponents),
+                    ["droppedPixels"] = VisionValue.Integer(build.DroppedPixels),
                     ["diagnostics"] = VisionValue.String(diagnostics)
                 },
                 new Dictionary<string, object?>
                 {
-                    ["componentCount"] = components.Count,
-                    ["pixelCount"] = pixelCount,
+                    ["componentCount"] = build.Components.Count,
+                    ["pixelCount"] = build.PixelCount,
                     ["maskMode"] = mask.Mode,
                     ["threshold"] = mask.Value,
                     ["invert"] = mask.Invert,
+                    ["overflowPolicy"] = budget.OverflowPolicy,
+                    ["truncated"] = build.Truncated,
+                    ["droppedComponents"] = build.DroppedComponents,
+                    ["droppedPixels"] = build.DroppedPixels,
                     ["diagnostics"] = diagnostics
                 });
         }, cancellationToken));
     }
 
+    private static MaskComponentBudget ReadBudget(NodeDefinition node)
+    {
+        var maxComponents = node.GetInt("maxComponents", VisionRegion.MaxComponents);
+        if (maxComponents is < 1 or > VisionRegion.MaxComponents)
+            throw new InvalidOperationException($"region.fromMask maxComponents must be within 1..{VisionRegion.MaxComponents}.");
+        var maxRuns = node.GetInt("maxRuns", VisionRegion.MaxRuns);
+        if (maxRuns is < 1 or > VisionRegion.MaxRuns)
+            throw new InvalidOperationException($"region.fromMask maxRuns must be within 1..{VisionRegion.MaxRuns}.");
+        var minArea = node.GetDouble("minArea", 0);
+        if (!double.IsFinite(minArea) || minArea < 0)
+            throw new InvalidOperationException("region.fromMask minArea must be finite and >= 0.");
+        var overflowPolicy = node.GetString("overflowPolicy", MaskComponentBudget.PolicyFail).Trim().ToLowerInvariant() switch
+        {
+            "fail" => MaskComponentBudget.PolicyFail,
+            "keeplargest" => MaskComponentBudget.PolicyKeepLargest,
+            _ => throw new InvalidOperationException("region.fromMask overflowPolicy must be fail or keepLargest.")
+        };
+        return new MaskComponentBudget(maxComponents, maxRuns, minArea, overflowPolicy);
+    }
+
+    /// <summary>从保留组件的行程渲染 0/255 输出掩码，保证与 region 内容逐像素一致。</summary>
+    private static Mat RenderComponents(int width, int height, IReadOnlyList<VisionRegionComponent> components)
+    {
+        var mat = new Mat(height, width, MatType.CV_8UC1, Scalar.All(0));
+        foreach (var component in components)
+        foreach (var run in component.Runs)
+        {
+            var length = run.EndColumn - run.StartColumn + 1;
+            using var span = new Mat(mat, new Rect(run.StartColumn, run.Row, length, 1));
+            span.SetTo(Scalar.All(255));
+        }
+        return mat;
+    }
+
     /// <summary>
-    /// 按 8 邻域连通域生成 Region 行程：每个连通域一个 component。
-    /// 单遍扫描 + 按标签累积行程，避免把"多块缺陷"合并成一整块。
+    /// 兼容入口：其余节点（region/contour 链路）沿用硬上限 + 原子失败，不关心丢弃统计。
     /// </summary>
     internal static (List<VisionRegionComponent> Components, long PixelCount) BuildComponents(Mat binary, CancellationToken cancellationToken,
         PixelConnectivity connectivity = PixelConnectivity.Connectivity8, double threshold = 1)
     {
+        var build = BuildComponentsBudgeted(binary, cancellationToken, connectivity, threshold);
+        return (build.Components, build.PixelCount);
+    }
+
+    /// <summary>
+    /// 按 8 邻域连通域生成 Region 行程：每个连通域一个 component。
+    /// 两遍扫描：第一遍只累计每个标签的像素面积与行程数（不存储行程），让 minArea 过滤与
+    /// 溢出策略在全局视角下决策；第二遍只为最终保留的标签收集行程。
+    /// 输出组件按标签顺序排列，保证同一掩码两次运行得到相同的 component 顺序。
+    /// </summary>
+    internal static MaskComponentBuild BuildComponentsBudgeted(Mat binary, CancellationToken cancellationToken,
+        PixelConnectivity connectivity = PixelConnectivity.Connectivity8, double threshold = 1,
+        MaskComponentBudget? budget = null)
+    {
+        budget ??= MaskComponentBudget.Default;
         using var labels = new Mat();
         var labelCount = Cv2.ConnectedComponents(binary, labels, connectivity, MatType.CV_32S);
-        if (labelCount - 1 > VisionRegion.MaxComponents)
+        // 标签数爆炸（每像素一个标签）时按标签分配统计数组会先于任何预算检查耗尽内存；
+        // 1_000_000 个连通域已远超 VisionRegion.MaxComponents，此处只做内存护栏。
+        if (labelCount - 1 > 1_000_000)
         {
             var sample = FirstForeground(labels);
             var diagnostics = new
             {
                 node = "region.fromMask", reason = "component-budget", componentCount = labelCount - 1,
-                componentLimit = VisionRegion.MaxComponents, runCount = 0, runLimit = VisionRegion.MaxRuns,
+                componentLimit = budget.MaxComponents, runCount = 0L, runLimit = budget.MaxRuns,
                 threshold, sample
             };
             throw new RegionMaskResourceException(diagnostics,
-                $"region.fromMask found {labelCount - 1} components; the limit is {VisionRegion.MaxComponents}. Reduce mask noise before conversion. component budget exceeded; Sample={sample}.");
+                $"region.fromMask found {labelCount - 1} components; the mask is too fragmented to rank (hard guard 1000000). Reduce mask noise before conversion. component budget exceeded; Sample={sample}.");
         }
-        var runsByLabel = new Dictionary<int, List<VisionRegionRun>>(labelCount);
+
         var width = labels.Width;
         var height = labels.Height;
-        long pixelCount = 0;
-        var runCount = 0;
-
-        void AddRun(int label, int row, int start, int end)
+        var areas = new int[labelCount];
+        var runCounts = new int[labelCount];
+        ScanRuns(labels, width, height, cancellationToken, (label, _, start, end) =>
         {
-            if (++runCount > VisionRegion.MaxRuns)
+            areas[label] += end - start + 1;
+            runCounts[label]++;
+        });
+
+        // minArea 先滤噪点：被滤掉的组件不进预算记账，也不进输出。
+        var candidates = new List<int>(labelCount);
+        var filteredComponents = 0;
+        for (var label = 1; label < labelCount; label++)
+        {
+            if (areas[label] == 0) continue;
+            if (areas[label] < budget.MinAreaPixels) { filteredComponents++; continue; }
+            candidates.Add(label);
+        }
+        long candidateRuns = 0;
+        foreach (var label in candidates) candidateRuns += runCounts[label];
+
+        HashSet<int> keptSet;
+        var droppedComponents = 0;
+        long droppedPixels = 0;
+        if (budget.OverflowPolicy == MaskComponentBudget.PolicyFail)
+        {
+            if (candidates.Count > budget.MaxComponents)
             {
+                var sample = FirstForeground(labels);
                 var diagnostics = new
                 {
-                    node = "region.fromMask", reason = "run-budget", componentCount = labelCount - 1,
-                    componentLimit = VisionRegion.MaxComponents, runCount, runLimit = VisionRegion.MaxRuns,
-                    threshold, sample = new { x = start, y = row, label }
+                    node = "region.fromMask", reason = "component-budget", componentCount = candidates.Count,
+                    componentLimit = budget.MaxComponents, runCount = 0L, runLimit = budget.MaxRuns,
+                    threshold, sample
                 };
                 throw new RegionMaskResourceException(diagnostics,
-                    $"region.fromMask exceeded the {VisionRegion.MaxRuns} run limit. Simplify the mask before conversion. x={start},y={row},label={label}; componentCount={labelCount - 1}.");
+                    $"region.fromMask found {candidates.Count} components; the limit is {budget.MaxComponents}. Reduce mask noise before conversion. component budget exceeded; Sample={sample}.");
             }
-            if (!runsByLabel.TryGetValue(label, out var runs))
-                runsByLabel[label] = runs = [];
+            if (candidateRuns > budget.MaxRuns)
+            {
+                var sample = FirstForeground(labels);
+                var diagnostics = new
+                {
+                    node = "region.fromMask", reason = "run-budget", componentCount = candidates.Count,
+                    componentLimit = budget.MaxComponents, runCount = candidateRuns, runLimit = (long)budget.MaxRuns,
+                    threshold, sample
+                };
+                throw new RegionMaskResourceException(diagnostics,
+                    $"region.fromMask exceeded the {budget.MaxRuns} run limit. Simplify the mask before conversion. runCount={candidateRuns}; componentCount={candidates.Count}.");
+            }
+            keptSet = [.. candidates];
+        }
+        else
+        {
+            // keepLargest：按面积从大到小贪心保留，直到组件数与行程数都装得下；其余整体丢弃。
+            keptSet = [];
+            long keptRuns = 0;
+            foreach (var label in candidates.OrderByDescending(candidate => areas[candidate]).ThenBy(candidate => candidate))
+            {
+                if (keptSet.Count < budget.MaxComponents && keptRuns + runCounts[label] <= budget.MaxRuns)
+                {
+                    keptSet.Add(label);
+                    keptRuns += runCounts[label];
+                    continue;
+                }
+                if (keptSet.Count == 0 && runCounts[label] > budget.MaxRuns)
+                {
+                    var sample = FirstForeground(labels);
+                    var diagnostics = new
+                    {
+                        node = "region.fromMask", reason = "run-budget", componentCount = candidates.Count,
+                        componentLimit = budget.MaxComponents, runCount = (long)runCounts[label], runLimit = (long)budget.MaxRuns,
+                        threshold, sample
+                    };
+                    throw new RegionMaskResourceException(diagnostics,
+                        $"region.fromMask largest component alone has {runCounts[label]} runs which exceeds maxRuns={budget.MaxRuns}; no component can be kept. Simplify the mask.");
+                }
+                droppedComponents++;
+                droppedPixels += areas[label];
+            }
+        }
+
+        var runsByLabel = new Dictionary<int, List<VisionRegionRun>>(keptSet.Count);
+        long pixelCount = 0;
+        ScanRuns(labels, width, height, cancellationToken, (label, row, start, end) =>
+        {
+            if (!keptSet.Contains(label)) return;
+            if (!runsByLabel.TryGetValue(label, out var runs)) runsByLabel[label] = runs = [];
             runs.Add(new VisionRegionRun(row, start, end));
             pixelCount += end - start + 1;
-        }
+        });
 
-        if (width > 0 && height > 0)
-        {
-            var rowBuffer = ArrayPool<int>.Shared.Rent(width);
-            try
-            {
-                for (var y = 0; y < height; y++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    Marshal.Copy(labels.Ptr(y), rowBuffer, 0, width);
-                    var runStart = -1;
-                    var runLabel = 0;
-                    for (var x = 0; x < width; x++)
-                    {
-                        var label = rowBuffer[x];
-                        if (label == runLabel)
-                        {
-                            if (label != 0 && runStart < 0) runStart = x;
-                            continue;
-                        }
-
-                        // 标签切换：先收束上一段行程。
-                        if (runLabel != 0 && runStart >= 0)
-                            AddRun(runLabel, y, runStart, x - 1);
-                        runLabel = label;
-                        runStart = label == 0 ? -1 : x;
-                    }
-
-                    if (runLabel != 0 && runStart >= 0)
-                        AddRun(runLabel, y, runStart, width - 1);
-                }
-            }
-            finally
-            {
-                ArrayPool<int>.Shared.Return(rowBuffer);
-            }
-        }
-
-        // 按标签顺序输出，保证同一掩码两次运行得到相同的 component 顺序。
         var components = runsByLabel.OrderBy(pair => pair.Key)
             .Select(pair => new VisionRegionComponent(pair.Value))
             .ToList();
-        return (components, pixelCount);
+        return new MaskComponentBuild(components, pixelCount, candidates.Count, filteredComponents, droppedComponents, droppedPixels);
+    }
+
+    /// <summary>逐行扫描标签图，对每个非零行程回调 (label, row, start, endInclusive)。</summary>
+    private static void ScanRuns(Mat labels, int width, int height, CancellationToken cancellationToken, Action<int, int, int, int> onRun)
+    {
+        if (width <= 0 || height <= 0) return;
+        var rowBuffer = ArrayPool<int>.Shared.Rent(width);
+        try
+        {
+            for (var y = 0; y < height; y++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Marshal.Copy(labels.Ptr(y), rowBuffer, 0, width);
+                var runStart = -1;
+                var runLabel = 0;
+                for (var x = 0; x < width; x++)
+                {
+                    var label = rowBuffer[x];
+                    if (label == runLabel)
+                    {
+                        if (label != 0 && runStart < 0) runStart = x;
+                        continue;
+                    }
+
+                    // 标签切换：先收束上一段行程。
+                    if (runLabel != 0 && runStart >= 0)
+                        onRun(runLabel, y, runStart, x - 1);
+                    runLabel = label;
+                    runStart = label == 0 ? -1 : x;
+                }
+
+                if (runLabel != 0 && runStart >= 0)
+                    onRun(runLabel, y, runStart, width - 1);
+            }
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(rowBuffer);
+        }
     }
 
     private static object FirstForeground(Mat labels)
@@ -198,11 +363,18 @@ public sealed class RegionFromMaskNode : IVisionNodeExecutor
 /// 语义：
 /// - `threshold`/`invert` 与 region.fromMask 完全一致（同一条掩码两个出口，参数不该有两套解释）；
 /// - `retrieval=external` 只取外轮廓（测量常用）；`all` 保留孔洞层级，ParentIndex 指向输出了的父轮廓；
-/// - `minArea` 过滤噪点轮廓，`maxContours`/`maxPoints` 是预算上限（超限明确失败而不是静默截断）。
+/// - `minArea` 过滤噪点轮廓，`maxContours`/`maxPoints`/`maxTotalPoints` 是预算上限；
+/// - `overflowPolicy`（2026-12-18）：`fail`（默认）超限明确失败而不是静默截断；
+///   `keepLargest` 按面积从小到大丢弃轮廓直到预算装下；`decimate` 对单轮廓点数超限均匀抽稀
+///   （保留首末点），轮廓数/总点数仍超限时再按面积截断。丢弃与抽稀都显式计数输出。
 /// </summary>
 public sealed class ContourFromMaskNode : IVisionNodeExecutor
 {
     public string Type => "contour.fromMask";
+
+    private const string PolicyFail = "fail";
+    private const string PolicyKeepLargest = "keepLargest";
+    private const string PolicyDecimate = "decimate";
 
     private static void ValidateMask(Mat source, MaskThreshold mask, CancellationToken cancellationToken)
     {
@@ -261,25 +433,67 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
         var maxTotalPoints = node.GetInt("maxTotalPoints", 2000000);
         if (maxTotalPoints is < 1000 or > 50000000)
             throw new InvalidOperationException("contour.fromMask maxTotalPoints must be within 1000..50000000.");
+        var overflowPolicy = node.GetString("overflowPolicy", PolicyFail).Trim().ToLowerInvariant() switch
+        {
+            "fail" => PolicyFail,
+            "keeplargest" => PolicyKeepLargest,
+            "decimate" => PolicyDecimate,
+            _ => throw new InvalidOperationException("contour.fromMask overflowPolicy must be fail, keepLargest or decimate.")
+        };
 
         Cv2.FindContours(binary, out Point[][] contours, out HierarchyIndex[] hierarchy, retrieval, approximation);
-        var kept = new List<(int Original, double Area)>();
+        var candidates = new List<(int Original, double Area)>();
         for (var index = 0; index < contours.Length; index++)
         {
             var area = Cv2.ContourArea(contours[index]);
             if (area < minArea) continue;
-            kept.Add((index, area));
+            candidates.Add((index, area));
         }
-        // totalPoints 只统计通过 minArea 的保留候选；超预算在托管轮廓构造前原子失败。
-        var totalPoints = kept.Sum(item => (long)contours[item.Original].Length);
-        if (kept.Count > maxContours)
-            throw new InvalidOperationException($"contour.fromMask stage=contour-count: contourCount={kept.Count}, maxContours={maxContours}; no partial contours were emitted. Raise maxContours or tighten minArea={minArea}.");
-        if (totalPoints > maxTotalPoints)
-            throw new InvalidOperationException($"contour.fromMask stage=total-point-budget: contourCount={kept.Count}, totalPoints={totalPoints}, maxTotalPoints={maxTotalPoints}; no partial contours were emitted. Tighten minArea, simplify the mask, or raise maxTotalPoints.");
-        if (kept.Any(item => contours[item.Original].Length > maxPoints))
-            throw new InvalidOperationException($"contour.fromMask stage=point-count: contourCount={kept.Count}, totalPoints={totalPoints}, maxPoints={maxPoints}; no partial contours were emitted. Increase maxPoints or simplify the mask.");
 
-        var outputIndexByOriginal = kept
+        // 总点数只统计通过 minArea 的候选；emitLength 记录每条轮廓最终进入输出的点数。
+        static long EmittedPoints(Point[][] contours, int original, bool decimated, int maxPoints)
+        {
+            var length = contours[original].Length;
+            return decimated ? Math.Min(length, maxPoints) : length;
+        }
+
+        var decimatedOriginals = new HashSet<int>();
+        var droppedOriginals = new HashSet<int>();
+        List<(int Original, double Area)> active = candidates;
+        long totalPoints = candidates.Sum(item => (long)contours[item.Original].Length);
+
+        if (overflowPolicy == PolicyFail)
+        {
+            if (candidates.Count > maxContours)
+                throw new InvalidOperationException($"contour.fromMask stage=contour-count: contourCount={candidates.Count}, maxContours={maxContours}; no partial contours were emitted. Raise maxContours or tighten minArea={minArea}.");
+            if (totalPoints > maxTotalPoints)
+                throw new InvalidOperationException($"contour.fromMask stage=total-point-budget: contourCount={candidates.Count}, totalPoints={totalPoints}, maxTotalPoints={maxTotalPoints}; no partial contours were emitted. Tighten minArea, simplify the mask, or raise maxTotalPoints.");
+            if (candidates.Any(item => contours[item.Original].Length > maxPoints))
+                throw new InvalidOperationException($"contour.fromMask stage=point-count: contourCount={candidates.Count}, totalPoints={totalPoints}, maxPoints={maxPoints}; no partial contours were emitted. Increase maxPoints or simplify the mask.");
+        }
+        else
+        {
+            // 单轮廓点数超限：decimate 均匀抽稀（保留首末点），keepLargest 直接丢弃。
+            foreach (var item in candidates)
+            {
+                if (contours[item.Original].Length <= maxPoints) continue;
+                if (overflowPolicy == PolicyDecimate) decimatedOriginals.Add(item.Original);
+                else droppedOriginals.Add(item.Original);
+            }
+            active = candidates.Where(item => !droppedOriginals.Contains(item.Original)).ToList();
+            totalPoints = active.Sum(item => EmittedPoints(contours, item.Original, decimatedOriginals.Contains(item.Original), maxPoints));
+
+            // 轮廓数 / 总点数仍超限：按面积从小到大丢弃（"按面积截断"）。
+            foreach (var item in active.OrderBy(item => item.Area).ThenBy(item => item.Original))
+            {
+                if (active.Count <= maxContours && totalPoints <= maxTotalPoints) break;
+                active.Remove(item);
+                droppedOriginals.Add(item.Original);
+                totalPoints -= EmittedPoints(contours, item.Original, decimatedOriginals.Contains(item.Original), maxPoints);
+            }
+        }
+
+        var outputIndexByOriginal = active
             .Select((item, position) => (item.Original, position))
             .ToDictionary(pair => pair.Original, pair => pair.position);
         var depths = Enumerable.Repeat(-1, hierarchy.Length).ToArray();
@@ -297,18 +511,21 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
             return depths[index];
         }
 
-        var results = new List<VisionContour>(kept.Count);
-        foreach (var (original, _) in kept)
+        var results = new List<VisionContour>(active.Count);
+        foreach (var (original, _) in active)
         {
             var points = contours[original];
-            if (points.Length > maxPoints)
+            if (points.Length > maxPoints && overflowPolicy == PolicyFail)
                 throw new InvalidOperationException($"contour.fromMask contour {original} has {points.Length} points which exceeds maxPoints={maxPoints}.");
             var parent = hierarchy.Length > original ? hierarchy[original].Parent : -1;
+            // 父轮廓被溢出策略丢弃时，保留下来的孔洞退化为无父（-1），层级信息在 diagnostics 的 dropped 计数里可追溯。
             var parentIndex = parent >= 0 && outputIndexByOriginal.TryGetValue(parent, out var mapped) ? mapped : -1;
             var isHole = hierarchy.Length > original && Depth(original) % 2 == 1;
             results.Add(ContourNodesHelper.ToContour(points, results.Count, parentIndex, isHole, maxPoints));
         }
 
+        var emittedTotalPoints = active.Sum(item => EmittedPoints(contours, item.Original, decimatedOriginals.Contains(item.Original), maxPoints));
+        var truncated = droppedOriginals.Count > 0 || decimatedOriginals.Count > 0;
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
             ("maskMode", mask.Mode),
@@ -317,14 +534,22 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
             ("retrieval", retrieval == RetrievalModes.External ? "external" : "all"),
             ("approximation", approximation == ContourApproximationModes.ApproxSimple ? "simple" : "none"),
             ("contourCount", results.Count),
-            ("totalPoints", totalPoints),("maxContours",maxContours),("maxPoints",maxPoints),("maxTotalPoints",maxTotalPoints),("failurePolicy","atomic; no partial contours"),
-            ("totalPointsRule","counts kept candidates passing minArea"),("minArea", minArea));
+            ("totalPoints", emittedTotalPoints), ("maxContours", maxContours), ("maxPoints", maxPoints), ("maxTotalPoints", maxTotalPoints),
+            ("failurePolicy", overflowPolicy == PolicyFail ? "atomic; no partial contours" : overflowPolicy),
+            ("overflowPolicy", overflowPolicy),
+            ("droppedContours", droppedOriginals.Count),
+            ("decimatedContours", decimatedOriginals.Count),
+            ("truncated", truncated),
+            ("totalPointsRule", "counts emitted points after minArea and overflow policy"), ("minArea", minArea));
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["contours"] = VisionValue.Contours(results),
                 ["count"] = VisionValue.Integer(results.Count),
                 ["found"] = VisionValue.Boolean(results.Count > 0),
+                ["truncated"] = VisionValue.Boolean(truncated),
+                ["droppedContours"] = VisionValue.Integer(droppedOriginals.Count),
+                ["decimatedContours"] = VisionValue.Integer(decimatedOriginals.Count),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>
@@ -334,6 +559,10 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
                 ["threshold"] = mask.Value,
                 ["invert"] = mask.Invert,
                 ["minArea"] = minArea,
+                ["overflowPolicy"] = overflowPolicy,
+                ["truncated"] = truncated,
+                ["droppedContours"] = droppedOriginals.Count,
+                ["decimatedContours"] = decimatedOriginals.Count,
                 ["diagnostics"] = diagnostics
             }));
     }

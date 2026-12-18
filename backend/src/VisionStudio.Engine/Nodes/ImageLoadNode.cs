@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
+using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
 
 namespace VisionStudio.Engine.Nodes;
@@ -24,8 +25,11 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
 {
     public string Type => "image.load";
 
-    private static readonly string[] DefaultExtensions = [".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff"];
+    private static readonly string[] DefaultExtensions = [".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff", ".dng"];
     private static readonly HashSet<string> SupportedExtensionSet = new(DefaultExtensions, StringComparer.OrdinalIgnoreCase);
+    // 视频只在 file 模式按帧序列加载（2026-12-18）：sequence/index 选帧，目录/清单模式不枚举视频。
+    private static readonly string[] VideoExtensions = [".mp4", ".avi", ".mov", ".mkv", ".m4v", ".wmv", ".webm"];
+    private static readonly HashSet<string> VideoExtensionSet = new(VideoExtensions, StringComparer.OrdinalIgnoreCase);
 
     public async ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
@@ -43,7 +47,7 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
         var maxMegabytes = ProtocolFraming.RequireRange(node.GetInt("maxMegabytes", 64), 1, 4096, "image.load maxMegabytes");
         var maxPixels = ProtocolFraming.RequireRange(node.GetInt("maxPixels", 64_000_000), 1000, 200_000_000, "image.load maxPixels");
         var recursive = node.GetBool("recursive", false);
-        var allowedExtensions = ParseAllowedExtensions(node.GetString("allowedExtensions", ".png,.bmp,.jpg,.jpeg,.tif,.tiff"));
+        var allowedExtensions = ParseAllowedExtensions(node.GetString("allowedExtensions", ".png,.bmp,.jpg,.jpeg,.tif,.tiff,.dng"));
         var allowedExtensionSet = new HashSet<string>(allowedExtensions, StringComparer.OrdinalIgnoreCase);
         var mode = node.GetString("pathMode", "auto").Trim().ToLowerInvariant();
         if (mode is not ("auto" or "file" or "directory" or "manifest"))
@@ -144,9 +148,10 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
                 throw new FileNotFoundException($"image.load file was not found: '{requested}'.", resolvedRoot);
             if (captureManifest)
                 throw new InvalidOperationException("image.load requires a directory to capture a replay manifest.");
-            if (!IsImageFile(resolvedRoot))
-                throw new InvalidOperationException($"image.load only reads {string.Join(", ", DefaultExtensions)}; got '{Path.GetFileName(resolvedRoot)}'.");
-            if (requestedIndex != 0)
+            if (!IsImageFile(resolvedRoot) && !IsVideoFile(resolvedRoot))
+                throw new InvalidOperationException(
+                    $"image.load only reads {string.Join(", ", DefaultExtensions)} and video ({string.Join(", ", VideoExtensions)}); got '{Path.GetFileName(resolvedRoot)}'.");
+            if (requestedIndex != 0 && !IsVideoFile(resolvedRoot))
                 throw new InvalidOperationException($"image.load file mode reads a single image; sequence/index must be 0 but was {requestedIndex}.");
             frameCount = 1;
             effectiveIndex = 0;
@@ -181,10 +186,49 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
         var extension = Path.GetExtension(fullPath).ToLowerInvariant();
         if (pageIndex > 0 && extension is not (".tiff" or ".tif"))
             throw new InvalidOperationException($"image.load pageIndex > 0 requires a TIFF file. Got '{Path.GetFileName(fullPath)}'.");
+        var isVideo = IsVideoFile(fullPath);
+        if (isVideo && manifestEntry is not null)
+            throw new InvalidOperationException("image.load video files are not supported in manifest mode; load the video in file mode and select frames with sequence/index.");
 
         Mat mat;
-        int? exifOrientationTag;
-        if (manifestEntry is not null || pageIndex > 0)
+        int? exifOrientationTag = null;
+        double? videoFps = null;
+        if (isVideo)
+        {
+            // 视频帧序列（2026-12-18）：Cv2.VideoCapture 流式解码，sequence/index 选帧，indexPolicy 适用。
+            // 容器不解出整文件，故不套 maxMegabytes（像素预算在解码帧上执行）。
+            using var capture = new VideoCapture(fullPath);
+            if (!capture.IsOpened())
+                throw new InvalidDataException($"image.load could not open video '{Path.GetFileName(fullPath)}'; the container or codec may be unsupported.");
+            var totalFrames = (int)capture.Get(VideoCaptureProperties.FrameCount);
+            if (totalFrames <= 0)
+                throw new InvalidOperationException($"image.load video '{Path.GetFileName(fullPath)}' does not report a frame count; indexed frame access is unavailable.");
+            videoFps = capture.Get(VideoCaptureProperties.Fps);
+            frameCount = totalFrames;
+            effectiveIndex = indexPolicy switch
+            {
+                "fail" => requestedIndex < totalFrames
+                    ? requestedIndex
+                    : throw new InvalidOperationException($"image.load index {requestedIndex} is out of range: '{Path.GetFileName(fullPath)}' has {totalFrames} frames."),
+                "wrap" => requestedIndex % totalFrames,
+                _ => throw new InvalidOperationException("image.load indexPolicy must be fail or wrap.")
+            };
+            capture.Set(VideoCaptureProperties.PosFrames, effectiveIndex);
+            using var frame = new Mat();
+            if (!capture.Read(frame) || frame.Empty())
+                throw new InvalidDataException($"image.load could not decode frame {effectiveIndex} of '{Path.GetFileName(fullPath)}'.");
+            EnsurePixelBudget(frame.Cols, frame.Rows, maxPixels, fullPath);
+            if (colorModeText == "gray")
+            {
+                mat = new Mat();
+                Cv2.CvtColor(frame, mat, ColorConversionCodes.BGR2GRAY);
+            }
+            else
+            {
+                mat = frame.Clone();
+            }
+        }
+        else if (manifestEntry is not null || pageIndex > 0 || extension == ".dng")
         {
             await using var input = OpenBounded(fullPath, maxMegabytes);
             var length = input.Length;
@@ -210,7 +254,17 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
                     EnsurePixelBudget(headerWidth, headerHeight, maxPixels, fullPath);
             }
             exifOrientationTag = ImageExifOrientation.Read(bytes, extension);
-            mat = Cv2.ImDecode(bytes, decodeMode);
+            // DNG（2026-12-18）：OpenCV 解不了 CFA 马赛克，走基础 TIFF-CFA 解码 + 双线性去马赛克。
+            mat = extension == ".dng"
+                ? DngRawDecoder.DecodeBgr(bytes, maxPixels: maxPixels)
+                : Cv2.ImDecode(bytes, decodeMode);
+            if (extension == ".dng" && !mat.Empty() && colorModeText == "gray")
+            {
+                var gray = new Mat();
+                Cv2.CvtColor(mat, gray, ColorConversionCodes.BGR2GRAY);
+                mat.Dispose();
+                mat = gray;
+            }
             if (applyExifOrientation && !mat.Empty() && exifOrientationTag is > 1)
                 mat = ImageExifOrientation.ApplyOrientation(mat, exifOrientationTag.Value);
         }
@@ -256,7 +310,9 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
                 ("width", image.Width),
                 ("height", image.Height),
                 ("channels", image.Mat.Channels()),
-                ("bitDepth", BitDepth(image.Mat.Depth())));
+                ("bitDepth", BitDepth(image.Mat.Depth())),
+                ("decoder", isVideo ? "video-frame" : extension == ".dng" ? "dng-demosaic" : "imdecode"),
+                ("videoFps", videoFps));
             var outputs = new Dictionary<string, VisionValue>
             {
                     ["image"] = VisionValue.Image(image),
@@ -295,12 +351,15 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
                     ["pageIndex"] = pageIndex,
                     ["size"] = $"{image.Width}x{image.Height}",
                     ["channels"] = image.Mat.Channels(),
+                    ["videoFps"] = videoFps,
                     ["diagnostics"] = diagnostics
                 });
         }, cancellationToken);
     }
 
     internal static bool IsImageFile(string path) => SupportedExtensionSet.Contains(Path.GetExtension(path));
+
+    internal static bool IsVideoFile(string path) => VideoExtensionSet.Contains(Path.GetExtension(path));
 
     private static string[] ParseAllowedExtensions(string value)
     {

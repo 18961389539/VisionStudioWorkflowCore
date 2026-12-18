@@ -183,6 +183,41 @@ public sealed class FeatureMatchNodeTests
         Assert.Contains("positive templateAssetVersion", unpinned.Message);
     }
 
+    [Fact]
+    public async Task MultiTargetExtractsTwoInstances()
+    {
+        using var pattern = TexturedPattern();
+        using var scene = TwoInstanceScene(pattern);
+        var result = await Run(new FeatureMatchNode(), scene, pattern,
+            """{"maxTargets":2,"minInliers":6}""");
+        using var output = result.Outputs["image"].Require<VisionImage>("image");
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"), Diagnostics(result));
+        Assert.Equal(2L, result.Outputs["targetCount"].Require<long>("targetCount"));
+        var targets = JsonDocument.Parse(result.Outputs["targetsJson"].Require<string>("targetsJson"));
+        Assert.Equal(2, targets.RootElement.GetArrayLength());
+        var detections = result.Outputs["detections"].Require<IReadOnlyList<VisionDetection>>("detections");
+        Assert.Equal(2, detections.Count);
+
+        var centres = targets.RootElement.EnumerateArray()
+            .Select(target => target.GetProperty("x").GetDouble()).OrderBy(x => x).ToArray();
+        Assert.InRange(centres[0], 150, 190);
+        Assert.InRange(centres[1], 400, 440);
+    }
+
+    [Fact]
+    public async Task MaxTargetsOneKeepsSingleTargetBehaviour()
+    {
+        using var pattern = TexturedPattern();
+        using var scene = TwoInstanceScene(pattern);
+        var result = await Run(new FeatureMatchNode(), scene, pattern, """{"minInliers":6}""");
+        using var output = result.Outputs["image"].Require<VisionImage>("image");
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"), Diagnostics(result));
+        Assert.Equal(1L, result.Outputs["targetCount"].Require<long>("targetCount"));
+        Assert.Single(result.Outputs["detections"].Require<IReadOnlyList<VisionDetection>>("detections"));
+    }
+
     private sealed class TemplateSource(byte[]? bytes) : IModelAssetSource
     {
         public int Reads { get; private set; }
@@ -263,4 +298,30 @@ public sealed class FeatureMatchNodeTests
     private static Point2d Apply(Mat matrix, Point2d point) => new(
         matrix.At<double>(0, 0) * point.X + matrix.At<double>(0, 1) * point.Y + matrix.At<double>(0, 2),
         matrix.At<double>(1, 0) * point.X + matrix.At<double>(1, 1) * point.Y + matrix.At<double>(1, 2));
+
+    /// <summary>把模板旋转+缩放后贴进场景（45 背景之外的像素才算内容），供多目标拼合。</summary>
+    private static void Paste(Mat scene, Mat pattern, double angleDeg, double scale, double centreX, double centreY)
+    {
+        using var matrix = Cv2.GetRotationMatrix2D(
+            new Point2f(pattern.Width / 2f, pattern.Height / 2f), angleDeg, scale);
+        var mapped = Apply(matrix, new Point2d(pattern.Width / 2.0, pattern.Height / 2.0));
+        matrix.Set(0, 2, matrix.At<double>(0, 2) + (centreX - mapped.X));
+        matrix.Set(1, 2, matrix.At<double>(1, 2) + (centreY - mapped.Y));
+        using var warped = new Mat();
+        Cv2.WarpAffine(pattern, warped, matrix, scene.Size(), InterpolationFlags.Linear,
+            BorderTypes.Constant, new Scalar(45));
+        using var background = new Mat();
+        Cv2.InRange(warped, Scalar.All(44.5), Scalar.All(45.5), background);
+        Cv2.BitwiseNot(background, background);
+        warped.CopyTo(scene, background);
+    }
+
+    /// <summary>两个不同角度/缩放/位置的实例。</summary>
+    private static Mat TwoInstanceScene(Mat pattern)
+    {
+        var scene = new Mat(640, 640, MatType.CV_8UC1, Scalar.All(45));
+        Paste(scene, pattern, 15, 1.1, 170, 160);
+        Paste(scene, pattern, -25, 1.25, 420, 430);
+        return scene;
+    }
 }

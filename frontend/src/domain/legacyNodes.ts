@@ -8,14 +8,22 @@
  * 使节点仍能编辑与运行。与后端 NodeTypeMigration 保持一致。
  *
  * 少数规则需要「取值映射」而不是单纯补参数：image.grayscale 的 mode 决定 image.channel 的 channel。
+ * 合并后输入端口改名的规则（geometry.intersection 的 lineA/lineB → line/line2）通过
+ * inputPortRenames 声明，migrateWorkflowEdges 在调用方提供旧类型表时同步改写目标端口。
  */
 interface NodeTypeMigrationRule {
   type: string;
   parameters?: Readonly<Record<string, unknown>>;
   /** 旧参数 → 新参数的取值映射；映射成功时旧键被删除。 */
   remap?: { from: string; to: string; values: Readonly<Record<string, string>> };
-  /** 按旧参数取值选择目标类型；分支参数在迁移后删除，因为新节点不再声明它。 */
-  branch?: { parameter: string; targets: Readonly<Record<string, string>>; fallback: string };
+  /**
+   * 按旧参数取值选择目标类型。fallback 缺省 = 部分分流（生成器拆分）：取值不在 targets 里时
+   * 节点保持原类型不迁移。removeParameter=false = 分流后保留分支参数（新节点仍声明它，
+   * 如 imageGen 的 operator 下拉）；dxf/worldPlane 的新节点不再声明 operator，默认删除。
+   */
+  branch?: { parameter: string; targets: Readonly<Record<string, string>>; fallback?: string; removeParameter?: boolean };
+  /** 旧输入端口 → 规范输入端口（合并后端口改名，数据类型不变）。 */
+  inputPortRenames?: Readonly<Record<string, string>>;
 }
 
 const nodeTypeMigrations: Readonly<Record<string, NodeTypeMigrationRule>> = {
@@ -28,6 +36,12 @@ const nodeTypeMigrations: Readonly<Record<string, NodeTypeMigrationRule>> = {
   'region.fromthreshold': { type: 'region.fromRange', parameters: { mode: 'gray' } },
   'region.fromcolorrange': { type: 'region.fromRange', parameters: { mode: 'color' } },
   'measure.perpendicularity': { type: 'measure.parallelism', parameters: { mode: 'perpendicular' } },
+  'geometry.intersection': {
+    type: 'geometry.intersections',
+    parameters: { operator: 'line' },
+    inputPortRenames: { linea: 'line', lineb: 'line2' }
+  },
+  'flow.ifboolean': { type: 'flow.if', parameters: { mode: 'boolean' } },
   'image.threshold.adaptive': { type: 'image.threshold', parameters: { mode: 'adaptive' } },
   'image.threshold.otsu': { type: 'image.threshold', parameters: { mode: 'otsu' } },
   'text.match': { type: 'text.validate' },
@@ -54,6 +68,40 @@ const nodeTypeMigrations: Readonly<Record<string, NodeTypeMigrationRule>> = {
       parameter: 'operator',
       targets: { map: 'jlvision.worldPlaneMap', applymap: 'jlvision.worldPlaneApply', contour: 'jlvision.worldPlaneContour' },
       fallback: 'jlvision.worldPlaneDirect'
+    }
+  },
+  // 生成器拆分（P2）：部分分流，operator 保留（imageGen/regionGen/contourGen 仍用它选算子）。
+  'jlvision.imageop': {
+    type: 'jlvision.imageOp',
+    branch: {
+      parameter: 'operator',
+      targets: { genimagegrayramp: 'jlvision.imageGen', genimagesurfacefirstorder: 'jlvision.imageGen', genimagesurfacesecondorder: 'jlvision.imageGen' },
+      removeParameter: false
+    }
+  },
+  'jlvision.regionop': {
+    type: 'jlvision.regionOp',
+    branch: {
+      parameter: 'operator',
+      targets: {
+        genrectangle2: 'jlvision.regionGen', genellipse: 'jlvision.regionGen', gencirclesector: 'jlvision.regionGen',
+        genregionline: 'jlvision.regionGen', genregionpolygon: 'jlvision.regionGen', gencheckerregion: 'jlvision.regionGen',
+        genrandomregion: 'jlvision.regionGen', genstructelements: 'jlvision.regionGen', genemptyregion: 'jlvision.regionGen',
+        genellipsesector: 'jlvision.regionGen', gengridregion: 'jlvision.regionGen', genrandomregions: 'jlvision.regionGen',
+        genregionhline: 'jlvision.regionGen', genregionpoints: 'jlvision.regionGen'
+      },
+      removeParameter: false
+    }
+  },
+  'jlvision.contourop': {
+    type: 'jlvision.contourOp',
+    branch: {
+      parameter: 'operator',
+      targets: {
+        gencircle: 'jlvision.contourGen', genellipse: 'jlvision.contourGen', genrectangle2: 'jlvision.contourGen',
+        gencross: 'jlvision.contourGen', gencontourpolygonroundedxld: 'jlvision.contourGen'
+      },
+      removeParameter: false
     }
   }
 };
@@ -87,8 +135,17 @@ export function migrateNodeType(
   if (rule.branch) {
     const raw = merged[rule.branch.parameter];
     const key = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-    targetType = rule.branch.targets[key] ?? rule.branch.fallback;
-    delete merged[rule.branch.parameter];
+    const hit = rule.branch.targets[key];
+    if (hit) {
+      targetType = hit;
+      if (rule.branch.removeParameter !== false) delete merged[rule.branch.parameter];
+    } else if (rule.branch.fallback !== undefined) {
+      targetType = rule.branch.fallback;
+      if (rule.branch.removeParameter !== false) delete merged[rule.branch.parameter];
+    } else {
+      // 部分分流（生成器拆分）：取值不在分流表里，节点保持原类型与参数。
+      return { type, parameters: merged };
+    }
   }
 
   for (const [key, value] of Object.entries(rule.parameters ?? {})) {
@@ -111,6 +168,18 @@ const removedPlaneOutputs: Readonly<Record<string, ReadonlySet<string>>> = {
   'jlvision.worldplanecontour': new Set(['image', 'maprows', 'mapcolumns', 'mapinfo', 'validmask', 'validpixelcount', 'invalidpixelcount'])
 };
 
+/** 生成器拆分（P2）：生成器节点没有数据输入口，旧万能节点时代连进来的输入边在迁移后剪掉。 */
+const removedGeneratorInputs: Readonly<Record<string, ReadonlySet<string>>> = {
+  'jlvision.imagegen': new Set(['image', 'image2', 'image3']),
+  'jlvision.regiongen': new Set(['region', 'region2', 'image']),
+  'jlvision.contourgen': new Set(['contour', 'contour2', 'region'])
+};
+
+/** imageGen 不输出 transform（生成器没有空间变换）：旧生成器节点从 transform 连出的边剪掉。 */
+const removedGeneratorOutputs: Readonly<Record<string, ReadonlySet<string>>> = {
+  'jlvision.imagegen': new Set(['transform'])
+};
+
 const legacyPlaneMapPorts = new Set(['maprows', 'mapcolumns', 'mapinfo']);
 
 /** 迁移后端口收缩的旧连线：旧 dxf 与 worldPlane 拆分后不再存在的端口。 */
@@ -123,7 +192,9 @@ export function isEdgeRemovedByMigration(
   return (targetType === 'jlvision.dxfimport' && edge.targetPort.toLowerCase() === 'contours')
     || (sourceType === 'jlvision.dxfexport' && edge.sourcePort.toLowerCase() === 'importsummary')
     || Boolean(removedPlaneInputs[targetType]?.has(edge.targetPort.toLowerCase()))
-    || Boolean(removedPlaneOutputs[sourceType]?.has(edge.sourcePort.toLowerCase()));
+    || Boolean(removedPlaneOutputs[sourceType]?.has(edge.sourcePort.toLowerCase()))
+    || Boolean(removedGeneratorInputs[targetType]?.has(edge.targetPort.toLowerCase()))
+    || Boolean(removedGeneratorOutputs[sourceType]?.has(edge.sourcePort.toLowerCase()));
 }
 
 /**
@@ -132,11 +203,15 @@ export function isEdgeRemovedByMigration(
  */
 export function migrateWorkflowEdges<T extends {
   id: string; sourceNodeId: string; sourcePort: string; targetNodeId: string; targetPort: string;
-}>(edges: readonly T[], nodeTypes: ReadonlyMap<string, string>): T[] {
+}>(edges: readonly T[], nodeTypes: ReadonlyMap<string, string>, legacyTypes?: ReadonlyMap<string, string>): T[] {
   const kept: T[] = [];
   const collapsed = new Set<string>();
   for (const edge of edges) {
-    if (!isEdgeRemovedByMigration(edge, nodeTypes)) { kept.push(edge); continue; }
+    if (!isEdgeRemovedByMigration(edge, nodeTypes)) {
+      const renamed = renamedTargetPort(edge, legacyTypes);
+      kept.push(renamed === edge.targetPort ? edge : { ...edge, targetPort: renamed });
+      continue;
+    }
     const targetType = nodeTypes.get(edge.targetNodeId)?.toLowerCase();
     const sourceType = nodeTypes.get(edge.sourceNodeId)?.toLowerCase();
     if (targetType === 'jlvision.worldplaneapply' && legacyPlaneMapPorts.has(edge.targetPort.toLowerCase())
@@ -146,4 +221,15 @@ export function migrateWorkflowEdges<T extends {
     }
   }
   return kept;
+}
+
+/** 合并后输入端口改名的旧边（例如 geometry.intersection 的 lineA/lineB → line/line2）。 */
+function renamedTargetPort(
+  edge: { targetNodeId: string; targetPort: string },
+  legacyTypes: ReadonlyMap<string, string> | undefined
+): string {
+  if (!legacyTypes) return edge.targetPort;
+  const legacyType = legacyTypes.get(edge.targetNodeId)?.toLowerCase();
+  const renames = legacyType ? nodeTypeMigrations[legacyType]?.inputPortRenames : undefined;
+  return renames?.[edge.targetPort.toLowerCase()] ?? edge.targetPort;
 }

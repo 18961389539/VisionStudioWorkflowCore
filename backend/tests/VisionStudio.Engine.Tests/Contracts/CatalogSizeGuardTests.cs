@@ -20,8 +20,10 @@ public sealed class CatalogSizeGuardTests
     /// 合并重复节点是有意的目录缩减时，在同一次提交里下调此常量，并在提交说明里写清合并映射。
     /// 2026-12-17：contour.repair / contour.mergeLinear / contour.mergeCircular 合并为 contour.merge，下调至 257。
     /// 2026-12-17：image.bilateral 合并为 image.filter(method=bilateral)，下调至 256。
+    /// 2026-12-17：geometry.intersection 合并为 geometry.intersections(operator=line)，
+    /// flow.ifBoolean 合并为 flow.if(mode=boolean)，下调至 259。
     /// </summary>
-    private const int MinimumNodeCount = 256;
+    private const int MinimumNodeCount = 259;
 
     [Fact]
     public void BuiltInCatalog_DoesNotShrinkBelowTheRecordedFloor()

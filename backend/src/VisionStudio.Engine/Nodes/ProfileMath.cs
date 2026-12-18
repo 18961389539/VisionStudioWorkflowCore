@@ -8,7 +8,7 @@ namespace VisionStudio.Engine.Nodes;
 /// 刻意不依赖 JLVision 原生调用：曲率/滤波/粗糙度都是**逐样本**运算，一个轮廓几千点，
 /// 每点一次原生拟合会把单节点耗时推到秒级；这里是纯托管实现，行为可预测、可单测。
 /// </summary>
-internal static class ProfileMath
+internal static partial class ProfileMath
 {
     /// <summary>等弧长重采样；closed 时首尾相连。budget 超限直接失败，不静默截断。</summary>
     public static VisionPoint2D[] Resample(VisionPoint2D[] points, bool closed, double step, int budget)

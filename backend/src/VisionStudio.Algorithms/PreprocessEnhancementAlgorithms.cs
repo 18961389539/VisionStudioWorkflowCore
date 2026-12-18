@@ -134,10 +134,49 @@ internal static class PreprocessEnhancementAlgorithms
         Mat source, bool color, double h, double hColor, int templateWindowSize, int searchWindowSize,
         Rect? filterRegion, CancellationToken cancellationToken)
     {
-        if (filterRegion is { } bounds && bounds.Width > 0 && bounds.Height > 0
-            && (bounds.Width < source.Width || bounds.Height < source.Height))
+        var region = filterRegion is { } bounds && bounds.Width > 0 && bounds.Height > 0
+            ? bounds
+            : new Rect(0, 0, source.Width, source.Height);
+        var isSubRegion = region.X > 0 || region.Y > 0 || region.Width < source.Width || region.Height < source.Height;
+
+        // 大图按精确 NLM 依赖半径分条带处理，条带之间检查取消令牌，避免单次 C++ 调用长期阻塞超时。
+        const int StripHeight = 256;
+        const int TiledPixelThreshold = 262_144;
+        if (region.Height > StripHeight && (long)region.Width * region.Height > TiledPixelThreshold)
         {
-            using var input = new Mat(source, bounds);
+            var halo = (searchWindowSize - 1) / 2 + (templateWindowSize - 1) / 2;
+            var output = source.Clone();
+            try
+            {
+                for (var y = region.Y; y < region.Bottom; y += StripHeight)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var stripEnd = Math.Min(region.Bottom, y + StripHeight);
+                    var padTop = Math.Max(0, y - halo);
+                    var padBottom = Math.Min(source.Height, stripEnd + halo);
+                    var paddedRect = new Rect(region.X, padTop, region.Width, padBottom - padTop);
+                    using var inputStrip = new Mat(source, paddedRect);
+                    using var filteredStrip = new Mat();
+                    if (color)
+                        Cv2.FastNlMeansDenoisingColored(inputStrip, filteredStrip, (float)h, (float)hColor, templateWindowSize, searchWindowSize);
+                    else
+                        Cv2.FastNlMeansDenoising(inputStrip, filteredStrip, (float)h, templateWindowSize, searchWindowSize);
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    var localY = y - padTop;
+                    var copyHeight = stripEnd - y;
+                    using var validSlice = new Mat(filteredStrip, new Rect(0, localY, region.Width, copyHeight));
+                    using var dstSlice = new Mat(output, new Rect(region.X, y, region.Width, copyHeight));
+                    validSlice.CopyTo(dstSlice);
+                }
+                return output;
+            }
+            catch { output.Dispose(); throw; }
+        }
+
+        if (isSubRegion)
+        {
+            using var input = new Mat(source, region);
             using var filtered = new Mat();
             if (color)
                 Cv2.FastNlMeansDenoisingColored(input, filtered, (float)h, (float)hColor, templateWindowSize, searchWindowSize);
@@ -147,7 +186,7 @@ internal static class PreprocessEnhancementAlgorithms
             var output = source.Clone();
             try
             {
-                using var outputView = new Mat(output, bounds);
+                using var outputView = new Mat(output, region);
                 filtered.CopyTo(outputView);
                 cancellationToken.ThrowIfCancellationRequested();
                 return output;

@@ -41,9 +41,14 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
             .Select(p=>OperatorParameterForms.Resolve(node,catalog,p))
             .ToDictionary(p=>p.Name,p=>Convert.ToDouble(p.DefaultValue,CultureInfo.InvariantCulture));
         var irrelevant=defaults.Where(p=>!allowed.Contains(p.Key)&&node.GetDouble(p.Key,p.Value)!=p.Value).Select(p=>p.Key).ToArray();
-        var mode=OperatorParameterForms.Resolve(node,catalog,catalog.Parameters.Single(p=>p.Name=="mode"));
-        var modeDefault=Convert.ToString(mode.DefaultValue,CultureInfo.InvariantCulture)??"";
-        if(!allowed.Contains("mode") && !string.IsNullOrWhiteSpace(node.GetString("mode",modeDefault))) irrelevant=[..irrelevant,"mode"];
+        // contourGen 拆分后其目录不声明 mode（生成器不消费）；Single 会在这里炸，改为可缺省。
+        var modeParameter = catalog.Parameters.SingleOrDefault(p => p.Name == "mode");
+        if (modeParameter is not null)
+        {
+            var mode = OperatorParameterForms.Resolve(node, catalog, modeParameter);
+            var modeDefault = Convert.ToString(mode.DefaultValue, CultureInfo.InvariantCulture) ?? "";
+            if (!allowed.Contains("mode") && !string.IsNullOrWhiteSpace(node.GetString("mode", modeDefault))) irrelevant = [.. irrelevant, "mode"];
+        }
         if(irrelevant.Length>0) throw new InvalidOperationException($"jlvision.contourOp operator='{op.Key}' rejects irrelevant non-default parameter(s): {string.Join(",",irrelevant)}; effective parameters: {string.Join(",",allowed)}.");
     }
 

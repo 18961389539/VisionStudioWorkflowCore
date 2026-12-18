@@ -32,6 +32,7 @@ export const parameterLabelsContour: Record<string, string> = {
   'contour.fromMask.maskMode': '掩码模式',
   'contour.fromMask.maxContours': '最大轮廓数',
   'contour.fromMask.maxPoints': '单轮廓点上限',
+  'contour.fromMask.overflowPolicy': '溢出策略',
   'contour.fromMask.minArea': '最小面积',
   'contour.fromMask.probabilityThreshold': '概率阈值',
   'contour.fromMask.retrieval': '轮廓范围',

@@ -35,6 +35,7 @@ import type { useNodeConfigurationDialogModel } from './useNodeConfigurationDial
 
 export type NodeConfigurationActions = {
   changeParameter: (key: string, value: unknown) => void;
+  changeParameters: (patch: Record<string, unknown>) => void;
   changeCropRoi: (roi?: VisionRoi) => void;
   changePerspectiveQuad: (roi?: VisionRoi) => void;
   runPreview: () => Promise<void>;
@@ -150,7 +151,7 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
     currentMeasurementGeometryUnavailable, transformedBoundsPreflightUnavailable, updateMeasurementGeometry, fitMeasurementGeometryToImage, undoMeasurementGeometryFit, imageInputSourceId,
     roiSourceNode, resultOverlaysForViewer, showCapturedTrainingImage, showMeasurementReferenceImage, diagnosticImageMatches, edgeDiagnosticGeometry,
     diagnosticOverlays, diagnosticMarkers, displayImageSource, overlaysWithTrainedContour, showImage, canEditRoi, validRegion,
-    canLocateRoiInImage, changeParameter, changeCropRoi, changePerspectiveQuad, runPreview, loadMetrologyImage,
+    canLocateRoiInImage, changeParameter, changeParameters, changeCropRoi, changePerspectiveQuad, runPreview, loadMetrologyImage,
     captureRoiReference, saveAsAsset, clearCropSelection, undoCropSelectionClear, locateRoi, connectCropRoi,
   } = model;
   const { lang } = useI18n();
@@ -622,7 +623,7 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
       {['coordinate.point', 'coordinate.point3D', 'coordinate.pose'].includes(catalogItem.type)
         && connectedInputPorts.some(port => ['x', 'y', 'z', 'thetaDeg'].includes(port))
         && <Alert type="info" showIcon title={text('已接线的坐标分量使用上游输入，未接线分量使用本地参数。', 'Connected coordinate components use upstream inputs; unconnected components use local parameters.')} style={{ marginBottom: 10 }} />}
-      <PropertyPanel node={draftNode} catalogItem={shapePanelCatalogItem} onChange={changeParameter} disabled={locked || referenceMismatch}
+      <PropertyPanel node={draftNode} catalogItem={shapePanelCatalogItem} onChange={changeParameter} onChangeMany={changeParameters} disabled={locked || referenceMismatch}
         onOpenResourcePanel={onOpenResourcePanel}
         connectedInputPorts={connectedInputPorts}
         onRunPreview={catalogItem.type === 'script.csharp' ? () => void runPreview() : undefined}

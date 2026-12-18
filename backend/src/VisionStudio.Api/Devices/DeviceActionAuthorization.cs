@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Engine;
 using VisionStudio.Engine.Robot;
+using VisionStudio.Engine.Runtime;
 
 namespace VisionStudio.Api;
 
@@ -469,6 +470,10 @@ public static class DeviceSideEffectClassifier
     public static bool HasDeviceSideEffects(WorkflowDefinition workflow, VisionNodeRegistry? nodes = null)
         => workflow.Nodes.Any(node => IsDeviceSideEffectNode(node, nodes));
 
+    /// <summary>调试模式感知的副作用判定：排除处于 Dry-Run 模拟模式的节点。</summary>
+    public static bool HasDeviceSideEffects(WorkflowDefinition workflow, VisionRunOptions? options, VisionNodeRegistry? nodes = null)
+        => workflow.Nodes.Any(node => !DebugSideEffectPolicy.IsDryRunSelected(node, options) && IsDeviceSideEffectNode(node, nodes));
+
     /// <summary>
     /// R02：节点级分类——动作声明的参数条件（如取图节点仅在 triggerBeforeGrab=true 时触发相机）
     /// 按节点**有效参数值**求值，与 Engine 调试审批共用同一求值器。
@@ -530,6 +535,7 @@ public static class DeviceSideEffectClassifier
             return true;
         foreach (var report in writeReports)
         {
+            if (report.Summary.TryGetValue("dryRun", out var isDryRun) && isDryRun is true) continue;
             var outcome = TryGetOutputOrSummary(report, "writeOutcome", out var value) ? value as string : null;
             if (report.Success)
             {
@@ -552,6 +558,7 @@ public static class DeviceSideEffectClassifier
             return true;
         foreach (var report in robotReports.Where(report => report.Success))
         {
+            if (report.Summary.TryGetValue("dryRun", out var isDryRun) && isDryRun is true) continue;
             // 完成证据契约：声明 Synchronous 的机器人指令以"调用返回"为完成，不需要协议证据。
             if (DeclaresSynchronousCompletion(report.NodeType, registry)) continue;
             // N01：未知映射（模块展开前缀 `module-xxx::`、插件节点）**不能静默跳过**——那会让完成

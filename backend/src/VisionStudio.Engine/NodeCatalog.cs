@@ -34,6 +34,7 @@ public static partial class BuiltInNodeCatalog
         .Select(OperatorParameterForms.Apply)
         .Select(DeclareLocalRoiParameters)
         .Select(ParameterTierCatalog.Apply)
+        .Select(ParameterPresetCatalog.Apply)
         .Select(NodeMaturityCatalog.Apply)
         .ToArray();
 

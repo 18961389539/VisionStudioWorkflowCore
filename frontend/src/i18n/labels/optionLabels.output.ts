@@ -6,6 +6,11 @@ export const optionLabelsOutput: Record<string, Record<string, Record<string, st
       'warn': '告警后复用',
       'fail': '冲突时报错',
     },
+    'retryPolicy': {
+      'backoff': '退避',
+      'none': '无',
+      'once': '一次',
+    },
   },
   'output.exportResult': {
     'conflictPolicy': {
@@ -61,6 +66,11 @@ export const optionLabelsOutput: Record<string, Record<string, Record<string, st
       'smtp': 'SMTP 邮件',
       'webhook': 'Webhook（结构化 JSON POST）',
       'wecom': '企业微信群机器人（文本）',
+    },
+    'retryPolicy': {
+      'backoff': '退避',
+      'none': '无',
+      'once': '一次',
     },
   },
   'output.saveImage': {

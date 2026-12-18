@@ -5,7 +5,19 @@ import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import { apiFetch, apiJson, NO_TIMEOUT, readJsonResponse } from '../services/apiClient';
 import { responseErrorMessage } from '../services/apiErrors';
-import { apiUrl, storage } from '../services/endpoints';
+import { apiUrl, storage, workflows } from '../services/endpoints';
+
+type LegacyNodeReference = { documentId: string; nodeId: string; legacyType: string; canonicalType: string };
+type LegacyNodeReport = {
+  workflowDocumentsScanned: number;
+  workflowDocumentsChanged: number;
+  nodesRewritten: number;
+  workflowReferences: LegacyNodeReference[];
+  jobReferences: LegacyNodeReference[];
+  moduleReferences: LegacyNodeReference[];
+  telemetry: { legacyType: string; loadCount: number; compileCount: number }[];
+  errors: string[];
+};
 
 type Props = { open: boolean; onClose: () => void };
 
@@ -22,6 +34,7 @@ export default function StoragePanel({ open, onClose }: Props) {
   const [error, setError] = useState<string>();
   // R05：恢复成功后的"待重启"结果——主机在重启前会对业务请求返回 503（restart_required）。
   const [restartNotice, setRestartNotice] = useState<string>();
+  const [legacy, setLegacy] = useState<LegacyNodeReport>();
   const [messageApi, contextHolder] = message.useMessage();
 
   const refresh = async () => {
@@ -36,6 +49,28 @@ export default function StoragePanel({ open, onClose }: Props) {
     if (backupResponse.ok) setBackups(await readJsonResponse<StorageBackupDescriptor[]>(backupResponse, { errorLabel: '备份列表读取失败' }));
     else if (backupResponse.status === 403) setError(t('storage.error.adminRequired'));
     else setError(await responseErrorMessage(backupResponse, `HTTP ${backupResponse.status}`));
+
+    const legacyResponse = await apiFetch(workflows.legacyNodes);
+    if (legacyResponse.ok) setLegacy(await readJsonResponse<LegacyNodeReport>(legacyResponse, { errorLabel: '旧节点扫描失败' }));
+    else if (legacyResponse.status !== 403) setError(await responseErrorMessage(legacyResponse, `HTTP ${legacyResponse.status}`));
+  };
+
+  const migrateLegacyNodes = async () => {
+    setBusy('legacy');
+    try {
+      const report = await apiJson<LegacyNodeReport>(workflows.migrateLegacyNodes, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ write: true }),
+        errorLabel: '旧节点迁移失败'
+      });
+      setLegacy(report);
+      const held = report.jobReferences.length + report.moduleReferences.length;
+      messageApi.success(held > 0
+        ? `已改写 ${report.nodesRewritten} 个已保存节点。配方和模块里还有 ${held} 处旧类型，请在编辑器中重新保存。`
+        : `已改写 ${report.nodesRewritten} 个已保存节点。`);
+    } catch (e) { messageApi.error(e instanceof Error ? e.message : '旧节点迁移失败'); }
+    finally { setBusy(undefined); }
   };
 
   const refreshRef = useRef(refresh);
@@ -128,6 +163,21 @@ export default function StoragePanel({ open, onClose }: Props) {
       {schema && <Alert type={schema.upToDate ? 'success' : 'warning'} showIcon
         title={`SQLite 数据库架构 v${schema.currentVersion} / 目标 v${schema.targetVersion}`}
         description={`${schema.history.length} 条迁移记录 · ${schema.history.filter(x => x.baselined).length} 条来自 V0.28 之前安装的基线记录`} />}
+
+      {legacy && <Alert type={legacy.workflowReferences.length + legacy.jobReferences.length + legacy.moduleReferences.length > 0 ? 'warning' : 'success'} showIcon
+        title="历史节点别名"
+        description={<Space orientation="vertical" size={8}>
+          <span>
+            已保存流程 {legacy.workflowReferences.length} 处 · 配方版本 {legacy.jobReferences.length} 处 · 模块版本 {legacy.moduleReferences.length} 处
+            （已扫描 {legacy.workflowDocumentsScanned} 份流程）。
+            本进程还观察到加载 {legacy.telemetry.reduce((sum, item) => sum + item.loadCount, 0)} 次、编译 {legacy.telemetry.reduce((sum, item) => sum + item.compileCount, 0)} 次。
+          </span>
+          <span>一键迁移只改写已保存的流程。配方和模块的内容哈希属于发布记录，打开编辑器重新保存后才会换成规范类型。编译时仍会在内存里改写，节点可以继续运行。</span>
+          {legacy.errors.length > 0 && <span>未能读取：{legacy.errors.slice(0, 3).join('；')}</span>}
+          <Popconfirm title="把已保存流程中的旧节点改成现在的规范类型？" okText="迁移" cancelText="取消" onConfirm={() => void migrateLegacyNodes()}>
+            <Button size="small" type="primary" disabled={legacy.workflowReferences.length === 0} loading={busy === 'legacy'}>迁移已保存流程</Button>
+          </Popconfirm>
+        </Space>} />}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Typography.Title level={5} style={{ margin: 0 }}>本地备份</Typography.Title>

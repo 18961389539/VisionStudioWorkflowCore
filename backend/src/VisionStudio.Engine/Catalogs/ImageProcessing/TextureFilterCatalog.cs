@@ -41,7 +41,8 @@ internal static class TextureFilterCatalog
                 new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000, Group: "Advanced",
                     Description: "Hard pixel budget checked before the convolution buffers are allocated. Exceeding it fails with pixelBudgetExceeded.") { Integer = true }],
             "Convolve the image with a user-supplied kernel. Wire: image -> filtered image. Computation runs in float32 and is converted back to the source depth with saturation, so negative side lobes clip to 0 instead of wrapping to 255. Covers kernels that the fixed blur/sharpen/morphology nodes cannot express (asymmetric, directional, ridge, custom sharpening). Failures: non-rectangular or oversized kernel, non-finite values, normalize with a zero-sum kernel, anchor out of range, unsupported depth. algorithmBackend=opencv.",
-            "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
+            // 执行模式由 NodeExecutionModeCatalog 归类为 Pipeline（2026-12-18 纯计算迁移，原 2026-10-27 显式 WorkflowCore 声明随迁移移除）。
+            "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: []),
 
         new("image.fftFilter", "Frequency Filter (FFT)", "Preprocess", [Exec, Image],
@@ -85,7 +86,8 @@ internal static class TextureFilterCatalog
                     Description: "Budget on the padded FFT size (width and height are rounded up to a fast DFT size). FFT memory grows with the padded area and runs per channel; exceeding the budget fails with a size message instead of exhausting memory."),
             ],
             "Frequency-domain filtering by feature period. The image is padded to a fast DFT size, transformed, multiplied by a gain mask, and transformed back; DC sits at (0,0) and wrap-around is handled by distance to the nearest corner, so no shift is needed. Wavelengths are given in pixels (period), not normalized frequency. Optional direction window turns a rotationally symmetric band into a directional notch for brushed/woven/turned textures. maskPassRatio exposes how much of the spectrum survived, which makes an over-wide or over-narrow band obvious in the trace. Failures: unsupported depth, wavelengthMin > wavelengthMax, empty mask (band rejects every frequency), or a padded size above maxPixels. algorithmBackend=opencv.",
-            "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true, ExecutionMode: VisionExecutionMode.WorkflowCore),
+            // 执行模式由 NodeExecutionModeCatalog 归类为 Pipeline（2026-12-18 纯计算迁移，原 2026-10-27 显式 WorkflowCore 声明随迁移移除）。
+            "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: [])
     ];
 }

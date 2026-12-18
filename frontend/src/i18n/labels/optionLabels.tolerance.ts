@@ -30,6 +30,7 @@ export const optionLabelsTolerance: Record<string, Record<string, Record<string,
     },
     'method': {
       'rss': '统计法（RSS）',
+      'monteCarlo': '蒙特卡洛（相关正态）',
       'worstCase': '最坏情况（算术）',
     },
   },

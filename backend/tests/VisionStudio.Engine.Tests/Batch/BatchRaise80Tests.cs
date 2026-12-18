@@ -26,7 +26,7 @@ public sealed class BatchRaise80Tests
         "coordinate.transformInverse", "coordinate.transformPoint3D", "coordinate.transformPose",
         "device.readTag", "device.writeVisionResult", "device.writeTag", "device.waitTag",
         "feature.edgeSubpixel", "feature.line",
-        "flow.loopEnd", "flow.parallel", "flow.ifBoolean", "flow.join", "flow.delay", "flow.merge", "flow.result", "flow.try",
+        "flow.loopEnd", "flow.parallel", "flow.join", "flow.delay", "flow.merge", "flow.result", "flow.try",
         "frameset.image",
         "geometry.angle",
         "image.acquire", "image.dynamicThreshold", "image.flatFieldCorrect", "image.illuminationNormalize", "image.sharpen",

@@ -1,4 +1,5 @@
 using VisionStudio.Api.Security;
+using VisionStudio.Api.Storage.EfCore;
 
 namespace VisionStudio.Api.Endpoints;
 
@@ -9,6 +10,21 @@ public static class WorkflowStoreEndpoints
         app.MapGet("/api/workflows", async (WorkflowStore store, CancellationToken ct) =>
             Results.Ok(await store.ListAsync(ct)))
             .Produces<IReadOnlyList<WorkflowDocumentSummary>>();
+
+        // 字面路径必须先于 /api/workflows/{id}，避免 "legacy-nodes" 被当成文档 id。
+        app.MapGet("/api/workflows/legacy-nodes", async (WorkflowStore store, IVisionStudioDbFactory db, CancellationToken ct) =>
+            Results.Ok(await LegacyNodeMigrationService.ExecuteAsync(store, db, write: false, ct)))
+            .Produces<LegacyNodeMigrationReport>()
+            .RequireAdministrator("workflow.legacy-nodes.read", "workflow");
+
+        app.MapPost("/api/workflows/legacy-nodes/migrate", async (
+            LegacyNodeMigrateRequest? request,
+            WorkflowStore store,
+            IVisionStudioDbFactory db,
+            CancellationToken ct) =>
+            Results.Ok(await LegacyNodeMigrationService.ExecuteAsync(store, db, request?.Write == true, ct)))
+            .Produces<LegacyNodeMigrationReport>()
+            .RequireAdministrator("workflow.legacy-nodes.migrate", "workflow");
 
         app.MapPut("/api/workflows/{id}", async (
             string id,
@@ -97,4 +113,7 @@ public static class WorkflowStoreEndpoints
 
     /// <summary>Q05：管理员强制覆盖请求体——文档 + 必填原因（原因进入审计目标）。</summary>
     public sealed record WorkflowForceOverwriteRequest(WorkflowDefinition Workflow, string Reason);
+
+    /// <summary>write=true 时改写已保存的流程文档；省略或 false 只返回报告。</summary>
+    public sealed record LegacyNodeMigrateRequest(bool Write);
 }

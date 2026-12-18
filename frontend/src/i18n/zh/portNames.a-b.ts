@@ -1,5 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesAB: Record<string, string> = {
+  batch: '批次',
+  batchCount: '批次数',
   bestDetection: '最佳检测',
   amplitude: '边缘幅值',
  boundingBoxX: '包围盒 X',
@@ -152,4 +154,5 @@ export const portNamesAB: Record<string, string> = {
   boardAnalysis: '点阵诊断 JSON',
   angleStdDev: '角度标准差（°）',
   anomaliesJson: '异常点与离群明细 JSON',
+  anGrade: '轴向不均匀性等级',
 };

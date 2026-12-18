@@ -80,58 +80,22 @@ public sealed class DelayNode : IVisionNodeExecutor
             ["elapsedMs"] = Math.Round(elapsed, 3), ["overshootMs"] = Math.Round(overshootMs, 3),
             ["precision"] = precision, ["cancelled"] = false, ["diagnostics"] = diagnostics });    }
 }
+/// <summary>
+/// 已合并节点的兼容别名执行器：原 flow.ifBoolean 已并入 flow.if 的 mode=boolean。
+/// 标签校验与分支输出完全由规范节点承担，别名只补齐 mode 参数。
+/// </summary>
 public sealed class BooleanIfConditionNode : IVisionNodeExecutor, IVisionNodeDefinitionValidator
 {
     public string Type => "flow.ifBoolean";
 
     void IVisionNodeDefinitionValidator.ValidateDefinition(NodeDefinition node, NodeCatalogItem catalog, IReadOnlySet<string> connectedInputs)
-        => ReadLabels(node);
+        => _ = IfConditionNode.ReadLabels(node);
 
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (node is null) throw new InvalidOperationException("flow.ifBoolean requires a node definition.");
-        var condition = context.Require<bool>("condition");
-        var (trueLabel, falseLabel) = ReadLabels(node);
-        var branch = condition ? trueLabel : falseLabel;
-        var diag = CoordinateValidation.Diagnostics(Type, ("condition", condition), ("branch", branch), ("trueLabel", trueLabel), ("falseLabel", falseLabel));
-        var branchId = condition ? "true" : "false";
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
-        {
-            ["condition"] = VisionValue.Boolean(condition),
-            ["branch"] = VisionValue.String(branch),
-            ["label"] = VisionValue.String(branch),
-            ["branchId"] = VisionValue.String(branchId),
-            ["parentNodeId"] = VisionValue.String(node.Id),
-            ["diagnostics"] = VisionValue.String(diag)
-        }, new Dictionary<string, object?>
-        {
-            ["condition"] = condition, ["branch"] = branch, ["branchId"] = branchId,
-            ["parentNodeId"] = node.Id, ["diagnostics"] = diag
-        }));
-    }
-
-    internal static (string TrueLabel, string FalseLabel) ReadLabels(NodeDefinition node)
-    {
-        var rawTrueLabel = node.GetString("trueLabel", "true");
-        var rawFalseLabel = node.GetString("falseLabel", "false");
-        RejectControlCharacters(rawTrueLabel, "trueLabel");
-        RejectControlCharacters(rawFalseLabel, "falseLabel");
-        var trueLabel = rawTrueLabel.Trim();
-        var falseLabel = rawFalseLabel.Trim();
-        if (node.GetBool("strictLabels", true) &&
-            (string.IsNullOrWhiteSpace(trueLabel) || string.IsNullOrWhiteSpace(falseLabel) ||
-             string.Equals(trueLabel, falseLabel, StringComparison.Ordinal)))
-            throw new InvalidOperationException("flow.ifBoolean trueLabel and falseLabel must be non-empty and distinct when strictLabels=true.");
-        if (trueLabel.Length > 32 || falseLabel.Length > 32)
-            throw new InvalidOperationException("flow.ifBoolean labels must be at most 32 characters.");
-        return (trueLabel, falseLabel);
-    }
-
-    private static void RejectControlCharacters(string label, string parameterName)
-    {
-        if (label.Any(character => character is <= '\u001f' or '\u007f'))
-            throw new InvalidOperationException($"flow.ifBoolean {parameterName} must not contain C0 control characters or DEL.");
+        return new IfConditionNode().ExecuteAsync(context, AliasParameters.With(node, ("mode", "boolean")), cancellationToken);
     }
 }
 public sealed class SwitchNode : IVisionNodeExecutor

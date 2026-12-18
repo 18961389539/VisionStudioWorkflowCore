@@ -101,6 +101,7 @@ public sealed class RunCounterPersistence : BackgroundService
     private readonly IRunCounterStore _store;
     private readonly ILogger<RunCounterPersistence> _logger;
     private readonly AlarmStore? _alarms;
+    private readonly RunCounterWal? _wal;
     private readonly string _path;
     private readonly TimeSpan _flushInterval;
     private readonly TimeSpan _retention;
@@ -124,13 +125,15 @@ public sealed class RunCounterPersistence : BackgroundService
         IWebHostEnvironment environment,
         IConfiguration configuration,
         ILogger<RunCounterPersistence> logger,
-        AlarmStore alarms)
+        AlarmStore alarms,
+        RunCounterWal? wal = null)
         : this(
             store,
             ResolveSnapshotPath(environment, configuration),
             logger,
             alarms,
-            RunCounterPersistenceOptions.FromConfiguration(configuration))
+            RunCounterPersistenceOptions.FromConfiguration(configuration),
+            wal)
     {
     }
 
@@ -146,13 +149,15 @@ public sealed class RunCounterPersistence : BackgroundService
         string snapshotPath,
         ILogger<RunCounterPersistence> logger,
         AlarmStore? alarms = null,
-        RunCounterPersistenceOptions? options = null)
+        RunCounterPersistenceOptions? options = null,
+        RunCounterWal? wal = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshotPath);
         var effective = options ?? RunCounterPersistenceOptions.Default;
         _store = store;
         _logger = logger;
         _alarms = alarms;
+        _wal = wal;
         _path = Path.GetFullPath(snapshotPath);
         _flushInterval = effective.FlushInterval;
         _retention = effective.Retention;
@@ -218,50 +223,135 @@ public sealed class RunCounterPersistence : BackgroundService
     }
 
     /// <summary>
-    /// 读取并恢复快照；文件不存在属正常首启，损坏则记日志后按空状态继续。
-    /// 恢复前先按保留期裁掉孤儿条目，并把裁剪结果写回磁盘。
+    /// 读取快照并回放 WAL；快照文件损坏时仍尽量用 WAL 恢复，随后按保留期裁掉孤儿条目，
+    /// 把恢复后的合并快照写回磁盘并压缩 WAL。
     /// </summary>
     public void Load()
     {
+        // 先清掉上次被强杀时遗留的半成品临时文件。
+        // 独立于下面的恢复逻辑：清理失败只是"少清一次"，不能被当成"恢复失败"。
         try
         {
-            // 先清掉上次被强杀时遗留的半成品临时文件。
-            // 独立于下面的恢复逻辑：清理失败只是"少清一次"，不能被当成"恢复失败"。
+            var swept = RunCounterSnapshotFile.DeleteAbandonedTemporaries(_path, TimeSpan.FromHours(1));
+            if (swept > 0)
+            {
+                _logger.LogInformation(
+                    "Removed {Count} abandoned run counter snapshot temporary file(s) next to {Path}.",
+                    swept, _path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(ex, "Could not sweep abandoned run counter temporaries next to {Path}.", _path);
+        }
+
+        IReadOnlyList<RunCounterSnapshot> snapshots = [];
+        var damagedSnapshot = false;
+        try
+        {
+            snapshots = RunCounterSnapshotFile.Load(_path);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            damagedSnapshot = true;
+            _logger.LogWarning(ex, "Run counter snapshot at {Path} could not be restored; replaying the write-ahead log if available.", _path);
+        }
+
+        var walReplayed = 0;
+        if (_wal is not null)
+        {
             try
             {
-                var swept = RunCounterSnapshotFile.DeleteAbandonedTemporaries(_path, TimeSpan.FromHours(1));
-                if (swept > 0)
+                _wal.EnsureSequenceAtLeast(snapshots.Count == 0 ? 0 : snapshots.Max(item => item.LastWalSequence));
+                var load = _wal.LoadEntries();
+                if (load.TornTail)
+                {
+                    _logger.LogWarning(
+                        "Run counter WAL at {WalPath} ended with an incomplete record (power loss?); applied {Count} complete entries before the torn tail.",
+                        _wal.FilePath, load.Entries.Count);
+                }
+                if (load.Entries.Count > 0)
+                    (snapshots, walReplayed) = ReplayWal(snapshots, load.Entries);
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                _logger.LogWarning(ex, "Run counter WAL at {WalPath} could not be replayed; using the last snapshot only.", _wal.FilePath);
+            }
+        }
+
+        if (snapshots.Count == 0) return;
+
+        var (kept, reclaimed) = ApplyRetention(snapshots);
+        var removed = reclaimed > 0
+            ? snapshots.Where(item => !kept.Contains(item)).ToArray()
+            : [];
+        _store.Restore(kept);
+        _lastWritten = RunCounterSnapshotFile.Serialize(kept);
+        if (damagedSnapshot || walReplayed > 0 || reclaimed > 0)
+        {
+            try
+            {
+                RunCounterSnapshotFile.Save(_path, kept);
+                lock (_statusLock) { _lastWriteAt = DateTimeOffset.UtcNow; }
+                _lastWritten = RunCounterSnapshotFile.Serialize(kept);
+                if (_wal is not null)
+                {
+                    var compactError = _wal.Compact(kept, removed);
+                    if (compactError is not null)
+                    {
+                        _logger.LogWarning(
+                            "Run counter WAL at {WalPath} could not be compacted after snapshot recovery: {Error}",
+                            _wal.FilePath, compactError);
+                    }
+                }
+                if (reclaimed > 0)
                 {
                     _logger.LogInformation(
-                        "Removed {Count} abandoned run counter snapshot temporary file(s) next to {Path}.",
-                        swept, _path);
+                        "Reclaimed {Reclaimed} run counter(s) untouched for over {Days:0.#} day(s); {Remaining} remain in {Path}.",
+                        reclaimed, _retention.TotalDays, kept.Count, _path);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.LogDebug(ex, "Could not sweep abandoned run counter temporaries next to {Path}.", _path);
+                _logger.LogWarning(
+                    ex,
+                    "Recovered run counters could not be rewritten to {Path}; they will be re-evaluated on the next start.",
+                    _path);
+                // 内存已恢复、磁盘没更新：下一次 Flush 必须认为磁盘内容过期，不能误判"内容没变"跳过写盘。
+                _lastWritten = string.Empty;
             }
-
-            var snapshots = RunCounterSnapshotFile.Load(_path);
-            if (snapshots.Count == 0) return;
-
-            var (kept, reclaimed) = ApplyRetention(snapshots);
-            _store.Restore(kept);
-
-            // 记下"磁盘上现在是什么"：首轮 Flush 若发现内容没变就不必再写一次（每次重启省一次 IO）。
-            // 注意这里不更新 _lastWriteAt——读盘不是写盘，硬说成"刚写过"会让降级判断失真。
-            _lastWritten = RunCounterSnapshotFile.Serialize(kept);
-
-            if (reclaimed > 0) PersistReclaimed(kept, reclaimed);
-
-            _logger.LogInformation(
-                "Restored {Count} run counters from {Path} ({Reclaimed} idle counter(s) reclaimed).",
-                kept.Count, _path, reclaimed);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+
+        if (walReplayed > 0)
         {
-            _logger.LogWarning(ex, "Run counter snapshot at {Path} could not be restored; starting from zero.", _path);
+            _logger.LogInformation("Replayed {Count} run counter WAL record(s) into {Path}.", walReplayed, _path);
         }
+        _logger.LogInformation(
+            "Restored {Count} run counters from {Path} ({Reclaimed} idle counter(s) reclaimed).",
+            kept.Count, _path, reclaimed);
+    }
+
+    private static (IReadOnlyList<RunCounterSnapshot> Snapshots, int Replayed) ReplayWal(
+        IReadOnlyList<RunCounterSnapshot> baseline, IReadOnlyList<RunCounterWalEntry> entries)
+    {
+        var map = new Dictionary<(string Scope, string CounterId), RunCounterSnapshot>();
+        foreach (var snapshot in baseline) map[(snapshot.Scope, snapshot.CounterId)] = snapshot;
+        var replayed = 0;
+        foreach (var entry in entries.OrderBy(item => item.Sequence))
+        {
+            var key = (entry.Record.Scope, entry.Record.CounterId);
+            if (map.TryGetValue(key, out var existing) && entry.Sequence <= existing.LastWalSequence) continue;
+            map[key] = new RunCounterSnapshot(entry.Record.Scope, entry.Record.CounterId,
+                entry.Record.Count, entry.Record.Total, entry.Record.Pass, entry.Record.Fail,
+                entry.Record.LastTouchedAt, entry.Sequence);
+            replayed++;
+        }
+        if (replayed == 0) return (baseline, 0);
+        var merged = map.Values
+            .OrderBy(item => item.Scope, StringComparer.Ordinal)
+            .ThenBy(item => item.CounterId, StringComparer.Ordinal)
+            .ToList();
+        return (merged, replayed);
     }
 
     /// <summary>
@@ -294,38 +384,6 @@ public sealed class RunCounterPersistence : BackgroundService
         return reclaimed == 0 ? (snapshots, 0) : (kept, reclaimed);
     }
 
-    /// <summary>
-    /// 把裁剪后的集合写回磁盘。不写回的话孤儿每次重启都会被重新读到、再裁一遍——
-    /// 内存里干净了，文件只增不减，现场翻 counters.json 依然看到一堆废条目。
-    /// 独立 try/catch：写回失败只是一次多余的重算，不能把已经成功的恢复也算成失败。
-    /// </summary>
-    private void PersistReclaimed(IReadOnlyList<RunCounterSnapshot> kept, int reclaimed)
-    {
-        try
-        {
-            RunCounterSnapshotFile.Save(_path, kept);
-            lock (_statusLock)
-            {
-                _lastWriteAt = DateTimeOffset.UtcNow;
-            }
-
-            _logger.LogInformation(
-                "Reclaimed {Reclaimed} run counter(s) untouched for over {Days:0.#} day(s); {Remaining} remain in {Path}.",
-                reclaimed, _retention.TotalDays, kept.Count, _path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(
-                ex,
-                "Reclaimed {Reclaimed} idle run counter(s) in memory but could not rewrite {Path}; they will be re-evaluated on the next start.",
-                reclaimed, _path);
-
-            // 内存已裁剪、磁盘没裁剪，所以 _lastWritten 不能再声称"磁盘内容和内存一致"，
-            // 否则下一次 Flush 会误判"内容没变"而永久跳过写盘，孤儿一直留在文件里。
-            _lastWritten = string.Empty;
-        }
-    }
-
     /// <summary>内容有变化才写盘；原子替换由 <see cref="RunCounterSnapshotFile"/> 负责。返回是否真正持久化。</summary>
     public async Task<bool> FlushAsync(CancellationToken cancellationToken = default)
     {
@@ -339,6 +397,18 @@ public sealed class RunCounterPersistence : BackgroundService
             await Task.Run(() => RunCounterSnapshotFile.Save(_path, snapshots), cancellationToken)
                 .ConfigureAwait(false);
             _lastWritten = json;
+            if (_wal is not null)
+            {
+                // 快照已落盘，压缩掉它已经覆盖的 WAL 记录；压缩失败只是多留几行冗余，
+                // 重放按 LastWalSequence 过滤，不会重复计数。
+                var compactError = _wal.Compact(snapshots);
+                if (compactError is not null)
+                {
+                    _logger.LogWarning(
+                        "Run counter WAL at {WalPath} could not be compacted after snapshot flush: {Error}",
+                        _wal.FilePath, compactError);
+                }
+            }
             MarkWriteSucceeded();
             return true;
         }

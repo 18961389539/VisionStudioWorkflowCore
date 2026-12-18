@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesIK: Record<string, string> = {
+ ignoredReplies: '忽略的应答数',
  inferenceTimeMs: '推理耗时',
  iterations: '迭代次数',
   iteration: '第几轮',

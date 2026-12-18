@@ -1,5 +1,6 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesST: Record<string, string> = {
+  tls: 'TLS 已启用',
   startX: '起始横坐标',
   syncPairDiagnosticsJson: '同步配对诊断 JSON',
   stereoHeldOutReportJson: '留出双视图重投影与尺度 JSON',
@@ -287,4 +288,8 @@ export const portNamesST: Record<string, string> = {
   supportSamples: '支持轮廓点',
   scaleProfile: '逐点比例尺',
   samplingUncertainty: '采样不确定度',
+  scGrade: '符号对比度等级',
+  symbolType: '符号类型',
+  targetCount: '目标数',
+  targetsJson: '多目标结果 JSON',
 };

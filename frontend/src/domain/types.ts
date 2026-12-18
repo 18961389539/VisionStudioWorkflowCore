@@ -135,6 +135,18 @@ export type NodeCatalogItem =
     maturity?: NodeMaturity | null;
   };
 
+/**
+ * 配置页可一次套用的场景参数。values 只覆盖列出的键。
+ * 目录 JSON 会带上 parameterPresets；读它用 readParameterPresets，
+ * 不把这个键写进 NodeCatalogItem，以免在 OpenAPI 快照刷新前打破键集子集检查。
+ */
+export type ParameterPreset = {
+  id: string;
+  label: string;
+  description: string;
+  values: Record<string, unknown>;
+};
+
 export type VisionValueSnapshot = ContractSchema<'VisionValueSnapshot'>;
 
 type BackendNodeRunReport = ContractSchema<'NodeRunReport'>;

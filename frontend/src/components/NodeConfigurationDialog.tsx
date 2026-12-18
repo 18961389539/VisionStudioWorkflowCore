@@ -19,6 +19,7 @@ import {
 import { appendShapeModelVersion, createShapeModelAsset } from '../services/modelAssets';
 import { capturedReference } from '../domain/roiReference';
 import { maturityLabel, maturityTitle } from '../domain/nodeMaturity';
+import { isMultiOperatorEntry } from '../editor/toolboxModel';
 import { useNodeConfigurationDialogModel } from './useNodeConfigurationDialogModel';
 import {
   NodeConfigurationDetails, NodeConfigurationWorkspace, type NodeConfigurationView
@@ -85,6 +86,11 @@ export default function NodeConfigurationDialog(props: Props) {
     if (locked) return;
     setDraft((current) => withParameter(current, key, value));
     if (isImageCrop && key === 'roi') setImageSource('input');
+  };
+  const changeParameters = (patch: Record<string, unknown>) => {
+    if (locked) return;
+    setDraft((current) => Object.entries(patch).reduce(
+      (next, [key, value]) => withParameter(next, key, value), current));
   };
   const changeCropRoi = (roi?: VisionRoi) => {
     if (locked) return;
@@ -293,7 +299,7 @@ export default function NodeConfigurationDialog(props: Props) {
   };
 
   const view: NodeConfigurationView = {
-    ...model, changeParameter, changeCropRoi, changePerspectiveQuad, runPreview, loadMetrologyImage,
+    ...model, changeParameter, changeParameters, changeCropRoi, changePerspectiveQuad, runPreview, loadMetrologyImage,
     captureRoiReference, saveAsAsset, clearCropSelection, undoCropSelectionClear, locateRoi, connectCropRoi
   };
 
@@ -357,6 +363,9 @@ export default function NodeConfigurationDialog(props: Props) {
           onClick={() => props.onRequestRename?.(node.id)}>✎</Button>}
         {catalogMaturity !== 'stable' && <span className={`maturity-badge maturity-${catalogMaturity}`}
           data-maturity={catalogMaturity} title={maturityTitle(catalogMaturity, lang)}>{maturityLabel(catalogMaturity, lang)}</span>}
+        {isMultiOperatorEntry(catalogItem.type) && <span className="maturity-badge entry-advanced"
+          title={text('万能算子入口：下拉里标注"推荐 X"的算子与标准节点 X 重复。单步操作请优先用标准节点（自带 ROI、像素预算与质量诊断）；本节点用于需要原生算子全集的场景。',
+            'Multi-operator entry: options marked "prefer X" duplicate standard node X. Prefer the standard node for single-step workflows (ROI, pixel budgets, quality diagnostics); use this node when you need the full native operator catalogue.')}>{text('高级', 'Advanced')}</span>}
         <Button className="node-dialog-maximize" size="small" type="text" aria-label={maximized ? text('还原窗口', 'Restore window') : text('最大化窗口', 'Maximize window')} title={maximized ? text('还原窗口', 'Restore window') : text('最大化窗口', 'Maximize window')} onClick={() => setMaximized((value) => !value)}>{maximized ? '⤡' : '⤢'}</Button>
       </div>}
       footer={<div className="node-configuration-footer">

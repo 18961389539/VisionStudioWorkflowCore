@@ -13,6 +13,8 @@ export const categories: Record<string, string> = {
 };
 
 export const parameterGroups: Record<string, string> = {
+  Execution: '执行',
+  'Sliding Window': '滑窗',
 };
 
 export const portNames: Record<string, string> = {

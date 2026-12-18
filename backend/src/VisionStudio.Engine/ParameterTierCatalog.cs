@@ -18,6 +18,9 @@ namespace VisionStudio.Engine;
 /// 可见性条件参数（<c>VisibleWhen</c> / <c>VisibleWhenAll</c>）默认隐藏，用户切换模式后才出现，
 /// 因此不折叠——只标记默认可见却超出预算的参数。这样“选了某个模式后新出现的参数”不会被二次藏起来。
 ///
+/// 折叠只缩短首屏。金字塔层数、角度步长、最小分数、卡尺对比度这类要一起动的旋钮，
+/// 由 <see cref="ParameterPresetCatalog"/> 收成“高速 / 均衡 / 高精度 / 弱对比度边缘”等场景预设。
+///
 /// 守卫见 ParameterTierTests：默认可见且未折叠的参数不超过 8 个；覆盖表的类型与参数名必须存在；
 /// 内部参数不得被标记。
 /// </summary>

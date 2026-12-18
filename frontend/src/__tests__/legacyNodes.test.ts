@@ -13,6 +13,8 @@ const mergedTypes = [
   'region.fromThreshold',
   'region.fromColorRange',
   'measure.perpendicularity',
+  'geometry.intersection',
+  'flow.ifBoolean',
   'image.threshold.adaptive',
   'image.threshold.otsu',
   'text.match',
@@ -45,6 +47,23 @@ describe('legacy node migration', () => {
     expect(migrateNodeType('contour.mergeLinear', {}).parameters.mode).toBe('linear');
     expect(migrateNodeType('contour.mergeCircular', {}).parameters.mode).toBe('circular');
     expect(migrateNodeType('image.bilateral', {}).parameters.method).toBe('bilateral');
+    expect(migrateNodeType('geometry.intersection', {}).parameters.operator).toBe('line');
+    expect(migrateNodeType('geometry.intersection', { operator: 'lineCircle' }).parameters.operator).toBe('lineCircle');
+    expect(migrateNodeType('flow.ifBoolean', {}).parameters.mode).toBe('boolean');
+  });
+
+  it('renames legacy geometry.intersection lineA/lineB edges onto the canonical ports', () => {
+    const legacyTypes = new Map([['intersect', 'geometry.intersection']]);
+    const types = new Map([['intersect', 'geometry.intersections']]);
+    const edges = [
+      { id: 'a', sourceNodeId: 'la', sourcePort: 'line', targetNodeId: 'intersect', targetPort: 'lineA' },
+      { id: 'b', sourceNodeId: 'lb', sourcePort: 'line', targetNodeId: 'intersect', targetPort: 'lineB' },
+      { id: 'keep', sourceNodeId: 'lb', sourcePort: 'line', targetNodeId: 'other', targetPort: 'lineA' }
+    ];
+    const migrated = migrateWorkflowEdges(edges, types, legacyTypes);
+    expect(migrated.map((edge) => edge.targetPort)).toEqual(['line', 'line2', 'lineA']);
+    expect(migrated[0]).toMatchObject({ id: 'a', targetNodeId: 'intersect', targetPort: 'line' });
+    expect(migrated[1]).toMatchObject({ id: 'b', targetNodeId: 'intersect', targetPort: 'line2' });
   });
 
   it('remaps the old grayscale mode onto the channel parameter', () => {
@@ -109,5 +128,37 @@ describe('legacy node migration', () => {
     expect(migrated.parameters).toMatchObject({ mode: 'otsu' });
     expect(isMigratedNodeType('image.threshold')).toBe(false);
     expect(isMigratedNodeType(undefined)).toBe(false);
+  });
+});
+
+describe('generator operator split (P2)', () => {
+  it('splits generator operators to the generator nodes and keeps the operator parameter', () => {
+    expect(migrateNodeType('jlvision.imageOp', { operator: 'genImageGrayRamp', size: 16 }))
+      .toEqual({ type: 'jlvision.imageGen', parameters: { operator: 'genImageGrayRamp', size: 16 } });
+    expect(migrateNodeType('jlvision.imageOp', { operator: 'genImageSurfaceFirstOrder' }).type).toBe('jlvision.imageGen');
+    expect(migrateNodeType('jlvision.regionOp', { operator: 'genRectangle2' }).type).toBe('jlvision.regionGen');
+    expect(migrateNodeType('jlvision.regionOp', { operator: 'genEmptyRegion' }).type).toBe('jlvision.regionGen');
+    expect(migrateNodeType('jlvision.contourOp', { operator: 'genCircle' }).type).toBe('jlvision.contourGen');
+    expect(migrateNodeType('jlvision.contourOp', { operator: 'genCircle' }).parameters.operator).toBe('genCircle');
+  });
+
+  it('keeps non-generator operators on the mega node untouched', () => {
+    expect(migrateNodeType('jlvision.imageOp', { operator: 'gauss', size: 5 }))
+      .toEqual({ type: 'jlvision.imageOp', parameters: { operator: 'gauss', size: 5 } });
+    expect(migrateNodeType('jlvision.regionOp', { operator: 'complement' }).type).toBe('jlvision.regionOp');
+    expect(migrateNodeType('jlvision.contourOp', { operator: 'smoothContours' }).type).toBe('jlvision.contourOp');
+  });
+
+  it('exposes the generator nodes in the catalog', () => {
+    for (const type of ['jlvision.imageGen', 'jlvision.regionGen', 'jlvision.contourGen'])
+      expect(fallbackCatalog.some((item) => item.type === type), type).toBe(true);
+  });
+
+  it('prunes data edges into split generators', () => {
+    const types = new Map([['gen', 'jlvision.imageGen'], ['genRegion', 'jlvision.regionGen'], ['genContour', 'jlvision.contourGen']]);
+    expect(isEdgeRemovedByMigration({ sourceNodeId: 'src', sourcePort: 'image', targetNodeId: 'gen', targetPort: 'image' }, types)).toBe(true);
+    expect(isEdgeRemovedByMigration({ sourceNodeId: 'src', sourcePort: 'region', targetNodeId: 'genRegion', targetPort: 'region' }, types)).toBe(true);
+    expect(isEdgeRemovedByMigration({ sourceNodeId: 'src', sourcePort: 'contour', targetNodeId: 'genContour', targetPort: 'contour' }, types)).toBe(true);
+    expect(isEdgeRemovedByMigration({ sourceNodeId: 'src', sourcePort: 'image', targetNodeId: 'genContour', targetPort: 'overlay' }, types)).toBe(false);
   });
 });

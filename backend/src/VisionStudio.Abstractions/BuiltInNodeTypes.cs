@@ -7,7 +7,6 @@ namespace VisionStudio.Abstractions;
 public static class BuiltInNodeTypes
 {
     public const string FlowIf = "flow.if";
-    public const string FlowIfBoolean = "flow.ifBoolean";
     public const string FlowForEach = "flow.forEach";
     public const string FlowWhile = "flow.while";
     public const string FlowRepeat = "flow.repeat";

@@ -44,6 +44,10 @@ export const optionLabelsRegion: Record<string, Record<string, Record<string, st
   },
   'region.fromMask': {
     'maskMode': maskModeLabels,
+    'overflowPolicy': {
+      'fail': '失败（原子）',
+      'keepLargest': '按面积保留最大',
+    },
   },
   'region.fromRange': {
     'emptyPolicy': {

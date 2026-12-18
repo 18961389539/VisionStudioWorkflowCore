@@ -8,6 +8,9 @@ describe('operation dependent input requirements', () => {
     ['geometry.intersections', 'lineCircle', 'line', true],
     ['geometry.intersections', 'circles', 'line', false],
     ['geometry.intersections', 'circles', 'circle2', true],
+    ['geometry.intersections', 'line', 'line', true],
+    ['geometry.intersections', 'line', 'line2', true],
+    ['geometry.intersections', 'line', 'circle', false],
     ['jlvision.restoration', 'psfMotion', 'image', false],
     ['jlvision.restoration', 'wiener', 'filteredImage', true],
     ['jlvision.segmentation', 'watershedsMarker', 'markers', true],
@@ -19,6 +22,15 @@ describe('operation dependent input requirements', () => {
     ['jlvision.worldPlaneContour', '', 'contours', true],
     ['jlvision.imageOp', 'compose3', 'image3', true],
     ['jlvision.imageOp', 'abs', 'image3', false],
+    ['jlvision.imageOp', 'abs', 'image', true],
+    // 生成器拆分后万能节点的数据端口恢复无条件必填（生成器组合在迁移后属于 *Gen 节点）。
+    ['jlvision.imageOp', 'genImageGrayRamp', 'image', true],
+    ['jlvision.imageOp', 'genImageProto', 'image', true],
+    ['jlvision.regionOp', 'complement', 'region', true],
+    ['jlvision.regionOp', 'genRectangle2', 'region', true],
+    ['jlvision.regionOp', 'genEmptyRegion', 'region', true],
+    ['jlvision.contourOp', 'smoothContours', 'contour', true],
+    ['jlvision.contourOp', 'genCircle', 'contour', true],
   ])('%s/%s requires %s: %s', (type, operator, portName, required) => {
     const catalog = fallbackCatalogRaw.find(n => n.type === type)!;
     expect(isPortRequired(catalog.inputs.find(p => p.name === portName)!, { ...makeDefaultParameters(catalog), operator }, catalog.parameters)).toBe(required);
@@ -45,6 +57,14 @@ describe('operation dependent input requirements', () => {
     const flagPort = { name: 'reference', dataType: 'Image', required: false, requiredWhen: { parameter: 'enabled', values: ['true'] } };
     expect(isPortRequired(flagPort, {}, [{ name: 'enabled', label: 'Enabled', type: 'boolean', defaultValue: true }])).toBe(true);
     expect(isPortRequired(flagPort, { enabled: false })).toBe(false);
+  });
+
+  it('keeps generator nodes free of data inputs', () => {
+    for (const type of ['jlvision.imageGen', 'jlvision.regionGen', 'jlvision.contourGen']) {
+      const catalog = fallbackCatalogRaw.find(n => n.type === type)!;
+      expect(catalog, type).toBeTruthy();
+      expect(catalog.inputs.map(p => p.name), type).toEqual(['exec']);
+    }
   });
 
   it('localizes all new node ports', () => {

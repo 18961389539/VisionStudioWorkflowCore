@@ -128,6 +128,7 @@ var source = context.RequireImage("image").Mat;
         var outOfBoundsKeypointCount = 0;
         for (var i = 0; i < kept.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var item = kept[i];
             var (left, top, right, bottom, score, classId, kpts) = (item.Left, item.Top, item.Right, item.Bottom, item.Score, item.ClassId, item.Kpts);
             var w = right - left; var h = bottom - top;

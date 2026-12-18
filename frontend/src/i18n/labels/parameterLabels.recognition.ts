@@ -32,6 +32,7 @@ export const parameterLabelsRecognition: Record<string, string> = {
   'recognition.barcodeQuality.gridMode': '网格模式',
   'recognition.barcodeQuality.minGrade': '最低合格等级',
   'recognition.barcodeQuality.rows': '模块行数',
+  'recognition.barcodeQuality.symbolType': '符号类型',
   'recognition.ocr.binarize': '二值化方式',
   'recognition.ocr.blacklist': '字符黑名单',
   'recognition.ocr.dataPath': 'OCR 语言包目录',

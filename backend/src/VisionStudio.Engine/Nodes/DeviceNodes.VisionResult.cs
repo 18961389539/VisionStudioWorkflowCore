@@ -31,6 +31,13 @@ public sealed class DeviceWriteVisionResultNode(DeviceManager devices, IDeviceRe
             throw new InvalidOperationException("device.writeVisionResult resultAckTag and resultReadyTag must be different tags.");
         var waitForPreviousResult = node.GetBool("waitForPreviousResult", true);
         var previousResultTimeoutMs = ProtocolFraming.RequireRange(node.GetInt("previousResultTimeoutMs", 1000), 0, 60000, "previousResultTimeoutMs");
+        var timeoutMs = ProtocolFraming.RequireRange(node.GetInt("timeoutMs", 5000), 50, 120_000, "device.writeVisionResult timeoutMs");
+        var retryPolicy = NodeCompletionGuards.RetryPolicy(node);
+        var requestedAttempts = NodeCompletionGuards.RetryAttempts(retryPolicy);
+        var allowWriteRetry = node.GetBool("allowWriteRetry", false);
+        var preWriteAttempts = allowWriteRetry ? requestedAttempts : 1;
+        var retrySuppressed = requestedAttempts > 1 && !allowWriteRetry;
+        var retrySuppressedReason = retrySuppressed ? "write-retry-disabled" : null;
         var resultSequenceTag = node.GetString("resultSequenceTag", string.Empty).Trim();
         long? resultSequence = null;
         var sequenceSource = "none";
@@ -108,16 +115,48 @@ public sealed class DeviceWriteVisionResultNode(DeviceManager devices, IDeviceRe
         writes.Add((readyTag, true));
 
         // 上一帧结果未被 PLC 消费就覆盖 payload，会把未读取的测量值冲掉；发布前必须等 Ready/ACK 落下。
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeoutMs);
         var previousReadyObserved = false;
         var previousAckObserved = false;
         var previousWaitMs = 0d;
+        var preWriteAttemptCount = 1;
+        if (autoConnect && devices.Get(deviceId).ConnectionState != DeviceConnectionState.Connected)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                preWriteAttemptCount = attempt;
+                try
+                {
+                    await devices.ConnectAsync(deviceId, timeoutCts.Token).ConfigureAwait(false);
+                    break;
+                }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"device.writeVisionResult timed out after {timeoutMs} ms before writing to '{deviceId}'.", ex);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException && attempt < preWriteAttempts)
+                {
+                    await Task.Delay(100 * attempt, timeoutCts.Token).ConfigureAwait(false);
+                }
+            }
+        }
+
         if (waitForPreviousResult)
         {
             var waitStarted = Stopwatch.GetTimestamp();
             while (true)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var readySample = await devices.ReadTagAsync(deviceId, readyTag, fresh: true, autoConnect, cancellationToken).ConfigureAwait(false);
+                timeoutCts.Token.ThrowIfCancellationRequested();
+                DeviceTagSample readySample;
+                try
+                {
+                    readySample = await devices.ReadTagAsync(deviceId, readyTag, fresh: true, autoConnect, timeoutCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"device.writeVisionResult timed out after {timeoutMs} ms while checking '{readyTag}' on '{deviceId}'.", ex);
+                }
                 if (readySample.Quality is DeviceTagQuality.Bad or DeviceTagQuality.Disconnected or DeviceTagQuality.Uncertain)
                     throw new InvalidOperationException(
                         $"device.writeVisionResult.previousResultUnknown: cannot read previous '{readyTag}' state (quality={readySample.Quality}); refusing to overwrite an unconsumed result.");
@@ -125,7 +164,15 @@ public sealed class DeviceWriteVisionResultNode(DeviceManager devices, IDeviceRe
                 previousReadyObserved = readySample.Value is not null && readySample.AsBoolean();
                 if (ackTag.Length > 0)
                 {
-                    var ackSample = await devices.ReadTagAsync(deviceId, ackTag, fresh: true, autoConnect, cancellationToken).ConfigureAwait(false);
+                    DeviceTagSample ackSample;
+                    try
+                    {
+                        ackSample = await devices.ReadTagAsync(deviceId, ackTag, fresh: true, autoConnect, timeoutCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                    {
+                        throw new TimeoutException($"device.writeVisionResult timed out after {timeoutMs} ms while checking '{ackTag}' on '{deviceId}'.", ex);
+                    }
                     if (ackSample.Quality is DeviceTagQuality.Bad or DeviceTagQuality.Disconnected or DeviceTagQuality.Uncertain)
                         throw new InvalidOperationException(
                             $"device.writeVisionResult.previousResultUnknown: cannot read previous '{ackTag}' state (quality={ackSample.Quality}); refusing to overwrite an unconsumed result.");
@@ -136,7 +183,11 @@ public sealed class DeviceWriteVisionResultNode(DeviceManager devices, IDeviceRe
                 if (previousWaitMs >= previousResultTimeoutMs)
                     throw new InvalidOperationException(
                         $"device.writeVisionResult.previousResultNotConsumed: Ready={previousReadyObserved}, Ack={(ackTag.Length > 0 ? previousAckObserved.ToString() : "not-configured")} after {previousWaitMs:0} ms; the PLC has not consumed the previous result, so the payload was not written.");
-                await Task.Delay(25, cancellationToken).ConfigureAwait(false);
+                try { await Task.Delay(25, timeoutCts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"device.writeVisionResult timed out after {timeoutMs} ms while waiting for '{readyTag}' to clear on '{deviceId}'.", ex);
+                }
             }
         }
 
@@ -149,7 +200,7 @@ public sealed class DeviceWriteVisionResultNode(DeviceManager devices, IDeviceRe
                 deviceId,
                 writes,
                 autoConnect,
-                cancellationToken,
+                timeoutCts.Token,
                 (index, confirmed) =>
                 {
                     activeWrite = confirmed ? null : index;
@@ -158,6 +209,7 @@ public sealed class DeviceWriteVisionResultNode(DeviceManager devices, IDeviceRe
         }
         catch (Exception ex)
         {
+            var timedOut = ex is OperationCanceledException && !cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested;
             var next = activeWrite ?? confirmedWrites;
             var stage = next switch
             {
@@ -171,15 +223,16 @@ public sealed class DeviceWriteVisionResultNode(DeviceManager devices, IDeviceRe
             var compensation = stage == "preflight"
                 ? new CompensationResult("not required; validation failed before any write", true, "not-required")
                 : await CompensateAsync(devices, deviceId, readyTag, validityWrites, CancellationToken.None);
+            var reasonText = timedOut ? $"timed out after {timeoutMs} ms" : ex.Message;
             var message = $"device.writeVisionResult failed for '{deviceId}' at {stage}; " +
                 $"confirmed writes: {confirmedWrites}/{writes.Count}, last confirmed tag: {lastConfirmed}, " +
                 $"write with unknown outcome: {uncertain}. Compensation: {compensation.Description}; " +
-                $"readbackConfirmed={compensation.ReadbackConfirmed}, readback={compensation.Readback}. The sequence was NOT retried. {ex.Message}";
+                $"readbackConfirmed={compensation.ReadbackConfirmed}, readback={compensation.Readback}. The sequence was NOT retried. {reasonText}";
             // The Ready=1 write is the one that makes the frame visible to the PLC. When its outcome
             // is unknown, downstream/audit must see an explicit unconfirmed state, not a generic error.
             var writeOutcome = stage == "preflight" ? "notSent"
                 : uncertain == readyTag ? "readyPublishUnknown" : "payloadWriteUnknown";
-            if (ex is OperationCanceledException canceled)
+            if (ex is OperationCanceledException canceled && !timedOut)
             {
                 var canceledFailure = new OperationCanceledException(message, canceled, canceled.CancellationToken);
                 canceledFailure.Data["writeOutcome"] = writeOutcome;
@@ -202,7 +255,10 @@ public sealed class DeviceWriteVisionResultNode(DeviceManager devices, IDeviceRe
             ("autoConnect", autoConnect), ("readyTag", readyTag), ("okTag", okTag), ("tagsWritten", writes.Count),
             ("waitForPreviousResult", waitForPreviousResult), ("resultAckTag", ackTag.Length == 0 ? null : ackTag),
             ("previousReadyObserved", previousReadyObserved), ("previousAckObserved", ackTag.Length == 0 ? null : previousAckObserved),
-            ("previousWaitMs", previousWaitMs), ("writeOutcome", "published"), ("writeConfirmed", true));
+            ("previousWaitMs", previousWaitMs), ("timeoutMs", timeoutMs), ("retryPolicy", retryPolicy),
+            ("allowWriteRetry", allowWriteRetry), ("retrySuppressed", retrySuppressed), ("retrySuppressedReason", retrySuppressedReason),
+            ("attemptCount", preWriteAttemptCount), ("warningCount", retrySuppressed ? 1 : 0),
+            ("writeOutcome", "published"), ("writeConfirmed", true));
         var outputs = new Dictionary<string, VisionValue>
             {
                 ["written"] = VisionValue.Boolean(true),

@@ -45,4 +45,8 @@ export const parameterLabelsTolerance: Record<string, string> = {
   "tolerance.position.measurementOnly": "高级参数：Measurement Only",
   "tolerance.position.requireDatum": "要求 Datum",
   "tolerance.position.requireCalibratedUnit": "要求 Calibrated 单位",
+  "tolerance.stackup.correlationsJson": "相关系数矩阵 JSON",
+  "tolerance.stackup.monteCarloSamples": "蒙特卡洛样本数",
+  "tolerance.stackup.monteCarloSeed": "蒙特卡洛随机种子",
+  "tolerance.stackup.confidenceLevel": "蒙特卡洛置信水平",
 };

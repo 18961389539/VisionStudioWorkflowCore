@@ -143,13 +143,13 @@
     },
     {
       "id": "gate",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": null,
       "position": {
         "x": 1140,
         "y": 300
       },
-      "parameters": {}
+      "parameters": { "mode": "boolean" }
     },
     {
       "id": "tolerance",

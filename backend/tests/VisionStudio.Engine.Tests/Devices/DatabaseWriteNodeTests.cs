@@ -163,6 +163,125 @@ public sealed class DatabaseWriteNodeTests
         Assert.Contains("password=***", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task BatchModeAppendsAllRecordsInOneTransactionalCall()
+    {
+        var store = new BatchCapturingStore();
+        var node = new DatabaseWriteNode(store);
+        var json = VisionValue.Json(new VisionJson("""
+            [{"value":1.5,"key":" SN-1 "},{"value":"OK","key":"SN-2"},{"value":true},{"value":null,"key":"  "}]
+            """));
+
+        var result = await node.ExecuteAsync(Ctx(("batch", json)), Def(("dataset", "batch-d")), CancellationToken.None);
+
+        Assert.Equal(1, store.BatchCalls);
+        Assert.Equal(0, store.SingleCalls);
+        var records = Assert.Single(store.Batches);
+        Assert.Equal(4, records.Count);
+        Assert.Equal(4L, result.Outputs["batchCount"].Require<long>("batchCount"));
+        var recordIds = JsonSerializer.Deserialize<string[]>(result.Outputs["recordIds"].Require<string>("recordIds"))!;
+        Assert.Equal(records.Select(record => record.Id).ToArray(), recordIds);
+        Assert.Equal(recordIds[0], result.Outputs["recordId"].Require<string>("recordId"));
+        Assert.Equal("SN-1", records[0].RecordKey);
+        Assert.Equal("SN-2", records[1].RecordKey);
+        Assert.Null(records[2].RecordKey);
+        Assert.Null(records[3].RecordKey);
+        Assert.Equal("""{"type":"Double","value":1.5}""", records[0].PayloadJson);
+        Assert.Equal("""{"type":"String","value":"OK"}""", records[1].PayloadJson);
+        Assert.Equal("""{"type":"Boolean","value":true}""", records[2].PayloadJson);
+        Assert.Equal("""{"type":"Json","value":null}""", records[3].PayloadJson);
+        Assert.All(records, record =>
+        {
+            Assert.Equal("batch-d", record.Dataset);
+            Assert.Equal("node-1", record.NodeId);
+            Assert.Equal("run-9", record.RunId);
+            Assert.Equal("scope-7", record.WorkflowScope);
+            Assert.Equal(64, record.PayloadSha256!.Length);
+        });
+    }
+
+    [Fact]
+    public async Task BatchModeValidatesEverythingBeforeCallingTheStore()
+    {
+        var store = new BatchCapturingStore();
+        var node = new DatabaseWriteNode(store);
+
+        async Task Expect(Action<Dictionary<string, VisionValue>> configure, (string Key, string Value)[]? parameters = null, string? contains = null)
+        {
+            var inputs = new Dictionary<string, VisionValue>
+            {
+                ["batch"] = VisionValue.Json(new VisionJson("""[{"value":1}]"""))
+            };
+            configure(inputs);
+            var pairs = parameters ?? [("dataset", "d")];
+            var def = Def(pairs);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => node.ExecuteAsync(Ctx(inputs), def, CancellationToken.None).AsTask());
+            if (contains is not null) Assert.Contains(contains, error.Message);
+        }
+
+        await Expect(inputs =>
+        {
+            inputs["batch"] = VisionValue.Json(new VisionJson("""[{"key":"SN"}]"""));
+        }, contains: "missing the 'value' property");
+        await Expect(inputs =>
+        {
+            inputs["batch"] = VisionValue.Json(new VisionJson("""[{"value":1,"idempotencyKey":"x"}]"""));
+        }, contains: "unsupported property");
+        await Expect(inputs =>
+        {
+            inputs["batch"] = VisionValue.Json(new VisionJson("[]"));
+        }, contains: "at least one record");
+        await Expect(inputs =>
+        {
+            inputs["batch"] = VisionValue.Json(new VisionJson("""{"value":1}"""));
+        }, contains: "JSON array");
+        await Expect(inputs =>
+        {
+            inputs["value"] = VisionValue.Double(1);
+        }, contains: "either the value input or the batch input");
+        await Expect(inputs =>
+        {
+            inputs["key"] = VisionValue.String("SN-1");
+        }, contains: "node-level key");
+        await Expect(inputs =>
+        {
+            inputs["batch"] = VisionValue.Json(new VisionJson("""[{"value":1},{"value":2}]"""));
+        }, parameters: [("dataset", "d"), ("maxBatchRecords", "1")], contains: "exceeds maxBatchRecords");
+        Assert.Equal(0, store.BatchCalls);
+    }
+
+    [Fact]
+    public async Task BatchModeFailsExplicitlyOnLegacyStoreWithoutAtomicSupport()
+    {
+        var store = new LegacyBatchlessStore();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new DatabaseWriteNode(store).ExecuteAsync(
+            Ctx(("batch", VisionValue.Json(new VisionJson("""[{"value":1}]""")))), Def(("dataset", "d")), CancellationToken.None).AsTask());
+        Assert.Contains("failed to append batch of 1 record(s)", error.Message);
+        Assert.IsType<NotSupportedException>(error.InnerException);
+    }
+
+    [Fact]
+    public async Task BatchModeRedactsCredentialShapedStoreErrors()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new DatabaseWriteNode(new BatchCredentialLeakingStore()).ExecuteAsync(
+            Ctx(("batch", VisionValue.Json(new VisionJson("""[{"value":1}]""")))), Def(("dataset", "d")), CancellationToken.None).AsTask());
+        Assert.DoesNotContain("hunter2", error.Message, StringComparison.Ordinal);
+        Assert.Contains("password=***", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ValidateDefinition_RequiresExactlyOneValueOrBatchInput()
+    {
+        var node = new DatabaseWriteNode();
+        var catalog = BuiltInNodeCatalog.Require("output.database");
+        var def = Def();
+
+        Assert.Throws<InvalidOperationException>(() => node.ValidateDefinition(def, catalog, new HashSet<string>()));
+        Assert.Throws<InvalidOperationException>(() => node.ValidateDefinition(def, catalog, new HashSet<string> { "value", "batch" }));
+        node.ValidateDefinition(def, catalog, new HashSet<string> { "value" });
+        node.ValidateDefinition(def, catalog, new HashSet<string> { "batch" });
+    }
+
     // ===== 夹具 =====
 
     private sealed class CapturingStore : IResultRecordStore
@@ -187,6 +306,39 @@ public sealed class DatabaseWriteNodeTests
             => throw new InvalidOperationException("connection failed: password=hunter2 host=db");
     }
 
+    private sealed class BatchCapturingStore : IResultRecordStore
+    {
+        public int SingleCalls { get; private set; }
+        public int BatchCalls { get; private set; }
+        public List<IReadOnlyList<ResultRecord>> Batches { get; } = [];
+
+        public Task AppendAsync(ResultRecord record, CancellationToken cancellationToken = default)
+        {
+            SingleCalls++;
+            return Task.CompletedTask;
+        }
+
+        public Task AppendBatchAsync(IReadOnlyList<ResultRecord> records, CancellationToken cancellationToken = default)
+        {
+            BatchCalls++;
+            Batches.Add(records.ToArray());
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class LegacyBatchlessStore : IResultRecordStore
+    {
+        public Task AppendAsync(ResultRecord record, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class BatchCredentialLeakingStore : IResultRecordStore
+    {
+        public Task AppendAsync(ResultRecord record, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task AppendBatchAsync(IReadOnlyList<ResultRecord> records, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("batch failed: password=hunter2 host=db");
+    }
+
     private sealed class LegacyIdempotentStore : IResultRecordStore
     {
         public List<string> Keys { get; } = [];
@@ -204,6 +356,52 @@ public sealed class DatabaseWriteNodeTests
 
     private static NodeExecutionContext Ctx(params (string Port, VisionValue Value)[] inputs)
         => new(inputs.ToDictionary(x => x.Port, x => x.Value, StringComparer.OrdinalIgnoreCase), workflowScope: "scope-7", runId: "run-9");
+
+    private static NodeExecutionContext Ctx(Dictionary<string, VisionValue> inputs)
+        => new(inputs, workflowScope: "scope-7", runId: "run-9");
+
+    [Fact]
+    public async Task RetryPolicy_RetriesIdempotentWriteAndSuppressesNonIdempotentWrite()
+    {
+        var flakyStore = new FlakyIdempotentStore(failuresBeforeSuccess: 1);
+        var ok = await new DatabaseWriteNode(flakyStore).ExecuteAsync(
+            Ctx(("value", VisionValue.Double(1)), ("idempotencyKey", VisionValue.String("idem-1"))),
+            Def(("dataset", "d"), ("retryPolicy", "once"), ("timeoutMs", "5000")),
+            CancellationToken.None);
+        Assert.Equal(2L, ok.Outputs["attemptCount"].Require<long>("attemptCount"));
+        Assert.False(ok.Outputs.ContainsKey("warningCount"));
+
+        var noIdem = await new DatabaseWriteNode(new CapturingStore()).ExecuteAsync(
+            Ctx(("value", VisionValue.Double(1))),
+            Def(("dataset", "d"), ("retryPolicy", "once")),
+            CancellationToken.None);
+        Assert.Equal(1L, noIdem.Outputs["attemptCount"].Require<long>("attemptCount"));
+        Assert.Equal(1L, noIdem.Outputs["warningCount"].Require<long>("warningCount"));
+        Assert.Contains("\"retrySuppressed\":true", noIdem.Outputs["diagnostics"].Require<string>("diagnostics"));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => new DatabaseWriteNode(new SlowStore()).ExecuteAsync(
+            Ctx(("value", VisionValue.Double(1))),
+            Def(("dataset", "d"), ("timeoutMs", "50")),
+            CancellationToken.None).AsTask());
+    }
+
+    private sealed class FlakyIdempotentStore(int failuresBeforeSuccess) : IResultRecordStore
+    {
+        private int _calls;
+        public Task AppendAsync(ResultRecord record, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<(string RecordId, int PayloadBytes, bool Reused, string CommittedPayloadSha256)> AppendIdempotentAsync(
+            ResultRecord record, string idempotencyKey, CancellationToken cancellationToken = default)
+        {
+            if (++_calls <= failuresBeforeSuccess) throw new IOException("transient db lock");
+            return Task.FromResult((record.Id, record.PayloadBytes, false, record.PayloadSha256 ?? string.Empty));
+        }
+    }
+
+    private sealed class SlowStore : IResultRecordStore
+    {
+        public async Task AppendAsync(ResultRecord record, CancellationToken cancellationToken = default)
+            => await Task.Delay(500, cancellationToken);
+    }
 
     private static NodeDefinition Def(params (string Key, string Value)[] parameters)
     {

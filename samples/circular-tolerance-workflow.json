@@ -62,13 +62,13 @@
     },
     {
       "id": "gateFit",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": null,
       "position": {
         "x": 1420,
         "y": 180
       },
-      "parameters": {}
+      "parameters": { "mode": "boolean" }
     },
     {
       "id": "wall",
@@ -84,13 +84,13 @@
     },
     {
       "id": "gateWall",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": null,
       "position": {
         "x": 1980,
         "y": 20
       },
-      "parameters": {}
+      "parameters": { "mode": "boolean" }
     },
     {
       "id": "offset",

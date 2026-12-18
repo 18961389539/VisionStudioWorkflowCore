@@ -28,7 +28,7 @@ function EditorCanvasArea() {
   const {
     nodes, edges, displayEdges, isValidConnection, handleNodesChange, handleEdgesChange, onConnect, onReconnect,
     onReconnectStart, onReconnectEnd, onConnectEnd,
-    setDragging, pushHistory, history, undo, redo, addNode, deleteElements, updateNodeParameter, addCanvasNote, createGroup, alignSelection, autoLayout, fitView,
+    setDragging, pushHistory, history, undo, redo, addNode, deleteElements, updateNodeParameter, updateNodeParameters, addCanvasNote, createGroup, alignSelection, autoLayout, fitView,
     flowAreaRef, onDrop, cancelLongPress, longPressRef, catalog, recentNodeTypes, nodeLabels
   } = useEditorGraph();
   const {
@@ -273,7 +273,7 @@ function EditorCanvasArea() {
 
         {imagePreviewOpen && !focusMode && <WorkflowImagePreview key={designerWorkflowId} nodes={nodes} edges={edges} selectedId={selectedId}
           nodeLabels={nodeLabels} catalog={catalog} result={result} stale={resultStale} running={running || debugBusy}
-          onParameterChange={updateNodeParameter} onOpenConfiguration={openNodeConfiguration}
+          onParameterChange={updateNodeParameter} onParameterPatch={updateNodeParameters} onOpenConfiguration={openNodeConfiguration}
           onClose={() => setImagePreviewOpen(false)} />}
       </div>
     </section>

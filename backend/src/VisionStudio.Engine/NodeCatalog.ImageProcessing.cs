@@ -534,24 +534,6 @@ public static partial class BuiltInNodeCatalog
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true)),
         new(
-            "geometry.intersection",
-            "Line Intersection",
-            "Geometry",
-            [ExecIn, new("lineA", VisionDataType.Line2D), new("lineB", VisionDataType.Line2D)],
-            [
-                new("point", VisionDataType.Point2D), new("x", VisionDataType.Double), new("y", VisionDataType.Double),
-                new("tA", VisionDataType.Double, Required: false), new("tB", VisionDataType.Double, Required: false),
-                new("withinSegments", VisionDataType.Boolean, Required: false), new("intersectionType", VisionDataType.String),
-                new("endpointDistanceA", VisionDataType.Double, Required: false), new("endpointDistanceB", VisionDataType.Double, Required: false),
-                new("endpointDistance", VisionDataType.Double), new("angleDeg", VisionDataType.Double),
-                new("diagnostics", VisionDataType.String), Next
-            ],
-            [new("parallelTolerance", "Parallel Angle Tolerance (deg)", "number", 0.000001, 0, 0.1, 0.000001, Group: "Validation", Description: "Maximum angular separation in degrees treated as parallel. The decision is scale-invariant because it compares normalized direction vectors."), new("endpointTolerance", "Endpoint Tolerance", "number", 0.000001, 0, 1000000, 0.000001, Group: "Validation", Description: "Distance tolerance in input coordinate units used for finite-segment acceptance and endpoint classification."), new("requireWithinSegments", "Require Within Segments", "boolean", false, Group: "Validation", Description: "When true, reject intersections outside either finite segment beyond endpointTolerance; when false, intersect the infinite lines."),
-                ],
-            "Intersect two Line2D values with scale-invariant angular parallel detection. Distinguishes parallel and coincident failures with stable error codes, reports intersectionType, normalized segment parameters tA/tB, per-line endpoint-to-intersection distances and finite-segment membership. endpointDistance remains the minimum distance to any endpoint; endpointTolerance controls endpoint classification and finite-segment acceptance.",
-            "builtin",
-            new VisionToolCapabilities(EmitsOverlay: true)),
-        new(
             "geometry.distance",
             "Point Distance",
             "Geometry",

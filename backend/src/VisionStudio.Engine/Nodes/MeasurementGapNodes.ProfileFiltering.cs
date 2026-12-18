@@ -40,6 +40,17 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
             throw new InvalidOperationException("measure.profileFilter reflectTruncationPolicy must be report or fail.");
         if (!double.IsFinite(minUsableLength) || minUsableLength < 0 || minRetainedPoints is < 0 or > 10000000)
             throw new InvalidOperationException("measure.profileFilter minUsableLength/minRetainedPoints must be >= 0 (0 disables each).");
+        var nominalForm = (node.GetString("nominalForm", "none") ?? "none").Trim().ToLowerInvariant();
+        if (nominalForm is not ("none" or "line" or "circle" or "spline"))
+            throw new InvalidOperationException("measure.profileFilter nominalForm must be none, line, circle or spline.");
+        var nominalSplineSegments = node.GetInt("nominalSplineSegments", 8);
+        if (nominalSplineSegments is < 2 or > 64)
+            throw new InvalidOperationException("measure.profileFilter nominalSplineSegments must be within 2..64.");
+        var maxNominalFormResidual = node.GetDouble("maxNominalFormResidual", 0);
+        if (!double.IsFinite(maxNominalFormResidual) || maxNominalFormResidual < 0)
+            throw new InvalidOperationException("measure.profileFilter maxNominalFormResidual must be finite and >= 0 (0=off).");
+        if (closed && nominalForm != "none")
+            throw new InvalidOperationException("measure.profileFilter nominalForm requires an open profile; closed=true only supports nominalForm=none.");
 
         var points = ProfileMath.SelectContour(context, node, closed);
         if (points.Length < 3) return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, "insufficient-points", nodeType: Type));
@@ -49,6 +60,33 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
         var (u, z) = ProfileMath.Uniformize(inputU, inputZ, step, ToleranceGeometry.MaxPoints);
         var length = u[^1] - u[0];
         var actualStep = length / (u.Length - 1);
+
+        // ISO 16610-21 要求名义直线轮廓：曲面/圆弧/样条先拟合并扣除名义形状，避免形状误差混入波纹度。
+        var nominalApplied = nominalForm != "none";
+        var nominal = new double[u.Length];
+        var nominalFit = new NominalFormFit();
+        if (nominalApplied)
+        {
+            if (!ProfileMath.TryFitNominalForm(nominalForm, u, z, nominalSplineSegments, out nominalFit))
+                return ValueTask.FromResult(ToleranceGeometry.Missing(u.Length, "nominal-form-fit-failed", new()
+                {
+                    ["nominalForm"] = VisionValue.String(nominalForm),
+                    ["nominalFormMessage"] = VisionValue.String($"Could not fit a {nominalForm} nominal datum to the projected profile.")
+                }, nodeType: Type));
+            if (maxNominalFormResidual > 0 && nominalFit.Rms > maxNominalFormResidual + 1e-9)
+                return ValueTask.FromResult(ToleranceGeometry.Missing(u.Length, "nominal-form-fit-poor", new()
+                {
+                    ["nominalForm"] = VisionValue.String(nominalForm),
+                    ["nominalFormRms"] = VisionValue.Double(nominalFit.Rms),
+                    ["maxNominalFormResidual"] = VisionValue.Double(maxNominalFormResidual),
+                    ["nominalFormJson"] = VisionValue.String(nominalFit.FitJson)
+                }, nodeType: Type));
+            Array.Copy(nominalFit.Nominal, nominal, nominal.Length);
+        }
+        var zForFilter = nominalApplied ? new double[u.Length] : z;
+        if (nominalApplied)
+            for (var i = 0; i < u.Length; i++) zForFilter[i] = z[i] - nominal[i];
+
         // 物理截止优先；否则显式像素截止；最后才按评价长度 /5 自动推导，并输出推导输入。
         var cutoff = cutoffPhysical > 0 ? cutoffPhysical / calibrationScale
             : cutoffParam > 0 ? cutoffParam
@@ -60,7 +98,7 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
         var requestedRadius = ProfileMath.GaussianRadius(cutoff, actualStep);
         if (!reflect && requestedRadius > (u.Length - 2) / 2)
             return ValueTask.FromResult(ToleranceGeometry.Missing(u.Length, "insufficient-gaussian-support", nodeType: Type));
-        var mean = ProfileMath.Gaussian(z, cutoff, actualStep, reflect, cancellationToken, out var edge);
+        var mean = ProfileMath.Gaussian(zForFilter, cutoff, actualStep, reflect, cancellationToken, out var edge);
         var start = reflect ? 0 : edge;
         var end = reflect ? u.Length : u.Length - edge;
         var removed = u.Length - (end - start);
@@ -102,9 +140,10 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
         var residualPeak = 0.0; var wavinessPeak = 0.0; var sumSquares = 0.0;
         for (var i = start; i < end; i++)
         {
-            var deviation = z[i] - mean[i];
-            waviness[i - start] = ProfileMath.Unproject(origin, ux, uy, u[i], mean[i]);
-            residual[i - start] = ProfileMath.Unproject(origin, ux, uy, u[i], deviation);
+            var baseZ = nominalApplied ? nominal[i] : 0;
+            var deviation = zForFilter[i] - mean[i];
+            waviness[i - start] = ProfileMath.Unproject(origin, ux, uy, u[i], baseZ + mean[i]);
+            residual[i - start] = ProfileMath.Unproject(origin, ux, uy, u[i], baseZ + deviation);
             residualPeak = Math.Max(residualPeak, Math.Abs(deviation));
             wavinessPeak = Math.Max(wavinessPeak, Math.Abs(mean[i]));
             sumSquares += deviation * deviation;
@@ -120,6 +159,10 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
             ("retainedPointCount", retainedPointCount), ("droppedHeadLength", droppedHeadLength),
             ("droppedTailLength", droppedTailLength), ("usableLengthRatio", usableLengthRatio),
             ("minUsableLength", minUsableLength), ("minRetainedPoints", minRetainedPoints),
+            ("nominalForm", nominalForm), ("nominalFormApplied", nominalApplied),
+            ("nominalFormRms", nominalApplied ? nominalFit.Rms : 0),
+            ("nominalFormPeak", nominalApplied ? nominalFit.Peak : 0),
+            ("nominalSplineSegments", nominalSplineSegments), ("maxNominalFormResidual", maxNominalFormResidual),
             ("residualPeak", residualPeak), ("wavinessPeak", wavinessPeak));
         var filterOutputs = new Dictionary<string, VisionValue>
             {
@@ -140,6 +183,11 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
                 ["autoCutoffInputLength"] = VisionValue.Double(length),
                 ["calibrationScale"] = VisionValue.Double(calibrationScale),
                 ["unitConversionSource"] = VisionValue.String(calibrated ? "calibrationScale" : "pixel"),
+                ["nominalForm"] = VisionValue.String(nominalForm),
+                ["nominalFormApplied"] = VisionValue.Boolean(nominalApplied),
+                ["nominalFormRms"] = VisionValue.Double(nominalApplied ? nominalFit.Rms : 0),
+                ["nominalFormPeak"] = VisionValue.Double(nominalApplied ? nominalFit.Peak : 0),
+                ["nominalFormJson"] = VisionValue.String(nominalApplied ? nominalFit.FitJson : "{}"),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             };
         if (calibrated)
@@ -168,6 +216,11 @@ public sealed class ProfileFilterNode : IVisionNodeExecutor
                 ["wavinessPeakPhysical"] = calibrated ? wavinessPeak * calibrationScale : (double?)null,
                 ["usableLengthPhysical"] = calibrated ? usableLength * calibrationScale : (double?)null,
                 ["physicalUnit"] = calibrated ? unit : "px",
+                ["nominalForm"] = nominalForm,
+                ["nominalFormApplied"] = nominalApplied,
+                ["nominalFormRms"] = nominalApplied ? nominalFit.Rms : 0,
+                ["nominalFormPeak"] = nominalApplied ? nominalFit.Peak : 0,
+                ["nominalFormJson"] = nominalApplied ? nominalFit.FitJson : "{}",
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             }));
     }
@@ -210,6 +263,9 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
         var endEffect = node.GetString("endEffect", "reflect").Trim().ToLowerInvariant();
         if (endEffect is not ("reflect" or "discard"))
             throw new InvalidOperationException("measure.roughness endEffect must be reflect or discard.");
+        var maxInputStraightness = node.GetDouble("maxInputStraightness", 0);
+        if (!double.IsFinite(maxInputStraightness) || maxInputStraightness < 0)
+            throw new InvalidOperationException("measure.roughness maxInputStraightness must be finite and >= 0 (0=report-only warning).");
 
         VisionPoint2D[] points;
         if (context.TryGetValue("pointList", out var wired))
@@ -229,6 +285,23 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
         var (u, z) = ProfileMath.Uniformize(inputU, inputZ, step, ToleranceGeometry.MaxPoints);
         var length = u[^1] - u[0];
         var actualStep = length / (u.Length - 1);
+        // 影像法 Ra/Rq/Rz 只对名义直线边有效：先对输入做最小二乘直线度前置校验。
+        // 形状误差（圆弧/弯曲/折线）会混入粗糙度并系统性抬高幅值，必须校验并告警。
+        ProfileMath.FitLineStats(u, z, out _, out var inputStraightnessSlope,
+            out var inputStraightnessRms, out var inputStraightnessPeak);
+        var inputStraightnessOk = maxInputStraightness <= 0 || inputStraightnessPeak <= maxInputStraightness + 1e-9;
+        if (!inputStraightnessOk)
+            return ValueTask.FromResult(ToleranceGeometry.Missing(u.Length, "input-profile-not-straight", new()
+            {
+                ["inputStraightnessPeakPx"] = VisionValue.Double(inputStraightnessPeak),
+                ["inputStraightnessRmsPx"] = VisionValue.Double(inputStraightnessRms),
+                ["inputStraightnessSlope"] = VisionValue.Double(inputStraightnessSlope),
+                ["maxInputStraightness"] = VisionValue.Double(maxInputStraightness),
+                ["inputStraightnessOk"] = VisionValue.Boolean(false),
+                ["straightnessWarning"] = VisionValue.Boolean(true),
+                ["straightnessWarningReason"] = VisionValue.String("input-straightness-exceeded"),
+                ["inputStraightnessNote"] = VisionValue.String("roughness requires a nominally straight sampled edge; form error contaminates Ra/Rq/Rz")
+            }, nodeType: Type));
         // 物理截止优先：锁定在配方里的物理波长不随视野/分辨率变化，像素参数保持只读兼容。
         var cutoff = cutoffPhysical > 0 ? cutoffPhysical / calibrationScale
             : cutoffParam > 0 ? cutoffParam
@@ -301,7 +374,17 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
         var samplesPerCutoff = cutoff / Math.Max(actualStep, 1e-12);
         var nyquistOk = samplesPerCutoff > 2;
         var undersampledRisk = nyquistOk && samplesPerCutoff < 5;
+        // 输入直线度残差峰超过自身粗糙度峰谷值时，形状误差已主导读数，Ra/Rq/Rz 只能作趋势参考。
+        var straightnessWarning = inputStraightnessPeak > Math.Max(rmax, 1e-9);
+        var straightnessWarningReason = straightnessWarning ? "form-deviation-exceeds-roughness" : "none";
         var diagnostics = CoordinateValidation.Diagnostics(Type, ("found", true), ("sampleCount", window.Length),
+            ("inputStraightnessPeakPx", inputStraightnessPeak),
+            ("inputStraightnessRmsPx", inputStraightnessRms),
+            ("inputStraightnessSlope", inputStraightnessSlope),
+            ("inputStraightnessOk", inputStraightnessOk),
+            ("maxInputStraightness", maxInputStraightness),
+            ("straightnessWarning", straightnessWarning),
+            ("straightnessWarningReason", straightnessWarningReason),
             ("cutoff", cutoff), ("evaluationLength", evaluated), ("ra", ra), ("rq", rq), ("rz", rz),
             ("rzWholeWindow", rzWholeWindow), ("rzValidForRating", rzValidForRating), ("rmax", rmax),
             ("samplingLengths", rzValues.Count), ("withinTolerance", within), ("gateEnabled", gateEnabled),
@@ -341,6 +424,13 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
                 ["undersampledRisk"] = VisionValue.Boolean(undersampledRisk),
                 ["measurementKind"] = VisionValue.String(calibrated ? "calibratedPhysical" : "pixelReadOnly"),
                 ["calibrationScale"] = VisionValue.Double(calibrationScale), ["cutoffSource"] = VisionValue.String(cutoffSource),
+                ["inputStraightnessPeakPx"] = VisionValue.Double(inputStraightnessPeak),
+                ["inputStraightnessRmsPx"] = VisionValue.Double(inputStraightnessRms),
+                ["inputStraightnessSlope"] = VisionValue.Double(inputStraightnessSlope),
+                ["inputStraightnessOk"] = VisionValue.Boolean(inputStraightnessOk),
+                ["maxInputStraightness"] = VisionValue.Double(maxInputStraightness),
+                ["straightnessWarning"] = VisionValue.Boolean(straightnessWarning),
+                ["straightnessWarningReason"] = VisionValue.String(straightnessWarningReason),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             };
         if (calibrated)
@@ -353,6 +443,8 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
             roughnessOutputs["rmaxPhysical"] = VisionValue.Double(rmax * calibrationScale);
             roughnessOutputs["cutoffPhysical"] = VisionValue.Double(cutoff * calibrationScale);
             roughnessOutputs["evaluationLengthPhysical"] = VisionValue.Double(evaluated * calibrationScale);
+            roughnessOutputs["inputStraightnessPeakPhysical"] = VisionValue.Double(inputStraightnessPeak * calibrationScale);
+            roughnessOutputs["inputStraightnessRmsPhysical"] = VisionValue.Double(inputStraightnessRms * calibrationScale);
         }
         return ValueTask.FromResult(new NodeExecutorResult(roughnessOutputs,
             new Dictionary<string, object?>
@@ -371,6 +463,13 @@ public sealed class ProfileRoughnessNode : IVisionNodeExecutor
                 ["zeroCrossings"] = crossings, ["withinTolerance"] = within, ["maxRa"] = maxRa,
                 ["samplesPerCutoff"] = samplesPerCutoff, ["nyquistOk"] = nyquistOk,
                 ["undersampledRisk"] = undersampledRisk,
+                ["inputStraightnessPeakPx"] = inputStraightnessPeak,
+                ["inputStraightnessRmsPx"] = inputStraightnessRms,
+                ["inputStraightnessSlope"] = inputStraightnessSlope,
+                ["inputStraightnessOk"] = inputStraightnessOk,
+                ["maxInputStraightness"] = maxInputStraightness,
+                ["straightnessWarning"] = straightnessWarning,
+                ["straightnessWarningReason"] = straightnessWarningReason,
                 ["unit"] = unit, ["calibrationScale"] = calibrationScale, ["cutoffSource"] = cutoffSource,
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             }));

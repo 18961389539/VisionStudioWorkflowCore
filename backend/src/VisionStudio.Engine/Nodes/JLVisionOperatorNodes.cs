@@ -21,19 +21,21 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
         NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var source = context.RequireImage("image");
-        if (source.Mat.Empty())
-            throw new InvalidOperationException("jlvision.imageOp requires a non-empty image.");
-
         var key = node.GetString("operator", "abs").Trim();
         var op = JlImageOperations.Resolve(key);
+        // 生成器算子不读输入图（IgnoresInput）：跳过 RequireImage，执行时用空句柄占位。
+        // genImageProto 是模板式生成（输出尺寸跟输入图），仍走必填路径。
+        VisionImage? source = op.IgnoresInput ? null : context.RequireImage("image");
+        if (source is not null && source.Mat.Empty())
+            throw new InvalidOperationException("jlvision.imageOp requires a non-empty image.");
+
         var maxOutputPixels = node.GetInt("maxOutputPixels", 100_000_000);
         if (maxOutputPixels is < 1000 or > 500_000_000)
             throw new InvalidOperationException("jlvision.imageOp maxOutputPixels must be within 1000..500000000.");
 
         OperatorParameterForms.Validate(node);
         if (ImageOperationGeometry.IsSpatial(node))
-            return ValueTask.FromResult(ImageOperationGeometry.Execute(source, node, key, cancellationToken, maxOutputPixels));
+            return ValueTask.FromResult(ImageOperationGeometry.Execute(source!, node, key, cancellationToken, maxOutputPixels));
 
         // 参数守卫：把所有共用数值参数先做有限性校验，避免原生算子拿到 NaN/Inf 才报错。
         CoordinateValidation.RequireNonEmpty(key, "operator");
@@ -43,14 +45,14 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
         var offset = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "offset", 0), "offset");
         var threshold = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "threshold", 128), "threshold");
 
-        if (op.Pixels == JlPixelKind.Color && source.Mat.Channels() != 3)
+        if (source is not null && op.Pixels == JlPixelKind.Color && source.Mat.Channels() != 3)
             throw new InvalidOperationException(
                 $"JLVision operator '{key}' requires a 3-channel image; the input has {source.Mat.Channels()} channel(s).");
-        if (op.Pixels is JlPixelKind.Real or JlPixelKind.UnitReal && source.Mat.Depth() != OpenCvSharp.MatType.CV_32F)
+        if (source is not null && op.Pixels is JlPixelKind.Real or JlPixelKind.UnitReal && source.Mat.Depth() != OpenCvSharp.MatType.CV_32F)
             throw new InvalidOperationException(
                 $"JLVision operator '{key}' requires a real (CV_32F) image; the input is {source.Mat.Type()}. " +
                 "Chain a convertType=real step first (this node exposes convertType as well).");
-        if (op.Pixels == JlPixelKind.UnitReal && key is "asin" or "acos")
+        if (source is not null && op.Pixels == JlPixelKind.UnitReal && key is "asin" or "acos")
         {
             // asin/acos 的定义域是 [-1,1]。原生实现遇到越界值会返回 NaN，而 NaN 继续流经
             // 后续滤波/匹配才炸，现场很难回溯到这张输入图，所以在原生调用前拒绝并点名算子。
@@ -73,13 +75,15 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
         using var third = key is "compose3" or "rgb3ToGray" ? JLVisionImages.FromMat(context.RequireImage("image3").Mat) : null;
         if (third is not null)
         {
+            // compose3/rgb3ToGray 不是生成器（必填 image）：source 在这里一定非空。
             var second = context.RequireImage("image2"); var thirdSource = context.RequireImage("image3");
-            if (source.Mat.Channels() != 1 || second.Mat.Channels() != 1 || thirdSource.Mat.Channels() != 1 ||
+            if (source!.Mat.Channels() != 1 || second.Mat.Channels() != 1 || thirdSource.Mat.Channels() != 1 ||
                 source.Mat.Type() != second.Mat.Type() || source.Mat.Type() != thirdSource.Mat.Type() ||
                 source.Width != second.Width || source.Height != second.Height || source.Width != thirdSource.Width || source.Height != thirdSource.Height)
                 throw new InvalidOperationException("通道合成需要三张尺寸和像素类型相同的单通道图像。");
         }
-        using var primary = JLVisionImages.FromMat(source.Mat);
+        // 生成器算子用空句柄占位（其 lambda 不读 Image）；模板式生成器 genImageProto 不走这条路。
+        using var primary = source is not null ? JLVisionImages.FromMat(source.Mat) : new JlImage();
         JlImage? ownedSecondary = null;
         JlImage? ownedStructuringElement = null;
         JlImage secondary;
@@ -135,7 +139,7 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
             using var preview = JLVisionNodeSupport.Preview(mat);
             var diagnostics = JLVisionNodeSupport.Diagnostics(
                 node.Type, "standard", NodeCompletionGuards.CountWarnings(secondConnected ? false : op.NeedsStructuringElement),
-                ("operator", key), ("inputWidth", source.Width), ("inputHeight", source.Height),
+                ("operator", key), ("inputWidth", source?.Width ?? 0), ("inputHeight", source?.Height ?? 0),
                 ("outputWidth", mat.Width), ("outputHeight", mat.Height));
             var outputs = new Dictionary<string, VisionValue>
             {
@@ -156,8 +160,8 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
                 ["structuringElement"] = op.NeedsStructuringElement
                     ? (secondConnected ? "input" : "generated")
                     : null,
-                ["inputWidth"] = source.Width,
-                ["inputHeight"] = source.Height,
+                ["inputWidth"] = source?.Width ?? 0,
+                ["inputHeight"] = source?.Height ?? 0,
                 ["outputWidth"] = mat.Width,
                 ["outputHeight"] = mat.Height,
                 ["pixelType"] = mat.Type().ToString()

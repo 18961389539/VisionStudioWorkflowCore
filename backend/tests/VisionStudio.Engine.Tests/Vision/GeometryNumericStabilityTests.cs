@@ -147,14 +147,27 @@ public sealed class GeometryNumericStabilityTests
     [Fact]
     public void Intersection_DiagnosticPortsAreOptionalInCatalog()
     {
-        var item = BuiltInNodeCatalog.Items.Single(candidate => candidate.Type == "geometry.intersection");
-        string[] optionalPorts = ["tA", "tB", "endpointDistanceA", "endpointDistanceB", "withinSegments"];
+        // 原 geometry.intersection 已并入 geometry.intersections(operator=line)：
+        // 直线模式特有的输出在目录中全部保持可选，避免破坏既有流程连线与校验。
+        var item = BuiltInNodeCatalog.Require("geometry.intersections");
+        string[] optionalPorts =
+        [
+            "x", "y", "tA", "tB", "withinSegments",
+            "endpointDistanceA", "endpointDistanceB", "endpointDistance", "angleDeg"
+        ];
         foreach (var name in optionalPorts)
         {
             var port = item.Outputs.Single(candidate => candidate.Name == name);
             Assert.False(port.Required, $"{name} must remain optional for workflow compatibility.");
         }
-        Assert.True(item.Outputs.Single(port => port.Name == "endpointDistance").Required);
+        Assert.Contains(item.Parameters, parameter => parameter.Name == "operator" && parameter.DefaultValue?.ToString() == "lineCircle");
+        Assert.Contains(item.Parameters, parameter => parameter.Name == "parallelTolerance");
+        Assert.Contains(item.Parameters, parameter => parameter.Name == "endpointTolerance");
+        Assert.Contains(item.Parameters, parameter => parameter.Name == "requireWithinSegments");
+        var line = item.Inputs.Single(port => port.Name == "line");
+        var line2 = item.Inputs.Single(port => port.Name == "line2");
+        Assert.Equal(["lineCircle", "segments", "line"], line.RequiredWhen!.Values);
+        Assert.Equal(["segments", "line"], line2.RequiredWhen!.Values);
     }
 
     [Fact]

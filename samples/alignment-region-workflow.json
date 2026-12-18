@@ -81,13 +81,13 @@
     },
     {
       "id": "gate",
-      "type": "flow.ifBoolean",
+      "type": "flow.if",
       "name": null,
       "position": {
         "x": 1700,
         "y": 180
       },
-      "parameters": {}
+      "parameters": { "mode": "boolean" }
     },
     {
       "id": "warp",

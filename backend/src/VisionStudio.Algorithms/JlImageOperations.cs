@@ -5,9 +5,12 @@ namespace VisionStudio.Algorithms;
 /// <summary>
 /// 一个 JLVision 图像算子条目。<see cref="Key"/> 是节点参数里的稳定标识，
 /// <see cref="Label"/> 直接进目录下拉，<see cref="Note"/> 说明用到哪些参数。
+/// <see cref="IgnoresInput"/> 标记生成器算子：不读输入图，image 端口对它们不做必填校验
+/// （对齐 jlvision.contourOp 的 IgnoresInput 模式）。
 /// </summary>
 public sealed record JlImageOperator(string Key, string Label, string Note, Func<JlImageOperatorArgs, JlImage> Run,
-    JlPixelKind Pixels = JlPixelKind.Any, bool NeedsStructuringElement = false, bool NeedsSecondImage = false);
+    JlPixelKind Pixels = JlPixelKind.Any, bool NeedsStructuringElement = false, bool NeedsSecondImage = false,
+    bool IgnoresInput = false);
 
 /// <summary>算子对输入像素类型的最低要求。节点在执行前校验并给出可操作的错误，而不是让原生错误码冒出来。</summary>
 public enum JlPixelKind
@@ -199,13 +202,13 @@ public static class JlImageOperations
         ["symmetry"] = new("symmetry", "Symmetry filter", "size=窗口", a => a.Image.Symmetry(Kernel(a.Size), 0d, 1d)),
         ["zoomImageFactor"] = new("zoomImageFactor", "Zoom by factor", "size=宽比例, size2=高比例", a =>
             a.Image.ZoomImageFactor(a.Size <= 0 ? 2 : a.Size, a.Size2 <= 0 ? 2 : a.Size2, "bilinear")),
-        ["genImageProto"] = new("genImageProto", "Generate constant image", "mult=灰度值", a => a.Image.GenImageProto(a.Mult)),
+        ["genImageProto"] = new("genImageProto", "Generate constant image", "mult=灰度值（输出尺寸与输入图一致：输入仅作尺寸模板）", a => a.Image.GenImageProto(a.Mult)),
         ["genImageGrayRamp"] = new("genImageGrayRamp", "Generate gray ramp", "size=宽, size2=高", a =>
-            Generated(i => i.GenImageGrayRamp(1d, 0d, 128d, 0, 0, Kernel(a.Size), Kernel(a.Size2)))),
+            Generated(i => i.GenImageGrayRamp(1d, 0d, 128d, 0, 0, Kernel(a.Size), Kernel(a.Size2))), IgnoresInput: true),
         ["genImageSurfaceFirstOrder"] = new("genImageSurfaceFirstOrder", "Generate first-order surface", "size=宽, size2=高", a =>
-            Generated(i => i.GenImageSurfaceFirstOrder("byte", 1d, 1d, 1d, 0d, 0d, Kernel(a.Size), Kernel(a.Size2)))),
+            Generated(i => i.GenImageSurfaceFirstOrder("byte", 1d, 1d, 1d, 0d, 0d, Kernel(a.Size), Kernel(a.Size2))), IgnoresInput: true),
         ["genImageSurfaceSecondOrder"] = new("genImageSurfaceSecondOrder", "Generate second-order surface", "size=宽, size2=高", a =>
-            Generated(i => i.GenImageSurfaceSecondOrder("byte", 1d, 1d, 1d, 1d, 1d, 1d, 0d, 0d, Kernel(a.Size), Kernel(a.Size2)))),
+            Generated(i => i.GenImageSurfaceSecondOrder("byte", 1d, 1d, 1d, 1d, 1d, 1d, 0d, 0d, Kernel(a.Size), Kernel(a.Size2))), IgnoresInput: true),
         ["lutTrans"] = new("lutTrans", "LUT transform", "lutJson=256 项灰度映射（JSON 整数数组）", a => ApplyLut(a.Image, a.LutJson)),
 
         // ── 颜色通道（三通道图）─────────────────────────────────────

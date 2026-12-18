@@ -23,8 +23,8 @@ const parameter = (name: string, extra: Record<string, unknown> = {}) =>
 
 describe('离线目录校验', () => {
   it('接受真实生成的目录', () => {
-    // 2026-12-17：jlvision.worldPlane 拆分为 Direct/Map/Apply/Contour 四个入口（净增 3 个节点）。
-    expect(validateCatalog(fallbackCatalogRaw)).toHaveLength(261);
+    // 与 CatalogSizeGuard 的当前目录规模一致：合并 flow.ifBoolean 等之后为 259，生成器拆分 +3（imageGen/regionGen/contourGen）为 262。
+    expect(validateCatalog(fallbackCatalogRaw)).toHaveLength(262);
   });
 
   it('拒绝空/非数组/缺身份字段/端口非数组', () => {

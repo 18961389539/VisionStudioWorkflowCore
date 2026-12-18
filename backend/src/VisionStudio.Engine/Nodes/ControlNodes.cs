@@ -7,7 +7,14 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
 
     void IVisionNodeDefinitionValidator.ValidateDefinition(NodeDefinition node, NodeCatalogItem catalog, IReadOnlySet<string> connectedInputs)
     {
-        if (!node.GetString("mode", "threshold").Equals("range", StringComparison.OrdinalIgnoreCase)) return;
+        var mode = node.GetString("mode", "threshold").Trim().ToLowerInvariant();
+        if (mode.Length == 0) mode = "threshold";
+        if (mode == "boolean")
+        {
+            _ = ReadLabels(node);
+            return;
+        }
+        if (!mode.Equals("range", StringComparison.OrdinalIgnoreCase)) return;
         var minimum = node.GetDouble("rangeMin", 0);
         var maximum = node.GetDouble("rangeMax", 100);
         if (minimum > maximum)
@@ -28,13 +35,15 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
+        var mode = node.GetString("mode", "threshold").Trim().ToLowerInvariant();
+        if (mode.Length == 0) mode = "threshold";
+        if (mode is not ("threshold" or "range" or "boolean"))
+            throw new InvalidOperationException($"flow.if mode '{mode}' is not supported.");
+        if (mode == "boolean") return ExecuteBoolean(context, node);
+
         var value = context.RequireNumber("value");
         if (!double.IsFinite(value))
             throw new InvalidOperationException("flow.if requires a finite value.");
-        var mode = node.GetString("mode", "threshold").Trim().ToLowerInvariant();
-        if (mode.Length == 0) mode = "threshold";
-        if (mode is not ("threshold" or "range"))
-            throw new InvalidOperationException($"flow.if mode '{mode}' is not supported.");
         var hysteresis = node.GetDouble("hysteresis", 0);
         if (!double.IsFinite(hysteresis) || hysteresis < 0)
             throw new InvalidOperationException("flow.if hysteresis must be finite and greater than or equal to 0.");
@@ -132,6 +141,61 @@ public sealed class IfConditionNode : IVisionNodeExecutor, IVisionNodeDefinition
                 ["hysteresisApplied"] = hysteresisApplied,
                 ["diagnostics"] = diag
             }));
+    }
+
+    private static ValueTask<NodeExecutorResult> ExecuteBoolean(NodeExecutionContext context, NodeDefinition node)
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var condition = context.Require<bool>("condition");
+        var (trueLabel, falseLabel) = ReadLabels(node);
+        var branch = condition ? trueLabel : falseLabel;
+        var branchId = condition ? "true" : "false";
+        var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var diag = CoordinateValidation.Diagnostics("flow.if", ("condition", condition), ("branch", branch), ("branchId", branchId),
+            ("trueLabel", trueLabel), ("falseLabel", falseLabel));
+        return ValueTask.FromResult(new NodeExecutorResult(
+            new Dictionary<string, VisionValue>
+            {
+                ["condition"] = VisionValue.Boolean(condition),
+                ["branch"] = VisionValue.String(branch),
+                ["label"] = VisionValue.String(branch),
+                ["branchId"] = VisionValue.String(branchId),
+                ["parentNodeId"] = VisionValue.String(node.Id),
+                ["elapsedMs"] = VisionValue.Double(elapsedMs),
+                ["diagnostics"] = VisionValue.String(diag)
+            },
+            new Dictionary<string, object?>
+            {
+                ["mode"] = "boolean",
+                ["condition"] = condition,
+                ["branch"] = branch,
+                ["branchId"] = branchId,
+                ["parentNodeId"] = node.Id,
+                ["diagnostics"] = diag
+            }));
+    }
+
+    internal static (string TrueLabel, string FalseLabel) ReadLabels(NodeDefinition node)
+    {
+        var rawTrueLabel = node.GetString("trueLabel", "true");
+        var rawFalseLabel = node.GetString("falseLabel", "false");
+        RejectControlCharacters(rawTrueLabel, "trueLabel");
+        RejectControlCharacters(rawFalseLabel, "falseLabel");
+        var trueLabel = rawTrueLabel.Trim();
+        var falseLabel = rawFalseLabel.Trim();
+        if (node.GetBool("strictLabels", true) &&
+            (string.IsNullOrWhiteSpace(trueLabel) || string.IsNullOrWhiteSpace(falseLabel) ||
+             string.Equals(trueLabel, falseLabel, StringComparison.Ordinal)))
+            throw new InvalidOperationException("flow.if trueLabel and falseLabel must be non-empty and distinct when strictLabels=true.");
+        if (trueLabel.Length > 32 || falseLabel.Length > 32)
+            throw new InvalidOperationException("flow.if labels must be at most 32 characters.");
+        return (trueLabel, falseLabel);
+    }
+
+    private static void RejectControlCharacters(string label, string parameterName)
+    {
+        if (label.Any(character => character is <= '\u001f' or '\u007f'))
+            throw new InvalidOperationException($"flow.if {parameterName} must not contain C0 control characters or DEL.");
     }
 
     private static bool ApplyThresholdHysteresis(double value, double compare, string op, double tolerance, double hysteresis, bool previous)

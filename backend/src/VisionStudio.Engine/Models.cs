@@ -62,6 +62,19 @@ public sealed record VisionRunOptions(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool CaptureReplayInput { get; init; } = true;
+
+    /// <summary>
+    /// Debug-only switch: when true (and Mode != Full), nodes with external side effects skip real
+    /// hardware/network writes and return deterministic mock outputs conforming to their catalog contracts.
+    /// Ignored in Full mode so production runs never silently skip real device writes.
+    /// </summary>
+    public bool DryRunSideEffects { get; init; } = false;
+
+    /// <summary>
+    /// Optional per-node Dry-Run list for debug runs (Mode != Full): listed side-effect nodes run in
+    /// mock mode while unlisted side-effect nodes still require AllowSideEffects.
+    /// </summary>
+    public IReadOnlyList<string>? DryRunNodeIds { get; init; } = null;
 }
 
 public sealed record ControlFlowDecision(

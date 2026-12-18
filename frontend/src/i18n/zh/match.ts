@@ -25,7 +25,7 @@ export const descriptions: Record<string, string> = {
   'match.pose3d': '求解 PnP：图像点 + 已知 3D 坐标 → 目标到相机的 SE(3)，输出 4×4 Transform3D 与 ZYX 欧拉角。这是 2D 检测与机器人抓取之间缺的那一环（ArUco 之外）。对应关系按**索引**匹配而非按几何，物体点顺序一乱就会得到“看似合理但错误”的位姿——重投影 RMS 门限就是最便宜的护栏。至少 4 组点；迭代法需要 6 点以上（OpenCV 内部先用 DLT 求初值），平面目标建议 IPPE。失败返回 found=false 而不是零位姿，零位姿会让机器人直接冲向原点。',
   'match.shape': '灰度边缘形状匹配：独立模型区/搜索区，显式训练 JLVision 形状模型，支持旋转、均匀或各向异性尺度、极性、多目标与杂波 ROI。接线：image=场景；先训练（最多 4 张同尺寸样本）再建模型；输出位姿/尺度可接 roi.transform。关键参数：model/search 区域、minScore、训练与搜索角度/尺度范围、pyramidLevels、对比度门限、clutterRoi。默认 matchingBackend=jlvision；engine=auto 等于 native，不会静默回退 chamfer；要用托管距离匹配必须显式 engine=managedChamfer（matchingBackend=managed）。相对 PatMax/完整 HALCON 仍缺特征矢量、训练式杂波、完整 XLD 变形精修。新建节点必须先训练；旧工作流可继续按模板图方式。found=false：未训练、对比度不足、尺度/角度窗外或杂波拒识。',
   'match.template': '灰度 NCC 多目标定位（JLVision CreateNccModel/FindNccModel 金字塔）。接线：image=场景，template 端口或 templatePath；可选 templateRoi（建模前 ReduceDomain）、searchRoi、ignoreRoi；输出 found/score/x/y/angle/detections，可接 roi.transform 或测量。关键参数：minScore、角度窗（searchAngleStart/End 或 angleRangeDeg）、pyramidLevels、maxTargets、duplicateOverlapThreshold；ignorePolarity；默认 hard NMS 吃满 Find MaxOverlap。后端 algorithmBackend=jlvision；soft ignore / Soft-NMS 仅显式可选（托管近似，非库 soft-NCC）；尺度为离散重采样多模型；scoreMap 为诊断用 OpenCV 单位尺度平面，非金字塔 score 立方体。无杂波/变形/连续缩放 NCC（请用 match.shape）。found=false：分数不够、角度窗外、被忽略区挡住或模板未接。',
-  'match.feature': '描述子特征点匹配，用来兜住灰度形状匹配失效的场景：大角度旋转、明显缩放、边缘弱但纹理丰富、局部遮挡。SIFT/ORB 提关键点 → KNN + Lowe 比值筛选 → RANSAC 估计"模板像素 → 场景像素"变换。输出模板中心映射后的 x/y/pose、角度（模板 X 轴在场景中的方向，图像 Y 向下）、尺度、内点统计，以及可直接接 jlvision.homMat 的 3x3 transformJson。匹配不足只返回 found=false 并在 diagnostics 写明原因（too-few-matches / too-few-inliers / inlier-ratio-low / angle-out-of-range / scale-out-of-range），不中断流程；配置错误（模板无特征、参数越界）才硬失败。仅单目标对齐，多目标搜索请用 match.shape。algorithmBackend=opencv。',
+  'match.feature': '描述子特征点匹配，用来兜住灰度形状匹配失效的场景：大角度旋转、明显缩放、边缘弱但纹理丰富、局部遮挡。SIFT/ORB 提关键点 → KNN + Lowe 比值筛选 → RANSAC 估计"模板像素 → 场景像素"变换。输出模板中心映射后的 x/y/pose、角度（模板 X 轴在场景中的方向，图像 Y 向下）、尺度、内点统计，以及可直接接 jlvision.homMat 的 3x3 transformJson。匹配不足只返回 found=false 并在 diagnostics 写明原因（too-few-matches / too-few-inliers / inlier-ratio-low / angle-out-of-range / scale-out-of-range），不中断流程；配置错误（模板无特征、参数越界）才硬失败。maxTargets>1 时用多假设 RANSAC 逐目标提取（估变换→收内点→剔除内点再估），targetsJson/targetCount/detections 输出全部目标，x/y/pose/transformJson 恒为内点最多的目标；密集重复纹理或几十个实例仍建议 match.shape（旋转训练）。algorithmBackend=opencv。',
 };
 
 export const parameterDescriptions: Record<string, string> = {
@@ -132,6 +132,7 @@ export const parameterDescriptions: Record<string, string> = {
   'match.feature.templateAssetVersion': '绑定资产时须选择正整数版本，执行时按该版本读取。',
   'match.feature.detector': 'SIFT 抗大旋转/缩放/轻度遮挡但更慢；ORB 快数倍，适合节拍高、纹理充足的平面件。',
   'match.feature.maxFeatures': '每张图保留的关键点上限。大图或重复纹理可调高，代价是时间与内存；默认 2000 足够多数产线图。',
+  'match.feature.maxTargets': '1 保持单目标口径；大于 1 时逐目标提取多个一致变换（内点从匹配池剔除后继续估）。目标按内点数排序，x/y/pose/transformJson 恒为最佳目标，targetsJson 列出全部。',
   'match.feature.contrastThreshold': 'SIFT 对比度门限。低对比件调到 0.01，噪声多时调到 0.08 抑制噪点关键点。ORB 不读该值。',
   'match.feature.matchRatio': '最近邻与次近邻距离比门限：只有明显优于次优的匹配才保留。0 关闭比值筛选；调小更严（匹配更少但更干净）。',
   'match.feature.transformType': '相似变换所需内点最少、最稳，适合抓取对位；仿射可吸收来料拉伸；单应能处理斜视但放大噪声。',

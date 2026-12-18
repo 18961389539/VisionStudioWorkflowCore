@@ -54,7 +54,7 @@ describe('smart control branching', () => {
 
   it('does not reinterpret dedicated branch outputs as a normal next fanout', () => {
     const nodes = [
-      node('if', 'flow.ifBoolean', 0, ['true', 'false']),
+      node('if', 'flow.if', 0, ['true', 'false']),
       node('branch-a', 'measure.blobs', 300),
       node('branch-b', 'region.morphology', 320)
     ];

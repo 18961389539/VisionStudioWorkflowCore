@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Input, Select, type InputRef } from 'antd';
 import type { NodeCatalogItem } from '../domain/types';
-import { compatiblePorts, matchTaskScenes, nodePresentation, searchTools, type PortRecommendation } from '../editor/toolboxModel';
+import { compatiblePorts, isMultiOperatorEntry, matchTaskScenes, nodePresentation, searchTools, type PortRecommendation } from '../editor/toolboxModel';
 import { useI18n } from '../i18n/provider';
 import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../services/storage';
 import { portDisplayName } from '../i18n/catalog';
@@ -182,6 +182,9 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
         </span>
         {maturity !== 'stable' && <span className={`maturity-badge maturity-${maturity}`} data-maturity={maturity}
           title={maturityTitle(maturity, lang)}>{maturityLabel(maturity, lang)}</span>}
+        {isMultiOperatorEntry(item.type) && <span className="maturity-badge entry-advanced"
+          title={text('万能算子入口：下拉里标注"推荐 X"的算子与标准节点 X 重复。单步操作请优先用标准节点（自带 ROI、像素预算与质量诊断）；本节点用于需要原生算子全集的场景。',
+            'Multi-operator entry: options marked "prefer X" duplicate standard node X. Prefer the standard node for single-step workflows (ROI, pixel budgets, quality diagnostics); use this node when you need the full native operator catalogue.')}>{text('高级', 'Advanced')}</span>}
       </button>
       <button type="button" className={`toolbox-action${favorite ? ' favorited' : ''}`} aria-label={text(`${favorite ? '取消收藏' : '收藏'} ${item.displayName}`, `${favorite ? 'Unfavorite' : 'Favorite'} ${item.displayName}`)}
         aria-pressed={favorite} title={text(favorite ? '取消收藏' : '收藏', favorite ? 'Unfavorite' : 'Favorite')}
