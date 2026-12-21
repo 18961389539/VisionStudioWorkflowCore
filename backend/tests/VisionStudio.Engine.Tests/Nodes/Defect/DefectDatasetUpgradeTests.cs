@@ -128,4 +128,50 @@ public sealed class DefectDatasetUpgradeTests : IDisposable
         Assert.EndsWith("_mask.png", maskFile.GetString());
         Assert.True(samples[0].GetProperty("bundle").GetProperty("mask").TryGetProperty("sha256", out _));
     }
+
+    [Fact]
+    public async Task Append_DoesNotRehashHistory_ButOptInVerificationDetectsTampering()
+    {
+        var root = Path.GetFullPath("out-fast");
+        var first = await Run([Det(0)], """{"dataset":"fast","directory":"out-fast"}""");
+        Assert.Equal(1L, first.Outputs["savedCount"].Require<long>("savedCount"));
+
+        // 篡改已入库样本，模拟磁盘损坏/被替换。
+        var indexPath = Path.Combine(root, "index.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(indexPath));
+        var sampleFile = doc.RootElement.GetProperty("Samples")[0].GetProperty("File").GetString()!;
+        var samplePath = Path.Combine(root, sampleFile.Replace('/', Path.DirectorySeparatorChar));
+        File.WriteAllBytes(samplePath, [0, 1, 2, 3, 4]);
+
+        // 默认追加不重哈希历史样本：即使文件已被篡改也不会因此失败（性能优先）。
+        var append = await Run([Det(0)], """{"dataset":"fast","directory":"out-fast"}""");
+        Assert.False(append.Outputs["existingChecksumsVerified"].Require<bool>("existingChecksumsVerified"));
+
+        // 显式开启校验：追加阶段即发现哈希不一致。
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run([Det(0)], """{"dataset":"fast","directory":"out-fast","verifyExistingChecksums":true}"""));
+        Assert.Contains("hash mismatch", error.Message);
+
+        // 后台维护任务可独立发现不一致，与写入路径解耦。
+        var report = DefectDatasetNode.VerifyDatasetIntegrity(root, "fast");
+        Assert.Equal(1, report.SampleCount);
+        Assert.Equal(0, report.VerifiedCount);
+        Assert.Contains(report.Failures, failure => failure.Contains("hash mismatch"));
+    }
+
+    [Fact]
+    public async Task DiskSpacePolicy_RejectsWhenBelowThreshold()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run([Det(0)], """{"dataset":"disk","directory":"out-disk","diskSpacePolicy":"reject","minFreeDiskBytes":1e18}"""));
+        Assert.Contains("stage=disk-space-low", error.Message);
+    }
+
+    [Fact]
+    public async Task DiskSpaceWarning_IsReportedWhenEnabled()
+    {
+        var result = await Run([Det(0)], """{"dataset":"disk2","directory":"out-disk2","diskSpacePolicy":"warn","minFreeDiskBytes":1e18}""");
+        Assert.True(result.Outputs["diskSpaceWarning"].Require<bool>("diskSpaceWarning"));
+        Assert.True(result.Outputs["diskFreeBytes"].Require<double>("diskFreeBytes") > 0);
+    }
 }

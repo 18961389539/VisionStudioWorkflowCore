@@ -32,6 +32,9 @@ public sealed partial class ReferenceCompareNode
         public bool TwoStageApplied { get; init; }
         public long MaskedPixels { get; init; }
         public double DeformationMagnitude { get; init; }
+        public int[]? MinDiffIndex { get; init; }
+        public double[]? ReferenceContribution { get; init; }
+        public double? MinDiffConsistency { get; init; }
     }
 
     private sealed record SourceRegistrationResult(
@@ -61,6 +64,9 @@ public sealed partial class ReferenceCompareNode
         var maxValid = referenceSamples.Count;
         long fewer = 0;
         var registrationEnabled = settings.RegistrationTolerance > 0 || settings.RegistrationMode != "translation";
+        int[]? minDiffIndex = null;
+        double[]? minDiffContribution = null;
+        double? minDiffConsistency = null;
 
         if (referenceSamples.Count > 1)
         {
@@ -107,27 +113,42 @@ public sealed partial class ReferenceCompareNode
                     alignedSamples.Add(sampleValues);
                     validMasks.Add(valid ?? Enumerable.Repeat((byte)255, pixelCount).ToArray());
                 }
-                mean = new float[pixelCount];
-                modelStdDev = new float[pixelCount];
-                minValid = int.MaxValue; maxValid = 0; fewer = 0;
-                var values = new List<float>(alignedSamples.Count);
-                for (var i = 0; i < pixelCount; i++)
+                if (settings.ReferenceAggregation == "minDiff")
                 {
-                    if ((i & 0xFFFF) == 0) token.ThrowIfCancellationRequested();
-                    values.Clear();
-                    for (var s = 0; s < alignedSamples.Count; s++)
-                        if (validMasks[s][i] != 0) values.Add(alignedSamples[s][i]);
-                    if (values.Count == 0) { values.Add(anchor[i]); }
-                    var count = values.Count;
-                    minValid = Math.Min(minValid, count); maxValid = Math.Max(maxValid, count);
-                    if (count < referenceSamples.Count) fewer++;
-                    values.Sort();
-                    mean[i] = count % 2 == 1 ? values[count / 2] : 0.5f * (values[count / 2 - 1] + values[count / 2]);
-                    if (count > 1)
+                    var minDiff = ComputeMinDiffReference(sourceValues, alignedSamples, validMasks, width, height, effectiveDomainMask, settings, token);
+                    mean = minDiff.Values;
+                    modelStdDev = minDiff.StdDev;
+                    minValid = minDiff.MinValid;
+                    maxValid = minDiff.MaxValid;
+                    fewer = minDiff.Fewer;
+                    minDiffIndex = minDiff.MatchIndex;
+                    minDiffContribution = minDiff.Contribution;
+                    minDiffConsistency = minDiff.Consistency;
+                }
+                else
+                {
+                    mean = new float[pixelCount];
+                    modelStdDev = new float[pixelCount];
+                    minValid = int.MaxValue; maxValid = 0; fewer = 0;
+                    var values = new List<float>(alignedSamples.Count);
+                    for (var i = 0; i < pixelCount; i++)
                     {
-                        var sampleMean = 0d; foreach (var v in values) sampleMean += v; sampleMean /= count;
-                        var sumSq = 0d; foreach (var v in values) sumSq += (v - sampleMean) * (v - sampleMean);
-                        modelStdDev[i] = (float)Math.Sqrt(sumSq / (count - 1));
+                        if ((i & 0xFFFF) == 0) token.ThrowIfCancellationRequested();
+                        values.Clear();
+                        for (var s = 0; s < alignedSamples.Count; s++)
+                            if (validMasks[s][i] != 0) values.Add(alignedSamples[s][i]);
+                        if (values.Count == 0) { values.Add(anchor[i]); }
+                        var count = values.Count;
+                        minValid = Math.Min(minValid, count); maxValid = Math.Max(maxValid, count);
+                        if (count < referenceSamples.Count) fewer++;
+                        values.Sort();
+                        mean[i] = count % 2 == 1 ? values[count / 2] : 0.5f * (values[count / 2 - 1] + values[count / 2]);
+                        if (count > 1)
+                        {
+                            var sampleMean = 0d; foreach (var v in values) sampleMean += v; sampleMean /= count;
+                            var sumSq = 0d; foreach (var v in values) sumSq += (v - sampleMean) * (v - sampleMean);
+                            modelStdDev[i] = (float)Math.Sqrt(sumSq / (count - 1));
+                        }
                     }
                 }
             }
@@ -306,8 +327,101 @@ public sealed partial class ReferenceCompareNode
             ShiftX = shiftX, ShiftY = shiftY, SourceRegistrationError = sourceRegistrationError,
             Quality = quality, OverlapRatio = overlap, InlierCount = inliers, RotationDeg = rotation, Scale = scaleValue,
             Transform = transform, Status = status, Gain = gain, Offset = offset,
-            TwoStageApplied = twoStageApplied, MaskedPixels = maskedPixels, DeformationMagnitude = deformation
+            TwoStageApplied = twoStageApplied, MaskedPixels = maskedPixels, DeformationMagnitude = deformation,
+            MinDiffIndex = minDiffIndex, ReferenceContribution = minDiffContribution, MinDiffConsistency = minDiffConsistency
         };
+    }
+
+    private sealed record MinDiffReference(
+        float[] Values, float[] StdDev, int[] MatchIndex, double[] Contribution, double Consistency,
+        int MinValid, int MaxValid, long Fewer);
+
+    /// <summary>
+    /// Min-difference reference aggregation: for each local block, pick the aligned reference whose
+    /// clipped per-pixel residual to the live source is smallest, then use that single reference's
+    /// values across the whole block. Block-wise selection enforces spatial consistency so an
+    /// individual pixel cannot cherry-pick a reference that hides a real defect, and clipping the
+    /// residual prevents an actual defect from steering the choice. It runs on references that have
+    /// already been registered and gain/offset compensated (i.e. aligned + brightness normalized).
+    /// </summary>
+    private static MinDiffReference ComputeMinDiffReference(float[] source, List<float[]> samples,
+        List<byte[]> validMasks, int width, int height, byte[] domainMask, Settings settings, CancellationToken token)
+    {
+        var pixelCount = source.Length;
+        var values = new float[pixelCount];
+        var stdDev = new float[pixelCount];
+        var matchIndex = new int[pixelCount];
+        var contribution = new long[samples.Count];
+        var minValid = int.MaxValue; var maxValid = 0; long fewer = 0;
+
+        var buffer = new List<float>(samples.Count);
+        for (var i = 0; i < pixelCount; i++)
+        {
+            if ((i & 0xFFFF) == 0) token.ThrowIfCancellationRequested();
+            buffer.Clear();
+            var sum = 0d;
+            for (var s = 0; s < samples.Count; s++)
+                if (validMasks[s][i] != 0) { buffer.Add(samples[s][i]); sum += samples[s][i]; }
+            var count = buffer.Count;
+            if (count == 0) { values[i] = samples[0][i]; count = 1; }
+            else values[i] = (float)(sum / buffer.Count);
+            minValid = Math.Min(minValid, count); maxValid = Math.Max(maxValid, count);
+            if (count < samples.Count) fewer++;
+            if (buffer.Count > 1)
+            {
+                var mean = sum / buffer.Count;
+                var sumSq = 0d;
+                foreach (var v in buffer) sumSq += (v - mean) * (v - mean);
+                stdDev[i] = (float)Math.Sqrt(sumSq / (buffer.Count - 1));
+            }
+        }
+
+        var cap = Math.Max(1.0, settings.Threshold);
+        const int blockSize = 16;
+        for (var blockY = 0; blockY < height; blockY += blockSize)
+        for (var blockX = 0; blockX < width; blockX += blockSize)
+        {
+            token.ThrowIfCancellationRequested();
+            var y1 = Math.Min(height, blockY + blockSize);
+            var x1 = Math.Min(width, blockX + blockSize);
+            var bestSample = -1; var bestScore = double.MaxValue;
+            for (var s = 0; s < samples.Count; s++)
+            {
+                var score = 0d; var seen = 0;
+                for (var y = blockY; y < y1; y++)
+                for (var x = blockX; x < x1; x++)
+                {
+                    var index = y * width + x;
+                    if (domainMask[index] == 0 || validMasks[s][index] == 0) continue;
+                    var residual = Math.Abs((double)source[index] - samples[s][index]);
+                    if (residual > cap) residual = cap;
+                    score += residual; seen++;
+                }
+                if (seen > 0 && score < bestScore) { bestScore = score; bestSample = s; }
+            }
+            if (bestSample < 0) continue;
+            for (var y = blockY; y < y1; y++)
+            for (var x = blockX; x < x1; x++)
+            {
+                var index = y * width + x;
+                if (domainMask[index] == 0 || validMasks[bestSample][index] == 0) continue;
+                values[index] = samples[bestSample][index];
+                matchIndex[index] = bestSample + 1;
+                contribution[bestSample]++;
+            }
+        }
+
+        long assigned = 0;
+        foreach (var c in contribution) assigned += c;
+        var shares = new double[samples.Count];
+        long dominant = 0;
+        for (var s = 0; s < samples.Count; s++)
+        {
+            shares[s] = assigned > 0 ? (double)contribution[s] / assigned : 0;
+            if (contribution[s] > dominant) dominant = contribution[s];
+        }
+        var consistency = assigned > 0 ? (double)dominant / assigned : 0;
+        return new MinDiffReference(values, stdDev, matchIndex, shares, consistency, minValid, maxValid, fewer);
     }
 
     private static SourceRegistrationResult RegisterAndApply(float[] sourceValues, float[] modelValues, float[]? modelStd,

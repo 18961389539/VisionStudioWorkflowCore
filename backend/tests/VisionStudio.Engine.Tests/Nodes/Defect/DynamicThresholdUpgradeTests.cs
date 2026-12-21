@@ -144,4 +144,18 @@ public sealed class DynamicThresholdUpgradeTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Run(src, """{"polarity":"both","offset":15,"windowSize":15,"minArea":400,"windowDistortionPolicy":"fail"}"""));
     }
+
+    [Fact]
+    public async Task LargeDefect_IsNotAbsorbedByBackground()
+    {
+        // 64x64 背景 100，中央 12x12=144 像素亮缺陷(180)。中值背景窗 31 → 背景仍为 100，
+        // 阈值 120，缺陷 144 像素应被完整保留，而不是被局部均值吸收。
+        using var mat = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(100));
+        using (var blob = new Mat(mat, new Rect(20, 20, 12, 12))) blob.SetTo(Scalar.All(180));
+        var result = await Run(mat,
+            """{"backgroundMode":"median","polarity":"bright","offset":20,"windowSize":31,"minArea":5}""");
+
+        var count = result.Outputs["defectPixelCount"].Require<long>("defectPixelCount");
+        Assert.InRange(count, 140, 148);
+    }
 }

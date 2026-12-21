@@ -28,6 +28,7 @@ internal static class FlatFieldCorrection
         var maximum = Number(node, "maxGain", 0, 0, 1e6);
         var maxStd = Number(node, "maxCorrectedStd", 0, 0, 65535);
         var maxSaturatedRatio = Number(node, "maxSaturatedRatio", 0, 0, 1);
+        var sensorWhiteLevelParam = Number(node, "sensorWhiteLevel", 0, 0, 1e9);
         var positive = node.GetBool("requirePositiveGain", true);
         var maxClipPixels = node.GetInt("maxClipPixels", 16_000_000);
         if (maxClipPixels is < 10000 or > 500_000_000)
@@ -195,6 +196,34 @@ internal static class FlatFieldCorrection
                 long saturatedPixels = 0;
                 double maxClipAmount = 0;
                 var pixelCount = (long)source.Width * source.Height;
+                var sensorWhiteLevel = ResolveSensorWhiteLevel(node, source, sourceBitDepth, sensorWhiteLevelParam);
+                var effectiveBitDepth = BitDepthFromWhiteLevel(sensorWhiteLevel);
+                var saturatedMaskBytes = new byte[(int)Math.Min(int.MaxValue, pixelCount)];
+                long sourceSaturated = 0;
+                long referenceSaturated = 0;
+                using (var sourceGray = DefectNodeHelpers.Gray(source, true))
+                using (var sourceGrayMat = JLVisionImages.ToMat(sourceGray))
+                {
+                    sourceGrayMat.GetArray(out float[] sourceRaw);
+                    for (var i = 0; i < sourceRaw.Length && i < saturatedMaskBytes.Length; i++)
+                    {
+                        if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                        if (sourceRaw[i] >= sensorWhiteLevel) { sourceSaturated++; saturatedMaskBytes[i] = 255; }
+                    }
+                }
+                if (bright is not null)
+                {
+                    using var brightGray = DefectNodeHelpers.Gray(bright, true);
+                    using var brightGrayMat = JLVisionImages.ToMat(brightGray);
+                    brightGrayMat.GetArray(out float[] brightRaw);
+                    for (var i = 0; i < brightRaw.Length && i < saturatedMaskBytes.Length; i++)
+                    {
+                        if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                        if (brightRaw[i] >= sensorWhiteLevel) { referenceSaturated++; saturatedMaskBytes[i] = 255; }
+                    }
+                }
+                var sourceSaturatedRatio = pixelCount == 0 ? 0 : (double)sourceSaturated / pixelCount;
+                var referenceSaturatedRatio = pixelCount == 0 ? 0 : (double)referenceSaturated / pixelCount;
                 if (outputType == "byte")
                 {
                     using var correctedMat = JLVisionImages.ToMat(corrected);
@@ -212,10 +241,11 @@ internal static class FlatFieldCorrection
                             clipped = true;
                             maxClipAmount = Math.Max(maxClipAmount, clip);
                         }
-                        if (clipped) saturatedPixels++;
+                        if (clipped) { saturatedPixels++; saturatedMaskBytes[index / channels] = 255; }
                     }
                 }
                 var saturatedRatio = pixelCount == 0 ? 0 : (double)saturatedPixels / pixelCount;
+                var outputClippedRatio = outputType == "byte" ? saturatedRatio : 0d;
                 // 过曝区域警告：超过 0.5% 或超过 maxSaturatedRatio 时写入 warnings。
                 var overexposureWarning = saturatedRatio > 0.005 || (maxSaturatedRatio > 0 && saturatedRatio > maxSaturatedRatio)
                     ? $"overexposure:saturatedRatio={saturatedRatio:P3},maxClip={maxClipAmount:0.####}"
@@ -232,6 +262,11 @@ internal static class FlatFieldCorrection
                 var validPixelCount = (long)Cv2.CountNonZero(validMaskMat);
                 var validRatio = pixelCount == 0 ? 0d : (double)validPixelCount / pixelCount;
                 var correctionResidual = stats.Deviation;
+                var saturationTolerance = maxSaturatedRatio > 0 ? maxSaturatedRatio : 0.005;
+                var correctionValid = validRatio > 0 && !bitDepthMismatch
+                    && sourceSaturatedRatio <= saturationTolerance
+                    && referenceSaturatedRatio <= saturationTolerance
+                    && outputClippedRatio <= saturationTolerance;
 
                 var calibrationRecordJson = JsonSerializer.Serialize(new
                 {
@@ -252,6 +287,12 @@ internal static class FlatFieldCorrection
                     sourceBitDepth,
                     darkBitDepth,
                     brightBitDepth,
+                    effectiveBitDepth,
+                    sensorWhiteLevel,
+                    sourceSaturatedRatio = Math.Round(sourceSaturatedRatio, 6),
+                    referenceSaturatedRatio = Math.Round(referenceSaturatedRatio, 6),
+                    outputClippedRatio = Math.Round(outputClippedRatio, 6),
+                    correctionValid,
                     cameraId,
                     cameraModel,
                     lensModel,
@@ -272,6 +313,10 @@ internal static class FlatFieldCorrection
                 var validMaskVision = VisionImage.Own(validMaskMat);
                 validMaskMat = null!;
                 validMaskVision.InheritMetadataFrom(source);
+                using var saturatedMaskMat = new Mat(source.Height, source.Width, MatType.CV_8UC1);
+                saturatedMaskMat.SetArray(saturatedMaskBytes);
+                var saturatedMaskVision = VisionImage.Own(saturatedMaskMat.Clone());
+                saturatedMaskVision.InheritMetadataFrom(source);
 
                 var diagnostics = NodeCompletionGuards.BuildDiagnostics(node.Type, NodeCompletionGuards.DiagnosticsLevel(node), warnings.Count, 1,
                     ("referenceMode", mode), ("darkSkipped", dark is null), ("clipLow", low), ("clipHigh", high),
@@ -284,7 +329,10 @@ internal static class FlatFieldCorrection
                     ("exposureRatio", exposureRatio), ("temperatureDeltaC", tempDelta),
                     ("correctedMean", stats.Mean), ("correctedStd", stats.Deviation),
                     ("saturatedPixelCount", saturatedPixels), ("saturatedRatio", saturatedRatio),
-                    ("maxClipAmount", maxClipAmount), ("maxSaturatedRatio", maxSaturatedRatio));
+                    ("maxClipAmount", maxClipAmount), ("maxSaturatedRatio", maxSaturatedRatio),
+                    ("effectiveBitDepth", effectiveBitDepth), ("sensorWhiteLevel", sensorWhiteLevel),
+                    ("sourceSaturatedRatio", sourceSaturatedRatio), ("referenceSaturatedRatio", referenceSaturatedRatio),
+                    ("outputClippedRatio", outputClippedRatio), ("correctionValid", correctionValid));
 
                 return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
                 {
@@ -309,6 +357,13 @@ internal static class FlatFieldCorrection
                     ["saturatedPixelCount"] = VisionValue.Integer(saturatedPixels),
                     ["saturatedRatio"] = VisionValue.Double(saturatedRatio),
                     ["maxClipAmount"] = VisionValue.Double(maxClipAmount),
+                    ["sourceSaturatedRatio"] = VisionValue.Double(sourceSaturatedRatio),
+                    ["referenceSaturatedRatio"] = VisionValue.Double(referenceSaturatedRatio),
+                    ["outputClippedRatio"] = VisionValue.Double(outputClippedRatio),
+                    ["effectiveBitDepth"] = VisionValue.Integer(effectiveBitDepth),
+                    ["sensorWhiteLevel"] = VisionValue.Double(sensorWhiteLevel),
+                    ["correctionValid"] = VisionValue.Boolean(correctionValid),
+                    ["saturatedMask"] = VisionValue.Image(saturatedMaskVision),
                     ["flatFieldVersion"] = VisionValue.String(flatFieldVersion),
                     ["calibrationTimeUtc"] = VisionValue.String(calibrationTimeUtc),
                     ["calibrationRecordJson"] = VisionValue.String(calibrationRecordJson),
@@ -322,6 +377,9 @@ internal static class FlatFieldCorrection
                     ["invalidGainCount"] = invalidGainCount, ["invalidGainX"] = invalidGainX, ["invalidGainY"] = invalidGainY,
                     ["saturatedRatio"] = saturatedRatio, ["maxClipAmount"] = maxClipAmount,
                     ["maxSaturatedRatio"] = maxSaturatedRatio, ["warningCount"] = warnings.Count,
+                    ["sourceSaturatedRatio"] = sourceSaturatedRatio, ["referenceSaturatedRatio"] = referenceSaturatedRatio,
+                    ["outputClippedRatio"] = outputClippedRatio, ["effectiveBitDepth"] = effectiveBitDepth,
+                    ["sensorWhiteLevel"] = sensorWhiteLevel, ["correctionValid"] = correctionValid,
                     ["diagnostics"] = diagnostics
                 }));
             }
@@ -375,6 +433,29 @@ internal static class FlatFieldCorrection
             MatType.CV_64F => 64,
             _ => 0
         };
+    }
+
+    /// <summary>
+    /// 传感器白电平：显式参数优先，其次图像元数据 sensorWhiteLevel/whiteLevel/bitDepth，最后按 Mat 深度推定。
+    /// 12 位相机若存在 16 位容器中，可用 sensorWhiteLevel=4095 / 元数据 bitDepth=12 得到正确的有效位深。
+    /// </summary>
+    private static double ResolveSensorWhiteLevel(NodeDefinition node, VisionImage source, int bitDepth, double explicitWhiteLevel)
+    {
+        if (double.IsFinite(explicitWhiteLevel) && explicitWhiteLevel > 0) return explicitWhiteLevel;
+        if (TryReadMetaDouble(source, "sensorWhiteLevel", out var metaWhite) && metaWhite > 0) return metaWhite;
+        if (TryReadMetaDouble(source, "whiteLevel", out var metaWhite2) && metaWhite2 > 0) return metaWhite2;
+        if (TryReadMetaDouble(source, "bitDepth", out var metaBits) && metaBits is > 0 and <= 32)
+            return Math.Pow(2, Math.Floor(metaBits)) - 1;
+        return bitDepth switch { 8 => 255d, 16 => 65535d, _ => 255d };
+    }
+
+    private static int BitDepthFromWhiteLevel(double whiteLevel)
+    {
+        if (!(whiteLevel > 0)) return 0;
+        var bits = 0;
+        var value = whiteLevel;
+        while (value >= 1 && bits < 64) { value = Math.Floor(value / 2); bits++; }
+        return bits;
     }
 
     private static JlImage Prepare(VisionImage source, double low, double high, CancellationToken token, int maxClipPixels = 0)

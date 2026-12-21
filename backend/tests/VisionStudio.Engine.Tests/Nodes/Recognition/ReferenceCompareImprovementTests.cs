@@ -428,4 +428,147 @@ public sealed class ReferenceCompareImprovementTests : IDisposable
         Assert.True(defect.Outputs["area"].Require<double>("area") < 400);
         Assert.Equal("edgeDifference", defect.Summary["compareMode"]);
     }
+
+    [Fact]
+    public async Task MinDiffAggregationMatchesClosestReferencePerLocalRegion()
+    {
+        using var r1 = Canvas(100);
+        using var r2 = Canvas(120);
+        using var r3 = Canvas(140);
+        using var source = Canvas(102);
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["reference2"] = VisionValue.Image(r2), ["reference3"] = VisionValue.Image(r3)
+        };
+
+        static double ReferenceMean(NodeExecutorResult result)
+            => Cv2.Mean(result.Outputs["alignedReference"].Require<VisionImage>("alignedReference").Mat).Val0;
+
+        var mean = await Run(source, r1, """{"referenceAggregation":"mean","threshold":10,"minArea":1}""", inputs);
+        var median = await Run(source, r1, """{"referenceAggregation":"median","threshold":10,"minArea":1}""", inputs);
+        var minDiff = await Run(source, r1, """{"referenceAggregation":"minDiff","threshold":10,"minArea":1}""", inputs);
+
+        // 三种聚合对同一像素(100/120/140，检测图 102)的参考灰度：均值=120，中值=120，最小差异=100。
+        Assert.Equal(120d, ReferenceMean(mean), 1);
+        Assert.Equal(120d, ReferenceMean(median), 1);
+        Assert.Equal(100d, ReferenceMean(minDiff), 0.5);
+
+        // |102-120|=18 达到阈值10 产生缺陷；|102-100|=2 不产生缺陷，杜绝误判。
+        Assert.True(mean.Outputs["count"].Require<long>("count") > 0, $"meanCount={mean.Outputs["count"].Value}");
+        Assert.True(median.Outputs["count"].Require<long>("count") > 0, $"medianCount={median.Outputs["count"].Value}");
+        Assert.Equal(0L, minDiff.Outputs["count"].Require<long>("count"));
+    }
+
+    [Fact]
+    public async Task MinDiffReportsMatchedReferenceIndexAndContribution()
+    {
+        using var r1 = Canvas(100);
+        using var r2 = Canvas(120);
+        using var r3 = Canvas(140);
+        using var source = Canvas(102);
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["reference2"] = VisionValue.Image(r2), ["reference3"] = VisionValue.Image(r3)
+        };
+        var result = await Run(source, r1, """{"referenceAggregation":"minDiff","threshold":10,"minArea":1}""", inputs);
+
+        Assert.True(result.Outputs.ContainsKey("referenceContribution"));
+        Assert.True(result.Outputs.ContainsKey("minDiffReferenceIndex"));
+
+        using var contribution = JsonDocument.Parse(result.Outputs["referenceContribution"].Require<string>("referenceContribution"));
+        var shares = contribution.RootElement.GetProperty("shares").EnumerateArray().Select(e => e.GetDouble()).ToArray();
+        Assert.Equal(3, shares.Length);
+        Assert.Equal(1d, shares[0], 3);
+        Assert.Equal(0d, shares[1], 3);
+        Assert.Equal(0d, shares[2], 3);
+        Assert.Equal(1d, contribution.RootElement.GetProperty("consistency").GetDouble(), 3);
+
+        var indexMat = result.Outputs["minDiffReferenceIndex"].Require<VisionImage>("minDiffReferenceIndex").Mat;
+        Assert.Equal(1f, indexMat.At<float>(0, 0));
+        Assert.Equal(1d, Cv2.Mean(indexMat).Val0, 4);
+    }
+
+    private static VisionImage CanvasWithMeta(byte value, params (string Key, string Value)[] metadata)
+    {
+        var image = VisionImage.Own(new Mat(64, 64, MatType.CV_8UC1, Scalar.All(value)));
+        image.SetMetadata(metadata.Select(pair => new KeyValuePair<string, string>(pair.Key, pair.Value)));
+        return image;
+    }
+
+    [Fact]
+    public async Task ProductModelMismatch_BlocksRun()
+    {
+        using var reference = CanvasWithMeta(100, ("productModel", "B-200"));
+        using var source = Canvas(100);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(source, reference, """{"productModel":"A-100","threshold":20,"minArea":1}"""));
+        Assert.Contains("stage=reference-metadata-mismatch", error.Message);
+    }
+
+    [Fact]
+    public async Task ResolutionMismatch_BlocksRun()
+    {
+        using var reference = CanvasWithMeta(100, ("width", "128"), ("height", "128"));
+        using var source = Canvas(100); // 64x64
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(source, reference, """{"threshold":20,"minArea":1}"""));
+        Assert.Contains("stage=reference-resolution-mismatch", error.Message);
+    }
+
+    [Fact]
+    public async Task CameraSerialChange_InvalidatesReferenceInStrictMode()
+    {
+        using var reference = CanvasWithMeta(100, ("cameraSerial", "CAM-OLD"));
+        using var source = CanvasWithMeta(100, ("cameraSerial", "CAM-NEW"));
+        var strict = await Run(source, reference, """{"threshold":20,"minArea":1}""");
+        Assert.False(strict.Outputs["referenceValid"].Require<bool>("referenceValid"));
+        Assert.Equal("uncertain", strict.Outputs["verdict"].Require<string>("verdict"));
+        Assert.False(strict.Outputs["pass"].Require<bool>("pass"));
+        Assert.Contains("reference-invalid", strict.Outputs["reason"].Require<string>("reason"));
+        Assert.Contains("cameraSerial", strict.Outputs["referenceIssues"].Require<string>("referenceIssues"));
+
+        // warn 模式只记录警告，不使参考图失效，正常良品仍可 pass。
+        using var reference2 = CanvasWithMeta(100, ("cameraSerial", "CAM-OLD"));
+        using var source2 = CanvasWithMeta(100, ("cameraSerial", "CAM-NEW"));
+        var warn = await Run(source2, reference2, """{"threshold":20,"minArea":1,"referenceValidationMode":"warn"}""");
+        Assert.True(warn.Outputs["referenceValid"].Require<bool>("referenceValid"));
+        Assert.Equal("pass", warn.Outputs["verdict"].Require<string>("verdict"));
+        Assert.Contains("cameraSerial", warn.Outputs["referenceWarnings"].Require<string>("referenceWarnings"));
+    }
+
+    [Fact]
+    public async Task ReferenceVersionMismatch_InvalidatesWithoutBlocking()
+    {
+        using var reference = CanvasWithMeta(100, ("referenceVersion", "v2"));
+        using var source = Canvas(100);
+        var result = await Run(source, reference, """{"threshold":20,"minArea":1,"referenceVersion":"v3"}""");
+        Assert.False(result.Outputs["referenceValid"].Require<bool>("referenceValid"));
+        Assert.Equal("uncertain", result.Outputs["verdict"].Require<string>("verdict"));
+        Assert.Equal("strict", result.Outputs["referenceValidationMode"].Require<string>("referenceValidationMode"));
+    }
+
+    [Fact]
+    public async Task OverexposedReference_IsInvalidAndNeverPass()
+    {
+        using var reference = Canvas(255);
+        using var source = Canvas(100);
+        var result = await Run(source, reference, """{"threshold":20,"minArea":1}""");
+        Assert.False(result.Outputs["referenceValid"].Require<bool>("referenceValid"));
+        Assert.False(result.Outputs["pass"].Require<bool>("pass"));
+        Assert.NotEqual("pass", result.Outputs["verdict"].Require<string>("verdict"));
+        Assert.Contains("reference-overexposed", result.Outputs["referenceIssues"].Require<string>("referenceIssues"));
+    }
+
+    [Fact]
+    public async Task EmptyInspectionDomain_NeverEmitsPass()
+    {
+        using var reference = Canvas(100);
+        using var source = Canvas(100);
+        var result = await Run(source, reference, """{"threshold":20,"minArea":1}""",
+            new() { ["excludeRegion"] = VisionValue.Region(RectRegion(64, 64, 0, 0, 64, 64)) });
+        Assert.False(result.Outputs["referenceValid"].Require<bool>("referenceValid"));
+        Assert.Equal("uncertain", result.Outputs["verdict"].Require<string>("verdict"));
+        Assert.False(result.Outputs["pass"].Require<bool>("pass"));
+        Assert.Contains("empty-inspection-domain", result.Outputs["reason"].Require<string>("reason"));
+    }
 }

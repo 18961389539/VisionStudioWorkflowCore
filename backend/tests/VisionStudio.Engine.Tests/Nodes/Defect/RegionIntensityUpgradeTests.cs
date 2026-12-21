@@ -96,4 +96,34 @@ public sealed class RegionIntensityUpgradeTests : IDisposable
         Assert.True(result.Outputs.ContainsKey("mean"));
         Assert.True(result.Outputs["statsValid"].Require<bool>("statsValid"));
     }
+
+    [Fact]
+    public async Task NumericStats_OnUniformRegion_AreExact()
+    {
+        using var mat = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(100));
+        var result = await Run(mat);
+
+        Assert.Equal(100, result.Outputs["mean"].Require<double>("mean"), 6);
+        Assert.Equal(100, result.Outputs["min"].Require<double>("min"), 6);
+        Assert.Equal(100, result.Outputs["max"].Require<double>("max"), 6);
+        Assert.Equal(0, result.Outputs["range"].Require<double>("range"), 6);
+        Assert.Equal(0, result.Outputs["stdDev"].Require<double>("stdDev"), 6);
+        var valid = result.Outputs["validPixelCount"].Require<long>("validPixelCount");
+        Assert.True(valid > 0);
+        Assert.Equal(valid, result.Outputs["pixelCount"].Require<long>("pixelCount"));
+    }
+
+    [Fact]
+    public async Task NumericStats_OnTwoToneImage_TrackSpreadAndRange()
+    {
+        using var mat = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(0));
+        using (var right = new Mat(mat, new Rect(16, 0, 16, 32))) right.SetTo(Scalar.All(200));
+        var result = await Run(mat);
+
+        Assert.Equal(0, result.Outputs["min"].Require<double>("min"), 6);
+        Assert.Equal(200, result.Outputs["max"].Require<double>("max"), 6);
+        Assert.Equal(200, result.Outputs["range"].Require<double>("range"), 6);
+        Assert.True(result.Outputs["stdDev"].Require<double>("stdDev") > 40);
+        Assert.InRange(result.Outputs["mean"].Require<double>("mean"), 50, 150);
+    }
 }

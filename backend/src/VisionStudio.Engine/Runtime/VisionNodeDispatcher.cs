@@ -14,7 +14,10 @@ namespace VisionStudio.Engine.Runtime;
 /// 加一个必填参数会逼着几十个调用点凭空构造一个从不使用的对象。
 /// 宿主在 DI 里注册 <see cref="NodeDurationStatistics"/> 后它会被自动注入。
 /// </param>
-public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurationStatistics? durations = null)
+public sealed class VisionNodeDispatcher(
+    VisionNodeRegistry registry,
+    NodeDurationStatistics? durations = null,
+    ExecutionConcurrencyLimiter? concurrency = null)
 {
     private sealed record PortNameIndex(
         IReadOnlyDictionary<string, PortDescriptor> Inputs,
@@ -197,35 +200,53 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
     /// 执行一次节点，并在节点声明了 <c>__timeoutMs</c> 时套一层节点级预算。
     /// 未声明时走原路径（不建 CTS、不加任何包装），保证既有流程零开销零行为变化。
     /// </summary>
-    private static async ValueTask<NodeExecutorResult> ExecuteWithTimeoutAsync(
+    private async ValueTask<NodeExecutorResult> ExecuteWithTimeoutAsync(
         VisionNodeRegistration registration,
         NodeDefinition node,
         NodeExecutionContext context,
         int timeoutMs,
         CancellationToken cancellationToken)
     {
-        if (timeoutMs == 0)
-            return await registration.ExecuteAsync(context, node, cancellationToken);
-
-        using var nodeBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        nodeBudget.CancelAfter(timeoutMs);
+        // CPU/GPU 并发闸门：未注入 concurrency 时保持既有“不额外限制”的行为，零开销。
+        IExecutionSlot? cpuSlot = null;
+        IExecutionSlot? gpuSlot = null;
         try
         {
-            var result = await registration.ExecuteAsync(context, node, nodeBudget.Token);
-            // 同步或未轮询取消令牌的原生调用可能在超时后才返回结果：按节点超时处理并释放产出资源。
-            if (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
+            if (concurrency is not null)
             {
-                DisposeReturnedResources(context.Inputs, result);
-                throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(started));
+                cpuSlot = await concurrency.AcquireAsync(ExecutionResourceKind.Cpu, cancellationToken).ConfigureAwait(false);
+                if (registration.Catalog.Capabilities?.RequiresGpu == true)
+                    gpuSlot = await concurrency.AcquireAsync(ExecutionResourceKind.Gpu, cancellationToken).ConfigureAwait(false);
             }
-            return result;
+
+            if (timeoutMs == 0)
+                return await registration.ExecuteAsync(context, node, cancellationToken);
+
+            using var nodeBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            nodeBudget.CancelAfter(timeoutMs);
+            try
+            {
+                var result = await registration.ExecuteAsync(context, node, nodeBudget.Token);
+                // 同步或未轮询取消令牌的原生调用可能在超时后才返回结果：按节点超时处理并释放产出资源。
+                if (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
+                {
+                    DisposeReturnedResources(context.Inputs, result);
+                    throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(started));
+                }
+                return result;
+            }
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
+            {
+                // 只有"外层没取消、我们的预算到期"才归因为节点超时；整轮超时仍走原有的取消路径，
+                // 否则会被误报成某个节点的责任。
+                throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(started), ex);
+            }
         }
-        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
+        finally
         {
-            // 只有"外层没取消、我们的预算到期"才归因为节点超时；整轮超时仍走原有的取消路径，
-            // 否则会被误报成某个节点的责任。
-            throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(started), ex);
+            gpuSlot?.Dispose();
+            cpuSlot?.Dispose();
         }
     }
 

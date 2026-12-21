@@ -2,6 +2,7 @@ using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
 using VisionStudio.Algorithms;
+using System.Globalization;
 using System.Text.Json;
 using VisionStudio.Engine.Camera;
 
@@ -194,13 +195,30 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
         var maxReferenceSaturatedRatio = node.GetDouble("maxReferenceSaturatedRatio", 1);
         if (!double.IsFinite(maxReferenceSaturatedRatio) || maxReferenceSaturatedRatio is < 0 or > 1)
             throw new InvalidOperationException("maxReferenceSaturatedRatio must be within 0..1.");
+
+        // 参考图生命周期校验：元数据（型号/配方/相机/标定/曝光/分辨率）与声明或当前检测图比对。
+        // strict：阻断项抛异常、复核项令参考图失效（最终 verdict 不会 pass）；warn：仅记录；off：跳过。
+        var referenceValidationMode = (node.GetString("referenceValidationMode", "strict") ?? "strict").Trim().ToLowerInvariant();
+        if (referenceValidationMode is not ("strict" or "warn" or "off"))
+            throw new InvalidOperationException("defect.referenceCompare referenceValidationMode must be strict, warn or off.");
+        var cameraSerial = node.GetString("cameraSerial", "").Trim();
+        var calibrationVersion = node.GetString("calibrationVersion", "").Trim();
+        var exposureUs = node.GetDouble("exposureUs", 0);
+        if (!double.IsFinite(exposureUs) || exposureUs < 0)
+            throw new InvalidOperationException("defect.referenceCompare exposureUs must be finite and non-negative (0 = unchecked).");
+        var exposureToleranceUs = node.GetDouble("exposureToleranceUs", 0);
+        if (!double.IsFinite(exposureToleranceUs) || exposureToleranceUs < 0)
+            throw new InvalidOperationException("defect.referenceCompare exposureToleranceUs must be finite and non-negative.");
+        var referenceMetadata = ValidateReferenceMetadata(source, referenceSamples, referenceValidationMode,
+            productModel, recipeId, recipeVersion, referenceVersion, cameraSerial, calibrationVersion, exposureUs, exposureToleranceUs);
+
         var partitionGrid = node.GetInt("partitionGrid", 1);
         if (partitionGrid is < 1 or > 4) throw new InvalidOperationException("partitionGrid must be within 1..4.");
         var maxDeformationPx = node.GetDouble("maxDeformationPx", 2);
         if (!double.IsFinite(maxDeformationPx) || maxDeformationPx is < 0 or > 8)
             throw new InvalidOperationException("maxDeformationPx must be within 0..8.");
-        if (referenceAggregation == "median" && totalReferencePixels > 50_000_000)
-            throw new InvalidOperationException($"defect.referenceCompare stage=median-memory-budget: references={referenceSamples.Count}, totalReferencePixels={totalReferencePixels}, limit=50000000; reduce reference count or resolution, or use referenceAggregation=mean.");
+        if ((referenceAggregation is "median" or "minDiff") && totalReferencePixels > 50_000_000)
+            throw new InvalidOperationException($"defect.referenceCompare stage={referenceAggregation}-memory-budget: references={referenceSamples.Count}, totalReferencePixels={totalReferencePixels}, limit=50000000; reduce reference count or resolution, or use referenceAggregation=mean.");
 
         var settings = new Settings(threshold, minArea, maxArea, registrationTolerance, subpixelRegistration,
             maxRegistrationError, compensation, robustCompensation, maxReferenceDisplacement, polarity, openSize, closeSize,
@@ -249,6 +267,7 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
             var referenceSaturatedRatio = effectiveDomainCount > 0 ? (double)referenceSaturated / effectiveDomainCount : 0;
             var sourceSaturatedRatio = effectiveDomainCount > 0 ? (double)sourceSaturated / effectiveDomainCount : 0;
             var referenceIssues = new List<string>();
+            var referenceWarnings = new List<string>(referenceMetadata.Warnings);
             if (referenceSaturatedRatio > settings.MaxReferenceSaturatedRatio)
             {
                 referenceIssues.Add("reference-overexposed");
@@ -257,7 +276,10 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
             if (referenceSaturatedRatio >= 0.5) referenceIssues.Add("reference-overexposed-warning");
             if (sourceSaturatedRatio >= 0.5) referenceIssues.Add("source-overexposed-warning");
             if (effectiveDomainCount == 0) referenceIssues.Add("empty-inspection-domain");
+            referenceIssues.AddRange(referenceMetadata.InvalidIssues);
             var referenceValid = referenceIssues.Count == 0;
+            if (requireValidReference && !referenceValid)
+                throw new InvalidOperationException($"defect.referenceCompare requireValidReference: reference is invalid ({string.Join(',', referenceIssues)}); refusing to emit a potentially-passing result.");
 
             // ---- normalization + difference map + thresholds ----
             var normalizedSource = sourceValues;
@@ -311,10 +333,13 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
             var registrationStatus = model.Status == "failed" ? "failed" : registrationUncertain ? "uncertain" : model.Status;
             var confirmed = report.Defects.Count(item => item.Status == "fail");
             var uncertainDefects = report.Defects.Count(item => item.Status == "uncertain");
+            // 参考图无效（过曝/空域/元数据不一致）时绝不能判为 pass，统一降级为 uncertain。
             var verdict = registrationUncertain ? "uncertain"
+                : !referenceValid ? "uncertain"
                 : confirmed > 0 ? "fail"
                 : uncertainDefects > 0 ? "uncertain" : "pass";
             var reason = registrationUncertain ? (model.Status == "failed" ? "registration-failed" : "registration-quality-below-threshold")
+                : !referenceValid ? $"reference-invalid:{string.Join(',', referenceIssues)}"
                 : confirmed > 0 ? $"confirmed-defects:{confirmed}"
                 : uncertainDefects > 0 ? $"uncertain-defects:{uncertainDefects}" : "no-defect";
             var referenceRegistrationsJson = JsonSerializer.Serialize(model.Registrations);
@@ -338,6 +363,8 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
                 referenceVersion = settings.ReferenceVersion,
                 referenceSampleCount = referenceSamples.Count,
                 referenceAggregation = settings.ReferenceAggregation,
+                referenceContribution = model.ReferenceContribution,
+                minDiffConsistency = model.MinDiffConsistency is null ? (double?)null : Math.Round(model.MinDiffConsistency.Value, 6),
                 registration = new
                 {
                     mode = settings.RegistrationMode,
@@ -370,6 +397,8 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
                 guardBandRatio = settings.GuardBandRatio,
                 referenceValid,
                 referenceIssues,
+                referenceWarnings,
+                referenceValidationMode,
                 referenceSaturatedRatio = Math.Round(referenceSaturatedRatio, 6),
                 sourceSaturatedRatio = Math.Round(sourceSaturatedRatio, 6),
                 globalScore = Math.Round(globalScore, 6),
@@ -415,11 +444,29 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
                 ["saturatedRatio"] = VisionValue.Double(Math.Max(sourceSaturatedRatio, referenceSaturatedRatio)),
                 ["referenceValid"] = VisionValue.Boolean(referenceValid),
                 ["referenceIssues"] = VisionValue.String(JsonSerializer.Serialize(referenceIssues)),
+                ["referenceWarnings"] = VisionValue.String(JsonSerializer.Serialize(referenceWarnings)),
+                ["referenceValidationMode"] = VisionValue.String(referenceValidationMode),
                 ["overlay"] = VisionValue.Image(VisionImage.Own(overlayMat.Clone())),
                 ["differenceImage"] = VisionValue.Image(VisionImage.Own(diffImageMat.Clone())),
                 ["alignedReference"] = VisionValue.Image(VisionImage.Own(alignedReferenceMat.Clone())),
                 ["evidence"] = VisionValue.String(evidenceJson)
             };
+            if (settings.ReferenceAggregation == "minDiff" && model.MinDiffIndex is not null)
+            {
+                var indexValues = new float[width * height];
+                for (var i = 0; i < indexValues.Length; i++) indexValues[i] = model.MinDiffIndex[i];
+                using var indexMat = new Mat(height, width, MatType.CV_32FC1);
+                indexMat.SetArray(indexValues);
+                outputs["minDiffReferenceIndex"] = VisionValue.Image(VisionImage.Own(indexMat.Clone()));
+            }
+            if (settings.ReferenceAggregation == "minDiff" && model.ReferenceContribution is not null)
+            {
+                outputs["referenceContribution"] = VisionValue.String(JsonSerializer.Serialize(new
+                {
+                    shares = model.ReferenceContribution.Select(share => Math.Round(share, 6)).ToArray(),
+                    consistency = Math.Round(model.MinDiffConsistency ?? 0, 6)
+                }));
+            }
             var summary = new Dictionary<string, object?>(result.Summary)
             {
                 ["threshold"] = threshold, ["minArea"] = minArea, ["maxArea"] = maxArea, ["polarity"] = polarity,
@@ -452,6 +499,7 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
                 ["recipeVersion"] = recipeVersion,
                 ["singleReferenceWarning"] = singleReferenceWarning,
                 ["referenceValid"] = referenceValid, ["referenceIssues"] = referenceIssues,
+                ["referenceWarnings"] = referenceWarnings, ["referenceValidationMode"] = referenceValidationMode,
                 ["referenceSaturatedRatio"] = Math.Round(referenceSaturatedRatio, 6),
                 ["sourceSaturatedRatio"] = Math.Round(sourceSaturatedRatio, 6),
                 ["saturatedRatio"] = Math.Round(Math.Max(sourceSaturatedRatio, referenceSaturatedRatio), 6),
@@ -497,6 +545,11 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
                 ["honestGaps"] = "No JLVision domain-masked MAD shift search, soft-weighted NCC registration, or learned variation-model API; multi-sample std-dev and local-texture variation remain managed.",
                 ["evidence"] = evidenceJson
             };
+            if (settings.ReferenceAggregation == "minDiff" && model.ReferenceContribution is not null)
+            {
+                summary["referenceContribution"] = model.ReferenceContribution.Select(share => Math.Round(share, 6)).ToArray();
+                summary["minDiffConsistency"] = model.MinDiffConsistency is null ? (double?)null : Math.Round(model.MinDiffConsistency.Value, 6);
+            }
             return ValueTask.FromResult(result with { Outputs = outputs, Summary = summary });
         }
         finally
@@ -529,6 +582,99 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
     {
         if (a.Mat.Channels() != b.Mat.Channels())
             throw new InvalidOperationException("Image and reference channel counts must match.");
+    }
+
+    private sealed record ReferenceMetadataValidation(List<string> InvalidIssues, List<string> Warnings);
+
+    /// <summary>
+    /// 参考图生命周期一致性校验：产品型号/配方版本不一致、分辨率变化 → 阻断生产；
+    /// 参考图版本/相机序列号/标定版本/曝光变化 → 参考图失效（要求重新验证）。
+    /// 仅比对“双方都提供了元数据”的项，未携带元数据的历史参考图不会被误判。
+    /// </summary>
+    private static ReferenceMetadataValidation ValidateReferenceMetadata(
+        VisionImage source, List<VisionImage> references, string mode,
+        string productModel, string recipeId, string recipeVersion, string referenceVersion,
+        string cameraSerial, string calibrationVersion, double exposureUs, double exposureToleranceUs)
+    {
+        var invalid = new List<string>();
+        var warnings = new List<string>();
+        if (mode == "off" || references.Count == 0)
+            return new(invalid, warnings);
+
+        // 期望值：产品/配方/参考版本由节点声明；相机/标定/曝光优先取节点声明，其次取当前检测图元数据。
+        var expectedProduct = string.IsNullOrWhiteSpace(productModel) ? null : productModel.Trim();
+        var expectedRecipeId = string.IsNullOrWhiteSpace(recipeId) ? null : recipeId.Trim();
+        var expectedRecipeVersion = string.IsNullOrWhiteSpace(recipeVersion) ? null : recipeVersion.Trim();
+        var expectedReferenceVersion = string.IsNullOrWhiteSpace(referenceVersion) ? null : referenceVersion.Trim();
+        var expectedCamera = !string.IsNullOrWhiteSpace(cameraSerial)
+            ? cameraSerial.Trim()
+            : MetaLookup(source.Metadata, "cameraSerial", "cameraSerialNumber", "cameraId");
+        var expectedCalibration = !string.IsNullOrWhiteSpace(calibrationVersion)
+            ? calibrationVersion.Trim()
+            : MetaLookup(source.Metadata, "calibrationVersion");
+        double? expectedExposure = exposureUs > 0 ? exposureUs : null;
+        if (expectedExposure is null && MetaLookup(source.Metadata, "exposureUs") is { } sourceExposure &&
+            double.TryParse(sourceExposure, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedSourceExposure))
+            expectedExposure = parsedSourceExposure;
+
+        for (var index = 0; index < references.Count; index++)
+        {
+            var meta = references[index].Metadata;
+            if (meta.Count == 0) continue;
+            var label = $"reference{index + 1}";
+
+            void Report(bool block, string message)
+            {
+                if (mode == "warn") { warnings.Add(message); return; }
+                if (block)
+                    throw new InvalidOperationException($"defect.referenceCompare stage=reference-metadata-mismatch: {message}");
+                invalid.Add(message);
+            }
+
+            void CompareText(string? expected, string key, bool block, params string[] aliases)
+            {
+                var actual = MetaLookup(meta, aliases);
+                if (expected is null || actual is null || string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+                    return;
+                Report(block, $"{label}.{key}: expected '{expected}' but reference metadata has '{actual}'");
+            }
+
+            CompareText(expectedProduct, "productModel", block: true, "productModel");
+            CompareText(expectedRecipeId, "recipeId", block: true, "recipeId");
+            CompareText(expectedRecipeVersion, "recipeVersion", block: true, "recipeVersion");
+            CompareText(expectedReferenceVersion, "referenceVersion", block: false, "referenceVersion");
+            CompareText(expectedCamera, "cameraSerial", block: false, "cameraSerial", "cameraSerialNumber", "cameraId");
+            CompareText(expectedCalibration, "calibrationVersion", block: false, "calibrationVersion");
+
+            // 曝光：数值比较，超出容差按 warn（warn 模式）或失效（strict 模式）处理。
+            if (expectedExposure is not null && MetaLookup(meta, "exposureUs") is { } exposureText &&
+                double.TryParse(exposureText, NumberStyles.Float, CultureInfo.InvariantCulture, out var actualExposure))
+            {
+                var tolerance = exposureToleranceUs > 0 ? exposureToleranceUs : Math.Max(1.0, expectedExposure.Value * 0.05);
+                if (Math.Abs(actualExposure - expectedExposure.Value) > tolerance)
+                    Report(false, $"{label}.exposureUs: expected {expectedExposure.Value:0.###}±{tolerance:0.###} but reference metadata has {actualExposure:0.###}");
+            }
+
+            // 分辨率：元数据记录了采集分辨率时，必须与当前检测图一致，否则阻断运行。
+            var metaWidth = MetaLookup(meta, "width");
+            var metaHeight = MetaLookup(meta, "height");
+            if (int.TryParse(metaWidth, out var mw) && int.TryParse(metaHeight, out var mh) &&
+                (mw != source.Width || mh != source.Height))
+            {
+                var message = $"{label}.resolution: reference metadata {mw}x{mh} differs from live {source.Width}x{source.Height}";
+                if (mode == "warn") warnings.Add(message);
+                else throw new InvalidOperationException($"defect.referenceCompare stage=reference-resolution-mismatch: {message}");
+            }
+        }
+        return new(invalid, warnings);
+    }
+
+    private static string? MetaLookup(IReadOnlyDictionary<string, string> meta, params string[] keys)
+    {
+        foreach (var key in keys)
+            if (meta.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value))
+                return value.Trim();
+        return null;
     }
 
     private static byte[]? ReadMask(NodeExecutionContext context, string port, int width, int height, CancellationToken token)

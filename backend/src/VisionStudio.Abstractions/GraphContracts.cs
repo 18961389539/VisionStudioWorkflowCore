@@ -160,7 +160,8 @@ public sealed record VisionToolCapabilities(
     bool Deterministic = true,
     bool SupportsRunNode = true,
     bool SupportsParallel = true,
-    VisionExecutionMode ExecutionMode = VisionExecutionMode.Auto);
+    VisionExecutionMode ExecutionMode = VisionExecutionMode.Auto,
+    bool RequiresGpu = false);
 
 /// <summary>
 /// 扩展安全契约（2026-10-11 复审「插件动作契约未统一」整改）：显式动作分类（SideEffectKind）。

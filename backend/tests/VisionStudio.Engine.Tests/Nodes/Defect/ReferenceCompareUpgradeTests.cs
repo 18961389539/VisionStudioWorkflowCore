@@ -99,4 +99,47 @@ public sealed class ReferenceCompareUpgradeTests : IDisposable
         Assert.Equal(1L, result.Outputs["referenceSampleCount"].Require<long>("referenceSampleCount"));
         _ = hasWarning;
     }
+
+    private static Mat Flat16(ushort value, int size = 32)
+        => new(size, size, MatType.CV_16UC1, Scalar.All(value));
+
+    [Fact]
+    public async Task GlobalScore_MatchesKnownValues_AndSeparatesAggregationModes()
+    {
+        using var source = Flat(102);
+        var mean = await Run(source, """{"referenceAggregation":"mean","threshold":20,"minArea":1}""",
+            new()
+            {
+                ["reference"] = VisionValue.Image(VisionImage.Own(Flat(100))),
+                ["reference2"] = VisionValue.Image(VisionImage.Own(Flat(140)))
+            });
+        var minDiff = await Run(source, """{"referenceAggregation":"minDiff","threshold":20,"minArea":1}""",
+            new()
+            {
+                ["reference"] = VisionValue.Image(VisionImage.Own(Flat(100))),
+                ["reference2"] = VisionValue.Image(VisionImage.Own(Flat(140)))
+            });
+
+        var meanScore = mean.Outputs["globalScore"].Require<double>("globalScore");
+        var minDiffScore = minDiff.Outputs["globalScore"].Require<double>("globalScore");
+        // 平坦图方差为 0：globalScore = 1 - |source-ref| / maxValue(255)。
+        Assert.Equal(1 - 18d / 255d, meanScore, 3);   // mean 参考=120，差 18
+        Assert.Equal(1 - 2d / 255d, minDiffScore, 3); // minDiff 选参考=100，差 2
+        Assert.True(minDiffScore > meanScore, $"minDiff={minDiffScore} should exceed mean={meanScore}");
+        Assert.Equal(meanScore, mean.Outputs["similarity"].Require<double>("similarity"), 6);
+    }
+
+    [Fact]
+    public async Task GlobalScore_Supports16BitDepth()
+    {
+        using var source = Flat16(4000);
+        var identical = await Run(source, """{"threshold":20,"minArea":1}""",
+            new() { ["reference"] = VisionValue.Image(VisionImage.Own(Flat16(4000))) });
+        Assert.Equal(1d, identical.Outputs["globalScore"].Require<double>("globalScore"), 3);
+
+        var shifted = await Run(source, """{"threshold":20,"minArea":1}""",
+            new() { ["reference"] = VisionValue.Image(VisionImage.Own(Flat16(3000))) });
+        // 16 位 maxValue=65535，差 1000 → 1 - 1000/65535。
+        Assert.Equal(1 - 1000d / 65535d, shifted.Outputs["globalScore"].Require<double>("globalScore"), 3);
+    }
 }

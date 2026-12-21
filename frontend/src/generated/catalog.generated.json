@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "97ac32c828b36590acb7d99dd14866ec36e4acbfc0fd656d4c9a8286dd3bce70",
+  "hash": "0a57345c78798ec7a07d5aa20f84c8c3570106d4280148d9d5ca0192bc5ba078",
   "items": [
     {
       "type": "image.acquire",
@@ -25765,6 +25765,41 @@
           "required": true
         },
         {
+          "name": "sourceSaturatedRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "referenceSaturatedRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "outputClippedRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "effectiveBitDepth",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "sensorWhiteLevel",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "correctionValid",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "saturatedMask",
+          "dataType": "Image",
+          "required": true
+        },
+        {
           "name": "invalidGainCount",
           "dataType": "Integer",
           "required": true
@@ -26005,6 +26040,18 @@
           "step": 0.001,
           "group": "Output",
           "description": "For byte output, fail before publishing when the fraction of pixels clipped to 0 or 255 exceeds this threshold. Saturated count, ratio and maximum clipping amount are always reported.",
+          "advanced": true
+        },
+        {
+          "name": "sensorWhiteLevel",
+          "label": "Sensor White Level (0=auto)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Output",
+          "description": "Sensor white level used to separate source/reference over-exposure from byte-output clipping. 0 derives it from image metadata (sensorWhiteLevel/whiteLevel/bitDepth) or Mat depth; e.g. 4095 for 12-bit data stored in 16-bit containers.",
           "advanced": true
         },
         {
