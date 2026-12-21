@@ -232,7 +232,7 @@ public static partial class ScratchDetection
             throw new InvalidOperationException("defect.scratch polarity must be dark, bright or both.");
         if (options.OrientationMode is not ("full" or "range"))
             throw new InvalidOperationException("defect.scratch orientationMode must be full or range.");
-        if (options.EnhanceMethod is not ("hessian" or "tophat" or "log"))
+        if (options.EnhanceMethod is not ("hessian" or "tophat" or "log" or "blackhat"))
             throw new InvalidOperationException("defect.scratch enhanceMethod must be hessian, tophat or log.");
         if (options.OrientationStepDeg is < 1 or > 90)
             throw new InvalidOperationException("defect.scratch orientationStepDeg must be within 1..90.");

@@ -1,0 +1,308 @@
+using System.Text.Json;
+using OpenCvSharp;
+using VisionStudio.Engine.Camera;
+using VisionStudio.Engine.Nodes;
+using VisionStudio.Engine.Runtime;
+
+namespace VisionStudio.Engine.Tests;
+
+/// <summary>
+/// 测量节点统一结果模型（MeasurementResultContract）回归：
+/// 目录中所有 measure.* / tolerance.* / jlvision.measure1d 节点都声明同一组端口；
+/// 调度器在 ValidateOutputs 前集中补齐核心字段，有证据的可选字段按端口类型输出。
+/// </summary>
+public sealed class MeasurementResultContractTests
+{
+    private static readonly (string Name, VisionDataType Type, bool Required)[] Unified =
+    [
+        ("found", VisionDataType.Boolean, true),
+        ("passed", VisionDataType.Boolean, true),
+        ("value", VisionDataType.Double, false),
+        ("unit", VisionDataType.String, true),
+        ("nominal", VisionDataType.Double, false),
+        ("tolerance", VisionDataType.Double, false),
+        ("deviation", VisionDataType.Double, false),
+        ("uncertainty", VisionDataType.Double, false),
+        ("repeatability", VisionDataType.Double, false),
+        ("confidence", VisionDataType.Double, false),
+        ("sampleCount", VisionDataType.Integer, false),
+        ("inlierCount", VisionDataType.Integer, false),
+        ("outlierCount", VisionDataType.Integer, false),
+        ("algorithmBackend", VisionDataType.String, true),
+        ("diagnosticsJson", VisionDataType.String, true)
+    ];
+
+    [Fact]
+    public void Catalog_EveryMeasurementNodeDeclaresUnifiedResultPorts()
+    {
+        var measurementTypes = BuiltInNodeCatalog.Items
+            .Where(item => MeasurementResultContract.IsMeasurementNode(item.Type))
+            .ToArray();
+        Assert.NotEmpty(measurementTypes);
+
+        var violations = new List<string>();
+        foreach (var item in measurementTypes)
+        {
+            var ports = item.Outputs.ToDictionary(port => port.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, type, _) in Unified)
+            {
+                if (!ports.TryGetValue(name, out var port))
+                    violations.Add($"{item.Type}: 缺少统一端口 '{name}'");
+                else if (port.DataType != type)
+                    violations.Add($"{item.Type}.{name}: 类型 {port.DataType}，期望 {type}");
+            }
+            // 既有同名端口（found/unit）保留原有 Required 标志；新增核心端口始终必需。
+            foreach (var name in new[] { "passed", "algorithmBackend", "diagnosticsJson" })
+                if (ports.TryGetValue(name, out var requiredPort) && !requiredPort.Required)
+                    violations.Add($"{item.Type}.{name}: 核心字段必须为 Required");
+
+            if (item.Outputs.GroupBy(port => port.Name, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
+                violations.Add($"{item.Type}: 存在重复输出端口");
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+        Assert.Contains(measurementTypes, item => item.Type == "jlvision.measure1d");
+        Assert.Contains(measurementTypes, item => item.Type.StartsWith("tolerance.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GrayHistogram_OutputsUnifiedValueUnitAndSampleCount()
+    {
+        using var image = VisionImage.Own(new Mat(8, 8, MatType.CV_8UC1, Scalar.All(100)));
+        var result = await Dispatch("measure.grayHistogram", new HistogramNode(),
+            new() { ["image"] = VisionValue.Image(image) });
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"));
+        Assert.True(result.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal(100d, result.Outputs["value"].Require<double>("value"), 6);
+        Assert.Equal("gray-level", result.Outputs["unit"].Require<string>("unit"));
+        Assert.Equal(64L, result.Outputs["sampleCount"].Require<long>("sampleCount"));
+        Assert.NotNull(result.Outputs["algorithmBackend"].Value);
+        Assert.False(result.Outputs.ContainsKey("nominal"));
+        Assert.False(result.Outputs.ContainsKey("repeatability"));
+
+        using var diagnostics = JsonDocument.Parse(result.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson"));
+        Assert.Equal("measurement-result-v1", diagnostics.RootElement.GetProperty("measurementResultSchema").GetString());
+        Assert.True(diagnostics.RootElement.GetProperty("found").GetBoolean());
+        Assert.True(diagnostics.RootElement.GetProperty("passed").GetBoolean());
+        Assert.Equal(100d, diagnostics.RootElement.GetProperty("value").GetDouble(), 6);
+        Assert.Equal("gray-level", diagnostics.RootElement.GetProperty("unit").GetString());
+
+        // 摘要统一携带 15 个键；无证据的可选项为 null，诊断 JSON 与输出端口一致。
+        foreach (var (name, _, _) in Unified)
+            Assert.True(result.Summary.ContainsKey(name), $"summary 缺少统一键 '{name}'");
+        Assert.Null(result.Summary["repeatability"]);
+        Assert.Equal("gray-level", result.Summary["unit"]);
+        Assert.Equal(result.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson"), result.Summary["diagnosticsJson"]);
+    }
+
+    [Fact]
+    public async Task Caliper_NotFound_ReportsFoundAndPassedFalse()
+    {
+        using var image = VisionImage.Own(new Mat(64, 64, MatType.CV_8UC1, Scalar.All(90)));
+        var result = await Dispatch("measure.caliper", new CaliperNode(),
+            new() { ["image"] = VisionValue.Image(image) },
+            new { startX = 10, startY = 32, endX = 54, endY = 32, edgeThreshold = 12, refine = "none" });
+
+        Assert.False(result.Outputs["found"].Require<bool>("found"));
+        Assert.False(result.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal("px", result.Outputs["unit"].Require<string>("unit"));
+        Assert.False(result.Outputs.ContainsKey("value"));
+        using var diagnostics = JsonDocument.Parse(result.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson"));
+        Assert.False(diagnostics.RootElement.GetProperty("found").GetBoolean());
+        Assert.False(diagnostics.RootElement.GetProperty("passed").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ProfileTolerance_GateEvaluated_MapsToleranceAndPassState()
+    {
+        var samples = VisionValue.PointList([new(0, 0.2), new(5, 0.1), new(10, -0.5)]);
+        var nominal = VisionValue.Line(new VisionLine2D(new(0, 0), new(10, 0)));
+
+        var passing = await Dispatch("tolerance.profile", new ProfileToleranceNode(),
+            new() { ["samples"] = samples, ["nominalLine"] = nominal },
+            new { tolerance = 1.0, unit = "px" });
+        Assert.True(passing.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal(0.7d, passing.Outputs["value"].Require<double>("value"), 6);
+        Assert.Equal(1.0d, passing.Outputs["tolerance"].Require<double>("tolerance"), 6);
+        Assert.Equal(0.7d, passing.Outputs["deviation"].Require<double>("deviation"), 6);
+        Assert.Equal(3L, passing.Outputs["sampleCount"].Require<long>("sampleCount"));
+        // 节点原有摘要键 nominal="line" 保持，不被统一数值 nominal 覆盖。
+        Assert.Equal("line", passing.Summary["nominal"]);
+        Assert.False(passing.Outputs.ContainsKey("nominal"));
+
+        var failing = await Dispatch("tolerance.profile", new ProfileToleranceNode(),
+            new() { ["samples"] = samples, ["nominalLine"] = nominal },
+            new { tolerance = 0.5, unit = "px" });
+        Assert.True(failing.Outputs["found"].Require<bool>("found"));
+        Assert.False(failing.Outputs["passed"].Require<bool>("passed"));
+
+        var reportOnly = await Dispatch("tolerance.profile", new ProfileToleranceNode(),
+            new() { ["samples"] = samples, ["nominalLine"] = nominal },
+            new { tolerance = 0.5, measurementOnly = true, unit = "px" });
+        Assert.True(reportOnly.Outputs["passed"].Require<bool>("passed"));
+        Assert.True(reportOnly.Outputs.ContainsKey("value"));
+        Assert.Equal(0.7d, reportOnly.Outputs["value"].Require<double>("value"), 6);
+    }
+
+    [Fact]
+    public async Task RegionIntensity_KeepsDefectContractAndAddsUnifiedMeasurementFields()
+    {
+        using var image = VisionImage.Own(new Mat(30, 30, MatType.CV_8UC1, Scalar.All(100)));
+        var region = new VisionRegion(30, 30,
+            [new VisionRegionComponent(Enumerable.Range(8, 5).Select(row => new VisionRegionRun(row, 8, 17)).ToArray())]);
+        var result = await Dispatch("measure.regionIntensity", new RegionIntensityNode(),
+            new() { ["image"] = VisionValue.Image(image), ["region"] = VisionValue.Region(region) },
+            new { meanNominal = 100, tolerance = 10 });
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"));
+        Assert.True(result.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal(100d, result.Outputs["value"].Require<double>("value"), 6);
+        Assert.Equal("gray-level", result.Outputs["unit"].Require<string>("unit"));
+        Assert.Equal(100d, result.Outputs["nominal"].Require<double>("nominal"), 6);
+        Assert.Equal(10d, result.Outputs["tolerance"].Require<double>("tolerance"), 6);
+        Assert.Equal(0d, result.Outputs["deviation"].Require<double>("deviation"), 6);
+        Assert.Equal(50L, result.Outputs["sampleCount"].Require<long>("sampleCount"));
+        // 缺陷契约的 required 端口仍由 DefectContract 保留。
+        Assert.True(result.Outputs.ContainsKey("confidence"));
+        Assert.Equal("gray-level", result.Summary["unit"]);
+
+        using var diagnostics = JsonDocument.Parse(result.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson"));
+        Assert.Equal("measurement-result-v1", diagnostics.RootElement.GetProperty("measurementResultSchema").GetString());
+        Assert.Equal("gray-level", diagnostics.RootElement.GetProperty("unit").GetString());
+    }
+
+    [Fact]
+    public void Enrich_Stackup_MapsNominalToleranceDeviationAndSampleCount()
+    {
+        var node = Node("tolerance.stackup", """{"tolerance":0.5,"unit":"mm"}""");
+        var raw = new NodeExecutorResult(
+            new Dictionary<string, VisionValue>
+            {
+                ["found"] = VisionValue.Boolean(true),
+                ["nominal"] = VisionValue.Double(10),
+                ["evaluatedDeviation"] = VisionValue.Double(0.4),
+                ["tolerance"] = VisionValue.Double(0.5),
+                ["withinTolerance"] = VisionValue.Boolean(true),
+                ["gateEnabled"] = VisionValue.Boolean(true),
+                ["evaluationState"] = VisionValue.String("pass"),
+                ["unit"] = VisionValue.String("mm"),
+                ["monteCarloSampleCount"] = VisionValue.Integer(2000),
+                ["diagnostics"] = VisionValue.String("""{"node":"tolerance.stackup","found":true}""")
+            },
+            new Dictionary<string, object?> { ["algorithmBackend"] = "managed" });
+
+        var enriched = MeasurementResultContract.Enrich(node, BuiltInNodeCatalog.Require("tolerance.stackup"), raw);
+
+        Assert.True(enriched.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal(10d, enriched.Outputs["value"].Require<double>("value"), 6);
+        Assert.Equal(10d, enriched.Outputs["nominal"].Require<double>("nominal"), 6);
+        Assert.Equal(0.5d, enriched.Outputs["tolerance"].Require<double>("tolerance"), 6);
+        Assert.Equal(0.4d, enriched.Outputs["deviation"].Require<double>("deviation"), 6);
+        Assert.Equal(2000L, enriched.Outputs["sampleCount"].Require<long>("sampleCount"));
+        Assert.Equal("managed", enriched.Outputs["algorithmBackend"].Require<string>("algorithmBackend"));
+        Assert.Equal("mm", enriched.Outputs["unit"].Require<string>("unit"));
+        using var diag = JsonDocument.Parse(enriched.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson"));
+        Assert.Equal("measurement-result-v1", diag.RootElement.GetProperty("measurementResultSchema").GetString());
+        Assert.Equal(0.4d, diag.RootElement.GetProperty("deviation").GetDouble(), 6);
+    }
+
+    [Fact]
+    public void Enrich_Parallelism_KeepsLegacyPixelDeviationPort()
+    {
+        var node = Node("measure.parallelism", """{"maxAngleErrorDeg":1.5,"toleranceEnabled":true}""");
+        var raw = new NodeExecutorResult(
+            new Dictionary<string, VisionValue>
+            {
+                ["angleError"] = VisionValue.Double(0.25),
+                ["deviation"] = VisionValue.Double(2.0),
+                ["toleranceEnabled"] = VisionValue.Boolean(true),
+                ["withinTolerance"] = VisionValue.Boolean(true),
+                ["diagnostics"] = VisionValue.String("""{"node":"measure.parallelism","deviation":2.0}""")
+            },
+            new Dictionary<string, object?> { ["found"] = true, ["deviation"] = 2.0, ["unit"] = "px" });
+
+        var enriched = MeasurementResultContract.Enrich(node, BuiltInNodeCatalog.Require("measure.parallelism"), raw);
+
+        Assert.Equal(0.25d, enriched.Outputs["value"].Require<double>("value"), 6);
+        Assert.Equal("deg", enriched.Outputs["unit"].Require<string>("unit"));
+        Assert.Equal(0d, enriched.Outputs["nominal"].Require<double>("nominal"), 6);
+        Assert.Equal(1.5d, enriched.Outputs["tolerance"].Require<double>("tolerance"), 6);
+        // 节点原有的像素端漂移 deviation 端口和摘要值不被统一角度偏差覆盖。
+        Assert.Equal(2.0d, enriched.Outputs["deviation"].Require<double>("deviation"), 6);
+        Assert.Equal(2.0, enriched.Summary["deviation"]);
+        Assert.True(enriched.Outputs["passed"].Require<bool>("passed"));
+        Assert.True(enriched.Summary.ContainsKey("repeatability"));
+        Assert.Null(enriched.Summary["repeatability"]);
+        using var diag = JsonDocument.Parse(enriched.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson"));
+        Assert.Equal(2.0d, diag.RootElement.GetProperty("deviation").GetDouble(), 6);
+    }
+
+    [Fact]
+    public void Enrich_CircleSpacingAndDatum_UseGapValidAndDatumValidForFoundAndPassed()
+    {
+        var spacing = MeasurementResultContract.Enrich(
+            Node("measure.circleSpacing", """{"maxGap":5}"""),
+            BuiltInNodeCatalog.Require("measure.circleSpacing"),
+            new NodeExecutorResult(
+                new Dictionary<string, VisionValue>
+                {
+                    ["gapValid"] = VisionValue.Boolean(false),
+                    ["toleranceEnabled"] = VisionValue.Boolean(true),
+                    ["withinTolerance"] = VisionValue.Boolean(false),
+                    ["evaluationState"] = VisionValue.String("fail"),
+                    ["diagnostics"] = VisionValue.String("""{"node":"measure.circleSpacing"}""")
+                },
+                new Dictionary<string, object?>()));
+        Assert.False(spacing.Outputs["found"].Require<bool>("found"));
+        Assert.False(spacing.Outputs["passed"].Require<bool>("passed"));
+
+        var datum = MeasurementResultContract.Enrich(
+            Node("tolerance.datum", """{"unit":"mm"}"""),
+            BuiltInNodeCatalog.Require("tolerance.datum"),
+            new NodeExecutorResult(
+                new Dictionary<string, VisionValue>
+                {
+                    ["found"] = VisionValue.Boolean(true),
+                    ["datumValid"] = VisionValue.Boolean(false),
+                    ["unit"] = VisionValue.String("mm"),
+                    ["length"] = VisionValue.Double(120),
+                    ["originUncertainty"] = VisionValue.Double(0.05),
+                    ["diagnostics"] = VisionValue.String("""{"node":"tolerance.datum"}""")
+                },
+                new Dictionary<string, object?>()));
+        Assert.True(datum.Outputs["found"].Require<bool>("found"));
+        Assert.False(datum.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal(120d, datum.Outputs["value"].Require<double>("value"), 6);
+        Assert.Equal(0.05d, datum.Outputs["uncertainty"].Require<double>("uncertainty"), 6);
+    }
+
+    private static NodeDefinition Node(string type, string json)
+        => new("n1", type, null, null, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json));
+
+    private static async Task<NodeExecutorResult> Dispatch(
+        string type,
+        IVisionNodeExecutor executor,
+        Dictionary<string, VisionValue> inputs,
+        object? parameters = null)
+    {
+        using var registry = new VisionNodeRegistry();
+        registry.Register(BuiltInNodeCatalog.Require(type), executor, "builtin");
+        var dispatcher = new VisionNodeDispatcher(registry);
+        var node = new NodeDefinition(
+            "n1",
+            type,
+            null,
+            null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(parameters ?? new { })));
+        return await dispatcher.ExecuteAsync(node, inputs, workflowScope: null, CancellationToken.None);
+    }
+
+    private sealed class HistogramNode : IVisionNodeExecutor
+    {
+        private readonly GrayHistogramNode _inner = new();
+        public string Type => "measure.grayHistogram";
+        public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+            => _inner.ExecuteAsync(context, node, cancellationToken);
+    }
+}

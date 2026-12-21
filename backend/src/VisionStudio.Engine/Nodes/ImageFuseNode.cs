@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
 using VisionStudio.Algorithms;
@@ -6,8 +7,7 @@ using VisionStudio.Engine.Camera;
 namespace VisionStudio.Engine.Nodes;
 
 /// <summary>
-/// 逐像素融合图像端口或同步帧组。使用共同的像素网格，并要求尺寸、通道数和位深一致。
-/// 帧组的采集时序和图像的坐标系分别记录在诊断里。
+/// 逐像素融合图像端口或同步帧组。支持均值、加权、中值、最大、最小、差分，以及可选有效区域 mask、位深/颜色空间自适应和帧组时间戳检查。
 /// </summary>
 public sealed class ImageFuseNode : IVisionNodeExecutor
 {
@@ -23,8 +23,8 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 
         var mode = node.GetString("mode", "mean").Trim().ToLowerInvariant();
-        if (mode is not ("mean" or "median" or "min" or "max"))
-            throw new InvalidOperationException("image.fuse mode must be mean, median, min or max.");
+        if (mode is not ("mean" or "weighted" or "median" or "min" or "max" or "diff"))
+            throw new InvalidOperationException("image.fuse mode must be mean, weighted, median, min, max or diff.");
 
         var sourceMode = node.GetString("sourceMode", "images").Trim().ToLowerInvariant();
         if (sourceMode is not ("images" or "frameset"))
@@ -41,6 +41,24 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
         if (alignmentPolicy == "prealigned" && referenceGrid.Length == 0)
             throw new InvalidOperationException("image.fuse alignmentPolicy=prealigned requires referenceGrid to name the shared reference grid.");
 
+        var depthColorPolicy = node.GetString("depthColorPolicy", "strict").Trim().ToLowerInvariant();
+        if (depthColorPolicy is not ("strict" or "autoconvert"))
+            throw new InvalidOperationException("image.fuse depthColorPolicy must be strict or autoConvert.");
+
+        var diffMode = node.GetString("diffMode", "abs").Trim().ToLowerInvariant();
+        if (diffMode is not ("abs" or "signed"))
+            throw new InvalidOperationException("image.fuse diffMode must be abs or signed.");
+
+        var normalizeWeights = node.GetBool("normalizeWeights", true);
+        var weights = ParseWeights(node.GetString("weightsJson", ""));
+
+        var timestampPolicy = node.GetString("timestampPolicy", "ignore").Trim().ToLowerInvariant();
+        if (timestampPolicy is not ("ignore" or "warn" or "fail"))
+            throw new InvalidOperationException("image.fuse timestampPolicy must be ignore, warn or fail.");
+        var maxTimestampSkewUs = node.GetDouble("maxTimestampSkewUs", 0);
+        if (!double.IsFinite(maxTimestampSkewUs) || maxTimestampSkewUs < 0)
+            throw new InvalidOperationException("image.fuse maxTimestampSkewUs must be >= 0.");
+
         var images = new List<VisionImage>(MaxInputs);
         var inputSources = new List<string>(MaxInputs);
         IVisionFrameSet? frameSet = null;
@@ -55,7 +73,7 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
             frameSet = context.TryGetValue("frameSet", out var frameSetValue)
                 ? frameSetValue.Require<IVisionFrameSet>("frameSet")
                 : throw new InvalidOperationException("image.fuse sourceMode=frameSet requires a frameSet input.");
-            // 按相机 id 排序：mean/median/min/max 与顺序无关，但跨运行顺序必须稳定，诊断也要可复现。
+            // 按相机 id 排序：跨运行顺序必须稳定，诊断也要可复现。
             foreach (var pair in frameSet.Images.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
                          .ThenBy(pair => pair.Key, StringComparer.Ordinal))
             {
@@ -122,14 +140,17 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
                 throw new InvalidOperationException(
                     $"image.fuse inputs must share the same size: '{referenceSource}' is {reference.Cols}x{reference.Rows}, " +
                     $"'{candidateSource}' is {candidate.Cols}x{candidate.Rows}.");
-            if (candidate.Channels() != reference.Channels())
-                throw new InvalidOperationException(
-                    $"image.fuse inputs must share the same channel count: '{referenceSource}' has {reference.Channels()}, " +
-                    $"'{candidateSource}' has {candidate.Channels()}.");
-            if (candidate.Depth() != reference.Depth())
-                throw new InvalidOperationException(
-                    $"image.fuse inputs must share the same depth: '{referenceSource}' is {reference.Depth()}, " +
-                    $"'{candidateSource}' is {candidate.Depth()}.");
+            if (depthColorPolicy == "strict")
+            {
+                if (candidate.Channels() != reference.Channels())
+                    throw new InvalidOperationException(
+                        $"image.fuse inputs must share the same channel count: '{referenceSource}' has {reference.Channels()}, " +
+                        $"'{candidateSource}' has {candidate.Channels()}.");
+                if (candidate.Depth() != reference.Depth())
+                    throw new InvalidOperationException(
+                        $"image.fuse inputs must share the same depth: '{referenceSource}' is {reference.Depth()}, " +
+                        $"'{candidateSource}' is {candidate.Depth()}.");
+            }
         }
 
         var totalPixels = pixels * images.Count;
@@ -148,53 +169,272 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
                 "Register and warp the inputs onto one reference image, or select prealigned after verifying their alignment.");
         }
 
-        var sourceNames = inputSources.ToArray();
-        var cameraIds = frameSet is null ? Array.Empty<string>() : sourceNames;
-        var inputContracts = images.Select((input, index) => new
+        var warnings = new List<string>();
+        double? timestampSkewUs = null;
+        string timestampStatus = "notApplicable";
+        if (frameSet is not null)
         {
-            source = sourceNames[index],
-            cameraId = frameSet is null ? null : sourceNames[index],
-            width = input.Width,
-            height = input.Height,
-            depth = input.Mat.Depth().ToString(),
-            channels = input.Mat.Channels(),
-            coordinateFrame = input.CoordinateFrame
-        }).ToArray();
-        var diagnostics = CoordinateValidation.Diagnostics(
-            Type, ("mode", mode), ("sourceMode", sourceMode), ("inputCount", images.Count),
-            ("width", reference.Cols), ("height", reference.Rows), ("channels", reference.Channels()),
-            ("alignmentPolicy", alignmentPolicy), ("alignmentStatus", alignmentStatus),
-            ("referenceGrid", referenceGrid.Length == 0 ? null : referenceGrid),
-            ("maxFrameSetMembers", maxFrameSetMembers), ("totalPixels", totalPixels), ("maxTotalPixels", maxTotalPixels),
-            ("inputSources", sourceNames), ("inputContracts", inputContracts), ("inputCoordinateFrames", coordinateFrames),
-            ("cameraIds", cameraIds), ("frameSetGroupId", frameSet?.GroupId),
-            ("timestampBasis", frameSet?.TimestampBasis), ("triggerSkewUs", frameSet?.TriggerSkewUs),
-            ("withinTolerance", frameSet?.WithinTolerance));
+            timestampSkewUs = ComputeEffectiveTimestampSkewUs(frameSet);
+            var withinTol = frameSet.WithinTolerance && (maxTimestampSkewUs <= 0 || timestampSkewUs.Value <= maxTimestampSkewUs);
+            timestampStatus = withinTol ? "withinTolerance" : "skewExceeded";
+            if (!withinTol)
+            {
+                var msg = $"image.fuse.timestampSkewExceeded: FrameSet '{frameSet.GroupId}' skew={timestampSkewUs.Value:F2}us (withinTolerance={frameSet.WithinTolerance}, maxTimestampSkewUs={maxTimestampSkewUs:F2}us).";
+                if (timestampPolicy == "fail")
+                    throw new InvalidOperationException(msg);
+                if (timestampPolicy == "warn")
+                    warnings.Add(msg);
+            }
+        }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        using var fused = ImageFusionAlgorithms.Fuse(images, mode, cancellationToken);
+        Mat? maskMat = null;
+        VisionImage? validMaskImage = null;
+        if (context.TryGetValue("mask", out var maskVal))
+        {
+            var maskImg = maskVal.Require<VisionImage>("mask");
+            if (maskImg.Mat.Empty())
+                throw new InvalidOperationException("image.fuse mask is empty.");
+            if (maskImg.Mat.Rows != reference.Rows || maskImg.Mat.Cols != reference.Cols)
+                throw new InvalidOperationException(
+                    $"image.fuse mask size ({maskImg.Mat.Cols}x{maskImg.Mat.Rows}) must match input size ({reference.Cols}x{reference.Rows}).");
+            using var grayMask = new Mat();
+            if (maskImg.Mat.Channels() == 1)
+                maskImg.Mat.CopyTo(grayMask);
+            else
+                Cv2.CvtColor(maskImg.Mat, grayMask, maskImg.Mat.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
+            maskMat = new Mat();
+            Cv2.Threshold(grayMask, maskMat, 0, 255, ThresholdTypes.Binary);
+            if (maskMat.Depth() != MatType.CV_8U)
+            {
+                using var m8 = new Mat();
+                maskMat.ConvertTo(m8, MatType.CV_8U);
+                m8.CopyTo(maskMat);
+            }
+            validMaskImage = VisionImage.Own(maskMat.Clone());
+        }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        var image = VisionImage.Own(ImageTransformOutput.Create(result => fused.ConvertTo(result, reference.Type())));
+        var adaptedImages = new List<VisionImage>(images.Count);
+        var tempOwned = new List<VisionImage>();
+        try
+        {
+            var (commonDepth, commonChannels, commonColorSpace) = ResolveCommonFormat(images, depthColorPolicy);
+            foreach (var img in images)
+            {
+                var imgCs = GetColorSpace(img);
+                if (depthColorPolicy == "autoconvert" &&
+                    (img.Mat.Depth() != commonDepth || img.Mat.Channels() != commonChannels ||
+                     (!string.IsNullOrEmpty(commonColorSpace) && !string.IsNullOrEmpty(imgCs) &&
+                      !string.Equals(imgCs, commonColorSpace, StringComparison.OrdinalIgnoreCase))))
+                {
+                    var converted = ConvertToCommonFormat(img, commonDepth, commonChannels, commonColorSpace);
+                    tempOwned.Add(converted);
+                    adaptedImages.Add(converted);
+                }
+                else
+                {
+                    adaptedImages.Add(img);
+                }
+            }
 
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
+            var sourceNames = inputSources.ToArray();
+            var cameraIds = frameSet is null ? Array.Empty<string>() : sourceNames;
+            var inputContracts = images.Select((input, index) => new
+            {
+                source = sourceNames[index],
+                cameraId = frameSet is null ? null : sourceNames[index],
+                width = input.Width,
+                height = input.Height,
+                depth = input.Mat.Depth().ToString(),
+                channels = input.Mat.Channels(),
+                colorSpace = GetColorSpace(input),
+                coordinateFrame = input.CoordinateFrame
+            }).ToArray();
+
+            cancellationToken.ThrowIfCancellationRequested();
+            using var ctx = PreprocessContract.PrepareFromImage(context, node, Type, adaptedImages[0],
+                new PreprocessOptions(AllowRoi: false, DefaultBackend: "opencv"),
+                cancellationToken: cancellationToken);
+
+            var targetDepth = ctx.OutputBitDepthSetting switch
+            {
+                "8" => MatType.CV_8U,
+                "16" => MatType.CV_16U,
+                "32f" => MatType.CV_32F,
+                _ => commonDepth
+            };
+            using var fuseResult = ImageFusionAlgorithms.FuseEx(
+                adaptedImages, mode, weights, normalizeWeights, diffMode, maskMat, targetDepth, cancellationToken);
+
+            var weightsJson = JsonSerializer.Serialize(fuseResult.EffectiveWeights);
+            var diagnostics = CoordinateValidation.Diagnostics(
+                Type, ("mode", mode), ("sourceMode", sourceMode), ("inputCount", images.Count),
+                ("width", reference.Cols), ("height", reference.Rows), ("channels", commonChannels),
+                ("commonDepth", commonDepth.ToString()), ("targetDepth", targetDepth.ToString()),
+                ("depthColorPolicy", depthColorPolicy), ("weights", fuseResult.EffectiveWeights),
+                ("overflowPixelCount", fuseResult.OverflowPixelCount), ("clippedRatio", fuseResult.ClippedRatio),
+                ("hasMask", maskMat is not null),
+                ("alignmentPolicy", alignmentPolicy), ("alignmentStatus", alignmentStatus),
+                ("referenceGrid", referenceGrid.Length == 0 ? null : referenceGrid),
+                ("maxFrameSetMembers", maxFrameSetMembers), ("totalPixels", totalPixels), ("maxTotalPixels", maxTotalPixels),
+                ("inputSources", sourceNames), ("inputContracts", inputContracts), ("inputCoordinateFrames", coordinateFrames),
+                ("cameraIds", cameraIds), ("frameSetGroupId", frameSet?.GroupId),
+                ("timestampBasis", frameSet?.TimestampBasis), ("triggerSkewUs", timestampSkewUs),
+                ("withinTolerance", frameSet?.WithinTolerance), ("timestampStatus", timestampStatus));
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var image = VisionImage.Own(fuseResult.Output.Clone());
+            if (!string.IsNullOrEmpty(commonColorSpace))
+                image.SetMetadata([new KeyValuePair<string, string>("colorSpace", commonColorSpace)]);
+
+            var outputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
             {
                 ["image"] = VisionValue.Image(image),
                 ["width"] = VisionValue.Integer(image.Width),
                 ["height"] = VisionValue.Integer(image.Height),
                 ["channels"] = VisionValue.Integer(image.Mat.Channels()),
                 ["inputCount"] = VisionValue.Integer(images.Count),
+                ["weightsJson"] = VisionValue.String(weightsJson),
+                ["overflowPixelCount"] = VisionValue.Integer(fuseResult.OverflowPixelCount),
+                ["clippedRatio"] = VisionValue.Double(fuseResult.ClippedRatio),
                 ["diagnostics"] = VisionValue.String(diagnostics)
-            },
-            new Dictionary<string, object?>
-            {
-                ["mode"] = mode, ["inputCount"] = images.Count,
-                ["width"] = reference.Cols, ["height"] = reference.Rows,
-                ["sourceMode"] = sourceMode, ["alignmentPolicy"] = alignmentPolicy, ["alignmentStatus"] = alignmentStatus,
-                ["inputSources"] = sourceNames, ["inputCoordinateFrames"] = coordinateFrames, ["cameraIds"] = cameraIds,
-                ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
-            }));
+            };
+            if (timestampSkewUs.HasValue)
+                outputs["timestampSkewUs"] = VisionValue.Double(timestampSkewUs.Value);
+
+            return ValueTask.FromResult(PreprocessContract.Finish(ctx, new NodeExecutorResult(
+                outputs,
+                new Dictionary<string, object?>
+                {
+                    ["mode"] = mode, ["inputCount"] = images.Count,
+                    ["width"] = reference.Cols, ["height"] = reference.Rows,
+                    ["sourceMode"] = sourceMode, ["alignmentPolicy"] = alignmentPolicy, ["alignmentStatus"] = alignmentStatus,
+                    ["depthColorPolicy"] = depthColorPolicy, ["overflowPixelCount"] = fuseResult.OverflowPixelCount,
+                    ["clippedRatio"] = fuseResult.ClippedRatio, ["timestampStatus"] = timestampStatus,
+                    ["inputSources"] = sourceNames, ["inputCoordinateFrames"] = coordinateFrames, ["cameraIds"] = cameraIds,
+                    ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
+                }), outputImage: image, validMaskImage: validMaskImage, outputColorSpace: commonColorSpace, algorithmBackend: "opencv",
+                warnings: warnings.Count > 0 ? warnings : null));
+        }
+        finally
+        {
+            maskMat?.Dispose();
+            foreach (var temp in tempOwned) temp.Dispose();
+        }
+    }
+
+    private static double[]? ParseWeights(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith('['))
+        {
+            try { return JsonSerializer.Deserialize<double[]>(trimmed); }
+            catch (JsonException ex) { throw new InvalidOperationException($"image.fuse invalid weightsJson: {ex.Message}"); }
+        }
+        var parts = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var list = new double[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!double.TryParse(parts[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out list[i]))
+                throw new InvalidOperationException($"image.fuse invalid weight '{parts[i]}'.");
+        }
+        return list;
+    }
+
+    private static double ComputeEffectiveTimestampSkewUs(IVisionFrameSet frameSet)
+    {
+        if (frameSet.TriggerSkewUs > 0 || frameSet.Frames.Count < 2)
+            return frameSet.TriggerSkewUs;
+        var deviceNs = frameSet.Frames.Values.Where(f => f.DeviceTimestampNs.HasValue).Select(f => f.DeviceTimestampNs!.Value).ToArray();
+        if (deviceNs.Length >= 2)
+            return (deviceNs.Max() - deviceNs.Min()) / 1000.0;
+        var hostTicks = frameSet.Frames.Values.Select(f => f.HostTimestamp.UtcTicks).ToArray();
+        if (hostTicks.Length >= 2)
+            return (hostTicks.Max() - hostTicks.Min()) / 10.0;
+        return frameSet.TriggerSkewUs;
+    }
+
+    private static string GetColorSpace(VisionImage img)
+        => img.Metadata.TryGetValue("colorSpace", out var cs) ? cs : "";
+
+    private static (int Depth, int Channels, string ColorSpace) ResolveCommonFormat(List<VisionImage> images, string depthColorPolicy)
+    {
+        var first = images[0];
+        if (depthColorPolicy == "strict")
+            return (first.Mat.Depth(), first.Mat.Channels(), GetColorSpace(first));
+
+        var maxDepthRank = 0;
+        var maxDepth = MatType.CV_8U;
+        var maxChannels = 1;
+        string? colorSpace = null;
+        foreach (var img in images)
+        {
+            var d = img.Mat.Depth();
+            var rank = d == MatType.CV_64F ? 5 : d == MatType.CV_32F ? 4 : d == MatType.CV_32S ? 3 : d == MatType.CV_16U || d == MatType.CV_16S ? 2 : 1;
+            if (rank > maxDepthRank) { maxDepthRank = rank; maxDepth = d; }
+            if (img.Mat.Channels() > maxChannels) maxChannels = img.Mat.Channels();
+            var cs = GetColorSpace(img);
+            if (!string.IsNullOrEmpty(cs) && colorSpace is null) colorSpace = cs;
+        }
+        if (maxChannels == 3 && string.Equals(colorSpace, "gray", StringComparison.OrdinalIgnoreCase))
+            colorSpace = "bgr";
+        if (maxChannels == 4 && (string.Equals(colorSpace, "gray", StringComparison.OrdinalIgnoreCase) || string.Equals(colorSpace, "bgr", StringComparison.OrdinalIgnoreCase)))
+            colorSpace = "bgra";
+        return (maxDepth, maxChannels, colorSpace ?? (maxChannels == 1 ? "gray" : maxChannels == 3 ? "bgr" : "bgra"));
+    }
+
+    private static VisionImage ConvertToCommonFormat(VisionImage src, int targetDepth, int targetChannels, string targetColorSpace)
+    {
+        using var colorAdjusted = new Mat();
+        var srcCh = src.Mat.Channels();
+        var srcCs = GetColorSpace(src);
+        if (srcCh == targetChannels)
+        {
+            if (srcCh == 3 && string.Equals(srcCs, "rgb", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(targetColorSpace, "bgr", StringComparison.OrdinalIgnoreCase))
+                Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.RGB2BGR);
+            else if (srcCh == 3 && string.Equals(srcCs, "bgr", StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(targetColorSpace, "rgb", StringComparison.OrdinalIgnoreCase))
+                Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.BGR2RGB);
+            else
+                src.Mat.CopyTo(colorAdjusted);
+        }
+        else if (srcCh == 1 && targetChannels == 3)
+        {
+            Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.GRAY2BGR);
+        }
+        else if (srcCh == 1 && targetChannels == 4)
+        {
+            Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.GRAY2BGRA);
+        }
+        else if (srcCh == 3 && targetChannels == 4)
+        {
+            Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.BGR2BGRA);
+        }
+        else
+        {
+            src.Mat.CopyTo(colorAdjusted);
+        }
+
+        var srcDepth = colorAdjusted.Depth();
+        var outMat = new Mat();
+        if (srcDepth == targetDepth)
+        {
+            colorAdjusted.CopyTo(outMat);
+        }
+        else
+        {
+            double alpha = 1.0;
+            if (srcDepth == MatType.CV_8U && targetDepth == MatType.CV_16U) alpha = 257.0;
+            else if (srcDepth == MatType.CV_8U && (targetDepth == MatType.CV_32F || targetDepth == MatType.CV_64F)) alpha = 1.0 / 255.0;
+            else if (srcDepth == MatType.CV_16U && (targetDepth == MatType.CV_32F || targetDepth == MatType.CV_64F)) alpha = 1.0 / 65535.0;
+            colorAdjusted.ConvertTo(outMat, targetDepth, alpha);
+        }
+
+        var result = VisionImage.Own(outMat);
+        result.InheritMetadataFrom(src);
+        result.SetMetadata([new KeyValuePair<string, string>("colorSpace", targetColorSpace)]);
+        return result;
     }
 
     private static bool IsKnownFrame(string frame)

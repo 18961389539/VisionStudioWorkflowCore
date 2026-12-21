@@ -70,9 +70,12 @@ public sealed class NodeExecutionModeTests
         // 与 worldPlane* 四节点保留 WorkflowCore。image.stitch 及 imageOp/regionOp/contourOp/geometry
         // 的 Deterministic=false 不影响本哈希（只影响 flow.try 自动重试资格）。
         // 2026-12-18 二批：生成器拆分 imageGen/regionGen/contourGen（纯计算）随各自万能节点进 Pipeline。
+        // 2026-12-18：新增 coordinate.pose3D（纯计算，无设备/文件副作用）经前缀规则进入 Pipeline，哈希随之更新。
+        // 2026-12-18：新增 region.segmentThreshold/region.segmentRegionGrowing/region.segmentEdge/region.segmentWatershed
+        // （标准区域分割节点，纯计算，经 region. 前缀进入 Pipeline），哈希随之更新。
         // 2026-12-17：geometry.intersection 并入 geometry.intersections(operator=line)，
         // flow.ifBoolean 并入 flow.if(mode=boolean)；flow.if 留在 WorkflowCore 侧。
-        Assert.Equal("624851254273bb646b43b1fef4996764e6df35ba79c36ba56055ac9528044f36", hash);
+        Assert.Equal("b55546d94c5651410c0dfa77172dc0711dc2f301cca0cbb2e492d00c1ec26a3b", hash);
     }
 
     [Fact]

@@ -50,6 +50,8 @@ public sealed record EllipseFitResult
     public bool IsNearCircle { get; init; }
     public bool AngleValid { get; init; }
     public string Shape { get; init; } = "unknown";
+    /// <summary>Actual inlier threshold in input units (parameter or auto-derived).</summary>
+    public double OutlierThresholdUsed { get; init; }
 }
 
 public static partial class EllipseFitAlgorithms
@@ -199,7 +201,8 @@ public static partial class EllipseFitAlgorithms
             DataSpan = span,
             IsNearCircle = nearCircle,
             AngleValid = !nearCircle,
-            Shape = nearCircle ? "circle-like" : "ellipse"
+            Shape = nearCircle ? "circle-like" : "ellipse",
+            OutlierThresholdUsed = threshold
         };
     }
 

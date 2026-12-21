@@ -7,10 +7,19 @@ namespace VisionStudio.Engine.Nodes;
 
 internal sealed partial class InspectionRun
 {
-    internal void Glue(Mat gray, bool closed)
+    /// <summary>
+    /// 胶路连续性检测（defect.glueBead，2026-12-18 契约升级）。
+    ///
+    /// 开环/闭环；断胶/分叉/堆胶/溢胶；骨架图；路径长度；宽度均值/最小/最大；
+    /// 端点位置；分支数量；参考路径；局部缺失；多段编号。
+    /// 拓扑/尺寸/路径/连续性四路分开判定。
+    /// </summary>
+    internal void Glue(Mat gray, NodeDefinition node)
     {
+        var closed = node.GetBool("closed", false);
         int components, ends, branches;
         using var skeleton = new Mat();
+        using var beadMask = new Mat();
         if (Native)
         {
             using var image = JLVisionImages.FromMat(gray);
@@ -27,6 +36,9 @@ internal sealed partial class InspectionRun
             using var binary = thin.RegionToBin(255, 0, gray.Width, gray.Height);
             using var mat = JLVisionImages.ToMat(binary);
             mat.CopyTo(skeleton);
+            using var beadBin = bead.RegionToBin(255, 0, gray.Width, gray.Height);
+            using var beadMat = JLVisionImages.ToMat(beadBin);
+            beadMat.CopyTo(beadMask);
         }
         else
         {
@@ -34,9 +46,9 @@ internal sealed partial class InspectionRun
             using var labels = new Mat();
             Cv2.Threshold(gray, mask, p["threshold"] - 1, 255, ThresholdTypes.Binary);
             components = Cv2.ConnectedComponents(mask, labels) - 1;
+            mask.CopyTo(beadMask);
             Cv2.XImgProc.Thinning(mask, skeleton);
             ends = branches = 0;
-            // Count runs around each pixel, so a diagonal bend does not become a branch.
             Point[] ring = [new(-1,-1), new(0,-1), new(1,-1), new(1,0), new(1,1), new(0,1), new(-1,1), new(-1,0)];
             int cols = gray.Cols, rows = gray.Rows;
             bool On(int x, int y) => (uint)x < cols && (uint)y < rows && skeleton.At<byte>(y, x) != 0;
@@ -59,13 +71,123 @@ internal sealed partial class InspectionRun
                 }
             }
         }
+
+        // 路径长度：骨架像素数近似（4-连通步数）。
+        var skeletonPixels = Cv2.CountNonZero(skeleton);
+        var pathLength = skeletonPixels;
+
+        // 宽度统计：对每个骨架像素取局部 bead 宽度（距离变换 × 2）。
+        using var dist = new Mat();
+        Cv2.DistanceTransform(beadMask, dist, DistanceTypes.L2, DistanceTransformMasks.Precise);
+        double widthSum = 0, widthMin = double.MaxValue, widthMax = 0;
+        var widthCount = 0;
+        for (int y = 0; y < skeleton.Rows; y++)
+        for (int x = 0; x < skeleton.Cols; x++)
+        {
+            if (skeleton.At<byte>(y, x) == 0) continue;
+            var w = dist.At<float>(y, x) * 2;
+            if (w <= 0) continue;
+            widthSum += w;
+            if (w < widthMin) widthMin = w;
+            if (w > widthMax) widthMax = w;
+            widthCount++;
+        }
+        var widthMean = widthCount > 0 ? widthSum / widthCount : 0;
+        if (widthCount == 0) widthMin = 0;
+
+        // 端点位置
+        var endpointList = new List<object>();
+        int cols2 = gray.Cols, rows2 = gray.Rows;
+        bool On2(int x, int y) => (uint)x < cols2 && (uint)y < rows2 && skeleton.At<byte>(y, x) != 0;
+        Point[] ring2 = [new(-1,-1), new(0,-1), new(1,-1), new(1,0), new(1,1), new(0,1), new(-1,1), new(-1,0)];
+        for (int y = 0; y < rows2 && endpointList.Count < 32; y++)
+        for (int x = 0; x < cols2 && endpointList.Count < 32; x++)
+        {
+            if (!On2(x, y)) continue;
+            int runs = 0;
+            var last = On2(x - 1, y);
+            foreach (var d in ring2)
+            {
+                var current = On2(x + d.X, y + d.Y);
+                if (current && !last) runs++;
+                last = current;
+            }
+            if (runs == 1) endpointList.Add(new { x, y });
+        }
+
+        // 多段胶路编号：连通域标签
+        using var labels2 = new Mat();
+        var segmentCount = Cv2.ConnectedComponents(beadMask, labels2) - 1;
+
+        // 参考路径：referencePathJson = [{x,y},...] 与实际骨架的覆盖比
+        var referencePathJson = node.GetString("referencePathJson", "") ?? "";
+        double pathCoverage = 1;
+        var localMissingCount = 0;
+        if (!string.IsNullOrWhiteSpace(referencePathJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(referencePathJson);
+                var covered = 0; var total = 0;
+                foreach (var pt in doc.RootElement.EnumerateArray())
+                {
+                    if (!pt.TryGetProperty("x", out var xEl) || !xEl.TryGetInt32(out var rx)) continue;
+                    if (!pt.TryGetProperty("y", out var yEl) || !yEl.TryGetInt32(out var ry)) continue;
+                    total++;
+                    // 3x3 邻域内有骨架即算覆盖
+                    var hit = false;
+                    for (int dy = -1; dy <= 1 && !hit; dy++)
+                    for (int dx = -1; dx <= 1 && !hit; dx++)
+                    {
+                        int sx = rx + dx, sy = ry + dy;
+                        if ((uint)sx < (uint)cols2 && (uint)sy < (uint)rows2 && skeleton.At<byte>(sy, sx) != 0) hit = true;
+                    }
+                    if (hit) covered++; else localMissingCount++;
+                }
+                pathCoverage = total > 0 ? (double)covered / total : 1;
+            }
+            catch (JsonException) { /* 无效参考路径不阻断主检测 */ }
+        }
+
+        // 断胶：开环应恰好 2 端点且 0 分支；闭环 0 端点 0 分支。多组件=断胶。
+        var brokenGlue = components > 1 || (closed ? ends > 0 : ends > 2);
+        var hasBranches = branches > 0;
+        // 堆胶/溢胶：宽度均值或最大值异常大（阈值参数）
+        var maxWidthLimit = p.TryGetValue("maxWidth", out var mw) ? mw : 0;
+        var minWidthLimit = p.TryGetValue("minWidth", out var mnw) ? mnw : 0;
+        var pileUp = maxWidthLimit > 0 && widthMax > maxWidthLimit;
+        var overflow = maxWidthLimit > 0 && widthMax > maxWidthLimit * 1.5;
+
+        // 四路判定
+        var topologyPassed = components == 1 && !hasBranches
+            && (closed ? ends == 0 : ends == 2)
+            && skeletonPixels >= 3;
+        var widthPassed = (minWidthLimit <= 0 || widthMin >= minWidthLimit)
+            && (maxWidthLimit <= 0 || widthMax <= maxWidthLimit);
+        var pathPassed = pathCoverage >= 0.95;
+        var continuityPassed = !brokenGlue && localMissingCount == 0 && segmentCount == 1;
+
         Found(components > 0);
         output["components"] = VisionValue.Integer(components);
         output["endpoints"] = VisionValue.Integer(ends);
         output["branches"] = VisionValue.Integer(branches);
-        output["passed"] = VisionValue.Boolean(components == 1 && branches == 0 && ends == (closed ? 0 : 2)
-            && Cv2.CountNonZero(skeleton) >= 3);
-        Image(skeleton);
+        output["pathLength"] = VisionValue.Integer(pathLength);
+        output["widthMean"] = VisionValue.Double(Math.Round(widthMean, 3));
+        output["widthMin"] = VisionValue.Double(Math.Round(widthMin, 3));
+        output["widthMax"] = VisionValue.Double(Math.Round(widthMax, 3));
+        output["endpointPositionsJson"] = VisionValue.String(JsonSerializer.Serialize(endpointList));
+        output["segmentCount"] = VisionValue.Integer(segmentCount);
+        output["brokenGlue"] = VisionValue.Boolean(brokenGlue);
+        output["pileUp"] = VisionValue.Boolean(pileUp);
+        output["overflow"] = VisionValue.Boolean(overflow);
+        output["localMissingCount"] = VisionValue.Integer(localMissingCount);
+        output["pathCoverage"] = VisionValue.Double(Math.Round(pathCoverage, 4));
+        output["topologyPassed"] = VisionValue.Boolean(topologyPassed);
+        output["widthPassed"] = VisionValue.Boolean(widthPassed);
+        output["pathPassed"] = VisionValue.Boolean(pathPassed);
+        output["continuityPassed"] = VisionValue.Boolean(continuityPassed);
+        output["passed"] = VisionValue.Boolean(topologyPassed && widthPassed && pathPassed && continuityPassed);
+        Image(skeleton); // 骨架图
     }
 
     internal void Scratches(Mat gray, NodeDefinition node)
@@ -162,8 +284,27 @@ internal sealed partial class InspectionRun
             ["stain"] = result.AllCandidates.Count(item => item.Classification == "stain"),
             ["edgeArtifact"] = result.AllCandidates.Count(item => item.Classification == "edgeArtifact"),
             ["reflection"] = result.AllCandidates.Count(item => item.Classification == "reflection"),
+            ["crack"] = result.AllCandidates.Count(item => item.Classification == "crack"),
+            ["edgeNoise"] = result.AllCandidates.Count(item => item.Classification == "edgeNoise" || item.Classification == "edgeArtifact"),
             ["unknown"] = result.AllCandidates.Count(item => item.Classification == "unknown")
         };
+
+        // 连续性：中心线线性度 + 宽度稳定性综合（0..1，越高越连续）。
+        var continuityScores = accepted.Select(item => Math.Clamp(item.Linearity * 0.6 + item.WidthStability * 0.4, 0, 1)).ToList();
+        var meanContinuity = continuityScores.Count == 0 ? 0 : continuityScores.Average();
+        // 局部对比度评分：Contrast 相对 high*3 归一化。
+        var contrastScores = accepted.Select(item => Math.Clamp(item.Contrast / Math.Max(1, options.HighThreshold * 3), 0, 1)).ToList();
+        var meanContrastScore = contrastScores.Count == 0 ? 0 : contrastScores.Average();
+        var maxContrastScore = contrastScores.Count == 0 ? 0 : contrastScores.Max();
+
+        // 划痕骨架：中心线细线重绘（1px）。
+        using var skeleton = new Mat(height, width, MatType.CV_8UC1, Scalar.All(0));
+        foreach (var item in accepted)
+        {
+            var path = item.Centerline.Select(point => new Point((int)Math.Round(point.X), (int)Math.Round(point.Y))).ToArray();
+            if (path.Length >= 2)
+                Cv2.Polylines(skeleton, new[] { path }, false, Scalar.All(255), 1);
+        }
         var scratchesJson = JsonSerializer.Serialize(accepted.Select(ToScratchJson));
         var candidatesJson = JsonSerializer.Serialize(result.AllCandidates
             .OrderByDescending(item => item.Length)
@@ -194,6 +335,13 @@ internal sealed partial class InspectionRun
         output["totalArea"] = VisionValue.Double(totalArea);
         output["maxSeverity"] = VisionValue.String(maxSeverity);
         output["verdict"] = VisionValue.String(result.Verdict);
+        output["continuity"] = VisionValue.Double(Math.Round(meanContinuity, 4));
+        output["localContrastScore"] = VisionValue.Double(Math.Round(meanContrastScore, 4));
+        output["maxContrastScore"] = VisionValue.Double(Math.Round(maxContrastScore, 4));
+        output["skeletonImage"] = VisionValue.Image(VisionImage.Own(skeleton.Clone()));
+        output["scratchCount"] = VisionValue.Integer(classificationCounts.GetValueOrDefault("scratch"));
+        output["crackCount"] = VisionValue.Integer(classificationCounts.GetValueOrDefault("crack"));
+        output["edgeNoiseCount"] = VisionValue.Integer(classificationCounts.GetValueOrDefault("edgeNoise"));
         output["scratches"] = VisionValue.String(scratchesJson);
         output["candidates"] = VisionValue.String(candidatesJson);
         output["evidence"] = VisionValue.String(evidenceJson);
@@ -204,6 +352,8 @@ internal sealed partial class InspectionRun
         summaryExtra["maxWidth"] = Math.Round(maxWidth, 3);
         summaryExtra["maxSeverity"] = maxSeverity;
         summaryExtra["verdict"] = result.Verdict;
+        summaryExtra["continuity"] = Math.Round(meanContinuity, 4);
+        summaryExtra["localContrastScore"] = Math.Round(meanContrastScore, 4);
         summaryExtra["classificationCounts"] = classificationCounts;
         summaryExtra["saturatedPixelRatio"] = Math.Round(result.SaturatedPixelRatio, 6);
         summaryExtra["bridgedGapCount"] = result.BridgedGapCount;

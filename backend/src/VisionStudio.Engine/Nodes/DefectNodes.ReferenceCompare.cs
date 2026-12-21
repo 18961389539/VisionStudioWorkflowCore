@@ -178,9 +178,19 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
         if (!double.IsFinite(guardBandRatio) || guardBandRatio is < 0 or > 0.5)
             throw new InvalidOperationException("guardBandRatio must be within 0..0.5.");
         var referenceAggregation = (node.GetString("referenceAggregation", "mean") ?? "mean").Trim().ToLowerInvariant();
-        if (referenceAggregation is not ("mean" or "median"))
-            throw new InvalidOperationException("referenceAggregation must be mean or median.");
+        if (referenceAggregation is not ("mean" or "median" or "mindiff"))
+            throw new InvalidOperationException("defect.referenceCompare referenceAggregation must be mean, median or minDiff.");
+        if (referenceAggregation == "mindiff") referenceAggregation = "minDiff";
         var referenceVersion = node.GetString("referenceVersion", string.Empty).Trim();
+        var productModel = node.GetString("productModel", "") ?? "";
+        var recipeId = node.GetString("recipeId", "") ?? "";
+        var recipeVersion = node.GetString("recipeVersion", "") ?? "";
+        var requireValidReference = node.GetBool("requireValidReference", false);
+        var singleReferenceWarning = referenceSamples.Count < 2
+            ? "single-reference: normal part-to-part variation may be misread as defects; prefer 2+ good references (mean/median/minDiff)."
+            : null;
+        if (requireValidReference && referenceSamples.Count == 0)
+            throw new InvalidOperationException("defect.referenceCompare requireValidReference: no valid reference image is available.");
         var maxReferenceSaturatedRatio = node.GetDouble("maxReferenceSaturatedRatio", 1);
         if (!double.IsFinite(maxReferenceSaturatedRatio) || maxReferenceSaturatedRatio is < 0 or > 1)
             throw new InvalidOperationException("maxReferenceSaturatedRatio must be within 0..1.");
@@ -393,6 +403,8 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
                 ["registrationError"] = VisionValue.Double(model.SourceRegistrationError ?? 0),
                 ["deformationMagnitude"] = VisionValue.Double(model.DeformationMagnitude),
                 ["globalScore"] = VisionValue.Double(globalScore),
+                ["similarity"] = VisionValue.Double(globalScore),
+                ["referenceCount"] = VisionValue.Integer(referenceSamples.Count),
                 ["totalDefectArea"] = VisionValue.Double(report.TotalDefectArea),
                 ["maxDefectScore"] = VisionValue.Double(report.MaxDefectScore),
                 ["worstDefectId"] = VisionValue.Integer(report.WorstDefectId),
@@ -435,6 +447,10 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
                 ["minDefectLength"] = settings.MinDefectLength, ["edgeMarginPx"] = settings.EdgeMarginPx,
                 ["referenceAggregation"] = settings.ReferenceAggregation,
                 ["referenceVersion"] = settings.ReferenceVersion,
+                ["productModel"] = productModel,
+                ["recipeId"] = recipeId,
+                ["recipeVersion"] = recipeVersion,
+                ["singleReferenceWarning"] = singleReferenceWarning,
                 ["referenceValid"] = referenceValid, ["referenceIssues"] = referenceIssues,
                 ["referenceSaturatedRatio"] = Math.Round(referenceSaturatedRatio, 6),
                 ["sourceSaturatedRatio"] = Math.Round(sourceSaturatedRatio, 6),

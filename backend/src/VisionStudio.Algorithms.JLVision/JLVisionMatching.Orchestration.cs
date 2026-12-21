@@ -130,7 +130,7 @@ internal static partial class JLVisionMatching
             searchScene, ignoreReducedScene, softIgnoreScene, matchingScene, null);
     }
 
-    private sealed record CandidateCollection(List<ShapeMatchCandidate> Candidates, NodeExecutorResult? EarlyResult);
+    private sealed record CandidateCollection(List<ShapeMatchCandidate> Candidates, NodeExecutorResult? EarlyResult, ShapeQualityReference? QualityReference = null);
 
     private static CandidateCollection CollectCandidates(
         NodeExecutionContext context,
@@ -149,6 +149,7 @@ internal static partial class JLVisionMatching
         Rect templateBox,
         double originX,
         double originY,
+        double texturePenalty,
         Dictionary<string, VisionValue> outputs,
         Dictionary<string, object?> summary,
         List<VisionOverlay> overlays,
@@ -156,6 +157,7 @@ internal static partial class JLVisionMatching
     {
         var matchedCandidates = new List<ShapeMatchCandidate>();
         ShapeContrastReference? contrastReference = null;
+        ShapeQualityReference? qualityReference = null;
         if (modelSet is { Models.Length: > 0 })
         {
             var cacheHits = 0;
@@ -175,17 +177,19 @@ internal static partial class JLVisionMatching
                 });
                 cacheHits += lease.Hit ? 1 : 0;
                 var model = (JlShapeModel)lease.Model;
+                if (modelIndex == 0) qualityReference = BuildShapeQualityReference(model, token);
+                var shapeSubpixelMode = p.Subpixel ? "least_squares" : "none";
                 JlTuple rows, cols, angles, scores, scalesX, scalesY;
                 if (p.AnisotropicScale)
                 {
                     if (p.MaxDeformationPx > 0)
                         FindAnisoShapeWithOptions(matchingScene, model, p.SearchStart, p.SearchEnd - p.SearchStart,
                             p.SearchScaleYMin, p.SearchScaleYMax, p.SearchScaleXMin, p.SearchScaleXMax, p.MinScore, p.MaxClutterScore,
-                            searchMatchLimit, p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness,
+                            searchMatchLimit, p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness, p.Subpixel,
                             out rows, out cols, out angles, out scalesY, out scalesX, out scores);
                     else model.FindAnisoShapeModel(matchingScene, p.SearchStart, p.SearchEnd - p.SearchStart,
                             p.SearchScaleYMin, p.SearchScaleYMax, p.SearchScaleXMin, p.SearchScaleXMax,
-                            p.MinScore, searchMatchLimit, p.MaxOverlap, "least_squares", p.ShapePyramidLevels, p.Greediness,
+                            p.MinScore, searchMatchLimit, p.MaxOverlap, shapeSubpixelMode, p.ShapePyramidLevels, p.Greediness,
                             out rows, out cols, out angles, out scalesY, out scalesX, out scores);
                 }
                 else if (p.ScaleTolerance > 0)
@@ -193,18 +197,18 @@ internal static partial class JLVisionMatching
                     if (p.MaxDeformationPx > 0)
                         FindScaledShapeWithOptions(matchingScene, model, p.SearchStart, p.SearchEnd - p.SearchStart,
                             p.SearchScaleMin, p.SearchScaleMax, p.MinScore, p.MaxClutterScore, searchMatchLimit,
-                            p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness, out rows, out cols,
+                            p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness, p.Subpixel, out rows, out cols,
                             out angles, out scalesX, out scores);
-                    else model.FindScaledShapeModel(matchingScene, p.SearchStart, p.SearchEnd - p.SearchStart, p.SearchScaleMin, p.SearchScaleMax, p.MinScore, searchMatchLimit, p.MaxOverlap, "least_squares", p.ShapePyramidLevels, p.Greediness, out rows, out cols, out angles, out scalesX, out scores);
+                    else model.FindScaledShapeModel(matchingScene, p.SearchStart, p.SearchEnd - p.SearchStart, p.SearchScaleMin, p.SearchScaleMax, p.MinScore, searchMatchLimit, p.MaxOverlap, shapeSubpixelMode, p.ShapePyramidLevels, p.Greediness, out rows, out cols, out angles, out scalesX, out scores);
                     scalesY = new JlTuple(scalesX);
                 }
                 else
                 {
                     if (p.MaxDeformationPx > 0)
                         FindShapeWithOptions(matchingScene, model, p.SearchStart, p.SearchEnd - p.SearchStart, p.MinScore,
-                            p.MaxClutterScore, searchMatchLimit, p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness,
+                            p.MaxClutterScore, searchMatchLimit, p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness, p.Subpixel,
                             out rows, out cols, out angles, out scores);
-                    else matchingScene.FindShapeModel(model, p.SearchStart, p.SearchEnd - p.SearchStart, p.MinScore, searchMatchLimit, p.MaxOverlap, "least_squares", p.ShapePyramidLevels, p.Greediness, out rows, out cols, out angles, out scores);
+                    else matchingScene.FindShapeModel(model, p.SearchStart, p.SearchEnd - p.SearchStart, p.MinScore, searchMatchLimit, p.MaxOverlap, shapeSubpixelMode, p.ShapePyramidLevels, p.Greediness, out rows, out cols, out angles, out scores);
                     scalesX = new JlTuple(Enumerable.Repeat(1d, scores.Length).ToArray());
                     scalesY = new JlTuple(Enumerable.Repeat(1d, scores.Length).ToArray());
                 }
@@ -237,6 +241,7 @@ internal static partial class JLVisionMatching
                     catch { loaded.Dispose(); throw; }
                 });
                 model = (JlShapeModel)shapeLease.Model;
+                qualityReference = BuildShapeQualityReference(model, token);
                 summary["modelCacheHit"] = shapeLease.Hit;
                 summary["modelSource"] = modelSource.Length > 0 ? modelSource : "workflow-asset";
                 summary["modelSha256"] = Convert.ToHexString(SHA256.HashData(modelBytes));
@@ -276,40 +281,46 @@ internal static partial class JLVisionMatching
                 var moments = JLVisionOperators.Moments(bestContour);
                 originX = moments.M10 / moments.M00; originY = moments.M01 / moments.M00;
                 templateBox = JLVisionOperators.BoundingRect(bestContour);
+                using var invertedTemplateMat = p.PolarityMode == "negative" ? new Mat() : null;
+                if (invertedTemplateMat is not null) Cv2.BitwiseNot(templateBuffer, invertedTemplateMat);
+                using var invertedTemplateImage = invertedTemplateMat is null ? null : JLVisionImages.FromMat(invertedTemplateMat);
+                var modelTemplate = invertedTemplateImage ?? template;
                 shapeLease = JLVisionModelCache.Acquire(Key(templateBuffer, true, p.Range, p.Step, originX, originY, p.ShapePyramidLevels, p.ScaleMin, p.ScaleMax, p.ScaleStep, p.IgnorePolarity, p.MinContrast,
                     p.TrainingScaleXMin, p.TrainingScaleXMax, p.TrainingScaleYMin, p.TrainingScaleYMax,
-                    p.ClutterEnabled ? $"{RoiFingerprint(p.ClutterRoi)}:{p.ClutterContrast}" : string.Empty), () =>
+                    p.ClutterEnabled ? $"{RoiFingerprint(p.ClutterRoi)}:{p.ClutterContrast}" : string.Empty, p.PolarityMode), () =>
                 {
                     var created = new JlShapeModel();
                     try
                     {
                         using var levels = new JlTuple(p.ShapePyramidLevels);
                         using var delta = new JlTuple(p.Step); using var optimize = new JlTuple("auto"); using var contrast = new JlTuple("auto"); using var minimum = new JlTuple(p.MinContrast);
-                        var metric = p.IgnorePolarity ? "ignore_global_polarity" : "use_polarity";
+                        var metric = p.PolarityMode == "bidirectional" ? "ignore_global_polarity" : "use_polarity";
                         if (p.AnisotropicScale)
                         {
                             using var scaleDelta = new JlTuple(p.ScaleStep);
-                            created.CreateAnisoShapeModel(template, levels, -p.Range, 2 * p.Range, delta,
+                            created.CreateAnisoShapeModel(modelTemplate, levels, -p.Range, 2 * p.Range, delta,
                                 p.TrainingScaleYMin, p.TrainingScaleYMax, scaleDelta,
                                 p.TrainingScaleXMin, p.TrainingScaleXMax, scaleDelta, optimize, metric, contrast, minimum);
                         }
                         else if (p.ScaleTolerance > 0)
                         {
                             using var scaleDelta = new JlTuple(p.ScaleStep);
-                            created.CreateScaledShapeModel(template, levels, -p.Range, 2 * p.Range, delta, p.ScaleMin, p.ScaleMax, scaleDelta, optimize, metric, contrast, minimum);
+                            created.CreateScaledShapeModel(modelTemplate, levels, -p.Range, 2 * p.Range, delta, p.ScaleMin, p.ScaleMax, scaleDelta, optimize, metric, contrast, minimum);
                         }
-                        else created.CreateShapeModel(template, levels, -p.Range, 2 * p.Range, delta, optimize, metric, contrast, minimum);
+                        else created.CreateShapeModel(modelTemplate, levels, -p.Range, 2 * p.Range, delta, optimize, metric, contrast, minimum);
                         created.SetShapeModelOrigin(originY - (templateBuffer.Height - 1) / 2d, originX - (templateBuffer.Width - 1) / 2d);
                         if (p.ClutterEnabled)
-                            ApplyShapeModelClutter(created, template, templateBuffer.Width, templateBuffer.Height,
+                            ApplyShapeModelClutter(created, modelTemplate, templateBuffer.Width, templateBuffer.Height,
                                 p.ClutterRoi!, 0, 0, p.ClutterContrast, p.MinContrast, token);
                         return created;
                     }
                     catch { created.Dispose(); throw; }
                 });
                 model = (JlShapeModel)shapeLease.Model; summary["modelCacheHit"] = shapeLease.Hit;
+                qualityReference = BuildShapeQualityReference(model, token);
             }
             JlTuple rows, cols, angles, scores, scalesX, scalesY;
+            var shapeSubpixelMode = p.Subpixel ? "least_squares" : "none";
             try
             {
                 if (p.ContrastEnabled)
@@ -328,11 +339,11 @@ internal static partial class JLVisionMatching
                     if (p.ClutterEnabled || p.MaxDeformationPx > 0)
                         FindAnisoShapeWithOptions(matchingScene, model, p.SearchStart, p.SearchEnd - p.SearchStart,
                             p.SearchScaleYMin, p.SearchScaleYMax, p.SearchScaleXMin, p.SearchScaleXMax, p.MinScore,
-                            p.MaxClutterScore, searchMatchLimit, p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness,
+                            p.MaxClutterScore, searchMatchLimit, p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness, p.Subpixel,
                             out rows, out cols, out angles, out scalesY, out scalesX, out scores);
                     else model.FindAnisoShapeModel(matchingScene, p.SearchStart, p.SearchEnd - p.SearchStart,
                         p.SearchScaleYMin, p.SearchScaleYMax, p.SearchScaleXMin, p.SearchScaleXMax,
-                        p.MinScore, searchMatchLimit, p.MaxOverlap, "least_squares", p.ShapePyramidLevels, p.Greediness,
+                        p.MinScore, searchMatchLimit, p.MaxOverlap, shapeSubpixelMode, p.ShapePyramidLevels, p.Greediness,
                         out rows, out cols, out angles, out scalesY, out scalesX, out scores);
                 }
                 else if (p.ScaleTolerance > 0)
@@ -340,18 +351,18 @@ internal static partial class JLVisionMatching
                     if (p.ClutterEnabled || p.MaxDeformationPx > 0)
                         FindScaledShapeWithOptions(matchingScene, model, p.SearchStart, p.SearchEnd - p.SearchStart,
                             p.SearchScaleMin, p.SearchScaleMax, p.MinScore, p.MaxClutterScore, searchMatchLimit,
-                            p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness,
+                            p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness, p.Subpixel,
                             out rows, out cols, out angles, out scalesX, out scores);
-                    else model.FindScaledShapeModel(matchingScene, p.SearchStart, p.SearchEnd - p.SearchStart, p.SearchScaleMin, p.SearchScaleMax, p.MinScore, searchMatchLimit, p.MaxOverlap, "least_squares", p.ShapePyramidLevels, p.Greediness, out rows, out cols, out angles, out scalesX, out scores);
+                    else model.FindScaledShapeModel(matchingScene, p.SearchStart, p.SearchEnd - p.SearchStart, p.SearchScaleMin, p.SearchScaleMax, p.MinScore, searchMatchLimit, p.MaxOverlap, shapeSubpixelMode, p.ShapePyramidLevels, p.Greediness, out rows, out cols, out angles, out scalesX, out scores);
                     scalesY = new JlTuple(Enumerable.Range(0, scalesX.Length).Select(index => scalesX[index].D).ToArray());
                 }
                 else
                 {
                     if (p.ClutterEnabled || p.MaxDeformationPx > 0)
                         FindShapeWithOptions(matchingScene, model, p.SearchStart, p.SearchEnd - p.SearchStart, p.MinScore,
-                            p.MaxClutterScore, searchMatchLimit, p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness,
+                            p.MaxClutterScore, searchMatchLimit, p.ShapePyramidLevels, p.MaxDeformationPx, p.ClutterEnabled, p.MaxOverlap, p.Greediness, p.Subpixel,
                             out rows, out cols, out angles, out scores);
-                    else matchingScene.FindShapeModel(model, p.SearchStart, p.SearchEnd - p.SearchStart, p.MinScore, searchMatchLimit, p.MaxOverlap, "least_squares", p.ShapePyramidLevels, p.Greediness, out rows, out cols, out angles, out scores);
+                    else matchingScene.FindShapeModel(model, p.SearchStart, p.SearchEnd - p.SearchStart, p.MinScore, searchMatchLimit, p.MaxOverlap, shapeSubpixelMode, p.ShapePyramidLevels, p.Greediness, out rows, out cols, out angles, out scores);
                     scalesX = new JlTuple(Enumerable.Repeat(1d, scores.Length).ToArray());
                     scalesY = new JlTuple(Enumerable.Repeat(1d, scores.Length).ToArray());
                 }
@@ -398,11 +409,11 @@ internal static partial class JLVisionMatching
             var findMinScore = p.NmsMode == "soft"
                 ? Math.Max(0.05, Math.Min(p.MinScore, p.MinScore * 0.5))
                 : p.MinScore;
-            summary["nccFindMinScore"] = p.SquaredDifference ? 0.001 : findMinScore;
+            summary["nccFindMinScore"] = p.SquaredDifference || p.NccManagedScoring ? 0.001 : findMinScore;
             AppendNccCandidates(matchingScene, template, templateBuffer, templateRoi, p.SearchStart, p.SearchEnd, p.Step, requestedPyramidLevels, pyramidLevels,
-                p.SquaredDifference, findMinScore, p.AcceptLimit, p.NccScaleMin, p.NccScaleMax, p.NccScaleStep, p.SearchRoi is not null, p.IgnorePolarity, p.NmsMode, p.DuplicateOverlapThreshold, p.NmsAngleToleranceDeg, token, summary, matchedCandidates);
+                p.ScoringMode, p.Subpixel, texturePenalty, findMinScore, p.AcceptLimit, p.NccScaleMin, p.NccScaleMax, p.NccScaleStep, p.SearchRoi is not null, p.IgnorePolarity, p.NmsMode, p.DuplicateOverlapThreshold, p.NmsAngleToleranceDeg, token, summary, matchedCandidates);
         }
-        return new(matchedCandidates, null);
+        return new(matchedCandidates, null, qualityReference);
     }
 
     private static void EmitScoreMap(
@@ -463,7 +474,7 @@ internal static partial class JLVisionMatching
                 {
                     token.ThrowIfCancellationRequested();
                     planes.Add(BuildNccScoreMap(
-                        scoreScene, templateBuffer, p.SquaredDifference, ox, oy, source.Width, source.Height,
+                        scoreScene, templateBuffer, p.ScoringMode, ox, oy, source.Width, source.Height,
                         ignoreRoi, softIgnore, p.IgnoreSoftWeight, p.IgnoreFeatherPx, planeAngle,
                         scoreTemplateRoi, useTemplateMask, token));
                 }
@@ -487,9 +498,13 @@ internal static partial class JLVisionMatching
                     ? $"stack{planes.Count}"
                     : (Math.Abs(peakAngle) < 1e-9 ? "0deg" : $"rot{peakAngle:0.#}deg");
                 var weightTag = useTemplateMask ? "templatemask" : "canvas";
-                summary["scoreMapMode"] = p.SquaredDifference
-                    ? $"opencv-sqdiff-normed-unit-scale-{weightTag}-{angleTag}"
-                    : $"opencv-ccoeff-normed-unit-scale-{weightTag}-{angleTag}";
+                var scoreMapModeTag = p.ScoringMode switch
+                {
+                    "sqdiff" => "opencv-sqdiff-normed",
+                    "ncc" => "opencv-ccorr-normed",
+                    _ => "opencv-ccoeff-normed"
+                };
+                summary["scoreMapMode"] = $"{scoreMapModeTag}-unit-scale-{weightTag}-{angleTag}";
                 summary["scoreMapAngleDeg"] = peakAngle;
                 summary["scoreMapConvention"] = "template-top-left";
                 summary["scoreMapPeakValue"] = peak;
@@ -497,6 +512,26 @@ internal static partial class JLVisionMatching
                 summary["scoreMapPeakY"] = peakLoc.Y;
                 summary["scoreMapIgnore"] = ignoreRoi is null ? "none" : (softIgnore ? "soft-weight" : "hard-zero");
                 summary["scoreMapTemplateMask"] = useTemplateMask;
+                var validWidth = Math.Clamp(source.Width - templateBuffer.Width + 1, 1, source.Width);
+                var validHeight = Math.Clamp(source.Height - templateBuffer.Height + 1, 1, source.Height);
+                using var validRoi = new Mat(scoreMap, new Rect(0, 0, validWidth, validHeight));
+                Cv2.MinMaxLoc(validRoi, out var validMin, out var validMax, out _, out _);
+                var validMinScore = validMin / 255d;
+                var validMaxScore = validMax / 255d;
+                outputs["scoreMapValidMin"] = VisionValue.Double(validMinScore);
+                outputs["scoreMapValidMax"] = VisionValue.Double(validMaxScore);
+                outputs["scoreMapValidWidth"] = VisionValue.Integer(validWidth);
+                outputs["scoreMapValidHeight"] = VisionValue.Integer(validHeight);
+                summary["scoreMapValidRange"] = new Dictionary<string, object?>
+                {
+                    ["min"] = validMinScore,
+                    ["max"] = validMaxScore,
+                    ["width"] = validWidth,
+                    ["height"] = validHeight,
+                    ["x"] = 0,
+                    ["y"] = 0,
+                    ["convention"] = "unit-scale-template-top-left"
+                };
             }
             finally
             {

@@ -31,7 +31,7 @@ internal static class PreprocessImageHelpers
             try
             {
                 var code = source.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY;
-                if (AlgorithmPackageRegistry.Default.TryGetBackend<IJlVisionImageOps>(AlgorithmPackageIds.JlVision, out var jl))
+                if (source.Depth() == MatType.CV_8U && AlgorithmPackageRegistry.Default.TryGetBackend<IJlVisionImageOps>(AlgorithmPackageIds.JlVision, out var jl))
                     jl!.CvtColor(source, convertedGray, (int)code);
                 else
                     Cv2.CvtColor(source, convertedGray, code);
@@ -97,7 +97,7 @@ internal static class PreprocessImageHelpers
             try
             {
                 var code = source.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY;
-                if (AlgorithmPackageRegistry.Default.TryGetBackend<IJlVisionImageOps>(AlgorithmPackageIds.JlVision, out var jl))
+                if (source.Depth() == MatType.CV_8U && AlgorithmPackageRegistry.Default.TryGetBackend<IJlVisionImageOps>(AlgorithmPackageIds.JlVision, out var jl))
                     jl!.CvtColor(source, convertedGray, (int)code);
                 else
                     Cv2.CvtColor(source, convertedGray, code);

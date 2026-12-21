@@ -55,9 +55,12 @@ internal static class OpenCvExtraCatalog
             [
                 new("image", VisionDataType.Image), new("width", VisionDataType.Integer),
                 new("height", VisionDataType.Integer), new("channels", VisionDataType.Integer),
-                new("diagnostics", VisionDataType.String), Next
-            
-                ,new("roiMask", VisionDataType.Image, Required: false),],
+                new("noiseBefore", VisionDataType.Double), new("noiseAfter", VisionDataType.Double),
+                new("noiseReduction", VisionDataType.Double), new("edgeRetention", VisionDataType.Double),
+                new("detailLoss", VisionDataType.Double),
+                new("diagnostics", VisionDataType.String), Next,
+                new("roiMask", VisionDataType.Image, Required: false),
+            ],
             [
                 new("mode", "Denoise Mode", "select", "auto", Group: "Denoising", Options:
                 [
@@ -73,12 +76,26 @@ internal static class OpenCvExtraCatalog
                     Description: "Odd patch size used for similarity. 7 is the OpenCV default; larger patches are slower and smooth more."),
                 new("searchWindowSize", "Search Window Size", "number", 21, 3, 255, 2, Group: "Neighborhood",
                     Description: "Odd search window for similar patches. 21 is the OpenCV default; larger windows cost more time."),
+                new("strengthMode", "Strength Mode", "select", "fixed", Group: "Advanced",
+                    Options: [new("Fixed (use h/hColor)", "fixed"), new("Auto (estimate from noise)", "auto")],
+                    Description: "fixed uses the configured h/hColor; auto derives safe strengths from the estimated input noise sigma.")
+                { Advanced = true },
+                new("maxTimeMs", "Max Time Budget (ms, 0=off)", "number", 0, 0, 60000, 10, Unit: "ms", Group: "Advanced",
+                    Description: "Optional processing time budget in milliseconds; 0 disables. Exceeding it fails deterministically with timeBudgetExceeded.")
+                { Advanced = true },
+                new("maxDetailLoss", "Max Detail Loss (0=off)", "number", 0, 0, 1, 0.05, Group: "Advanced",
+                    Description: "Maximum allowed detail loss (1 - edgeRetention) before defect-protection policy triggers; 0 disables.")
+                { Advanced = true },
+                new("defectProtectionPolicy", "Defect Protection Policy", "select", "warn", Group: "Advanced",
+                    Options: [new("Warn only", "warn"), new("Fail on excess loss", "fail")],
+                    Description: "Action when detailLoss exceeds maxDetailLoss or strong smoothing risks erasing small defects.")
+                { Advanced = true },
                 new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
                     Description: "Input pixel budget checked before denoising. With a ROI only the selection plus a search-window halo is denoised, so a small defect region stays fast on a large frame."),
                 new("reportQualityDelta", "Report Quality Delta", "boolean", false, Group: "Diagnostics",
                     Description: "When on, records before/after brightness, contrast, sharpness, noise sigma and saturation delta. Costs roughly two qualityMetrics runs, so keep it off in production loops."),
             ],
-            "Fast non-local means denoising for low-light or high-gain images before measurement. Requires an 8-bit 1 or 3 channel image; 16-bit/float inputs must be converted first. ROI only replaces pixels inside the selection, leaving the rest of the image untouched. Failures: non-8-bit input, channel/mode mismatch, even window sizes, or out-of-range strengths. algorithmBackend=opencv.",
+            "Fast non-local means denoising for 8-bit or 16-bit 1/3-channel images with fixed/auto strength, template/search windows, time budget, defect-loss protection, and noiseReduction/edgeRetention/detailLoss metrics. algorithmBackend=opencv.",
             // 执行模式由 NodeExecutionModeCatalog 归类为 Pipeline（2026-12-18 纯计算迁移，原 2026-10-27 显式 WorkflowCore 声明随迁移移除）。
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false, Deterministic: true),
             Actions: [], Frames: [new(NodeImageFramePolicy.PreserveInput)], RoiImageBindings: [new("roi", "image")]),
@@ -94,7 +111,14 @@ internal static class OpenCvExtraCatalog
             [
                 new("image", VisionDataType.Image), new("width", VisionDataType.Integer),
                 new("height", VisionDataType.Integer), new("inputCount", VisionDataType.Integer),
-                new("found", VisionDataType.Boolean), new("inputContractsJson", VisionDataType.String), new("cameraOrderJson", VisionDataType.String), new("pairDiagnosticsJson", VisionDataType.String), new("diagnostics", VisionDataType.String), Next
+                new("found", VisionDataType.Boolean), new("inputContractsJson", VisionDataType.String),
+                new("cameraOrderJson", VisionDataType.String), new("pairDiagnosticsJson", VisionDataType.String),
+                new("stitchMatricesJson", VisionDataType.String), new("overlapRegionsJson", VisionDataType.String),
+                new("seamLinesJson", VisionDataType.String), new("stitchError", VisionDataType.Double),
+                new("overlapMask", VisionDataType.Image, Required: false),
+                new("seamMask", VisionDataType.Image, Required: false),
+                new("timestampSkewUs", VisionDataType.Double, Required: false),
+                new("diagnostics", VisionDataType.String), Next
             ],
             [
                 new("sourceMode", "Input Source", "select", "images", Group: "Stitching", Options:
@@ -109,6 +133,35 @@ internal static class OpenCvExtraCatalog
                     new("Panorama", "panorama"),
                     new("Document scans", "scans")
                 ], Description: "Panorama handles arbitrary overlapping views; Document scans assumes ordered, mostly translation-only scans and is usually more stable for conveyor/line-scan images."),
+                new("registrationMode", "Registration Mode", "select", "feature", Group: "Stitching", Options:
+                [
+                    new("Feature Matching (OpenCV Stitcher)", "feature"),
+                    new("Known Extrinsics (Homography JSON)", "extrinsics")
+                ], Description: "feature uses automatic keypoint matching and bundle adjustment; extrinsics warps inputs using known 3x3 homographies from extrinsicsJson.") { Advanced = true },
+                new("extrinsicsJson", "Extrinsics Homographies (JSON)", "text", "", Group: "Stitching",
+                    Description: "JSON array of 3x3 homography matrices for extrinsics mode (one per input, or N-1 for image2..N).") { Advanced = true },
+                new("exposureCompensation", "Exposure & Color Compensation", "select", "gain", Group: "Stitching", Options:
+                [
+                    new("None", "none"),
+                    new("Luminance Gain", "gain"),
+                    new("Per-Channel Color Gain", "channels")
+                ], Description: "Compensates brightness and per-channel color differences across overlapping regions.") { Advanced = true },
+                new("enableTiling", "Enable Large-Image Tiling", "boolean", false, Group: "Stitching",
+                    Description: "Processes large extrinsics canvases in bounded tiles to cap peak intermediate memory.") { Advanced = true },
+                new("tileSize", "Tile Size (px)", "number", 2048, 256, 8192, 256, Unit: "px", Group: "Stitching",
+                    Description: "Tile width and height in pixels when tiling is enabled.") { Advanced = true },
+                new("timestampPolicy", "Timestamp Check Policy", "select", "ignore", Group: "Diagnostics", Options:
+                [
+                    new("Ignore", "ignore"),
+                    new("Warn in Diagnostics", "warn"),
+                    new("Fail on Skew Exceeded", "fail")
+                ], Description: "Controls multi-camera timestamp skew validation for FrameSet inputs.") { Advanced = true },
+                new("maxTimestampSkewUs", "Max Timestamp Skew (us)", "number", 0, 0, 1000000000, 100, Unit: "us", Group: "Diagnostics",
+                    Description: "Maximum allowed FrameSet trigger skew in microseconds (0 uses FrameSet.WithinTolerance only).") { Advanced = true },
+                new("minOverlapRatio", "Min Overlap Ratio", "number", 0.05, 0, 1, 0.01, Group: "Diagnostics",
+                    Description: "Emits a low-overlap diagnostic warning when any adjacent pair falls below this ratio.") { Advanced = true },
+                new("maxStitchError", "Max Stitch Error (RMSE)", "number", 50, 0, 255, 1, Group: "Diagnostics",
+                    Description: "Emits a mismatch diagnostic warning when overlap photometric RMSE exceeds this threshold.") { Advanced = true },
                 new("maxInputPixels", "Maximum Input Pixels", "number", 64000000, 1, 500000000, 1000000, Group: "Stitching",
                     Description: "Total pixel budget across all connected inputs. Exceeding it fails before cloning or stitching, so a mistaken full-resolution batch cannot exhaust memory."),
                 new("maxOutputPixels", "Maximum Panorama Pixels", "number", 64000000, 1000, 500000000, 1000000, Group: "Stitching",
@@ -120,7 +173,7 @@ internal static class OpenCvExtraCatalog
             
                 new("cameraOrderMode", "Camera Order Mode", "text", "all", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
                 new("portPolicy", "Port Policy", "text", "reject", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
-            "Stitch 2..8 overlapping 8-bit images into one panorama with OpenCV Stitcher (features, homography, bundle adjustment, seam and blend). Wire: image1..image8, or sourceMode=frameSet + frameSet (+ optional cameraOrder) for a synchronized capture. Inputs must share the same channel count. A stitch failure returns the OpenCV status in the error instead of a half-composed image. algorithmBackend=opencv.",
+            "Stitch 2..8 overlapping 8-bit images into one panorama via feature matching or known extrinsics. Outputs stitch matrices, overlap regions/mask, seam lines/mask, stitch error, and low-overlap/mismatch diagnostics, with optional exposure/color compensation, large-image tiling, and FrameSet timestamp skew checks. algorithmBackend=opencv.",
             // 执行模式由 NodeExecutionModeCatalog 归类为 Pipeline（2026-12-18 纯计算迁移，原 2026-10-27 显式 WorkflowCore 声明随迁移移除）。
             // Deterministic=false 保持：pairDiagnosticBudgetMs 依赖墙钟决定诊断对内容，不进 flow.try 自动重试。
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: false, SupportsParallel: false),
@@ -191,11 +244,31 @@ internal static class OpenCvExtraCatalog
             [Exec, Image, new("template", VisionDataType.Image, Required: false), new("roi", VisionDataType.Roi, Required: false)],
             [
                 new("image", VisionDataType.Image), new("found", VisionDataType.Boolean),
-                new("score", VisionDataType.Double), new("x", VisionDataType.Double, Required: false),
+                new("score", VisionDataType.Double), new("scoreThreshold", VisionDataType.Double, Required: false),
+                new("confidence", VisionDataType.Double, Required: false), new("ambiguity", VisionDataType.Double, Required: false),
+                new("candidateCount", VisionDataType.Integer, Required: false), new("position", VisionDataType.Point2D, Required: false),
+                new("overlap", VisionDataType.Double, Required: false), new("occlusionRatio", VisionDataType.Double, Required: false),
+                new("algorithmBackend", VisionDataType.String, Required: false), new("reason", VisionDataType.String, Required: false),
+                new("candidatesJson", VisionDataType.String, Required: false), new("coordinateFrame", VisionDataType.String, Required: false),
+                new("unit", VisionDataType.String, Required: false), new("diagnosticsJson", VisionDataType.String, Required: false),
+                new("x", VisionDataType.Double, Required: false),
                 new("y", VisionDataType.Double, Required: false), new("angle", VisionDataType.Double, Required: false),
                 new("scale", VisionDataType.Double, Required: false), new("center", VisionDataType.Point2D, Required: false),
                 new("pose", VisionDataType.Pose2D, Required: false), new("matchCount", VisionDataType.Integer),
                 new("inlierCount", VisionDataType.Integer), new("inlierRatio", VisionDataType.Double),
+                new("candidateMatchCount", VisionDataType.Integer, Required: false),
+                new("keypointCount", VisionDataType.Integer, Required: false),
+                new("descriptorType", VisionDataType.String, Required: false),
+                new("reprojectionError", VisionDataType.Double, Required: false),
+                new("repeatability", VisionDataType.Double, Required: false),
+                new("repeatedTextureWarning", VisionDataType.Boolean, Required: false),
+                new("repeatedTextureReason", VisionDataType.String, Required: false),
+                new("lowTexture", VisionDataType.Boolean, Required: false),
+                new("lowTextureReason", VisionDataType.String, Required: false),
+                new("rotationDeg", VisionDataType.Double, Required: false),
+                new("scaleX", VisionDataType.Double, Required: false),
+                new("scaleY", VisionDataType.Double, Required: false),
+                new("keypointsJson", VisionDataType.String, Required: false),
                 new("reprojErrorPx", VisionDataType.Double, Required: false), new("templateKeypoints", VisionDataType.Integer),
                 new("sceneKeypoints", VisionDataType.Integer),                 new("transformJson", VisionDataType.String, Required: false),
                 new("inlierPoints", VisionDataType.PointList, Required: false), new("detections", VisionDataType.DetectionList, Required: false),
@@ -217,15 +290,28 @@ internal static class OpenCvExtraCatalog
                 new("detector", "Detector", "select", "sift", Group: "Detector", Options:
                 [
                     new("SIFT (rotation + scale, float descriptors)", "sift"),
-                    new("ORB (fast, binary descriptors)", "orb")
-                ], Description: "SIFT tolerates large rotation, scale change and mild occlusion at higher cost. ORB is several times faster and suits high-rate lines with mostly planar, well-textured parts."),
+                    new("ORB (fast, binary descriptors)", "orb"),
+                    new("AKAZE (nonlinear scale-space, binary descriptors)", "akaze")
+                ], Description: "SIFT uses float32 descriptors with L2 norm and tolerates large rotation/scale changes. ORB is fast with binary descriptors (Hamming). AKAZE uses nonlinear scale-space with MLDB binary descriptors (Hamming) and often keeps detail on low-contrast or noisy parts. Descriptor depth/channels are checked before matching; mismatches return found=false with reason=descriptor-type-mismatch."),
                 new("maxFeatures", "Maximum Keypoints", "number", 2000, 100, 20000, 100, Group: "Detector",
                     Description: "Upper bound on keypoints kept per image. Higher values help on large images and repeated textures but cost time and memory."),
+                new("minFeatures", "Minimum Keypoints", "number", 0, 0, 20000, 1, Group: "Detector",
+                    Description: "Lower bound on keypoints required in each image (0 disables). When scene or template keypoints fall below it the node returns found=false with reason=low-texture:too-few-keypoints, lowTexture=true and a lowTextureReason such as scene-keypoints-below-min.") { Integer = true },
                 new("contrastThreshold", "Contrast Threshold", "number", 0.04, 0.001, 1, 0.001, Group: "Detector",
-                    VisibleWhen: new("detector", ["sift"]),
-                    Description: "SIFT contrast gate. Lower it (0.01) for low-contrast parts, raise it (0.08) to drop noise keypoints. ORB ignores this value."),
+                    VisibleWhen: new("detector", ["sift", "akaze"]),
+                    Description: "SIFT contrast gate (lower it to 0.01 for low-contrast parts, raise it to 0.08 to drop noise keypoints). AKAZE scales it to its response threshold (contrastThreshold * 0.025, clamped 0.0001..0.1). ORB ignores this value."),
+                new("pyramidLevels", "Pyramid Levels (0=auto)", "number", 0, 0, 8, 1, Group: "Detector",
+                    Description: "0 keeps the OpenCV detector defaults (ORB 8 levels, SIFT 3 octave layers, AKAZE 4 octaves). 1-8 overrides the detector scale pyramid: ORB nlevels, SIFT nOctaveLayers or AKAZE nOctaves (clamped 1..8)."),
+                new("minScore", "Minimum Score", "number", 0, 0, 1, 0.01, Group: "Gates",
+                    Description: "Additional acceptance gate on score (= RANSAC inlier ratio). 0 disables it; otherwise the effective threshold is max(minInlierRatio, minScore). Failures return found=false with reason=score-below-threshold."),
                 new("matchRatio", "Lowe Ratio", "number", 0.75, 0, 0.95, 0.01, Group: "Matching",
                     Description: "Nearest-neighbour ratio test: a match is kept only when its distance is below ratio times the second-best distance. 0 disables the test; lower values keep fewer but cleaner matches."),
+                new("crossCheck", "Cross Check", "boolean", false, Group: "Matching",
+                    Description: "When enabled, keeps only matches whose reverse nearest-neighbour search (template→scene) points back to the same scene keypoint, reducing one-way mismatches before RANSAC. candidateMatchCount reports matches after ratio test and cross-check."),
+                new("ransacMaxIterations", "RANSAC Max Iterations", "number", 2000, 100, 20000, 100, Group: "Matching",
+                    Description: "Maximum RANSAC iterations for similarity/affine/homography transform estimation.") { Integer = true },
+                new("ransacConfidence", "RANSAC Confidence", "number", 0.99, 0.5, 0.9999, 0.001, Group: "Matching",
+                    Description: "RANSAC confidence used by the robust transform estimators."),
                 new("transformType", "Transform Type", "select", "similarity", Group: "Matching", Options:
                 [
                     new("Similarity (rotation + uniform scale)", "similarity"),
@@ -250,8 +336,14 @@ internal static class OpenCvExtraCatalog
                     Description: "Upper accepted scale bound relative to the template. Must be at least Minimum Scale."),
                 new("maxTargets", "Max Targets", "number", 1, 1, 20, 1, Group: "Matching",
                     Description: "1 keeps the single-target behaviour. Above 1 a multi-hypothesis RANSAC loop extracts further consistent transforms after removing each target's inliers from the match pool. Targets are ordered by inlier count; x/y/pose/transformJson always describe the best target and targetsJson lists them all. For dense repeated textures or dozens of instances prefer match.shape.") { Integer = true },
+                new("duplicateOverlapThreshold", "Duplicate Box IoU Threshold (0=off)", "number", 0, 0, 1, 0.01, Group: "Matching",
+                    Description: "Post-RANSAC target NMS on axis-aligned boxes. Targets are ordered by inlier count; a later target whose box IoU with an accepted target exceeds this value is dropped and counted in nmsSuppressedCount. 0 disables NMS and preserves prior multi-target behaviour."),
+                new("timeoutMs", "Timeout (ms)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Limits",
+                    Description: "Wall-clock deadline for one match call. 0 disables the explicit timeout; when exceeded the node returns found=false with reason=timeout instead of failing the run."),
+                new("computeBudgetMs", "Compute Budget (ms)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Limits",
+                    Description: "Compute-time budget for one match call. 0 disables it; when exceeded the node returns found=false with reason=compute-budget-exceeded. When both budgets are set the smaller one wins."),
             ],
-            "Descriptor-based alignment for the cases gray-edge shape match cannot hold: large rotation, noticeable scale change, weak edges with rich texture, or partial occlusion. SIFT/ORB keypoints are matched with KNN plus a Lowe ratio test, then RANSAC estimates the template-pixel to scene-pixel transform. Outputs the mapped template centre as x/y/pose plus angle (deg), scale, inlier statistics and a 3x3 transformJson that can feed jlvision.homMat. maxTargets>1 extracts multiple instances with iterative multi-hypothesis RANSAC and reports targetCount/targetsJson and one detection per target; the scalar geometry ports stay on the best target. Insufficient matches return found=false with a reason in diagnostics instead of failing the run; configuration errors (no template descriptors, out-of-range parameters) fail hard. For dense repeated textures or very high instance counts use match.shape with rotation training - this node is the fallback. algorithmBackend=opencv.",
+            "Descriptor-based alignment for the cases gray-edge shape match cannot hold: large rotation, noticeable scale change, weak edges with rich texture, or partial occlusion. Selects SIFT (float32-L2), ORB or AKAZE (binary-Hamming), validates descriptor depth/channels, matches with KNN + Lowe ratio test + optional cross-check, then RANSAC estimates the template-pixel to scene-pixel transform with configurable iterations/confidence. Outputs keypointCount (scene+template), candidateMatchCount (post ratio/cross-check), inlierCount, inlierRatio, reprojectionError, descriptorType, repeatability (template keypoints projected onto scene keypoints), repeatedTextureWarning/reason, lowTexture/reason diagnostics, mapped centre x/y/pose, rotationDeg/angle, scale/scaleX/scaleY and 3x3 transformJson. maxTargets>1 extracts multiple candidates with iterative multi-hypothesis RANSAC and reports targetCount/targetsJson and one detection per target. Success requires RANSAC inlier count/ratio and reprojection error gates, not merely match count; repeated-texture scenes rely on inlier ratio/reprojection error and emit repeatedTextureWarning. Insufficient keypoints/matches return found=false with reasons such as feature-insufficient:no-scene-keypoints, low-texture:too-few-keypoints or descriptor-type-mismatch. The annotated image visualizes scene keypoints, projected template keypoints and inliers; keypointsJson lists scene keypoints. algorithmBackend=opencv.",
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true, Deterministic: false, ExecutionMode: VisionExecutionMode.WorkflowCore),
             Actions: [], Frames: [new(NodeImageFramePolicy.PreserveInput)], RoiImageBindings: [new("roi", "image")])
     ];

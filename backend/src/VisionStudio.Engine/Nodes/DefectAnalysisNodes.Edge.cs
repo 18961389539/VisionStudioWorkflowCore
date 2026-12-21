@@ -169,7 +169,8 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
         bool ExtractEdge, bool SuppressLighting, string EdgeDetector, string EdgePolarity, int SearchRadius,
         double ContrastThreshold, double SaturationLevel, bool RequireEdgeQuality, double MinEdgeQuality, double MaxOutsideRatio,
         string MeasurementUnit, double Scale, string CalibrationId, string CalibrationVersion,
-        int CanvasWidth, int CanvasHeight, int ConfirmationFrames, double SupportOverlap, bool EmitPreview);
+        int CanvasWidth, int CanvasHeight, int ConfirmationFrames, double SupportOverlap, bool EmitPreview,
+        double EdgeDirectionDeg, double EdgeDirectionToleranceDeg);
 
     private static Options ReadOptions(NodeDefinition node)
     {
@@ -227,7 +228,8 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
             RequireNonNegative(node, "contrastThreshold"), saturation, node.GetBool("requireEdgeQuality", false),
             RequireUnit(node, "minEdgeQuality", 0.35), RequireUnit(node, "maxOutsideRatio", 1),
             unit, scale, node.GetString("calibrationId", "") ?? "", node.GetString("calibrationVersion", "") ?? "",
-            canvasWidth, canvasHeight, confirmation, RequireUnit(node, "supportOverlap", 0.5), node.GetBool("emitPreview", false));
+            canvasWidth, canvasHeight, confirmation, RequireUnit(node, "supportOverlap", 0.5), node.GetBool("emitPreview", false),
+            node.GetDouble("edgeDirectionDeg", -1), node.GetDouble("edgeDirectionToleranceDeg", 25));
     }
 
     private static Nominal ReadNominal(NodeExecutionContext context, string mode)
@@ -302,7 +304,16 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
             {
                 index = item.Index, defectId = item.DefectId, startIndex = item.StartIndex, endIndex = item.EndIndex,
                 wrappedClosedSeam = item.Wrapped, classification = item.Classification,
+                defectType = item.Classification,
+                // 起止位置
+                start = new { x = Math.Round(item.StartX, 3), y = Math.Round(item.StartY, 3) },
+                end = new { x = Math.Round(item.EndX, 3), y = Math.Round(item.EndY, 3) },
+                // 类型专用量
+                chipDepth = item.Classification == "chip" || item.Depth < 0 ? Math.Round(Math.Abs(item.Depth), 4) : 0,
+                burrHeight = item.Classification == "burr" || item.Depth > 0 ? Math.Round(Math.Abs(item.Depth), 4) : 0,
+                notchLength = item.Classification == "notch" ? Math.Round(item.Length, 3) : 0,
                 length = Math.Round(item.Length, 3), area = Math.Round(item.Area, 3), depth = Math.Round(item.Depth, 4),
+                maxDepth = Math.Round(item.AbsoluteDepth, 4),
                 x = Math.Round(item.CenterX, 3), y = Math.Round(item.CenterY, 3)
             });
         }
@@ -386,11 +397,38 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
             ("algorithmVersion", result.AlgorithmVersion), ("reason", result.Reason),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
         var overlays = BuildOverlays(result, options.MaxDeviation / options.Scale);
+        var typeCounts = result.Confirmed
+            .GroupBy(i => i.Classification)
+            .ToDictionary(g => g.Key, g => g.Count());
+        var maxArea = result.Confirmed.Count == 0 ? 0 : result.Confirmed.Max(i => i.Area);
+        var maxDepth = result.MaxDepth;
+        // 边缘方向约束：缺陷切向须落在 edgeDirectionDeg ± tolerance 内；-1 关闭。
+        var directionRejected = 0;
+        var confirmed = result.Confirmed;
+        if (options.EdgeDirectionDeg >= 0)
+        {
+            var tol = options.EdgeDirectionToleranceDeg <= 0 ? 25 : options.EdgeDirectionToleranceDeg;
+            var kept = new List<EdgeDefectAlgorithms.DefectItem>();
+            foreach (var item in confirmed)
+            {
+                var dx = item.EndX - item.StartX;
+                var dy = item.EndY - item.StartY;
+                var angle = Math.Atan2(dy, dx) * 180 / Math.PI;
+                var delta = Math.Abs(((angle - options.EdgeDirectionDeg) % 180 + 180) % 180);
+                if (delta > tol && delta < 180 - tol) { directionRejected++; continue; }
+                kept.Add(item);
+            }
+            confirmed = kept;
+        }
         return new NodeExecutorResult(
             Outputs(detections, result, options, segments, sampleDiagnosticsJson, defectsJson, profileJson, evidenceJson, diagnostics, preview),
             new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["count"] = detections.Count, ["maxDepth"] = Math.Round(result.MaxDepth, 4),
+                ["count"] = detections.Count, ["maxDepth"] = Math.Round(maxDepth, 4),
+                ["maxArea"] = Math.Round(maxArea, 3),
+                ["typeCounts"] = typeCounts,
+                ["directionRejectedCount"] = directionRejected,
+                ["edgeDirectionDeg"] = options.EdgeDirectionDeg,
                 ["totalLength"] = Math.Round(result.TotalLength, 3), ["nominal"] = result.ReferenceShape,
                 ["fitResidual"] = result.FitResidual, ["sampleDiagnosticsJson"] = sampleDiagnosticsJson,
                 ["canvas"] = canvasWidth > 0 ? $"{canvasWidth}x{canvasHeight}" : "sample-extents",
@@ -415,11 +453,14 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
             ["detections"] = VisionValue.Detections(detections.ToArray()),
             ["count"] = VisionValue.Integer(detections.Count),
             ["maxDepth"] = VisionValue.Double(result.MaxDepth),
+            ["maxArea"] = VisionValue.Double(result.Confirmed.Count == 0 ? 0 : result.Confirmed.Max(i => i.Area)),
             ["totalLength"] = VisionValue.Double(result.TotalLength),
             ["segmentsJson"] = VisionValue.String(JsonSerializer.Serialize(segments)),
+            ["defectType"] = VisionValue.String(result.Confirmed.Count == 0 ? "none" : result.Confirmed[0].Classification),
             ["sampleDiagnosticsJson"] = VisionValue.String(sampleDiagnosticsJson),
             ["defectsJson"] = VisionValue.String(defectsJson),
             ["profileJson"] = VisionValue.String(profileJson),
+            ["edgeProfileJson"] = VisionValue.String(profileJson),
             ["edgeQuality"] = VisionValue.Double(result.EdgeQuality),
             ["validSampleRatio"] = VisionValue.Double(result.ValidSampleRatio),
             ["contrastScore"] = VisionValue.Double(result.ContrastScore),
@@ -547,7 +588,7 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
             "defect.edgeDefect", ("found", false), ("reason", reason), ("elapsedMs", timer.Elapsed.TotalMilliseconds));
         var empty = new EdgeDefectAlgorithms.Result { Reason = reason, Judgment = "uncertain", GuardBandStatus = "uncertain" };
         var options = new Options("nominal", "auto", "both", 0.5, 0, 5, 2, 0, false, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, "position",
-            false, false, "gradientPeak", "any", 8, 0, 250, false, 0.35, 1, "px", 1, "", "", 0, 0, 1, 0.5, false);
+            false, false, "gradientPeak", "any", 8, 0, 250, false, 0.35, 1, "px", 1, "", "", 0, 0, 1, 0.5, false, -1, 25);
         return new NodeExecutorResult(
             Outputs([], empty, options, [], "[]", """{"defects":[]}""", """{"count":0}""", """{"reason":"insufficient-samples"}""", diagnostics, Placeholder()),
             new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
@@ -560,7 +601,16 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
 
     private static int ClassId(string classification) => classification switch
     {
-        "chip" => 1, "burr" => 2, "dent" => 3, "protrusion" => 4, "missingEdge" => 5, _ => 0
+        "chip" => 1,           // 崩缺
+        "burr" => 2,           // 毛刺
+        "notch" => 3,          // 缺口
+        "crack" => 4,          // 裂纹
+        "roughEdge" => 5,      // 粗糙边
+        // 旧类名兼容映射
+        "dent" => 3,
+        "protrusion" => 2,
+        "missingEdge" => 3,
+        _ => 0
     };
 
     private static Mat ToGray8(Mat source, out bool owned)

@@ -125,20 +125,39 @@ public static class RegionGapCatalog
         new("contour.convexity", "Contour Convexity", "Contour",
             [Exec, new("contours", VisionDataType.Contour)],
             [Found, new("closed", VisionDataType.Boolean), new("pointCount", VisionDataType.Integer), new("hullPointCount", VisionDataType.Integer),
+             new("hullContour", VisionDataType.Contour, Required: false),
              new("area", VisionDataType.Double), new("hullArea", VisionDataType.Double), new("convexity", VisionDataType.Double),
              new("maxDefectDepth", VisionDataType.Double), new("maxDefectPoint", VisionDataType.Point2D),
-             new("defectCount", VisionDataType.Integer), new("defectsJson", VisionDataType.String),
+             new("defectDepth", VisionDataType.Double, Required: false),
+             new("defectWidth", VisionDataType.Double, Required: false),
+             new("defectArea", VisionDataType.Double, Required: false),
+             new("defectPosition", VisionDataType.Point2D, Required: false),
+             new("defectDirectionDeg", VisionDataType.Double, Required: false),
+             new("defectCount", VisionDataType.Integer),
+             new("noiseCount", VisionDataType.Integer, Required: false),
+             new("defectsJson", VisionDataType.String),
              new("withinTolerance", VisionDataType.Boolean), Diagnostics, Next
                 ,new("evaluationState", VisionDataType.String, Required: false),],
             [
                 Index,
                 new("closed", "Closed Contour", "boolean", true,
                     Description: "Treat the polyline as closed. An open contour has no interior, so convexity is meaningless and the node returns found=false."),
+                new("analysisScope", "Analysis Scope", "select", "global", Group: "Analysis", Options:
+                [
+                    new("Global (convex hull)", "global"),
+                    new("Local (sliding chord)", "local")
+                ], Description: "Global compares against the full convex hull; Local measures inward dents relative to a local chord window."),
+                new("localWindowPoints", "Local Window Points", "number", 15, 3, 500, 1, Group: "Analysis",
+                    VisibleWhen: new("analysisScope", ["local"]),
+                    Description: "Half-window span (in contour points) used for local chord analysis.") { Integer = true },
                 new("minDefectDepth", "Minimum Defect Depth", "number", .5, 0, 1000000, .1, Unit: "px", Group: "Limits",
                     Description: "Depressions shallower than this are ignored when counting defects. Below roughly one pixel you are counting contour sampling noise."),
                 new("maxDefectDepth", "Max Defect Depth (0=off)", "number", 0, 0, 1000000, .1, Unit: "px", Group: "Limits",
                     Description: "Optional gate: 0 disables it and diagnostics report an infinite effective threshold; when enabled it must be >= minDefectDepth."),
-            
+                new("noiseMinWidth", "Noise Min Width", "number", 0, 0, 100000, .1, Unit: "px", Group: "Noise Suppression",
+                    Description: "Minimum chord width (px) required to classify a depression as a real defect rather than sampling noise."),
+                new("noiseMinPoints", "Noise Min Points", "number", 1, 1, 10000, 1, Group: "Noise Suppression",
+                    Description: "Minimum consecutive points required to classify a depression as a real defect rather than sampling noise.") { Integer = true },
                 new("maxDistanceEvaluations", "Max Distance Evaluations", "number", 4000000, 10000, 100000000, 1000, Group: "Advanced", Description: "Hard budget for the point × hull-edge distance sweep. Exceeding it fails with a distance-budget reason instead of stalling on dense contours.") { Integer = true },],
             "Convexity of one closed contour: area / hullArea, the deepest dent and how many dents there are. A dent (chipped edge, notch, burr pocket) is a stretch of contour that sits inside the convex hull; the node measures each sample's distance to the hull boundary and groups consecutive samples above minDefectDepth into one defect. jlvision.contourOp has no convexity operator, and building the same result from regions required region.fromContour first. Units: pixels.", "builtin",
             new VisionToolCapabilities(EmitsOverlay: true), Actions: [])

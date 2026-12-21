@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
@@ -13,6 +14,9 @@ namespace VisionStudio.Engine.Nodes;
 /// </summary>
 public sealed class ImageUndistortNode : IVisionNodeExecutor
 {
+    private sealed record CachedCalibrationKeyData(double[][] OutputCameraMatrix);
+    private static readonly ConcurrentDictionary<string, CachedCalibrationKeyData> MapCache = new();
+
     public string Type => "image.undistort";
 
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
@@ -28,7 +32,10 @@ public sealed class ImageUndistortNode : IVisionNodeExecutor
             throw new InvalidOperationException("intrinsicsAssetId and a positive intrinsicsAssetVersion must be provided together, or both left unset.");
         if (!double.IsFinite(fisheyeBalance) || fisheyeBalance is < 0 or > 1)
             throw new InvalidOperationException("fisheyeBalance must be finite and between 0 and 1.");
-        var source = context.RequireImage("image").Mat;
+        using var ctx = PreprocessContract.Prepare(context, node, Type,
+            new PreprocessOptions(AllowRoi: false, SpatialTransform: true, DefaultBackend: "opencv"),
+            cancellationToken: cancellationToken);
+        var source = ctx.SourceMat;
         CameraCalibrationModel model;
         var calibrationJson = context.TryGetValue("calibrationJson", out var connectedCalibration)
             ? connectedCalibration.Require<string>("calibrationJson")
@@ -48,24 +55,79 @@ public sealed class ImageUndistortNode : IVisionNodeExecutor
                 throw new InvalidOperationException("image.undistort points input must be a PointList.");
             inputPoints = points;
         }
+        var fovMode = node.GetString("fovMode", "keepOriginal").Trim().ToLowerInvariant();
+        if (fovMode is not ("keeporiginal" or "cropvalid"))
+            throw new InvalidOperationException("image.undistort fovMode must be keepOriginal or cropValid.");
+        var executionMode = node.GetString("executionMode", "imageAndPoints").Trim().ToLowerInvariant();
+        if (executionMode is not ("imageandpoints" or "pointsonly"))
+            throw new InvalidOperationException("image.undistort executionMode must be imageAndPoints or pointsOnly.");
+        var useMapCache = node.GetBool("useMapCache", true);
+
         var mapping = ResolveMapping(node, model, source.Size(), out var sizeMapping);
         var mappedInput = mapping.MapCameraMatrix(model);
         var scaledFx = mappedInput[0][0]; var scaledFy = mappedInput[1][1];
         var scaledCx = mappedInput[0][2]; var scaledCy = mappedInput[1][2];
-        UndistortionOutput undistorted;
-        try { undistorted = JLVisionCalibration.UndistortWithIntrinsics(source, model, mapping, cancellationToken, fisheyeBalance); }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { throw new InvalidOperationException($"{(model.LensModel == "opencv_fisheye" ? "OpenCV fisheye" : "JLVision")} undistortion failed: {ex.Message}", ex); }
-        var output = undistorted.Image;
-        var validMask = undistorted.Mask;
+
+        var cacheKey = $"{calibrationJson}|{source.Width}x{source.Height}|{sizeMapping}|{mapping.OffsetX}|{mapping.OffsetY}|{mapping.ScaleX}|{mapping.ScaleY}|{fisheyeBalance}";
+        var mapCacheHit = useMapCache && MapCache.ContainsKey(cacheKey);
+
+        Mat output;
+        Mat validMask;
+        double[][] outputCamera;
+        if (executionMode == "pointsonly")
+        {
+            if (inputPoints is null)
+                throw new InvalidOperationException("image.undistort executionMode=pointsOnly requires a connected points input.");
+            output = source.Clone();
+            validMask = new Mat(source.Rows, source.Cols, MatType.CV_8UC1, Scalar.All(255));
+            outputCamera = MapCache.TryGetValue(cacheKey, out var cached) ? cached.OutputCameraMatrix : mappedInput;
+        }
+        else
+        {
+            UndistortionOutput undistorted;
+            try { undistorted = JLVisionCalibration.UndistortWithIntrinsics(source, model, mapping, cancellationToken, fisheyeBalance); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { throw new InvalidOperationException($"{(model.LensModel == "opencv_fisheye" ? "OpenCV fisheye" : "JLVision")} undistortion failed: {ex.Message}", ex); }
+            output = undistorted.Image;
+            validMask = undistorted.Mask;
+            outputCamera = undistorted.OutputCameraMatrix;
+            if (useMapCache && MapCache.Count < 32)
+                MapCache.TryAdd(cacheKey, new CachedCalibrationKeyData(outputCamera));
+        }
+
         try
         {
-            var outputCamera = undistorted.OutputCameraMatrix;
+            var cropOffsetX = 0;
+            var cropOffsetY = 0;
+            if (executionMode != "pointsonly" && fovMode == "cropvalid")
+            {
+                var validBounds = VisionRoiOpenCvExtensions.BoundsOf(validMask);
+                if (validBounds.Width > 0 && validBounds.Height > 0 && (validBounds.Width < output.Width || validBounds.Height < output.Height))
+                {
+                    using var outView = new Mat(output, validBounds);
+                    using var maskView = new Mat(validMask, validBounds);
+                    var croppedOut = outView.Clone();
+                    var croppedMask = maskView.Clone();
+                    output.Dispose();
+                    validMask.Dispose();
+                    output = croppedOut;
+                    validMask = croppedMask;
+                    cropOffsetX = validBounds.X;
+                    cropOffsetY = validBounds.Y;
+                    outputCamera =
+                    [
+                        [outputCamera[0][0], outputCamera[0][1], outputCamera[0][2] - cropOffsetX],
+                        [outputCamera[1][0], outputCamera[1][1], outputCamera[1][2] - cropOffsetY],
+                        [outputCamera[2][0], outputCamera[2][1], outputCamera[2][2]]
+                    ];
+                }
+            }
+
             var outFx = outputCamera[0][0]; var outFy = outputCamera[1][1];
             var outCx = outputCamera[0][2]; var outCy = outputCamera[1][2];
             JLVisionOperators.MinMax(output, out double undistMin, out double undistMax);
             var undistMean = JLVisionOperators.Mean(output);
-            var totalPixels = (long)source.Width * source.Height;
+            var totalPixels = (long)output.Width * output.Height;
             var validPixelCount = (long)JLVisionOperators.CountNonZero(validMask);
             var invalidPixelCount = totalPixels - validPixelCount;
             var validRatio = totalPixels == 0 ? 0d : validPixelCount / (double)totalPixels;
@@ -73,8 +135,9 @@ public sealed class ImageUndistortNode : IVisionNodeExecutor
             var validMean = validStats.Mean;
             var validMin = validStats.Min;
             var validMax = validStats.Max;
+            var reprojectionRms = double.IsFinite(model.Rms) ? model.Rms : 0d;
             var outputIntrinsicsJson = JsonSerializer.Serialize(new CameraCalibrationModel(
-                source.Width, source.Height, outputCamera, new double[8], model.Rms, LensModel: "brown_conrady"));
+                output.Width, output.Height, outputCamera, new double[8], reprojectionRms, LensModel: "brown_conrady"));
             var outputs = new Dictionary<string, VisionValue>
             {
                 ["image"] = VisionValue.Image(VisionImage.Own(output)),
@@ -87,10 +150,12 @@ public sealed class ImageUndistortNode : IVisionNodeExecutor
                 ["validMeanIntensity"] = VisionValue.Double(validMean),
                 ["validMinIntensity"] = VisionValue.Double(validMin),
                 ["validMaxIntensity"] = VisionValue.Double(validMax),
+                ["reprojectionRms"] = VisionValue.Double(reprojectionRms),
                 ["outputIntrinsics"] = VisionValue.String(outputIntrinsicsJson)
             };
             long mappedPointCount = 0;
             long mappedPointsInvalidCount = 0;
+            string? pointComparisonJson = null;
             if (inputPoints is not null)
             {
                 IReadOnlyList<VisionPoint2D> mappedPoints;
@@ -98,23 +163,46 @@ public sealed class ImageUndistortNode : IVisionNodeExecutor
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { throw new InvalidOperationException($"image.undistort.pointMappingFailed: {ex.Message}", ex); }
                 mappedPointCount = mappedPoints.Count;
-                foreach (var point in mappedPoints)
+                var comparisons = new List<object>(mappedPoints.Count);
+                for (var idx = 0; idx < mappedPoints.Count; idx++)
                 {
+                    var rawPt = inputPoints[idx];
+                    var point = mappedPoints[idx];
                     var col = (int)Math.Floor(point.X); var row = (int)Math.Floor(point.Y);
-                    if (!double.IsFinite(point.X) || !double.IsFinite(point.Y) || col < 0 || row < 0 || col >= validMask.Cols || row >= validMask.Rows || validMask.At<byte>(row, col) == 0)
-                        mappedPointsInvalidCount++;
+                    var inValid = double.IsFinite(point.X) && double.IsFinite(point.Y)
+                        && col >= 0 && row >= 0 && col < validMask.Cols && row < validMask.Rows
+                        && validMask.At<byte>(row, col) != 0;
+                    if (!inValid) mappedPointsInvalidCount++;
+                    var dx = point.X - rawPt.X;
+                    var dy = point.Y - rawPt.Y;
+                    comparisons.Add(new
+                    {
+                        index = idx,
+                        rawX = Math.Round(rawPt.X, 4),
+                        rawY = Math.Round(rawPt.Y, 4),
+                        undistortedX = Math.Round(point.X, 4),
+                        undistortedY = Math.Round(point.Y, 4),
+                        deltaX = Math.Round(dx, 4),
+                        deltaY = Math.Round(dy, 4),
+                        shiftPx = Math.Round(Math.Sqrt(dx * dx + dy * dy), 4),
+                        inValidRegion = inValid
+                    });
                 }
+                pointComparisonJson = JsonSerializer.Serialize(comparisons);
                 outputs["mappedPoints"] = VisionValue.PointList(mappedPoints);
+                outputs["pointComparisonJson"] = VisionValue.String(pointComparisonJson);
             }
             var lensModel = model.LensModel ?? model.NativeCameraType ?? "brown_conrady";
             var undistDiag = CoordinateValidation.Diagnostics(Type, ("lensModel", lensModel), ("fisheyeBalance", fisheyeBalance),
                 ("modelFamily", lensModel), ("distCoeffCount", model.DistCoeffs.Length),
+                ("fovMode", fovMode), ("executionMode", executionMode), ("useMapCache", useMapCache), ("mapCacheHit", mapCacheHit),
+                ("cropOffsetX", cropOffsetX), ("cropOffsetY", cropOffsetY), ("reprojectionRms", reprojectionRms),
                 ("sizeMapping", sizeMapping), ("mappingOffsetX", mapping.OffsetX), ("mappingOffsetY", mapping.OffsetY),
                 ("mappingScaleX", mapping.ScaleX), ("mappingScaleY", mapping.ScaleY),
                 ("sourceWidth", source.Width), ("sourceHeight", source.Height), ("calibrationWidth", model.ImageWidth), ("calibrationHeight", model.ImageHeight),
                 ("scaledIntrinsics", new { fx = scaledFx, fy = scaledFy, cx = scaledCx, cy = scaledCy }),
                 ("scaledIntrinsicsRole", "input-frame intrinsics after size mapping; not the corrected output camera (use outputIntrinsics)"),
-                ("outputIntrinsics", new { fx = outFx, fy = outFy, cx = outCx, cy = outCy, imageWidth = source.Width, imageHeight = source.Height }),
+                ("outputIntrinsics", new { fx = outFx, fy = outFy, cx = outCx, cy = outCy, imageWidth = output.Width, imageHeight = output.Height }),
                 ("intrinsicsAssetId", intrinsicAssetId.Length == 0 ? null : intrinsicAssetId), ("intrinsicsAssetVersion", intrinsicAssetVersion == 0 ? null : intrinsicAssetVersion),
                 ("workingMode", model.WorkingProfile?.WorkingMode), ("roiMode", model.WorkingProfile?.RoiMode),
                 ("lensType", model.WorkingProfile?.LensType), ("lensSetting", model.WorkingProfile?.LensSetting),
@@ -129,12 +217,15 @@ public sealed class ImageUndistortNode : IVisionNodeExecutor
             var summary = new Dictionary<string, object?>
             {
                 ["lensModel"] = lensModel, ["fisheyeBalance"] = fisheyeBalance,
+                ["fovMode"] = fovMode, ["executionMode"] = executionMode,
+                ["useMapCache"] = useMapCache, ["mapCacheHit"] = mapCacheHit,
+                ["reprojectionRms"] = reprojectionRms,
                 ["sizeMapping"] = sizeMapping,
                 ["mappingOffsetX"] = mapping.OffsetX, ["mappingOffsetY"] = mapping.OffsetY,
                 ["mappingScaleX"] = mapping.ScaleX, ["mappingScaleY"] = mapping.ScaleY,
                 ["sourceSize"] = $"{source.Width}x{source.Height}", ["calibrationSize"] = $"{model.ImageWidth}x{model.ImageHeight}",
                 ["scaledIntrinsics"] = new { fx = scaledFx, fy = scaledFy, cx = scaledCx, cy = scaledCy },
-                ["outputIntrinsics"] = new { fx = outFx, fy = outFy, cx = outCx, cy = outCy, imageWidth = source.Width, imageHeight = source.Height },
+                ["outputIntrinsics"] = new { fx = outFx, fy = outFy, cx = outCx, cy = outCy, imageWidth = output.Width, imageHeight = output.Height },
                 ["validPixelCount"] = validPixelCount, ["invalidPixelCount"] = invalidPixelCount, ["validRatio"] = validRatio,
                 ["validMeanIntensity"] = validMean, ["validMinIntensity"] = validMin, ["validMaxIntensity"] = validMax,
                 ["intrinsicsAssetId"] = intrinsicAssetId.Length == 0 ? null : intrinsicAssetId, ["intrinsicsAssetVersion"] = intrinsicAssetVersion == 0 ? null : intrinsicAssetVersion,
@@ -147,8 +238,13 @@ public sealed class ImageUndistortNode : IVisionNodeExecutor
             {
                 summary["mappedPointCount"] = mappedPointCount;
                 summary["mappedPointsInvalidCount"] = mappedPointsInvalidCount;
+                summary["pointComparisonJson"] = pointComparisonJson;
             }
-            return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
+            var outImg = outputs["image"].Require<VisionImage>("image");
+            var maskImg = outputs["validMask"].Require<VisionImage>("validMask");
+            var backend = model.LensModel == "opencv_fisheye" ? "opencv" : "jlvision";
+            return ValueTask.FromResult(PreprocessContract.Finish(ctx, new NodeExecutorResult(outputs, summary),
+                outputImage: outImg, validMaskImage: maskImg, algorithmBackend: backend));
         }
         catch
         {

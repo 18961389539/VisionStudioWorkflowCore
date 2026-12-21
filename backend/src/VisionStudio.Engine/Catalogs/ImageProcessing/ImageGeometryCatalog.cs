@@ -32,7 +32,12 @@ public static class ImageGeometryCatalog
 
     public static IReadOnlyList<NodeCatalogItem> Items { get; } =
     [
-        new("image.flip", "Mirror Flip", "Preprocess", [Exec, Image], [.. ImageAndSize, new("transform", VisionDataType.Transform2D, Required: false)],
+        new("image.flip", "Mirror Flip", "Preprocess", [Exec, Image, new("roi", VisionDataType.Roi, Required: false)],
+            [.. ImageAndSize, new("transform", VisionDataType.Transform2D, Required: false),
+             new("transformMatrixJson", VisionDataType.String),
+             new("flippedRoi", VisionDataType.Roi, Required: false),
+             new("handednessChanged", VisionDataType.Boolean),
+             new("axisOrientation", VisionDataType.String)],
             [
                 new("mode", "Flip Mode", "select", "horizontal",
                     Options:
@@ -44,59 +49,94 @@ public static class ImageGeometryCatalog
                     Description: "Mirror axis. Horizontal maps x to width-1-x, vertical maps y to height-1-y, both applies the two together (equivalent to a 180 deg rotation, not a transposition)."),
                 new("emptyPolicy", "Empty Image Policy", "select", "fail",
                     Options: [new("Fail", "fail"), new("Passthrough", "passthrough")],
-                    Description: "Behavior when the input image is empty: fail stops the graph; passthrough emits an empty 1x1 8-bit image with zero diagnostics counters.")
-                ],
-            "Exact pixel mirror with no interpolation and no size change, for inverted cameras, mirrored workpieces and template alignment. Pixel depth and channel count are preserved as-is (8/16-bit, int16, float32; 1..4 channels). Geometry that already carries coordinates (poses, ROIs, detections) must be mirrored separately with the same mode — this node only flips the image buffer.",
-            "builtin"),
+                    Description: "Behavior on an empty input image."),
+                new("geometrySyncPolicy", "Geometry Sync Policy", "select", "warn", Group: "Advanced",
+                    Options: [new("Warn on image/robot coordinate impact", "warn"), new("Fail if handedness-inverted with calibration", "fail")],
+                    Description: "Controls how mirror flips affecting image/robot coordinate handedness or calibration are handled.")
+                { Advanced = true }
+            ],
+            "Mirror flip horizontally, vertically, or both (180 deg). Emits transform, transformMatrixJson, flippedRoi, handednessChanged, axisOrientation, updates calibration metadata, and warns separately on image and robot coordinate handedness impacts.",
+            "builtin",
+            Capabilities: new(SupportsRoi: true),
+            Frames: [new(NodeImageFramePolicy.NewSpatialFrame, FrameLabel: "flipped spatial frame", Transform: NodeTransformFramePolicy.Spatial)]),
 
         new("image.gradient", "Gradient Magnitude and Direction", "Preprocess", [Exec, Image],
             [
                 Image,
                 new("direction", VisionDataType.Image, Required: false),
+                new("gradX", VisionDataType.Image, Required: false),
+                new("gradY", VisionDataType.Image, Required: false),
                 new("meanMagnitude", VisionDataType.Double),
                 new("maxMagnitude", VisionDataType.Double),
                 new("p99Magnitude", VisionDataType.Double),
+                new("edgeDensity", VisionDataType.Double),
+                new("directionHistogramJson", VisionDataType.String),
+                new("edgeQualityJson", VisionDataType.String),
                 new("directionUnit", VisionDataType.String),
                 Diagnostics,
                 Next
             ],
             [
                 new("operator", "Gradient Operator", "select", "sobel",
-                    Options: [new("Sobel", "sobel"), new("Scharr (3x3, better rotation symmetry)", "scharr")],
-                    Description: "First-order derivative operator. Scharr is fixed at 3x3 and trades a little noise sensitivity for rotation symmetry."),
+                    Options: [new("Sobel", "sobel"), new("Scharr (3x3, better rotation symmetry)", "scharr"), new("Laplacian (2nd derivative)", "laplacian")],
+                    Description: "Derivative operator: Sobel, Scharr (fixed 3x3), or Laplacian (2nd-order magnitude)."),
                 new("kernelSize", "Kernel Size", "number", 3, 1, 7, 2,
-                    Description: "Odd Sobel kernel size in 1..7 (3/5/7 are the only sensible values). Ignored when operator=scharr."),
+                    Description: "Odd kernel size in 1..7 (3/5/7). Ignored when operator=scharr."),
                 new("scaleMode", "Magnitude Scaling", "select", "none",
                     Options: [new("None (raw, saturated to source depth)", "none"), new("Stretch to 0..255 by P99", "stretch")],
                     Description: "none keeps raw derivative magnitudes (recommended for measurement and Otsu work). stretch divides by the 99th percentile and clamps to 0..255 so weak gradients become visible in the output image; mean/max/p99 metrics are still computed from the raw magnitudes."),
                 new("emitDirection", "Emit Direction Image", "boolean", true,
-                    Description: "When true, also emits a float32 direction image in degrees 0..360 measured by atan2(dy,dx), i.e. the direction of increasing gray. Texture analysis and anisotropic filtering need it; pure edge-strength work can turn it off to save a buffer.")
+                    Description: "When true, also emits a float32 direction image in degrees measured by atan2(dy,dx)."),
+                new("component", "Gradient Component", "select", "magnitude", Group: "Advanced",
+                    Options: [new("Total magnitude", "magnitude"), new("Horizontal (|dX|)", "x"), new("Vertical (|dY|)", "y")],
+                    Description: "Selects total gradient magnitude, |dX|, or |dY| for the primary output image.")
+                { Advanced = true },
+                new("angleRange", "Angle Range", "select", "0_360", Group: "Advanced",
+                    Options: [new("0..360 deg (signed gradient)", "0_360"), new("0..180 deg (undirected edge)", "0_180")],
+                    Description: "Angle range for direction image and orientation histogram.")
+                { Advanced = true },
+                new("borderType", "Border Type", "select", "reflect101", Group: "Advanced",
+                    Options: [new("Reflect 101", "reflect101"), new("Reflect", "reflect"), new("Replicate", "replicate"), new("Constant", "constant")],
+                    Description: "Border extrapolation mode used by Sobel/Scharr/Laplacian.")
+                { Advanced = true },
+                new("histogramBins", "Orientation Histogram Bins", "number", 8, 4, 36, 1, Group: "Advanced",
+                    Description: "Number of bins in the magnitude-weighted directionHistogramJson.")
+                { Integer = true, Advanced = true },
+                new("emitComponents", "Emit gradX / gradY", "boolean", false, Group: "Advanced",
+                    Description: "When true, also emits signed float32 gradX and gradY component images.")
+                { Advanced = true }
             ],
-            "First-order gradient magnitude plus direction, as a single auditable step instead of wiring Sobel X, Sobel Y and a magnitude op by hand. Accepts 8/16-bit or float32, 1..4 channels (color is reduced to gray with the standard luminance weights). Magnitude keeps the source depth with saturation — negative lobes never wrap back into bright edges. Direction is float32 in degrees with 0 pointing along +x; undirected textures should fold it to 0..180.",
+            "Sobel, Scharr, or Laplacian gradient magnitude, X/Y components, and direction on 8/16-bit or float32 images with configurable angleRange (0..360 or 0..180), borderType, directionHistogramJson, and edgeQualityJson.",
             "builtin"),
 
         new("image.distanceTransform", "Distance Transform", "Preprocess", [Exec, Image],
             [
                 Image,
                 new("maxDistance", VisionDataType.Double),
+                new("maxDistancePoint", VisionDataType.Point2D),
                 new("meanDistance", VisionDataType.Double),
+                new("distanceUnit", VisionDataType.String),
                 new("foregroundCount", VisionDataType.Integer),
+                new("distanceStatsJson", VisionDataType.String),
                 Diagnostics,
                 Next
             ],
             [
                 new("distanceType", "Distance Metric", "select", "l2",
-                    Options: [new("Euclidean (L2)", "l2"), new("City block (L1)", "l1")],
-                    Description: "Distance metric. L2 is the physical distance; L1 is cheaper and still adequate for skeleton/proximity ordering."),
+                    Options: [new("Euclidean (L2)", "l2"), new("City block (L1)", "l1"), new("Chessboard (L-inf)", "c")],
+                    Description: "Distance metric: L2 (Euclidean), L1 (city-block), or C (chessboard / Chebyshev)."),
                 new("maskSize", "Mask Size", "number", 3, 3, 7, 2,
-                    Description: "Neighborhood used by the L2 approximation: 3 (exact for small distances) or 5/7 (smoother far field). Fixed at 3 for L1."),
+                    Description: "Neighborhood used by the L2 approximation: 3 (exact for small distances) or 5/7 (smoother far field). Fixed at 3 for L1 and C."),
                 new("mode", "Measurement Side", "select", "foreground",
                     Options: [new("Inside the mask (foreground to background)", "foreground"), new("Outside the mask (background to foreground)", "background")],
-                    Description: "foreground measures each non-zero pixel's distance to the nearest zero pixel (wall thickness, skeleton pruning). background inverts the mask first and measures the free space (clearance, channel width).")
-            
-                ,new("maskPolicy", "Mask Policy", "text", "nonzero", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
+                    Description: "foreground measures each non-zero pixel's distance to the nearest zero pixel (wall thickness, skeleton pruning). background inverts the mask first and measures the free space (clearance, channel width)."),
+                new("overflowPolicy", "Integer Output Overflow Policy", "select", "fail", Group: "Advanced",
+                    Options: [new("Fail if integer output clips", "fail"), new("Saturate explicitly", "saturate")],
+                    Description: "When outputBitDepth is explicitly set to 8 or 16, fail rejects clipping if maxDistance exceeds 255/65535; saturate clamps and records compression.")
+                { Advanced = true },
+                new("maskPolicy", "Mask Policy", "text", "nonzero", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
                 new("padding", "Padding", "text", "background", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
-            "Per-pixel distance to the nearest zero pixel, emitted as float32 in pixels. Requires an 8-bit single-channel mask where non-zero means foreground; color or 16-bit input must be thresholded first instead of being silently guessed. Border handling assumes pixels outside the image are background, so objects touching the frame get a distance that saturates at the frame edge — pad the mask when the true distance matters.",
+            "Per-pixel distance to the nearest zero pixel (L2, L1, or Chessboard), emitted as float32 in pixels by default (with optional 8/16-bit output and overflow protection), reporting maxDistancePoint, distanceUnit, and distanceStatsJson.",
             "builtin")
     ];
 }

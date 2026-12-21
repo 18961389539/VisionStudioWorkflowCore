@@ -30,6 +30,7 @@ import { switchBranchConnections, SWITCH_CASE_PORTS, withSwitchPorts } from '../
 import { canonicalParameterGroup, portDisplayName } from '../i18n/catalog';
 import { useI18n } from '../i18n/provider';
 import { parameterMeta } from './nodeConfigurationGeometry';
+import { buildTransformComposeChain } from './transformComposeChain';
 import { parameterVisibility } from './nodeConfigurationDialogModel';
 import type { useNodeConfigurationDialogModel } from './useNodeConfigurationDialogModel';
 
@@ -165,6 +166,8 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
     [catalogItem.type, node.id, nodes, edges]);
   const fuseFrameSet = catalogItem.type === 'image.fuse' && String(draft.sourceMode).trim().toLowerCase() === 'frameset';
   const legacyFuseAlignment = String(draft.alignmentPolicy).trim().toLowerCase() === 'legacy';
+  const composeChain = catalogItem.type.toLowerCase() === 'coordinate.transformcompose'
+    ? buildTransformComposeChain(nodes, edges, node, draft) : undefined;
   const draftNode: Node = { ...node, data: { ...node.data, parameters: draft } };
   const perspectiveRoi = (() => {
     const defaults = [0, 0, 100, 0, 100, 100, 0, 100];
@@ -481,6 +484,25 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
         value={caliperDiagnosticMode ? 'diagnostics' : 'settings'}
         options={[{ label: isCaliperEdge ? text('选线与调参', 'Pick line and tune') : text('圈选与调参', 'Pick circle and tune'), value: 'settings' }, { label: isCaliperEdge ? text('边缘剖面诊断', 'Edge profile diagnostics') : text('单卡尺诊断', 'Single caliper diagnostics'), value: 'diagnostics' }]}
         onChange={value => setCaliperDiagnosticMode(value === 'diagnostics')} /></div>}
+      {composeChain && <Alert data-testid="transform-compose-chain" showIcon
+        type={composeChain.tooFew || composeChain.mismatch ? 'warning' : 'info'}
+        title={composeChain.order === 'innerOuter'
+          ? text('组合链（内*外：按连接逆序执行）', 'Compose chain (innerOuter: reverse order)')
+          : text('组合链（外*内：按连接顺序执行）', 'Compose chain (outerInner: listed order)')}
+        style={{ margin: '0 10px 8px' }}
+        description={composeChain.tooFew
+          ? <span>{text('连接至少两个变换（transformA、transformB）后显示实际组合链。', 'Connect at least two transforms (transformA, transformB) to show the composed chain.')}</span>
+          : <div>
+            <div>{text('输入点：', 'Input: ')}{composeChain.inputFrame ?? '?'}</div>
+            {composeChain.segments.map((segment, index) => <div key={segment.port}>
+              {text(`第${index + 1}次变换（${segment.port} · ${segment.label}）：`, `Transform ${index + 1} (${segment.port} · ${segment.label}): `)}
+              {segment.from ?? '?'} → {segment.to ?? '?'}
+            </div>)}
+            <div>{text('输出点：', 'Output: ')}{composeChain.outputFrame ?? '?'}</div>
+            {composeChain.mismatch && <div>{text('相邻坐标系不匹配：组合将在运行时失败（不会自动换算）。', 'Adjacent frames do not match: composition will fail at runtime (no automatic conversion).')}</div>}
+            <div>{text('相邻单位一致性在运行时校验，单位不同不会自动换算。', 'Adjacent units are checked at runtime and are never auto-converted.')}</div>
+            <div data-testid="transform-compose-chain-path">{composeChain.path}</div>
+          </div>} />}
       {isCaliperCircle && showCaliperDiagnostics && <CaliperCircleDiagnosticsPanel manifest={caliperDiagnostics.manifest} profile={caliperDiagnostics.profile}
         index={caliperDiagnostics.index} available={caliperDiagnostics.available} loading={caliperDiagnostics.loading} error={caliperDiagnostics.error}
         stale={stale} busy={previewBusy} onSelect={caliperDiagnostics.select} onRetry={caliperDiagnostics.retry} onRun={() => void runPreview()}

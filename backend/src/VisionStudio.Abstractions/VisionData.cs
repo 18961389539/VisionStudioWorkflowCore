@@ -48,7 +48,12 @@ public enum VisionDataType
     Json,
     // 2026-12-17：标定平面映射引用。把同源行/列坐标图与契约元数据封成一个可校验值，
     // 生成映射与引用映射各用一个端口，避免 mapRows/mapColumns/mapInfo 三路错接。
-    PlaneMap
+    PlaneMap,
+    // 2026-12-18：三维位姿（平移 + 单位四元数）。与 Pose2D/CoordinatePose2D 分开声明，
+    // 使端口类型本身就能区分二维与三维位姿，不依赖参数约定。
+    CoordinatePose3D,
+    // 2026-12-18：三维带坐标系直线/线段（两个 CoordinatePoint3D 端点；无限直线由端点定义的基点+方向表示）。
+    CoordinateLine3D
 }
 
 /// <summary>
@@ -207,6 +212,24 @@ public readonly record struct VisionCoordinateLine2D(VisionCoordinatePoint2D Sta
         Start.Timestamp == End.Timestamp;
 }
 
+/// <summary>Frame-aware 3D line or segment: both endpoints carry frame, unit and unified coordinate metadata.</summary>
+public readonly record struct VisionCoordinateLine3D(VisionCoordinatePoint3D Start, VisionCoordinatePoint3D End)
+{
+    public double Length
+    {
+        get
+        {
+            var dx = End.X - Start.X; var dy = End.Y - Start.Y; var dz = End.Z - Start.Z;
+            return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+    }
+
+    public bool EndpointsCompatible =>
+        string.Equals(Start.Frame, End.Frame, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(Start.Unit, End.Unit, StringComparison.OrdinalIgnoreCase) &&
+        Start.Timestamp == End.Timestamp;
+}
+
 /// <summary>Frame-aware 2D pose with the same metadata contract as every other coordinate value.</summary>
 public readonly record struct VisionCoordinatePose2D(
     double X, double Y, double ThetaDeg, string Frame, string Unit,
@@ -216,6 +239,24 @@ public readonly record struct VisionCoordinatePose2D(
     VisionCoordinateUncertainty? Uncertainty = null)
 {
     public VisionCoordinate ToUnified() => VisionCoordinate.FromPose2D(this);
+}
+
+/// <summary>
+/// Frame-aware 3D pose: translation (X/Y/Z in Frame/Unit) plus orientation as a canonical unit quaternion
+/// (Qw, Qx, Qy, Qz; Hamilton convention, w first). The quaternion is an active rotation that maps the
+/// pose's local axes into the named frame — the same convention as <see cref="VisionCoordinatePose2D"/>'s
+/// ThetaDeg (counter-clockwise rotation of the local X axis). All new fields are optional so compiled
+/// plugins and existing workflows keep working unchanged.
+/// </summary>
+public readonly record struct VisionCoordinatePose3D(
+    double X, double Y, double Z,
+    double Qw, double Qx, double Qy, double Qz,
+    string Frame, string Unit,
+    DateTimeOffset? Timestamp = null,
+    bool Valid = true,
+    VisionCoordinateUncertainty? Uncertainty = null)
+{
+    public VisionCoordinate ToUnified() => VisionCoordinate.FromPose3D(this);
 }
 /// <summary>
 /// Robot target pose. It carries the same unified coordinate metadata as every other coordinate value;
@@ -345,6 +386,8 @@ public sealed record VisionValue
     public static VisionValue CoordinatePoint(VisionCoordinatePoint2D value) => new(VisionDataType.CoordinatePoint2D, value);
     public static VisionValue CoordinateLine(VisionCoordinateLine2D value) => new(VisionDataType.CoordinateLine2D, value);
     public static VisionValue CoordinatePose(VisionCoordinatePose2D value) => new(VisionDataType.CoordinatePose2D, value);
+    public static VisionValue CoordinatePose3D(VisionCoordinatePose3D value) => new(VisionDataType.CoordinatePose3D, value);
+    public static VisionValue CoordinateLine3D(VisionCoordinateLine3D value) => new(VisionDataType.CoordinateLine3D, value);
     public static VisionValue RobotTarget(VisionRobotTarget2D value) => new(VisionDataType.RobotTarget2D, value);
     public static VisionValue DeviceTag(VisionDeviceTagValue value) => new(VisionDataType.DeviceTagValue, value);
     public static VisionValue Measurement(VisionMeasurement value) => new(VisionDataType.Measurement, value);
@@ -415,7 +458,9 @@ public sealed record VisionValue
             VisionDataType.CoordinatePoint2D => value is VisionCoordinatePoint2D,
             VisionDataType.CoordinatePoint3D => value is VisionCoordinatePoint3D,
             VisionDataType.CoordinateLine2D => value is VisionCoordinateLine2D,
+            VisionDataType.CoordinateLine3D => value is VisionCoordinateLine3D,
             VisionDataType.CoordinatePose2D => value is VisionCoordinatePose2D,
+            VisionDataType.CoordinatePose3D => value is VisionCoordinatePose3D,
             VisionDataType.RobotTarget2D => value is VisionRobotTarget2D,
             VisionDataType.DeviceTagValue => value is VisionDeviceTagValue,
             VisionDataType.Measurement => value is VisionMeasurement,
@@ -461,7 +506,9 @@ public sealed record VisionValue
             VisionDataType.CoordinatePoint2D => typeof(T) == typeof(VisionCoordinatePoint2D),
             VisionDataType.CoordinatePoint3D => typeof(T) == typeof(VisionCoordinatePoint3D),
             VisionDataType.CoordinateLine2D => typeof(T) == typeof(VisionCoordinateLine2D),
+            VisionDataType.CoordinateLine3D => typeof(T) == typeof(VisionCoordinateLine3D),
             VisionDataType.CoordinatePose2D => typeof(T) == typeof(VisionCoordinatePose2D),
+            VisionDataType.CoordinatePose3D => typeof(T) == typeof(VisionCoordinatePose3D),
             VisionDataType.RobotTarget2D => typeof(T) == typeof(VisionRobotTarget2D),
             VisionDataType.DeviceTagValue => typeof(T) == typeof(VisionDeviceTagValue),
             VisionDataType.Measurement => typeof(T) == typeof(VisionMeasurement),

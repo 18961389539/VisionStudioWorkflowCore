@@ -1,207 +1,414 @@
-using System.Globalization;
+﻿using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using VisionStudio.Engine.Robot;
 namespace VisionStudio.Engine.Nodes;
-public sealed class ConstantTransformNode : IVisionNodeExecutor
-{
-    public string Type => "coordinate.transformConstant";
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-var source=CoordinateValidation.RequireFrame(node.GetString("sourceFrame","Workpiece"),"sourceFrame");
-        var target=CoordinateValidation.RequireFrame(node.GetString("targetFrame","RobotBase"),"targetFrame");
-        var unit=CoordinateValidation.RequireUnit(node.GetString("unit","mm"),"unit","px","mm","cm","m");
-        var x=CoordinateValidation.RequireFinite(node.GetDouble("x",0),"x");
-        var y=CoordinateValidation.RequireFinite(node.GetDouble("y",0),"y");
-        var angle=CoordinateValidation.RequireFinite(node.GetDouble("angleDeg",0),"angleDeg");
-        CoordinateValidation.RequireMagnitude(x,"x",1e12);
-        CoordinateValidation.RequireMagnitude(y,"y",1e12);
-        CoordinateValidation.RequireMagnitude(angle,"angleDeg",1e9);
-        var normalizedAngle=VisionTransform2D.NormalizeAngleDeg(angle);
-        var transform=VisionTransform2DMath.Rigid(source,target,unit,x,y,normalizedAngle);
-        var det=CoordinateValidation.ValidateTransform(transform,"transformConstant");
-        var diag=CoordinateValidation.Diagnostics(Type,("x",x),("y",y),("angleDeg",angle),("normalizedAngleDeg",normalizedAngle),("angleInterval","(-180,180]"),("determinant",det),("sourceFrame",source),("targetFrame",target),("unit",unit),("unitContract","same source and target unit; no unit conversion"));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(transform)},{"x",VisionValue.Double(x)},{"y",VisionValue.Double(y)},{"angleDeg",VisionValue.Double(normalizedAngle)},{"sourceFrame",VisionValue.String(source)},{"targetFrame",VisionValue.String(target)},{"unit",VisionValue.String(unit)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"transform",$"{source} -> {target}"},{"x",x},{"y",y},{"angleDeg",normalizedAngle},{"unit",unit},{"diagnostics",diag}}));
-    }
-}
-public sealed class InverseTransformNode : IVisionNodeExecutor
-{
-    public string Type => "coordinate.transformInverse";
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-var input = context.Require<VisionTransform2D>("transform");
-        CoordinateValidation.RequireFrame(input.SourceFrame, "transform.sourceFrame");
-        CoordinateValidation.RequireFrame(input.TargetFrame, "transform.targetFrame");
-        CoordinateValidation.RequireUnit(input.SourceUnit, "transform.sourceUnit");
-        CoordinateValidation.RequireUnit(input.TargetUnit, "transform.targetUnit");
-        var det = CoordinateValidation.ValidateTransform(input, "transform");
-        var threshold = CoordinateValidation.SingularityThreshold(input);
-        if (Math.Abs(det) < threshold)
-            throw new InvalidOperationException($"coordinate.transformInverse rejects a singular or ill-conditioned transform: determinant={det:0.####}, threshold={threshold:0.####}, matrix=[{string.Join(",",input.Matrix)}].");
-        var condition = CoordinateValidation.ConditionNumber(input);
-        if (!double.IsFinite(condition) || condition > 1e12)
-            throw new InvalidOperationException($"coordinate.transformInverse condition number {condition} exceeds 1e12; determinant={det:0.####}, threshold={threshold:0.####}.");
-        var output = VisionTransform2DMath.Inverse(input);
-        var outDet = CoordinateValidation.ValidateTransform(output, "inverse transform");
-        CoordinateValidation.RequireFrame(output.SourceFrame, "inverse.sourceFrame");
-        CoordinateValidation.RequireFrame(output.TargetFrame, "inverse.targetFrame");
-        var roundTrip = VisionTransform2DMath.Compose(input, output);
-        var roundTripResidual = Math.Max(
-            Math.Max(Math.Abs(roundTrip.H00 - 1), Math.Abs(roundTrip.H01)),
-            Math.Max(Math.Max(Math.Abs(roundTrip.H10), Math.Abs(roundTrip.H11 - 1)),
-                Math.Max(Math.Abs(roundTrip.H02), Math.Abs(roundTrip.H12))));
-        if (!double.IsFinite(roundTripResidual))
-            throw new InvalidOperationException("coordinate.transformInverse round-trip closure produced a non-finite residual.");
-        var diag = CoordinateValidation.Diagnostics(Type,
-            ("inputDeterminant", det), ("outputDeterminant", outDet),
-            ("sourceFrame", output.SourceFrame), ("targetFrame", output.TargetFrame),
-            ("unit", output.TargetUnit), ("inputSourceFrame", input.SourceFrame), ("inputTargetFrame", input.TargetFrame),
-            ("singularityThreshold", threshold), ("conditionNumber", condition), ("matrixType", CoordinateValidation.MatrixType(input)),
-            ("roundTripResidual", roundTripResidual), ("inputMatrix", input.Matrix), ("outputMatrix", output.Matrix),
-            ("convention", "column vectors; active rotation"), ("matrix", input.Matrix));
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
-            {
-                ["transform"] = VisionValue.Transform(output),
-                ["sourceFrame"] = VisionValue.String(output.SourceFrame),
-                ["targetFrame"] = VisionValue.String(output.TargetFrame),
-                ["determinant"] = VisionValue.Double(outDet),
-                ["inputDeterminant"] = VisionValue.Double(det),
-                ["roundTripResidual"] = VisionValue.Double(roundTripResidual),
-                ["diagnostics"] = VisionValue.String(diag)
-            },
-            new Dictionary<string, object?>
-            {
-                ["transform"] = $"{output.SourceFrame} -> {output.TargetFrame}",
-                ["determinant"] = outDet,
-                ["inputDeterminant"] = det,
-                ["roundTripResidual"] = roundTripResidual,
-                ["diagnostics"] = diag
-            }));
-    }
-}
-public sealed class ComposeTransformNode : IVisionNodeExecutor
-{
-    public string Type => "coordinate.transformCompose";
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context is null) throw new ArgumentNullException(nameof(context));
-
-var a=context.Require<VisionTransform2D>("transformA"); var b=context.Require<VisionTransform2D>("transformB");
-        var detA=CoordinateValidation.ValidateTransform(a,"transformA"); var detB=CoordinateValidation.ValidateTransform(b,"transformB");
-        var order=node.GetString("order","outerInner").Trim().ToLowerInvariant();
-        if (order is not ("outerinner" or "innerouter")) throw new InvalidOperationException("coordinate.transformCompose order must be outerInner or innerOuter.");
-        var expectedIntermediate=order=="outerinner"?b.SourceFrame:a.SourceFrame;
-        var actualIntermediate=order=="outerinner"?a.TargetFrame:b.TargetFrame;
-        try { VisionTransform2DMath.RequireFrameUnitMatch(actualIntermediate,order=="outerinner"?a.TargetUnit:b.TargetUnit,expectedIntermediate,order=="outerinner"?b.SourceUnit:a.SourceUnit,"compose intermediate"); }
-        catch (InvalidOperationException ex) { throw new InvalidOperationException($"coordinate.transformCompose order={order}: A={a.SourceFrame}->{a.TargetFrame}, B={b.SourceFrame}->{b.TargetFrame}; expected intermediate='{expectedIntermediate}', actual='{actualIntermediate}'. {ex.Message}",ex); }
-        var output=order switch
-        {
-            "outerinner" => VisionTransform2DMath.Compose(a,b),
-            _ => VisionTransform2DMath.Compose(b,a)
-        };
-        var det=CoordinateValidation.ValidateTransform(output,"composed transform");
-        var conditionA=CoordinateValidation.ConditionNumber(a); var conditionB=CoordinateValidation.ConditionNumber(b);
-        var condition=CoordinateValidation.ConditionNumber(output);
-        var diag=CoordinateValidation.Diagnostics(Type,("determinant",det),("inputDeterminantA",detA),("inputDeterminantB",detB),("order",order),("sourceFrame",output.SourceFrame),("viaFrame",actualIntermediate),("targetFrame",output.TargetFrame),("unit",output.TargetUnit),("conditionNumber",condition),("conditionNumberA",conditionA),("conditionNumberB",conditionB),("matrixA",a.Matrix),("matrixB",b.Matrix),("matrix",output.Matrix));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(output)},{"sourceFrame",VisionValue.String(output.SourceFrame)},{"targetFrame",VisionValue.String(output.TargetFrame)},{"viaFrame",VisionValue.String(actualIntermediate)},{"determinant",VisionValue.Double(det)},{"conditionNumber",VisionValue.Double(condition)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"transform",$"{output.SourceFrame} -> {output.TargetFrame}"},{"via",actualIntermediate},{"conditionNumber",condition},{"diagnostics",diag}}));
-    }
-}
 public sealed class FrameTreeNode : IVisionNodeExecutor
 {
+    private sealed record FrameEdge(
+        string SourceFrame, string TargetFrame, string Unit,
+        double X, double Y, double AngleDeg,
+        string TransformKind, DateTimeOffset? ValidFrom, DateTimeOffset? ValidUntil, int Index);
+
     public string Type => "coordinate.frameTree";
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context is null) throw new ArgumentNullException(nameof(context));
+        return CoordinateNodeDiagnostics.Guard(Type, () => ExecuteCore(context, node, cancellationToken));
+    }
 
-List<FrameTransformDefinition> defs;
-        var schemaVersion=1;
+    private ValueTask<NodeExecutorResult> ExecuteCore(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+List<FrameEdge> defs;
+        var schemaVersion = 1;
         try
         {
-            var transformsJson=node.GetString("transformsJson","[]");
-            using var document=JsonDocument.Parse(transformsJson);
+            var transformsJson = node.GetString("transformsJson", "[]");
+            using var document = JsonDocument.Parse(transformsJson);
             JsonElement array;
-            if (document.RootElement.ValueKind==JsonValueKind.Array) array=document.RootElement;
-            else if (document.RootElement.ValueKind==JsonValueKind.Object && document.RootElement.TryGetProperty("schemaVersion",out var version))
+            if (document.RootElement.ValueKind == JsonValueKind.Array) array = document.RootElement;
+            else if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("schemaVersion", out var version))
             {
-                if (!version.TryGetInt32(out schemaVersion) || schemaVersion!=1 || !document.RootElement.TryGetProperty("transforms",out array) || array.ValueKind!=JsonValueKind.Array)
+                if (!version.TryGetInt32(out schemaVersion) || schemaVersion != 1 || !document.RootElement.TryGetProperty("transforms", out array) || array.ValueKind != JsonValueKind.Array)
                     throw new InvalidOperationException("coordinate.frameTree expects schemaVersion=1 and a transforms array.");
             }
             else throw new InvalidOperationException("coordinate.frameTree expects {schemaVersion:1,transforms:[...]} (legacy bare arrays are accepted).");
-            defs=[];
-            for (var i=0;i<array.GetArrayLength();i++)
+            defs = [];
+            for (var i = 0; i < array.GetArrayLength(); i++)
             {
-                var edge=array[i];
-                var location=GetArrayElementLocation(transformsJson,i);
-                if (edge.ValueKind!=JsonValueKind.Object) throw new InvalidOperationException($"transformsJson edge {i}: expected object at line {location.Line}, position {location.Position}.");
-                try { defs.Add(edge.Deserialize<FrameTransformDefinition>(new JsonSerializerOptions{PropertyNameCaseInsensitive=true}) ?? throw new InvalidOperationException("null edge")); }
-                catch (JsonException ex) { throw new InvalidOperationException($"transformsJson edge {i} ({string.Join(",",edge.EnumerateObject().Select(p=>p.Name))}): {ex.Message}; JSON line {ex.LineNumber}, position {ex.BytePositionInLine}.",ex); }
-                catch (InvalidOperationException ex) { throw new InvalidOperationException($"transformsJson edge {i}: {ex.Message}",ex); }
-                foreach (var field in new[]{"sourceFrame","targetFrame","unit","x","y","angleDeg"})
-                    if (!edge.TryGetProperty(field,out _)) throw new InvalidOperationException($"transformsJson edge {i}: missing field '{field}' at line {location.Line}, position {location.Position}.");
+                var edge = array[i];
+                var location = GetArrayElementLocation(transformsJson, i);
+                if (edge.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"transformsJson edge {i}: expected object at line {location.Line}, position {location.Position}.");
+                FrameTransformDefinition parsed;
+                try { parsed = edge.Deserialize<FrameTransformDefinition>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new InvalidOperationException("null edge"); }
+                catch (JsonException ex) { throw new InvalidOperationException($"transformsJson edge {i} ({string.Join(",", edge.EnumerateObject().Select(p => p.Name))}): {ex.Message}; JSON line {ex.LineNumber}, position {ex.BytePositionInLine}.", ex); }
+                catch (InvalidOperationException ex) { throw new InvalidOperationException($"transformsJson edge {i}: {ex.Message}", ex); }
+                foreach (var field in new[] { "sourceFrame", "targetFrame", "unit", "x", "y", "angleDeg" })
+                    if (!edge.TryGetProperty(field, out _)) throw new InvalidOperationException($"transformsJson edge {i}: missing field '{field}' at line {location.Line}, position {location.Position}.");
+                var kindText = ReadOptionalString(edge, "transformKind", i) ?? "static";
+                var transformKind = kindText.Trim().ToLowerInvariant();
+                if (transformKind is not ("static" or "dynamic"))
+                    throw new InvalidOperationException($"coordinate.frameTree.invalidTransformKind: edge {i} transformKind '{kindText}' is not supported; allowed: static, dynamic.");
+                var validFrom = ParseOptionalUtc(ReadOptionalString(edge, "validFrom", i), $"transformsJson edge {i} validFrom");
+                var validUntil = ParseOptionalUtc(ReadOptionalString(edge, "validUntil", i), $"transformsJson edge {i} validUntil");
+                if (validFrom is { } from && validUntil is { } until && from > until)
+                    throw new InvalidOperationException($"coordinate.frameTree.invalidValidity: edge {i} ({parsed.SourceFrame}->{parsed.TargetFrame}) validFrom {FormatUtc(from)} is later than validUntil {FormatUtc(until)}.");
+                defs.Add(new FrameEdge(parsed.SourceFrame, parsed.TargetFrame, parsed.Unit, parsed.X, parsed.Y, parsed.AngleDeg,
+                    transformKind, validFrom, validUntil, i));
             }
         }
         catch (JsonException ex) { throw new InvalidOperationException($"coordinate.frameTree transformsJson syntax error at line {ex.LineNumber}, position {ex.BytePositionInLine}: {ex.Message}"); }
         if (defs.Count==0) throw new InvalidOperationException("coordinate.frameTree requires at least one transform in transformsJson.");
         if (defs.Count>256) throw new InvalidOperationException("coordinate.frameTree accepts at most 256 transforms.");
         foreach (var d in defs) { CoordinateValidation.RequireFrame(d.SourceFrame,"transformsJson.sourceFrame"); CoordinateValidation.RequireFrame(d.TargetFrame,"transformsJson.targetFrame"); CoordinateValidation.RequireUnit(d.Unit,"transformsJson.unit","px","mm","cm","m"); CoordinateValidation.RequireFinite(d.X,"transformsJson.x"); CoordinateValidation.RequireFinite(d.Y,"transformsJson.y"); CoordinateValidation.RequireFinite(d.AngleDeg,"transformsJson.angleDeg"); }
-        var edges=new Dictionary<string,(FrameTransformDefinition Definition,int Index)>(StringComparer.OrdinalIgnoreCase);
-        for(var i=0;i<defs.Count;i++)
+        // Duplicate frame name check: case-insensitive frame identity must have one canonical spelling.
+        var frameSpellings = new Dictionary<string, List<(string Name, int Edge, string Field)>>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < defs.Count; i++)
         {
-            var d=defs[i]; var key=$"{d.SourceFrame}->{d.TargetFrame}";
-            if(edges.TryGetValue(key,out var existing))
+            foreach (var (name, field) in new[] { (defs[i].SourceFrame, "sourceFrame"), (defs[i].TargetFrame, "targetFrame") })
             {
-                var same=existing.Definition.Unit.Equals(d.Unit,StringComparison.OrdinalIgnoreCase)&&existing.Definition.X.Equals(d.X)&&existing.Definition.Y.Equals(d.Y)&&VisionTransform2D.NormalizeAngleDeg(existing.Definition.AngleDeg).Equals(VisionTransform2D.NormalizeAngleDeg(d.AngleDeg));
-                if(!same) throw new InvalidOperationException($"coordinate.frameTree conflicting duplicate edge {d.SourceFrame}->{d.TargetFrame} at edge {i}; existing transform=({existing.Definition.X},{existing.Definition.Y},{existing.Definition.AngleDeg} {existing.Definition.Unit}), incoming=({d.X},{d.Y},{d.AngleDeg} {d.Unit}).");
+                if (!frameSpellings.TryGetValue(name, out var variants)) frameSpellings[name] = variants = [];
+                if (!variants.Any(v => v.Name.Equals(name, StringComparison.Ordinal))) variants.Add((name, i, field));
+            }
+        }
+        foreach (var group in frameSpellings.Values)
+        {
+            if (group.Count <= 1) continue;
+            throw new InvalidOperationException(
+                $"coordinate.frameTree.duplicateFrameName: duplicate coordinate frame name '{group[0].Name}' with different casing: {string.Join(", ", group.Select(v => $"'{v.Name}' (edge {v.Edge} {v.Field})"))}. Frame names are case-insensitive; use one canonical spelling.");
+        }
+        var edges = new Dictionary<string, FrameEdge>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < defs.Count; i++)
+        {
+            var d = defs[i]; var key = $"{d.SourceFrame}->{d.TargetFrame}";
+            if (edges.TryGetValue(key, out var existing))
+            {
+                var same = existing.Unit.Equals(d.Unit, StringComparison.OrdinalIgnoreCase)
+                    && existing.X.Equals(d.X) && existing.Y.Equals(d.Y)
+                    && VisionTransform2D.NormalizeAngleDeg(existing.AngleDeg).Equals(VisionTransform2D.NormalizeAngleDeg(d.AngleDeg))
+                    && existing.TransformKind.Equals(d.TransformKind, StringComparison.Ordinal)
+                    && existing.ValidFrom == d.ValidFrom && existing.ValidUntil == d.ValidUntil;
+                if (!same)
+                    throw new InvalidOperationException(
+                        $"coordinate.frameTree conflicting duplicate edge {d.SourceFrame}->{d.TargetFrame} at edge {i}; existing transform=({existing.X},{existing.Y},{existing.AngleDeg} {existing.Unit}, kind={existing.TransformKind}, validFrom={FormatUtcOrNull(existing.ValidFrom) ?? "none"}, validUntil={FormatUtcOrNull(existing.ValidUntil) ?? "none"}), incoming=({d.X},{d.Y},{d.AngleDeg} {d.Unit}, kind={d.TransformKind}, validFrom={FormatUtcOrNull(d.ValidFrom) ?? "none"}, validUntil={FormatUtcOrNull(d.ValidUntil) ?? "none"}).");
                 continue;
             }
-            edges.Add(key,(d,i));
+            edges.Add(key, d);
         }
-        // 反向边必须与正向边互逆；否则解析结果会依赖 BFS 选到哪条路径。
-        foreach (var (key, entry) in edges)
+        // Reverse edges must be exact inverses; otherwise path resolution would depend on which edge BFS picks.
+        var maxReverseClosureResidual = 0d;
+        foreach (var (key, d) in edges)
         {
-            var d=entry.Definition;
-            var reverseKey=$"{d.TargetFrame}->{d.SourceFrame}";
+            var reverseKey = $"{d.TargetFrame}->{d.SourceFrame}";
             if (string.Compare(key, reverseKey, StringComparison.OrdinalIgnoreCase) >= 0) continue;
-            if (!edges.TryGetValue(reverseKey, out var reverseEntry)) continue;
-            var reverse=reverseEntry.Definition;
+            if (!edges.TryGetValue(reverseKey, out var reverse)) continue;
             if (!d.Unit.Equals(reverse.Unit, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"coordinate.frameTree conflicting reverse edges {key} (edge {entry.Index}, unit {d.Unit}) and {reverseKey} (edge {reverseEntry.Index}, unit {reverse.Unit}); reverse edges must be inverses and share a unit.");
-            var forward=VisionTransform2DMath.Rigid(d.SourceFrame,d.TargetFrame,d.Unit,d.X,d.Y,d.AngleDeg);
-            var backward=VisionTransform2DMath.Rigid(reverse.SourceFrame,reverse.TargetFrame,reverse.Unit,reverse.X,reverse.Y,reverse.AngleDeg);
-            var composed=VisionTransform2DMath.Compose(forward,backward);
-            var scale=Math.Max(1,Math.Max(Math.Abs(d.X),Math.Abs(d.Y)));
-            var tolerance=1e-9*scale;
-            var identity=Math.Abs(composed.H00-1)<=1e-9 && Math.Abs(composed.H01)<=1e-9 && Math.Abs(composed.H11-1)<=1e-9
-                && Math.Abs(composed.H10)<=1e-9 && Math.Abs(composed.H02)<=tolerance && Math.Abs(composed.H12)<=tolerance;
+                throw new InvalidOperationException($"coordinate.frameTree conflicting reverse edges {key} (edge {d.Index}, unit {d.Unit}) and {reverseKey} (edge {reverse.Index}, unit {reverse.Unit}); reverse edges must be inverses and share a unit.");
+            var forward = VisionTransform2DMath.Rigid(d.SourceFrame, d.TargetFrame, d.Unit, d.X, d.Y, d.AngleDeg);
+            var backward = VisionTransform2DMath.Rigid(reverse.SourceFrame, reverse.TargetFrame, reverse.Unit, reverse.X, reverse.Y, reverse.AngleDeg);
+            var composed = VisionTransform2DMath.Compose(forward, backward);
+            var closureResidual = Math.Max(Math.Abs(composed.H00 - 1), Math.Max(Math.Abs(composed.H01), Math.Max(Math.Abs(composed.H10), Math.Max(Math.Abs(composed.H11 - 1), Math.Max(Math.Abs(composed.H02), Math.Abs(composed.H12))))));
+            if (closureResidual > maxReverseClosureResidual) maxReverseClosureResidual = closureResidual;
+            var scale = Math.Max(1, Math.Max(Math.Abs(d.X), Math.Abs(d.Y)));
+            var tolerance = 1e-9 * scale;
+            var identity = Math.Abs(composed.H00 - 1) <= 1e-9 && Math.Abs(composed.H01) <= 1e-9 && Math.Abs(composed.H11 - 1) <= 1e-9
+                && Math.Abs(composed.H10) <= 1e-9 && Math.Abs(composed.H02) <= tolerance && Math.Abs(composed.H12) <= tolerance;
             if (!identity)
-                throw new InvalidOperationException($"coordinate.frameTree conflicting reverse edges {key} (edge {entry.Index}) and {reverseKey} (edge {reverseEntry.Index}); they are not inverses (residual translation {composed.H02:0.####},{composed.H12:0.####} {d.Unit}).");
+                throw new InvalidOperationException($"coordinate.frameTree conflicting reverse edges {key} (edge {d.Index}) and {reverseKey} (edge {reverse.Index}); they are not inverses (residual translation {composed.H02:0.####},{composed.H12:0.####} {d.Unit}).");
         }
-        var transforms=edges.Values.Select(x=>VisionTransform2DMath.Rigid(x.Definition.SourceFrame,x.Definition.TargetFrame,x.Definition.Unit,x.Definition.X,x.Definition.Y,x.Definition.AngleDeg)).ToArray();
-        foreach (var t in transforms) CoordinateValidation.ValidateTransform(t,"frameTree transform");
-        var tree=new VisionFrameTree2D(transforms);
-        var frames=transforms.SelectMany(x=>new[]{x.SourceFrame,x.TargetFrame}).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
-        var framesJson=JsonSerializer.Serialize(frames);
-        var diag=CoordinateValidation.Diagnostics(Type,("schemaVersion",schemaVersion),("duplicateEdgesRemoved",defs.Count-transforms.Length),("transformCount",transforms.Length),("frameCount",frames.Length),("frames",frames));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"tree",VisionValue.FrameTree(tree)},{"transformCount",VisionValue.Integer(transforms.Length)},{"frameCount",VisionValue.Integer(frames.Length)},{"frames",VisionValue.String(framesJson)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"schemaVersion",schemaVersion},{"transforms",transforms.Length},{"frames",frames},{"diagnostics",diag}}));
+        var deduped = edges.Values
+            .OrderBy(x => x.SourceFrame, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.TargetFrame, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.Index)
+            .ToArray();
+        var transforms = deduped.Select(x => VisionTransform2DMath.Rigid(x.SourceFrame, x.TargetFrame, x.Unit, x.X, x.Y, x.AngleDeg)).ToArray();
+        foreach (var t in transforms) CoordinateValidation.ValidateTransform(t, "frameTree transform");
+        var tree = new VisionFrameTree2D(transforms);
+        var frames = transforms.SelectMany(x => new[] { x.SourceFrame, x.TargetFrame }).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+
+        // Parent-child validation: sourceFrame is the child, targetFrame is its parent. Exactly one parent per frame.
+        var parentOf = new Dictionary<string, FrameEdge>(StringComparer.OrdinalIgnoreCase);
+        foreach (var edge in deduped)
+        {
+            if (edge.SourceFrame.Equals(edge.TargetFrame, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"coordinate.frameTree.cycleDetected: closed loop detected: {edge.SourceFrame} -> {edge.SourceFrame} (self-parent edge {edge.Index}); a frame cannot be its own parent.");
+            if (parentOf.TryGetValue(edge.SourceFrame, out var existingParent) && !existingParent.TargetFrame.Equals(edge.TargetFrame, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"coordinate.frameTree.multipleParents: frame '{edge.SourceFrame}' has multiple parents: '{existingParent.TargetFrame}' (edge {existingParent.Index}) and '{edge.TargetFrame}' (edge {edge.Index}). A frame tree requires exactly one parent per frame.");
+            parentOf[edge.SourceFrame] = edge;
+        }
+        // Cycle detection: follow parent pointers; a repeated frame is a closed loop (including A->B->A reverse pairs).
+        var visitState = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var start in frames)
+        {
+            if (visitState.GetValueOrDefault(start) == 2) continue;
+            var chain = new List<string>();
+            var positions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var current = start;
+            while (true)
+            {
+                if (positions.TryGetValue(current, out var cycleStart))
+                {
+                    var cycle = new List<string>();
+                    for (var index = cycleStart; index < chain.Count; index++) cycle.Add(chain[index]);
+                    cycle.Add(current);
+                    throw new InvalidOperationException(
+                        $"coordinate.frameTree.cycleDetected: closed loop detected: {string.Join(" -> ", cycle)}. Coordinate frame trees must be acyclic; reverse-edge pairs also form a closed loop. Remove the redundant edge.");
+                }
+                if (visitState.GetValueOrDefault(current) == 2) break;
+                positions[current] = chain.Count;
+                chain.Add(current);
+                visitState[current] = 1;
+                if (!parentOf.TryGetValue(current, out var parentEdge)) break;
+                current = parentEdge.TargetFrame;
+            }
+            foreach (var visited in chain) visitState[visited] = 2;
+        }
+        var roots = frames.Where(frame => !parentOf.ContainsKey(frame)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (roots.Length == 0)
+            throw new InvalidOperationException("coordinate.frameTree.cycleDetected: closed loop detected: every frame has a parent, so no root frame exists.");
+        var allowMultipleRoots = node.GetBool("allowMultipleRoots", false);
+        if (roots.Length > 1 && !allowMultipleRoots)
+            throw new InvalidOperationException(
+                $"coordinate.frameTree.multipleRoots: multiple root frames detected: {string.Join(", ", roots)}. A frame tree must have exactly one root; connect the components or set allowMultipleRoots=true for an intentional forest.");
+
+        var frameTreeVersion = node.GetString("frameTreeVersion", "1").Trim();
+        if (frameTreeVersion.Length == 0)
+            throw new InvalidOperationException("coordinate.frameTree.frameTreeVersionRequired: frameTreeVersion must be non-empty.");
+        if (frameTreeVersion.Length > 128)
+            throw new InvalidOperationException("coordinate.frameTree.frameTreeVersionTooLong: frameTreeVersion must be at most 128 characters.");
+        var timestamp = CoordinateLiteral.ReadTimestamp(node, Type);
+        var asOf = ParseOptionalUtc(node.GetString("asOf", ""), "coordinate.frameTree asOf");
+        var validityChecked = asOf is not null;
+        if (asOf is { } evaluationTime)
+        {
+            var invalidDetails = new List<string>();
+            var anyExpired = false;
+            var anyFuture = false;
+            foreach (var edge in deduped)
+            {
+                if (edge.ValidFrom is { } from && evaluationTime < from)
+                {
+                    anyFuture = true;
+                    invalidDetails.Add($"edge {edge.Index} ({edge.SourceFrame}->{edge.TargetFrame}) not yet valid until {FormatUtc(from)}");
+                }
+                if (edge.ValidUntil is { } until && evaluationTime > until)
+                {
+                    anyExpired = true;
+                    invalidDetails.Add($"edge {edge.Index} ({edge.SourceFrame}->{edge.TargetFrame}) expired at {FormatUtc(until)}");
+                }
+            }
+            if (invalidDetails.Count > 0)
+            {
+                var token = anyExpired ? "transformExpired" : "transformNotYetValid";
+                var kind = anyExpired && anyFuture ? "expired or not yet valid" : anyExpired ? "expired" : "not yet valid";
+                throw new InvalidOperationException(
+                    $"coordinate.frameTree.{token}: {invalidDetails.Count} transform(s) are {kind} at asOf {FormatUtc(evaluationTime)}: {string.Join("; ", invalidDetails)}.");
+            }
+        }
+        var staticTransformCount = deduped.Count(e => e.TransformKind == "static");
+        var dynamicTransformCount = deduped.Count(e => e.TransformKind == "dynamic");
+        var hasDynamicTransforms = dynamicTransformCount > 0;
+        var childrenMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var frame in frames) childrenMap[frame] = [];
+        foreach (var edge in deduped) childrenMap[edge.TargetFrame].Add(edge.SourceFrame);
+        foreach (var list in childrenMap.Values) list.Sort(StringComparer.OrdinalIgnoreCase);
+        var depths = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var breadthFirst = new Queue<string>();
+        foreach (var root in roots) { depths[root] = 0; breadthFirst.Enqueue(root); }
+        while (breadthFirst.Count > 0)
+        {
+            var current = breadthFirst.Dequeue();
+            foreach (var child in childrenMap[current])
+            {
+                if (depths.ContainsKey(child)) continue;
+                depths[child] = depths[current] + 1;
+                breadthFirst.Enqueue(child);
+            }
+        }
+        foreach (var frame in frames) if (!depths.ContainsKey(frame)) depths[frame] = 0;
+        var visualizationNodes = frames
+            .OrderBy(frame => depths[frame]).ThenBy(frame => frame, StringComparer.OrdinalIgnoreCase)
+            .Select(frame =>
+            {
+                parentOf.TryGetValue(frame, out var incoming);
+                return new
+                {
+                    name = frame,
+                    parent = incoming?.TargetFrame,
+                    depth = depths[frame],
+                    children = childrenMap[frame].ToArray(),
+                    incomingTransformKind = incoming?.TransformKind,
+                    validFrom = FormatUtcOrNull(incoming?.ValidFrom),
+                    validUntil = FormatUtcOrNull(incoming?.ValidUntil)
+                };
+            }).ToArray();
+        var visualizationJson = JsonSerializer.Serialize(new
+        {
+            format = "frame-tree-visualization/v1",
+            roots,
+            rootCount = roots.Length,
+            nodes = visualizationNodes,
+            edges = deduped.Select(edge => new
+            {
+                sourceFrame = edge.SourceFrame,
+                targetFrame = edge.TargetFrame,
+                direction = "source->target (child->parent)",
+                transformKind = edge.TransformKind,
+                validFrom = FormatUtcOrNull(edge.ValidFrom),
+                validUntil = FormatUtcOrNull(edge.ValidUntil),
+                label = $"{edge.SourceFrame} -> {edge.TargetFrame} ({edge.TransformKind})"
+            }).ToArray()
+        });
+        var deletionImpactJson = JsonSerializer.Serialize(frames.Select(frame =>
+        {
+            var remainingFrames = frames.Where(other => !other.Equals(frame, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var remainingEdges = deduped.Where(edge => !edge.SourceFrame.Equals(frame, StringComparison.OrdinalIgnoreCase)
+                && !edge.TargetFrame.Equals(frame, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var removedTransforms = deduped.Where(edge => edge.SourceFrame.Equals(frame, StringComparison.OrdinalIgnoreCase)
+                || edge.TargetFrame.Equals(frame, StringComparison.OrdinalIgnoreCase))
+                .Select(edge => $"{edge.SourceFrame} -> {edge.TargetFrame}").ToArray();
+            var survivingRoots = roots.Where(root => !root.Equals(frame, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var adjacency = remainingFrames.ToDictionary(f => f, _ => new List<string>(), StringComparer.OrdinalIgnoreCase);
+            foreach (var edge in remainingEdges)
+            {
+                if (!adjacency.ContainsKey(edge.SourceFrame) || !adjacency.ContainsKey(edge.TargetFrame)) continue;
+                adjacency[edge.SourceFrame].Add(edge.TargetFrame);
+                adjacency[edge.TargetFrame].Add(edge.SourceFrame);
+            }
+            var reached = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var frontier = new Queue<string>();
+            foreach (var root in survivingRoots) if (reached.Add(root)) frontier.Enqueue(root);
+            while (frontier.Count > 0)
+            {
+                var current = frontier.Dequeue();
+                if (!adjacency.TryGetValue(current, out var neighbors)) continue;
+                foreach (var neighbor in neighbors) if (reached.Add(neighbor)) frontier.Enqueue(neighbor);
+            }
+            var detachedFrames = remainingFrames.Where(other => !reached.Contains(other)).ToArray();
+            return new
+            {
+                frame,
+                removedTransformCount = removedTransforms.Length,
+                removedTransforms,
+                survivingRoots,
+                detachedFrameCount = detachedFrames.Length,
+                detachedFrames
+            };
+        }).ToArray());
+        var snapshotJson = JsonSerializer.Serialize(new
+        {
+            snapshotSchemaVersion = 1,
+            inputSchemaVersion = schemaVersion,
+            frameTreeVersion,
+            timestamp = FormatUtc(timestamp),
+            hashAlgorithm = "SHA-256",
+            roots,
+            rootCount = roots.Length,
+            staticTransformCount,
+            dynamicTransformCount,
+            hasDynamicTransforms,
+            frames,
+            transforms = deduped.Select(edge => new
+            {
+                sourceFrame = edge.SourceFrame,
+                targetFrame = edge.TargetFrame,
+                unit = edge.Unit.ToLowerInvariant(),
+                x = NormalizeZero(edge.X),
+                y = NormalizeZero(edge.Y),
+                angleDeg = NormalizeZero(VisionTransform2D.NormalizeAngleDeg(edge.AngleDeg)),
+                transformKind = edge.TransformKind,
+                validFrom = FormatUtcOrNull(edge.ValidFrom),
+                validUntil = FormatUtcOrNull(edge.ValidUntil)
+            }).ToArray()
+        });
+        var treeHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshotJson))).ToLowerInvariant();
+        var framesJson = JsonSerializer.Serialize(frames);
+        var rootsJson = JsonSerializer.Serialize(roots);
+        var duplicatesRemoved = defs.Count - deduped.Length;
+        var units = transforms.Select(t => t.TargetUnit).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var maxConditionNumber = transforms.Max(t => CoordinateValidation.ConditionNumber(t));
+        var diag = CoordinateValidation.Diagnostics(Type,
+            ("schemaVersion", schemaVersion), ("frameTreeVersion", frameTreeVersion), ("timestamp", FormatUtc(timestamp)), ("asOf", FormatUtc(asOf)),
+            ("duplicateEdgesRemoved", duplicatesRemoved), ("transformCount", transforms.Length), ("frameCount", frames.Length),
+            ("frames", frames), ("roots", roots), ("rootCount", roots.Length),
+            ("staticTransformCount", staticTransformCount), ("dynamicTransformCount", dynamicTransformCount), ("hasDynamicTransforms", hasDynamicTransforms),
+            ("validityChecked", validityChecked), ("units", units), ("maxConditionNumber", maxConditionNumber),
+            ("maxReverseClosureResidual", maxReverseClosureResidual), ("cycleCheck", "acyclic"),
+            ("parentPolicy", "sourceFrame child -> targetFrame parent; exactly one parent per non-root frame"), ("treeHash", treeHash));
+        var envelope = new CoordinateEnvelope
+        {
+            Unit = units.Length == 1 ? units[0] : "mixed", TransformPath = string.Empty,
+            ConditionNumber = maxConditionNumber, Residual = maxReverseClosureResidual,
+            Warnings = CoordinateWarnings.Collect((duplicatesRemoved > 0, CoordinateWarnings.DuplicateEdgesRemoved),
+                (roots.Length > 1, "multiple-roots"))
+        };
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["tree"] = VisionValue.FrameTree(tree),
+            ["transformCount"] = VisionValue.Integer(transforms.Length),
+            ["frameCount"] = VisionValue.Integer(frames.Length),
+            ["frames"] = VisionValue.String(framesJson),
+            ["roots"] = VisionValue.String(rootsJson),
+            ["rootCount"] = VisionValue.Integer(roots.Length),
+            ["frameTreeVersion"] = VisionValue.String(frameTreeVersion),
+            ["timestamp"] = VisionValue.String(FormatUtc(timestamp)),
+            ["asOf"] = VisionValue.String(FormatUtc(asOf)),
+            ["staticTransformCount"] = VisionValue.Integer(staticTransformCount),
+            ["dynamicTransformCount"] = VisionValue.Integer(dynamicTransformCount),
+            ["hasDynamicTransforms"] = VisionValue.Boolean(hasDynamicTransforms),
+            ["validityChecked"] = VisionValue.Boolean(validityChecked),
+            ["snapshotJson"] = VisionValue.String(snapshotJson),
+            ["treeHash"] = VisionValue.String(treeHash),
+            ["visualizationJson"] = VisionValue.String(visualizationJson),
+            ["deletionImpactJson"] = VisionValue.String(deletionImpactJson),
+            ["diagnostics"] = VisionValue.String(diag)
+        };
+        var summary = new Dictionary<string, object?>
+        {
+            ["schemaVersion"] = schemaVersion, ["frameTreeVersion"] = frameTreeVersion, ["transforms"] = transforms.Length,
+            ["frames"] = frames, ["roots"] = roots, ["staticTransformCount"] = staticTransformCount,
+            ["dynamicTransformCount"] = dynamicTransformCount, ["validityChecked"] = validityChecked,
+            ["treeHash"] = treeHash, ["diagnostics"] = diag
+        };
+        return ValueTask.FromResult(CoordinateNodeDiagnostics.Finish(Type, new NodeExecutorResult(outputs, summary), envelope));
     }
+
+    private static string? ReadOptionalString(JsonElement edge, string name, int index)
+    {
+        foreach (var property in edge.EnumerateObject())
+        {
+            if (!property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (property.Value.ValueKind == JsonValueKind.Null) return null;
+            if (property.Value.ValueKind != JsonValueKind.String)
+                throw new InvalidOperationException($"coordinate.frameTree transformsJson edge {index} field '{name}' must be a string.");
+            return property.Value.GetString();
+        }
+        return null;
+    }
+
+    internal static DateTimeOffset? ParseOptionalUtc(string? text, string label)
+    {
+        var trimmed = (text ?? string.Empty).Trim();
+        if (trimmed.Length == 0) return null;
+        if (!DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out var parsed))
+            throw new InvalidOperationException($"{label} timestamp '{trimmed}' is not a valid ISO-8601 timestamp.");
+        if (parsed.Offset != TimeSpan.Zero)
+            throw new InvalidOperationException($"{label} timestamp must be UTC (Z or +00:00); got '{trimmed}'.");
+        return parsed.ToUniversalTime();
+    }
+
+    internal static string FormatUtc(DateTimeOffset? value)
+        => value is null ? string.Empty : value.Value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+
+    internal static string? FormatUtcOrNull(DateTimeOffset? value)
+        => value is null ? null : value.Value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+
+    private static double NormalizeZero(double value) => value == 0 ? 0 : value;
 
     private static (long Line, long Position) GetArrayElementLocation(string json, int elementIndex)
     {
@@ -244,9 +451,13 @@ public sealed class ResolveFrameTransformNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
+        return CoordinateNodeDiagnostics.Guard(Type, () => ExecuteCore(context, node, cancellationToken));
+    }
+
+    private ValueTask<NodeExecutorResult> ExecuteCore(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
 var tree=context.Require<VisionFrameTree2D>("tree");
         var source=CoordinateValidation.RequireFrame(node.GetString("sourceFrame","Workpiece"),"sourceFrame");
         var target=CoordinateValidation.RequireFrame(node.GetString("targetFrame","RobotBase"),"targetFrame");
@@ -259,7 +470,13 @@ var tree=context.Require<VisionFrameTree2D>("tree");
         var det=CoordinateValidation.ValidateTransform(result.Transform,"resolved transform");
         var path=string.Join(" -> ",result.Path);
         var diag=CoordinateValidation.Diagnostics(Type,("hopCount",Math.Max(0,result.Path.Count-1)),("determinant",det),("path",path),("candidatePaths",result.CandidatePaths),("selectionRule","lexicographically smallest equal-length path"),("unit",result.Transform.TargetUnit));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(result.Transform)},{"path",VisionValue.String(path)},{"hopCount",VisionValue.Integer(Math.Max(0,result.Path.Count-1))},{"sourceFrame",VisionValue.String(source)},{"targetFrame",VisionValue.String(target)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"path",path},{"sourceUnit",result.Transform.SourceUnit},{"targetUnit",result.Transform.TargetUnit},{"diagnostics",diag}}));
+        var envelope = new CoordinateEnvelope
+        {
+            SourceFrame = source, TargetFrame = target, Unit = result.Transform.TargetUnit, TransformPath = path,
+            ConditionNumber = CoordinateValidation.ConditionNumber(result.Transform),
+            Warnings = CoordinateWarnings.Collect((CoordinateValidation.MatrixType(result.Transform) != "rigid", CoordinateWarnings.NonRigidTransform))
+        };
+        return ValueTask.FromResult(CoordinateNodeDiagnostics.Finish(Type, new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(result.Transform)},{"path",VisionValue.String(path)},{"hopCount",VisionValue.Integer(Math.Max(0,result.Path.Count-1))},{"sourceFrame",VisionValue.String(source)},{"targetFrame",VisionValue.String(target)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"path",path},{"sourceUnit",result.Transform.SourceUnit},{"targetUnit",result.Transform.TargetUnit},{"diagnostics",diag}}), envelope));
     }
 }
 public sealed class CoordinatePoseNode : IVisionNodeExecutor
@@ -268,9 +485,13 @@ public sealed class CoordinatePoseNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
+        return CoordinateNodeDiagnostics.Guard(Type, () => ExecuteCore(context, node, cancellationToken));
+    }
+
+    private ValueTask<NodeExecutorResult> ExecuteCore(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
         var rawTheta = context.TryGetValue("thetaDeg", out _) ? context.RequireNumber("thetaDeg") : node.GetDouble("thetaDeg", 0);
         CoordinateValidation.RequireFinite(rawTheta, "thetaDeg");
         var literal = CoordinateLiteral.Pose(context, node, 500, 200, 0, "RobotBase");
@@ -288,12 +509,120 @@ public sealed class CoordinatePoseNode : IVisionNodeExecutor
         if (frameValidation == "unverified" && node.GetBool("requireVerifiedFrame", false))
             throw new InvalidOperationException(
                 $"coordinate.pose frame '{pose.Frame}' is unverified because no frame tree is connected; connect a tree or disable requireVerifiedFrame.");
-        var diag = CoordinateValidation.Diagnostics(Type, ("x", pose.X), ("y", pose.Y), ("thetaDeg", rawTheta), ("normalizedThetaDeg", pose.ThetaDeg), ("frame", pose.Frame), ("unit", pose.Unit), ("frameValidation",frameValidation),("sources",CoordinateLiteral.Sources(context,"x","y","thetaDeg")),("angleInterval","(-180,180]"),("timestamp",pose.Timestamp?.ToString("o") ?? ""),("valid",pose.Valid),("frameContractDefined",metadata.FrameContract is not null));
+        var poseSource = CoordinateLiteral.PoseSource(context, node, Type);
+
+        // 2D pose matrices are explicit row-major flat arrays with the same active/column-vector
+        // convention as the 3D node, so pose -> transform conversions cannot flip rotation direction silently.
+        var radians = pose.ThetaDeg * Math.PI / 180.0;
+        var cos = Math.Cos(radians);
+        var sin = Math.Sin(radians);
+        var rotationMatrixJson = JsonSerializer.Serialize(new[] { cos, -sin, sin, cos });
+        var homogeneousMatrixJson = JsonSerializer.Serialize(new[] { cos, -sin, pose.X, sin, cos, pose.Y, 0d, 0d, 1d });
+        const string rotationConvention = "active; column-vector; R = [[cos,-sin],[sin,cos]] maps local pose axes to frame axes";
+        const string matrixLayout = "row-major flat";
+
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["pose"] = VisionValue.CoordinatePose(pose),
+            ["x"] = VisionValue.Double(pose.X),
+            ["y"] = VisionValue.Double(pose.Y),
+            ["thetaDeg"] = VisionValue.Double(pose.ThetaDeg),
+            ["frame"] = VisionValue.String(pose.Frame),
+            ["unit"] = VisionValue.String(pose.Unit),
+            ["frameValidation"] = VisionValue.String(frameValidation),
+            ["angleUnit"] = VisionValue.String("deg"),
+            ["rotationMatrixJson"] = VisionValue.String(rotationMatrixJson),
+            ["homogeneousMatrixJson"] = VisionValue.String(homogeneousMatrixJson),
+            ["poseSource"] = VisionValue.String(poseSource),
+            ["coordinateJson"] = VisionValue.String(pose.ToUnified().ToJson()),
+            ["frameContractJson"] = VisionValue.String(metadata.FrameContract?.ToJson() ?? ""),
+            ["diagnostics"] = VisionValue.String("")
+        };
+        var diagnosticFields = new List<(string Key, object? Value)>
+        {
+            ("x", pose.X), ("y", pose.Y), ("thetaDeg", rawTheta), ("normalizedThetaDeg", pose.ThetaDeg),
+            ("frame", pose.Frame), ("unit", pose.Unit), ("frameValidation", frameValidation),
+            ("poseType", "Pose2D"), ("poseSource", poseSource),
+            ("sources", CoordinateLiteral.Sources(context, "x", "y", "thetaDeg", "poseSource")),
+            ("angleUnit", "deg"), ("angleInterval", "(-180,180]"),
+            ("rotationConvention", rotationConvention), ("matrixLayout", matrixLayout),
+            ("timestamp", pose.Timestamp?.ToString("o") ?? ""), ("valid", pose.Valid),
+            ("frameContractDefined", metadata.FrameContract is not null)
+        };
+        if (context.TryGetValue("referencePose", out var referenceValue))
+        {
+            var reference = CoordinateValidation.RequireFinitePose(
+                referenceValue.Require<VisionCoordinatePose2D>("referencePose"), "referencePose");
+            var mismatches = new List<string>();
+            if (!string.Equals(reference.Frame, pose.Frame, StringComparison.OrdinalIgnoreCase)) mismatches.Add("frame");
+            if (!string.Equals(reference.Unit, pose.Unit, StringComparison.OrdinalIgnoreCase)) mismatches.Add("unit");
+            if (mismatches.Count > 0)
+                throw new InvalidOperationException(
+                    $"coordinate.pose.referenceMismatch mismatch ({string.Join(",", mismatches)}): reference frame='{reference.Frame}' unit='{reference.Unit}' differs from pose frame='{pose.Frame}' unit='{pose.Unit}'. Automatic conversion is not allowed.");
+            var positionErrorX = pose.X - reference.X;
+            var positionErrorY = pose.Y - reference.Y;
+            var positionError = double.Hypot(positionErrorX, positionErrorY);
+            var signedAngleErrorDeg = VisionTransform2D.NormalizeAngleDeg(pose.ThetaDeg - reference.ThetaDeg);
+            var angleErrorDeg = Math.Abs(signedAngleErrorDeg);
+            if (!double.IsFinite(positionError) || !double.IsFinite(angleErrorDeg))
+                throw new InvalidOperationException("coordinate.pose produced a non-finite position or angle error.");
+            outputs["positionError"] = VisionValue.Double(positionError);
+            outputs["positionErrorX"] = VisionValue.Double(positionErrorX);
+            outputs["positionErrorY"] = VisionValue.Double(positionErrorY);
+            outputs["angleErrorDeg"] = VisionValue.Double(angleErrorDeg);
+            outputs["signedAngleErrorDeg"] = VisionValue.Double(signedAngleErrorDeg);
+            diagnosticFields.AddRange([
+                ("referenceProvided", true),
+                ("referenceX", reference.X), ("referenceY", reference.Y), ("referenceThetaDeg", reference.ThetaDeg),
+                ("positionErrorX", positionErrorX), ("positionErrorY", positionErrorY), ("positionError", positionError),
+                ("angleErrorDeg", angleErrorDeg), ("signedAngleErrorDeg", signedAngleErrorDeg),
+                ("positionErrorConvention", "pose - reference"),
+                ("angleErrorConvention", "pose - reference wrapped to (-180,180]; angleErrorDeg is |signedAngleErrorDeg|")
+            ]);
+        }
+        else
+        {
+            diagnosticFields.Add(("referenceProvided", false));
+        }
+        var diag = CoordinateValidation.Diagnostics(Type, [.. diagnosticFields]);
+        outputs["diagnostics"] = VisionValue.String(diag);
         var coordinateJson = pose.ToUnified().ToJson();
         var frameContractJson = metadata.FrameContract?.ToJson() ?? "";
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue> { ["pose"] = VisionValue.CoordinatePose(pose), ["x"] = VisionValue.Double(pose.X), ["y"] = VisionValue.Double(pose.Y), ["thetaDeg"] = VisionValue.Double(pose.ThetaDeg), ["frame"] = VisionValue.String(pose.Frame), ["unit"] = VisionValue.String(pose.Unit), ["frameValidation"] = VisionValue.String(frameValidation), ["coordinateJson"] = VisionValue.String(coordinateJson), ["frameContractJson"] = VisionValue.String(frameContractJson), ["diagnostics"] = VisionValue.String(diag) },
-            new Dictionary<string, object?> { ["pose"] = $"X={pose.X:0.###}, Y={pose.Y:0.###}, R={pose.ThetaDeg:0.###}", ["frame"] = pose.Frame, ["unit"] = pose.Unit, ["frameValidation"] = frameValidation, ["coordinateJson"] = coordinateJson, ["frameContractJson"] = frameContractJson, ["diagnostics"] = diag }));
+        var provenanceJson = JsonSerializer.Serialize(new
+        {
+            poseType = "Pose2D",
+            poseSource,
+            nodeId = node.Id,
+            nodeType = Type,
+            frame = pose.Frame,
+            unit = pose.Unit,
+            frameValidation,
+            angleUnit = "deg",
+            angleRange = "(-180,180]",
+            rotationConvention,
+            matrixLayout,
+            inputSources = CoordinateLiteral.Sources(context, "x", "y", "thetaDeg", "poseSource"),
+            timestamp = pose.Timestamp?.ToString("o") ?? "",
+            valid = pose.Valid
+        });
+        outputs["provenanceJson"] = VisionValue.String(provenanceJson);
+        var summary = new Dictionary<string, object?>
+        {
+            ["pose"] = $"X={pose.X:0.###}, Y={pose.Y:0.###}, R={pose.ThetaDeg:0.###}",
+            ["frame"] = pose.Frame, ["unit"] = pose.Unit, ["frameValidation"] = frameValidation,
+            ["angleUnit"] = "deg", ["poseSource"] = poseSource,
+            ["coordinateJson"] = coordinateJson, ["frameContractJson"] = frameContractJson,
+            ["provenanceJson"] = provenanceJson, ["diagnostics"] = diag
+        };
+        if (outputs.TryGetValue("positionError", out var positionErrorValue)) summary["positionError"] = positionErrorValue.Value;
+        if (outputs.TryGetValue("angleErrorDeg", out var angleErrorValue)) summary["angleErrorDeg"] = angleErrorValue.Value;
+        var envelope = new CoordinateEnvelope
+        {
+            Valid = pose.Valid, SourceFrame = pose.Frame, TargetFrame = pose.Frame, Unit = pose.Unit, TransformPath = pose.Frame,
+            Warnings = CoordinateWarnings.Collect((frameValidation == "unverified", CoordinateWarnings.UnverifiedFrame),
+                (!pose.Valid, CoordinateWarnings.InvalidCoordinate))
+        };
+        return ValueTask.FromResult(CoordinateNodeDiagnostics.Finish(Type, new NodeExecutorResult(outputs, summary), envelope));
     }
 }
 
@@ -303,9 +632,13 @@ public sealed class PoseToTransformNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
+        return CoordinateNodeDiagnostics.Guard(Type, () => ExecuteCore(context, node, cancellationToken));
+    }
+
+    private ValueTask<NodeExecutorResult> ExecuteCore(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
 var pose=CoordinateValidation.RequireFinitePose(context.Require<VisionCoordinatePose2D>("pose"),"pose");
         CoordinateValidation.RequireMagnitude(pose.X,"pose.x",1e12);
         CoordinateValidation.RequireMagnitude(pose.Y,"pose.y",1e12);
@@ -330,7 +663,14 @@ var pose=CoordinateValidation.RequireFinitePose(context.Require<VisionCoordinate
         }
         var transform=VisionTransform2DMath.Rigid(sourceFrame,pose.Frame,pose.Unit,pose.X,pose.Y,pose.ThetaDeg); var det=CoordinateValidation.ValidateTransform(transform,"pose transform");
         var diag=CoordinateValidation.Diagnostics(Type,("x",pose.X),("y",pose.Y),("thetaDeg",pose.ThetaDeg),("determinant",det),("sourceFrame",sourceFrame),("targetFrame",pose.Frame),("unit",pose.Unit),("frameValidation",frameValidation),("direction",$"{sourceFrame} -> {pose.Frame}"),("semantics","pose is expressed in its parent target frame"),("unitContract","pose unit reused without conversion"));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(transform)},{"x",VisionValue.Double(pose.X)},{"y",VisionValue.Double(pose.Y)},{"thetaDeg",VisionValue.Double(pose.ThetaDeg)},{"sourceFrame",VisionValue.String(sourceFrame)},{"targetFrame",VisionValue.String(pose.Frame)},{"unit",VisionValue.String(pose.Unit)},{"frameValidation",VisionValue.String(frameValidation)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"transform",$"{sourceFrame} -> {pose.Frame}"},{"x",pose.X},{"y",pose.Y},{"angleDeg",pose.ThetaDeg},{"unit",pose.Unit},{"frameValidation",frameValidation},{"diagnostics",diag}}));
+        var envelope = new CoordinateEnvelope
+        {
+            Valid = pose.Valid, SourceFrame = sourceFrame, TargetFrame = pose.Frame, Unit = pose.Unit,
+            TransformPath = $"{sourceFrame} -> {pose.Frame}", ConditionNumber = CoordinateValidation.ConditionNumber(transform),
+            Warnings = CoordinateWarnings.Collect((frameValidation == "unverified", CoordinateWarnings.UnverifiedFrame),
+                (!pose.Valid, CoordinateWarnings.InvalidCoordinate))
+        };
+        return ValueTask.FromResult(CoordinateNodeDiagnostics.Finish(Type, new NodeExecutorResult(new Dictionary<string,VisionValue>{{"transform",VisionValue.Transform(transform)},{"x",VisionValue.Double(pose.X)},{"y",VisionValue.Double(pose.Y)},{"thetaDeg",VisionValue.Double(pose.ThetaDeg)},{"sourceFrame",VisionValue.String(sourceFrame)},{"targetFrame",VisionValue.String(pose.Frame)},{"unit",VisionValue.String(pose.Unit)},{"frameValidation",VisionValue.String(frameValidation)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"transform",$"{sourceFrame} -> {pose.Frame}"},{"x",pose.X},{"y",pose.Y},{"angleDeg",pose.ThetaDeg},{"unit",pose.Unit},{"frameValidation",frameValidation},{"diagnostics",diag}}), envelope));
     }
 }
 public sealed class TransformCoordinatePointNode : IVisionNodeExecutor
@@ -339,9 +679,13 @@ public sealed class TransformCoordinatePointNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
+        return CoordinateNodeDiagnostics.Guard(Type, () => ExecuteCore(context, node, cancellationToken));
+    }
+
+    private ValueTask<NodeExecutorResult> ExecuteCore(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
 var point = CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordinatePoint2D>("point"), "point");
         CoordinateValidation.RequireFrame(point.Frame, "point.frame");
         CoordinateValidation.RequireUnit(point.Unit, "point.unit");
@@ -369,7 +713,15 @@ var point = CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordi
             ("targetFrame", transformedPoint.Frame), ("unit", transformedPoint.Unit),
             ("timestamp", transformedPoint.Timestamp?.ToString("o") ?? ""), ("valid", transformedPoint.Valid),
             ("uncertaintyPropagated", point.Uncertainty is not null));
-        return ValueTask.FromResult(new NodeExecutorResult(
+        var envelope = new CoordinateEnvelope
+        {
+            Valid = transformedPoint.Valid, SourceFrame = point.Frame, TargetFrame = transformedPoint.Frame, Unit = transformedPoint.Unit,
+            TransformPath = $"{point.Frame} -> {transformedPoint.Frame}", ConditionNumber = conditionNumber,
+            Warnings = CoordinateWarnings.Collect((!transformedPoint.Valid, CoordinateWarnings.InvalidCoordinate),
+                (CoordinateValidation.MatrixType(transform) != "rigid", CoordinateWarnings.NonRigidTransform))
+        };
+        return ValueTask.FromResult(CoordinateNodeDiagnostics.Finish(Type,
+            new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["point"] = VisionValue.CoordinatePoint(transformedPoint),
@@ -392,7 +744,7 @@ var point = CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordi
                 ["conditionNumber"] = conditionNumber,
                 ["coordinateJson"] = transformedPoint.ToUnified().ToJson(),
                 ["diagnostics"] = diag
-            }));
+            }), envelope));
     }
 }
 public sealed class TransformCoordinatePoseNode : IVisionNodeExecutor
@@ -401,30 +753,13 @@ public sealed class TransformCoordinatePoseNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-var pose=CoordinateValidation.RequireFinitePose(context.Require<VisionCoordinatePose2D>("pose"),"pose");
-        var transform=context.Require<VisionTransform2D>("transform"); var det=CoordinateValidation.ValidateTransform(transform,"transform");
-        var conditionNumber=CoordinateValidation.ConditionNumber(transform);
-        if (!double.IsFinite(conditionNumber) || conditionNumber > 1e12)
-            throw new InvalidOperationException(
-                $"coordinate.transformCoordinatePose condition number {conditionNumber:0.####e0} exceeds 1e12; the local Jacobian is too distorted to orient the pose.");
-        CoordinateValidation.RequireFrameUnitMatch(pose.Frame,pose.Unit,transform.SourceFrame,transform.SourceUnit,"coordinate.transformCoordinatePose");
-        // Metadata-aware apply: preserves timestamp/valid/z and propagates positional uncertainty.
-        var q = CoordinateValidation.RequireFinitePose(VisionTransform2DMath.Apply(transform, pose), "transformed pose");
-        CoordinateValidation.RequireMagnitude(q.X,"transformed pose.x",1e12);
-        CoordinateValidation.RequireMagnitude(q.Y,"transformed pose.y",1e12);
-        var jacobianX=new[]{transform.H00,transform.H10};
-        var jacobianY=new[]{transform.H01,transform.H11};
-        var jacobianXLength=double.Hypot(jacobianX[0],jacobianX[1]);
-        var jacobianYLength=double.Hypot(jacobianY[0],jacobianY[1]);
-        if (!double.IsFinite(jacobianXLength) || jacobianXLength < 1e-12)
-            throw new InvalidOperationException("coordinate.transformCoordinatePose local X-axis Jacobian is degenerate; orientation is undefined.");
-        var matrixType=CoordinateValidation.MatrixType(transform);
-        var diag=CoordinateValidation.Diagnostics(Type,("poseFrame",pose.Frame),("transformSourceFrame",transform.SourceFrame),("poseUnit",pose.Unit),("transformSourceUnit",transform.SourceUnit),("inputThetaDeg",pose.ThetaDeg),("outputX",q.X),("outputY",q.Y),("outputThetaDeg",q.ThetaDeg),("determinant",det),("conditionNumber",conditionNumber),("jacobianX",jacobianX),("jacobianY",jacobianY),("jacobianXLength",jacobianXLength),("jacobianYLength",jacobianYLength),("targetFrame",q.Frame),("unit",q.Unit),("orientationRule","Jacobian local-X-axis mapping"),("angleInterval","(-180,180]"),("transformType",matrixType),("orientationDistorted",matrixType!="rigid"),("timestamp",q.Timestamp?.ToString("o") ?? ""),("valid",q.Valid),("uncertaintyPropagated",pose.Uncertainty is not null));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"pose",VisionValue.CoordinatePose(q)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"thetaDeg",VisionValue.Double(q.ThetaDeg)},{"frame",VisionValue.String(q.Frame)},{"unit",VisionValue.String(q.Unit)},{"conditionNumber",VisionValue.Double(conditionNumber)},{"coordinateJson",VisionValue.String(q.ToUnified().ToJson())},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"pose",$"X={q.X:0.###}, Y={q.Y:0.###}, R={q.ThetaDeg:0.###}"},{"frame",q.Frame},{"unit",q.Unit},{"conditionNumber",conditionNumber},{"coordinateJson",q.ToUnified().ToJson()},{"diagnostics",diag}}));
+        return CoordinateNodeDiagnostics.Guard(Type, () => ExecuteCore(context, node, cancellationToken));
     }
+
+    private ValueTask<NodeExecutorResult> ExecuteCore(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+        => CoordinatePoseTransformImplementation.ExecuteAsync(context, node, cancellationToken);
 }
 public sealed class RobotGuidance2DNode(RobotManager? robots = null) : IVisionNodeExecutor
 {

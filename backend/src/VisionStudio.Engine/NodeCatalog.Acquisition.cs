@@ -175,6 +175,7 @@ public static partial class BuiltInNodeCatalog
             [ExecIn, new("image", VisionDataType.Image), new("roi", VisionDataType.Roi, Required: false)],
             [new("image", VisionDataType.Image), new("threshold", VisionDataType.Double, Required: false),
              new("foregroundRatio", VisionDataType.Double, Required: false), new("warningCount", VisionDataType.Integer, Required: false),
+             new("thresholdStatsJson", VisionDataType.String, Required: false),
              new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double), new("nonZeroCount", VisionDataType.Integer), new("diagnostics", VisionDataType.String), Next],
             [
                 new("mode", "Threshold Mode", "select", "manual", Group: "Mode", Options:

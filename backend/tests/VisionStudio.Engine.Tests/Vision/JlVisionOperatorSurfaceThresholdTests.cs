@@ -85,6 +85,42 @@ public sealed class JlVisionOperatorSurfaceThresholdTests
         foreach (var value in inputs.Values) (value.Value as VisionImage)?.Dispose();
     }
 
+    [Fact]
+    public async Task ThresholdOperator_SupportsRoi_ColorRange_Counts_AndOpenCvComparison()
+    {
+        using var image = GrayImage();
+        var roi = new VisionRoi(VisionRoiType.Rectangle, X: 10, Y: 10, Width: 50, Height: 40);
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["image"] = VisionValue.Image(VisionImage.Own(image.Clone())),
+            ["roi"] = VisionValue.Roi(roi)
+        };
+        var node = new NodeDefinition("n1", "jlvision.threshold", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"threshold","min":150,"max":255,"compareWithOpenCv":true}"""));
+
+        var result = await new JLVisionThresholdNode().ExecuteAsync(new NodeExecutionContext(inputs), node, CancellationToken.None);
+        Assert.Equal(40 * 26L, result.Outputs["area"].Require<long>("area"));
+        Assert.Equal(1L, result.Outputs["regionCount"].Require<long>("regionCount"));
+        Assert.Equal(1L, result.Outputs["connectedComponentCount"].Require<long>("connectedComponentCount"));
+        Assert.Equal("jlvision", result.Outputs["algorithmBackend"].Require<string>("algorithmBackend"));
+        Assert.InRange(result.Outputs["crossPlatformIou"].Require<double>("crossPlatformIou"), 0.99, 1.0);
+        Assert.False(string.IsNullOrWhiteSpace(result.Outputs["crossPlatformDiffJson"].Require<string>("crossPlatformDiffJson")));
+
+        // Color range mode
+        using var bgr = new Mat(32, 32, MatType.CV_8UC3, new Scalar(10, 20, 30));
+        Cv2.Rectangle(bgr, new Rect(4, 4, 8, 8), new Scalar(100, 150, 200), -1);
+        var colorNode = new NodeDefinition("n2", "jlvision.threshold", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"colorMode":"colorRange","min1":90,"max1":110,"min2":140,"max2":160,"min3":190,"max3":210}"""));
+        var colorRes = await new JLVisionThresholdNode().ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(bgr)) }),
+            colorNode, CancellationToken.None);
+        Assert.Equal(64L, colorRes.Outputs["area"].Require<long>("area"));
+        Assert.Equal(1L, colorRes.Outputs["connectedComponentCount"].Require<long>("connectedComponentCount"));
+
+        foreach (var value in inputs.Values) (value.Value as IDisposable)?.Dispose();
+    }
+
     private static Mat GrayImage()
     {
         var image = new Mat(96, 96, MatType.CV_8UC1, Scalar.All(40));

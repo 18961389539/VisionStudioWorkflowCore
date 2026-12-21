@@ -71,7 +71,7 @@ internal static class WhiteBalanceAlgorithms
         var hasMask = mask is not null && !mask.Empty();
         var pixels = (long)source.Rows * source.Cols;
         var samplePixels = PreprocessGapMath.MaskedCount(mask, pixels);
-        var autoEstimate = options.Mode is "grayworld" or "whitepatch";
+        var autoEstimate = options.Mode is "grayworld" or "graycard" or "whitepatch";
         var means = new double[3];
         double[]? referenceMeans = null;
         var inputGains = new double[3];

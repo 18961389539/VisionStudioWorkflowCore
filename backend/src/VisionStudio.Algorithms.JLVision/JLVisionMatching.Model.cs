@@ -42,6 +42,11 @@ internal static partial class JLVisionMatching
 
     private static string ShapeTrainingConfig(NodeDefinition node)
     {
+        return FormattableString.Invariant($"shape-v7|{ShapeTrainingConfigV6(node)[9..]}|{ResolveShapePolarityMode(node)}");
+    }
+
+    private static string ShapeTrainingConfigV6(NodeDefinition node)
+    {
         var clutterRoi = node.GetRoi("clutterRoi");
         var clutterSettings = clutterRoi is null ? "none"
             : FormattableString.Invariant($"{RoiFingerprint(clutterRoi)}:{Math.Clamp(node.GetInt("clutterContrast", node.GetInt("minContrast", 5)), 1, 255)}");
@@ -84,6 +89,11 @@ internal static partial class JLVisionMatching
 
     private static bool IsCompatibleLegacyShapeConfig(NodeDefinition node, string savedConfig)
     {
+        if (savedConfig.StartsWith("shape-v6|", StringComparison.Ordinal)
+            && string.Equals(node.GetString("polarityMode", "auto").Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+            return string.Equals(savedConfig, ShapeTrainingConfigV6(node), StringComparison.Ordinal);
+        if (!string.Equals(node.GetString("polarityMode", "auto").Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+            return false;
         if (savedConfig.StartsWith("shape-v5|", StringComparison.Ordinal)
             && node.GetRoi("clutterRoi") is null)
             return string.Equals(savedConfig, ShapeTrainingConfigV5(node), StringComparison.Ordinal);

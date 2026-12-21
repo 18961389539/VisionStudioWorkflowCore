@@ -32,6 +32,7 @@ internal static class NodeExecutionModeCatalog
         "contour.fromPoints", "contour.toPoints", "contour.convexity", "contour.matchXld",
         // 2026-12-18 Contour 缺口（与 fromPoints/toPoints/convexity/matchXld 对齐）
         "contour.extract", "contour.filter", "contour.properties",
+        "contour.smooth", "contour.close", "contour.segment", "contour.parallel", "contour.clip", "contour.boolean",
         // 2026-12-18 Recognition 纯计算（zxing/opencv/tesseract 只读模型数据；inference.* 的 ONNX 会话另审）
         "color.classify", "recognition.aruco", "recognition.barcode", "recognition.ocr",
         // 2026-12-18 JLVision 算子节点（dxfImport/dxfExport 文件 I/O 除外；worldPlane* 四节点待复核后另批）

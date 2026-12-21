@@ -291,6 +291,16 @@ var sourceImage = context.RequireImage("image");
         if (!double.IsFinite(minArea) || minArea <= 0) throw new InvalidOperationException("measure.rotatedRect minArea must be finite and > 0.");
         var unit = (node.GetString("unit", "px") ?? "px").Trim();
         if (unit.Length is < 1 or > 16) throw new InvalidOperationException("measure.rotatedRect unit must be 1..16 characters.");
+        var deviationTolerancePx = node.GetDouble("deviationTolerancePx", 1.0);
+        if (!double.IsFinite(deviationTolerancePx) || deviationTolerancePx is < 0 or > 1_000_000)
+            throw new InvalidOperationException("measure.rotatedRect deviationTolerancePx must be finite within 0..1000000.");
+        double? previousAngle = null;
+        if (context.TryGetValue("previousAngle", out _))
+        {
+            previousAngle = context.RequireNumber("previousAngle");
+            if (!double.IsFinite(previousAngle.Value))
+                throw new InvalidOperationException("measure.rotatedRect previousAngle must be finite.");
+        }
         // 像素量不能直接当物理尺寸放行；本节点没有标定来源，手填物理单位也不能证明尺度。
         var dimensionalUseAllowed = false;
         var dimensionalUseBlockedReason = string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase)
@@ -342,15 +352,155 @@ var sourceImage = context.RequireImage("image");
         };
 
         var rr = JLVisionOperators.MinAreaRect(best.Contour);
-        var rectangle = new VisionRectangle2D(rr.Center.X, rr.Center.Y, rr.Size.Width, rr.Size.Height, rr.Angle);
-        var points = rr.Points().Select(p => new VisionOverlayPoint(p.X, p.Y)).ToArray();
+        // 统一长边/短边与角度范围：width/length 永远是长边、height/breadth 永远是短边，angle 是长边方向
+        // 归一到 [0,180)。这样旋转跨过 90° 时不会出现宽高互换 + 角度跳 90° 的假跳变。
+        var rawWidth = rr.Size.Width; var rawHeight = rr.Size.Height;
+        var length = Math.Max(rawWidth, rawHeight);
+        var breadth = Math.Min(rawWidth, rawHeight);
+        var longAngle = NormalizeAngle180(rawWidth >= rawHeight ? rr.Angle : rr.Angle + 90);
+        var rectangle = new VisionRectangle2D(rr.Center.X, rr.Center.Y, length, breadth, longAngle);
+        var continuousAngle = longAngle;
+        double? angleDelta = null;
+        if (previousAngle is { } angleReference)
+        {
+            continuousAngle = longAngle + 180d * Math.Round((angleReference - longAngle) / 180d, MidpointRounding.AwayFromZero);
+            angleDelta = continuousAngle - angleReference;
+        }
+        var angleRadians = longAngle * Math.PI / 180;
+        var cosA = Math.Cos(angleRadians); var sinA = Math.Sin(angleRadians);
+        var halfLength = length / 2; var halfBreadth = breadth / 2;
+        VisionPoint2D MapCorner(double lx, double ly) =>
+            new(rr.Center.X + cosA * lx - sinA * ly, rr.Center.Y + sinA * lx + cosA * ly);
+        var corners = new[]
+        {
+            MapCorner(-halfLength, -halfBreadth), MapCorner(halfLength, -halfBreadth),
+            MapCorner(halfLength, halfBreadth), MapCorner(-halfLength, halfBreadth)
+        };
+        var cornersJson = JsonSerializer.Serialize(corners.Select((point, index) => new
+        {
+            index,
+            x = Math.Round(point.X, 6),
+            y = Math.Round(point.Y, 6)
+        }).ToArray());
+        var outerBox = new VisionRectangle2D(
+            (corners.Min(point => point.X) + corners.Max(point => point.X)) / 2,
+            (corners.Min(point => point.Y) + corners.Max(point => point.Y)) / 2,
+            corners.Max(point => point.X) - corners.Min(point => point.X),
+            corners.Max(point => point.Y) - corners.Min(point => point.Y), 0);
+        // 内接框：旋转长宽 L×B 完全包含的中心轴对齐最大矩形（θ 折叠到 [0,90]）。
+        // 约束 c·a + s·b <= L/2 与 s·a + c·b <= B/2（2a×2b 为轴对齐内接框），
+        // 中间角度区最优只压短边约束，靠近 0°/90° 时两条约束同时生效。
+        var foldedAngle = longAngle > 90 ? 180 - longAngle : longAngle;
+        var foldedRadians = foldedAngle * Math.PI / 180;
+        var cosT = Math.Cos(foldedRadians); var sinT = Math.Sin(foldedRadians);
+        double innerWidth, innerHeight;
+        if (breadth <= length * Math.Sin(2 * foldedRadians) + 1e-12 && sinT > 1e-12 && cosT > 1e-12)
+        {
+            innerWidth = breadth / (2 * sinT);
+            innerHeight = breadth / (2 * cosT);
+        }
+        else
+        {
+            var cos2Diff = cosT * cosT - sinT * sinT;
+            if (Math.Abs(cos2Diff) < 1e-12)
+            {
+                innerWidth = breadth / (2 * Math.Sqrt(0.5));
+                innerHeight = innerWidth;
+            }
+            else
+            {
+                innerWidth = (length * cosT - breadth * sinT) / cos2Diff;
+                innerHeight = (breadth * cosT - length * sinT) / cos2Diff;
+            }
+        }
+        var innerBox = new VisionRectangle2D(rr.Center.X, rr.Center.Y,
+            Math.Max(0, innerWidth), Math.Max(0, innerHeight), 0);
+
+        var contourPoints = best.Contour;
+        var deviationSumSquares = 0d;
+        var deviationMax = 0d;
+        var deviationInliers = 0;
+        var edgeOrder = new[] { "top", "right", "bottom", "left" };
+        var edgePoints = edgeOrder.ToDictionary(edge => edge, _ => new List<(double X, double Y)>());
+        var edgeAlong = edgeOrder.ToDictionary(edge => edge, _ => new List<double>());
+        var edgeAssigned = edgeOrder.ToDictionary(edge => edge, _ => 0);
+        for (var index = 0; index < contourPoints.Length; index++)
+        {
+            if ((index & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var point = contourPoints[index];
+            var localDx = point.X - rr.Center.X; var localDy = point.Y - rr.Center.Y;
+            var localX = cosA * localDx + sinA * localDy;
+            var localY = -sinA * localDx + cosA * localDy;
+            var toLeft = Math.Abs(localX + halfLength);
+            var toRight = Math.Abs(localX - halfLength);
+            var toTop = Math.Abs(localY + halfBreadth);
+            var toBottom = Math.Abs(localY - halfBreadth);
+            var deviation = Math.Min(Math.Min(toLeft, toRight), Math.Min(toTop, toBottom));
+            var edge = deviation == toLeft ? "left" : deviation == toRight ? "right" : deviation == toTop ? "top" : "bottom";
+            var along = edge is "left" or "right" ? localY : localX;
+            edgeAlong[edge].Add(along);
+            edgePoints[edge].Add((localX, localY));
+            edgeAssigned[edge]++;
+            deviationSumSquares += deviation * deviation;
+            if (deviation > deviationMax) deviationMax = deviation;
+            if (deviation <= deviationTolerancePx + 1e-9) deviationInliers++;
+        }
+        var contourPointCount = contourPoints.Length;
+        var deviationRms = contourPointCount > 0 ? Math.Sqrt(deviationSumSquares / contourPointCount) : 0;
+        var deviationInlierRatio = contourPointCount > 0 ? deviationInliers / (double)contourPointCount : 0;
+        var rectangleArea = length * breadth;
+        var rectangularity = rectangleArea > 1e-12 ? Math.Clamp(best.Area / rectangleArea, 0, 1) : 0;
+        var edgeCoverage = new Dictionary<string, double>();
+        foreach (var edge in edgeOrder)
+        {
+            var extent = edge is "left" or "right" ? breadth : length;
+            var along = edgeAlong[edge];
+            if (edgeAssigned[edge] == 0 || extent <= 1e-12) { edgeCoverage[edge] = 0; continue; }
+            along.Sort();
+            var low = along[Math.Min(along.Count - 1, (int)Math.Floor((along.Count - 1) * 0.05))];
+            var high = along[Math.Min(along.Count - 1, (int)Math.Ceiling((along.Count - 1) * 0.95))];
+            edgeCoverage[edge] = Math.Clamp((high - low) / extent, 0, 1);
+        }
+        var minCoverage = edgeCoverage.Values.Min();
+        var edgeDirections = new List<Dictionary<string, object?>>();
+        var edgeDirectionDeviationMax = 0d;
+        var validEdgeCount = 0;
+        foreach (var edge in edgeOrder)
+        {
+            var fitted = FitEdgeDirectionDeg(edgePoints[edge]);
+            var expected = edge is "top" or "bottom" ? 0d : 90d;
+            var deviation = fitted is { } fittedAngle ? AxisDeviationDeg(fittedAngle, expected) : 0d;
+            if (fitted.HasValue)
+            {
+                validEdgeCount++;
+                edgeDirectionDeviationMax = Math.Max(edgeDirectionDeviationMax, deviation);
+            }
+            edgeDirections.Add(new Dictionary<string, object?>
+            {
+                ["edge"] = edge,
+                ["pointCount"] = edgePoints[edge].Count,
+                ["valid"] = fitted.HasValue,
+                ["angleDeg"] = fitted is { } angleValue ? Math.Round(angleValue, 6) : null,
+                ["deviationDeg"] = fitted.HasValue ? Math.Round(deviation, 6) : null
+            });
+        }
+        var edgeGeometryValid = validEdgeCount == 4;
+        var directionStability = Math.Clamp(1d - edgeDirectionDeviationMax / 10d, 0, 1)
+            * (validEdgeCount / 4d) * Math.Min(1d, minCoverage / 0.5);
+        var isRectangleLike = rectangularity >= 0.9 && deviationInlierRatio >= 0.9 && edgeGeometryValid;
+        var edgeCoverageJson = JsonSerializer.Serialize(edgeCoverage);
+        var edgeDirectionsJson = JsonSerializer.Serialize(edgeDirections);
+        var overlayPoints = corners.Select(point => new VisionOverlayPoint(point.X, point.Y)).ToArray();
         var overlays = new[]
         {
-            new VisionOverlay("rotated-rect", VisionOverlayType.Polygon, Points: points, Stroke: "#fa8c16", StrokeWidth: 2.5),
+            new VisionOverlay("rotated-rect", VisionOverlayType.Polygon, Points: overlayPoints, Stroke: "#fa8c16", StrokeWidth: 2.5),
             new VisionOverlay("rotated-rect-center", VisionOverlayType.Point, X: rectangle.X, Y: rectangle.Y, Stroke: "#ff4d4f", StrokeWidth: 2),
+            new VisionOverlay("rotated-rect-outer-box", VisionOverlayType.Rectangle, X: outerBox.X, Y: outerBox.Y, Width: outerBox.Width, Height: outerBox.Height, AngleDeg: 0, Stroke: "#8c8c8c", StrokeWidth: 1),
+            new VisionOverlay("rotated-rect-inner-box", VisionOverlayType.Rectangle, X: innerBox.X, Y: innerBox.Y, Width: innerBox.Width, Height: innerBox.Height, AngleDeg: 0, Stroke: "#13c2c2", StrokeWidth: 1),
             new VisionOverlay("rotated-rect-label", VisionOverlayType.Text, Label: $"{rectangle.Width:0.0}×{rectangle.Height:0.0} @{rectangle.AngleDeg:0.0}°", X: rectangle.X + 8, Y: rectangle.Y - 8, Stroke: "#ffc069", StrokeWidth: 1)
         };
 
+        var angleConvention = "image-y-down; angleDeg measured from +X toward +Y (clockwise on screen) along the long side, normalized to [0,180)";
         var rotatedRectOutputs = new Dictionary<string, VisionValue>
             {
                 ["image"] = VisionValue.Image(sourceImage),
@@ -358,10 +508,33 @@ var sourceImage = context.RequireImage("image");
                 ["center"] = VisionValue.Point(new VisionPoint2D(rectangle.X, rectangle.Y)),
                 ["pose"] = VisionValue.Pose(new VisionPose2D(rectangle.X, rectangle.Y, rectangle.AngleDeg)),
                 ["angle"] = VisionValue.Double(rectangle.AngleDeg),
+                ["angleMod180"] = VisionValue.Double(longAngle),
+                ["angleConvention"] = VisionValue.String(angleConvention),
+                ["continuousAngleDeg"] = VisionValue.Double(continuousAngle),
+                ["angleReferenceUsed"] = VisionValue.Boolean(previousAngle.HasValue),
                 ["width"] = VisionValue.Double(rectangle.Width),
                 ["height"] = VisionValue.Double(rectangle.Height),
+                ["length"] = VisionValue.Double(length),
+                ["breadth"] = VisionValue.Double(breadth),
                 ["area"] = VisionValue.Double(best.Area),
-                ["aspectRatio"] = VisionValue.Double(Math.Max(rectangle.Width, rectangle.Height) / Math.Max(1e-9, Math.Min(rectangle.Width, rectangle.Height))),
+                ["aspectRatio"] = VisionValue.Double(breadth > 1e-12 ? length / breadth : 0),
+                ["corners"] = VisionValue.PointList(corners),
+                ["cornersJson"] = VisionValue.String(cornersJson),
+                ["cornerOrder"] = VisionValue.String("clockwise-in-image-coords from local (-length/2,-breadth/2): 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left"),
+                ["outerBox"] = VisionValue.Rectangle(outerBox),
+                ["innerBox"] = VisionValue.Rectangle(innerBox),
+                ["rectangularity"] = VisionValue.Double(rectangularity),
+                ["deviationRms"] = VisionValue.Double(deviationRms),
+                ["deviationMax"] = VisionValue.Double(deviationMax),
+                ["deviationTolerancePx"] = VisionValue.Double(deviationTolerancePx),
+                ["inlierRatio"] = VisionValue.Double(deviationInlierRatio),
+                ["isRectangleLike"] = VisionValue.Boolean(isRectangleLike),
+                ["edgeCoverageJson"] = VisionValue.String(edgeCoverageJson),
+                ["minEdgeCoverage"] = VisionValue.Double(minCoverage),
+                ["edgeDirectionsJson"] = VisionValue.String(edgeDirectionsJson),
+                ["edgeGeometryValid"] = VisionValue.Boolean(edgeGeometryValid),
+                ["edgeDirectionDeviationDeg"] = VisionValue.Double(edgeDirectionDeviationMax),
+                ["directionStability"] = VisionValue.Double(directionStability),
                 ["candidateCount"] = VisionValue.Integer(contours.Length),
                 ["filteredCount"] = VisionValue.Integer(filteredCount),
                 ["selectedIndex"] = VisionValue.Integer(selectedIndex),
@@ -373,8 +546,24 @@ var sourceImage = context.RequireImage("image");
                 ["touchesRoiBoundary"] = VisionValue.Boolean(touchesRoiBoundary),
                 ["roiBoundaryBasis"] = VisionValue.String(roiBoundaryBasis),
                 ["roiTouchReason"] = VisionValue.String(!touchesRoiBoundary ? "none" : "contour-touches-roi-boundary"),
-                ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type, ("width", rectangle.Width), ("height", rectangle.Height), ("angleDeg", rectangle.AngleDeg), ("contourArea", best.Area), ("minArea", minArea), ("candidateContours", contours.Length), ("filteredContours", filteredCount), ("selectedIndex", selectedIndex), ("unit", unit), ("dimensionalUseAllowed", dimensionalUseAllowed), ("dimensionalUseBlockedReason", dimensionalUseBlockedReason), ("roiApplied", roiBounds is not null), ("touchesRoiBoundary", touchesRoiBoundary), ("roiBoundaryDistancePx", double.IsFinite(roiBoundaryDistance) ? roiBoundaryDistance : null)))
+                ["diagnostics"] = VisionValue.String(CoordinateValidation.Diagnostics(Type,
+                    ("width", rectangle.Width), ("height", rectangle.Height), ("length", length), ("breadth", breadth),
+                    ("angleDeg", rectangle.AngleDeg), ("angleMod180", longAngle), ("continuousAngleDeg", continuousAngle),
+                    ("angleReferenceUsed", previousAngle.HasValue), ("angleDeltaDeg", angleDelta),
+                    ("angleConvention", angleConvention), ("contourArea", best.Area), ("minArea", minArea),
+                    ("candidateContours", contours.Length), ("filteredContours", filteredCount), ("selectedIndex", selectedIndex),
+                    ("rectangularity", rectangularity), ("deviationRms", deviationRms), ("deviationMax", deviationMax),
+                    ("deviationTolerancePx", deviationTolerancePx), ("inlierRatio", deviationInlierRatio),
+                    ("isRectangleLike", isRectangleLike), ("minEdgeCoverage", minCoverage),
+                    ("edgeGeometryValid", edgeGeometryValid), ("edgeDirectionDeviationDeg", edgeDirectionDeviationMax),
+                    ("directionStability", directionStability),
+                    ("unit", unit), ("dimensionalUseAllowed", dimensionalUseAllowed),
+                    ("dimensionalUseBlockedReason", dimensionalUseBlockedReason),
+                    ("roiApplied", roiBounds is not null), ("touchesRoiBoundary", touchesRoiBoundary),
+                    ("roiBoundaryDistancePx", double.IsFinite(roiBoundaryDistance) ? roiBoundaryDistance : null)))
             };
+        if (angleDelta is { } angleDeltaValue)
+            rotatedRectOutputs["angleDeltaDeg"] = VisionValue.Double(angleDeltaValue);
         if (double.IsFinite(roiBoundaryDistance))
             rotatedRectOutputs["roiBoundaryDistancePx"] = VisionValue.Double(roiBoundaryDistance);
         return ValueTask.FromResult(new NodeExecutorResult(
@@ -384,7 +573,19 @@ var sourceImage = context.RequireImage("image");
                 ["center"] = $"({rectangle.X:0.0},{rectangle.Y:0.0})",
                 ["width"] = Math.Round(rectangle.Width, 2),
                 ["height"] = Math.Round(rectangle.Height, 2),
+                ["length"] = Math.Round(length, 2),
+                ["breadth"] = Math.Round(breadth, 2),
                 ["angleDeg"] = Math.Round(rectangle.AngleDeg, 2),
+                ["angleMod180"] = Math.Round(longAngle, 2),
+                ["continuousAngleDeg"] = Math.Round(continuousAngle, 2),
+                ["rectangularity"] = Math.Round(rectangularity, 4),
+                ["deviationRms"] = Math.Round(deviationRms, 4),
+                ["deviationMax"] = Math.Round(deviationMax, 4),
+                ["inlierRatio"] = Math.Round(deviationInlierRatio, 4),
+                ["isRectangleLike"] = isRectangleLike,
+                ["minEdgeCoverage"] = Math.Round(minCoverage, 4),
+                ["directionStability"] = Math.Round(directionStability, 4),
+                ["edgeDirectionDeviationDeg"] = Math.Round(edgeDirectionDeviationMax, 4),
                 ["contourArea"] = Math.Round(best.Area, 2),
                 ["candidateCount"] = contours.Length, ["filteredCount"] = filteredCount,
                 ["selectedIndex"] = selectedIndex, ["selectionRule"] = "largestArea",
@@ -394,6 +595,39 @@ var sourceImage = context.RequireImage("image");
                 ["roiBoundaryDistancePx"] = double.IsFinite(roiBoundaryDistance) ? roiBoundaryDistance : null
             },
             overlays));
+    }
+
+    private static double NormalizeAngle180(double angle)
+    {
+        var value = angle % 180;
+        if (value < 0) value += 180;
+        return value;
+    }
+
+    private static double? FitEdgeDirectionDeg(List<(double X, double Y)> points)
+    {
+        if (points.Count < 2) return null;
+        var meanX = 0d; var meanY = 0d;
+        foreach (var point in points) { meanX += point.X; meanY += point.Y; }
+        meanX /= points.Count; meanY /= points.Count;
+        double sxx = 0, syy = 0, sxy = 0;
+        foreach (var point in points)
+        {
+            var dx = point.X - meanX; var dy = point.Y - meanY;
+            sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+        }
+        if (sxx + syy < 1e-12) return null;
+        var angle = 0.5 * Math.Atan2(2 * sxy, sxx - syy) * 180 / Math.PI;
+        return NormalizeAngle180(angle);
+    }
+
+    private static double AxisDeviationDeg(double angleDeg, double expectedDeg)
+    {
+        var difference = angleDeg - expectedDeg;
+        difference %= 180;
+        if (difference > 90) difference -= 180;
+        if (difference <= -90) difference += 180;
+        return Math.Abs(difference);
     }
 
     /// <summary>轮廓点到 ROI 真实边界的距离；圆形/多边形/笔刷不再用轴对齐包络误判触边。</summary>

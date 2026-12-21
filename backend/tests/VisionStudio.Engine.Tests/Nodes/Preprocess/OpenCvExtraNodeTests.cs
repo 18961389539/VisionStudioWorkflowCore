@@ -127,10 +127,10 @@ public sealed class OpenCvExtraNodeTests
     [Fact]
     public async Task Denoise_RejectsWrongDepthChannelModeAndEvenWindow()
     {
-        using var source = new Mat(16, 16, MatType.CV_16UC1, Scalar.All(1));
+        using var source = new Mat(16, 16, MatType.CV_32FC1, Scalar.All(1));
         var depth = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Run(new ImageDenoiseNode(), "image.denoise", Image(source), "{}"));
-        Assert.Contains("8-bit", depth.Message);
+        Assert.Contains("unsupportedBitDepth", depth.Message);
 
         using var color = new Mat(16, 16, MatType.CV_8UC3, Scalar.All(1));
         var mode = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -141,6 +141,33 @@ public sealed class OpenCvExtraNodeTests
         var window = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Run(new ImageDenoiseNode(), "image.denoise", Image(gray), """{"templateWindowSize":8}"""));
         Assert.Contains("odd", window.Message);
+    }
+
+    [Fact]
+    public async Task Denoise_Supports16Bit_AutoStrength_QualityMetrics_AndDefectProtection()
+    {
+        var rng = new Random(42);
+        using var noisy16 = new Mat(32, 32, MatType.CV_16UC1);
+        for (var y = 0; y < 32; y++)
+            for (var x = 0; x < 32; x++)
+            {
+                var baseVal = x < 16 ? 12000 : 48000;
+                noisy16.Set(y, x, (ushort)Math.Clamp(baseVal + rng.Next(-2500, 2501), 0, 65535));
+            }
+
+        var auto16 = await Run(new ImageDenoiseNode(), "image.denoise", Image(noisy16),
+            """{"strengthMode":"auto","templateWindowSize":5,"searchWindowSize":11,"reportQualityDelta":true}""");
+        using var out16 = auto16.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_16U, out16.Mat.Depth());
+        Assert.True(auto16.Outputs["noiseBefore"].Require<double>("noiseBefore") > 0);
+        Assert.True(auto16.Outputs["noiseReduction"].Require<double>("noiseReduction") > 0);
+        Assert.True(auto16.Outputs["edgeRetention"].Require<double>("edgeRetention") > 0.5);
+        Assert.True(auto16.Outputs["detailLoss"].Require<double>("detailLoss") is >= 0 and <= 1);
+
+        // Defect protection fails when strong smoothing exceeds maxDetailLoss
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ImageDenoiseNode(), "image.denoise", Image(noisy16),
+                """{"h":60,"maxDetailLoss":0.01,"defectProtectionPolicy":"fail"}"""));
     }
 
     [Fact]
@@ -272,6 +299,58 @@ public sealed class OpenCvExtraNodeTests
         {
             foreach (var value in depthInputs.Values) (value.Value as IDisposable)?.Dispose();
         }
+    }
+
+    [Fact]
+    public async Task Stitch_Extrinsics_ExposureCompensation_Tiling_OverlapSeamError_AndTimestampCheck()
+    {
+        using var source = StitchSource();
+        using var left = new Mat(source, new Rect(0, 0, 200, 200)).Clone();
+        using var right = new Mat(source, new Rect(100, 0, 200, 200)).Clone();
+        // Make right slightly brighter to exercise exposure/color compensation
+        using var rightBright = new Mat();
+        right.ConvertTo(rightBright, MatType.CV_8UC3, 1.25, 0);
+
+        var extrinsicsJson = "[[[1,0,0],[0,1,0],[0,0,1]],[[1,0,100],[0,1,0],[0,0,1]]]";
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["image1"] = Image(left),
+            ["image2"] = Image(rightBright)
+        };
+        try
+        {
+            var result = await Run(new ImageStitchNode(), "image.stitch", inputs,
+                $$$"""{"registrationMode":"extrinsics","extrinsicsJson":{{{System.Text.Json.JsonSerializer.Serialize(extrinsicsJson)}}},"exposureCompensation":"channels","enableTiling":true,"tileSize":256}""");
+            using var panorama = result.Outputs["image"].Require<VisionImage>("image");
+            using var ovMask = result.Outputs["overlapMask"].Require<VisionImage>("overlapMask");
+            using var seamMask = result.Outputs["seamMask"].Require<VisionImage>("seamMask");
+            Assert.Equal(300, panorama.Width);
+            Assert.Equal(200, panorama.Height);
+            Assert.True(Cv2.CountNonZero(ovMask.Mat) > 0);
+            Assert.True(Cv2.CountNonZero(seamMask.Mat) > 0);
+            Assert.True(result.Outputs["stitchError"].Require<double>("stitchError") >= 0);
+            Assert.Contains("matrix", result.Outputs["stitchMatricesJson"].Require<string>("stitchMatricesJson"));
+            Assert.Contains("overlapRatio", result.Outputs["overlapRegionsJson"].Require<string>("overlapRegionsJson"));
+            Assert.Contains("yEnd", result.Outputs["seamLinesJson"].Require<string>("seamLinesJson"));
+        }
+        finally
+        {
+            foreach (var value in inputs.Values) (value.Value as IDisposable)?.Dispose();
+        }
+
+        // FrameSet timestamp skew check
+        using var badSync = new VisionFrameSet("sync-bad", "host", 2500, false,
+            new Dictionary<string, IVisionImage>
+            {
+                ["cam-left"] = VisionImage.Own(left.Clone()),
+                ["cam-right"] = VisionImage.Own(right.Clone())
+            },
+            new Dictionary<string, VisionFrameSetFrameInfo>());
+        var skewErr = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ImageStitchNode(), "image.stitch",
+                new Dictionary<string, VisionValue> { ["frameSet"] = VisionValue.FrameSet(badSync) },
+                """{"sourceMode":"frameSet","timestampPolicy":"fail","maxTimestampSkewUs":1000}"""));
+        Assert.Contains("timestampSkewExceeded", skewErr.Message);
     }
 
     [Fact]

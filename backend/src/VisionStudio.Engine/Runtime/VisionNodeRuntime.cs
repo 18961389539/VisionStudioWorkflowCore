@@ -739,7 +739,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             VisionDataType.Double or VisionDataType.Integer or VisionDataType.Boolean or VisionDataType.String or
             VisionDataType.Point2D or VisionDataType.Line2D or VisionDataType.Pose2D or VisionDataType.Rectangle2D or
             VisionDataType.Circle or VisionDataType.Transform2D or VisionDataType.CoordinatePoint2D or
-            VisionDataType.CoordinateLine2D or VisionDataType.CoordinatePose2D or VisionDataType.RobotTarget2D or
+            VisionDataType.CoordinateLine2D or VisionDataType.CoordinateLine3D or VisionDataType.CoordinatePose2D or VisionDataType.CoordinatePose3D or VisionDataType.RobotTarget2D or
             VisionDataType.DeviceTagValue or VisionDataType.Measurement or VisionDataType.DetectionList or
             VisionDataType.Contour or VisionDataType.ContourProperties or VisionDataType.Region or VisionDataType.MetrologyResults or
             VisionDataType.StringList or VisionDataType.Table or VisionDataType.Json => value.Value,

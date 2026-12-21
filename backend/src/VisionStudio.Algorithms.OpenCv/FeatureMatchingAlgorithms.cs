@@ -22,8 +22,14 @@ internal static class FeatureMatchingAlgorithms
         double AngleRangeDeg,
         double ScaleMinPercent,
         double ScaleMaxPercent,
+        int PyramidLevels,
+        double MinScore,
         VisionRoi? SceneRoi,
-        VisionRoi? TemplateRoi);
+        VisionRoi? TemplateRoi,
+        int MinFeatures = 0,
+        bool CrossCheck = false,
+        int RansacMaxIterations = 2000,
+        double RansacConfidence = 0.99);
 
     /// <summary>一次匹配的全部标量结果，便于先判定再统一组装输出。</summary>
     internal sealed record MatchOutcome(
@@ -48,11 +54,34 @@ internal static class FeatureMatchingAlgorithms
         VisionRectangle2D BoundingBox,
         double RotatedArea,
         double RotatedPerimeter,
-        IReadOnlyList<VisionPoint2D> Quad)
+        IReadOnlyList<VisionPoint2D> Quad,
+        string DescriptorType = "float32-l2",
+        int CandidateMatchCount = 0,
+        double Repeatability = 0d)
     {
         /// <summary>是否估出了可用变换。false 时下游几何端口整体不输出，避免 NaN 进 JSON。</summary>
         public bool HasGeometry => InlierCount > 0;
     }
+
+    /// <summary>描述子类型标签：SIFT 浮点 L2，ORB/AKAZE 二进制 Hamming。</summary>
+    internal static string DescriptorTypeName(string detector)
+        => detector is "orb" or "akaze" ? "binary-hamming" : "float32-l2";
+
+    /// <summary>检查检测器产出的描述子深度/通道是否与匹配范数一致。</summary>
+    internal static bool MatchesDescriptorType(Mat descriptors, string detector, out string actual)
+    {
+        if (descriptors.Empty())
+        {
+            actual = "empty";
+            return true;
+        }
+        var expectedDepth = detector is "orb" or "akaze" ? MatType.CV_8U : MatType.CV_32F;
+        actual = $"{descriptors.Depth()}-{descriptors.Channels()}ch";
+        return descriptors.Depth() == expectedDepth && descriptors.Channels() == 1;
+    }
+
+    private static NormTypes DescriptorNorm(string detector)
+        => detector is "orb" or "akaze" ? NormTypes.Hamming : NormTypes.L2;
 
     /// <summary>统一转 8 位单通道：8 位彩色走灰度转换，16 位按 1/257 压缩，其余一律拒绝。</summary>
     internal static Mat ToGray8(Mat source, string role)
@@ -96,11 +125,26 @@ internal static class FeatureMatchingAlgorithms
         catch { gray.Dispose(); throw; }
     }
 
-    internal static Feature2D CreateDetector(Options options) => options.Detector == "orb"
-        // ORB：nfeatures / scaleFactor / nlevels / edgeThreshold / firstLevel / WTA_K / score / patchSize / fastThreshold
-        ? ORB.Create(options.MaxFeatures, 1.2f, 8, 31, 0, 2, ORBScoreType.Harris, 31, 20)
+    internal static Feature2D CreateDetector(Options options)
+    {
+        if (options.Detector == "orb")
+        {
+            // ORB：nfeatures / scaleFactor / nlevels / edgeThreshold / firstLevel / WTA_K / score / patchSize / fastThreshold
+            var orbLevels = options.PyramidLevels > 0 ? options.PyramidLevels : 8;
+            return ORB.Create(options.MaxFeatures, 1.2f, orbLevels, 31, 0, 2, ORBScoreType.Harris, 31, 20);
+        }
+        if (options.Detector == "akaze")
+        {
+            // AKAZE：MLDB 二进制描述子（Hamming），阈值按 SIFT 对比度门限等比例映射。
+            var octaves = options.PyramidLevels > 0 ? Math.Clamp(options.PyramidLevels, 1, 8) : 4;
+            var threshold = (float)Math.Clamp(options.ContrastThreshold * 0.025, 0.0001, 0.1);
+            return OpenCvSharp.XFeatures2D.AKAZE.Create(AKAZEDescriptorType.MLDB, 0, 3, threshold,
+                octaves, 4, KAZEDiffusivityType.DiffPmG2);
+        }
         // SIFT：nfeatures / nOctaveLayers / contrastThreshold / edgeThreshold / sigma
-        : SIFT.Create(options.MaxFeatures, 3, options.ContrastThreshold, 10, 1.6);
+        var octaveLayers = options.PyramidLevels > 0 ? Math.Clamp(options.PyramidLevels, 1, 8) : 3;
+        return SIFT.Create(options.MaxFeatures, octaveLayers, options.ContrastThreshold, 10, 1.6);
+    }
 
     internal static void Detect(Feature2D detector, Mat gray, Mat? mask, Mat descriptors,
         out KeyPoint[] keypoints, string role)
@@ -118,41 +162,22 @@ internal static class FeatureMatchingAlgorithms
         KeyPoint[] sceneKeypoints, KeyPoint[] templateKeypoints,
         CancellationToken cancellationToken)
     {
+        var descriptorType = DescriptorTypeName(options.Detector);
         var empty = new MatchOutcome(false, "no-scene-keypoints", 0, 0, 0, 0,
             sceneKeypoints.Length, templateKeypoints.Length, double.NaN, double.NaN, 0, 1, 1, 1,
-            new VisionPoint2D(double.NaN, double.NaN), Identity3x3(), [], [], default, 0, 0, []);
+            new VisionPoint2D(double.NaN, double.NaN), Identity3x3(), [], [], default, 0, 0, [],
+            descriptorType, 0, 0);
 
         if (sceneDescriptors.Empty())
             return empty with { Reason = "feature-insufficient:no-scene-keypoints" };
 
-        // SIFT 是浮点描述子（L2），ORB 是二进制描述子（Hamming）；用错范数会让匹配全废。
-        using DescriptorMatcher matcher = options.Detector == "orb"
-            ? new BFMatcher(NormTypes.Hamming, false)
-            : new BFMatcher(NormTypes.L2, false);
-
-        matcher.Add([templateDescriptors]);
-        cancellationToken.ThrowIfCancellationRequested();
-        // 场景描述子是 query，模板是 train：DMatch.QueryIdx 指场景点，TrainIdx 指模板点。
-        var knn = matcher.KnnMatch(sceneDescriptors, 2, null, false);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var templatePoints = new List<Point2d>(knn.Length);
-        var scenePoints = new List<Point2d>(knn.Length);
-        foreach (var row in knn)
-        {
-            if (row.Length == 0) continue;
-            var best = row[0];
-            if (options.MatchRatio > 0 && row.Length > 1 && best.Distance >= options.MatchRatio * row[1].Distance)
-                continue; // Lowe ratio test：最近邻明显优于次近邻才算可靠
-            if (best.QueryIdx < 0 || best.QueryIdx >= sceneKeypoints.Length) continue;
-            if (best.TrainIdx < 0 || best.TrainIdx >= templateKeypoints.Length) continue;
-            templatePoints.Add(new Point2d(templateKeypoints[best.TrainIdx].Pt.X, templateKeypoints[best.TrainIdx].Pt.Y));
-            scenePoints.Add(new Point2d(sceneKeypoints[best.QueryIdx].Pt.X, sceneKeypoints[best.QueryIdx].Pt.Y));
-        }
+        // Lowe ratio test + 可选交叉验证，构造模板→场景候选匹配。
+        var (templatePoints, scenePoints) = BuildMatchPairs(options, sceneDescriptors, templateDescriptors,
+            sceneKeypoints, templateKeypoints, cancellationToken);
 
         var matchCount = templatePoints.Count;
         if (matchCount < options.MinMatches)
-            return empty with { Reason = "ratio-test-failed", MatchCount = matchCount };
+            return empty with { Reason = "ratio-test-failed", MatchCount = matchCount, CandidateMatchCount = matchCount };
 
         using var from = Mat.FromArray(templatePoints);
         using var to = Mat.FromArray(scenePoints);
@@ -166,18 +191,18 @@ internal static class FeatureMatchingAlgorithms
             model = options.TransformType switch
             {
                 "homography" => Cv2.FindHomography(fromPoints, toPoints, HomographyMethods.Ransac,
-                    options.RansacReprojThresholdPx, inlierMask, 2000, 0.995),
+                    options.RansacReprojThresholdPx, inlierMask, options.RansacMaxIterations, options.RansacConfidence),
                 "affine" => Cv2.EstimateAffine2D(fromPoints, toPoints, inlierMask, RobustEstimationAlgorithms.RANSAC,
-                    options.RansacReprojThresholdPx, 2000, 0.99, 10),
+                    options.RansacReprojThresholdPx, (ulong)options.RansacMaxIterations, options.RansacConfidence, 10),
                 _ => Cv2.EstimateAffinePartial2D(fromPoints, toPoints, inlierMask, RobustEstimationAlgorithms.RANSAC,
-                    options.RansacReprojThresholdPx, 2000, 0.99, 10)
+                    options.RansacReprojThresholdPx, (ulong)options.RansacMaxIterations, options.RansacConfidence, 10)
             };
             if (model is null || model.Empty())
-                return empty with { Reason = "transform-failed", MatchCount = matchCount };
+                return empty with { Reason = "transform-failed", MatchCount = matchCount, CandidateMatchCount = matchCount };
 
             var matrix = ReadMatrix(model);
             if (matrix is null)
-                return empty with { Reason = "transform-degenerate", MatchCount = matchCount };
+                return empty with { Reason = "transform-degenerate", MatchCount = matchCount, CandidateMatchCount = matchCount };
             var m = matrix;
 
             var inlierScene = new List<VisionPoint2D>(matchCount);
@@ -213,7 +238,7 @@ internal static class FeatureMatchingAlgorithms
             var scale = Math.Sqrt(Math.Max(scaleX * scaleY, 1e-12));
 
             if (!double.IsFinite(center.X) || !double.IsFinite(center.Y) || !double.IsFinite(angle) || !double.IsFinite(scale))
-                return empty with { Reason = "transform-degenerate", MatchCount = matchCount, InlierCount = inlierCount };
+                return empty with { Reason = "transform-degenerate", MatchCount = matchCount, InlierCount = inlierCount, CandidateMatchCount = matchCount };
 
             var corners = new[]
             {
@@ -221,7 +246,7 @@ internal static class FeatureMatchingAlgorithms
                 MapPoint(m, templateGray.Width, templateGray.Height), MapPoint(m, 0, templateGray.Height)
             };
             if (corners.Any(point => !double.IsFinite(point.X) || !double.IsFinite(point.Y)))
-                return empty with { Reason = "transform-degenerate", MatchCount = matchCount, InlierCount = inlierCount };
+                return empty with { Reason = "transform-degenerate", MatchCount = matchCount, InlierCount = inlierCount, CandidateMatchCount = matchCount };
 
             var minX = corners.Min(point => point.X);
             var minY = corners.Min(point => point.Y);
@@ -230,18 +255,22 @@ internal static class FeatureMatchingAlgorithms
             var area = PolygonArea(corners);
             var perimeter = PolygonPerimeter(corners);
             var normalizedAngle = NormalizeAngle(angle);
+            var repeatability = ComputeRepeatability(options, m, sceneKeypoints, templateKeypoints);
 
             var outcome = new MatchOutcome(true, "none", matchCount, inlierCount, inlierRatio, rms,
                 sceneKeypoints.Length, templateKeypoints.Length,
                 center.X, center.Y, normalizedAngle, scale, scaleX, scaleY, center, m,
                 inlierScene, inlierTemplate,
-                new VisionRectangle2D(minX, minY, maxX - minX, maxY - minY), area, perimeter, corners);
+                new VisionRectangle2D(minX, minY, maxX - minX, maxY - minY), area, perimeter, corners,
+                descriptorType, matchCount, repeatability);
 
             // 判定门限：先看内点数量/比例，再看角度与尺度是否落在工艺允许窗口内。
             if (inlierCount < options.MinInliers)
                 return outcome with { Found = false, Reason = "ransac-unreliable:too-few-inliers" };
             if (inlierRatio < options.MinInlierRatio)
                 return outcome with { Found = false, Reason = "ransac-unreliable:inlier-ratio-low" };
+            if (options.MinScore > 0 && inlierRatio < options.MinScore - 1e-9)
+                return outcome with { Found = false, Reason = "score-below-threshold" };
             if (options.MaxReprojErrorPx > 0 && rms > options.MaxReprojErrorPx + 1e-9)
                 return outcome with { Found = false, Reason = "ransac-unreliable:reproj-error-high" };
             if (options.AngleRangeDeg < 180 && Math.Abs(normalizedAngle) > options.AngleRangeDeg + 1e-9)
@@ -291,17 +320,17 @@ internal static class FeatureMatchingAlgorithms
 
         if (sceneDescriptors.Empty())
         {
-            var empty = EmptyOutcome("feature-insufficient:no-scene-keypoints", 0, sceneKeypoints.Length, templateKeypoints.Length);
+            var empty = EmptyOutcome(options, "feature-insufficient:no-scene-keypoints", 0, sceneKeypoints.Length, templateKeypoints.Length);
             return new MultiMatchOutcome(empty, [], 0, sceneKeypoints.Length, templateKeypoints.Length, 0);
         }
 
-        // 复用单目标路径的匹配对构造：KNN + Lowe ratio test。
+        // 复用单目标路径的匹配对构造：KNN + Lowe ratio test + 可选交叉验证。
         var (templatePoints, scenePoints) = BuildMatchPairs(options, sceneDescriptors, templateDescriptors,
             sceneKeypoints, templateKeypoints, cancellationToken);
         var matchCount = templatePoints.Count;
         if (matchCount < options.MinMatches)
         {
-            var empty = EmptyOutcome("ratio-test-failed", matchCount, sceneKeypoints.Length, templateKeypoints.Length);
+            var empty = EmptyOutcome(options, "ratio-test-failed", matchCount, sceneKeypoints.Length, templateKeypoints.Length);
             return new MultiMatchOutcome(empty, [], matchCount, sceneKeypoints.Length, templateKeypoints.Length, 0);
         }
 
@@ -311,8 +340,9 @@ internal static class FeatureMatchingAlgorithms
         var remaining = Enumerable.Range(0, matchCount).ToList();
         while (targets.Count < maxTargets && remaining.Count >= options.MinMatches)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var (outcome, inlierIndices) = FitTarget(options, templateGray, templatePoints, scenePoints, remaining,
-                matchCount, sceneKeypoints.Length, templateKeypoints.Length, cancellationToken);
+                matchCount, sceneKeypoints, templateKeypoints, cancellationToken);
             firstAttempt ??= outcome;
             if (!outcome.Found)
             {
@@ -325,28 +355,47 @@ internal static class FeatureMatchingAlgorithms
         }
 
         var ordered = targets.OrderByDescending(target => target.InlierCount).ToList();
-        var primary = ordered.Count > 0 ? ordered[0] : firstAttempt ?? EmptyOutcome("no-scene-keypoints", matchCount, sceneKeypoints.Length, templateKeypoints.Length);
+        var primary = ordered.Count > 0 ? ordered[0] : firstAttempt ?? EmptyOutcome(options, "no-scene-keypoints", matchCount, sceneKeypoints.Length, templateKeypoints.Length);
         return new MultiMatchOutcome(primary, ordered, matchCount, sceneKeypoints.Length, templateKeypoints.Length, rejected);
     }
 
-    private static MatchOutcome EmptyOutcome(string reason, int matchCount, int sceneKeypointCount, int templateKeypointCount)
+    private static MatchOutcome EmptyOutcome(Options options, string reason, int matchCount, int sceneKeypointCount, int templateKeypointCount)
         => new(false, reason, matchCount, 0, 0, 0,
             sceneKeypointCount, templateKeypointCount, double.NaN, double.NaN, 0, 1, 1, 1,
-            new VisionPoint2D(double.NaN, double.NaN), Identity3x3(), [], [], default, 0, 0, []);
+            new VisionPoint2D(double.NaN, double.NaN), Identity3x3(), [], [], default, 0, 0, [],
+            DescriptorTypeName(options.Detector), matchCount, 0);
 
-    /// <summary>KNN + Lowe ratio test 构造模板→场景匹配对（与单目标路径同一口径）。</summary>
+    /// <summary>KNN + Lowe ratio test + 可选交叉验证构造模板→场景匹配对。</summary>
     private static (List<Point2d> TemplatePoints, List<Point2d> ScenePoints) BuildMatchPairs(
         Options options, Mat sceneDescriptors, Mat templateDescriptors,
         KeyPoint[] sceneKeypoints, KeyPoint[] templateKeypoints,
         CancellationToken cancellationToken)
     {
-        using DescriptorMatcher matcher = options.Detector == "orb"
-            ? new BFMatcher(NormTypes.Hamming, false)
-            : new BFMatcher(NormTypes.L2, false);
+        var norm = DescriptorNorm(options.Detector);
+        using DescriptorMatcher matcher = new BFMatcher(norm, false);
         matcher.Add([templateDescriptors]);
         cancellationToken.ThrowIfCancellationRequested();
         var knn = matcher.KnnMatch(sceneDescriptors, 2, null, false);
         cancellationToken.ThrowIfCancellationRequested();
+
+        // 交叉验证：模板→场景反向最近邻必须指回同一个场景点，过滤单向误配。
+        int[]? reverseBest = null;
+        if (options.CrossCheck && !templateDescriptors.Empty())
+        {
+            reverseBest = new int[templateKeypoints.Length];
+            Array.Fill(reverseBest, -1);
+            using DescriptorMatcher reverseMatcher = new BFMatcher(norm, false);
+            reverseMatcher.Add([sceneDescriptors]);
+            var reverse = reverseMatcher.KnnMatch(templateDescriptors, 1, null, false);
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var row in reverse)
+            {
+                if (row.Length == 0) continue;
+                var best = row[0];
+                if (best.QueryIdx >= 0 && best.QueryIdx < reverseBest.Length && best.TrainIdx >= 0)
+                    reverseBest[best.QueryIdx] = best.TrainIdx;
+            }
+        }
 
         var templatePoints = new List<Point2d>(knn.Length);
         var scenePoints = new List<Point2d>(knn.Length);
@@ -355,9 +404,10 @@ internal static class FeatureMatchingAlgorithms
             if (row.Length == 0) continue;
             var best = row[0];
             if (options.MatchRatio > 0 && row.Length > 1 && best.Distance >= options.MatchRatio * row[1].Distance)
-                continue;
+                continue; // Lowe ratio test：最近邻明显优于次近邻才算可靠
             if (best.QueryIdx < 0 || best.QueryIdx >= sceneKeypoints.Length) continue;
             if (best.TrainIdx < 0 || best.TrainIdx >= templateKeypoints.Length) continue;
+            if (reverseBest is not null && reverseBest[best.TrainIdx] != best.QueryIdx) continue;
             templatePoints.Add(new Point2d(templateKeypoints[best.TrainIdx].Pt.X, templateKeypoints[best.TrainIdx].Pt.Y));
             scenePoints.Add(new Point2d(sceneKeypoints[best.QueryIdx].Pt.X, sceneKeypoints[best.QueryIdx].Pt.Y));
         }
@@ -371,10 +421,11 @@ internal static class FeatureMatchingAlgorithms
     private static (MatchOutcome Outcome, List<int> InlierIndices) FitTarget(
         Options options, Mat templateGray,
         List<Point2d> templatePoints, List<Point2d> scenePoints, List<int> indices,
-        int matchCount, int sceneKeypointCount, int templateKeypointCount,
+        int matchCount, KeyPoint[] sceneKeypoints, KeyPoint[] templateKeypoints,
         CancellationToken cancellationToken)
     {
-        var empty = EmptyOutcome("transform-failed", matchCount, sceneKeypointCount, templateKeypointCount);
+        var descriptorType = DescriptorTypeName(options.Detector);
+        var empty = EmptyOutcome(options, "transform-failed", matchCount, sceneKeypoints.Length, templateKeypoints.Length);
         var subsetTemplate = new List<Point2d>(indices.Count);
         var subsetScene = new List<Point2d>(indices.Count);
         foreach (var index in indices)
@@ -394,11 +445,11 @@ internal static class FeatureMatchingAlgorithms
             model = options.TransformType switch
             {
                 "homography" => Cv2.FindHomography(fromPoints, toPoints, HomographyMethods.Ransac,
-                    options.RansacReprojThresholdPx, inlierMask, 2000, 0.995),
+                    options.RansacReprojThresholdPx, inlierMask, options.RansacMaxIterations, options.RansacConfidence),
                 "affine" => Cv2.EstimateAffine2D(fromPoints, toPoints, inlierMask, RobustEstimationAlgorithms.RANSAC,
-                    options.RansacReprojThresholdPx, 2000, 0.99, 10),
+                    options.RansacReprojThresholdPx, (ulong)options.RansacMaxIterations, options.RansacConfidence, 10),
                 _ => Cv2.EstimateAffinePartial2D(fromPoints, toPoints, inlierMask, RobustEstimationAlgorithms.RANSAC,
-                    options.RansacReprojThresholdPx, 2000, 0.99, 10)
+                    options.RansacReprojThresholdPx, (ulong)options.RansacMaxIterations, options.RansacConfidence, 10)
             };
             if (model is null || model.Empty())
                 return (empty, []);
@@ -459,17 +510,21 @@ internal static class FeatureMatchingAlgorithms
             var area = PolygonArea(corners);
             var perimeter = PolygonPerimeter(corners);
             var normalizedAngle = NormalizeAngle(angle);
+            var repeatability = ComputeRepeatability(options, m, sceneKeypoints, templateKeypoints);
 
             var outcome = new MatchOutcome(true, "none", matchCount, inlierCount, inlierRatio, rms,
-                sceneKeypointCount, templateKeypointCount,
+                sceneKeypoints.Length, templateKeypoints.Length,
                 center.X, center.Y, normalizedAngle, scale, scaleX, scaleY, center, m,
                 inlierScene, inlierTemplate,
-                new VisionRectangle2D(minX, minY, maxX - minX, maxY - minY), area, perimeter, corners);
+                new VisionRectangle2D(minX, minY, maxX - minX, maxY - minY), area, perimeter, corners,
+                descriptorType, matchCount, repeatability);
 
             if (inlierCount < options.MinInliers)
                 return (outcome with { Found = false, Reason = "ransac-unreliable:too-few-inliers" }, []);
             if (inlierRatio < options.MinInlierRatio)
                 return (outcome with { Found = false, Reason = "ransac-unreliable:inlier-ratio-low" }, []);
+            if (options.MinScore > 0 && inlierRatio < options.MinScore - 1e-9)
+                return (outcome with { Found = false, Reason = "score-below-threshold" }, []);
             if (options.MaxReprojErrorPx > 0 && rms > options.MaxReprojErrorPx + 1e-9)
                 return (outcome with { Found = false, Reason = "ransac-unreliable:reproj-error-high" }, []);
             if (options.AngleRangeDeg < 180 && Math.Abs(normalizedAngle) > options.AngleRangeDeg + 1e-9)
@@ -484,6 +539,39 @@ internal static class FeatureMatchingAlgorithms
         {
             model?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// 几何重复率：模板关键点经估计变换投影后，在场景关键点集合的阈值邻域内存在对应点的比例。
+    /// 与匹配内点比例互补，用于衡量特征点本身的可重复性（0..1）。
+    /// </summary>
+    internal static double ComputeRepeatability(Options options, double[] matrix,
+        KeyPoint[] sceneKeypoints, KeyPoint[] templateKeypoints)
+    {
+        if (sceneKeypoints.Length == 0 || templateKeypoints.Length == 0) return 0d;
+        var threshold = Math.Max(options.RansacReprojThresholdPx, 0.5);
+        var cellSize = Math.Max(threshold, 1e-6);
+        (long, long) Cell(double x, double y) => ((long)Math.Floor(x / cellSize), (long)Math.Floor(y / cellSize));
+        var lookup = sceneKeypoints.ToLookup(kp => Cell(kp.Pt.X, kp.Pt.Y));
+        var thresholdSquared = threshold * threshold;
+        var repeatable = 0;
+        foreach (var keypoint in templateKeypoints)
+        {
+            var mapped = MapPoint(matrix, keypoint.Pt.X, keypoint.Pt.Y);
+            if (!double.IsFinite(mapped.X) || !double.IsFinite(mapped.Y)) continue;
+            var (cx, cy) = Cell(mapped.X, mapped.Y);
+            var found = false;
+            for (long dx = -1; dx <= 1 && !found; dx++)
+                for (long dy = -1; dy <= 1 && !found; dy++)
+                    foreach (var scene in lookup[(cx + dx, cy + dy)])
+                    {
+                        var ddx = scene.Pt.X - mapped.X;
+                        var ddy = scene.Pt.Y - mapped.Y;
+                        if (ddx * ddx + ddy * ddy <= thresholdSquared) { found = true; break; }
+                    }
+            if (found) repeatable++;
+        }
+        return repeatable / (double)templateKeypoints.Length;
     }
 
     /// <summary>把 2x3 仿射补成 3x3 单应，保证下游只有一种矩阵形状。</summary>
@@ -562,7 +650,8 @@ internal static class FeatureMatchingAlgorithms
         => BuildOverlayImage(scene, [outcome], cancellationToken);
 
     /// <summary>多目标叠加图（2026-12-18）：逐目标画内点/四边形/中心，多个目标时标签带序号。</summary>
-    internal static VisionImage BuildOverlayImage(Mat scene, IReadOnlyList<MatchOutcome> outcomes, CancellationToken cancellationToken)
+    internal static VisionImage BuildOverlayImage(Mat scene, IReadOnlyList<MatchOutcome> outcomes, CancellationToken cancellationToken,
+        IReadOnlyList<KeyPoint>? sceneKeypoints = null, IReadOnlyList<KeyPoint>? templateKeypoints = null)
     {
         Mat? overlay = new Mat();
         using var displaySource = new Mat();
@@ -582,10 +671,34 @@ internal static class FeatureMatchingAlgorithms
                 default: display.CopyTo(overlay); break;
             }
 
-            var drawn = 0;
+            // 特征点可视化：场景关键点（蓝）与各目标投影后的模板关键点（青），内点（绿）最后绘制保证可见。
+            if (sceneKeypoints is not null)
+            {
+                var drawnSceneKeypoints = 0;
+                foreach (var keypoint in sceneKeypoints)
+                {
+                    if (drawnSceneKeypoints++ >= 800) break;
+                    if (!double.IsFinite(keypoint.Pt.X) || !double.IsFinite(keypoint.Pt.Y)) continue;
+                    Cv2.Circle(overlay, new Point((int)Math.Round(keypoint.Pt.X), (int)Math.Round(keypoint.Pt.Y)),
+                        1, new Scalar(255, 170, 0), -1);
+                }
+            }
             for (var targetIndex = 0; targetIndex < outcomes.Count; targetIndex++)
             {
                 var outcome = outcomes[targetIndex];
+                if (templateKeypoints is not null && outcome.HasGeometry)
+                {
+                    var drawnTemplateKeypoints = 0;
+                    foreach (var keypoint in templateKeypoints)
+                    {
+                        if (drawnTemplateKeypoints++ >= 300) break;
+                        var mapped = MapPoint(outcome.Matrix, keypoint.Pt.X, keypoint.Pt.Y);
+                        if (!double.IsFinite(mapped.X) || !double.IsFinite(mapped.Y)) continue;
+                        Cv2.Circle(overlay, new Point((int)Math.Round(mapped.X), (int)Math.Round(mapped.Y)),
+                            1, new Scalar(255, 255, 0), -1);
+                    }
+                }
+                var drawn = 0;
                 foreach (var point in outcome.InlierScenePoints)
                 {
                     if (drawn++ >= MaxOverlayInliers) break;
@@ -607,7 +720,7 @@ internal static class FeatureMatchingAlgorithms
                     Cv2.DrawMarker(overlay, new Point(cx, cy), Scalar.Yellow, MarkerTypes.Cross, 12, 1);
                     var prefix = outcomes.Count > 1 ? $"#{targetIndex} " : "";
                     var label = FormattableString.Invariant(
-                        $"{prefix}{(outcome.Found ? "OK" : "NG")} inl={outcome.InlierCount}/{outcome.MatchCount} a={outcome.AngleDeg:0.0} s={outcome.Scale:0.000}");
+                        $"{prefix}{(outcome.Found ? "OK" : "NG")} inl={outcome.InlierCount}/{outcome.MatchCount} a={outcome.AngleDeg:0.0} s={outcome.Scale:0.000} rep={outcome.Repeatability:0.00}");
                     Cv2.PutText(overlay, label, new Point(Math.Max(0, cx - 90), Math.Max(12, cy - 12)),
                         HersheyFonts.HersheySimplex, 0.5, Scalar.Yellow, 1);
                 }

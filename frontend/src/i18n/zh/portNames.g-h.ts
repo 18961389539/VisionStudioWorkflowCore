@@ -1,5 +1,9 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesGH: Record<string, string> = {
+  grayRangeSummary: '灰度范围摘要 JSON',
+  hausdorffDistance: 'Hausdorff 距离',
+  gradientConsistency: '梯度方向一致性',
+  globalScore: '整体匹配分数',
   hasClassId: '有类别 ID',
   hasConfidence: '有置信度',
   geometrySource: '几何来源',
@@ -63,7 +67,7 @@ export const portNamesGH: Record<string, string> = {
   "gateDisabledReason": "端口：gateDisabledReason",
   "homographyJson": "端口：homographyJson",
   "holesJson": "端口：holesJson",
-  "holeCount": "端口：holeCount",
+  "holeCount": "孔洞总数",
   "holeFilledArea": "端口：holeFilledArea",
   "geometricLength": "端口：geometricLength",
   "heldOutTranslationRms": "留出样本平移 RMS",
@@ -84,4 +88,13 @@ export const portNamesGH: Record<string, string> = {
   gnGrade: '网格不均匀性等级',
   gradeReportJson: '分级报告 JSON',
   gridNonUniformity: '网格不均匀性',
+  homogeneousMatrixJson: '齐次矩阵 JSON',
+  hasDynamicTransforms: '含动态变换',
+  homographyStdJson: '单应矩阵参数标准差 JSON',
+  holdoutEnabled: '启用留出验证',
+  holdoutCount: '留出验证点数',
+  holdoutIndices: '留出验证点索引 JSON',
+  holdoutRms: '留出验证 RMS（px）',
+  holdoutMaxError: '留出验证最大误差（px）',
+  holdoutPassed: '留出验证通过',
 };

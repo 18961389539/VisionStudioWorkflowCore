@@ -19,7 +19,8 @@ const PRIMARY_SUMMARY_KEYS: Record<string, string[]> = {
   'region.fromRoi': ['found', 'area', 'count'], 'region.convexHull': ['area', 'count'],
   'region.boundary': ['area', 'count'], 'region.skeleton': ['area', 'count'],
   'contour.fromPoints': ['found', 'sampleCount', 'closed'], 'measure.wallThickness': ['found', 'minThickness', 'maxThickness'],
-  'measure.concentricity': ['centerDistance', 'diametralOffset'], 'measure.roundness': ['found', 'deviation', 'rms'],
+  'measure.concentricity': ['measuredValue', 'eccentricityMode', 'centerDistance', 'diametralOffset'],
+  'measure.circleSpacing': ['spacingMode', 'centerDistance', 'edgeDistance', 'gap'], 'measure.roundness': ['found', 'deviation', 'rms'],
   'measure.straightness': ['found', 'deviation', 'rms'], 'measure.contourDeviation': ['found', 'deviation', 'mean'],
   'measure.parallelism': ['angleError', 'deviation', 'measuredLength'], 'measure.perpendicularity': ['angleError', 'deviation', 'measuredLength'],
   'image.colorConvert': ['space', 'channelNames'], 'region.fromRange': ['found', 'area', 'blobCount', 'count'], 'region.fromColorRange': ['found', 'area', 'count'],
@@ -82,6 +83,7 @@ const PRIMARY_SUMMARY_KEYS: Record<string, string[]> = {
   'device.writeTag': ['writtenValue'],
   'device.writeVisionResult': ['pass', 'x', 'y'],
   'coordinate.pose': ['pose', 'frame'],
+  'coordinate.pose3D': ['pose', 'frame'],
   'robot.currentPose': ['pose', 'state', 'connection'],
   'robot.guidance2d': ['target', 'robot', 'mode'],
   'robot.j4TcpCompensation': ['commandPivot', 'eccentricity'],
@@ -93,7 +95,7 @@ const META_SUMMARY_KEYS = new Set([
   'algorithmBackend', 'modelCacheHit', 'roi', 'reason', 'unit', 'source', 'frame', 'pixelFormat', 'frameMode', 'timestamp', 'timestampBasis',
   'centerType', 'circleType', 'resultReadyTag', 'tagId', 'dataType', 'writeOrder', 'replay'
 ]);
-const SUPPRESSED_SUMMARY_KEYS = new Set(['referenceImage']);
+const SUPPRESSED_SUMMARY_KEYS = new Set(['referenceImage', 'diagnosticsJson', 'diagnostics']);
 
 const isMetaKey = (key: string) => META_SUMMARY_KEYS.has(key) || key.endsWith('Type');
 

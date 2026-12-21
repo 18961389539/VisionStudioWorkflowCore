@@ -1,9 +1,27 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const optionLabelsMeasure: Record<string, Record<string, Record<string, string>>> = {
+  'measure.concentricity': {
+    'eccentricityMode': {
+      'radial': '半径制偏心量（圆心距）',
+      'diametral': '直径制同心度（2×圆心距）',
+      'coaxial': '轴线同轴度（2×轴线径向偏移）',
+    },
+  },
   'measure.bestFitAlign': {
     'fitMode': {
       'rigid': '刚体（旋转 + 平移）',
       'similarity': '相似（增加均匀缩放）',
+      'affine': '仿射（全 2x3 矩阵）',
+    },
+    'alignmentMode': {
+      'contourICP': '轮廓 ICP（最近折线段）',
+      'pointSetICP': '点集 ICP（最近顶点）',
+      'procrustes': '有序点对（Procrustes）',
+    },
+    'outlierMethod': {
+      'trim': '裁剪最差比例',
+      'mad': 'MAD 残差阈值',
+      'none': '不剔除',
     },
   },
   'measure.blobs': {
@@ -182,6 +200,10 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
     },
   },
   'measure.fitRectangle': {
+    'mode': {
+      'edgeFit': '边缘几何鲁棒拟合',
+      'minAreaRect': '最小外接旋转矩形',
+    },
     'algorithm': {
       'huber': 'Huber 稳健拟合',
       'regression': '回归拟合',
@@ -301,7 +323,8 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
       "dedupe": "精确去重后拟合",
     },
     "fitMethod": {
-      "tls": "普通 TLS（总最小二乘）",
+      "ols": "普通最小二乘（OLS）",
+      "tls": "正交 TLS（总最小二乘）",
       "huber": "Huber 鲁棒拟合",
       "tukey": "Tukey 鲁棒拟合（默认，兼容旧流程）",
       "ransac": "确定性 RANSAC",
@@ -356,6 +379,26 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
     "zeroRadiusPolicy": {
       "reject": "拒绝点圆间隙",
       "allowPointCircle": "允许点圆",
+    },
+    "spacingMode": {
+      "auto": "自动（单对 pair / 多圆 nearest）",
+      "pair": "指定圆对（indexA/indexB）",
+      "nearest": "最近邻圆对",
+      "index": "指定索引圆对",
+      "adjacent": "相邻圆对（阵列）",
+    },
+    "sortBy": {
+      "input": "输入顺序",
+      "x": "X 升序",
+      "y": "Y 升序",
+      "radius": "半径升序",
+      "axis": "沿阵列方向",
+    },
+  },
+  "measure.fitCircleFixedRadius": {
+    "outlierMethod": {
+      "none": "不剔除（使用全部正权重点）",
+      "ransac": "RANSAC 固定半径共识",
     },
   },
 };

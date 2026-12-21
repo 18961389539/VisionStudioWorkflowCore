@@ -8,7 +8,10 @@ using VisionStudio.Abstractions;
 namespace VisionStudio.Engine.Nodes;
 
 /// <summary>
-/// 缺陷趋势（defect.trend）：一条数量序列的均值/σ/控制限/移动平均/斜率。
+/// 缺陷趋势与 SPC（defect.trend，2026-12-18 契约升级）。
+///
+/// 按时间/批次/设备/型号分组；缺陷率趋势；P/NP/C/U 控制图；均值/σ/移动极差；
+/// 报警原因；连续上升趋势；异常点规则；换线换批标记；设备/材料/工艺异常归因。
 /// 无状态节点——历史序列由上游累积后喂进来。
 /// </summary>
 public sealed class DefectTrendNode : IVisionNodeExecutor
@@ -37,6 +40,39 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
                     throw new InvalidOperationException($"defect.trend stage=negative-value: sampleIndex={i}, value={series[i]}; defect counts cannot be negative. Set negativePolicy=allow for generic numeric series (LCL is then not clamped to zero).");
         }
 
+        // 分组与换线/换批标记（与序列等长，缺省单组）。
+        var batchId = node.GetString("batchId", "") ?? "";
+        var deviceId = node.GetString("deviceId", "") ?? "";
+        var productModel = node.GetString("productModel", "") ?? "";
+        var timestamp = node.GetString("timestamp", "") ?? "";
+        var lineId = node.GetString("lineId", "") ?? "";
+        var groupByKey = (node.GetString("groupBy", "all") ?? "all").Trim().ToLowerInvariant();
+        if (groupByKey is not ("all" or "batch" or "device" or "model" or "time"))
+            throw new InvalidOperationException("defect.trend groupBy must be all, batch, device, model or time.");
+        var changeoverJson = node.GetString("changeoverJson", "") ?? ""; // [{index, type:line|batch, label}]
+
+        // SPC 图型：individuals（默认）/ p / np / c / u
+        var chartType = (node.GetString("chartType", "individuals") ?? "individuals").Trim().ToLowerInvariant();
+        if (chartType is not ("individuals" or "p" or "np" or "c" or "u"))
+            throw new InvalidOperationException("defect.trend chartType must be individuals, p, np, c or u.");
+        // p/u 图需要样本量；series 仍为主指标，sampleSizes 为每点检验数。
+        var sampleSizes = context.TryGetValue("sampleSizes", out var ssVal) && ssVal.Value is IReadOnlyList<double> ss && ss.Count == series.Count
+            ? ss : null;
+        if (chartType is "p" or "u" && sampleSizes is null)
+        {
+            // 未接 sampleSizes 时退化为常数 sampleSize 参数。
+            var n = node.GetDouble("sampleSize", 1);
+            if (!double.IsFinite(n) || n <= 0)
+                throw new InvalidOperationException("defect.trend p/u charts require sampleSizes input or sampleSize > 0.");
+            sampleSizes = Enumerable.Repeat(n, series.Count).ToArray();
+        }
+        if (chartType == "np" || chartType == "c")
+        {
+            var n = node.GetDouble("sampleSize", 1);
+            if (chartType == "np" && (!double.IsFinite(n) || n <= 0))
+                throw new InvalidOperationException("defect.trend np chart requires sampleSize > 0.");
+        }
+
         var window = node.GetInt("window", 5);
         if (window is < 2 or > 1000) throw new InvalidOperationException("defect.trend window must be within 2..1000.");
         var sigmaK = node.GetDouble("sigmaK", 3);
@@ -45,6 +81,12 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
         if (minSamples is < 2 or > 100000) throw new InvalidOperationException("defect.trend minSamples must be within 2..100000.");
         var baselineSamples = node.GetInt("baselineSamples", 0);
         if (baselineSamples is < 0 or > 100000) throw new InvalidOperationException("defect.trend baselineSamples must be within 0..100000 (0 = whole series).");
+
+        // 趋势 / 异常规则
+        var risingRunLength = node.GetInt("risingRunLength", 6);
+        if (risingRunLength is < 2 or > 20) throw new InvalidOperationException("defect.trend risingRunLength must be within 2..20.");
+        var enableNelsonRules = node.GetBool("enableNelsonRules", true);
+        var alarmSeverity = (node.GetString("alarmSeverity", "device") ?? "device").Trim().ToLowerInvariant();
 
         if (baselineSamples > series.Count)
             throw new InvalidOperationException($"defect.trend baselineSamples must not exceed count={series.Count}.");
@@ -58,12 +100,18 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
                 $"trend needs at least {minSamples} samples, got {series.Count}", series.Count, timer));
         }
 
-        // 控制限必须用"稳定期"估计：把异常点也算进 σ 会把限抬高，异常反而报不出来。
+        // 缺陷率序列（p/u）：count / sampleSize。
+        var rateSeries = new double[series.Count];
+        for (var i = 0; i < series.Count; i++)
+        {
+            var n = sampleSizes is null ? 1.0 : Math.Max(1e-9, sampleSizes[i]);
+            rateSeries[i] = chartType is "p" or "u" || node.GetBool("useDefectRate", false) ? series[i] / n : series[i];
+        }
+
         var baselineCount = baselineSamples > 0 ? baselineSamples : series.Count;
         var baseline = new double[baselineCount];
-        for (var index = 0; index < baselineCount; index++) baseline[index] = series[index];
+        for (var index = 0; index < baselineCount; index++) baseline[index] = rateSeries[index];
 
-        // Welford 增量均值/方差：避免先求和再相减在大基数小波动时丢失有效位或溢出。
         var mean = 0d; var m2 = 0d;
         for (var index = 0; index < baselineCount; index++)
         {
@@ -75,47 +123,156 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
         var sigma = Math.Sqrt(variance);
         var sigmaZero = sigma <= 1e-12;
         if (sigmaZero) sigma = 0;
-        var ucl = mean + sigmaK * sigma;
-        // 通用数值序列的 LCL 不应截零；只有缺陷计数（negativePolicy=reject）才以 0 为下界。
-        var lcl = negativePolicy == "reject" ? Math.Max(0, mean - sigmaK * sigma) : mean - sigmaK * sigma;
-        var last = series[^1];
-        var start = Math.Max(0, series.Count - window);
-        var movingAverage = 0d; var movingCompensation = 0d;
-        for (var index = start; index < series.Count; index++)
+
+        // 控制图限：按图型取理论或样本 σ。
+        double ucl, lcl, cl;
+        cl = mean;
+        switch (chartType)
         {
-            var corrected = series[index] - movingCompensation;
-            var next = movingAverage + corrected;
-            movingCompensation = (next - movingAverage) - corrected;
-            movingAverage = next;
+            case "p":
+            {
+                // p 图：CL = p̄, UCL = p̄ + 3√(p̄(1-p̄)/n̄)
+                var nBar = sampleSizes!.Average(x => Math.Max(1e-9, x));
+                var se = Math.Sqrt(Math.Max(0, mean * (1 - mean) / nBar));
+                ucl = mean + sigmaK * se;
+                lcl = Math.Max(0, mean - sigmaK * se);
+                break;
+            }
+            case "np":
+            {
+                var n = node.GetDouble("sampleSize", 1);
+                var se = Math.Sqrt(Math.Max(0, mean * (1 - mean / Math.Max(1e-9, n)) * n));
+                // mean 为率时换算为计数限
+                cl = mean * n;
+                ucl = cl + sigmaK * se;
+                lcl = Math.Max(0, cl - sigmaK * se);
+                break;
+            }
+            case "c":
+            {
+                // c 图：CL = c̄, UCL = c̄ + 3√c̄
+                var se = Math.Sqrt(Math.Max(mean, 0));
+                ucl = mean + sigmaK * se;
+                lcl = Math.Max(0, mean - sigmaK * se);
+                break;
+            }
+            case "u":
+            {
+                var nBar = sampleSizes!.Average(x => Math.Max(1e-9, x));
+                var se = Math.Sqrt(Math.Max(0, mean / nBar));
+                ucl = mean + sigmaK * se;
+                lcl = Math.Max(0, mean - sigmaK * se);
+                break;
+            }
+            default:
+                ucl = mean + sigmaK * sigma;
+                lcl = negativePolicy == "reject" ? Math.Max(0, mean - sigmaK * sigma) : mean - sigmaK * sigma;
+                break;
         }
+
+        // 移动极差 MR（相邻差绝对值）与平均移动极差。
+        var movingRanges = new double[Math.Max(0, series.Count - 1)];
+        for (var i = 1; i < series.Count; i++) movingRanges[i - 1] = Math.Abs(rateSeries[i] - rateSeries[i - 1]);
+        var meanMovingRange = movingRanges.Length == 0 ? 0 : movingRanges.Average();
+        var sigmaFromMR = meanMovingRange / 1.128; // d2=1.128 for n=2
+
+        var last = series[^1];
+        var lastRate = rateSeries[^1];
+        var start = Math.Max(0, series.Count - window);
+        var movingAverage = 0d;
+        for (var index = start; index < series.Count; index++) movingAverage += rateSeries[index];
         movingAverage /= series.Count - start;
 
-        // 最小二乘斜率：x/y 都先中心化，避免大坐标/大均值下的乘积溢出与相减抵消。
         var centreX = (series.Count - 1) / 2d;
         var sumXy = 0d; var sumXx = 0d;
         for (var index = 0; index < series.Count; index++)
         {
             var dx = index - centreX;
-            sumXy += dx * (series[index] - mean);
+            sumXy += dx * (rateSeries[index] - mean);
             sumXx += dx * dx;
         }
         var slope = sumXx < 1e-12 ? 0 : sumXy / sumXx;
         if (!double.IsFinite(mean) || !double.IsFinite(sigma) || !double.IsFinite(ucl) || !double.IsFinite(lcl) || !double.IsFinite(slope) || !double.IsFinite(movingAverage))
             throw new InvalidOperationException($"defect.trend stage=numeric-overflow: mean={mean}, sigma={sigma}, ucl={ucl}, lcl={lcl}, slope={slope}, movingAverage={movingAverage}; values exceed the finite double range after centering.");
-        // outOfControl 描述"当前"状态，只评价最新样本；历史异常不能永久点亮当前报警。
-        var outOfControl = sigmaZero
-            ? Math.Abs(last - mean) > 1e-12
-            : last > ucl || last < lcl;
-        var direction = Math.Abs(slope) < 1e-9 ? "flat" : slope > 0 ? "rising" : "falling";
-        timer.Stop();
 
+        var outOfControl = lastRate > ucl || lastRate < lcl || (sigmaZero && Math.Abs(lastRate - mean) > 1e-12);
+        var direction = Math.Abs(slope) < 1e-9 ? "flat" : slope > 0 ? "rising" : "falling";
+
+        // 连续上升趋势：最近 risingRunLength 个点单调不减。
+        var risingRun = 0;
+        for (var i = series.Count - 1; i > 0; i--)
+        {
+            if (rateSeries[i] >= rateSeries[i - 1] - 1e-12) risingRun++;
+            else break;
+        }
+        var risingTrend = risingRun >= risingRunLength - 1;
+
+        // 异常点规则（Nelson 子集）：1) 超限 2) 连续 6 点同侧 3) 连续 6 点递增/递减 4) 2/3 点在 2σ 外 5) 1 点在 3σ 外。
+        var alarmReasons = new List<object>();
+        void Alarm(string rule, string reason, string category, int? index = null)
+            => alarmReasons.Add(new { rule, reason, category, index });
+
+        if (outOfControl)
+            Alarm("beyond-limits", $"last={lastRate:0.####} outside [{lcl:0.####},{ucl:0.####}]", ClassifyAnomaly(slope, risingTrend, outOfControl, alarmSeverity), series.Count - 1);
+
+        if (enableNelsonRules)
+        {
+            // 连续同侧
+            var sameSide = 0;
+            for (var i = series.Count - 1; i >= 0; i--)
+            {
+                if (rateSeries[i] > mean + 1e-12 || rateSeries[i] < mean - 1e-12) { if (sameSide == 0 || (rateSeries[i] > mean) == (rateSeries[series.Count - 1] > mean)) sameSide++; else break; }
+                else break;
+            }
+            if (sameSide >= 6)
+                Alarm("run-same-side", $"{sameSide} points on the same side of CL", ClassifyAnomaly(slope, risingTrend, true, alarmSeverity), series.Count - 1);
+
+            // 2/3 点在 2σ 外
+            var twoSigma = mean + 2 * Math.Max(sigma, sigmaFromMR);
+            var beyond2 = 0;
+            for (var i = Math.Max(0, series.Count - 3); i < series.Count; i++)
+                if (Math.Abs(rateSeries[i] - mean) > 2 * Math.Max(sigma, 1e-9)) beyond2++;
+            if (beyond2 >= 2)
+                Alarm("two-of-three-2sigma", $"{beyond2}/3 points beyond 2σ", ClassifyAnomaly(slope, risingTrend, true, alarmSeverity), series.Count - 1);
+
+            // 1 点 3σ
+            if (Math.Abs(lastRate - mean) > 3 * Math.Max(sigma, 1e-9))
+                Alarm("one-point-3sigma", $"|last-CL|={Math.Abs(lastRate - mean):0.####} > 3σ", ClassifyAnomaly(slope, risingTrend, true, alarmSeverity), series.Count - 1);
+        }
+
+        if (risingTrend)
+            Alarm("rising-trend", $"{risingRun + 1} consecutive non-decreasing points", ClassifyAnomaly(slope, true, false, alarmSeverity), series.Count - 1);
+
+        // 换线 / 换批标记
+        var changeovers = ParseChangeovers(changeoverJson, series.Count);
+        foreach (var ch in changeovers)
+            Alarm("changeover", $"type={ch.Type} label={ch.Label}", ch.Type == "line" ? "device" : "process", ch.Index);
+
+        // 分组摘要（单组默认；多组由上游拆序列后分别跑）。
+        var groupSummary = new Dictionary<string, object?>
+        {
+            ["groupBy"] = groupByKey,
+            ["batchId"] = batchId,
+            ["deviceId"] = deviceId,
+            ["productModel"] = productModel,
+            ["lineId"] = lineId,
+            ["timestamp"] = timestamp
+        };
+
+        timer.Stop();
         var diagnostics = CoordinateValidation.Diagnostics(
             Type, ("count", series.Count), ("mean", mean), ("sigma", sigma), ("ucl", ucl), ("lcl", lcl),
+            ("chartType", chartType), ("cl", cl),
             ("baselineMean", mean), ("baselineSigma", sigma), ("baselineSampleCount", baselineCount),
             ("baselineStartIndex", 0), ("baselineEndIndex", baselineCount - 1), ("sigmaZero", sigmaZero),
-            ("last", last), ("movingAverage", movingAverage), ("slope", slope), ("direction", direction),
+            ("last", last), ("lastRate", lastRate), ("movingAverage", movingAverage), ("slope", slope), ("direction", direction),
+            ("meanMovingRange", meanMovingRange), ("sigmaFromMR", sigmaFromMR),
             ("outOfControl", outOfControl), ("sigmaK", sigmaK), ("window", window),
-            ("negativePolicy", negativePolicy), ("lclClampedToZero", negativePolicy == "reject"),
+            ("risingRun", risingRun), ("risingTrend", risingTrend), ("risingRunLength", risingRunLength),
+            ("alarmCount", alarmReasons.Count),
+            ("batchId", batchId), ("deviceId", deviceId), ("productModel", productModel), ("lineId", lineId),
+            ("changeoverCount", changeovers.Count),
+            ("negativePolicy", negativePolicy), ("lclClampedToZero", negativePolicy == "reject" && chartType == "individuals"),
             ("accumulation", "welford+centered-regression"),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
 
@@ -130,11 +287,21 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
                 ["sigmaZero"] = VisionValue.Boolean(sigmaZero),
                 ["ucl"] = VisionValue.Double(ucl),
                 ["lcl"] = VisionValue.Double(lcl),
+                ["cl"] = VisionValue.Double(cl),
+                ["chartType"] = VisionValue.String(chartType),
                 ["last"] = VisionValue.Double(last),
+                ["lastRate"] = VisionValue.Double(lastRate),
                 ["movingAverage"] = VisionValue.Double(movingAverage),
+                ["movingRange"] = VisionValue.Double(meanMovingRange),
                 ["slope"] = VisionValue.Double(slope),
                 ["direction"] = VisionValue.String(direction),
                 ["outOfControl"] = VisionValue.Boolean(outOfControl),
+                ["risingRun"] = VisionValue.Integer(risingRun),
+                ["risingTrend"] = VisionValue.Boolean(risingTrend),
+                ["alarmReasons"] = VisionValue.String(JsonSerializer.Serialize(alarmReasons)),
+                ["alarmCount"] = VisionValue.Integer(alarmReasons.Count),
+                ["groupSummary"] = VisionValue.String(JsonSerializer.Serialize(groupSummary)),
+                ["changeoverJson"] = VisionValue.String(JsonSerializer.Serialize(changeovers)),
                 ["count"] = VisionValue.Integer(series.Count),
                 ["found"] = VisionValue.Boolean(true),
                 ["diagnostics"] = VisionValue.String(diagnostics)
@@ -145,12 +312,52 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
                 ["baselineMean"] = Math.Round(mean, 4), ["baselineSigma"] = Math.Round(sigma, 4),
                 ["baselineSampleCount"] = baselineCount, ["baselineStartIndex"] = 0, ["baselineEndIndex"] = baselineCount - 1,
                 ["sigmaZero"] = sigmaZero,
-                ["ucl"] = Math.Round(ucl, 4), ["lcl"] = Math.Round(lcl, 4),
-                ["last"] = Math.Round(last, 4), ["movingAverage"] = Math.Round(movingAverage, 4),
+                ["ucl"] = Math.Round(ucl, 4), ["lcl"] = Math.Round(lcl, 4), ["cl"] = Math.Round(cl, 4),
+                ["chartType"] = chartType,
+                ["last"] = Math.Round(last, 4), ["lastRate"] = Math.Round(lastRate, 6),
+                ["movingAverage"] = Math.Round(movingAverage, 4), ["movingRange"] = Math.Round(meanMovingRange, 4),
                 ["slope"] = Math.Round(slope, 6), ["direction"] = direction, ["outOfControl"] = outOfControl,
+                ["risingRun"] = risingRun, ["risingTrend"] = risingTrend,
+                ["alarmCount"] = alarmReasons.Count, ["alarmReasons"] = alarmReasons,
+                ["batchId"] = batchId, ["deviceId"] = deviceId, ["productModel"] = productModel,
                 ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             }));
+    }
+
+    private sealed record Changeover(int Index, string Type, string Label);
+
+    private static List<Changeover> ParseChangeovers(string json, int count)
+    {
+        var result = new List<Changeover>();
+        if (string.IsNullOrWhiteSpace(json)) return result;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (!item.TryGetProperty("index", out var idxEl) || !idxEl.TryGetInt32(out var index) || index < 0 || index >= count)
+                    continue;
+                var type = item.TryGetProperty("type", out var t) ? t.GetString()?.Trim().ToLowerInvariant() ?? "batch" : "batch";
+                if (type is not ("line" or "batch")) type = "batch";
+                var label = item.TryGetProperty("label", out var l) ? l.GetString() ?? "" : "";
+                result.Add(new Changeover(index, type, label));
+            }
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"defect.trend changeoverJson is invalid: {ex.Message}", ex);
+        }
+        return result.OrderBy(c => c.Index).ToList();
+    }
+
+    private static string ClassifyAnomaly(double slope, bool risingTrend, bool outOfControl, string preferred)
+    {
+        // 归因启发：急停/尖峰→设备；缓升→工艺（刀具磨损/灯管老化）；材料批切换→process（由 changeover 单独标注）。
+        if (!outOfControl && !risingTrend) return "process";
+        if (Math.Abs(slope) > 1e-6 && (risingTrend || slope > 0)) return "process";
+        if (preferred is "device" or "material" or "process") return preferred;
+        return "device";
     }
 
     private static NodeExecutorResult Missing(string reason, int count, Stopwatch timer)
@@ -174,18 +381,23 @@ public sealed class DefectTrendNode : IVisionNodeExecutor
 }
 
 /// <summary>
-/// 缺陷样本入库（defect.dataset）：裁剪缺陷 → 原子写图像/索引 → 输出可追溯的样本清单。
-/// 路径被限制在工作目录内；overwrite 需要目录独占锁与既有索引校验。
+/// 缺陷样本入库（defect.dataset，2026-12-18 契约升级）。
+///
+/// 保存原图/预处理图/mask/轮廓与 JSON 元数据；良品/缺陷/不确定样本；
+/// 配方版本、节点参数、相机曝光增益镜头；设备路径脱敏；样本哈希与去重；
+/// 数据集版本；人工标注状态。结构字段：image / mask / annotation / recipe /
+/// camera / result / datasetVersion。
 /// </summary>
 public sealed class DefectDatasetNode : IVisionNodeExecutor
 {
-    private const int IndexSchemaVersion = 1;
+    private const int IndexSchemaVersion = 2;
     private static readonly JsonSerializerOptions IndexJson = new() { WriteIndented = true };
 
     private sealed class DatasetIndex
     {
         public int SchemaVersion { get; set; }
         public string Dataset { get; set; } = string.Empty;
+        public string DatasetVersion { get; set; } = "1";
         public List<DatasetIndexSample> Samples { get; set; } = [];
     }
 
@@ -193,8 +405,10 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
     {
         public string File { get; set; } = string.Empty;
         public string Sha256 { get; set; } = string.Empty;
+        public string? ContentHash { get; set; }
         public int Width { get; set; }
         public int Height { get; set; }
+        public string SampleKind { get; set; } = "defect";
     }
 
     public string Type => "defect.dataset";
@@ -212,12 +426,40 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         if (image.Mat.Empty() || image.Width < 1 || image.Height < 1)
             throw new InvalidOperationException("defect.dataset requires a non-empty image.");
 
+        // 可选源：预处理图 / mask / 轮廓，一并写入样本包。
+        VisionImage? preprocessImage = context.TryGetValue("preprocessImage", out var preVal) && preVal.Value is VisionImage pre ? pre : null;
+        VisionImage? maskImage = context.TryGetValue("mask", out var maskVal) && maskVal.Value is VisionImage mask ? mask : null;
+        IReadOnlyList<VisionContour>? contours = context.TryGetValue("contours", out var contourVal) && contourVal.Value is IReadOnlyList<VisionContour> cl ? cl : null;
+
         var dataset = (node.GetString("dataset", "defect-samples") ?? "defect-samples").Trim();
         if (dataset.Length is 0 or > 64 || dataset.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new InvalidOperationException("defect.dataset dataset name must be 1..64 characters without invalid file name characters.");
+        var datasetVersion = (node.GetString("datasetVersion", "1") ?? "1").Trim();
+        if (datasetVersion.Length is 0 or > 32)
+            throw new InvalidOperationException("defect.dataset datasetVersion must be 1..32 characters.");
         var directory = (node.GetString("directory", "artifacts/defect-samples") ?? "artifacts/defect-samples").Trim();
         if (string.IsNullOrWhiteSpace(directory))
             throw new InvalidOperationException("defect.dataset directory is required.");
+
+        // 样本类别：defect / good / uncertain
+        var sampleKind = (node.GetString("sampleKind", "defect") ?? "defect").Trim().ToLowerInvariant();
+        if (sampleKind is not ("defect" or "good" or "uncertain"))
+            throw new InvalidOperationException("defect.dataset sampleKind must be defect, good or uncertain.");
+        var annotationStatus = (node.GetString("annotationStatus", "unlabeled") ?? "unlabeled").Trim().ToLowerInvariant();
+        if (annotationStatus is not ("unlabeled" or "labeled" or "reviewed" or "rejected"))
+            throw new InvalidOperationException("defect.dataset annotationStatus must be unlabeled, labeled, reviewed or rejected.");
+
+        // 配方 / 相机 / 工艺元数据
+        var recipeVersion = node.GetString("recipeVersion", "") ?? "";
+        var recipeName = node.GetString("recipeName", "") ?? "";
+        var cameraId = node.GetString("cameraId", "") ?? "";
+        var cameraModel = node.GetString("cameraModel", "") ?? "";
+        var lensModel = node.GetString("lensModel", "") ?? "";
+        var exposureUs = node.GetDouble("exposureUs", 0);
+        var gainDb = node.GetDouble("gainDb", 0);
+        var desensitizePaths = node.GetBool("desensitizePaths", true);
+        var skipDuplicateHash = node.GetBool("skipDuplicateHash", true);
+        var nodeParametersJson = node.GetString("nodeParametersJson", "") ?? "";
 
         var maxSamples = node.GetInt("maxSamples", 50);
         if (maxSamples is < 1 or > 10000) throw new InvalidOperationException("defect.dataset maxSamples must be within 1..10000.");
@@ -255,6 +497,13 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         using var directoryLock = AcquireDirectoryLock(lockPath);
         var indexPath = Path.Combine(root, "index.json");
         var existing = LoadIndex(root, indexPath, dataset, conflict == "overwrite", out var existingBytes);
+        // 去重：已有样本的 contentHash / sha256 集合，防止同一图像重复保存。
+        var existingHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sample in existing.Samples)
+        {
+            if (!string.IsNullOrWhiteSpace(sample.Sha256)) existingHashes.Add(sample.Sha256);
+            if (!string.IsNullOrWhiteSpace(sample.ContentHash)) existingHashes.Add(sample.ContentHash!);
+        }
         var existingSampleCount = conflict == "overwrite" ? 0 : existing.Samples.Count;
         if (conflict != "overwrite" && existingSampleCount >= maxDatasetSamples && quotaPolicy == "reject")
             throw new InvalidOperationException($"defect.dataset stage=dataset-sample-quota: existingSamples={existingSampleCount}, maxDatasetSamples={maxDatasetSamples}; prune the dataset or raise the quota.");
@@ -276,6 +525,7 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         var saved = 0;
         var skipped = 0;
         var clippedSkipped = 0;
+        var duplicateSkipped = 0;
         var quotaStopped = false;
         string? stagingDirectory = null;
         string? generationDirectory = null;
@@ -349,6 +599,14 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                     ? [new ImageEncodingParam(ImwriteFlags.JpegQuality, quality)]
                     : [new ImageEncodingParam(ImwriteFlags.PngCompression, 3)];
                 Cv2.ImEncode(extension, owned, out var bytes, parameters);
+                var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+                // 同一图像重复保存：内容哈希命中索引时跳过（默认开启）。
+                if (skipDuplicateHash && conflict != "overwrite" && existingHashes.Contains(hash))
+                {
+                    duplicateSkipped++;
+                    continue;
+                }
                 if (datasetBytes + bytes.Length > (long)maxDatasetBytes)
                 {
                     if (quotaPolicy == "reject")
@@ -356,14 +614,75 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                     quotaStopped = true;
                     break;
                 }
-                var hash = Convert.ToHexString(SHA256.HashData(bytes));
                 WriteFileAtomically(targetPath, bytes, overwrite: false);
                 saved++;
                 datasetBytes += bytes.Length;
+                existingHashes.Add(hash);
                 indexSamples.Add(new DatasetIndexSample
                 {
-                    File = relativeFile.Replace('\\', '/'), Sha256 = hash, Width = width, Height = height
+                    File = relativeFile.Replace('\\', '/'), Sha256 = hash, ContentHash = hash,
+                    Width = width, Height = height, SampleKind = sampleKind
                 });
+
+                // 附属文件：预处理图 / mask / 轮廓 JSON / 元数据 JSON
+                var sidecarMeta = new Dictionary<string, object?>
+                {
+                    ["image"] = new { file = Path.GetFileName(targetPath), sha256 = hash, width, height, format },
+                    ["mask"] = (object?)null,
+                    ["annotation"] = new { status = annotationStatus, sampleKind, classId = detection.ClassId },
+                    ["recipe"] = new { name = recipeName, version = recipeVersion, nodeParametersJson = desensitizePaths ? Desensitize(nodeParametersJson) : nodeParametersJson },
+                    ["camera"] = new
+                    {
+                        id = cameraId, model = cameraModel, lens = lensModel,
+                        exposureUs, gainDb,
+                        // 从图像元数据兜底
+                        exposureFromMeta = image.Metadata.TryGetValue("exposureUs", out var e) ? e : null,
+                        gainFromMeta = image.Metadata.TryGetValue("gainDb", out var g) ? g : null
+                    },
+                    ["result"] = new
+                    {
+                        detectionIndex = detection.Index,
+                        area = detection.Area,
+                        confidence = detection.Confidence,
+                        classId = detection.ClassId
+                    },
+                    ["datasetVersion"] = datasetVersion
+                };
+
+                // 附属写盘：preprocess / mask / contours
+                var sidecarFiles = new Dictionary<string, string>();
+                if (preprocessImage is not null && !preprocessImage.Mat.Empty())
+                {
+                    using var pCrop = new Mat(preprocessImage.Mat, new Rect(x, y, width, height));
+                    Cv2.ImEncode(".png", pCrop, out var pBytes);
+                    var pName = $"{baseName}_pre.png";
+                    var pPath = conflict == "overwrite" ? Path.Combine(stagingDirectory!, pName) : Path.Combine(root, pName);
+                    WriteFileAtomically(pPath, pBytes, overwrite: false);
+                    sidecarFiles["preprocess"] = pName;
+                }
+                if (maskImage is not null && !maskImage.Mat.Empty())
+                {
+                    using var mCrop = new Mat(maskImage.Mat, new Rect(x, y, width, height));
+                    Cv2.ImEncode(".png", mCrop, out var mBytes);
+                    var mName = $"{baseName}_mask.png";
+                    var mPath = conflict == "overwrite" ? Path.Combine(stagingDirectory!, mName) : Path.Combine(root, mName);
+                    WriteFileAtomically(mPath, mBytes, overwrite: false);
+                    sidecarFiles["mask"] = mName;
+                    sidecarMeta["mask"] = new { file = mName, sha256 = Convert.ToHexString(SHA256.HashData(mBytes)).ToLowerInvariant() };
+                }
+                if (contours is not null)
+                {
+                    var cName = $"{baseName}_contours.json";
+                    var contourPayload = contours
+                        .Take(200)
+                        .Select(c => new { c.Index, c.Area, c.Perimeter, points = c.Points.Take(512).Select(p => new { x = p.X, y = p.Y }).ToArray() })
+                        .ToArray();
+                    var cBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(contourPayload));
+                    var cPath = conflict == "overwrite" ? Path.Combine(stagingDirectory!, cName) : Path.Combine(root, cName);
+                    WriteFileAtomically(cPath, cBytes, overwrite: true);
+                    sidecarFiles["contours"] = cName;
+                }
+
                 var sampleRecord = new Dictionary<string, object?>
                 {
                     ["id"] = $"{dataset}#{detection.Index}",
@@ -372,6 +691,11 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                     ["sourceSha256"] = sourceHash,
                     ["sourceWidth"] = image.Width,
                     ["sourceHeight"] = image.Height,
+                    ["sampleKind"] = sampleKind,
+                    ["annotationStatus"] = annotationStatus,
+                    ["datasetVersion"] = datasetVersion,
+                    ["recipeVersion"] = recipeVersion,
+                    ["sidecar"] = sidecarFiles,
                     ["requestedCrop"] = new { x = requestedX, y = requestedY, width = requestedWidth, height = requestedHeight },
                     ["crop"] = new { x, y, width, height },
                     ["clippedOverflow"] = overflow,
@@ -381,7 +705,9 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                     ["classId"] = detection.ClassId,
                     ["metadataPolicy"] = includeSourceGeometry ? "full" : "desensitized"
                 };
-                if (includeAbsolutePath) sampleRecord["path"] = (conflict == "overwrite" ? Path.Combine(root, relativeFile) : targetPath).Replace('\\', '/');
+                var rawPath = conflict == "overwrite" ? Path.Combine(root, relativeFile) : targetPath;
+                if (includeAbsolutePath)
+                    sampleRecord["path"] = desensitizePaths ? DesensitizePath(rawPath) : rawPath.Replace('\\', '/');
                 if (includeSourceGeometry)
                 {
                     sampleRecord["area"] = Math.Round(detection.Area, 2);
@@ -390,6 +716,8 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                     sampleRecord["width"] = Math.Round(detection.Width, 2);
                     sampleRecord["height"] = Math.Round(detection.Height, 2);
                 }
+                // 结构化包（image/mask/annotation/recipe/camera/result/datasetVersion）
+                sampleRecord["bundle"] = sidecarMeta;
                 samples.Add(sampleRecord);
             }
 
@@ -405,7 +733,7 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                 var nextSamples = conflict == "overwrite" ? indexSamples : existing.Samples.Concat(indexSamples).ToList();
                 var nextIndex = new DatasetIndex
                 {
-                    SchemaVersion = IndexSchemaVersion, Dataset = dataset, Samples = nextSamples
+                    SchemaVersion = IndexSchemaVersion, Dataset = dataset, DatasetVersion = datasetVersion, Samples = nextSamples
                 };
                 WriteIndexAtomically(indexPath, nextIndex);
             }
@@ -423,7 +751,7 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
             ("unexportedCount", unexportedCount), ("samplingStrategy", sampling),
             ("selectedDetectionIndices", selectedDetections.Select(d => d.Index).ToArray()),
             ("cropContract", "intersect-with-image; no padding"),
-            ("dataset", dataset), ("directory", root), ("format", format), ("maxSamples", maxSamples),
+            ("dataset", dataset), ("datasetVersion", datasetVersion), ("directory", root), ("format", format), ("maxSamples", maxSamples),
             ("cropMarginPx", margin), ("conflictPolicy", conflict), ("exclusiveDirectory", true),
             ("indexValidated", existing.Samples.Count > 0 || !File.Exists(indexPath)),
             ("maxDatasetSamples", maxDatasetSamples), ("maxDatasetBytes", (long)maxDatasetBytes),
@@ -431,6 +759,10 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
             ("existingBytes", existingBytes), ("datasetBytes", datasetBytes),
             ("quotaPolicy", quotaPolicy), ("quotaStopped", quotaStopped),
             ("cropPolicy", cropPolicy), ("clippedSkippedCount", clippedSkipped),
+            ("duplicateSkippedCount", duplicateSkipped), ("skipDuplicateHash", skipDuplicateHash),
+            ("sampleKind", sampleKind), ("annotationStatus", annotationStatus),
+            ("recipeVersion", recipeVersion), ("cameraId", cameraId), ("exposureUs", exposureUs), ("gainDb", gainDb),
+            ("desensitizePaths", desensitizePaths),
             ("includeSourceGeometry", includeSourceGeometry), ("includeAbsolutePath", includeAbsolutePath),
             ("hashValidation", "streaming"),
             ("elapsedMs", timer.Elapsed.TotalMilliseconds));
@@ -438,11 +770,16 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
             {
-                ["directory"] = VisionValue.String(root.Replace('\\', '/')),
+                ["directory"] = VisionValue.String(DesensitizePaths(root.Replace('\\', '/'), desensitizePaths)),
                 ["savedCount"] = VisionValue.Integer(saved),
                 ["skippedCount"] = VisionValue.Integer(skipped),
                 ["unexportedCount"] = VisionValue.Integer(unexportedCount),
                 ["samplesJson"] = VisionValue.String(JsonSerializer.Serialize(samples)),
+                ["datasetVersion"] = VisionValue.String(datasetVersion),
+                ["recipeVersion"] = VisionValue.String(recipeVersion),
+                ["sampleKind"] = VisionValue.String(sampleKind),
+                ["annotationStatus"] = VisionValue.String(annotationStatus),
+                ["duplicateSkippedCount"] = VisionValue.Integer(duplicateSkipped),
                 ["found"] = VisionValue.Boolean(saved > 0),
                 ["quotaStopped"] = VisionValue.Boolean(quotaStopped),
                 ["clippedSkippedCount"] = VisionValue.Integer(clippedSkipped),
@@ -453,10 +790,14 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                 ["savedCount"] = saved, ["skippedCount"] = skipped, ["inputCount"] = detections.Length,
                 ["unexportedCount"] = unexportedCount, ["samplingStrategy"] = sampling,
                 ["selectedDetectionIndices"] = selectedDetections.Select(d => d.Index).ToArray(),
-                ["dataset"] = dataset, ["directory"] = root.Replace('\\', '/'),
+                ["dataset"] = dataset, ["datasetVersion"] = datasetVersion,
+                ["directory"] = DesensitizePaths(root.Replace('\\', '/'), desensitizePaths),
                 ["format"] = format, ["conflictPolicy"] = conflict, ["exclusiveDirectory"] = true,
                 ["datasetSampleCount"] = existingSampleCount + saved, ["datasetBytes"] = datasetBytes,
                 ["quotaStopped"] = quotaStopped, ["clippedSkippedCount"] = clippedSkipped,
+                ["duplicateSkippedCount"] = duplicateSkipped,
+                ["sampleKind"] = sampleKind, ["annotationStatus"] = annotationStatus,
+                ["recipeVersion"] = recipeVersion,
                 ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                 ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
             }));
@@ -472,6 +813,25 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
             yield return group.ElementAt(position);
         }
     }
+
+    /// <summary>设备/用户路径脱敏：盘符用户名段替换为 <user>，隐藏主机专属前缀。</summary>
+    private static string DesensitizePath(string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        // Windows: C:/Users/<name>/... → C:/Users/<user>/...
+        normalized = System.Text.RegularExpressions.Regex.Replace(
+            normalized, @"(?i)(/Users/|/home/)[^/]+", "$1<user>");
+        // UNC / 设备序列号段
+        normalized = System.Text.RegularExpressions.Regex.Replace(
+            normalized, @"(?i)(/dev/)[^/]+", "$1<device>");
+        return normalized;
+    }
+
+    private static string DesensitizePaths(string path, bool enabled)
+        => enabled ? DesensitizePath(path) : path;
+
+    private static string Desensitize(string text)
+        => string.IsNullOrEmpty(text) ? text : DesensitizePath(text);
 
     private static FileStream AcquireDirectoryLock(string path)
     {
@@ -506,8 +866,10 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         {
             throw new InvalidOperationException("defect.dataset index.json is invalid; overwrite/append refused.", ex);
         }
-        if (index.SchemaVersion != IndexSchemaVersion || !string.Equals(index.Dataset, dataset, StringComparison.Ordinal))
+        // schema 1（旧）与 2（本版：datasetVersion/sampleKind/ContentHash）都可读；写出统一升到 2。
+        if (index.SchemaVersion is < 1 or > IndexSchemaVersion || !string.Equals(index.Dataset, dataset, StringComparison.Ordinal))
             throw new InvalidOperationException("defect.dataset index.json schema or dataset name does not match; retrain/re-export the dataset explicitly.");
+        if (string.IsNullOrWhiteSpace(index.DatasetVersion)) index.DatasetVersion = "1";
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var sample in index.Samples)
         {

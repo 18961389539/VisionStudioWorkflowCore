@@ -38,26 +38,37 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
                 throw new InvalidOperationException(
                     "match.shape managedChamfer does not consume trained native model assets; select engine=native or clear the model asset/trained model to avoid silently matching a different template.");
         }
+        var trainingMode = node.GetBool("trainingMode", false);
+        var previewOnly = node.GetBool("trainingPreviewOnly", false) || node.GetBool("searchPreviewOnly", false);
+        using var budget = MatchingBudget.Start(node, cancellationToken);
+        var matchToken = trainingMode || previewOnly ? cancellationToken : budget.Token;
         NodeExecutorResult result;
-        if (engine is "managedchamfer" or "chamfer")
-            result = ManagedShapeMatch.Execute(context, node, cancellationToken);
-        else if (engine == "auto")
+        try
         {
-            // JLVision-first: auto == native. Never silent-fallback to managed chamfer.
-            // Labs/tests that need chamfer must set engine=managedChamfer|chamfer explicitly.
-            try { result = JLVisionMatching.Execute(context, node, true, cancellationToken); }
-            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or TypeInitializationException)
+            if (engine is "managedchamfer" or "chamfer")
+                result = ManagedShapeMatch.Execute(context, node, matchToken);
+            else if (engine == "auto")
             {
-                throw new InvalidOperationException(
-                    "match.shape engine=auto requires JLVision native matching and does not fall back to managed chamfer. " +
-                    "Set engine=managedChamfer explicitly for the lab/cross-platform chamfer path. " +
-                    $"Native load failed: {ex.GetType().Name}: {ex.Message}", ex);
+                // JLVision-first: auto == native. Never silent-fallback to managed chamfer.
+                // Labs/tests that need chamfer must set engine=managedChamfer|chamfer explicitly.
+                try { result = JLVisionMatching.Execute(context, node, true, matchToken); }
+                catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or TypeInitializationException)
+                {
+                    throw new InvalidOperationException(
+                        "match.shape engine=auto requires JLVision native matching and does not fall back to managed chamfer. " +
+                        "Set engine=managedChamfer explicitly for the lab/cross-platform chamfer path. " +
+                        $"Native load failed: {ex.GetType().Name}: {ex.Message}", ex);
+                }
             }
+            else if (engine == "native")
+                result = JLVisionMatching.Execute(context, node, true, matchToken);
+            else
+                throw new InvalidOperationException($"match.shape engine '{engine}' is not supported (native|managedChamfer|auto).");
         }
-        else if (engine == "native")
-            result = JLVisionMatching.Execute(context, node, true, cancellationToken);
-        else
-            throw new InvalidOperationException($"match.shape engine '{engine}' is not supported (native|managedChamfer|auto).");
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !trainingMode && !previewOnly)
+        {
+            return ValueTask.FromResult(BuildBudgetFailure(context, node, budget, engine, cancellationToken));
+        }
 
         var outputs = new Dictionary<string, VisionValue>(result.Outputs);
         var summary = new Dictionary<string, object?>(result.Summary) { ["engine"] = engine };
@@ -82,7 +93,16 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
         EmitBool(outputs, summary, "clutterEnabled", "clutterEnabled");
         EmitBool(outputs, summary, "modelCacheHit", "modelCacheHit");
         EmitString(outputs, summary, "polarityMode", "polarityMode");
+        EmitString(outputs, summary, "polarityModeResolved", "polarityModeResolved");
         EmitString(outputs, summary, "subpixelMethod", "subpixelMethod");
+        EmitDouble(outputs, summary, "edgeCoverage", "edgeCoverage");
+        EmitDouble(outputs, summary, "validEdgePointRatio", "validEdgePointRatio");
+        EmitDouble(outputs, summary, "gradientConsistency", "gradientConsistency");
+        EmitDouble(outputs, summary, "shapeOverlap", "shapeOverlap");
+        EmitDouble(outputs, summary, "occludedPointRatio", "occludedPointRatio");
+        EmitDouble(outputs, summary, "backgroundCompetition", "backgroundCompetition");
+        EmitDouble(outputs, summary, "localScore", "localScore");
+        EmitDouble(outputs, summary, "globalScore", "globalScore");
         EmitDouble(outputs, summary, "suppressedCount", "suppressedCount");
         if (summary.TryGetValue("suppressionReasons", out var suppressionReasons))
             outputs["suppressionReasonsJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(suppressionReasons));
@@ -137,7 +157,214 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
         summary["warningCount"] = warn;
         summary["diagnosticsLevel"] = level;
 
+        var frame = context.RequireImage("image").CoordinateFrame;
+        var minScoreValue = node.GetDouble("minScore", 0.6);
+        var rawCandidateCount = summary.TryGetValue("rawCandidateCount", out var rawCandidateValue)
+            ? (long)Math.Round(MatchingContract.ToDouble(rawCandidateValue, 0))
+            : count + (long)Math.Round(MatchingContract.ToDouble(summary.GetValueOrDefault("suppressedCount"), 0));
+        var candidates = MatchingContract.CollectCandidatesFromSummary(summary);
+        var inlierCount = summary.TryGetValue("inlierCount", out var inlierValue)
+            ? (long)Math.Round(MatchingContract.ToDouble(inlierValue, 0))
+            : (found && outputs.TryGetValue("coverageScore", out var coverageForInliers) && outputs.TryGetValue("modelPointCount", out var modelPointsForInliers)
+                ? (long)Math.Round(MatchingContract.ToDouble(coverageForInliers.Value, 0) * MatchingContract.ToDouble(modelPointsForInliers.Value, 0))
+                : 0L);
+        var occlusionRatio = found && outputs.TryGetValue("occludedPointRatio", out var occludedValue)
+            ? Math.Clamp(MatchingContract.ToDouble(occludedValue.Value, 0), 0, 1)
+            : found && outputs.TryGetValue("coverageScore", out var coverageValue)
+                ? Math.Clamp(1d - MatchingContract.ToDouble(coverageValue.Value, 1d), 0, 1)
+                : 0d;
+        var failureReason = found ? "none" : DeriveShapeFailureReason(summary, rawCandidateCount, managed, trainingMode, previewOnly);
+        MatchingContract.Apply(outputs, summary, new MatchingContractReport
+        {
+            NodeType = Type,
+            AlgorithmBackend = managed ? "managed" : "jlvision",
+            ScoreSemantics = managed
+                ? "chamfer score = 0.7 * coverage + 0.3 * exp(-meanDistance/tolerance) * coverage (0..1, higher is better); globalScore = overall score; localScore = mean per-point edge proximity x gradient direction agreement"
+                : "JLVision shape-model similarity score (0..1, higher is better); globalScore = overall shape score; localScore = mean per-point edge proximity x gradient direction agreement",
+            AmbiguitySemantics = "second-best distinct candidate score / best score (0 = unique or no runner-up, 1 = tie)",
+            CandidateCountSemantics = managed
+                ? "candidates scored by the managed chamfer search (accepted + suppressed)"
+                : "raw candidates returned by JLVision FindShapeModel before acceptance/NMS",
+            InlierCountSemantics = managed
+                ? "covered model points within tolerance = round(coverageScore * modelPointCount); 0 when not found"
+                : "covered model points when coverageScore is reported (round(coverageScore * modelPointCount)); 0 otherwise",
+            OverlapSemantics = "max axis-aligned IoU of the best match box with other accepted matches (0 when single target)",
+            OcclusionRatioSemantics = "occludedPointRatio = 1 - edgeCoverage (fraction of model contour points with no scene edge within qualityTolerancePx); 0 when not found",
+            ScoreThreshold = minScoreValue,
+            CandidateCount = rawCandidateCount,
+            InlierCount = inlierCount,
+            OcclusionRatio = occlusionRatio,
+            FailureReason = failureReason,
+            Candidates = candidates,
+            CoordinateFrame = frame,
+            Unit = "px",
+            ElapsedMs = budget.ElapsedMs,
+            TimeoutMs = budget.TimeoutMs,
+            ComputeBudgetMs = budget.ComputeBudgetMs,
+            BudgetExceededReason = budget.ResolveExceededReason(),
+            Parameters = new Dictionary<string, object?>
+            {
+                ["engine"] = engine,
+                ["minScore"] = minScoreValue,
+                ["maxTargets"] = node.GetInt("maxTargets", 5),
+                ["searchAngleStartDeg"] = node.GetDouble("searchAngleStartDeg", -180),
+                ["searchAngleEndDeg"] = node.GetDouble("searchAngleEndDeg", 180),
+                ["searchScaleMinPercent"] = node.GetDouble("searchScaleMinPercent", 50),
+                ["searchScaleMaxPercent"] = node.GetDouble("searchScaleMaxPercent", 150),
+                ["pyramidLevels"] = node.GetInt("pyramidLevels", 0),
+                ["duplicateOverlap"] = node.GetDouble("duplicateOverlap", 0.3),
+                ["minCenterDistance"] = node.GetDouble("minCenterDistance", 20),
+                ["maxOverlap"] = node.GetDouble("maxOverlap", 0.5),
+                ["greediness"] = node.GetDouble("greediness", 0.8),
+                ["polarityMode"] = node.GetString("polarityMode", "auto"),
+                ["subpixel"] = node.GetBool("subpixel", true),
+                ["nmsMode"] = node.GetString("nmsMode", "hard"),
+                ["maxOcclusionRatio"] = node.GetDouble("maxOcclusionRatio", 1),
+                ["qualityTolerancePx"] = node.GetDouble("qualityTolerancePx", 2.5),
+                ["timeoutMs"] = budget.TimeoutMs,
+                ["computeBudgetMs"] = budget.ComputeBudgetMs,
+                ["chamferTolerancePx"] = managed ? node.GetDouble("chamferTolerancePx", 2.5) : null,
+                ["chamferAngleStepDeg"] = managed ? node.GetDouble("chamferAngleStepDeg", 5) : null,
+                ["chamferScaleStepPercent"] = managed ? node.GetDouble("chamferScaleStepPercent", 10) : null
+            },
+            ExtraDiagnostics = new Dictionary<string, object?>
+            {
+                ["engine"] = engine,
+                ["secondBestScore"] = summary.GetValueOrDefault("secondBestScore"),
+                ["peakScore"] = summary.GetValueOrDefault("peakScore"),
+                ["suppressedCount"] = summary.GetValueOrDefault("suppressedCount"),
+                ["subpixelMethod"] = summary.GetValueOrDefault("subpixelMethod"),
+                ["coverageScore"] = outputs.TryGetValue("coverageScore", out var coverageOut) ? coverageOut.Value : null,
+                ["edgeCoverage"] = summary.GetValueOrDefault("edgeCoverage"),
+                ["validEdgePointRatio"] = summary.GetValueOrDefault("validEdgePointRatio"),
+                ["gradientConsistency"] = summary.GetValueOrDefault("gradientConsistency"),
+                ["shapeOverlap"] = summary.GetValueOrDefault("shapeOverlap"),
+                ["occludedPointRatio"] = summary.GetValueOrDefault("occludedPointRatio"),
+                ["backgroundCompetition"] = summary.GetValueOrDefault("backgroundCompetition"),
+                ["localScore"] = summary.GetValueOrDefault("localScore"),
+                ["globalScore"] = summary.GetValueOrDefault("globalScore"),
+                ["polarityMode"] = summary.GetValueOrDefault("polarityMode"),
+                ["polarityModeResolved"] = summary.GetValueOrDefault("polarityModeResolved"),
+                ["nmsMode"] = node.GetString("nmsMode", "hard"),
+                ["maxOcclusionRatio"] = node.GetDouble("maxOcclusionRatio", 1),
+                ["qualityTolerancePx"] = node.GetDouble("qualityTolerancePx", 2.5),
+                ["subpixel"] = node.GetBool("subpixel", true)
+            },
+            OverlayCount = result.Overlays?.Count ?? 0,
+            Capabilities = new Dictionary<string, object?>
+            {
+                ["roi"] = true, ["mask"] = true, ["angleRange"] = true, ["scaleRange"] = true,
+                ["pyramidLevels"] = true, ["minScore"] = true, ["multiCandidate"] = true, ["nms"] = true,
+                ["timeout"] = true, ["computeBudget"] = true, ["visualization"] = true,
+                ["failureReason"] = true, ["coordinateFrame"] = true,
+                ["inlierCount"] = true, ["occlusionRatio"] = true,
+                ["polarityModes"] = true, ["gradientDirection"] = true, ["subpixel"] = true,
+                ["qualityMetrics"] = true, ["localAndGlobalScore"] = true
+            }
+        });
+
         return ValueTask.FromResult(result with { Outputs = outputs, Summary = summary });
+    }
+
+    private NodeExecutorResult BuildBudgetFailure(NodeExecutionContext context, NodeDefinition node, MatchingBudget budget, string engine, CancellationToken cancellationToken)
+    {
+        var level = NodeCompletionGuards.DiagnosticsLevel(node);
+        var reason = budget.ResolveExceededReason() ?? "timeout";
+        var minScore = node.GetDouble("minScore", 0.6);
+        var source = context.RequireImage("image");
+        var frame = source.CoordinateFrame;
+        var managed = engine is "managedchamfer" or "chamfer";
+        var image = VisionImage.Own(source.Mat.Clone());
+        return NodeOutputContracts.CreateOwnedResult(image, () =>
+        {
+            var outputs = new Dictionary<string, VisionValue>
+            {
+                ["image"] = VisionValue.Image(image),
+                ["found"] = VisionValue.Boolean(false),
+                ["score"] = VisionValue.Double(0),
+                ["scale"] = VisionValue.Double(1),
+                ["scaleX"] = VisionValue.Double(1),
+                ["scaleY"] = VisionValue.Double(1),
+                ["count"] = VisionValue.Integer(0),
+                ["detections"] = VisionValue.Detections([]),
+                ["suppressedCount"] = VisionValue.Integer(0),
+                ["suppressionReasonsJson"] = VisionValue.String("[]")
+            };
+            var summary = new Dictionary<string, object?>
+            {
+                ["found"] = false, ["score"] = 0d, ["reason"] = reason, ["rawCandidateCount"] = 0,
+                ["engine"] = engine, ["matchingBackend"] = managed ? "managed" : "jlvision",
+                ["algorithmBackend"] = managed ? "managed" : "jlvision",
+                ["elapsedMs"] = budget.ElapsedMs, ["timeoutMs"] = budget.TimeoutMs,
+                ["computeBudgetMs"] = budget.ComputeBudgetMs
+            };
+            var diag = NodeCompletionGuards.BuildDiagnostics(Type, level, 1, 1,
+                ("engine", engine), ("found", false), ("score", 0d), ("count", 0L), ("reason", reason),
+                ("timeoutMs", budget.TimeoutMs), ("computeBudgetMs", budget.ComputeBudgetMs),
+                ("elapsedMs", budget.ElapsedMs));
+            outputs["diagnostics"] = VisionValue.String(diag);
+            summary["diagnostics"] = diag;
+            MatchingContract.Apply(outputs, summary, new MatchingContractReport
+            {
+                NodeType = Type,
+                AlgorithmBackend = managed ? "managed" : "jlvision",
+                ScoreSemantics = managed
+                    ? "chamfer score = 0.7 * coverage + 0.3 * exp(-meanDistance/tolerance) * coverage (0..1, higher is better); globalScore = overall score; localScore = mean per-point edge proximity x gradient direction agreement"
+                    : "JLVision shape-model similarity score (0..1, higher is better); globalScore = overall shape score; localScore = mean per-point edge proximity x gradient direction agreement",
+                AmbiguitySemantics = "second-best distinct candidate score / best score (0 = unique or no runner-up, 1 = tie)",
+                CandidateCountSemantics = managed
+                    ? "candidates scored by the managed chamfer search (accepted + suppressed)"
+                    : "raw candidates returned by JLVision FindShapeModel before acceptance/NMS",
+                InlierCountSemantics = managed
+                    ? "covered model points within tolerance = round(coverageScore * modelPointCount); 0 when not found"
+                    : "covered model points when coverageScore is reported (round(coverageScore * modelPointCount)); 0 otherwise",
+                OverlapSemantics = "max axis-aligned IoU of the best match box with other accepted matches (0 when single target)",
+                OcclusionRatioSemantics = "occludedPointRatio = 1 - edgeCoverage (fraction of model contour points with no scene edge within qualityTolerancePx); 0 when not found",
+                ScoreThreshold = minScore,
+                CandidateCount = 0,
+                InlierCount = 0,
+                OcclusionRatio = 0,
+                FailureReason = reason,
+                CoordinateFrame = frame,
+                ElapsedMs = budget.ElapsedMs,
+                TimeoutMs = budget.TimeoutMs,
+                ComputeBudgetMs = budget.ComputeBudgetMs,
+                BudgetExceededReason = reason,
+                Parameters = new Dictionary<string, object?>
+                {
+                    ["engine"] = engine, ["minScore"] = minScore,
+                    ["polarityMode"] = node.GetString("polarityMode", "auto"),
+                    ["subpixel"] = node.GetBool("subpixel", true),
+                    ["nmsMode"] = node.GetString("nmsMode", "hard"),
+                    ["maxOcclusionRatio"] = node.GetDouble("maxOcclusionRatio", 1),
+                    ["qualityTolerancePx"] = node.GetDouble("qualityTolerancePx", 2.5),
+                    ["timeoutMs"] = budget.TimeoutMs, ["computeBudgetMs"] = budget.ComputeBudgetMs
+                },
+                OverlayCount = 0,
+                Capabilities = new Dictionary<string, object?>
+                {
+                    ["roi"] = true, ["mask"] = true, ["angleRange"] = true, ["scaleRange"] = true,
+                    ["pyramidLevels"] = true, ["minScore"] = true, ["multiCandidate"] = true, ["nms"] = true,
+                    ["timeout"] = true, ["computeBudget"] = true, ["visualization"] = true,
+                    ["failureReason"] = true, ["coordinateFrame"] = true,
+                    ["inlierCount"] = true, ["occlusionRatio"] = true,
+                    ["polarityModes"] = true, ["gradientDirection"] = true, ["subpixel"] = true,
+                    ["qualityMetrics"] = true, ["localAndGlobalScore"] = true
+                }
+            });
+            return new NodeExecutorResult(outputs, summary, []);
+        }, cancellationToken);
+    }
+
+    private static string DeriveShapeFailureReason(Dictionary<string, object?> summary, long rawCandidateCount, bool managed, bool trainingMode, bool previewOnly)
+    {
+        if (trainingMode) return "training-mode";
+        if (previewOnly) return "preview-only";
+        if (summary.TryGetValue("reason", out var reasonValue) && reasonValue is string reason && !string.IsNullOrWhiteSpace(reason))
+            return reason;
+        if (managed && rawCandidateCount <= 0) return "score-below-threshold";
+        if (rawCandidateCount <= 0) return "no-candidate";
+        return "score-below-threshold";
     }
 
     private static void ValidateShapePolicies(NodeDefinition node)
@@ -173,6 +400,18 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
         if (engine is "managedchamfer" or "chamfer" && (scaleToleranceX > 0 || scaleToleranceY > 0))
             throw new InvalidOperationException(
                 "match.shape.anisotropicScaleUnsupported: the managed chamfer engine cannot evaluate independent X/Y scale tolerances; use engine=native or remove scaleToleranceXPercent/scaleToleranceYPercent.");
+        var polarityMode = node.GetString("polarityMode", "auto").Trim().ToLowerInvariant();
+        if (polarityMode is not ("auto" or "positive" or "negative" or "bidirectional"))
+            throw new InvalidOperationException("polarityMode must be auto|positive|negative|bidirectional.");
+        var nmsMode = node.GetString("nmsMode", "hard").Trim().ToLowerInvariant();
+        if (nmsMode is not ("hard" or "soft"))
+            throw new InvalidOperationException("nmsMode must be hard or soft.");
+        var maxOcclusionRatio = node.GetDouble("maxOcclusionRatio", 1);
+        if (!double.IsFinite(maxOcclusionRatio) || maxOcclusionRatio is < 0 or > 1)
+            throw new InvalidOperationException("maxOcclusionRatio must be finite in [0,1].");
+        var qualityTolerancePx = node.GetDouble("qualityTolerancePx", 2.5);
+        if (!double.IsFinite(qualityTolerancePx) || qualityTolerancePx is < 0.5 or > 20)
+            throw new InvalidOperationException("qualityTolerancePx must be finite in 0.5..20.");
     }
 
     private static void EmitDouble(Dictionary<string, VisionValue> outputs, Dictionary<string, object?> summary, string outName, string key)

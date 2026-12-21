@@ -1,5 +1,8 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesIK: Record<string, string> = {
+  internalHoleCount: '内部孔洞数',
+  keypointCount: '关键点总数',
+  keypointsJson: '关键点 JSON',
  ignoredReplies: '忽略的应答数',
  inferenceTimeMs: '推理耗时',
  iterations: '迭代次数',
@@ -111,4 +114,7 @@ export const portNamesIK: Record<string, string> = {
   innerContourUncertainty: '内轮廓不确定度',
   intersectionCount: '轮廓交点数',
   invalidIntervalsJson: '无效区间 JSON',
+  inlierMask: '内点掩膜 JSON',
+  inlierMaskJson: '内点掩膜 JSON',
+  imageBoundsKnown: '图像边界已知',
 };

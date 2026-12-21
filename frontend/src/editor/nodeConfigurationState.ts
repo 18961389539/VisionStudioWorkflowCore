@@ -387,6 +387,8 @@ export function validateNodeConfiguration(
     ['valueType', 'fallbackValue'].forEach(name => overriddenParameters.add(name));
   if (['coordinate.point', 'coordinate.point3D', 'coordinate.pose'].includes(catalog.type))
     ['x', 'y', 'z', 'thetaDeg'].filter(port => hasConnectedInput(port, 'Double')).forEach(port => overriddenParameters.add(port));
+  if (catalog.type === 'coordinate.pose3D')
+    ['x', 'y', 'z', 'eulerXDeg', 'eulerYDeg', 'eulerZDeg', 'qw', 'qx', 'qy', 'qz'].filter(port => hasConnectedInput(port, 'Double')).forEach(port => overriddenParameters.add(port));
   if (catalog.type === 'text.match' || catalog.type === 'text.validate')
     ['text', 'expected'].filter(port => hasConnectedInput(port, 'String')).forEach(port => overriddenParameters.add(port));
   if (catalog.type === 'output.saveImage')

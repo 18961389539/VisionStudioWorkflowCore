@@ -201,4 +201,55 @@ public sealed class MorphologyImprovementTests
         Assert.Contains("8-bit", depthError.Message);
         Assert.Contains("bottomHat", depthError.Message);
     }
+
+    [Fact]
+    public async Task CustomKernel_KernelMask_AreaAndComponentDeltas_ChannelPolicy_AndMergeGuard()
+    {
+        using var twoBlobs = new Mat(24, 24, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(twoBlobs, new Rect(4, 8, 4, 4), Scalar.All(255), -1);
+        Cv2.Rectangle(twoBlobs, new Rect(10, 8, 4, 4), Scalar.All(255), -1);
+
+        // Custom cross kernel dilate + area/component deltas + kernelMask
+        var customRes = await new MorphologyNode().ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(twoBlobs.Clone())) }),
+            new NodeDefinition("m", "image.morphology", null, null, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"operation":"dilate","shape":"custom","customKernelJson":"[[0,1,0],[1,1,1],[0,1,0]]","mergePolicy":"warn"}""")),
+            CancellationToken.None);
+        using var customOut = customRes.Outputs["image"].Require<VisionImage>("image");
+        using var kernelVis = customRes.Outputs["kernelMask"].Require<VisionImage>("kernelMask");
+        Assert.Equal(3, kernelVis.Width);
+        Assert.Equal(5, Cv2.CountNonZero(kernelVis.Mat));
+        Assert.Equal(32L, customRes.Outputs["foregroundAreaBefore"].Require<long>("foregroundAreaBefore"));
+        Assert.True(customRes.Outputs["foregroundAreaAfter"].Require<long>("foregroundAreaAfter") > 32L);
+        Assert.True(customRes.Outputs["foregroundAreaDelta"].Require<long>("foregroundAreaDelta") > 0L);
+        Assert.Equal(2L, customRes.Outputs["connectedComponentsBefore"].Require<long>("connectedComponentsBefore"));
+        Assert.Equal(1L, customRes.Outputs["connectedComponentsAfter"].Require<long>("connectedComponentsAfter"));
+        Assert.Equal(-1L, customRes.Outputs["connectedComponentsDelta"].Require<long>("connectedComponentsDelta"));
+
+        // mergePolicy=fail prevents target merging
+        var mergeEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new MorphologyNode().ExecuteAsync(
+                new NodeExecutionContext(new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(twoBlobs.Clone())) }),
+                new NodeDefinition("m", "image.morphology", null, null, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                    """{"operation":"close","kernelWidth":5,"kernelHeight":5,"mergePolicy":"fail"}""")),
+                CancellationToken.None).AsTask());
+        Assert.Contains("targetMergePrevented", mergeEx.Message);
+
+        // channelPolicy=gray converts color; rejectColor fails on color
+        using var color = new Mat(12, 12, MatType.CV_8UC3, new Scalar(10, 20, 30));
+        var grayRes = await new MorphologyNode().ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(color.Clone())) }),
+            new NodeDefinition("m", "image.morphology", null, null, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"operation":"open","channelPolicy":"gray"}""")),
+            CancellationToken.None);
+        using var grayOut = grayRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(1, grayOut.Mat.Channels());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new MorphologyNode().ExecuteAsync(
+                new NodeExecutionContext(new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(VisionImage.Own(color.Clone())) }),
+                new NodeDefinition("m", "image.morphology", null, null, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                    """{"operation":"open","channelPolicy":"rejectColor"}""")),
+                CancellationToken.None).AsTask());
+    }
 }

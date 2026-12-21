@@ -102,6 +102,52 @@ public sealed class P0ImageContractTests
             new NodeExecutionContext(new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(image) }),
             Definition("image.depthScale", parameters), CancellationToken.None);
 
+    [Fact]
+    public async Task FlatField_DarkBright_ExposureTemp_ValidMask_Residual_AndProvenance()
+    {
+        using var dark = Gray8(10, 10, 10, 10);
+        using var bright = Gray8(110, 210, 110, 210);
+        bright.SetMetadata(new Dictionary<string, string>
+        {
+            ["flatFieldVersion"] = "ff-v3.2",
+            ["calibrationTimeUtc"] = "2026-12-18T10:00:00Z"
+        });
+        // Signal above dark is [50, 100, 50, 100], bright-dark is [100, 200, 100, 200] -> uniform 0.5 * target
+        using var image = Gray8(60, 110, 60, 110);
+        image.SetMetadata(new Dictionary<string, string> { ["cameraSerial"] = "CAM-99" });
+
+        var result = await new FlatFieldCorrectNode().ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue>
+            {
+                ["image"] = VisionValue.Image(image),
+                ["dark"] = VisionValue.Image(dark),
+                ["bright"] = VisionValue.Image(bright)
+            }),
+            Definition("image.flatFieldCorrect",
+                """{"referenceMode":"gainOffset","outputType":"real","calibrationExposureUs":1000,"currentExposureUs":2000,"exposureMismatchPolicy":"scale","calibrationTemperatureC":25,"currentTemperatureC":40,"maxTempDeltaC":10}"""),
+            CancellationToken.None);
+
+        using var outImg = result.Outputs["image"].Require<VisionImage>("image");
+        using var maskImg = result.Outputs["validMask"].Require<VisionImage>("validMask");
+
+        Assert.Equal("CAM-99", outImg.Metadata["cameraSerial"]);
+        Assert.Equal("ff-v3.2", result.Outputs["flatFieldVersion"].Require<string>("flatFieldVersion"));
+        Assert.Equal("2026-12-18T10:00:00Z", result.Outputs["calibrationTimeUtc"].Require<string>("calibrationTimeUtc"));
+        Assert.Equal(1.0, result.Outputs["validRatio"].Require<double>("validRatio"), 6);
+        Assert.Equal(4, Cv2.CountNonZero(maskImg.Mat));
+        Assert.InRange(result.Outputs["correctionResidual"].Require<double>("correctionResidual"), 0, 0.01);
+        Assert.True(Convert.ToInt64(result.Summary["warningCount"]) >= 2); // exposure mismatch + temp drift
+
+        var recordJson = result.Outputs["calibrationRecordJson"].Require<string>("calibrationRecordJson");
+        using var record = JsonDocument.Parse(recordJson);
+        Assert.Equal(2.0, record.RootElement.GetProperty("exposureRatio").GetDouble(), 3);
+        Assert.Equal(15.0, record.RootElement.GetProperty("temperatureDeltaC").GetDouble(), 3);
+
+        // exposureMismatchPolicy=fail rejects mismatched exposure
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            RunFlatField(image, bright, """{"referenceMode":"gain","calibrationExposureUs":1000,"currentExposureUs":2000,"exposureMismatchPolicy":"fail"}"""));
+    }
+
     private static NodeDefinition Definition(string type, string parameters)
         => new("n", type, null, null, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(parameters));
 }

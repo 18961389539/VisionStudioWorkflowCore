@@ -169,6 +169,13 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
         try
         {
             result = NodeOutputContracts.Telemetry(node, registration.Catalog, result, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            // 缺陷统一契约（2026-12-18）：在 ValidateOutputs 之前把 found/confirmed/passed 与几何
+            // 汇总补齐到目录声明的统一端口，节点未给出的字段由契约推导，节点已给出的保留原值。
+            result = VisionStudio.Engine.Nodes.DefectContract.PostProcess(node, registration.Catalog, result,
+                System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            // 测量统一结果模型（2026-12-18）：在 ValidateOutputs 之前补齐 found/passed/value/unit/...
+            // 及 diagnosticsJson，节点已有的同名字段保持原语义。
+            result = MeasurementResultContract.Enrich(node, registration.Catalog, result);
             result = AttachImageCoordinateFrames(node, registration.Catalog, inputs, result);
             ValidateOutputs(node, registration.Catalog, ports.Outputs, result.Outputs);
             return result;
@@ -259,7 +266,11 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
                 continue;
             var inputImage = inputs.TryGetValue(imageInputPort, out var inputValue) ? inputValue.Value : null;
             if (!ReferenceEquals(image, inputImage))
+            {
                 image.SetCoordinateFrame(outputFrame);
+                if (inputImage is VisionImage sourceImage)
+                    image.InheritMetadataFrom(sourceImage);
+            }
         }
 
         if (rule is not null
@@ -487,6 +498,22 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
                 RequireFinite(p.ThetaDeg, $"{portName}.thetaDeg");
                 break;
             }
+            case VisionDataType.CoordinatePose3D:
+            {
+                var p = value.Require<VisionCoordinatePose3D>(portName);
+                RequireNonEmptyFrame(p.Frame, $"{portName}.frame");
+                RequireFinite(p.X, $"{portName}.x");
+                RequireFinite(p.Y, $"{portName}.y");
+                RequireFinite(p.Z, $"{portName}.z");
+                RequireFinite(p.Qw, $"{portName}.qw");
+                RequireFinite(p.Qx, $"{portName}.qx");
+                RequireFinite(p.Qy, $"{portName}.qy");
+                RequireFinite(p.Qz, $"{portName}.qz");
+                var norm = Math.Sqrt(p.Qw * p.Qw + p.Qx * p.Qx + p.Qy * p.Qy + p.Qz * p.Qz);
+                if (Math.Abs(norm - 1) > 1e-6)
+                    throw new InvalidOperationException($"Node '{nodeId}' ({nodeType}) emitted a non-unit quaternion (|q|={norm:0.######}) on '{portName}'. CoordinatePose3D requires a unit quaternion.");
+                break;
+            }
             case VisionDataType.CoordinateLine2D:
             {
                 var l = value.Require<VisionCoordinateLine2D>(portName);
@@ -496,6 +523,19 @@ public sealed class VisionNodeDispatcher(VisionNodeRegistry registry, NodeDurati
                 RequireFinite(l.Start.Y, $"{portName}.start.y");
                 RequireFinite(l.End.X, $"{portName}.end.x");
                 RequireFinite(l.End.Y, $"{portName}.end.y");
+                break;
+            }
+            case VisionDataType.CoordinateLine3D:
+            {
+                var l = value.Require<VisionCoordinateLine3D>(portName);
+                RequireNonEmptyFrame(l.Start.Frame, $"{portName}.start.frame");
+                RequireNonEmptyFrame(l.End.Frame, $"{portName}.end.frame");
+                RequireFinite(l.Start.X, $"{portName}.start.x");
+                RequireFinite(l.Start.Y, $"{portName}.start.y");
+                RequireFinite(l.Start.Z, $"{portName}.start.z");
+                RequireFinite(l.End.X, $"{portName}.end.x");
+                RequireFinite(l.End.Y, $"{portName}.end.y");
+                RequireFinite(l.End.Z, $"{portName}.end.z");
                 break;
             }
             case VisionDataType.RobotTarget2D:

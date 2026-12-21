@@ -175,4 +175,42 @@ public sealed class JlVisionOperatorSurfaceTests
         Cv2.Circle(image, new Point(44, 44), 9, new Scalar(90, 150, 210), -1);
         return image;
     }
+
+    [Fact]
+    public async Task ImageOperator_GroupGuard_ParamValidation_Domain_AndOpenCvComparison()
+    {
+        using var src = GrayImage();
+        var domain = new VisionRegion(64, 64, [new VisionRegionComponent(Enumerable.Range(0, 16).Select(r => new VisionRegionRun(r, 0, 15)).ToArray())]);
+        var inputs = new Dictionary<string, VisionValue>
+        {
+            ["image"] = VisionValue.Image(VisionImage.Own(src.Clone())),
+            ["domain"] = VisionValue.Region(domain)
+        };
+        var okDef = new NodeDefinition("n1", "jlvision.imageOp", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"operator":"invert","operatorGroup":"arithmetic","compareWithOpenCv":true}"""));
+        var res = await new JLVisionImageOpNode().ExecuteAsync(new NodeExecutionContext(inputs), okDef, CancellationToken.None);
+        using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+        using var ovImg = res.Outputs["overlay"].Require<VisionImage>("overlay");
+        Assert.Equal("arithmetic", res.Outputs["operatorGroup"].Require<string>("operatorGroup"));
+        Assert.Equal(0L, res.Outputs["nativeErrorCode"].Require<long>("nativeErrorCode"));
+        Assert.Equal("jlvision", res.Outputs["algorithmBackend"].Require<string>("algorithmBackend"));
+        Assert.False(string.IsNullOrWhiteSpace(res.Outputs["openCvDifferenceNote"].Require<string>("openCvDifferenceNote")));
+        Assert.Contains("\"compared\":true", res.Outputs["crossPlatformDiffJson"].Require<string>("crossPlatformDiffJson"));
+        Assert.True(res.Outputs.ContainsKey("validMask"));
+        // Inside domain (0,0): inverted 40 -> 215; outside domain (32,32): unchanged 40
+        Assert.Equal(215, outImg.Mat.At<byte>(0, 0));
+        Assert.Equal(40, outImg.Mat.At<byte>(32, 32));
+
+        // Group mismatch fails
+        var groupErr = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new JLVisionImageOpNode(), src, """{"operator":"gauss","operatorGroup":"arithmetic"}"""));
+        Assert.Contains("belongs to group 'filter'", groupErr.Message);
+
+        // Per-operator validation fails
+        var gammaErr = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new JLVisionImageOpNode(), src, """{"operator":"gamma","mult":-1}"""));
+        Assert.Contains("mult (gamma) > 0", gammaErr.Message);
+
+        foreach (var value in inputs.Values) (value.Value as IDisposable)?.Dispose();
+    }
 }

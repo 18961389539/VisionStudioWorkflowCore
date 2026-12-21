@@ -91,24 +91,29 @@ public sealed class JLVisionFeatureExtractNode : IVisionNodeExecutor
 
     private static readonly Dictionary<string,string[]> FeatureParameters = new(StringComparer.Ordinal)
     {
-        ["linesGauss"]=["sigma","low","high","polarity","extractWidth","lineModel","completeJunctions"],
-        ["linesFacet"]=["low","high","maskSize","polarity"], ["linesColor"]=["sigma","low","high","extractWidth","completeJunctions"],
-        ["edgesSubPix"]=["sigma","low","high","filter"], ["edgesColorSubPix"]=["sigma","low","high","filter"],
+        ["linesGauss"]=["sigma","low","high","polarity","extractWidth","lineModel","completeJunctions","featureKind","subpixelMethod","gradientFilter","gradientAngleDeg","gradientToleranceDeg"],
+        ["linesFacet"]=["low","high","maskSize","polarity","featureKind","subpixelMethod","gradientFilter","gradientAngleDeg","gradientToleranceDeg"],
+        ["linesColor"]=["sigma","low","high","extractWidth","completeJunctions","featureKind","subpixelMethod","gradientFilter","gradientAngleDeg","gradientToleranceDeg"],
+        ["edgesSubPix"]=["sigma","low","high","filter","featureKind","subpixelMethod","gradientFilter","gradientAngleDeg","gradientToleranceDeg"],
+        ["edgesColorSubPix"]=["sigma","low","high","filter","featureKind","subpixelMethod","gradientFilter","gradientAngleDeg","gradientToleranceDeg"],
         ["pointsHarris"]=["sigma","sigmaSmooth","threshold","alpha","selectedIndex"],
         ["pointsFoerstner"]=["sigma","sigmaSmooth","sigmaPoints","threshold","shapeThreshold","selectedIndex"],
-        ["detectEdgeSegments"]=["low","sobelSize","maxDistance","minLength"]
+        ["detectEdgeSegments"]=["low","sobelSize","maxDistance","minLength","featureKind","subpixelMethod","gradientFilter","gradientAngleDeg","gradientToleranceDeg"]
     };
 
     private static void ValidateFeatureContract(NodeDefinition node,string operation)
     {
         var allowed=FeatureParameters[operation];
-        var defaults=new Dictionary<string,double>{{"sigma",1},{"low",5},{"high",10},{"maskSize",5},{"sobelSize",3},{"sigmaSmooth",2},{"sigmaPoints",2},{"threshold",100},{"alpha",.04},{"shapeThreshold",.3},{"maxDistance",2},{"minLength",10}};
+        var defaults=new Dictionary<string,double>{{"sigma",1},{"low",5},{"high",10},{"maskSize",5},{"sobelSize",3},{"sigmaSmooth",2},{"sigmaPoints",2},{"threshold",100},{"alpha",.04},{"shapeThreshold",.3},{"maxDistance",2},{"minLength",10},{"gradientAngleDeg",0},{"gradientToleranceDeg",30}};
         var irrelevant=defaults.Where(p=>!allowed.Contains(p.Key)&&node.GetDouble(p.Key,p.Value)!=p.Value).Select(p=>p.Key).ToArray();
         if(!allowed.Contains("filter")&&node.GetString("filter","canny")!="canny") irrelevant=[..irrelevant,"filter"];
         if(!allowed.Contains("extractWidth")&&!node.GetBool("extractWidth",true)) irrelevant=[..irrelevant,"extractWidth"];
         if(!allowed.Contains("completeJunctions")&&!node.GetBool("completeJunctions",true)) irrelevant=[..irrelevant,"completeJunctions"];
         if(!allowed.Contains("polarity")&&node.GetString("polarity","light")!="light") irrelevant=[..irrelevant,"polarity"];
         if(!allowed.Contains("lineModel")&&node.GetString("lineModel","bar-shaped")!="bar-shaped") irrelevant=[..irrelevant,"lineModel"];
+        if(!allowed.Contains("featureKind")&&node.GetString("featureKind","auto")!="auto") irrelevant=[..irrelevant,"featureKind"];
+        if(!allowed.Contains("subpixelMethod")&&node.GetString("subpixelMethod","native")!="native") irrelevant=[..irrelevant,"subpixelMethod"];
+        if(!allowed.Contains("gradientFilter")&&node.GetString("gradientFilter","any")!="any") irrelevant=[..irrelevant,"gradientFilter"];
         // Only the two corner operators consume selectedIndex. Elsewhere zero is an
         // explicitly ignored default; any non-default selection is a contract error.
         if(!allowed.Contains("selectedIndex")&&AdvancedJl.Integer(node,"selectedIndex",0)!=0) irrelevant=[..irrelevant,"selectedIndex"];
@@ -123,18 +128,89 @@ public sealed class JLVisionFeatureExtractNode : IVisionNodeExecutor
         var color=operation is "linesColor" or "edgesColorSubPix";
         if(color && sourceImage.Mat.Channels()!=3) throw new InvalidOperationException($"jlvision.featureExtract operator='{operation}' requires exactly 3 channels; actual={sourceImage.Mat.Channels()}.");
         if(!color && sourceImage.Mat.Channels()!=1) throw new InvalidOperationException($"jlvision.featureExtract operator='{operation}' requires a single-channel image; actual={sourceImage.Mat.Channels()}.");
-        using var image = AdvancedJl.Source(context, color);
+
+        var is16Bit = sourceImage.Mat.Depth() is MatType.CV_16U or MatType.CV_16S;
+        VisionRoi? roi = context.TryGetValue("roi", out var roiVal) ? roiVal.Require<VisionRoi>("roi") : null;
+        var featureKind = node.GetString("featureKind", "auto").Trim().ToLowerInvariant();
+        if (featureKind is not ("auto" or "edge" or "line" or "arc" or "centerline"))
+            throw new InvalidOperationException("jlvision.featureExtract featureKind must be auto, edge, line, arc or centerline.");
+        var subpixelMethod = node.GetString("subpixelMethod", "native").Trim().ToLowerInvariant();
+        if (subpixelMethod is not ("native" or "parabolic" or "gaussian"))
+            throw new InvalidOperationException("jlvision.featureExtract subpixelMethod must be native, parabolic or gaussian.");
+        var gradientFilter = node.GetString("gradientFilter", "any").Trim().ToLowerInvariant();
+        if (gradientFilter is not ("any" or "horizontal" or "vertical" or "custom"))
+            throw new InvalidOperationException("jlvision.featureExtract gradientFilter must be any, horizontal, vertical or custom.");
+        var gradientAngleDeg = AdvancedJl.Number(node, "gradientAngleDeg", 0, -180, 180);
+        var gradientToleranceDeg = AdvancedJl.Number(node, "gradientToleranceDeg", 30, 1, 180);
+
+        Mat? prepared8Bit = null;
+        Mat? roiMask = null;
+        Mat? floatSource = null;
+        Mat? gradX = null;
+        Mat? gradY = null;
+        Mat? gradMag = null;
+        JlImage? image = null;
+        JlXLDCont? curves = null;
+        try
+        {
+            var workingMat = sourceImage.Mat;
+            if (is16Bit)
+            {
+                prepared8Bit = new Mat();
+                if (sourceImage.Mat.Depth() == MatType.CV_16U)
+                    sourceImage.Mat.ConvertTo(prepared8Bit, MatType.CV_8U, 255.0 / 65535.0);
+                else
+                    sourceImage.Mat.ConvertTo(prepared8Bit, MatType.CV_8U, 255.0 / 65535.0, 128.0);
+                workingMat = prepared8Bit;
+            }
+            if (roi is not null)
+            {
+                roiMask = roi.BuildMask(workingMat.Size(), cancellationToken);
+                var masked = new Mat(workingMat.Rows, workingMat.Cols, workingMat.Type(), Scalar.All(0));
+                workingMat.CopyTo(masked, roiMask);
+                prepared8Bit?.Dispose();
+                prepared8Bit = masked;
+                workingMat = prepared8Bit;
+            }
+
+            // Prepare float grayscale + Sobel gradients on original bit depth (including 16-bit) for SNR/uncertainty/residual/refinement
+            floatSource = new Mat();
+            if (sourceImage.Mat.Channels() == 3)
+            {
+                using var g8 = new Mat();
+                Cv2.CvtColor(sourceImage.Mat, g8, ColorConversionCodes.BGR2GRAY);
+                g8.ConvertTo(floatSource, MatType.CV_32F);
+            }
+            else
+            {
+                sourceImage.Mat.ConvertTo(floatSource, MatType.CV_32F, is16Bit ? (255.0 / 65535.0) : 1.0);
+            }
+            gradX = new Mat();
+            gradY = new Mat();
+            gradMag = new Mat();
+            Cv2.Sobel(floatSource, gradX, MatType.CV_32F, 1, 0, 3);
+            Cv2.Sobel(floatSource, gradY, MatType.CV_32F, 0, 1, 3);
+            Cv2.Magnitude(gradX, gradY, gradMag);
+
+            image = JLVisionImages.FromMat(workingMat);
+            if (!color)
+            {
+                using var channels = image.CountChannels();
+                if (channels.I == 3)
+                {
+                    var gray = image.Rgb1ToGray();
+                    image.Dispose();
+                    image = gray;
+                }
+            }
         var sigma = operation is "linesFacet" or "detectEdgeSegments" ? 1 : AdvancedJl.Number(node, "sigma", 1, .1, 100);
         var usesThresholds = operation is not ("pointsHarris" or "pointsFoerstner");
         var low = operation == "detectEdgeSegments" ? AdvancedJl.Integer(node, "low", 5, 0, 1000000000)
             : usesThresholds ? AdvancedJl.Number(node, "low", 5, 0, 1e9) : 0;
         var high = usesThresholds && operation != "detectEdgeSegments" ? AdvancedJl.Number(node, "high", 10, low, 1e9) : low;
-        JlXLDCont? curves = null;
         var points = new List<VisionPoint2D>();
         object? details = null;
-        try
-        {
-            using var nativeSigma = new JlTuple(sigma); using var nativeLow = new JlTuple(low); using var nativeHigh = new JlTuple(high);
+        using var nativeSigma = new JlTuple(sigma); using var nativeLow = new JlTuple(low); using var nativeHigh = new JlTuple(high);
             var lightDark = node.GetString("polarity", "light");
             switch (operation)
             {
@@ -180,10 +256,60 @@ public sealed class JLVisionFeatureExtractNode : IVisionNodeExecutor
                     break;
             }
             var contours = curves is null ? [] : JlContourCodec.FromNative(curves, cancellationToken);
+
+            // Optional ROI spatial filter so boundary artifacts at ROI mask edges are excluded
+            if (roiMask is not null && curves is not null)
+            {
+                contours = contours.Where(c =>
+                {
+                    if (c.Points.Count == 0) return false;
+                    var mid = c.Points[c.Points.Count / 2];
+                    var ix = Math.Clamp((int)Math.Round(mid.X), 0, roiMask.Cols - 1);
+                    var iy = Math.Clamp((int)Math.Round(mid.Y), 0, roiMask.Rows - 1);
+                    return roiMask.At<byte>(iy, ix) > 0;
+                }).Select((c, idx) => c with { Index = idx }).ToArray();
+            }
+
+            // Optional subpixel refinement (parabolic / gaussian)
+            if (curves is not null && subpixelMethod != "native" && contours.Count > 0)
+            {
+                contours = RefineFeatureContours(contours, subpixelMethod, gradX, gradY, gradMag, cancellationToken);
+            }
+
+            // Compute per-candidate quality, SNR, positionUncertainty, fitResidual, gradientAngleDeg, polarity
+            var noiseFloor = EstimateNoiseFloor(floatSource);
+            var resolvedPolarity = operation is "linesGauss" or "linesFacet" ? lightDark : "both";
+            var candidateMetrics = new List<FeatureCandidateMetric>(contours.Count);
+            var filteredContours = new List<VisionContour>(contours.Count);
+            foreach (var c in contours)
+            {
+                var metric = EvaluateFeatureCandidate(c, featureKind, operation, resolvedPolarity, gradX, gradY, gradMag, noiseFloor);
+                if (gradientFilter != "any" && !MatchesGradientDirection(metric.GradientAngleDeg, gradientFilter, gradientAngleDeg, gradientToleranceDeg))
+                    continue;
+                var idx = filteredContours.Count;
+                filteredContours.Add(c with
+                {
+                    Index = idx,
+                    Quality = metric.EdgeQuality,
+                    PixelOrSubpixel = ContourPrecision.Subpixel,
+                    SourceImageSize = new VisionImageSize(sourceImage.Mat.Cols, sourceImage.Mat.Rows)
+                });
+                candidateMetrics.Add(metric with { Index = idx });
+            }
+            if (curves is not null)
+                contours = filteredContours;
+
             var count = curves is null ? points.Count : contours.Count;
+            var primaryMetric = candidateMetrics.OrderByDescending(m => m.EdgeQuality).FirstOrDefault();
             var outputs = new Dictionary<string, VisionValue> { ["contours"] = VisionValue.Contours(contours),
                 ["points"] = VisionValue.String(AdvancedJl.Json(new { schemaVersion=1, coordinateSystem="image-pixels", unit="px", precision="subpixel", points })),
-                ["details"] = VisionValue.String(AdvancedJl.Json(details ?? new { })), ["count"] = VisionValue.Integer(count), ["found"] = VisionValue.Boolean(count > 0) };
+                ["details"] = VisionValue.String(AdvancedJl.Json(details ?? new { })), ["count"] = VisionValue.Integer(count), ["found"] = VisionValue.Boolean(count > 0),
+                ["positionUncertainty"] = VisionValue.Double(primaryMetric?.PositionUncertainty ?? 0d),
+                ["edgeQuality"] = VisionValue.Double(primaryMetric?.EdgeQuality ?? (count > 0 ? 1d : 0d)),
+                ["signalToNoise"] = VisionValue.Double(primaryMetric?.SignalToNoise ?? 0d),
+                ["fitResidual"] = VisionValue.Double(primaryMetric?.FitResidual ?? 0d),
+                ["polarity"] = VisionValue.String(primaryMetric?.Polarity ?? resolvedPolarity),
+                ["candidateMetricsJson"] = VisionValue.String(AdvancedJl.Json(candidateMetrics)) };
             var selected = AdvancedJl.Integer(node, "selectedIndex", 0);
             var selectedIndexPolicy = curves is null ? "corner-selection" : selected == 0 ? "ignored-default" : "rejected-non-default";
             if (curves is null && selected >= points.Count)
@@ -193,139 +319,183 @@ public sealed class JLVisionFeatureExtractNode : IVisionNodeExecutor
                 ? points.Select((p, i) => new VisionDetection(i, p.X, p.Y, 0, 0, 0, 0, 0, new(p.X, p.Y, 0), new(p.X, p.Y, 0, 0))).ToArray()
                 : contours.Select((c, i) => new VisionDetection(i, c.BoundingBox.X, c.BoundingBox.Y, c.BoundingBox.Width, c.BoundingBox.Height, c.Area, c.Perimeter, c.Circularity, c.MinEnclosingCircle, c.BoundingBox)).ToArray();
             outputs["detections"] = VisionValue.Detections(detections);
-            var parameterNames=new[]{"sigma","low","high","maskSize","sobelSize","polarity","extractWidth","completeJunctions","lineModel","filter","sigmaSmooth","sigmaPoints","threshold","alpha","shapeThreshold","maxDistance","minLength","selectedIndex"};
+            var parameterNames=new[]{"sigma","low","high","maskSize","sobelSize","polarity","extractWidth","completeJunctions","lineModel","filter","featureKind","subpixelMethod","gradientFilter","gradientAngleDeg","gradientToleranceDeg","sigmaSmooth","sigmaPoints","threshold","alpha","shapeThreshold","maxDistance","minLength","selectedIndex"};
             var effective=parameterNames.Where(name => FeatureParameters[operation]?.Contains(name) == true).ToDictionary(name=>name,name=>node.Parameters is not null && node.Parameters.TryGetValue(name,out var value)?(object?)value:null);
-            outputs["diagnostics"]=VisionValue.String(CoordinateValidation.Diagnostics(Type,("operator",operation),("effectiveParameters",effective),("channels",sourceImage.Mat.Channels()),("count",count),("pointsSchema","schemaVersion=1; image-pixels; px; subpixel"),("selectedIndexPolicy",selectedIndexPolicy),("selectedIndex",selected),("detailsSchema",operation=="pointsFoerstner"?"schemaVersion=1; covarianceOrder=[rr,rc,cc]; parallel-arrays; junctions-then-areas":null)));
+            outputs["diagnostics"]=VisionValue.String(CoordinateValidation.Diagnostics(Type,("operator",operation),("featureKind",featureKind),("subpixelMethod",subpixelMethod),("gradientFilter",gradientFilter),("is16Bit",is16Bit),("hasRoi",roi is not null),("effectiveParameters",effective),("channels",sourceImage.Mat.Channels()),("count",count),("pointsSchema","schemaVersion=1; image-pixels; px; subpixel"),("selectedIndexPolicy",selectedIndexPolicy),("selectedIndex",selected),("detailsSchema",operation=="pointsFoerstner"?"schemaVersion=1; covarianceOrder=[rr,rc,cc]; parallel-arrays; junctions-then-areas":null)));
             return ValueTask.FromResult(AdvancedJl.Result(node, operation, outputs));
         }
-        finally { curves?.Dispose(); }
-    }
-}
-
-public sealed class JLVisionSegmentationNode : IVisionNodeExecutor
-{
-    public string Type => "jlvision.segmentation";
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var operation = AdvancedJl.Choice(node, "operator", "watersheds", "watersheds", "watershedsMarker", "watershedsThreshold", "mser");
-        var source = context.RequireImage("image"); using var image = AdvancedJl.Source(context);
-        var maxPixels = node.GetInt("maxPixels", 64_000_000);
-        if (maxPixels is < 1000 or > 500_000_000)
-            throw new InvalidOperationException("jlvision.segmentation maxPixels must be within 1000..500000000.");
-        var canvasPixels = (long)source.Width * source.Height;
-        if (canvasPixels > maxPixels)
-            throw new InvalidOperationException($"jlvision.segmentation stage=pixel-budget: image is {source.Width}x{source.Height} ({canvasPixels} px), above maxPixels={maxPixels}; native segmentation would exceed the canvas budget.");
-        var thresholdInput = operation == "watershedsThreshold" ? AdvancedJl.Integer(node, "threshold", 10, 0, 65535) : 0;
-        var thresholdDepth = source.Mat.Depth();
-        if (operation == "watershedsThreshold" && thresholdDepth is not (MatType.CV_8U or MatType.CV_16U))
-            throw new InvalidOperationException($"jlvision.segmentation watershedsThreshold supports byte or uint2 images; actual depth={thresholdDepth}.");
-        var thresholdScale = thresholdDepth == MatType.CV_16U ? 65535d / 255d : 1d;
-        var effectiveThreshold = (int)Math.Round(thresholdInput * thresholdScale);
-        var markerObjectCount = 0;
-        var markerRunCount = 0L;
-        JlRegion? region = null; JlRegion? secondary = null;
-        try
+        finally
         {
-            switch (operation)
+            curves?.Dispose();
+            image?.Dispose();
+            gradMag?.Dispose();
+            gradY?.Dispose();
+            gradX?.Dispose();
+            floatSource?.Dispose();
+            roiMask?.Dispose();
+            prepared8Bit?.Dispose();
+        }
+    }
+
+    private sealed record FeatureCandidateMetric(
+        int Index,
+        string FeatureKind,
+        string Polarity,
+        double EdgeQuality,
+        double SignalToNoise,
+        double PositionUncertainty,
+        double FitResidual,
+        double GradientAngleDeg);
+
+    private static double EstimateNoiseFloor(Mat floatSource)
+    {
+        using var lap = new Mat();
+        Cv2.Laplacian(floatSource, lap, MatType.CV_32F);
+        Cv2.MeanStdDev(lap, out _, out var stdDev);
+        return Math.Max(0.5d, stdDev.Val0 / Math.Sqrt(20d));
+    }
+
+    private static IReadOnlyList<VisionContour> RefineFeatureContours(
+        IReadOnlyList<VisionContour> contours,
+        string method,
+        Mat gradX,
+        Mat gradY,
+        Mat gradMag,
+        CancellationToken ct)
+    {
+        var list = new List<VisionContour>(contours.Count);
+        foreach (var c in contours)
+        {
+            ct.ThrowIfCancellationRequested();
+            var refined = new VisionPoint2D[c.Points.Count];
+            for (var i = 0; i < c.Points.Count; i++)
             {
-                case "watersheds": region = image.Watersheds(out secondary); break;
-                case "watershedsThreshold": region = image.WatershedsThreshold(effectiveThreshold); break;
-                case "watershedsMarker":
-                    var markers = context.Require<VisionRegion>("markers");
-                    if (markers.Width != source.Width || markers.Height != source.Height || markers.Components.Count == 0)
-                        throw new InvalidOperationException($"标记区域必须非空并与输入图像尺寸一致：image={source.Width}x{source.Height}, markers={markers.Width}x{markers.Height}, markerObjects={markers.Components.Count}。");
-                    if (!string.Equals(markers.CoordinateSystem, VisionRegion.ImagePixelCenterContract, StringComparison.Ordinal))
-                        throw new InvalidOperationException($"jlvision.segmentation watershedsMarker requires markers in coordinate contract '{VisionRegion.ImagePixelCenterContract}'; actual '{markers.CoordinateSystem}'.");
-                    var maxMarkerObjects = node.GetInt("maxMarkerObjects", 5000);
-                    if (maxMarkerObjects is < 1 or > VisionRegion.MaxComponents)
-                        throw new InvalidOperationException($"jlvision.segmentation maxMarkerObjects must be within 1..{VisionRegion.MaxComponents}.");
-                    if (markers.Components.Count > maxMarkerObjects)
-                        throw new InvalidOperationException($"jlvision.segmentation stage=marker-budget: markerObjects={markers.Components.Count}, maxMarkerObjects={maxMarkerObjects}; native marker segmentation would allocate a matching label image.");
-                    markerObjectCount = markers.Components.Count;
-                    markerRunCount = markers.Components.Sum(component => (long)component.Runs.Count);
-                    var maxMarkerRuns = node.GetInt("maxMarkerRuns", 200_000);
-                    if (maxMarkerRuns is < 1 or > VisionRegion.MaxRuns)
-                        throw new InvalidOperationException($"jlvision.segmentation maxMarkerRuns must be within 1..{VisionRegion.MaxRuns}.");
-                    if (markerRunCount > maxMarkerRuns)
-                        throw new InvalidOperationException($"jlvision.segmentation stage=marker-run-budget: markerRunCount={markerRunCount}, maxMarkerRuns={maxMarkerRuns}.");
-                    using (var native = JLVisionRegions.ToNative(markers)) region = image.WatershedsMarker(native);
-                    break;
-                case "mser":
-                    var min = AdvancedJl.Integer(node, "minArea", 10, 1); var max = AdvancedJl.Integer(node, "maxArea", 10000, min, 100000000);
-                    using (var names = new JlTuple()) using (var values = new JlTuple())
-                        region = image.SegmentImageMser(out secondary, node.GetString("polarity", "both"), min, max, AdvancedJl.Integer(node, "delta", 5, 1, 255), names, values);
-                    break;
+                var p = c.Points[i];
+                var ix = Math.Clamp((int)Math.Round(p.X), 1, Math.Max(1, gradMag.Cols - 2));
+                var iy = Math.Clamp((int)Math.Round(p.Y), 1, Math.Max(1, gradMag.Rows - 2));
+                if (gradMag.Cols < 3 || gradMag.Rows < 3) { refined[i] = p; continue; }
+                var gx = gradX.At<float>(iy, ix);
+                var gy = gradY.At<float>(iy, ix);
+                var norm = Math.Sqrt(gx * gx + gy * gy);
+                if (norm < 1e-3) { refined[i] = p; continue; }
+                var nx = gx / norm;
+                var ny = gy / norm;
+                var m0 = Math.Max(1e-6, gradMag.At<float>(iy, ix));
+                var xP = Math.Clamp((int)Math.Round(p.X + nx), 0, gradMag.Cols - 1);
+                var yP = Math.Clamp((int)Math.Round(p.Y + ny), 0, gradMag.Rows - 1);
+                var xM = Math.Clamp((int)Math.Round(p.X - nx), 0, gradMag.Cols - 1);
+                var yM = Math.Clamp((int)Math.Round(p.Y - ny), 0, gradMag.Rows - 1);
+                var mPlus = Math.Max(1e-6, gradMag.At<float>(yP, xP));
+                var mMinus = Math.Max(1e-6, gradMag.At<float>(yM, xM));
+                double offset;
+                if (method == "gaussian")
+                {
+                    var l0 = Math.Log(m0);
+                    var lp = Math.Log(mPlus);
+                    var lm = Math.Log(mMinus);
+                    var denom = 2d * (lm - 2d * l0 + lp);
+                    offset = Math.Abs(denom) > 1e-6 ? Math.Clamp((lm - lp) / denom, -0.5d, 0.5d) : 0d;
+                }
+                else
+                {
+                    var denom = 2d * (mMinus - 2d * m0 + mPlus);
+                    offset = Math.Abs(denom) > 1e-6 ? Math.Clamp((mMinus - mPlus) / denom, -0.5d, 0.5d) : 0d;
+                }
+                refined[i] = new VisionPoint2D(p.X + offset * nx, p.Y + offset * ny);
             }
-            var output = JLVisionRegions.FromNative(region!, source.Width, source.Height, cancellationToken);
-            var auxiliary = secondary is null ? null : JLVisionRegions.FromNative(secondary, source.Width, source.Height, cancellationToken);
-            var outputs = new Dictionary<string, VisionValue>
+            list.Add(c with { Points = refined, NativeSnapshot = null, PointCount = refined.Length });
+        }
+        return list;
+    }
+
+    private static FeatureCandidateMetric EvaluateFeatureCandidate(
+        VisionContour c,
+        string requestedKind,
+        string operation,
+        string polarity,
+        Mat gradX,
+        Mat gradY,
+        Mat gradMag,
+        double noiseFloor)
+    {
+        var effectiveKind = requestedKind != "auto"
+            ? requestedKind
+            : operation switch
             {
-                ["region"] = VisionValue.Region(output),
-                ["primaryCount"] = VisionValue.Integer(output.Components.Count)
+                "linesGauss" or "linesFacet" or "linesColor" => "centerline",
+                "detectEdgeSegments" => "line",
+                _ => "edge"
             };
-            object effectiveParameters;
-            string outputContract;
-            if (operation == "mser")
+
+        double sumMag = 0, sumGx = 0, sumGy = 0;
+        var step = Math.Max(1, c.Points.Count / 128);
+        var samples = 0;
+        for (var i = 0; i < c.Points.Count; i += step)
+        {
+            var ix = Math.Clamp((int)Math.Round(c.Points[i].X), 0, gradMag.Cols - 1);
+            var iy = Math.Clamp((int)Math.Round(c.Points[i].Y), 0, gradMag.Rows - 1);
+            sumMag += gradMag.At<float>(iy, ix);
+            sumGx += gradX.At<float>(iy, ix);
+            sumGy += gradY.At<float>(iy, ix);
+            samples++;
+        }
+        var meanMag = samples > 0 ? sumMag / samples : 0d;
+        var quality = Math.Clamp(meanMag / (meanMag + 32d), 0d, 1d);
+        var snr = noiseFloor > 1e-9 ? meanMag / noiseFloor : 0d;
+        var uncertainty = meanMag > 1e-6 && c.Points.Count > 0
+            ? Math.Clamp((noiseFloor / meanMag) / Math.Sqrt(Math.Max(1, c.Points.Count)), 1e-4, 10d)
+            : 1d;
+        var gradAngleDeg = Math.Atan2(sumGy, sumGx) * 180d / Math.PI;
+
+        double fitResidual = 0d;
+        if (c.Points.Count >= 3)
+        {
+            if (effectiveKind == "arc")
             {
-                outputs["secondaryRegion"] = VisionValue.Region(auxiliary ?? new VisionRegion(source.Width, source.Height, []));
-                outputs["darkRegion"] = VisionValue.Region(output);
-                outputs["lightRegion"] = VisionValue.Region(auxiliary ?? new VisionRegion(source.Width, source.Height, []));
-                outputs["secondaryCount"] = VisionValue.Integer(auxiliary?.Components.Count ?? 0);
-                outputs["darkCount"] = VisionValue.Integer(output.Components.Count);
-                outputs["lightCount"] = VisionValue.Integer(auxiliary?.Components.Count ?? 0);
-                var total = output.Components.Count + (auxiliary?.Components.Count ?? 0);
-                outputs["count"] = VisionValue.Integer(total); outputs["found"] = VisionValue.Boolean(total > 0);
-                effectiveParameters = new { minArea = node.GetInt("minArea", 10), maxArea = node.GetInt("maxArea", 10000), delta = node.GetInt("delta", 5), polarity = node.GetString("polarity", "both") };
-                outputContract = "region=darkRegion; secondaryRegion=lightRegion; count=darkCount+lightCount";
-            }
-            else if (operation == "watersheds")
-            {
-                outputs["secondaryRegion"] = VisionValue.Region(auxiliary ?? new VisionRegion(source.Width, source.Height, []));
-                outputs["secondaryCount"] = VisionValue.Integer(auxiliary?.Components.Count ?? 0);
-                outputs["count"] = VisionValue.Integer(output.Components.Count); outputs["found"] = VisionValue.Boolean(output.Components.Count > 0);
-                effectiveParameters = new { threshold = (int?)null };
-                outputContract = "region=basins; secondaryRegion=watershed-boundary; count=primaryCount";
+                var cx = c.MinEnclosingCircle.X;
+                var cy = c.MinEnclosingCircle.Y;
+                var radii = c.Points.Select(p => Math.Sqrt((p.X - cx) * (p.X - cx) + (p.Y - cy) * (p.Y - cy))).ToArray();
+                var meanR = radii.Average();
+                fitResidual = Math.Sqrt(radii.Average(r => (r - meanR) * (r - meanR)));
             }
             else
             {
-                outputs["count"] = VisionValue.Integer(output.Components.Count); outputs["found"] = VisionValue.Boolean(output.Components.Count > 0);
-                effectiveParameters = new { inputThreshold = thresholdInput, effectiveThreshold, scale = thresholdScale, pixelType = thresholdDepth == MatType.CV_8U ? "byte" : "uint2" };
-                outputContract = "region=basins; secondaryRegion/darkRegion/lightRegion and their counts are not emitted";
-            }
-            static long RegionArea(VisionRegion value)
-                => value.Components.Sum(component => component.Runs.Sum(run => (long)(run.EndColumn - run.StartColumn + 1)));
-            var primaryArea = RegionArea(output);
-            var secondaryArea = auxiliary is null ? 0L : RegionArea(auxiliary);
-            var emittedCount = output.Components.Count + (operation == "mser" ? auxiliary?.Components.Count ?? 0 : 0);
-            var emptyReason = emittedCount > 0
-                ? null
-                : operation switch
+                var p0 = c.Points[0];
+                var p1 = c.Points[^1];
+                var dx = p1.X - p0.X;
+                var dy = p1.Y - p0.Y;
+                var len = Math.Sqrt(dx * dx + dy * dy);
+                if (len > 1e-9)
                 {
-                    "watershedsMarker" => "markers-produced-no-basins",
-                    "watershedsThreshold" => "no-basins-above-threshold",
-                    "mser" => "no-regions-within-area-and-delta",
-                    _ => "no-watershed-basins"
-                };
-            var diagnostics = JsonSerializer.Serialize(new
-            {
-                node = Type, operation, backend = "jlvision", effectiveParameters, outputContract,
-                width = source.Width, height = source.Height, canvasPixels, maxPixels,
-                primaryObjectCount = output.Components.Count, primaryArea,
-                secondaryObjectCount = auxiliary?.Components.Count ?? 0, secondaryArea,
-                emptyReason, markerObjectCount, markerRunCount
-            });
-            outputs["diagnostics"] = VisionValue.String(diagnostics);
-            return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
-            {
-                ["algorithmBackend"] = "jlvision", ["operator"] = operation, ["effectiveParameters"] = effectiveParameters,
-                ["primaryArea"] = primaryArea, ["secondaryArea"] = secondaryArea, ["emptyReason"] = emptyReason,
-                ["outputContract"] = outputContract, ["diagnostics"] = diagnostics
-            }));
+                    fitResidual = Math.Sqrt(c.Points.Average(p =>
+                    {
+                        var d = Math.Abs(dx * (p.Y - p0.Y) - dy * (p.X - p0.X)) / len;
+                        return d * d;
+                    }));
+                }
+            }
         }
-        finally { region?.Dispose(); secondary?.Dispose(); }
+
+        return new FeatureCandidateMetric(c.Index, effectiveKind, polarity, quality, snr, uncertainty, fitResidual, gradAngleDeg);
+    }
+
+    private static bool MatchesGradientDirection(double angleDeg, string filter, double targetDeg, double tolDeg)
+    {
+        static double MinAngleDiff(double a, double b)
+        {
+            var d = Math.Abs(a - b) % 360d;
+            return d > 180d ? 360d - d : d;
+        }
+        return filter switch
+        {
+            "horizontal" => Math.Min(MinAngleDiff(angleDeg, 0d), MinAngleDiff(angleDeg, 180d)) <= tolDeg,
+            "vertical" => Math.Min(MinAngleDiff(angleDeg, 90d), MinAngleDiff(angleDeg, -90d)) <= tolDeg,
+            "custom" => MinAngleDiff(angleDeg, targetDeg) <= tolDeg,
+            _ => true
+        };
     }
 }
+
 
 public sealed class JLVisionRegionAnalysisNode : IVisionNodeExecutor
 {
@@ -452,12 +622,19 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
         var input = context.Require<IReadOnlyList<VisionContour>>("contours");
         var outputs = new Dictionary<string, VisionValue>();
         var rectangles = new List<VisionRectangle2D>();
-        // 原生矩形拟合至少需要 5 个点：在调用前校验，避免运行到 native 才报“配置无效”。
-        const int minimumFitPoints = 5;
+        var modeRaw = (node.GetString("mode", "edgeFit") ?? "edgeFit").Trim().ToLowerInvariant();
+        var mode = modeRaw switch
+        {
+            "" or "edgefit" or "edge-fit" or "edge_fit" => "edgeFit",
+            "minarearect" or "min-area-rect" or "min_area_rect" or "minimumarearect" => "minAreaRect",
+            _ => throw new InvalidOperationException("measure.fitRectangle mode must be edgeFit or minAreaRect.")
+        };
+        // 边缘拟合沿用原生 FitRectangle2ContourXld 的至少 5 点；最小外接矩形至少 3 个非重复点。
+        var minimumFitPoints = mode == "minAreaRect" ? 3 : 5;
         var requestedMaxPoints = AdvancedJl.Integer(node, "maxPoints", -1, -1, 1000000);
         if (requestedMaxPoints > 0 && requestedMaxPoints < minimumFitPoints)
             throw new InvalidOperationException(
-                $"measure.fitRectangle.maxPointsTooSmall: requested maxPoints={requestedMaxPoints}, but the native rectangle fit needs at least {minimumFitPoints} points. Use 0 or a value >= {minimumFitPoints}.");
+                $"measure.fitRectangle.maxPointsTooSmall: requested maxPoints={requestedMaxPoints}, but {mode} needs at least {minimumFitPoints} points. Use 0 or a value >= {minimumFitPoints}.");
         var usableContourCount = input.Count(contour => contour.Points.Count >= minimumFitPoints);
         if (input.Count > 0 && usableContourCount == 0)
         {
@@ -466,11 +643,21 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
                 $"measure.fitRectangle.insufficientPoints: {input.Count} contour(s) supplied but none has at least {minimumFitPoints} points (largest={largest}).");
         }
         var algorithm = node.GetString("algorithm", "tukey");
+        var minRectangularity = AdvancedJl.Number(node, "minRectangularity", 0, 0, 1);
         var maxClosureDistance = AdvancedJl.Number(node, "maxClosureDistance", 0, 0);
         var clipEndPoints = AdvancedJl.Integer(node, "clipEndPoints", 0);
         var fitIterations = AdvancedJl.Integer(node, "iterations", 5, 1, 1000);
         var clippingFactor = AdvancedJl.Number(node, "clippingFactor", 2, .01, 100);
-        if (input.Count > 0)
+        if (input.Count > 0 && mode == "minAreaRect")
+        {
+            foreach (var contour in input)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (contour.Points.Count < minimumFitPoints) continue;
+                if (MinAreaRectangle(contour.Points) is { } minRectangle) rectangles.Add(minRectangle);
+            }
+        }
+        else if (input.Count > 0)
         {
             using var contours = JlContourCodec.ToNative(input);
             contours.FitRectangle2ContourXld(algorithm, requestedMaxPoints,
@@ -511,6 +698,7 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
                     ? new { x = rectangles[i].X, y = rectangles[i].Y, width = rectangles[i].Width, height = rectangles[i].Height, angleDeg = rectangles[i].AngleDeg }
                     : null,
                 algorithm,
+                mode,
                 requestedMaxPoints,
                 minRequiredPoints = minimumFitPoints,
                 maxClosureDistance,
@@ -535,6 +723,19 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
         var inlierRatio = 0d;
         var evaluatedPointCount = 0;
         var usableForDimension = false;
+        var contourArea = 0d;
+        var rectangularity = 0d;
+        var rectangularityPassed = minRectangularity <= 0;
+        var isRectangleLike = false;
+        var edgeGeometryValid = false;
+        var edgeParallelismErrorDeg = 0d;
+        var edgePerpendicularityErrorDeg = 0d;
+        var edgeDirectionsJson = "[]";
+        var underCoveredEdges = new List<string>();
+        var missingCornerCount = 0;
+        var missingCornersJson = "[]";
+        var partialOcclusion = false;
+        VisionPoint2D[] corners = [];
         if (selectedIndex >= 0 && selectedIndex < rectangles.Count && selectedIndex < input.Count)
         {
             var rectangle = rectangles[selectedIndex];
@@ -542,12 +743,30 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
             var angle = rectangle.AngleDeg * Math.PI / 180;
             var cos = Math.Cos(angle); var sin = Math.Sin(angle);
             var halfWidth = rectangle.Width / 2; var halfHeight = rectangle.Height / 2;
+            VisionPoint2D LocalToImage(double lx, double ly) =>
+                new(rectangle.X + cos * lx - sin * ly, rectangle.Y + sin * lx + cos * ly);
+            corners =
+            [
+                LocalToImage(-halfWidth, -halfHeight), LocalToImage(halfWidth, -halfHeight),
+                LocalToImage(halfWidth, halfHeight), LocalToImage(-halfWidth, halfHeight)
+            ];
             var coverageAlong = new Dictionary<string, List<double>>
+            {
+                ["left"] = [], ["right"] = [], ["top"] = [], ["bottom"] = []
+            };
+            var edgePoints = new Dictionary<string, List<(double X, double Y)>>
             {
                 ["left"] = [], ["right"] = [], ["top"] = [], ["bottom"] = []
             };
             var assigned = new Dictionary<string, int> { ["left"] = 0, ["right"] = 0, ["top"] = 0, ["bottom"] = 0 };
             var sumSquares = 0d; var inliers = 0;
+            var areaSum = 0d;
+            for (var i = 0; i < points.Count; i++)
+            {
+                var next = points[(i + 1) % points.Count];
+                areaSum += points[i].X * next.Y - next.X * points[i].Y;
+            }
+            contourArea = Math.Abs(areaSum) / 2;
             foreach (var point in points)
             {
                 var dx = point.X - rectangle.X; var dy = point.Y - rectangle.Y;
@@ -559,6 +778,7 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
                 var edge = residual == toLeft ? "left" : residual == toRight ? "right" : residual == toTop ? "top" : "bottom";
                 var along = edge is "left" or "right" ? localY : localX;
                 coverageAlong[edge].Add(along);
+                edgePoints[edge].Add((localX, localY));
                 assigned[edge]++;
                 sumSquares += residual * residual;
                 residualMax = Math.Max(residualMax, residual);
@@ -580,7 +800,70 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
             foreach (var pair in assigned) edgeSupport[pair.Key] = pair.Value;
             residualRms = points.Count > 0 ? Math.Sqrt(sumSquares / points.Count) : 0;
             inlierRatio = points.Count > 0 ? inliers / (double)points.Count : 0;
-            usableForDimension = minimumCoverage >= minEdgeCoverage - 1e-9 && inlierRatio >= minInlierRatio - 1e-9;
+            var rectangleArea = rectangle.Width * rectangle.Height;
+            rectangularity = rectangleArea > 1e-12 ? Math.Clamp(contourArea / rectangleArea, 0, 1) : 0;
+            rectangularityPassed = minRectangularity <= 0 || rectangularity + 1e-9 >= minRectangularity;
+
+            var edgeOrder = new[] { "top", "right", "bottom", "left" };
+            var edgeAngles = new Dictionary<string, double?>(StringComparer.Ordinal);
+            var edgeDirectionEntries = new List<Dictionary<string, object?>>();
+            foreach (var edge in edgeOrder)
+            {
+                var sample = edgePoints[edge];
+                var fitted = FitEdgeDirectionDeg(sample);
+                edgeAngles[edge] = fitted;
+                var expected = edge is "top" or "bottom" ? 0d : 90d;
+                var deviation = fitted is { } fittedAngle ? AxisDeviationDeg(fittedAngle, expected) : 0d;
+                edgeDirectionEntries.Add(new Dictionary<string, object?>
+                {
+                    ["edge"] = edge,
+                    ["pointCount"] = sample.Count,
+                    ["valid"] = fitted.HasValue,
+                    ["angleDeg"] = fitted is { } angleValue ? Math.Round(angleValue, 6) : null,
+                    ["deviationDeg"] = fitted.HasValue ? Math.Round(deviation, 6) : null
+                });
+            }
+            edgeGeometryValid = edgeOrder.All(edge => edgeAngles[edge].HasValue);
+            double? parallelError = null;
+            if (edgeAngles["top"] is { } topAngle && edgeAngles["bottom"] is { } bottomAngle)
+                parallelError = AcuteAxisDifferenceDeg(topAngle, bottomAngle);
+            if (edgeAngles["left"] is { } leftAngle && edgeAngles["right"] is { } rightAngle)
+            {
+                var difference = AcuteAxisDifferenceDeg(leftAngle, rightAngle);
+                parallelError = parallelError is { } existingParallel ? Math.Max(existingParallel, difference) : difference;
+            }
+            edgeParallelismErrorDeg = parallelError ?? 0d;
+            double? perpendicularError = null;
+            foreach (var (firstEdge, secondEdge) in new[] { ("top", "left"), ("top", "right"), ("bottom", "left"), ("bottom", "right") })
+            {
+                if (edgeAngles[firstEdge] is not { } firstAngle || edgeAngles[secondEdge] is not { } secondAngle) continue;
+                var difference = Math.Abs(90d - AcuteAxisDifferenceDeg(firstAngle, secondAngle));
+                perpendicularError = perpendicularError is { } existingPerp ? Math.Max(existingPerp, difference) : difference;
+            }
+            edgePerpendicularityErrorDeg = perpendicularError ?? 0d;
+            edgeDirectionsJson = AdvancedJl.Json(edgeDirectionEntries);
+
+            var coverageThreshold = minEdgeCoverage > 0 ? minEdgeCoverage : 0.5;
+            underCoveredEdges = edgeOrder.Where(edge => edgeCoverage[edge] < coverageThreshold - 1e-9).ToList();
+            partialOcclusion = underCoveredEdges.Count > 0;
+            var underSet = new HashSet<string>(underCoveredEdges, StringComparer.Ordinal);
+            var cornerEdges = new[] { ("top", "left"), ("top", "right"), ("right", "bottom"), ("bottom", "left") };
+            var missingCorners = new List<Dictionary<string, object?>>();
+            for (var cornerIndex = 0; cornerIndex < cornerEdges.Length; cornerIndex++)
+            {
+                var (firstEdge, secondEdge) = cornerEdges[cornerIndex];
+                if (!underSet.Contains(firstEdge) || !underSet.Contains(secondEdge)) continue;
+                missingCorners.Add(new Dictionary<string, object?>
+                {
+                    ["corner"] = cornerIndex,
+                    ["x"] = corners.Length > cornerIndex ? Math.Round(corners[cornerIndex].X, 6) : 0,
+                    ["y"] = corners.Length > cornerIndex ? Math.Round(corners[cornerIndex].Y, 6) : 0
+                });
+            }
+            missingCornerCount = missingCorners.Count;
+            missingCornersJson = AdvancedJl.Json(missingCorners);
+            usableForDimension = minimumCoverage >= minEdgeCoverage - 1e-9 && inlierRatio >= minInlierRatio - 1e-9 && rectangularityPassed;
+            isRectangleLike = usableForDimension;
         }
 
         outputs["edgeCoverageJson"] = VisionValue.String(AdvancedJl.Json(edgeCoverage));
@@ -593,15 +876,163 @@ public sealed class JLVisionFitRectangleNode : IVisionNodeExecutor
         outputs["residualTolerancePx"] = VisionValue.Double(residualTolerance);
         outputs["evaluatedPointCount"] = VisionValue.Integer(evaluatedPointCount);
         outputs["usableForDimension"] = VisionValue.Boolean(usableForDimension);
+        outputs["isRectangleLike"] = VisionValue.Boolean(isRectangleLike);
+        outputs["rectangularity"] = VisionValue.Double(rectangularity);
+        outputs["rectangularityPassed"] = VisionValue.Boolean(rectangularityPassed);
+        outputs["minRectangularity"] = VisionValue.Double(minRectangularity);
+        outputs["mode"] = VisionValue.String(mode);
+        outputs["fitMethod"] = VisionValue.String(mode == "minAreaRect" ? "minAreaRect" : algorithm);
+        outputs["robustFitApplied"] = VisionValue.Boolean(mode == "edgeFit" && algorithm is "tukey" or "huber");
+        outputs["edgeGeometryValid"] = VisionValue.Boolean(edgeGeometryValid);
+        outputs["edgeParallelismErrorDeg"] = VisionValue.Double(edgeParallelismErrorDeg);
+        outputs["edgePerpendicularityErrorDeg"] = VisionValue.Double(edgePerpendicularityErrorDeg);
+        outputs["edgeDirectionsJson"] = VisionValue.String(edgeDirectionsJson);
+        outputs["underCoveredEdgesJson"] = VisionValue.String(AdvancedJl.Json(underCoveredEdges));
+        outputs["missingCornerCount"] = VisionValue.Integer(missingCornerCount);
+        outputs["missingCornersJson"] = VisionValue.String(missingCornersJson);
+        outputs["partialOcclusion"] = VisionValue.Boolean(partialOcclusion);
         outputs["nativeRectangleCount"] = VisionValue.Integer(rectangles.Count);
         outputs["partialOutput"] = VisionValue.Boolean(partialOutput);
         outputs["bindingPolicy"] = VisionValue.String("list-position-only-when-native-count-equals-input");
         if (partialOutput) outputs["bindingReason"] = VisionValue.String("native-partial-output-unbound");
         if (selectedIndex >= 0 && selectedIndex < rectangles.Count)
         {
-            var rectangle = rectangles[selectedIndex]; outputs["rectangle"] = VisionValue.Rectangle(rectangle); outputs["center"] = VisionValue.Point(new(rectangle.X, rectangle.Y)); outputs["pose"] = VisionValue.Pose(new(rectangle.X, rectangle.Y, rectangle.AngleDeg));
+            var rectangle = rectangles[selectedIndex];
+            var rectangleLength = Math.Max(rectangle.Width, rectangle.Height);
+            var rectangleBreadth = Math.Min(rectangle.Width, rectangle.Height);
+            var longSideAngle = NormalizeAngle180(rectangle.Height > rectangle.Width
+                ? rectangle.AngleDeg + 90 : rectangle.AngleDeg);
+            outputs["rectangle"] = VisionValue.Rectangle(rectangle);
+            outputs["center"] = VisionValue.Point(new(rectangle.X, rectangle.Y));
+            outputs["pose"] = VisionValue.Pose(new(rectangle.X, rectangle.Y, rectangle.AngleDeg));
+            outputs["centerX"] = VisionValue.Double(rectangle.X);
+            outputs["centerY"] = VisionValue.Double(rectangle.Y);
+            outputs["width"] = VisionValue.Double(rectangle.Width);
+            outputs["height"] = VisionValue.Double(rectangle.Height);
+            outputs["length"] = VisionValue.Double(rectangleLength);
+            outputs["breadth"] = VisionValue.Double(rectangleBreadth);
+            outputs["aspectRatio"] = VisionValue.Double(rectangleBreadth > 1e-12 ? rectangleLength / rectangleBreadth : 0);
+            outputs["angle"] = VisionValue.Double(longSideAngle);
+            outputs["angleMod180"] = VisionValue.Double(longSideAngle);
+            outputs["angleDirection"] = VisionValue.String("image-y-down; rectangle local +X rotated from image +X toward +Y (clockwise on screen); long-side angle normalized to [0,180)");
+            if (corners.Length == 4)
+            {
+                outputs["corners"] = VisionValue.PointList(corners);
+                outputs["cornerOrder"] = VisionValue.String("clockwise-in-image-coords from local (-w/2,-h/2): 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left");
+                outputs["cornersJson"] = VisionValue.String(AdvancedJl.Json(
+                    corners.Select((point, index) => new { index, x = Math.Round(point.X, 6), y = Math.Round(point.Y, 6) }).ToArray()));
+            }
         }
-        return ValueTask.FromResult(AdvancedJl.Result(node, "fitRectangle2ContourXld", outputs));
+        return ValueTask.FromResult(AdvancedJl.Result(node, mode == "minAreaRect" ? "minAreaRectangle" : "fitRectangle2ContourXld", outputs));
+    }
+
+    private static double NormalizeAngle180(double angle)
+    {
+        var value = angle % 180;
+        if (value < 0) value += 180;
+        return value;
+    }
+
+    private static double? FitEdgeDirectionDeg(List<(double X, double Y)> points)
+    {
+        if (points.Count < 2) return null;
+        var meanX = 0d; var meanY = 0d;
+        foreach (var point in points) { meanX += point.X; meanY += point.Y; }
+        meanX /= points.Count; meanY /= points.Count;
+        double sxx = 0, syy = 0, sxy = 0;
+        foreach (var point in points)
+        {
+            var dx = point.X - meanX; var dy = point.Y - meanY;
+            sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+        }
+        if (sxx + syy < 1e-12) return null;
+        var angle = 0.5 * Math.Atan2(2 * sxy, sxx - syy) * 180 / Math.PI;
+        return NormalizeAngle180(angle);
+    }
+
+    private static double AxisDeviationDeg(double angleDeg, double expectedDeg)
+    {
+        var difference = angleDeg - expectedDeg;
+        difference %= 180;
+        if (difference > 90) difference -= 180;
+        if (difference <= -90) difference += 180;
+        return Math.Abs(difference);
+    }
+
+    private static double AcuteAxisDifferenceDeg(double firstDeg, double secondDeg)
+    {
+        var difference = Math.Abs(AxisDeviationDeg(firstDeg, secondDeg));
+        return Math.Min(difference, 90);
+    }
+
+    /// <summary>
+    /// 纯托管最小外接矩形（凸包 + 旋转卡尺枚举凸包边方向，O(h²)），不依赖 JLVision/OpenCV 原生可用性。
+    /// 输出 Width 为长边、Height 为短边、AngleDeg 为长边方向（图像 y 向下，[0,180)）。
+    /// </summary>
+    private static VisionRectangle2D? MinAreaRectangle(IReadOnlyList<VisionPoint2D> source)
+    {
+        var points = source.Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y))
+            .Select(p => (X: p.X, Y: p.Y)).Distinct().OrderBy(p => p.X).ThenBy(p => p.Y).ToArray();
+        if (points.Length == 0) return null;
+        if (points.Length == 1)
+            return new VisionRectangle2D(points[0].X, points[0].Y, 0, 0, 0);
+        double Cross((double X, double Y) o, (double X, double Y) a, (double X, double Y) b)
+            => (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+        var hull = new List<(double X, double Y)>();
+        foreach (var point in points)
+        {
+            while (hull.Count >= 2 && Cross(hull[^2], hull[^1], point) <= 0) hull.RemoveAt(hull.Count - 1);
+            hull.Add(point);
+        }
+        var lowerCount = hull.Count + 1;
+        for (var i = points.Length - 2; i >= 0; i--)
+        {
+            while (hull.Count >= lowerCount && Cross(hull[^2], hull[^1], points[i]) <= 0) hull.RemoveAt(hull.Count - 1);
+            hull.Add(points[i]);
+        }
+        hull.RemoveAt(hull.Count - 1);
+        if (hull.Count == 1)
+            return new VisionRectangle2D(hull[0].X, hull[0].Y, 0, 0, 0);
+        if (hull.Count == 2)
+        {
+            var dx = hull[1].X - hull[0].X; var dy = hull[1].Y - hull[0].Y;
+            var length = Math.Sqrt(dx * dx + dy * dy);
+            var angle = NormalizeAngle180(Math.Atan2(dy, dx) * 180 / Math.PI);
+            return new VisionRectangle2D((hull[0].X + hull[1].X) / 2, (hull[0].Y + hull[1].Y) / 2, length, 0, angle);
+        }
+        var bestArea = double.PositiveInfinity;
+        var bestCenter = new VisionPoint2D(hull[0].X, hull[0].Y);
+        var bestWidth = 0d; var bestHeight = 0d; var bestAngle = 0d;
+        for (var edgeIndex = 0; edgeIndex < hull.Count; edgeIndex++)
+        {
+            var a = hull[edgeIndex]; var b = hull[(edgeIndex + 1) % hull.Count];
+            var dx = b.X - a.X; var dy = b.Y - a.Y;
+            var edgeLength = Math.Sqrt(dx * dx + dy * dy);
+            if (edgeLength < 1e-12) continue;
+            var ux = dx / edgeLength; var uy = dy / edgeLength;
+            var vx = -uy; var vy = ux;
+            double minU = double.PositiveInfinity, maxU = double.NegativeInfinity;
+            double minV = double.PositiveInfinity, maxV = double.NegativeInfinity;
+            foreach (var point in hull)
+            {
+                var pu = point.X * ux + point.Y * uy;
+                var pv = point.X * vx + point.Y * vy;
+                if (pu < minU) minU = pu;
+                if (pu > maxU) maxU = pu;
+                if (pv < minV) minV = pv;
+                if (pv > maxV) maxV = pv;
+            }
+            var width = maxU - minU; var height = maxV - minV;
+            var area = width * height;
+            if (area >= bestArea) continue;
+            bestArea = area;
+            var midU = (minU + maxU) / 2; var midV = (minV + maxV) / 2;
+            bestCenter = new VisionPoint2D(ux * midU + vx * midV, uy * midU + vy * midV);
+            var baseAngle = Math.Atan2(uy, ux) * 180 / Math.PI;
+            if (width >= height) { bestWidth = width; bestHeight = height; bestAngle = NormalizeAngle180(baseAngle); }
+            else { bestWidth = height; bestHeight = width; bestAngle = NormalizeAngle180(baseAngle + 90); }
+        }
+        return new VisionRectangle2D(bestCenter.X, bestCenter.Y, bestWidth, bestHeight, bestAngle);
     }
 }
 

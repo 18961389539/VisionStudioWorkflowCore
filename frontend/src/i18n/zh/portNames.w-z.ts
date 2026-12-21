@@ -65,7 +65,7 @@ export const portNamesWZ: Record<string, string> = {
   "worstPointIndex": "端口：worstPointIndex",
   "worstSignedDeviation": "端口：worstSignedDeviation",
   "zoneEvaluations": "端口：zoneEvaluations",
-  "warningsJson": "端口：warningsJson",
+  "warningsJson": "告警 JSON",
   "widthUncertainty": "宽度不确定度（px）",
   weights: '点权重（NumberList）',
   worstRegionId: '最差区域编号',

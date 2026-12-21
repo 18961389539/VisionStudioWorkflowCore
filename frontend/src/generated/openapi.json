@@ -37244,7 +37244,9 @@
           "StringList",
           "Table",
           "Json",
-          "PlaneMap"
+          "PlaneMap",
+          "CoordinatePose3D",
+          "CoordinateLine3D"
         ]
       },
       "VisionExecutionMode": {

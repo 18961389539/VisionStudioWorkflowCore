@@ -30,6 +30,7 @@ const coordinateParameters: Record<string, string[]> = {
   'coordinate.frameTree': ['transformsJson'],
   'coordinate.frameResolve': ['sourceFrame', 'targetFrame'],
   'coordinate.pose': ['x', 'y', 'thetaDeg', 'frame', 'unit'],
+  'coordinate.pose3D': ['x', 'y', 'z', 'eulerXDeg', 'eulerYDeg', 'eulerZDeg', 'qw', 'qx', 'qy', 'qz', 'rotationMode', 'eulerOrder', 'eulerConvention', 'frame', 'unit'],
   'coordinate.poseToTransform': ['sourceFrame'],
   'roi.transform': ['roi', 'baseX', 'baseY', 'baseThetaDeg', 'anglePeriodDeg'],
   'match.shape': ['trainedModelHash', 'trainedOriginX', 'trainedOriginY', 'trainedPoseOffsetX', 'trainedPoseOffsetY',

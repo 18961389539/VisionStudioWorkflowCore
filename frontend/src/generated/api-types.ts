@@ -20556,7 +20556,7 @@ export interface components {
             maxSigma?: number | string;
         };
         /** @enum {unknown} */
-        VisionDataType: "Control" | "Any" | "Image" | "FrameSet" | "Double" | "Integer" | "Boolean" | "String" | "Point2D" | "Line2D" | "Pose2D" | "Rectangle2D" | "Circle" | "Contour" | "DetectionList" | "Transform2D" | "FrameTree2D" | "CoordinatePoint2D" | "CoordinateLine2D" | "CoordinatePose2D" | "RobotTarget2D" | "DeviceTagValue" | "Measurement" | "ContourProperties" | "Roi" | "Region" | "DomainImage" | "Transform3D" | "CoordinatePoint3D" | "MetrologyResults" | "NumberList" | "PointList" | "StringList" | "Table" | "Json" | "PlaneMap";
+        VisionDataType: "Control" | "Any" | "Image" | "FrameSet" | "Double" | "Integer" | "Boolean" | "String" | "Point2D" | "Line2D" | "Pose2D" | "Rectangle2D" | "Circle" | "Contour" | "DetectionList" | "Transform2D" | "FrameTree2D" | "CoordinatePoint2D" | "CoordinateLine2D" | "CoordinatePose2D" | "RobotTarget2D" | "DeviceTagValue" | "Measurement" | "ContourProperties" | "Roi" | "Region" | "DomainImage" | "Transform3D" | "CoordinatePoint3D" | "MetrologyResults" | "NumberList" | "PointList" | "StringList" | "Table" | "Json" | "PlaneMap" | "CoordinatePose3D" | "CoordinateLine3D";
         /**
          * @default Auto
          * @enum {unknown}

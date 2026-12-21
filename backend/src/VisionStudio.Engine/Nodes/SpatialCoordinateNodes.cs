@@ -1,96 +1,7 @@
+﻿using System.Text.Json.Serialization;
 using VisionStudio.Abstractions;
 
 namespace VisionStudio.Engine.Nodes;
-
-public sealed class CoordinatePoint3DNode : IVisionNodeExecutor
-{
-    public string Type => "coordinate.point3D";
-
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-        var x = ReadNumber("x", 0);
-        var y = ReadNumber("y", 0);
-        var z = ReadNumber("z", 0);
-        var frame = CoordinateValidation.RequireFrame(node.GetString("frame", "Workpiece"), "frame");
-        if (string.IsNullOrWhiteSpace(frame))
-            throw new InvalidOperationException("coordinate.point3D frame must be a non-empty name.");
-        var unit = CoordinateValidation.RequireUnit(node.GetString("unit", "mm"), "unit", "mm", "cm", "m");
-        CoordinateValidation.RequireFrameAndUnitConsistent(frame, unit, Type);
-        var frameValidation = "unverified";
-        if (context.TryGetValue("tree", out var treeValue))
-        {
-            var tree = treeValue.Require<VisionFrameTree2D>("tree");
-            var known = tree.Transforms
-                .SelectMany(transform => new[] { transform.SourceFrame, transform.TargetFrame })
-                .Where(name => !string.IsNullOrWhiteSpace(name))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-            if (!known.Any(name => name.Equals(frame, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException(
-                    $"coordinate.point3D frame '{frame}' is not in the connected frame tree. Known frames: {string.Join(", ", known)}.");
-            frameValidation = "verified";
-        }
-        if (frameValidation == "unverified" && node.GetBool("requireVerifiedFrame", false))
-            throw new InvalidOperationException(
-                $"coordinate.point3D frame '{frame}' is unverified because no frame tree is connected; connect a tree or disable requireVerifiedFrame.");
-        var metadata = CoordinateLiteral.ReadMetadata(node, frame, unit, Type);
-        var point = new VisionCoordinatePoint3D(x, y, z, frame, unit,
-            metadata.Timestamp, metadata.Valid, metadata.Uncertainty);
-        var xyMagnitude = double.Hypot(x, y);
-        var magnitude = double.Hypot(xyMagnitude, z);
-        if (!double.IsFinite(magnitude) || !double.IsFinite(xyMagnitude))
-            throw new InvalidOperationException("coordinate.point3D magnitude must be finite.");
-        var azimuthDefined = !(x == 0 && y == 0);
-        var azimuthDeg = azimuthDefined ? VisionTransform2D.NormalizeAngleDeg(Math.Atan2(y, x) * 180 / Math.PI) : 0;
-        var elevationDeg = Math.Atan2(z, xyMagnitude) * 180 / Math.PI;
-        var isOrigin = Math.Abs(x) < 1e-15 && Math.Abs(y) < 1e-15 && Math.Abs(z) < 1e-15;
-        var diagnostics = CoordinateValidation.Diagnostics(Type,
-            ("x", x), ("y", y), ("z", z), ("magnitude", magnitude), ("xyMagnitude", xyMagnitude),
-            ("azimuthDeg", azimuthDeg), ("elevationDeg", elevationDeg),
-            ("isOrigin", isOrigin), ("frame", frame), ("unit", unit), ("azimuthDefined",azimuthDefined),
-            ("frameValidation", frameValidation),
-            ("timestamp", point.Timestamp?.ToString("o") ?? ""), ("valid", point.Valid),
-            ("sigmaX", point.Uncertainty?.SigmaX ?? 0), ("sigmaY", point.Uncertainty?.SigmaY ?? 0), ("sigmaZ", point.Uncertainty?.SigmaZ ?? 0),
-            ("frameContractDefined", metadata.FrameContract is not null),
-            ("azimuthConvention","atan2(Y,X), +X=0, CCW positive, (-180,180]; 0 when XY projection is zero"),
-            ("elevationConvention","atan2(Z,hypot(X,Y)), [-90,90]"),("sources",CoordinateLiteral.Sources(context,"x","y","z")));
-        var coordinateJson = point.ToUnified().ToJson();
-        var frameContractJson = metadata.FrameContract?.ToJson() ?? "";
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
-            {
-                ["point"] = VisionValue.CoordinatePoint3D(point), ["x"] = VisionValue.Double(x),
-                ["y"] = VisionValue.Double(y), ["z"] = VisionValue.Double(z),
-                ["magnitude"] = VisionValue.Double(magnitude),
-                ["xyMagnitude"] = VisionValue.Double(xyMagnitude),
-                ["azimuthDeg"] = VisionValue.Double(azimuthDeg), ["azimuthDefined"] = VisionValue.Boolean(azimuthDefined),
-                ["elevationDeg"] = VisionValue.Double(elevationDeg),
-                ["frame"] = VisionValue.String(frame), ["unit"] = VisionValue.String(unit),
-                ["frameValidation"] = VisionValue.String(frameValidation),
-                ["coordinateJson"] = VisionValue.String(coordinateJson), ["frameContractJson"] = VisionValue.String(frameContractJson),
-                ["diagnostics"] = VisionValue.String(diagnostics)
-            },
-            new Dictionary<string, object?>
-            {
-                ["point"] = point, ["magnitude"] = magnitude, ["xyMagnitude"] = xyMagnitude,
-                ["azimuthDeg"] = azimuthDeg, ["elevationDeg"] = elevationDeg, ["isOrigin"] = isOrigin,
-                ["frame"] = frame, ["unit"] = unit, ["frameValidation"] = frameValidation,
-                ["coordinateJson"] = coordinateJson, ["frameContractJson"] = frameContractJson, ["diagnostics"] = diagnostics
-            }));
-
-        double ReadNumber(string name, double fallback)
-        {
-            var value = context.TryGetValue(name, out _) ? context.RequireNumber(name) : node.GetDouble(name, fallback);
-            if (!double.IsFinite(value) || Math.Abs(value) > 1e9)
-                throw new InvalidOperationException($"{name} must be finite and within +/-1e9.");
-            return value;
-        }
-    }
-}
 
 public sealed class TransformCoordinatePoint3DNode : IVisionNodeExecutor
 {
@@ -99,9 +10,13 @@ public sealed class TransformCoordinatePoint3DNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
+        return CoordinateNodeDiagnostics.Guard(Type, () => ExecuteCore(context, node, cancellationToken));
+    }
+
+    private ValueTask<NodeExecutorResult> ExecuteCore(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
 var point = context.Require<VisionCoordinatePoint3D>("point");
         if (!double.IsFinite(point.X) || !double.IsFinite(point.Y) || !double.IsFinite(point.Z))
             throw new InvalidOperationException("point coordinates must be finite.");
@@ -132,7 +47,15 @@ var point = context.Require<VisionCoordinatePoint3D>("point");
             ("transformId",node.Id),("sourceImageId",sourceImageId),("rigidValidation",rigid),
             ("timestamp", point.Timestamp?.ToString("o") ?? ""), ("valid", point.Valid),
             ("convention","row-major 4x4; column vectors p'=M*p; active rotation; translation in target unit"));
-        return ValueTask.FromResult(new NodeExecutorResult(
+        var envelope = new CoordinateEnvelope
+        {
+            Valid = result.Valid, SourceFrame = sourceFrame, TargetFrame = transform.TargetFrame, Unit = transform.Unit,
+            TransformPath = $"{sourceFrame} -> {transform.TargetFrame}", ConditionNumber = 1,
+            Residual = rigid.Residual,
+            Warnings = CoordinateWarnings.Collect((!result.Valid, CoordinateWarnings.InvalidCoordinate))
+        };
+        return ValueTask.FromResult(CoordinateNodeDiagnostics.Finish(Type,
+            new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["point"] = VisionValue.CoordinatePoint3D(result), ["x"] = VisionValue.Double(x),
@@ -141,10 +64,16 @@ var point = context.Require<VisionCoordinatePoint3D>("point");
                 ["transformId"] = VisionValue.String(node.Id), ["coordinateJson"] = VisionValue.String(result.ToUnified().ToJson()),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
-            new Dictionary<string, object?> { ["point"] = result, ["transformId"] = node.Id, ["coordinateJson"] = result.ToUnified().ToJson(), ["diagnostics"] = diagnostics }));
+            new Dictionary<string, object?> { ["point"] = result, ["transformId"] = node.Id, ["coordinateJson"] = result.ToUnified().ToJson(), ["diagnostics"] = diagnostics }), envelope));
     }
 
-    private static object ValidateTransform(VisionTransform3D transform)
+    private sealed record RigidValidation(
+        [property: JsonPropertyName("homogeneousMaxResidual")] double HomogeneousMaxResidual,
+        [property: JsonPropertyName("orthogonalityMaxResidual")] double OrthogonalityMaxResidual,
+        [property: JsonPropertyName("determinant")] double Determinant,
+        [property: JsonPropertyName("residual")] double Residual);
+
+    private static RigidValidation ValidateTransform(VisionTransform3D transform)
     {
         CoordinateValidation.RequireFrame(transform.SourceFrame, "transform.sourceFrame");
         CoordinateValidation.RequireFrame(transform.TargetFrame, "transform.targetFrame");
@@ -174,11 +103,10 @@ var point = context.Require<VisionCoordinatePoint3D>("point");
         if (violations.Count > 0)
             throw new InvalidOperationException(
                 $"coordinate.transformPoint3D.rigidTransform: matrix is not a rigid transform: {string.Join("; ", violations)}.");
-        return new
-        {
-            homogeneousMaxResidual = Math.Round(homogeneousMax, 9),
-            orthogonalityMaxResidual = Math.Round(orthogonalityMax, 9),
-            determinant = Math.Round(determinant, 9)
-        };
+        return new RigidValidation(
+            Math.Round(homogeneousMax, 9),
+            Math.Round(orthogonalityMax, 9),
+            Math.Round(determinant, 9),
+            Math.Max(homogeneousMax, orthogonalityMax));
     }
 }

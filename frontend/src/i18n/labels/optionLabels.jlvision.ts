@@ -526,7 +526,10 @@ export const optionLabelsJlvision: Record<string, Record<string, Record<string, 
   },
   'jlvision.segmentation': {
     'operator': {
+      'edgeSegmentation': '边缘分割',
       'mser': '最大稳定极值区域',
+      'regionGrowing': '区域生长',
+      'threshold': '阈值',
       'watersheds': '分水岭',
       'watershedsMarker': '标记分水岭',
       'watershedsThreshold': '阈值分水岭',

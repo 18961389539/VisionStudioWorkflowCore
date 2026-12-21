@@ -254,7 +254,7 @@ public static class ReferenceRegistration
         using var scene = ToGray8(image, width, height, maxValue);
         using var template = ToGray8(reference, width, height, maxValue);
         var options = new FeatureMatchingAlgorithms.Options(
-            "orb", 1000, 0.04, 0.85, "similarity", 4, 4, 4, 0.1, 16, 40, 60, 160, null, null);
+            "orb", 1000, 0.04, 0.85, "similarity", 4, 4, 4, 0.1, 16, 40, 60, 160, 0, 0, null, null);
         // 配准图经常只有几十像素高，沿用 match.feature 的 31px 边缘带会把角点全部裁掉。
         using var detector = ORB.Create(1000, 1.2f, 6, 8, 0, 2, ORBScoreType.Harris, 16, 8);
         using var sceneDesc = new Mat();

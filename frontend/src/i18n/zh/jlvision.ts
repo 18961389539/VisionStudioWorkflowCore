@@ -2,6 +2,10 @@
 export const nodeNames: Record<string, string> = {
   'jlvision.featureExtract': '亚像素特征提取',
  'jlvision.segmentation': '高级区域分割',
+  'region.segmentThreshold': '阈值分割',
+  'region.segmentRegionGrowing': '区域生长分割',
+  'region.segmentEdge': '边缘分割',
+  'region.segmentWatershed': '分水岭分割',
   'jlvision.regionAnalysis': '区域关系与距离分析',
  'jlvision.dxfImport': '导入 DXF 轮廓',
  'jlvision.dxfExport': '导出 DXF 轮廓',
@@ -32,6 +36,8 @@ export const categories: Record<string, string> = {
 export const parameterGroups: Record<string, string> = {
   'Plane Grid': '平面网格',
   Canvas: '画布',
+  Growing: '生长',
+  Watershed: '分水岭',
 };
 
 export const portNames: Record<string, string> = {
@@ -60,7 +66,11 @@ export const descriptions: Record<string, string> = {
   "jlvision.featureExtract": "提取原生亚像素边缘、直线与角点，保留浮点轮廓。线/边缘算子输出 contours，角点算子输出版本化 points JSON 与选中 point。Förstner 的 covariance details 使用 schemaVersion=1、covarianceOrder=[rr,rc,cc]、平行数组和先交点后区域的点序。灰度算子要求单通道，彩色算子要求恰好三通道。selectedIndex 只用于 Harris/Förstner：其他算子忽略默认 0，非默认值拒绝；空角点或越界失败且不伪造点。",
   'jlvision.restoration': '修复需连接 image 和待修复 region；维纳复原的 PSF 必须是与原图同尺寸的单通道实数图。生成模糊核可选接 image 自动匹配尺寸；未接时用手动宽高。filteredImage 必须与原图尺寸、通道和类型一致。输出 PSF 能量归一化到 1，width/height 表示实际输出尺寸。',
   'jlvision.surface': '从灰度图估算相对高度，或渲染实数高度场。重建输出 heightField（resultKind=relativeHeight，unit=relative），渲染输出 shadingImage（resultKind=shading，unit=intensity）；image 保留兼容输出。梯度重建要求同尺寸单通道实数行/列梯度。高度输出不能直接作为毫米等绝对三维测量。',
-  'jlvision.segmentation': '分水岭输出盆地区域，secondaryRegion 为分水岭边界；count/found 仅统计盆地区域。MSER 的 darkRegion/lightRegion 分别为暗/亮区域，兼容 region/secondaryRegion；darkCount/lightCount 分别计数，count/found 统计两组总结果。primaryCount/secondaryCount 始终对应两个原有端口。',
+  'jlvision.segmentation': '显式模式区域分割：threshold 按灰度区间阈值并拆分连通域，regionGrowing 从种子点按灰度容差生长，edgeSegmentation 用原生 Canny/NMS 边缘加 OpenCV 闭运算提取被边缘包围的区域，watersheds/watershedsMarker/watershedsThreshold/mser 保留原有高级能力。所有模式支持 image 或 domainImage（二选一）与 ROI，先按 minRegionArea 过滤小区域，再按面积保留 maxRegions（超出时 truncated=true）。输出 method、backend、candidateCount（过滤前）、count（过滤后）、foregroundRatio（保留前景像素 / 画布像素）、quality（Otsu eta² 类间方差占比，0..1；前景或背景为空时为 0）与 truncated；timeBudgetMs 超时以 stage=time-budget 拒绝。对当前模式无关的非默认参数在原生调用前拒绝。分水岭输出盆地区域，secondaryRegion 为分水岭边界；MSER 的 darkRegion/lightRegion 分别为暗/亮区域，兼容 region/secondaryRegion；primaryCount/secondaryCount 始终对应两个原有端口。',
+  'region.segmentThreshold': '单模式阈值分割标准节点：按闭区间灰度阈值提取连通区域，支持 image 或 domainImage 与 ROI，输出 region、count、found、method、backend、candidateCount、foregroundRatio、quality 与 diagnostics；小区域过滤与最大区域数在原生调用后统一应用。',
+  'region.segmentRegionGrowing': '单模式区域生长分割标准节点：从指定种子像素（默认图像中心）按灰度容差生长一个区域，支持 image 或 domainImage 与 ROI，输出统一的分割结果与质量字段。多播种子请使用 jlvision.segmentation 的 regionGrowing 模式。',
+  'region.segmentEdge': '单模式边缘分割标准节点：JLVision 原生 Canny/NMS 边缘图经闭运算补齐断口，再提取被边缘包围且不与画布边界连通的区域（开放边缘外不会误判为前景）。仅支持 8 位图像，支持 ROI/domain，输出 method=edgeSegmentation、backend=jlvision+opencv 与统一质量字段。',
+  'region.segmentWatershed': '单模式阈值分水岭标准节点：输出盆地（分水岭）区域，支持 ROI/domain 与小区域/数量限制，输出统一的分割结果与质量字段；需要标记分水岭或 MSER 时使用 jlvision.segmentation。',
   'jlvision.regionAnalysis': '关系操作需连接同尺寸 region2，relations JSON 使用从零开始的区域对象序号。最近点变换同时输出距离图及最近点行/列坐标图。骨架拆分要求输入已细化为骨架的 region，输出开放线段轮廓。',
 };
 
@@ -291,6 +301,39 @@ export const parameterDescriptions: Record<string, string> = {
   "jlvision.segmentation.maxPixels": "执行器读取该参数，用于调优与追溯。原文：Canvas pixel quota checked before any native segmentation call.",
   "jlvision.segmentation.maxMarkerObjects": "执行器读取该参数，用于调优与追溯。原文：Marker object quota for watershedsMarker; rejected before the native label image is allocated.",
   "jlvision.segmentation.maxMarkerRuns": "执行器读取该参数，用于调优与追溯。原文：Marker run quota for watershedsMarker.",
+  "jlvision.segmentation.thresholdMin": "threshold 模式的闭区间灰度下限（0..255 标度；16 位图按 257 倍换算）。",
+  "jlvision.segmentation.thresholdMax": "threshold 模式的闭区间灰度上限（0..255 标度），须不小于下限。",
+  "jlvision.segmentation.growTolerance": "regionGrowing 模式的灰度容差：邻域像素与种子差值在容差内时并入区域。",
+  "jlvision.segmentation.growSeedsJson": "regionGrowing 模式的种子数组 JSON，元素为 [行, 列] 整数对（最多 256 个）；留空使用图像中心。越界种子在原生调用前拒绝。",
+  "jlvision.segmentation.edgeLow": "edgeSegmentation 模式的 Canny 低滞后阈值（仅 8 位图像）。",
+  "jlvision.segmentation.edgeHigh": "edgeSegmentation 模式的 Canny 高滞后阈值，须不小于低阈值。",
+  "jlvision.segmentation.edgeAlpha": "原生边缘检测器的高斯平滑 sigma。",
+  "jlvision.segmentation.edgeCloseSize": "提取封闭区域前桥接小断口的奇数闭运算核（1..31），1 表示不闭运算。",
+  "jlvision.segmentation.minRegionArea": "过滤像素面积小于该值的区域，再应用 maxRegions；0 保留全部区域。",
+  "jlvision.segmentation.maxRegions": "minRegionArea 过滤后保留区域的最大数量；按面积从大到小保留（同面积按最上行、最左列），被省略时 truncated=true。",
+  "jlvision.segmentation.timeBudgetMs": "原生调用与后处理的墙钟预算；超限以 stage=time-budget 拒绝。原生分割调用无法中断。",
+  "region.segmentThreshold.thresholdMin": "闭区间灰度下限（0..255 标度；16 位图按 257 倍换算）。",
+  "region.segmentThreshold.thresholdMax": "闭区间灰度上限（0..255 标度），须不小于下限。",
+  "region.segmentThreshold.minRegionArea": "过滤像素面积小于该值的区域，再应用 maxRegions；0 保留全部区域。",
+  "region.segmentThreshold.maxRegions": "保留区域的最大数量；按面积从大到小保留，被省略时 truncated=true。",
+  "region.segmentThreshold.maxPixels": "原生分割前检查的画布像素配额，超限直接拒绝而不分配大缓冲。",
+  "region.segmentRegionGrowing.seedRow": "区域生长种子的 0 基行号；-1 使用图像中心行。",
+  "region.segmentRegionGrowing.seedColumn": "区域生长种子的 0 基列号；-1 使用图像中心列。",
+  "region.segmentRegionGrowing.growTolerance": "灰度容差：邻域像素与种子差值在容差内时并入区域。",
+  "region.segmentRegionGrowing.minRegionArea": "过滤像素面积小于该值的区域，再应用 maxRegions；0 保留全部区域。",
+  "region.segmentRegionGrowing.maxRegions": "保留区域的最大数量；按面积从大到小保留，被省略时 truncated=true。",
+  "region.segmentRegionGrowing.maxPixels": "原生分割前检查的画布像素配额，超限直接拒绝而不分配大缓冲。",
+  "region.segmentEdge.edgeLow": "Canny 低滞后阈值（仅 8 位图像）。",
+  "region.segmentEdge.edgeHigh": "Canny 高滞后阈值，须不小于低阈值。",
+  "region.segmentEdge.edgeAlpha": "原生边缘检测器的高斯平滑 sigma。",
+  "region.segmentEdge.edgeCloseSize": "提取封闭区域前桥接小断口的奇数闭运算核（1..31），1 表示不闭运算。",
+  "region.segmentEdge.minRegionArea": "过滤像素面积小于该值的区域，再应用 maxRegions；0 保留全部区域。",
+  "region.segmentEdge.maxRegions": "保留区域的最大数量；按面积从大到小保留，被省略时 truncated=true。",
+  "region.segmentEdge.maxPixels": "原生分割前检查的画布像素配额，超限直接拒绝而不分配大缓冲。",
+  "region.segmentWatershed.threshold": "合并浅盆地的灰度阈值（8 位按 0..255 标度；16 位换算到 0..65535）。",
+  "region.segmentWatershed.minRegionArea": "过滤像素面积小于该值的区域，再应用 maxRegions；0 保留全部区域。",
+  "region.segmentWatershed.maxRegions": "保留区域的最大数量；按面积从大到小保留，被省略时 truncated=true。",
+  "region.segmentWatershed.maxPixels": "原生分割前检查的画布像素配额，超限直接拒绝而不分配大缓冲。",
 };
 
 export const statusNames: Record<string, string> = {

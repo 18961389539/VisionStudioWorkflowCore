@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 namespace VisionStudio.Engine.Nodes;
 public sealed record CalibrationPair(double ImageX, double ImageY, double WorldX, double WorldY);
@@ -259,173 +259,20 @@ public sealed class TransformPointNode : IVisionNodeExecutor
 {
     public string Type => "coordinate.transformPoint";
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-var p=CoordinateValidation.RequireFinitePoint(context.Require<VisionPoint2D>("point"),"point");
-        var t=context.Require<VisionTransform2D>("transform");
-        var det=CoordinateValidation.ValidateTransform(t,"transform");
-        var q=CoordinateValidation.RequireFinitePoint(t.Apply(p),"transformed point");
-        CoordinateValidation.RequireMagnitude(q.X,"transformed point.x",1e12); CoordinateValidation.RequireMagnitude(q.Y,"transformed point.y",1e12);
-        var timestamp = CoordinateLiteral.ReadTimestamp(node, Type);
-        var world=new VisionCoordinatePoint2D(q.X,q.Y,t.TargetFrame,t.TargetUnit,0,timestamp,true,default);
-        var sourceImageId=CoordinateValidation.RequireNonEmpty(context.TryGetValue("sourceImageId",out var sourceValue)?sourceValue.Require<string>("sourceImageId"):node.GetString("sourceImageId","unattributed"),"sourceImageId");
-        var transformId=CoordinateValidation.RequireNonEmpty(node.Id,"transformId");
-        var provenanceComplete = !sourceImageId.Equals("unattributed", StringComparison.OrdinalIgnoreCase);
-        var diag=CoordinateValidation.Diagnostics(Type,("inputX",p.X),("inputY",p.Y),("outputX",q.X),("outputY",q.Y),("determinant",det),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("sourceImageId",sourceImageId),("transformId",transformId),("provenanceComplete",provenanceComplete),("timestamp",timestamp?.ToString("o") ?? ""),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("transformType",CoordinateValidation.MatrixType(t)));
-        var coordinateJson = world.ToUnified().ToJson();
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"point",VisionValue.CoordinatePoint(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"sourceImageId",VisionValue.String(sourceImageId)},{"sourcePixelX",VisionValue.Double(p.X)},{"sourcePixelY",VisionValue.Double(p.Y)},{"transformId",VisionValue.String(transformId)},{"provenanceComplete",VisionValue.Boolean(provenanceComplete)},{"coordinateJson",VisionValue.String(coordinateJson)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"point",$"({q.X:0.###},{q.Y:0.###}) {t.TargetUnit}"},{"frame",t.TargetFrame},{"sourceImageId",sourceImageId},{"transformId",transformId},{"provenanceComplete",provenanceComplete},{"coordinateJson",coordinateJson},{"diagnostics",diag}}));
-    }
+        => TransformPointImplementation.ExecuteAsync(context, node, cancellationToken);
 }
 public sealed class TransformLineNode : IVisionNodeExecutor
 {
     public string Type => "coordinate.transformLine";
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-var line=context.Require<VisionLine2D>("line");
-        var inputLength=CoordinateValidation.RequireLine(line,"line");
-        var t=context.Require<VisionTransform2D>("transform");
-        var det=CoordinateValidation.ValidateTransform(t,"transform");
-        // 投影变换的直线像可能穿过无穷远线：端点各自有限并不代表整段都有效。
-        var wStart = t.H20 * line.Start.X + t.H21 * line.Start.Y + t.H22;
-        var wEnd = t.H20 * line.End.X + t.H21 * line.End.Y + t.H22;
-        if (!double.IsFinite(wStart) || !double.IsFinite(wEnd) || wStart == 0 || wEnd == 0 ||
-            Math.Sign(wStart) != Math.Sign(wEnd))
-            throw new InvalidOperationException(
-                $"coordinate.transformLine.projectivePoleCrossing: the segment crosses the line at infinity (w={wStart:0.####e0}..{wEnd:0.####e0}); endpoint interpolation cannot represent the complete image. Split the line or use an affine transform.");
-        var a=CoordinateValidation.RequireFinitePoint(t.Apply(line.Start),"transformed line.start");
-        var b=CoordinateValidation.RequireFinitePoint(t.Apply(line.End),"transformed line.end");
-        var wl=new VisionCoordinateLine2D(new(a.X,a.Y,t.TargetFrame,t.TargetUnit),new(b.X,b.Y,t.TargetFrame,t.TargetUnit));
-        if (!double.IsFinite(wl.Length) || wl.Length < 1e-9) throw new InvalidOperationException("coordinate.transformLine produced a degenerate transformed line.");
-        var minLength=node.GetDouble("minLength",0);
-        if (!double.IsFinite(minLength) || minLength < 0) throw new InvalidOperationException("coordinate.transformLine minLength must be finite and >= 0.");
-        if (minLength > 0 && wl.Length < minLength)
-            throw new InvalidOperationException($"coordinate.transformLine produced length {wl.Length:0.###} {t.TargetUnit}, below minLength {minLength:0.###}.");
-        var angle=VisionTransform2D.NormalizeAngleDeg(Math.Atan2(b.Y-a.Y,b.X-a.X)*180/Math.PI);
-        CoordinateValidation.RequireFinite(angle,"transformed line.angleDeg");
-        var diag=CoordinateValidation.Diagnostics(Type,("inputLength",inputLength),("outputLength",wl.Length),("minLength",minLength),("minLengthStage","target"),("angleDeg",angle),("angleInterval","(-180,180]"),("endpointOrder","Start->End"),("determinant",det),("projectiveWStart",wStart),("projectiveWEnd",wEnd),("targetFrame",t.TargetFrame),("unit",t.TargetUnit));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"line",VisionValue.CoordinateLine(wl)},{"length",VisionValue.Measurement(new(wl.Length,t.TargetUnit,"Distance"))},{"lengthValue",VisionValue.Double(wl.Length)},{"angleDeg",VisionValue.Double(angle)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"length",Math.Round(wl.Length,4)},{"unit",t.TargetUnit},{"frame",t.TargetFrame},{"diagnostics",diag}}));
-    }
+        => LineTransformImplementation.ExecuteAsync(context, node, cancellationToken);
 }
 public sealed class TransformPoseNode : IVisionNodeExecutor
 {
     public string Type => "coordinate.transformPose";
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-var pose=context.Require<VisionPose2D>("pose");
-        CoordinateValidation.RequireFinite(pose.X,"pose.x"); CoordinateValidation.RequireFinite(pose.Y,"pose.y"); CoordinateValidation.RequireFinite(pose.ThetaDeg,"pose.thetaDeg");
-        var t=context.Require<VisionTransform2D>("transform");
-        var det=CoordinateValidation.ValidateTransform(t,"transform");
-        var handednessChanged = det < 0;
-        if (handednessChanged && !node.GetBool("allowReflection", false))
-            throw new InvalidOperationException(
-                $"coordinate.transformPose.handednessChanged: determinant {det:0.####} is negative, so the transform mirrors orientation. Set allowReflection=true only when the mirror is intentional.");
-        var q=CoordinateValidation.RequireFinitePoint(t.Apply(new VisionPoint2D(pose.X,pose.Y)),"transformed pose");
-        var angle=CoordinateValidation.RequireFinite(t.ApplyAngleDeg(new VisionPoint2D(pose.X,pose.Y),pose.ThetaDeg),"transformed pose.thetaDeg");
-        var timestamp = CoordinateLiteral.ReadTimestamp(node, Type);
-        var world=new VisionCoordinatePose2D(q.X,q.Y,angle,t.TargetFrame,t.TargetUnit,0,timestamp,true,default);
-        var diag=CoordinateValidation.Diagnostics(Type,("sourcePixelX",pose.X),("sourcePixelY",pose.Y),("inputThetaDeg",pose.ThetaDeg),("outputX",q.X),("outputY",q.Y),("outputThetaDeg",angle),("determinant",det),("handedness",handednessChanged?"mirrored":"preserved"),("handednessChanged",handednessChanged),("targetFrame",t.TargetFrame),("unit",t.TargetUnit),("transformId",node.Id),("timestamp",timestamp?.ToString("o") ?? ""),("transformType",CoordinateValidation.MatrixType(t)),("conditionNumber",CoordinateValidation.ConditionNumber(t)),("orientationRule","Jacobian local-X-axis mapping"),("angleInterval","(-180,180]"));
-        var coordinateJson = world.ToUnified().ToJson();
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"pose",VisionValue.CoordinatePose(world)},{"x",VisionValue.Double(q.X)},{"y",VisionValue.Double(q.Y)},{"thetaDeg",VisionValue.Double(angle)},{"frame",VisionValue.String(t.TargetFrame)},{"unit",VisionValue.String(t.TargetUnit)},{"handednessChanged",VisionValue.Boolean(handednessChanged)},{"coordinateJson",VisionValue.String(coordinateJson)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"x",Math.Round(q.X,4)},{"y",Math.Round(q.Y,4)},{"thetaDeg",Math.Round(angle,4)},{"frame",t.TargetFrame},{"unit",t.TargetUnit},{"handednessChanged",handednessChanged},{"coordinateJson",coordinateJson},{"diagnostics",diag}}));
-    }
+        => TransformPoseImplementation.ExecuteAsync(context, node, cancellationToken);
 }
-public sealed class CoordinatePointNode : IVisionNodeExecutor
-{
-    public string Type => "coordinate.point";
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-        var literal = CoordinateLiteral.Point(context, node, 20, 10, "Workpiece");
-        var metadata = CoordinateLiteral.ReadMetadata(node, literal.Frame, literal.Unit, Type);
-        var p = literal with
-        {
-            Timestamp = metadata.Timestamp,
-            Valid = metadata.Valid,
-            Uncertainty = metadata.Uncertainty
-        };
-        CoordinateValidation.RequireFinitePoint(p, "point");
-        CoordinateValidation.RequireFrame(p.Frame, "point.frame");
-        CoordinateValidation.RequireUnit(p.Unit, "point.unit");
-        if (Math.Abs(p.X) > 1e9 || Math.Abs(p.Y) > 1e9)
-            throw new InvalidOperationException("coordinate.point coordinates must be within +/-1e9.");
-        var frameValidation = CoordinateLiteral.FrameValidationState(context, p.Frame);
-        if (frameValidation == "unverified" && node.GetBool("requireVerifiedFrame", false))
-            throw new InvalidOperationException(
-                $"coordinate.point frame '{p.Frame}' is unverified because no frame tree is connected; connect a tree or disable requireVerifiedFrame.");
-        var diag = CoordinateValidation.Diagnostics(Type, ("x", p.X), ("y", p.Y), ("frame", p.Frame), ("unit", p.Unit),
-            ("magnitude", double.Hypot(p.X, p.Y)), ("frameValidation", frameValidation),
-            ("timestamp", p.Timestamp?.ToString("o") ?? ""), ("valid", p.Valid),
-            ("sigmaX", p.Uncertainty?.SigmaX ?? 0), ("sigmaY", p.Uncertainty?.SigmaY ?? 0), ("sigmaZ", p.Uncertainty?.SigmaZ ?? 0),
-            ("frameContractDefined", metadata.FrameContract is not null),
-            ("unverifiedPolicy", "publish with frameValidation=unverified unless requireVerifiedFrame=true"),
-            ("sources", CoordinateLiteral.Sources(context, "x", "y")));
-        var coordinateJson = p.ToUnified().ToJson();
-        var frameContractJson = metadata.FrameContract?.ToJson() ?? "";
-        return ValueTask.FromResult(new NodeExecutorResult(
-            new Dictionary<string, VisionValue>
-            {
-                ["point"] = VisionValue.CoordinatePoint(p), ["x"] = VisionValue.Double(p.X), ["y"] = VisionValue.Double(p.Y),
-                ["frame"] = VisionValue.String(p.Frame), ["unit"] = VisionValue.String(p.Unit), ["frameValidation"] = VisionValue.String(frameValidation),
-                ["coordinateJson"] = VisionValue.String(coordinateJson), ["frameContractJson"] = VisionValue.String(frameContractJson),
-                ["diagnostics"] = VisionValue.String(diag)
-            },
-            new Dictionary<string, object?>
-            {
-                ["point"] = $"({p.X:0.###},{p.Y:0.###}) {p.Unit}", ["frame"] = p.Frame, ["unit"] = p.Unit,
-                ["frameValidation"] = frameValidation, ["coordinateJson"] = coordinateJson,
-                ["frameContractJson"] = frameContractJson, ["diagnostics"] = diag
-            }));
-    }
-}
-
-public sealed class CoordinateDistanceNode : IVisionNodeExecutor
-{
-    public string Type => "coordinate.distance";
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
-        if (context is null) throw new ArgumentNullException(nameof(context));
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context is null) throw new ArgumentNullException(nameof(context));
-
-var a=CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordinatePoint2D>("pointA"),"pointA");
-        var b=CoordinateValidation.RequireFinitePoint(context.Require<VisionCoordinatePoint2D>("pointB"),"pointB");
-        if(!string.Equals(a.Frame,b.Frame,StringComparison.OrdinalIgnoreCase)||!string.Equals(a.Unit,b.Unit,StringComparison.OrdinalIgnoreCase))
-        {
-            var mismatches = new List<string>();
-            if (!string.Equals(a.Frame,b.Frame,StringComparison.OrdinalIgnoreCase)) mismatches.Add("frame");
-            if (!string.Equals(a.Unit,b.Unit,StringComparison.OrdinalIgnoreCase)) mismatches.Add("unit");
-            throw new InvalidOperationException($"coordinate.distance mismatch ({string.Join(",",mismatches)}): A frame='{a.Frame}' unit='{a.Unit}'; B frame='{b.Frame}' unit='{b.Unit}'. Automatic conversion is not allowed.");
-        }
-        var dx=CoordinateValidation.RequireFinite(b.X-a.X,"distance.dx"); var dy=CoordinateValidation.RequireFinite(b.Y-a.Y,"distance.dy");
-        var metric=node.GetString("metric","euclidean").Trim().ToLowerInvariant();
-        var d=metric switch { "euclidean" => double.Hypot(dx, dy), "manhattan" => Math.Abs(dx)+Math.Abs(dy), _ => throw new InvalidOperationException("coordinate.distance metric must be euclidean or manhattan.") };
-        if (!double.IsFinite(d)) throw new InvalidOperationException("coordinate.distance produced a non-finite distance.");
-        var coincidenceTolerance = node.GetDouble("coincidenceTolerance", 0);
-        if (!double.IsFinite(coincidenceTolerance) || coincidenceTolerance < 0)
-            throw new InvalidOperationException("coordinate.distance coincidenceTolerance must be finite and >= 0 (0 = coincident only when distance is exactly zero).");
-        var coincident = coincidenceTolerance > 0 ? d <= coincidenceTolerance : d == 0;
-        var diag=CoordinateValidation.Diagnostics(Type,("dx",dx),("dy",dy),("distance",d),("metric",metric),("frame",a.Frame),("unit",a.Unit),("coincident",coincident),("coincidenceTolerance",coincidenceTolerance),
-            ("dxContract","B.x-A.x"),("dyContract","B.y-A.y"),("start",$"{a.X},{a.Y}"),("end",$"{b.X},{b.Y}"));
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string,VisionValue>{{"measurement",VisionValue.Measurement(new(d,a.Unit,"Distance") { Start=$"{a.Frame}:{a.X},{a.Y}", End=$"{b.Frame}:{b.X},{b.Y}", Metric=metric })},{"distance",VisionValue.Double(d)},{"dx",VisionValue.Double(dx)},{"dy",VisionValue.Double(dy)},{"coincident",VisionValue.Boolean(coincident)},{"diagnostics",VisionValue.String(diag)}},new Dictionary<string,object?>{{"distance",Math.Round(d,4)},{"unit",a.Unit},{"frame",a.Frame},{"coincident",coincident},{"diagnostics",diag}}));
-    }
-}
-
 internal static class CoordinateLiteral
 {
     /// <summary>Metadata authored on a literal coordinate node, shared by point/point3D/pose.</summary>
@@ -449,14 +296,17 @@ internal static class CoordinateLiteral
         return parsed.ToUniversalTime();
     }
 
-    public static Metadata ReadMetadata(NodeDefinition node, string frame, string unit, string nodeType)
+    public static Metadata ReadMetadata(NodeDefinition node, string frame, string unit, string nodeType,
+        bool? validOverride = null, double? confidence = null)
     {
         var timestamp = ReadTimestamp(node, nodeType);
-        var valid = node.GetBool("valid", true);
+        var valid = validOverride ?? node.GetBool("valid", true);
+        if (confidence is { } confidenceValue && (!double.IsFinite(confidenceValue) || confidenceValue <= 0 || confidenceValue > 1))
+            throw new InvalidOperationException($"{nodeType} confidence must be in (0,1] when provided (0 is invalid; use -1 or leave unset for unknown).");
         var uncertainty = new VisionCoordinateUncertainty(
             CoordinateValidation.RequireFinite(node.GetDouble("sigmaX", 0), "sigmaX"),
             CoordinateValidation.RequireFinite(node.GetDouble("sigmaY", 0), "sigmaY"),
-            CoordinateValidation.RequireFinite(node.GetDouble("sigmaZ", 0), "sigmaZ"));
+            CoordinateValidation.RequireFinite(node.GetDouble("sigmaZ", 0), "sigmaZ"), confidence);
         VisionCoordinateUncertainty.RequireWellFormed(uncertainty, nodeType);
 
         VisionFrameContract? contract = null;
@@ -478,9 +328,9 @@ internal static class CoordinateLiteral
         return new Metadata(timestamp, valid, uncertainty, contract);
     }
 
-    public static VisionCoordinatePoint2D Point(NodeExecutionContext context, NodeDefinition node, double defaultX, double defaultY, string defaultFrame)
+    public static VisionCoordinatePoint2D Point(NodeExecutionContext context, NodeDefinition node, double defaultX, double defaultY, string defaultFrame, bool allowPixel = false)
     {
-        var (x, y, frame, unit) = Read(context, node, defaultX, defaultY, defaultFrame, "coordinate.point");
+        var (x, y, frame, unit) = Read(context, node, defaultX, defaultY, defaultFrame, "coordinate.point", allowPixel);
         return new VisionCoordinatePoint2D(x, y, frame, unit);
     }
 
@@ -491,7 +341,7 @@ internal static class CoordinateLiteral
         return new VisionCoordinatePose2D(x, y, VisionTransform2D.NormalizeAngleDeg(theta), frame, unit);
     }
 
-    private static (double X, double Y, string Frame, string Unit) Read(NodeExecutionContext context, NodeDefinition node, double defaultX, double defaultY, string defaultFrame, string nodeType)
+    private static (double X, double Y, string Frame, string Unit) Read(NodeExecutionContext context, NodeDefinition node, double defaultX, double defaultY, string defaultFrame, string nodeType, bool allowPixel = false)
     {
         var x = Number(context, node, "x", defaultX, nodeType);
         var y = Number(context, node, "y", defaultY, nodeType);
@@ -500,25 +350,51 @@ internal static class CoordinateLiteral
             throw new InvalidOperationException($"{nodeType} frame must be non-empty. Connect a frame tree to check the name against known frames.");
         var unitText = node.GetString("unit", "mm");
         var unit = unitText.Trim().ToLowerInvariant();
-        if (unit is not ("mm" or "cm" or "m"))
+        if (allowPixel)
+        {
+            if (unit is not ("mm" or "cm" or "m" or "px"))
+                throw new InvalidOperationException($"{nodeType} unit '{unitText}' is not supported. Allowed units: mm, cm, m, px.");
+        }
+        else if (unit is not ("mm" or "cm" or "m"))
             throw new InvalidOperationException($"{nodeType} unit '{unitText}' is not supported. Allowed units: mm, cm, m.");
         CoordinateValidation.RequireFrameAndUnitConsistent(frame, unit, nodeType);
-        if (context.TryGetValue("tree", out var treeValue))
-        {
-            var tree = treeValue.Require<VisionFrameTree2D>("tree");
-            var known = tree.Transforms
-                .SelectMany(transform => new[] { transform.SourceFrame, transform.TargetFrame })
-                .Where(name => !string.IsNullOrWhiteSpace(name))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-            if (!known.Any(name => name.Equals(frame, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException($"{nodeType} frame '{frame}' is not in the connected frame tree. Known frames: {string.Join(", ", known)}.");
-        }
+        ValidateFrameInTree(context, frame, nodeType);
         return (x, y, frame, unit);
+    }
+
+    /// <summary>When a frame tree is connected, reject frames not present on it; no-op without a tree.</summary>
+    public static void ValidateFrameInTree(NodeExecutionContext context, string frame, string nodeType)
+    {
+        if (!context.TryGetValue("tree", out var treeValue)) return;
+        var tree = treeValue.Require<VisionFrameTree2D>("tree");
+        var known = tree.Transforms
+            .SelectMany(transform => new[] { transform.SourceFrame, transform.TargetFrame })
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (!known.Any(name => name.Equals(frame, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException($"{nodeType} frame '{frame}' is not in the connected frame tree. Known frames: {string.Join(", ", known)}.");
     }
 
     public static string FrameValidationState(NodeExecutionContext context, string frame)
         => context.TryGetValue("tree", out _) ? "verified" : "unverified";
+
+    /// <summary>
+    /// Provenance label for a pose: a connected poseSource string port takes precedence over the
+    /// poseSource parameter (default "manual"). Empty labels are rejected so provenance is never blank.
+    /// </summary>
+    public static string PoseSource(NodeExecutionContext context, NodeDefinition node, string nodeType)
+    {
+        var text = context.TryGetValue("poseSource", out var value)
+            ? value.Require<string>("poseSource")
+            : node.GetString("poseSource", "manual");
+        var trimmed = (text ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+            throw new InvalidOperationException($"{nodeType}.poseSourceRequired: poseSource must be non-empty; pass a source label such as manual, match.feature:<nodeId> or calibration:<assetId>.");
+        if (trimmed.Length > 256)
+            throw new InvalidOperationException($"{nodeType}.poseSourceTooLong: poseSource must be at most 256 characters.");
+        return trimmed;
+    }
 
     public static object Sources(NodeExecutionContext context, params string[] names)
         => names.ToDictionary(name => name, name => context.TryGetValue(name, out _) ? "port" : "parameter");

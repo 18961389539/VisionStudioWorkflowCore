@@ -63,4 +63,22 @@ internal static partial class JLVisionMatching
     {
         public double Scale => Math.Sqrt(ScaleX * ScaleY);
     }
+
+    /// <summary>形状模型轮廓采样点（模型坐标系，相对模型原点）及轮廓切线法向（无方向符号，质量指标用 |cos|）。</summary>
+    internal readonly record struct ShapeModelPoint(double X, double Y, double Nx, double Ny, bool HasNormal);
+
+    internal sealed record ShapeQualityReference(ShapeModelPoint[] Points, int ModelPointCount);
+
+    internal readonly record struct ShapeQualityMetrics(
+        double EdgeCoverage,
+        double ValidEdgePointRatio,
+        double GradientConsistency,
+        double ShapeOverlap,
+        double OccludedPointRatio,
+        double BackgroundCompetition,
+        double LocalScore,
+        double PolarityMatchFraction,
+        double MeanEdgeDistancePx,
+        double CoverageScore,
+        double DistanceScore);
 }

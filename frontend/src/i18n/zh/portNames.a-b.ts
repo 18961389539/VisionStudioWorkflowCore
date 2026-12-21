@@ -1,5 +1,14 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesAB: Record<string, string> = {
+  areas: '各区域面积',
+  boundaryMask: '区域边界掩膜',
+  acceptedCount: '通过数量',
+  areaBefore: '填充前面积（px）',
+  areaAfter: '填充后面积（px）',
+  areaDiff: '填充面积差（px）',
+  backgroundCompetition: '背景竞争度',
+  backendInfo: '后端信息',
+  backend: '算法后端',
   batch: '批次',
   batchCount: '批次数',
   bestDetection: '最佳检测',
@@ -155,4 +164,13 @@ export const portNamesAB: Record<string, string> = {
   angleStdDev: '角度标准差（°）',
   anomaliesJson: '异常点与离群明细 JSON',
   anGrade: '轴向不均匀性等级',
+  angleUnit: '角度单位',
+  angleErrorDeg: '角度误差（度）',
+  ambiguity: '歧义度',
+  algorithmBackend: '算法后端',
+  asOf: '有效期评估时刻',
+  allReprojectionRms: '全部点重投影 RMS（px）',
+  allMaxReprojectionError: '全部点最大重投影误差（px）',
+  alternativeSolutionCount: '备选位姿解数量',
+  baseFrame: '基座坐标系',
 };

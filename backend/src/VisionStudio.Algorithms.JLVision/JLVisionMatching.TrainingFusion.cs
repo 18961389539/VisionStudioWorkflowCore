@@ -50,7 +50,9 @@ internal static partial class JLVisionMatching
         var scaleYMax = anisotropicScale ? 1 + scaleToleranceY : scaleMax;
         var step = Math.Clamp(node.GetDouble("angleStepDeg", 1), .1, 30) * Math.PI / 180;
         var scaleStep = Math.Clamp(node.GetDouble("scaleStepPercent", 1), .1, 10) / 100d;
-        var ignorePolarity = node.GetBool("ignorePolarity", false);
+        var polarityMode = ResolveShapePolarityMode(node);
+        var ignorePolarity = polarityMode == "bidirectional";
+        var negativePolarity = polarityMode == "negative";
         var minContrast = Math.Clamp(node.GetInt("minContrast", 5), 1, 255);
         var clutterRoi = node.GetRoi("clutterRoi");
         var clutterContrast = Math.Clamp(node.GetInt("clutterContrast", minContrast), 1, 255);
@@ -169,7 +171,9 @@ internal static partial class JLVisionMatching
             else if (firstImage.Channels() == 3) Cv2.CvtColor(firstImage, firstGray, ColorConversionCodes.BGR2GRAY);
             else if (firstImage.Channels() == 4) Cv2.CvtColor(firstImage, firstGray, ColorConversionCodes.BGRA2GRAY);
             else throw new InvalidOperationException("Composite training images must have 1, 3, or 4 channels.");
-            using var firstImageVision = JLVisionImages.FromMat(firstGray);
+            using var firstPolarityGray = negativePolarity ? new Mat() : null;
+            if (firstPolarityGray is not null) Cv2.BitwiseNot(firstGray, firstPolarityGray);
+            using var firstImageVision = JLVisionImages.FromMat(negativePolarity ? firstPolarityGray! : firstGray);
             var allContourPoints = consensus.SelectMany(segment => segment.Points).ToArray();
             var minX = allContourPoints.Min(point => point.X + centerX);
             var minY = allContourPoints.Min(point => point.Y + centerY);
@@ -270,7 +274,7 @@ internal static partial class JLVisionMatching
                     ["trainingScaleXMin"] = scaleXMin, ["trainingScaleXMax"] = scaleXMax,
                     ["trainingScaleYMin"] = scaleYMin, ["trainingScaleYMax"] = scaleYMax,
                     ["trainingScaleToleranceXPercent"] = scaleToleranceX * 100, ["trainingScaleToleranceYPercent"] = scaleToleranceY * 100,
-                    ["trainingIgnorePolarity"] = ignorePolarity, ["trainingMinContrast"] = minContrast,
+                    ["trainingIgnorePolarity"] = ignorePolarity, ["trainingPolarityMode"] = polarityMode, ["trainingMinContrast"] = minContrast,
                     ["trainingClutterEnabled"] = clutterRoi is not null, ["trainingClutterContrast"] = clutterRoi is not null ? clutterContrast : null,
                     ["trainingSampleCount"] = modelSet.Models.Length, ["trainingMinSampleFraction"] = fraction,
                     ["trainingMinimumSampleVotes"] = minimumVotes, ["trainingFeatureTolerancePx"] = featureTolerance,

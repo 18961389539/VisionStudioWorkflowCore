@@ -105,6 +105,14 @@ public static class CircleFitting
     {
         public int MaxIterations { get; init; } = 100;
         public double TolerancePx { get; init; } = 1e-6;
+        public string OutlierMethod { get; init; } = "none";
+        public double RansacThresholdPx { get; init; } = 1d;
+        public int RansacIterations { get; init; } = 200;
+        public double RansacConfidence { get; init; } = 0.99;
+        public int MinInlierCount { get; init; } = 3;
+        public int RandomSeed { get; init; }
+        public VisionPoint2D? CenterPrior { get; init; }
+        public double CenterPriorWeight { get; init; }
     }
 
     public sealed record FixedRadiusFitResult(
@@ -138,7 +146,19 @@ public static class CircleFitting
         double? RadiusConsistency,
         bool WeightedFit,
         int WeightedPointCount,
-        double WeightSum);
+        double WeightSum,
+        double? FreeRadiusStdDev = null,
+        double? FreeRmsError = null,
+        double RadiusUncertainty = 0d,
+        string RadiusUncertaintySource = "residual-mean-stderr",
+        string OutlierMethod = "none",
+        int InlierCount = 0,
+        int OutlierCount = 0,
+        int RansacIterations = 0,
+        bool[]? InlierMask = null,
+        bool CenterPriorApplied = false,
+        double CenterPriorPullPx = 0d,
+        double CenterPriorWeight = 0d);
 
     private readonly record struct Normalization(double CenterX, double CenterY, double Scale);
     private readonly record struct NormCircle(double Cx, double Cy, double R);
@@ -1544,77 +1564,111 @@ public static class CircleFitting
             v[i] = (array[i].Y - centerY) / scale;
         }
 
-        var cx = 0d;
-        var cy = 0d;
-        var bestCx = 0d;
-        var bestCy = 0d;
-        var bestCost = FixedRadiusCost(u, v, normalizedWeights, cx, cy, active, cancellationToken);
-        var maxCenterStep = 0d;
-        var iterations = 0;
-        var converged = false;
+        var outlierMethod = (options.OutlierMethod ?? "none").Trim().ToLowerInvariant();
+        if (outlierMethod is not ("none" or "ransac"))
+            throw new InvalidOperationException("Fixed-radius outlierMethod must be none or ransac.");
+        if (!double.IsFinite(options.RansacThresholdPx) || options.RansacThresholdPx <= 0)
+            throw new InvalidOperationException("Fixed-radius ransacThresholdPx must be finite and > 0.");
+        if (!double.IsFinite(options.RansacConfidence) || options.RansacConfidence is <= 0 or >= 1)
+            throw new InvalidOperationException("Fixed-radius ransacConfidence must be within (0, 1).");
+        if (!double.IsFinite(options.CenterPriorWeight) || options.CenterPriorWeight < 0)
+            throw new InvalidOperationException("Fixed-radius centerPriorWeight must be finite and >= 0.");
+        if (options.CenterPriorWeight > 0 && options.CenterPrior is null)
+            throw new InvalidOperationException("Fixed-radius centerPriorWeight requires a center prior point.");
+        if (options.CenterPrior is { } priorPoint && (!double.IsFinite(priorPoint.X) || !double.IsFinite(priorPoint.Y)))
+            throw new InvalidOperationException("Fixed-radius center prior must be finite.");
+        var priorWeight = options.CenterPriorWeight > 0 && options.CenterPrior.HasValue ? options.CenterPriorWeight : 0d;
+        var priorApplied = priorWeight > 0;
+        var priorU = priorApplied ? (options.CenterPrior!.Value.X - centerX) / scale : 0d;
+        var priorV = priorApplied ? (options.CenterPrior!.Value.Y - centerY) / scale : 0d;
+        var thresholdNorm = options.RansacThresholdPx / scale;
         var maxIterations = Math.Clamp(options.MaxIterations, 1, 1000);
         var toleranceNorm = options.TolerancePx / scale;
 
-        for (var iteration = 1; iteration <= maxIterations; iteration++)
+        var fitIndices = active;
+        var ransacIterations = 0;
+        if (outlierMethod == "ransac")
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            iterations = iteration;
-            var sumU = new CompensatedSum();
-            var sumV = new CompensatedSum();
-            var sumW = new CompensatedSum();
-            var used = 0;
+            var selection = SelectFixedRadiusRansac(u, v, normalizedWeights, active, thresholdNorm,
+                Math.Clamp(options.RansacIterations, 1, 100000), options.RansacConfidence,
+                Math.Max(3, options.MinInlierCount), options.RandomSeed, cancellationToken);
+            fitIndices = selection.Inliers;
+            ransacIterations = selection.Iterations;
+            if (fitIndices.Count < 3)
+                throw new InvalidOperationException("fixed-radius RANSAC could not find at least 3 inliers");
+        }
+
+        var startCx = priorApplied ? priorU : 0d;
+        var startCy = priorApplied ? priorV : 0d;
+        var fit = FixedRadiusSpath(u, v, normalizedWeights, fitIndices, startCx, startCy,
+            priorU, priorV, priorWeight, maxIterations, toleranceNorm, cancellationToken);
+        var finalCx = fit.Cx;
+        var finalCy = fit.Cy;
+        var converged = fit.Converged;
+        var iterations = fit.Iterations;
+        var maxCenterStep = fit.MaxStep;
+        if (outlierMethod == "ransac")
+        {
+            var refined = new List<int>();
             foreach (var index in active)
             {
-                if ((index & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
-                var weight = normalizedWeights[index];
-                if (weight <= 0) continue;
-                var dx = u[index] - cx;
-                var dy = v[index] - cy;
-                var distance = Math.Sqrt(dx * dx + dy * dy);
-                if (distance < 1e-14) continue;
-                // Späth 定点迭代：把每个点沿径向外推 R 后按权重取平均，等价于一步高斯-牛顿。
-                sumU.Add(weight * (u[index] - dx / distance));
-                sumV.Add(weight * (v[index] - dy / distance));
-                sumW.Add(weight);
-                used++;
+                var dx = u[index] - finalCx;
+                var dy = v[index] - finalCy;
+                if (Math.Abs(Math.Sqrt(dx * dx + dy * dy) - 1) <= thresholdNorm) refined.Add(index);
             }
-            if (used < 3)
-                throw new InvalidOperationException("fixed-radius fit degenerate: fewer than 3 distinct points around the centre");
-            var nextCx = sumU.Value / sumW.Value;
-            var nextCy = sumV.Value / sumW.Value;
-            var moved = Math.Sqrt((nextCx - cx) * (nextCx - cx) + (nextCy - cy) * (nextCy - cy));
-            if (moved > maxCenterStep) maxCenterStep = moved;
-            cx = nextCx;
-            cy = nextCy;
-            var cost = FixedRadiusCost(u, v, normalizedWeights, cx, cy, active, cancellationToken);
-            if (cost < bestCost)
+            if (refined.Count >= 3 && !SameIndexSet(refined, fitIndices))
             {
-                bestCost = cost;
-                bestCx = cx;
-                bestCy = cy;
-            }
-            if (moved < toleranceNorm)
-            {
-                converged = true;
-                break;
+                fitIndices = refined;
+                var second = FixedRadiusSpath(u, v, normalizedWeights, fitIndices, finalCx, finalCy,
+                    priorU, priorV, priorWeight, maxIterations, toleranceNorm, cancellationToken);
+                finalCx = second.Cx;
+                finalCy = second.Cy;
+                converged = second.Converged;
+                iterations += second.Iterations;
+                maxCenterStep = Math.Max(maxCenterStep, second.MaxStep);
             }
         }
 
-        cx = bestCx;
-        cy = bestCy;
-        var circle = new VisionCircle(centerX + cx * scale, centerY + cy * scale, radius);
+        var circle = new VisionCircle(centerX + finalCx * scale, centerY + finalCy * scale, radius);
         var signed = new double[n];
+        for (var i = 0; i < n; i++)
+        {
+            var dx = array[i].X - circle.X;
+            var dy = array[i].Y - circle.Y;
+            signed[i] = Math.Sqrt(dx * dx + dy * dy) - radius;
+        }
+
+        var inlierMask = new bool[n];
+        var inlierIndices = new List<int>(active.Count);
+        foreach (var index in active)
+        {
+            var keep = outlierMethod != "ransac" || Math.Abs(signed[index]) <= options.RansacThresholdPx + 1e-9;
+            if (!keep) continue;
+            inlierMask[index] = true;
+            inlierIndices.Add(index);
+        }
+        if (inlierIndices.Count < 3)
+        {
+            // 收敛后阈值内不足 3 点：退回 RANSAC 选中的拟合集，保证统计量有定义。
+            inlierIndices.Clear();
+            Array.Clear(inlierMask);
+            foreach (var index in fitIndices)
+            {
+                inlierMask[index] = true;
+                inlierIndices.Add(index);
+            }
+            if (inlierIndices.Count < 3)
+                throw new InvalidOperationException("fixed-radius fit degenerate: fewer than 3 inlier points after rejection");
+        }
+        var statCount = inlierIndices.Count;
         var squares = new CompensatedSum();
         var maxError = 0d;
         var minSigned = 0d;
         var maxSigned = 0d;
         var signedSum = new CompensatedSum();
-        for (var i = 0; i < n; i++)
+        foreach (var index in inlierIndices)
         {
-            var dx = array[i].X - circle.X;
-            var dy = array[i].Y - circle.Y;
-            var value = Math.Sqrt(dx * dx + dy * dy) - radius;
-            signed[i] = value;
+            var value = signed[index];
             var error = Math.Abs(value);
             squares.Add(error * error);
             signedSum.Add(value);
@@ -1622,38 +1676,46 @@ public static class CircleFitting
             if (value < minSigned) minSigned = value;
             if (value > maxSigned) maxSigned = value;
         }
-        var rms = Math.Sqrt(squares.Value / n);
-        var meanSigned = signedSum.Value / n;
+        var rms = Math.Sqrt(squares.Value / statCount);
+        var meanSigned = signedSum.Value / statCount;
         var variance = new CompensatedSum();
-        for (var i = 0; i < n; i++)
+        foreach (var index in inlierIndices)
         {
-            var delta = signed[i] - meanSigned;
+            var delta = signed[index] - meanSigned;
             variance.Add(delta * delta);
         }
-        var stdDev = Math.Sqrt(variance.Value / Math.Max(1, n - 1));
-        var stdError = stdDev / Math.Sqrt(n);
+        var stdDev = Math.Sqrt(variance.Value / Math.Max(1, statCount - 1));
+        var stdError = stdDev / Math.Sqrt(statCount);
         var systematic = stdError <= 1e-12
             ? Math.Abs(meanSigned) > 1e-9
             : Math.Abs(meanSigned) > 3 * stdError && Math.Abs(meanSigned) > 1e-9;
 
         var (centerStdX, centerStdY, cov00, cov01, cov11, centerRms, conditionNumber) =
-            FixedRadiusCovariance(u, v, normalizedWeights, active, signed, cx, cy, cancellationToken);
-        var angles = new List<double>(n);
-        for (var i = 0; i < n; i++)
+            FixedRadiusCovariance(u, v, normalizedWeights, inlierIndices, signed, finalCx, finalCy, priorWeight, cancellationToken);
+        var angles = new List<double>(statCount);
+        foreach (var index in inlierIndices)
         {
-            var angle = NormalizeAngleDeg(Math.Atan2(array[i].Y - circle.Y, array[i].X - circle.X) * 180 / Math.PI);
+            var angle = NormalizeAngleDeg(Math.Atan2(array[index].Y - circle.Y, array[index].X - circle.X) * 180 / Math.PI);
             angles.Add(angle);
         }
         var (coverage, maxGap, gapStart, gapEnd, _) = AngularMetrics(angles);
-        var span = ComputePointSpan(array, i => true);
+        var span = ComputePointSpan(array, i => inlierMask[i]);
         var maxCenterStepPx = maxCenterStep * scale;
+        var inlierCount = statCount;
+        var outlierCount = active.Count - inlierCount;
+        var priorPull = priorApplied && options.CenterPrior is { } priorCenter
+            ? Math.Sqrt((circle.X - priorCenter.X) * (circle.X - priorCenter.X) + (circle.Y - priorCenter.Y) * (circle.Y - priorCenter.Y))
+            : 0d;
 
         double? freeRadius = null;
         double? deviation = null;
         double? consistency = null;
+        double? freeRms = null;
+        double? freeRadiusStdDev = null;
+        var freePoints = inlierIndices.Select(index => array[index]).ToArray();
         try
         {
-            var free = Fit(array, new CircleFitOptions
+            var free = Fit(freePoints, new CircleFitOptions
             {
                 FitMethod = "taubin",
                 OutlierMethod = "none",
@@ -1665,11 +1727,15 @@ public static class CircleFitting
             freeRadius = free.Circle.Radius;
             deviation = freeRadius.Value - radius;
             consistency = Math.Clamp(1 - Math.Abs(deviation.Value) / Math.Max(radius, 1e-12), 0, 1);
+            freeRms = free.RmsError;
+            freeRadiusStdDev = free.RadiusStdDev;
         }
         catch (InvalidOperationException)
         {
             // 固定半径退化输入（近似共线）无法做自由对照，保留空值而不是伪造 0。
         }
+        var radiusUncertainty = freeRadiusStdDev ?? stdError;
+        var radiusUncertaintySource = freeRadiusStdDev.HasValue ? "free-fit-radius-stddev" : "residual-mean-stderr";
 
         return new FixedRadiusFitResult(
             circle,
@@ -1702,17 +1768,185 @@ public static class CircleFitting
             consistency,
             weightedFit,
             weightedCount,
-            weightSum);
+            weightSum,
+            freeRadiusStdDev,
+            freeRms,
+            radiusUncertainty,
+            radiusUncertaintySource,
+            outlierMethod,
+            inlierCount,
+            outlierCount,
+            ransacIterations,
+            inlierMask,
+            priorApplied,
+            priorPull,
+            priorWeight);
+    }
+
+    private static (double Cx, double Cy, bool Converged, int Iterations, double MaxStep) FixedRadiusSpath(
+        double[] u, double[] v, double[] weights, List<int> indices, double startCx, double startCy,
+        double priorU, double priorV, double priorWeight, int maxIterations, double toleranceNorm, CancellationToken cancellationToken)
+    {
+        var cx = startCx;
+        var cy = startCy;
+        var bestCx = cx;
+        var bestCy = cy;
+        var bestCost = FixedRadiusCost(u, v, weights, cx, cy, indices, priorU, priorV, priorWeight, cancellationToken);
+        var maxCenterStep = 0d;
+        var converged = false;
+        var iterations = 0;
+        for (var iteration = 1; iteration <= maxIterations; iteration++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            iterations = iteration;
+            var sumU = new CompensatedSum();
+            var sumV = new CompensatedSum();
+            var sumW = new CompensatedSum();
+            var used = 0;
+            foreach (var index in indices)
+            {
+                if ((index & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+                var weight = weights[index];
+                if (weight <= 0) continue;
+                var dx = u[index] - cx;
+                var dy = v[index] - cy;
+                var distance = Math.Sqrt(dx * dx + dy * dy);
+                if (distance < 1e-14) continue;
+                // Späth 定点迭代：把每个点沿径向外推 R 后按权重取平均，等价于一步高斯-牛顿。
+                sumU.Add(weight * (u[index] - dx / distance));
+                sumV.Add(weight * (v[index] - dy / distance));
+                sumW.Add(weight);
+                used++;
+            }
+            if (used < 3)
+                throw new InvalidOperationException("fixed-radius fit degenerate: fewer than 3 distinct points around the centre");
+            // 圆心先验作为额外的二次惩罚项进入同一高斯-牛顿步：c ← (Σw(p−R·u)+λ·c0)/(Σw+λ)。
+            var nextCx = (sumU.Value + priorWeight * priorU) / (sumW.Value + priorWeight);
+            var nextCy = (sumV.Value + priorWeight * priorV) / (sumW.Value + priorWeight);
+            var moved = Math.Sqrt((nextCx - cx) * (nextCx - cx) + (nextCy - cy) * (nextCy - cy));
+            if (moved > maxCenterStep) maxCenterStep = moved;
+            cx = nextCx;
+            cy = nextCy;
+            var cost = FixedRadiusCost(u, v, weights, cx, cy, indices, priorU, priorV, priorWeight, cancellationToken);
+            if (cost < bestCost)
+            {
+                bestCost = cost;
+                bestCx = cx;
+                bestCy = cy;
+            }
+            if (moved < toleranceNorm)
+            {
+                converged = true;
+                break;
+            }
+        }
+        return (bestCx, bestCy, converged, iterations, maxCenterStep);
+    }
+
+    private static (List<int> Inliers, int Iterations) SelectFixedRadiusRansac(
+        double[] u, double[] v, double[] weights, List<int> active, double thresholdNorm,
+        int maxIterations, double confidence, int minInlierCount, int seed, CancellationToken cancellationToken)
+    {
+        if (active.Count < 3) return (new List<int>(), 0);
+        var random = new Random(seed == 0 ? 12345 : seed);
+        var best = new List<int>();
+        var bestCost = double.PositiveInfinity;
+        var iterationsUsed = 0;
+        var minInliers = Math.Max(3, minInlierCount);
+        for (var iteration = 1; iteration <= maxIterations; iteration++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            iterationsUsed = iteration;
+            var i1 = active[random.Next(active.Count)];
+            var i2 = active[random.Next(active.Count)];
+            if (i1 == i2) continue;
+            var candidateCount = TryFixedRadiusCenters2(u[i1], v[i1], u[i2], v[i2],
+                out var cx1, out var cy1, out var cx2, out var cy2);
+            for (var candidate = 0; candidate < candidateCount; candidate++)
+            {
+                var cx = candidate == 0 ? cx1 : cx2;
+                var cy = candidate == 0 ? cy1 : cy2;
+                var inliers = new List<int>();
+                var cost = 0d;
+                foreach (var index in active)
+                {
+                    if ((index & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+                    var dx = u[index] - cx;
+                    var dy = v[index] - cy;
+                    var residual = Math.Sqrt(dx * dx + dy * dy) - 1;
+                    if (Math.Abs(residual) > thresholdNorm) continue;
+                    inliers.Add(index);
+                    cost += weights[index] * residual * residual;
+                }
+                if (inliers.Count > best.Count || inliers.Count == best.Count && cost < bestCost)
+                {
+                    best = inliers;
+                    bestCost = cost;
+                }
+            }
+            if (best.Count >= minInliers)
+            {
+                var ratio = best.Count / (double)active.Count;
+                if (ratio >= 1d) break;
+                var p2 = ratio * ratio;
+                if (p2 > 0 && p2 < 1)
+                {
+                    var required = Math.Log(1 - confidence) / Math.Log(1 - p2);
+                    if (double.IsFinite(required) && iterationsUsed >= required) break;
+                }
+            }
+        }
+        if (best.Count < minInliers) return (new List<int>(), iterationsUsed);
+        return (best, iterationsUsed);
+    }
+
+    /// <summary>
+    /// 固定半径约束下，两点的单位圆交点是圆心候选：中点加减弦垂线 h=sqrt(1-d²/4)。
+    /// 返回 0（无交点/重合）、1（相切）或 2 个候选中心。
+    /// </summary>
+    private static int TryFixedRadiusCenters2(
+        double u1, double v1, double u2, double v2,
+        out double cx1, out double cy1, out double cx2, out double cy2)
+    {
+        cx1 = cy1 = cx2 = cy2 = 0d;
+        var dx = u2 - u1;
+        var dy = v2 - v1;
+        var distance = Math.Sqrt(dx * dx + dy * dy);
+        if (!double.IsFinite(distance) || distance <= 1e-12 || distance > 2 + 1e-9) return 0;
+        var half = distance / 2;
+        var heightSquared = 1 - half * half;
+        if (heightSquared < 0) heightSquared = 0;
+        var height = Math.Sqrt(heightSquared);
+        var mx = (u1 + u2) / 2;
+        var my = (v1 + v2) / 2;
+        var ox = -dy / distance * height;
+        var oy = dx / distance * height;
+        cx1 = mx + ox;
+        cy1 = my + oy;
+        if (height <= 1e-12) return 1;
+        cx2 = mx - ox;
+        cy2 = my - oy;
+        return 2;
+    }
+
+    private static bool SameIndexSet(List<int> left, List<int> right)
+    {
+        if (left.Count != right.Count) return false;
+        var set = new HashSet<int>(right);
+        foreach (var index in left)
+            if (!set.Contains(index)) return false;
+        return true;
     }
 
     private static double FixedRadiusCost(
-        double[] u, double[] v, double[] weights, double cx, double cy, List<int> active, CancellationToken cancellationToken)
+        double[] u, double[] v, double[] weights, double cx, double cy, List<int> indices,
+        double priorU, double priorV, double priorWeight, CancellationToken cancellationToken)
     {
         var sum = new CompensatedSum();
-        for (var i = 0; i < active.Count; i++)
+        for (var i = 0; i < indices.Count; i++)
         {
             if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
-            var index = active[i];
+            var index = indices[i];
             var weight = weights[index];
             if (weight <= 0) continue;
             var dx = u[index] - cx;
@@ -1720,11 +1954,18 @@ public static class CircleFitting
             var residual = Math.Sqrt(dx * dx + dy * dy) - 1;
             sum.Add(weight * residual * residual);
         }
+        if (priorWeight > 0)
+        {
+            var pu = cx - priorU;
+            var pv = cy - priorV;
+            sum.Add(priorWeight * (pu * pu + pv * pv));
+        }
         return sum.Value;
     }
 
     private static (double StdX, double StdY, double CovXX, double CovXY, double CovYY, double CenterRms, double Condition) FixedRadiusCovariance(
-        double[] u, double[] v, double[] weights, List<int> active, double[] residuals, double cxNorm, double cyNorm, CancellationToken cancellationToken)
+        double[] u, double[] v, double[] weights, List<int> active, double[] residuals, double cxNorm, double cyNorm,
+        double priorWeight, CancellationToken cancellationToken)
     {
         var count = active.Count;
         var weightSum = 0d;
@@ -1746,6 +1987,9 @@ public static class CircleFitting
             n11 += weight * j1 * j1;
             sigmaSum.Add(weight * residuals[index] * residuals[index]);
         }
+        // 圆心先验对法方程添加 λ·I，反映先验对圆心不确定度的约束。
+        n00 += priorWeight;
+        n11 += priorWeight;
         var sigmaSquared = sigmaSum.Value / Math.Max(1, count - 2);
         var det = n00 * n11 - n01 * n01;
         var scale = Math.Max(1e-300, Math.Max(Math.Abs(n00), Math.Abs(n11)));

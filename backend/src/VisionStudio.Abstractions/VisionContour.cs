@@ -1,4 +1,21 @@
+using System.Text.Json.Serialization;
+
 namespace VisionStudio.Abstractions;
+
+public static class ContourOrientation
+{
+    public const string Cw = "cw";
+    public const string Ccw = "ccw";
+    public const string None = "none";
+}
+
+public static class ContourPrecision
+{
+    public const string Pixel = "pixel";
+    public const string Subpixel = "subpixel";
+}
+
+public readonly record struct VisionImageSize(int Width, int Height);
 
 /// <summary>
 /// 第五批（2026-10-14 精密定位与测量）· 轮廓数据契约。
@@ -20,15 +37,68 @@ public sealed record VisionContour(
     VisionRectangle2D BoundingBox,
     VisionCircle MinEnclosingCircle)
 {
+    private readonly string? _contourId;
+    private readonly string? _parentId;
+    private readonly string? _orientation;
+    private readonly int? _pointCount;
+    private bool _closed = true;
+
+    public string ContourId
+    {
+        get => _contourId ?? $"contour-{Index}";
+        init => _contourId = value;
+    }
+
+    public string SourceId { get; init; } = "unknown";
+
     /// <summary>Whether the ordered points define a closed boundary. Legacy contour producers default to closed.</summary>
-    public bool Closed { get; init; } = true;
+    public bool Closed
+    {
+        get => _closed;
+        init => _closed = value;
+    }
+
+    public bool IsClosed
+    {
+        get => _closed;
+        init => _closed = value;
+    }
+
+    public string? ParentId
+    {
+        get => _parentId ?? (ParentIndex >= 0 ? $"contour-{ParentIndex}" : null);
+        init => _parentId = value;
+    }
+
+    public string Orientation
+    {
+        get => _orientation ?? ContourCanonicalizer.ComputeOrientation(Points, _closed, IsOrdered, CoordinateFrame);
+        init => _orientation = value;
+    }
+
+    public int PointCount
+    {
+        get => _pointCount ?? Points?.Count ?? 0;
+        init => _pointCount = value;
+    }
+
     /// <summary>Native per-point numeric attributes, for example line width or edge response.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<double>>? Attributes { get; init; }
     /// <summary>Managed, serializable native snapshot for lossless per-point attributes. Never contains a native handle.</summary>
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public VisionContourNativeSnapshot? NativeSnapshot { get; init; }
     public string Unit { get; init; } = "px";
-    public string? CoordinateFrame { get; init; }
+    public string? CoordinateFrame { get; init; } = "image";
+    public string PixelOrSubpixel { get; init; } = ContourPrecision.Pixel;
+    public bool IsOrdered { get; init; } = true;
+    public bool IsValid { get; init; } = true;
+    public double Quality { get; init; } = 1.0;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public VisionImageSize? SourceImageSize { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DiagnosticsJson { get; init; }
 }
 
 public sealed record VisionContourNativeSnapshot(string Format, string Fingerprint, byte[] Data);
@@ -60,4 +130,20 @@ public sealed record VisionContourProperties(
     public string GeometrySource { get; init; } = "contour-metadata";
     /// <summary>Metadata fields whose declared values disagree with the point list.</summary>
     public IReadOnlyList<string> MetadataMismatches { get; init; } = [];
+    public double Rectangularity { get; init; }
+    public double MajorAxisLength { get; init; }
+    public double MinorAxisLength { get; init; }
+    public double PrincipalAngleDeg { get; init; }
+    public double MaxCurvature { get; init; }
+    public int HoleCount { get; init; }
+    public VisionPoint2D StartPoint { get; init; }
+    public VisionPoint2D EndPoint { get; init; }
+    public bool IsClosed { get; init; } = true;
+    public bool IsSelfIntersecting { get; init; }
+    public string Orientation { get; init; } = ContourOrientation.None;
+    public double PixelArea { get; init; }
+    public double GeometricArea { get; init; }
+    public double? SubpixelArea { get; init; }
+    public double ExternalArea { get; init; }
+    public double NetArea { get; init; }
 }

@@ -33,7 +33,8 @@ public static class ChamferShapeMatching
         int ClutterRoiX = 0, int ClutterRoiY = 0, int ClutterRoiWidth = 0, int ClutterRoiHeight = 0,
         int PyramidLevels = 1,
         bool ContinuousPoseRefine = true,
-        bool XldContourSnap = true);
+        bool XldContourSnap = true,
+        bool SubpixelRefine = true);
 
     public sealed record Hit(
         double X, double Y, double AngleDeg, double Scale, double Score,
@@ -450,8 +451,8 @@ public static class ChamferShapeMatching
                 suppressed?.Add(new SuppressedHit(hit, "max-targets"));
                 continue;
             }
-            var sx = Subpixel(dist, model, hit, 1, o, gradX, gradY);
-            var sy = Subpixel(dist, model, hit, 2, o, gradX, gradY);
+            var sx = o.SubpixelRefine ? Subpixel(dist, model, hit, 1, o, gradX, gradY) : hit.X;
+            var sy = o.SubpixelRefine ? Subpixel(dist, model, hit, 2, o, gradX, gradY) : hit.Y;
             hits.Add(hit with { X = sx, Y = sy });
         }
         return hits;

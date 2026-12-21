@@ -1023,15 +1023,36 @@ public static class EdgeDefectAlgorithms
         return hits / (double)samples >= overlap;
     }
 
+    /// <summary>
+    /// 边缘缺陷五分类（2026-12-18）：chip 崩缺 / burr 毛刺 / notch 缺口 / crack 裂纹 /
+    /// roughEdge 粗糙边。避免把所有边缘异常归为同一类。
+    /// chip=负向深而短；burr=正向高而短；notch=负向长条；crack=细长深裂缝；
+    /// roughEdge=低连续性锯齿。
+    /// </summary>
     private static string Classify(double peak, double length, double continuity, int jumps,
         bool mixed, double chip, double burr, double threshold)
     {
         if (mixed && Math.Abs(Math.Abs(chip) - burr) <= 0.2 * Math.Max(Math.Abs(chip), burr)) return "unknown";
-        if (peak < 0 && (jumps > 0 || continuity < 0.6) && length > Math.Abs(peak) * 2) return "missingEdge";
-        if (peak < 0 && length <= Math.Abs(peak) * 4) return "dent";
-        if (peak < 0) return "chip";
-        if (peak > 0 && length <= Math.Abs(peak) * 4) return "burr";
-        if (peak > 0) return "protrusion";
+        // 粗糙边：锯齿/低连续性，深度相对阈值不大。
+        if (continuity < 0.55 || jumps >= 2 && Math.Abs(peak) < 2 * threshold)
+            return "roughEdge";
+        if (peak < 0)
+        {
+            // 负向（材料缺失）
+            if (Math.Abs(peak) >= 2 * threshold && length <= Math.Abs(peak) * 3)
+                return "chip";           // 崩缺：深、短
+            if (length > Math.Abs(peak) * 8)
+                return "crack";          // 裂纹：极细长
+            if (length > Math.Abs(peak) * 3)
+                return "notch";          // 缺口：中长条
+            return "chip";
+        }
+        if (peak > 0)
+        {
+            // 正向（材料突出）
+            if (length <= Math.Abs(peak) * 6) return "burr";   // 毛刺：高、相对短
+            return "burr";
+        }
         return "unknown";
     }
 

@@ -14,6 +14,601 @@
 
 ### 新增
 
+- **点到直线距离增强（`measure.pointLineDistance`）**：新增 3D 输入 `point3D`（CoordinatePoint3D）与
+  `line3D`（CoordinateLine3D），支持 3D 无限直线/线段距离、垂足/最近点 `closestPoint3D`/`projectedPoint3D`
+  及标量 X/Y/Z；3D 有符号距离通过可选 `signedNormalJson` 投影到直线垂面，未提供时
+  `signedDistanceDefined=false` 且 `signedDistance=lineDistance`。新增输出 `distanceVectorX/Y/Z`、
+  `distanceDirectionX/Y/Z`、`distanceDirectionPolarDeg`、`signedNormalX/Y/Z`、`lineLength`、
+  `projectionRatio` 与 `dimension`。支持单位转换：`targetUnit`、`pixelSize`、`allowUnprovenancedUnits`
+  与输出 `unitConverted`/`unitConversionFactor`/`resultUnit`/`targetUnit`/`distanceInSourceUnit`；
+  物理单位按 um/mm/cm/m/in 换算，2D px→物理需 `pixelSize>0`，3D 端点/点不同物理单位自动换算，2D 物理
+  `sourceUnit` 需显式 `allowUnprovenancedUnits=true`（默认仍拒绝无溯源升级）。补充坐标系统信息输出：
+  `pointFrame`/`lineFrame`/`resultFrame`、`pointUnit`/`lineUnit`/`lineEndUnit`/`resultUnit`、
+  `coordinateMetadataSource`、`frameConsistent`、`lineEndpointsCompatible`、`pointValid`/`lineValid`；
+  3D frame 不一致明确报错。**升级注意**：2D 默认参数与原 `point`/`line`、`sourceUnit=px` 行为及原有
+  `distance`/`closestPoint`/`projectedPoint`/`projectionT` 输出保持兼容，`maxDistance` 门限按结果单位比较。
+- **圆间距测量增强（`measure.circleSpacing`）**：新增可选 `circlesJson` 多圆数组输入（`{x,y,r}` 或 `[x,y,r]`，
+  2..256 圆），同时保留 `circleA`/`circleB` 单对兼容；新增 `spacingMode=auto|pair|nearest|index|adjacent`
+  选择主判定圆对（最近邻/指定排序后索引/阵列相邻对），`sortBy=input|x|y|radius|axis` 与 `sortDescending`
+  定义圆排序策略（`indexA`/`indexB` 为排序后位置，`inputIndexA`/`inputIndexB` 为原始位置）。输出圆心距
+  `centerDistance`、带符号边缘距离 `edgeDistance`、节距 `centerPitch`/`edgePitch`、方向角
+  `directionAngleDeg`/`directionDeg360` 与单位方向向量；批量输出 `pairsJson`（全部无序圆对）、
+  `adjacentPairsJson`、`nearestNeighborsJson`、全局最大/最小圆心距与边缘距离
+  `minPairCenterDistance`/`maxPairCenterDistance`/`minPairEdgeDistance`/`maxPairEdgeDistance`
+  （及 `minSpacing`/`maxSpacing`、有效间隙 `minPairGap`/`maxPairGap`）；阵列节距统计输出
+  `arrayPitchCount`/`Mean`/`Min`/`Max`/`StdDev`/`Range`、边缘节距统计、`arrayPitchCoefficientOfVariation`、
+  `arrayDirectionDeg`/`arrayDirectionCoherence`/`arrayDirectionDefined`。圆数量少于 2、JSON 非法、
+  索引重复/越界、负半径会返回明确错误。**升级注意**：默认 `spacingMode=auto` 对旧 `circleA`/`circleB`
+  保持原单对行为与原有 `gap`/`gapValid`/`relation` 语义，新增输出均为附加项；门限仍作用于所选主圆对。
+- **同心度测量增强（`measure.concentricity`）**：新增显式输入 `datumCircle`（参考/基准圆）与 `measuredCircle`
+  （被测圆），旧 `circleA`/`circleB` 保持兼容并继续在输出 `referenceCircle`/`measuredCircle` 标明角色；
+  输出参考/被测圆心 `referenceCenter`/`measuredCenter` 与 `referenceRadius`/`measuredRadius`。新增
+  `eccentricityMode=radial|diametral|coaxial`：`radial` 为半径制偏心量（`centerDistance`/`eccentricity`），
+  `diametral` 为直径制同心度（2×圆心距），`coaxial` 为轴线同轴度（2×`axisRadialOffset`）；输出
+  `measuredValue`/`toleranceBasis`/`toleranceLimit`/`toleranceUpperBound` 并以所选口径做公差判定，同时始终
+  输出全部口径指标。偏移输出补充 `offsetX`/`offsetY`/`offsetDistance`/`offsetDirectionDeg`（0..360）、
+  单位方向向量与 `directionDefined`。支持两圆不同坐标系：可选 `referenceTransform`/`measuredTransform`
+  映射到同一目标坐标系（要求 TargetFrame/TargetUnit 一致）后比较，并输出 `comparisonFrame`/
+  `comparisonUnit`/变换尺度。拟合不确定度支持质量 JSON 的 `centerStdDevX/Y`、`centerStdDev`、
+  `centerUncertaintyPx`、`radiusStdDev`（兼容旧 fitError/coverage 退化），输出 `uncertaintySource`/
+  `uncertaintyAvailable`/`referenceCenterUncertainty`/`measuredCenterUncertainty`/`offsetStdDevX/Y`。新增
+  基准圆专属质量门 `requireReferenceQuality`/`maxReferenceFitError`/`minReferenceSampleCount`/
+  `minReferenceCoverageDeg` 与 `referenceQualityOk`/`referenceQualityReason`。新增轴线同心度扩展：
+  可选 `datumAxis` 直线或 `axisDirectionDeg` 方向，输出 `axisRadialOffset`/`axisAlongOffset`/
+  `axisCoaxiality`/`axisSource`。**升级注意**：默认 `eccentricityMode=radial`、无变换/无新质量输入时保持
+  旧行为（`circleA` 仍为参考圆）；`maxCenterDistance` 按所选 `eccentricityMode` 口径比较。
+- **最佳拟合对齐增强（`measure.bestFitAlign`）**：`fitMode` 新增 `affine` 完整 2x3 仿射对齐（输出
+  `scaleX`/`scaleY`/`shear`/`determinant`，均匀尺度仍以 `sqrt(|det|)` 参与尺度门限），刚体/相似/仿射均支持
+  可选镜像开关 `allowMirror`（默认 false；仿射解出负行列式时 `found=false` 且 `reason=mirror-not-allowed`，
+  允许时输出 `mirrorApplied`）；新增 `alignmentMode=contourICP|pointSetICP|procrustes` 以支持轮廓 ICP、
+  无序点集最近顶点 ICP 或有序点对闭式对齐。新增可选输入 `weights`（点权重，按均值归一化）、
+  `datumMeasured`/`datumReference` 基准点对约束（`datumWeight` 加权且不参与裁剪，输出 `datumApplied`/
+  `datumCount`/`datumRmsError`/`datumMaxError`）与 `outlierMethod=trim|mad|none`/`outlierMadScale`
+  （输出 `outlierCount`/`inlierRatio`/`outlierThresholdPx`/`outlierIndicesJson`）。残差评价新增
+  `weightedRmsError`、最大偏差点 `maxDeviationPoint`/`maxDeviationSourceIndex`/`maxDeviationDistance`
+  与逐点 `residualsJson`。**升级注意**：默认 `rigid`/`contourICP`/`trim`/`allowMirror=false` 保持旧行为，
+  新增输出均为可选；`procrustes` 要求实测与参考点数相同。
+- **旋转矩形测量增强（`measure.rotatedRect`）**：统一长/短边与角度语义：`width`/`length` 恒为长边、
+  `height`/`breadth` 恒为短边，`angle`/`angleMod180` 为长边方向并按图像 y 向下、顺时针为正归一化到
+  `[0,180)`，因此旋转跨越 90° 时不再出现长宽互换和角度跳变；`angleConvention` 明确该约定。新增可选输入
+  `previousAngle`，将角度按 mod 180 连续化到最接近参考值的等价角并输出 `continuousAngleDeg`、
+  `angleDeltaDeg`（仅提供参考时）与 `angleReferenceUsed`。输出四角点 `corners`/`cornersJson`/`cornerOrder`
+  （从局部左上角起在图像坐标中顺时针 0..3）、轴对齐外接框 `outerBox` 与最大中心轴对齐内接框 `innerBox`。
+  新增矩形偏差评价：`rectangularity`、`deviationRms`/`deviationMax`、`deviationTolerancePx`（新参数，默认 1px）、
+  `inlierRatio`、`isRectangleLike`；方向稳定性：`edgeCoverageJson`/`minEdgeCoverage`、`edgeDirectionsJson`/
+  `edgeGeometryValid`、`edgeDirectionDeviationDeg`、`directionStability`。**升级注意**：`angle` 的参考方向与
+  取值范围统一为长边 `[0,180)`（旧流程若把 `angle` 当作无约定短边角使用需复核）；新增输出均为可选，
+  `minArea` 与 `unit` 默认行为不变。
+- **区域筛选多规则与单位换算（`region.filter`）**：在旧版单规则（`feature`/`min`/`max`）兼容基础上新增 `rulesJson`
+  多规则数组（规则版本 `region-filter-rules-v1`，最多 64 条，每条 `{id, field, min, max, negate}`），
+  `combineMode=and|or`、顶层 `negate`（NOT）与单规则 `negate/not`；支持字段 `area`、`perimeter`、
+  `circularity`、`rectangularity`、`aspectRatio`、`anisometry`、`convexity`、`centroidX/Y`、
+  `bboxX/Y/Width/Height`、`holeCount`、`meanGray`（可选 `image` 输入）、`orientationDeg`、`regionIndex`。
+  新增 `sortBy`/`sortOrder`/`maxCount`（截断 `truncated`/`truncatedCount`）与 `measurementUnit`
+  （px/mm/um/in）+`scale`（每像素单位数，长度乘 scale、面积乘 scale²，比例/计数/灰度/角度/索引不换算）。
+  输出 `inputCount`/`matchedCount`/`rejectedCount`/`emittedCount`/`acceptedCount`、`originalIndices`、
+  `filterDetails`（逐对象逐规则通过/剔除原因）、`ruleResultsJson`（规则定义、逐规则匹配/剔除统计、单位与
+  排序）、`ruleVersion` 与 `unit`；`rulesJson` 非空时与旧版非默认参数冲突会在执行前拒绝。**升级注意**：
+  新增参数/端口为附加项，`rulesJson` 为空时旧行为与旧 `filterDetails` 字段保持兼容。
+- **标记分水岭分割增强（`region.markerSplit`）**：新增 `mode=gradient|distanceTransform`（gradient 保持灰度图地形；
+  distanceTransform 基于前景距离变换反向图，在狭窄颈部切分粘连对象）、可选 `foreground` 输入与
+  `foregroundThreshold`/`invertForeground` 前景来源（未连接时 gradient 模式不做前景评估，distanceTransform
+  模式自动 Otsu）；`seedValidation=reject|warn` 检查种子是否在前景内部，`seedBoundaryMargin` 对靠近图像或
+  前景边界的种子给出警告；基于前景连通目标统计每个目标种子数（多种子目标→`overSegmentationRisk`，无种子
+  目标→`underSegmentationRisk`，无前景时以弱边界盆地诊断过分割）。输出 `region`（每个种子对应的区域）、
+  `boundaryMask`（区域边界）、`seedCount`/`splitCount`（`count` 等于 `splitCount`，支持 2..255 个种子）、
+  `quality`（边界对比度归一化质量）及逐区域 `quality`、`areas`/`centroids`/`regionsJson`（每区域面积、中心、
+  包围盒、种子像素数、是否触及边界）、`warningsJson`/`warningCount`、`foregroundSource` 与 `diagnostics`。
+  **升级注意**：默认 `mode=gradient`、无前景输入时保持旧标签图与计数行为；新增端口均为附加端口。
+- **范围分割增强（`region.fromRange`）**：灰度模式保留 byte/uint2/int2/int4/real 原位深；颜色模式扩展支持单通道或
+  BGR(A) 的 8U/16U/32F 输入与 RGB/HSV/Lab 每通道独立范围（HSV 色相可环绕）。新增可选 `roi`、`mask` 输入（与
+  `region`/`domainImage` 共同限定有效分析域）；新增 `lowerInclusive`/`upperInclusive` 控制上下界开闭；
+  `invert` 反选限制在有效分析域内。输出 `foregroundRatio`（有效分析域内前景比例）、`grayRangeSummary`
+  （观测 min/max/mean 与有效边界/颜色通道摘要）、`thresholdSource`（parameters/ports/mixed）、
+  `warningCount`/`warningsJson`（按 `narrowRangeRatio`/`wideRangeRatio` 输出 range-too-narrow /
+  range-too-wide / empty-analysis-domain 警告），并新增 `regionObjectCount`、`connectedComponentCount`
+  明确区分区域对象数与八连通组件数（`count`/`blobCount` 保持兼容）。**升级注意**：默认上下界仍为包含、
+  无 ROI/mask 时行为与旧版一致；新增端口为附加端口。
+- **ROI 栅格化增强（`region.fromRoi`）**：新增旋转矩形（`RotatedRectangle`）、圆环（`Ring`，`Radius` 外半径 +
+  `InnerRadius` 内半径）形状，支持矩形/多边形/画笔的旋转角（画布坐标顺时针）与节点 `rotationDeg` 覆盖；
+  画笔保留按顺序执行的添加/擦除操作。新增 `roiCoordinateSystem=imagePixelCenter|imagePixelCorner` 明确像素中心
+  规则（输出区域始终为 `image-pixel-center-v1`）、`coordinateFrame` 与 ROI 自带 `CoordinateFrame` 元数据。
+  输出生成的 `mask`、`effectiveArea`（裁剪后有效面积）、`clippedArea`/`clippedRatio`/`rasterizedArea`
+  （被裁剪面积、比例与总栅格面积）、`roiCoordinateSystem`、`coordinateFrame`、`pixelCenterRule`、`rotationDeg`、
+  `shapeType`。画布每轴上限提升到 32768，并新增 `maxCanvasPixels`（默认 6400 万，可调）预算参数，超限以
+  `canvasBudgetExceeded` 提前失败。**升级注意**：矩形/圆/多边形/画笔在默认坐标系与零旋转下保持旧原生栅格结果；
+  新增输出均为附加端口。
+- **矩形拟合增强（`measure.fitRectangle`）**：新增 `mode=edgeFit|minAreaRect`（默认 `edgeFit`），`edgeFit` 保持原生
+  FitRectangle2ContourXld 鲁棒拟合；`minAreaRect` 为纯托管凸包旋转卡尺最小外接旋转矩形，旋转不变且
+  不依赖 JLVision），新增 `minRectangularity` 门限；输出 `mode`/`fitMethod`/`robustFitApplied`、
+  `centerX/Y`、`width/height`、`length/breadth`、`aspectRatio`、`angle/angleMod180` 与 `angleDirection`
+  约定、四个旋转角点 `corners`/`cornersJson`/`cornerOrder`、矩形度 `rectangularity`/
+  `rectangularityPassed`/`isRectangleLike`、边缘方向诊断 `edgeDirectionsJson`/`edgeGeometryValid`/
+  `edgeParallelismErrorDeg`/`edgePerpendicularityErrorDeg`，以及缺角/局部遮挡报告
+  `underCoveredEdgesJson`/`missingCornerCount`/`missingCornersJson`/`partialOcclusion`（保留拟合矩形供复核）。
+  **升级注意**：默认 `mode=edgeFit`、`minRectangularity=0` 时行为与旧版一致；新增输出均为可选，`minAreaRect`
+  模式最少 3 点。
+- **直线拟合增强（`measure.fitLine`）**：新增 `fitMethod=ols` 普通最小二乘（按方差主轴自动切换
+  y 对 x / x 对 y 回归，水平线与垂直线稳定；原有 `tls` 继续提供正交距离总最小二乘，Huber/Tukey/
+  RANSAC/Theil-Sen 保持不变）；新增 `outlierRatio` 输出、线段端点 `startPoint`/`endPoint`/
+  `endpointSource`（最终内点投影范围）以及近重合点检查 `nearCoincident`/`nearCoincidentPairCount`/
+  `nearCoincidentPointCount`/`minPointSeparation`（由 `nearCoincidentTolerance` 控制，0 关闭网格配对统计，
+  精确重复仍由 `duplicatePointCount` 报告）。角度/位置不确定度沿用既有 `angleStdDev`/`lineOffsetStdDev`/
+  `positionStdDev`/`covarianceJson`。**升级注意**：默认 `tukey` 行为不变，新增输出端口均为可选。
+- **孔洞填充增强（`region.fillHoles`）**：新增 `processMode=union|perObject`（union 在整幅画布并集上按
+  “边界连通背景→表面对象→1 级孔→内部前景岛→2 级孔…”BFS 计算嵌套层级；perObject 逐个输入对象在其
+  包围盒内独立填孔并保持对象顺序、在孔洞记录中带 `objectIndex`）、`fillMode=all|level` 与 `holeLevel`
+  （填充不超过指定嵌套层级的内部孔洞）、`maxHoleArea` 与 `preserveLargeHoles`（true 时保留超过面积上限
+  的内部孔洞并计入 `preservedLargeHoleCount`；false 时以 `stage=large-hole-area` 明确拒绝）。边界连通的
+  外部背景与内部孔洞分开统计：`internalHoleCount`/`holeCount`、`filledHoleCount`、`unfilledHoleCount`、
+  `externalBackgroundCount`/`externalBackgroundPixels`；新增 `areaBefore`/`areaAfter`/`areaDiff`
+  （与 `filledPixels` 同口径）和 `changedMask`（仅新增填充像素为 255 的 8 位变化掩膜）；`holesJson`
+  逐条标注 `kind`（internal-hole / external-background）、`level`、`open`、`filled`、`preservedLarge`、
+  `reason`。**升级注意**：`holeCount` 现在只统计内部孔洞（不再把与画布边界连通的背景算作孔洞）；
+  新增端口均为附加端口，默认 `processMode=union`/`fillMode=all` 保持旧填充结果。
+- **椭圆拟合增强（`measure.fitEllipse`）**：新增显式长/短轴与角度约定输出（`majorAxis`/`minorAxis`、
+  `centerX`/`centerY`、`angleConvention`/`angleDirection`、`majorAxisUnitX/Y`、`majorAxisStart/End`）、
+  轴比门限结论 `axisRatioPassed`、退化椭圆检测（`isDegenerate`/`degenerateReason` 与
+  `degenerateAxisRatio` 门限，reason=`degenerate-ellipse`）、中心不确定度 `centerUncertaintyPx`、
+  逐点拟合残差 `residualsJson`/`meanResidual`/`inlierResidualRms`/`inlierResidualMax` 及稳健阈值
+  `outlierThresholdUsed`/`outlierThresholdSource`、采样覆盖结论 `coverageSufficient`/`coverageReason`
+  与透视/斜视畸变诊断（`minorMajorRatio`、`estimatedTiltDeg`、`perspectiveDistortionRatio`、
+  `perspectiveSeverity`、`perspectiveDistortionSuspected`、`perspectiveDiagnosticsJson`，可选
+  `maxEstimatedTiltDeg` 门限，reason=`tilt-angle-exceeded`）。**升级注意**：默认参数下既有几何结果不变；
+  新输出端口均为可选，`degenerateAxisRatio` 默认 10000 只拦截极端压扁椭圆。
+- **固定半径圆拟合增强（`measure.fitCircleFixedRadius`）**：新增非对称径向误差范围
+  （`maxAllowedRadialError` 外侧 + `minAllowedRadialError` 内侧，0 回退对称）、可选 `centerPrior`
+  圆心先验输入与 `centerPriorWeight` 软约束、`outlierMethod=ransac` 固定半径两点圆交候选共识剔除
+  （阈值/迭代/置信度/最小内点数/确定性随机种子），以及 `radiusDeviation`/`radiusDeviationPct`/
+  `radiusDeviationSource`、`radiusUncertainty`/`radiusUncertaintySource`、`centerResidualsJson`（逐点
+  径向残差向量与内点标记）、`inlierCount`/`outlierCount`/`ransacIterations`、`fitMode=centerOnly` 输出。
+  当自由拟合半径偏离固定半径同时超过 3×自由拟合 RMS 与 `radiusDeviationWarningRatio`（默认 2%）×半径、
+  径向残差呈系统性偏差或 RANSAC 剔除比例超过 30% 时，通过 `radiusWarning`/`warningCount`/`warningsJson`
+  给出警告但不改变默认合格判定。**升级注意**：默认 `outlierMethod=none` 且不接 `centerPrior` 时算法
+  结果与旧版一致；新增端口均为可选。
+- **连通域节点完整计数、过滤与多标签输入（`region.connectedComponents`）**：支持 `region`（按 4/8 连通拆分）或
+  `labelImage`（单通道 8U/16U/32S 多标签图，每个非零标签一个对象，原始索引保留标签值）二选一，可选 `image`
+  用于平均灰度排序与逐区域质量；新增 `minArea`/`maxArea` 面积闭区间过滤、`maxRegions` 数量上限、
+  `sortBy`（none/area/position/gray）与 `sortDirection`。输出显式区分 `componentCount`（拆分总数）、
+  `filteredCount`（面积过滤数）、`emittedCount`/`count`（实际输出数）、`truncated`/`truncatedCount`
+  （maxRegions 截断数与标志），并提供 `originalIndices`（输出顺序对应的原始组件索引）、`qualitiesJson`
+  （逐区域质量：连接 image 时为该区域对画布其余像素的 Otsu eta²，否则为 JLVision 圆度）、
+  `holeCount`/`holesJson`（逐区域孔洞数、孔洞面积与最大孔洞面积）、`filterDetails`（逐区域面积/位置/
+  平均灰度/质量/孔洞及过滤/截断明细）与 `sourceMappings`。空输入遵循 `emptyPolicy`；旧输入的
+  `count`/`area`/`found`/`region`/`image` 语义保持不变。**升级注意**：`region` 输入由必填改为与
+  `labelImage` 二选一；新增输出均为附加端口。
+- **区域分割模式化与统一输出（`jlvision.segmentation` + 四个标准分割节点）**：高级区域分割新增显式模式
+  `threshold`（灰度区间阈值并拆分连通域）、`regionGrowing`（按种子与容差生长，`growSeedsJson` 最多 256 个
+  `[row,column]` 种子）、`edgeSegmentation`（原生 Canny/NMS 边缘 + 闭运算提取被边缘包围的区域，8 位图），
+  并保留 `watersheds`/`watershedsMarker`/`watershedsThreshold`/`mser` 兼容模式；每种模式只接受自身参数，
+  对当前模式无关的非默认参数在原生调用前显式拒绝。支持 `image` 或 `domainImage` 二选一与 `roi` 端口/参数
+  （结果按有效 ROI/domain 裁剪），新增 `minRegionArea` 小区域过滤、`maxRegions` 按面积保留上限
+  （被省略时 `truncated=true`）与 `timeBudgetMs` 预算（超限以 `stage=time-budget` 拒绝）。统一输出
+  `method` / `backend` / `candidateCount`（过滤前）/ `count`（过滤后）/ `foregroundRatio`（保留前景像素 /
+  画布像素）/ `quality`（Otsu eta² 类间方差占比，0..1；前景或背景为空时为 0）/ `truncated`，
+  `diagnostics` 记录有效参数、过滤/截断统计、前景/背景均值方差与耗时。新增标准节点
+  `region.segmentThreshold`、`region.segmentRegionGrowing`、`region.segmentEdge`、`region.segmentWatershed`
+  （单模式、精简参数、同样支持 ROI/domain 与统一输出）。**升级注意**：旧 `operator` 默认值与旧模式输出
+  语义不变，新增端口为附加端口；跨模式非默认参数组合（如 threshold 模式携带非默认 `minArea`）现在会被拒绝。
+- **测量节点统一结果模型（`measure.*` / `tolerance.*` / `jlvision.measure1d`）**：全部 48 个内置测量节点在
+  目录中统一声明同一组结果端口：`found` / `passed` / `value` / `unit` / `nominal` / `tolerance` /
+  `deviation` / `uncertainty` / `repeatability` / `confidence` / `sampleCount` / `inlierCount` /
+  `outlierCount` / `algorithmBackend` / `diagnosticsJson`，并由调度器在输出契约校验前集中补齐。
+  `found` / `passed` / `unit` / `algorithmBackend` / `diagnosticsJson` 恒有值；带门限的节点按
+  `withinTolerance`/`qualityPassed`/`datumValid` 与门限开关推导 `passed`（未评估时等同 `found`），
+  `nominal`/`tolerance`/`deviation` 仅在节点配置了标称或门限时输出，`uncertainty` / `repeatability` /
+  `confidence` 等只在节点有对应统计证据时输出；没有证据的可选端口省略而不是写 0/NaN，摘要中保留 null。
+  `diagnosticsJson` 合并节点原有 `diagnostics` JSON 并补充 `measurementResultSchema=measurement-result-v1`
+  与统一字段；节点已有的同名端口（如 `measure.parallelism.deviation`）保持原语义。**升级注意**：
+  新增端口全部为可选（既有 `found`/`unit`/`sampleCount` 的必需位不变），旧配方无需改动；
+  若下游脚本按 `Summary` 标量顺序渲染，`diagnostics`/`diagnosticsJson` 已在摘要行中抑制。
+- **位姿变换支持 PnP、2D→3D 平面约束与安全机器人目标（`coordinate.transformPose`）**：`pose`/`transform`
+  改为可选，新增 `pnpPose`（Transform3D，来自 `match.pose3d`）、`cameraToTarget`（Transform3D）、
+  `calibrationJson`、`extrinsics`/`extrinsicsJson`、`poseSource`、`confidence`、`reprojectionRms` 输入及
+  `poseSource`、`confidence`、`minConfidence`、`rotationDirection`（ccw/cw）、`angleRange`
+  （signed180/unsigned360）、`pixelConvention`、`roiOffsetX/Y`、`imageScaleX/Y`、`calibrationJson`、
+  `distortionMode`、`extrinsicsJson`、`calibrationAsset`/`calibrationVersion`、`robot`、`guidanceMode`、
+  `emitRobotTarget`、`baseFrame`、`toolFrame`、`tcpOffsetX/Y/Z`、`enforceWorkspace` 与 `workspaceMin/MaxX/Y/Z`
+  参数。支持三种模式：planar（`pose`+`transform`，可选 calibrationJson 去畸变并保持旧版 2D 行为）、
+  planeConstraint（`pose`+`calibrationJson` 内参/畸变+`extrinsics` 平面→相机外参，将像素位姿投影到
+  Z=0 平面输出 `pose3D`/四元数/欧拉角）、pnp（`pnpPose`+`calibrationJson`，可用 `cameraToTarget` 合成到
+  目标坐标系）。`poseSource` 必须非空并分类为 templateMatch/pnp/detection/manual/external，PnP 标签与
+  `pnpPose` 必须匹配；`confidence` 支持 [0,1] 与 `minConfidence` 门限（`confidenceTooLow`）；
+  `rotationDirection`/`angleRange` 控制 `thetaDeg` 约定与范围，CoordinatePose2D 内部保持规范 CCW 并输出
+  `geometricThetaDeg`；输出 `inputPoseType`、`poseSource`/`poseSourceKind`、`poseConfidence`/
+  `confidenceKnown`、`calibrationAsset`/`calibrationVersion`/`calibrationStatus`/`calibrationHash`、
+  `transformChain`、`distortionModel`/`distortionApplied`、`extrinsicsUsed`、`calibrationPixelX/Y`/
+  `undistortedPixelX/Y`、`rayScale`、`reprojectionRmsPx` 等。**安全约束**：`emitRobotTarget=true` 时才生成
+  `robotTarget`（2D）或 `robotTargetJson`（3D）及 `robotTcpX/Y/Z`、`baseFrame`/`toolFrame`、
+  `workspaceChecked`/`workspaceValid`/`workspaceBoundsJson`，且仅当 `calibrationStatus=bound`（已固定标定
+  资产版本或 calibrationJson 内嵌版本）才允许，否则以 `robotTargetRequiresCalibration` 拒绝，禁止没有标定
+  依据的位姿直接生成机器人目标。**升级注意**：原有 `pose+transform` 接线与 2D 输出保持兼容（默认
+  poseSource=manual、ccw、signed180、像素中心、ROI 偏移 0、缩放 1、emitRobotTarget=false）；坐标位姿类型
+  输出 `pose` 改为可选以支持 3D 模式。
+
+- **像素点到坐标点变换增加显式标定管线（`coordinate.transformPoint`）**：`transform` 改为可选，新增
+  `calibrationJson`、`extrinsics`（Transform3D）、`extrinsicsJson` 输入及 `pixelConvention`（center/corner）、
+  `roiOffsetX/Y`、`imageScaleX/Y`、`distortionMode`（auto/brownConrady/fisheye/none）、`calibrationAsset`/
+  `calibrationVersion`、`reprojectionRmsPx`、`calibrationWidth/Height`、`calibrationRegionJson` 参数。
+  处理顺序：原始像素 → 像素中心/角点约定修正（corner 减 0.5）→ ROI 偏移与缩放补偿
+  （calibrationPixel = roiOffset + centeredPixel / imageScale）→ 镜头畸变反演（Brown-Conrady 4/5/8/12/14 系数
+  或 OpenCV fisheye 4 系数，迭代收敛校验）→ 平面 Transform2D（planar 模式，可叠加去畸变）或由
+  calibrationJson 内参 + 平面→相机外参（Transform3D 或 extrinsicsJson 的 matrix/rvec+tvec/rotation+translation）
+  解算去畸变射线与 Z=0 平面交点（intrinsicsExtrinsics 模式）。输出中间量 `calibrationPixelX/Y`、
+  `undistortedPixelX/Y`、`transformMode`、`distortionModel`/`distortionApplied`；输出 `withinCalibrationRegion`/
+  `calibrationRegionChecked`/`extrapolationWarning`（标定图像范围 `[-0.5,W-0.5]×[-0.5,H-0.5]` 与可选
+  `calibrationRegionJson` 多边形/矩形）；输出 `physicalErrorEstimate`/`physicalErrorPx`/`physicalErrorKnown`/
+  `physicalErrorUnit`/`physicalErrorSource`（RMS × 局部像素到目标尺度）；输出 `calibrationAsset`/
+  `calibrationVersion`/`calibrationStatus`/`calibrationHash`，与 calibrationJson 内嵌 `assetId`/`version` 不一致报
+  `assetMismatch`，配对缺失报 `calibrationAssetIncomplete`；新增告警码 `calibration-extrapolation`、
+  `calibration-asset-unbound`。**升级注意**：原有 `point+transform` 接线、数值和输出保持兼容（默认像素中心、
+  ROI 偏移 0、缩放 1、无畸变、无标定资产绑定）；原生 JLVision 镜头模型（area_scan_*）不支持在此直接做点
+  去畸变，会报 `unsupportedDistortionModel`，请先用 image.undistort。
+
+- **直线变换升级为 2D/3D、统一表示与求交（`coordinate.transformLine`）**：新增 `line3D`
+  （CoordinateLine3D，新数据类型）+`transform3D`（Transform3D）与可选 `lineJson`，`line`/`transform`
+  改为可选，必须且只能提供 `line+transform`、`line3D+transform3D` 或 `lineJson`+对应变换之一。
+  新增参数 `lineKind`（auto/segment/infiniteLine）明确区分有限线段与无限直线，`otherLineKind` 指定
+  线到线计算时另一条线的解释方式，`lineJson` 支持端点式、点方向式、2D 标准式 `{a,b,c}` 与 3D 双平面
+  标准式 `{planes:[...]}`，`planeJson` 支持 `{a,b,c,d}`/`{nx,ny,nz,d}`/`{normal,point|d}`。变换后自动
+  重新归一化方向向量并检查方向向量长度；输出 `lineFormJson`（统一点方向+标准形式）、
+  `standardFormJson`、`effectiveIntervalJson`/`intervalKind`（finite/unbounded/splitAtPole）、
+  `pointX/Y/Z`、`directionX/Y/Z`、`directionLength`/`inputDirectionLength`/`directionNormalized`、
+  `length`/`lengthValue`/`outputLength`/`lengthScale`/`lengthChanged`（无限直线不输出长度与端点）、
+  `angleDeg`/`inputAngleDeg`/`angleChangeDeg`/`directionAngleChangeDeg`（3D 为
+  `azimuthDeg`/`elevationDeg`/`inputAzimuthDeg`/`inputElevationDeg`）。可选 `otherLine`/`otherLine3D`
+  输出 `lineDistance` 与线线交点；`circle`/`contour`（源坐标系）输出线圆/线轮廓交点；`planeJson`（目标
+  坐标系）输出线面交点与 `planeDistance`；汇总为 `intersectionRequested`/`intersectionStatus`/
+  `intersectionCount`/`intersectionsJson`。非刚体仿射/投影变换显式输出 `nonRigidTransform`、
+  `nonRigidLineDistortion`、`directionChanged`/`lengthChanged` 与 `distortionNote` 诊断，并新增告警码
+  `non-rigid-line-distortion`/`line-direction-changed`/`line-length-changed`。新增数据类型
+  `CoordinateLine3D` 已接入调度器/插件编解码/前端类型与目录快照。**升级注意**：原有 2D 线段输入/输出
+  保持兼容；目录输出端口 `length`/`angleDeg` 改为可选以支持无限直线。
+
+- **坐标系间位姿变换扩展为 2D/3D 并增加机器人引导输出（`coordinate.transformCoordinatePose`）**：
+  输入新增 `pose3D`（CoordinatePose3D）+ `transform3D`（Transform3D）与可选 `tree`（FrameTree2D），
+  `pose`/`transform` 改为可选，必须且只能连接 `pose+transform` 或 `pose3D+transform3D` 其中一组
+  （冲突报 `conflictingInputs`，缺失报 `poseRequired`/`transformRequired`）。3D 变换要求刚体矩阵
+  （正交、行列式 +1、齐次末行正确，否则 `invalidRigidTransform`），姿态显式按 `transformAfterPose`
+  组合 `R_target = R_transform * R_pose`（`q_target = q_transform ⊗ q_pose`），输出规范四元数（`qw≥0`）、
+  `quaternionJson`、`rotationMatrixJson` 及带 `eulerOrder`/`eulerConvention`/`eulerComposition` 的欧拉角；
+  2D 保留 Jacobian 局部 X 轴映射并明确 `angleUnit=deg`、`angleDirection=CCW-positive`。新增 `poseType`、
+  `path`/`pathNodes`/`hopCount`/`resolvedFromTree`、`comparisonJson`（`positionError*`、2D
+  `signedAngleErrorDeg`、测地 `orientationErrorDeg`）、`determinant`，以及机器人引导字段：`robotTarget`
+  （2D）或 `robotTargetJson`、`robotTcpX/Y/Z`、`robotTargetRDeg`、`baseFrame`/`toolFrame`（`baseFrame` 非空
+  必须等于目标坐标系）、`tcpOffsetX/Y/Z`（工具局部轴，按输出姿态旋转）、成对 `calibrationAsset`/
+  `calibrationVersion`（`calibrationStatus`，单填报 `calibrationAssetIncomplete`）与可选闭区间工作空间
+  校验（`enforceWorkspace`，越界报 `workspaceOutOfBounds`）。诊断信封新增 `rotationRepresentation`、
+  `handedness`、`angleDirection`、`rotationCompositionOrder`/`rotationComposition` 等字段；新增参数
+  `eulerOrder`、`eulerConvention`、`baseFrame`、`toolFrame`、`robot`、`guidanceMode`、`tcpOffset*`、
+  `calibrationAsset`、`calibrationVersion`、`enforceWorkspace`、`workspaceMin/MaxX/Y/Z`。**升级注意**：2D
+  原有输入/输出保持兼容，但新增输出端口需前端重新生成目录（节点数仍为 263）。
+
+- **坐标系树强校验与可追溯快照（`coordinate.frameTree`）**：按 sourceFrame（子）→ targetFrame（父）校验父子关系，
+  每帧至多一个父节点；新增环路检测（`camera -> fixture -> robot -> camera` 一律报 `cycleDetected` 并给出完整环路径，
+  包括 `A -> B -> A` 反向边对，构建期即失败而非运行时才发现）、多根检测（默认要求单一根，`allowMultipleRoots=true`
+  仅用于显式森林）、大小写不敏感的重复坐标系名称检测（`duplicateFrameName`）。每条变换支持
+  `transformKind`（static 默认 / dynamic）区分及 `validFrom`/`validUntil` 有效期（ISO-8601 UTC；`asOf` 提供时
+  执行边界包含校验，过期/未生效分别报 `transformExpired` / `transformNotYetValid`）。新增参数
+  `frameTreeVersion`（默认 "1"）、`timestamp`、`allowMultipleRoots`、`asOf`，新增输出 `roots`/`rootCount`、
+  `frameTreeVersion`、`timestamp`/`asOf`、`staticTransformCount`/`dynamicTransformCount`/`hasDynamicTransforms`、
+  `validityChecked`、`snapshotJson` 与确定性 `treeHash`（SHA-256，忽略输入顺序与相同重复边）、
+  `visualizationJson`（按深度排列的节点/父子/边可视化数据）、`deletionImpactJson`（逐帧删除影响：被删变换、
+  保留根、脱离帧）。**升级注意**：精确互逆的双向边对（`A->B` 与 `B->A`）过去被接受，现在按闭环拒绝，
+  依赖该写法的流程需删除一条反向边；断开的多个分量需设置 `allowMultipleRoots=true` 或补齐连接；其余参数/输出向后兼容。
+
+- **光照不均缺陷检测节点契约升级（`defect.unevenLight`）**：局部均值/背景模型
+  （`backgroundMode=localMean|fixedBaseline`）；暗/亮/双向缺陷（`polarity`）；
+  多尺度背景估计（`multiScaleBackground`）；背景图输出（`backgroundImage`）；
+  光照不均匀度（`illuminationUnevenness`）；缺陷区域（原有 image）；
+  固定照明基准（`fixedIlluminationBaseline`）；平场校正联动（`flatFieldLinked`）；
+  大面积渐变 vs 真实缺陷区分（`gradientGuard`，低梯度=光照、高梯度=缺陷）；
+  判别依据输出（`discriminationBasis`：threshold/bgStd/unevenness/lightingPixels/defectPixels）。
+  **升级注意**：默认 localMean + both 行为兼容旧版。
+
+- **区域灰度统计节点契约升级（`measure.regionIntensity`）**：均值/标准差/最小/最大（原有）
+  + 分位数（`p1`/`p5`/`p50`/`p95`/`p99`）；多通道与 8/16/浮点位深（原有支持）；
+  有效像素数（`validPixelCount`）；饱和比例（`saturationRatio`）；局部亮度均匀性
+  （`uniformity` = 1−std/range）；良品基准比较（`baselineMean`/`baselineStd` →
+  `grayDifference`/`snr`）；灰度差、对比度（`contrast`）、信噪比（`snr`）；
+  空区域/小区域置信度警告（`confidenceWarnings`，<30px 强警告、<100px 谨慎）。
+  **升级注意**：默认行为不变；新端口为附加端口。
+
+- **参考图缺陷对比节点契约升级（`defect.referenceCompare`）**：参考图配准（原有
+  translation/euclidean/affine/homography/features/edges）；多张良品参考图（1–5 端口 +
+  package）；平均/中位/**最小差异**参考（`referenceAggregation=mean|median|minDiff`）；
+  光照/亮度归一化（原有 meanStd/histogramMatch/gamma/flatField）；差异区域（原有）；
+  参考图数量（`referenceSampleCount`/`referenceCount`）；相似度（`similarity`=`globalScore`）；
+  参考图版本（`referenceVersion`）；产品型号与配方绑定（`productModel`/`recipeId`/`recipeVersion`）；
+  参考图失效阻断（`requireValidReference`）；单参考警告（避免单图把正常个体差异判为缺陷）。
+  **升级注意**：默认 mean 聚合行为不变；minDiff 为新增选项；推荐 2+ 张良品参考。
+
+- **局部纹理异常节点契约升级（`defect.localTexture`）**：特征模式
+  `featureMode=entropy|variance|lbp|gabor`；良品纹理基准（`baselineEntropy`/`baselineStd`）；
+  局部窗口（`window`，原有）；异常分数图（`anomalyScoreMap`）；异常区域数量
+  （`anomalyCount`/`count`）；方向纹理（`textureDirectionDeg`，gabor 用）；
+  多尺度纹理（`multiScale`，window/2 × window × 2 取最大异常度）；
+  背景纹理稳定性（`backgroundStability`）；边界与光照防护（`edgeMarginPx`/
+  `illuminationGuard`，防止边界和光照变化被误判）。
+  **升级注意**：默认 entropy + 单尺度行为兼容旧版。
+
+- **划痕检测节点契约升级（`defect.scratch`）**：亮背景暗划痕/暗背景亮划痕（`polarity`）；
+  黑帽/顶帽/方向滤波（`enhanceMethod=hessian|tophat|log|blackhat`，新增 blackhat）；
+  不同方向划痕（`orientationMode`）；长度/宽度/方向（原有）；连续性（`continuity`）；
+  断裂划痕合并（`bridgeGapPx`）；纹理背景抑制（`textureDirectionDeg`）；
+  划痕骨架（`skeletonImage`）；区分划痕/裂纹/边缘噪声（`scratchCount`/`crackCount`/`edgeNoiseCount`）；
+  局部对比度评分（`localContrastScore`/`maxContrastScore`）。
+  **升级注意**：默认 hessian 行为不变；blackhat 为新增选项。
+
+- **图像差分缺陷节点契约升级（`image.difference`）**：绝对/符号/归一化差（原有）；
+  亮度对齐（`brightnessAlign`，均值/标准差匹配）；几何配准（原有 `registrationTolerance`）；
+  mask 端口；阈值与形态学后处理（`morphologyOpen`/`morphologyClose`）；
+  差异区域面积（`differenceArea`）与差异强度（`differenceIntensity`）；
+  多参考图（`reference2`/`reference3`/`reference4` 取平均）；
+  防轻微位移误判（`displacementTolerancePx`，容差内视为无位移）；
+  配准误差输出（`registrationError`/`shiftX`/`shiftY`）。
+  **升级注意**：默认模式/配准行为不变；新端口为附加端口。
+
+- **胶路连续性节点契约升级（`defect.glueBead`）**：开环/闭环；断胶/分叉/堆胶/溢胶
+  （`brokenGlue`/`branches`/`pileUp`/`overflow`）；骨架图输出；路径长度（`pathLength`）；
+  宽度均值/最小/最大（`widthMean`/`widthMin`/`widthMax`）；端点位置
+  （`endpointPositionsJson`）；分支数量；参考路径（`referencePathJson`，覆盖率
+  `pathCoverage`）；局部缺失（`localMissingCount`）；多段胶路编号（`segmentCount`）。
+  **拓扑/尺寸/路径/连续性四路分开判定**：`topologyPassed`/`widthPassed`/
+  `pathPassed`/`continuityPassed`，`passed` = 四者 AND。
+  **升级注意**：默认开环行为兼容旧版；`minWidth`/`maxWidth`/`referencePathJson` 为新增可选。
+
+- **平场校正节点契约升级（`image.flatFieldCorrect`）**：暗场/亮场校正
+  （`referenceMode=gainOffset|gain|offset`）；固定参考图（`fixedDarkPath`/`fixedBrightPath`）；
+  参考图版本管理（`flatFieldVersion`/`expectedFlatFieldVersion`/`requireValidCorrection`，
+  版本失效拒绝继续运行）；尺寸/曝光/位深检查（`sourceBitDepth`/`referenceBitDepth` +
+  `exposureMismatchPolicy`）；校正残差（`correctionResidual`）；有效区域
+  （`validMask`/`validRatio`/`validPixelCount`）；温度与相机参数关联
+  （`calibrationTemperatureC`/`currentTemperatureC` + `cameraId`/`cameraModel`/`lensModel`）；
+  过曝区域警告（`overexposureWarning`/`saturatedRatio`）。
+  **升级注意**：默认行为不变；`requireValidCorrection` 默认关闭，开启后版本不匹配直接失败。
+
+- **误报过滤节点契约升级（`defect.filter`）**：面积/长度/宽度/圆度/方向/位置过滤；
+  多级规则（`rulesJson` 含 priority/field/op/value/classId 范围）与规则优先级；
+  按缺陷类别过滤（`minClassId`/`maxClassId`）；逐规则剔除数量（`ruleRejectCountsJson`）
+  与剔除原因（`rejectionReasons`）；白名单区域（`whitelistRegion` 端口，命中直接保留）；
+  边界缺陷保留策略（`boundaryPolicy=drop|keep|flag`）；过滤规则变更审计
+  （`filterAuditJson` + `rulesHash` + `operatorName`/`changeNote`）。
+  统一输出 `inputCount`/`keptCount`/`rejectedCount`/`rejectionReasons`——
+  不再只返回过滤后列表，可分析漏检风险。
+  **升级注意**：默认门限行为不变；新端口为附加端口；旧 `removedByJson`/`removedCount` 保留。
+
+- **边缘缺陷节点契约升级（`defect.edgeDefect`）**：缺陷五分类
+  `chip`（崩缺）/`burr`（毛刺）/`notch`（缺口）/`crack`（裂纹）/`roughEdge`（粗糙边），
+  不再把所有边缘异常归为一类；类型专用量 chipDepth/burrHeight/notchLength；
+  缺陷起止位置（start/end）；缺陷剖面（profileJson/edgeProfileJson）；
+  边缘方向约束（`edgeDirectionDeg`+`edgeDirectionToleranceDeg`）；
+  多段缺陷合并（`mergeGapPx`，原有）；最大缺陷深度与面积（`maxDepth`/`maxArea`/`typeCounts`）。
+  ClassId 映射：chip=1,burr=2,notch=3,crack=4,roughEdge=5（旧 dent/protrusion/missingEdge 兼容）。
+  **升级注意**：默认 referenceMode=nominal 行为不变；旧 classification 字符串 dent/protrusion 仍可读。
+
+- **动态阈值缺陷检测节点契约升级（`image.dynamicThreshold`）**：背景估计
+  `backgroundMode=mean|median|model` + `backgroundSourceMode=realtime|fixed`（固定背景走
+  background 端口或 `modelBackgroundPath`）；亮/暗/双向缺陷（`polarity`，原有）；
+  窗口大小自动建议（`autoWindowSize` + `suggestedWindowSize`，约 minDim/8 奇数）；
+  输出背景图（`backgroundImage`）与局部阈值图（`thresholdMap`=bg+offset）；
+  缺陷像素数量（`defectPixelCount`）；分区阈值（`regionThresholdsJson`）；
+  目标尺寸接近窗口警告（`windowTargetWarning`，自吸收风险）。
+  **升级注意**：默认 mean + realtime 与旧版一致；新端口为附加端口。
+
+- **缺陷趋势与 SPC 节点契约升级（`defect.trend`）**：按时间/批次/设备/型号分组
+  （`batchId`/`deviceId`/`productModel`/`lineId`/`timestamp`/`groupBy`）；缺陷率趋势
+  （`useDefectRate` + `sampleSizes`）；控制图 `chartType=individuals|p|np|c|u`（p/u 用率与
+  理论限，np/c 用计数限）；均值/σ/移动极差（`movingRange` = MR̄，`sigmaFromMR`）；
+  报警原因（`alarmReasons`：超限/同侧连跑/2σ 2-of-3/3σ/连升/换线换批）；
+  连续上升趋势（`risingRunLength` 默认 6）；异常点规则（`enableNelsonRules`）；
+  换线/换批标记（`changeoverJson`）；设备/材料/工艺异常归因（`category`）。
+  同时输出 `cl`/`chartType`/`lastRate`/`risingTrend`/`groupSummary`。
+  **升级注意**：默认 `chartType=individuals` 行为与旧版一致；p/u 需接 `sampleSizes`
+  或设 `sampleSize`；旧输出 mean/sigma/ucl/lcl/slope/outOfControl 保留。
+
+- **缺陷样本导出节点契约升级（`defect.dataset`）**：保存原图/预处理图/mask/轮廓与 JSON 元数据；
+  良品/缺陷/不确定样本（`sampleKind=good|defect|uncertain`）；配方版本（`recipeVersion`/`recipeName`/
+  `nodeParametersJson`）；相机曝光增益镜头（`cameraId`/`cameraModel`/`lensModel`/`exposureUs`/`gainDb`，
+  可从图像元数据兜底）；设备路径自动脱敏（`desensitizePaths`，`/Users/<user>`）；样本哈希
+  （SHA-256 + `skipDuplicateHash` 防同一图像重复保存）；数据集版本（`datasetVersion`）；
+  人工标注状态（`annotationStatus=unlabeled|labeled|reviewed|rejected`）。
+  样本 bundle 结构：`image / mask / annotation / recipe / camera / result / datasetVersion`。
+  index.json schema 升到 2（可读 1）。
+  **升级注意**：新端口为附加端口；默认 `desensitizePaths=true` 会脱敏导出路径；
+  `skipDuplicateHash=true` 会跳过与索引哈希重复的裁剪；旧 index 可继续追加。
+
+- **缺陷热力图节点契约升级（`defect.heatmap`）**：缺陷密度图（densityRows）+ 位置分区统计
+  （`regionStatistics`，partitionRows×Cols）+ 固定坐标系叠加（`useFixedFrame`/`fixedOriginX/Y`/
+  `coordinateFrame`）+ 批次/时间/型号（`batchId`/`productModel`/`timestamp`/`shift`）+
+  热点区域（`hotspotsJson`，阈值默认 mean+1σ）+ 密度与严重度（`maxDensity`/`meanDensity`/
+  逐格 severity）+ 归一化（`normalizationMethod=count|density|perSample|log|zscore|max`）+
+  防样本数误导（`sampleCount` + perSample/zscore/max，颜色按归一化密度而非原始计数）+
+  工艺分析导出（`exportJson`，schema=defect-heatmap-export-v1）。
+  同时输出 `hotspotCount/maxDensity/meanDensity/regionStatistics/normalizationMethod`。
+  **升级注意**：颜色从“原始计数/max”改为“归一化密度/max”；跨批对比请用 perSample 或 zscore，
+  并设 `sampleCount`；旧 `hotspotX/Y/concentration/countsJson` 保留。
+
+- **缺陷几何特征节点契约升级（`defect.geometry`）**：逐缺陷输出面积、周长、长宽、长宽比、
+  圆度、矩形度、凸度、主方向、骨架长度、最大内接圆与最小外接矩形；像素/毫米/微米/英寸单位
+  （`measurementUnit` + `scale`，像素原生值保留 `*Px` 键）；几何不确定度
+  （lengthSigma/widthSigma/angleSigmaDeg/areaSigma，轮廓=亚像素、包围盒=量化误差）；
+  类型专用特征（scratch-like 线性度 / blob-like 紧凑度 / edge-like 边界距）；
+  边界接触缺陷单独标记（`boundaryTouching` + `boundaryTouchingCount` + `edgeDistancePx`，
+  画布 `canvasWidth/Height` + `edgeMarginPx`）。新增汇总端口
+  `totalPerimeter/maxCircularity/maxRectangularity/maxConvexity/maxSkeletonLength/
+  maxInscribedRadius/scratchLikeCount/blobLikeCount`。
+  **升级注意**：`geometryJson` 内 `length/width/area` 改为物理单位（`scale=1` 时与旧值一致），
+  旧像素值迁移到 `lengthPx/widthPx/areaPx`；`maxLength/maxWidth/totalArea` 标量同步按 scale 输出。
+
+- **缺陷聚类节点契约升级（`defect.cluster`）**：多特征聚类（位置/面积/颜色/纹理/形状，
+  color/texture 走可选 `featuresJson`）；三种算法 `clusterMode=connected|dbscan|hierarchical`
+  （connected 保持历史 union-find + 外接矩形间隙口径；dbscan 带 `minPts`，噪声点单独成簇不丢；
+  hierarchical 支持 single/complete/average 连接并在 `mergeDistancePx` 处剪枝）；
+  距离度量 `distanceMetric=boundingBoxGap|centroid|hybrid`。防误合并门限：`maxAreaRatio`、
+  `requireSameClass`、`colorTolerance`/`textureTolerance`/`shapeTolerance`——相邻但特征差异大
+  的独立缺陷不并簇，计入 `rejectedByFeatureGuard`。`minClusterSize`/`minClusterArea` 过小簇
+  拆回单例（不静默丢弃）。统一输出簇边界（`clusterBoundsJson`）、簇内数量（`memberCountsJson`/
+  `memberCount`/`maxMemberCount`）、簇间距（`min/max/meanInterClusterDistance` +
+  `interClusterDistancesJson`）与聚类前后数量变化（`inputCount`/`outputCount`/`countReduction`/
+  `countChanged`）。
+  **升级注意**：默认 `clusterMode=connected` + `linkDistancePx` 行为与旧版一致；新参数均为可选附加；
+  旧输出 `mergedCount`/`clustersJson` 保留。
+
+- **缺陷分类节点契约升级（`defect.classify`）**：支持规则分类 / 模型分类 / 混合三路
+  （`classificationMode=rules|scores|hybrid`），模型分数经 `classScoresJson` 端口或参数输入；
+  多标签（`multiLabel` + `multiLabelThreshold`）；未知类别（`classId=0` / `className=unknown`）；
+  拒识阈值（`rejectThreshold`）；缺陷等级（规则 `classLevel=minor/major/critical`）；
+  小样本与类别不平衡（`classWeightsJson` / `minClassSamples` / `classBalanceJson`）；
+  分类依据（`rationaleJson`）；人工复核回流（`humanReviewJson` 覆盖自动结果，可回流训练）；
+  模型与训练数据版本（`modelVersion` / `trainingDataVersion`）。统一输出
+  `classId / className / classConfidence / unknownScore / modelVersion` 及
+  `classConfidencesJson`（逐目标逐类置信度）。
+  **硬约束**：`classConfidence < rejectThreshold` 时一律落未知类别，**低置信度结果绝不直接
+  判定为具体缺陷类型**；规则置信度由边界余量构造，压线命中不会拿满分。
+  **升级注意**：旧配方 `rulesJson` 字段兼容（新增 className/classLevel/weight 可选）；
+  旧输出 `unclassifiedCount`/`classCountsJson` 保留；新增端口为附加端口。
+
+- **缺陷节点统一契约（defect-contract-v1）**：所有 Category=Defect 节点统一输出
+  `found` / `confirmed` / `passed` / `defectCount` / `defectType` / `defectLevel` / `confidence` /
+  `totalArea` / `maxArea` / `maxLength` / `maxWidth` / `centroid` / `boundingBox` /
+  `contours` / `mask` / `severity` / `quality` / `diagnosticsJson`，并统一支持 ROI/mask、
+  最小缺陷面积（`minDefectArea`）、合并距离（`mergeDistancePx`）、边界排除（`edgeMarginPx`）、
+  形态学后处理（`morphologyOpen`/`morphologyClose`/`fillHoles`）、像素→物理单位
+  （`measurementUnit`/`scale`/`calibrationId`/`calibrationVersion`）、缺陷等级
+  （`majorLevelThreshold`/`criticalLevelThreshold`）、置信度（`minConfidence`）、算法版本
+  （`algorithmVersion`）、样本保存（`saveSamples`/`sampleDirectory`）与误报/漏报统计
+  （`enableAccuracyStats`/`groundTruthJson`）。三个判定概念严格分开：
+  **found=检测到候选缺陷，confirmed=经过规则或分类确认，passed=是否满足产品判定标准**；
+  无确认阶段的节点 `confirmed ≡ found`，无产品门限的默认“无 confirmed 缺陷即合格”，
+  口径写入 `diagnosticsJson.semantics`。节点自有的 `found`/`passed`/等级/严重度端口优先保留，
+  既有 diagnostics 字段（evidence/配准/门限明细）合并保留，不被契约覆盖。
+  目录注入由 `DefectCatalogContract` 完成，运行时由调度器 `DefectContract.PostProcess` 在
+  输出校验前补齐；`DefectUnifiedContractTests` 锁定目录声明与三概念语义。
+  **升级注意**：新增端口对旧配方为附加端口，无需改图；下游若曾用字符串 JSON 手工解析
+  `diagnostics`，现统一为 `defect-contract-v1` 语义字段 + 节点自有字段合并，字段名保持兼容。
+
+- **三维点（`coordinate.point3D`）手性、深度校验、点云批量、变换链与协方差传播**：新增显式 `handedness`
+  （默认 `rightHanded`；`leftHanded` 对已知机器人坐标系报 `robotHandednessConflict`、与 `frameContractJson`
+  冲突报 `handednessMismatch`，并附 `left-handed-frame` 告警）与输出 `handedness`。深度校验：新参数
+  `invalidDepthValuesJson`（哨兵值数组）+ `invalidDepthPolicy`（`fail` 抛 `invalidDepth` / `markInvalid` 输出
+  `depthValid=false`、坐标 `valid=false` 与 `invalid-depth` 告警）；`allowNegativeZ` 默认 false（负 Z 报
+  `negativeDepth`）；`minZ`/`maxZ` 工作空间越界报 `outOfWorkspace`。新增 `depthQuality`/`confidence`
+  输入与参数（`depthQuality` 0..1、`confidence` (0,1]，-1 未知）及输出与 `*Known` 标志。新增 `covarianceJson`
+  （3×3 有限/对称/半正定协方差，非法报 `covarianceInvalid`；与显式非零 sigma 混用报 `conflictingInputs`）
+  或由 `sigmaX/Y/Z` 展开对角协方差；输出 `covarianceKnown`/`covarianceJson`（3×3），沿变换链按
+  `C' = R·C·Rᵀ` 传播且坐标 sigma 取结果对角线平方根（旋转后轴向 sigma 同步变化）。新增 `transformChainJson`
+  （刚性 4×4 变换数组，严格校验右手/正交/行列式与相邻坐标系/单位，报 `invalidChain`/`chainFrameMismatch`/
+  `chainUnitMismatch`），输出变换后的 `point/x/y/z/frame/unit`、`transformPath`、`chainApplied`/`chainStepCount`、
+  `inputFrame` 及顺序应用与组合矩阵的探针 `residual`（`conditionNumber=1`）。新增 `pointsJson` 点云批次
+  （`[x,y,z]` 或 `{x,y,z,depthQuality?,confidence?,valid?}`，非法报 `invalidCloud`）：逐点执行深度/工作空间
+  校验、变换链与协方差传播，输出 `pointCloudJson`（统一 CoordinatePoint3D JSON 数组）、`pointCloudDetailsJson`
+  与 `pointCount`（单点几何端口在批次模式省略，相关输出改为可选）。`valid/confidence/depthQuality/pointsJson/
+  transformChainJson/covarianceJson` 均有同名可选输入端口覆盖参数。法向量、来源帧号、深度采集时间与点云
+  索引留作后续扩展（未在本版实现）。
+  **升级注意**：负 Z 默认拒绝（`allowNegativeZ=true` 方可通过）；`coordinate.point3D` 单点输出在非批次模式
+  保持不变，`point/x/y/z/magnitude/azimuthDeg/.../coordinateJson` 改为可选输出以支持批次模式。
+- **坐标点（`coordinate.point`）显式坐标空间、`valid/confidence/label` 输入、范围限制、批量点与检测/轮廓/区域生成**：
+  新增可选输入 `valid`/`confidence`/`label`（覆盖同名参数）、`points`+`labels`（批量点列表）、`detections`、
+  `contour`、`region`；`sourceMode` 支持 `manual`（默认）、`detection`（取 `detections[detectionIndex]` 中心，
+  `label` 默认 `class:<ClassId>`，置信度取检测值）、`contour`（`contours[contourIndex]` 多边形质心，退化取点均值）、
+  `region`（`regionIndex` 组件像素质心，`-1` 合并全部组件）、`points`（PointList → `pointsJson`，每项为统一坐标
+  JSON 数组，`pointCount` 为数量，可附 `labels` 数量必须匹配，否则 `labelCountMismatch`）；模式外多余输入报
+  `conflictingInputs`。`confidence` 必须位于 (0,1]（`-1`/缺省表示未知，0 拒绝），写入统一坐标不确定度并输出
+  `confidence`/`confidenceKnown`；`label` 输出点标签。`coordinateSpace`（`auto`/`pixel`/`physical`）与输出
+  `coordinateSpace` 明确区分像素坐标（要求 `unit=px`）和物理坐标；`detection/contour/region` 恒为像素坐标并拒绝
+  `physical` 或非 px 的显式单位，`points` 必须显式选择 `pixel`/`physical`，手动模式 `auto` 按单位推断
+  （`px`→pixel，其余→physical）；冲突报 `coordinateSpaceMismatch`，`unit` 选项新增 `px`。新增 `minX/maxX/minY/maxY`
+  坐标范围限制，越界报 `outOfRange`（同时保留 ±1e9 硬上限）。**原点策略**：`(0,0)` 不再自动有效，未提供显式
+  `valid` 字段（输入/参数）时报 `originValidityUnconfirmed`；批量点中未显式 valid 的 `(0,0)` 条目输出
+  `valid=false` 并附 `origin-unconfirmed` 告警。单点输出新增 `label/confidence/confidenceKnown/coordinateSpace/
+  sourceMode/pointCount`，批量模式仅输出 `pointsJson/labels/pointCount` 等并省略单点几何端口。
+  **升级注意**：若旧流程以 (0,0) 作为占位并用默认 `valid=true` 输出，现在必须显式设置 `valid`；单点已有输出
+  在非批量模式下保持不变，`point/x/y/frame/unit/frameValidation/coordinateJson` 改为可选输出以支持批量模式。
+- **坐标距离（`coordinate.distance`）多度量、3D/点到线/点到平面、单位换算与不确定度**：`distanceMode`
+  支持 `pointToPoint`（默认）、`pointToLine`（2D 点 + `line`）、`pointToPlane`（3D 点 + `planeJson`）。
+  新增可选输入 `pointA3D`/`pointB3D`/`line`（`pointA`/`pointB` 改为可选）；2D/3D 混接报 `typeMismatch`，
+  缺半对输入报 `missingInput`，模式外多余输入报 `conflictingInputs`。点对点度量新增 `x`/`y`/`z`
+  方向距离（`metric` 仍支持 euclidean/manhattan），输出新增 `dz`、`signedDistance`、`distanceUncertainty`、
+  `uncertaintyKnown`、`metric`、`dimension`、`frame`、`unit`、`projectionMode`、`projectionApplied`、
+  `unitConversionApplied`、`projectedX/Y/Z`。点到线支持 `projectionMode=orthogonal`（无限直线垂直投影，
+  默认）或 `segment`（投影到线段并夹取端点）；点到平面由 `planeJson`（normal/point/frame/unit）定义并做
+  法向归一化；两者支持 `signed` 选项输出有符号距离（线：Start→End 左侧为正；平面：沿归一化法向为正；
+  点对点传 `signed=true` 拒绝）。**坐标系检查**：不同坐标系一律拒绝（`frameMismatch`，绝不直接相减或
+  自动换系）；同坐标系内机械单位 mm/cm/m/um/in 自动换算并置 `unitConversionApplied=true`，px 不与机械
+  单位混算（`unitMismatch`）。`distanceUncertainty` 按一阶 1σ 传播（两点独立方差 A²+B² 相加；点到线/面按
+  投影梯度；线与平面视为精确），全部 sigma 为 0 时 `uncertaintyKnown=false`。欧氏距离改用 hypot 保持
+  极大/极小尺度下的数值稳定（原有数值稳定性测试保持通过）。
+  **升级注意**：同坐标系内 mm↔cm 等原来直接报 `unitMismatch` 的组合现在自动换算成功，依赖旧拒绝行为的
+  断言需改为跨坐标系或 px↔mm；`coincident` 以 `|signedDistance|` 与容差比较；点到线/点/平面未连接
+  `line`/`planeJson` 缺失的错误码为 `missingInput`/`planeInvalid`。
+- **常量变换（`coordinate.transformConstant`）资产化、有效期、哈希与矩阵导入导出**：新增 `version`、
+  `calibrationAsset`、`validFrom`/`validUntil`（ISO-8601 UTC）字段与输出 `version`/`calibrationAsset`/
+  `validFrom`/`validUntil`/`validityStatus`；未生效报 `notYetValid`、过期报 `expired`（到点及之后），
+  有效期与版本/资产标识一并计入内容哈希。平移 `x`/`y`、旋转 `angleDeg`、缩放 `scaleX`/`scaleY`
+  分别配置（默认 1,1 保持原刚体行为；0 缩放拒绝，负缩放触发 handedness 告警），另输出 `determinant`。
+  新增 `matrixJson`（6 数 2×3 或 9 数 3×3 齐次，`matrixOrder` 声明行/列主序，3×3 齐次行仅在相反顺序
+  成立报 `matrixOrderMismatch`）导入等价矩阵；含剪切以 `unsupportedMatrix` 拒绝（改用
+  `coordinate.transformAffine`）；与分量参数混用报 `conflictingInputs`。输出规范 `matrixJson`（行主序 2×3）、
+  `matrix3x3Json` 与 `exportJson` 发布件；`exportJson` 含 `hash`（SHA-256 `transformHash`，覆盖坐标系/单位/
+  矩阵/版本/资产/有效期）。新增 `calibrationAssetJson` 可从导出的发布件（或同 schema 标定资产 JSON）加载
+  变换定义并重算核对哈希（篡改报 `assetHashMismatch`，冲突的手动分量/帧参数报 `conflictingInputs`，
+  版本/资产/有效期不一致报 `assetMismatch`）；新增 `expectedHash` 钉住已发布哈希，任何参数改动触发
+  `hashMismatch`，防止运行期无审计修改。`hashVerified` 标明本次是否校验了钉住哈希，`assetSource`
+  标明定义来自 inline 还是 assetJson，`residual` 为矩阵路舍入/重组残差。
+  **升级注意**：旧参数与默认行为（刚体、无有效期、inline）结果不变；如工作流曾保存含 `x`/`y`
+  等显式默认参数，启用 `calibrationAssetJson`/`matrixJson` 前需清除这些分量键（否则按防混用规则拒绝）。
+  适用：固定相机外参、机械坐标偏置、工装坐标偏移、固定像素→毫米映射。
+- **变换组合（`coordinate.transformCompose`）顺序链、相邻校验、缓存与矩阵对比**：可选新增
+  `transformC`/`transformD` 输入，支持最多 4 段连续变换自动合并为单个 S→T 变换；`order=outerInner`
+  （默认）按 transformA→transformB（→C→D）顺序执行，`order=innerOuter` 反向执行（B→A 或 D→C→B→A）。
+  相邻段的坐标系与单位逐段严格校验：不匹配按步报错并给出 `step i (portA -> portB)`、期望/实际帧与单位、
+  `frameMatch`/`unitMatch`（错误码 `frameMismatch` / `unitMismatch` / `frameUnitMismatch`），单位绝不自动换算。
+  输出 `transformPath`（如 `camera -> fixture -> robot`）、`viaFrame`（多段为中间帧链 `M1 -> M2`）、
+  `order`（规范化为 outerInner/innerOuter）、`stepCount`、`chainJson`（有序输入端口、帧链、逐段矩阵）、
+  `matrixJson`（组合后规范行主序 2×3）、`inputMatricesJson`、`matrixComparisonJson`（组合前各输入矩阵
+  vs 组合后矩阵、行列式乘积/比值/一致性误差、顺序作用与组合作用在 (0,0)/(1,0)/(0,1) 探针上的残差）与
+  `cacheHit`。新增 `useCache`（默认 true）按有序输入的坐标系/单位/矩阵数值缓存组合结果（每节点上限 64 条），
+  相同输入重复执行跳过重算并令 `cacheHit=true`；组合结果条件数 >1e12 拒绝。前端节点配置弹窗在参数页展示
+  按当前 `order` 与已连线输入推导的“实际组合链”（输入点、逐次变换、输出点；相邻坐标系静态不匹配时告警；
+  无法静态推导的帧显示 `?`）。`residual` 为顺序作用与组合矩阵的探针残差。
+  **升级注意**：新增输入/参数均可选，旧两输入流程数值结果与既有两个输出（`viaFrame` 仍是单中间帧）不变；
+  仅新增输出与 `innerOuter` 多段语义；`viaFrame` 在两段以上时为 `M1 -> M2` 拼接字符串。
+- **仿射变换（`coordinate.transformAffine`）矩阵输入与防混用扩展**：新增 `matrixMode=matrix` 读取
+  扁平矩阵 JSON（6 数 2×3 或 9 数 3×3 齐次，末行必须 `[0,0,1]`），`matrixOrder` 显式声明
+  `rowMajor`（`[a,b,tx,c,d,ty]`）或 `columnMajor`（`[a,c,b,d,tx,ty]`）且嵌套数组一律拒绝；
+  3×3 若仅在相反顺序下齐次行成立，以 `matrixOrderMismatch` 拒绝并指出应改的顺序，不再静默转置；
+  `components` 模式下同时提供 `matrixJson`，或 `matrixMode=matrix` 下残留任何分量参数/端口，报
+  `conflictingInputs`。输出规范行主序 `matrixJson`（含 order/rows/cols/values）、`matrixOrder`、
+  `yAxisDirection`、`inverted` 与分解后的 `scaleX/scaleY/rotationDeg/translateX/translateY/shear`
+  （矩阵模式按 `A=R(θ)·[[sx,shear·sy],[0,sy]]` 规范分解，scaleX≥0，scaleY 携带镜像符号）。
+  新增 `yAxisDirection=down` 图像坐标约定（+Y 向下，正旋转角为屏幕顺时针，矩阵按 `R(-θ)` 构造；
+  默认 `up` 保持原笛卡尔口径）；`invert=true` 输出逆变换并交换源/目标坐标系与单位（行列式取倒数，
+  `residual` 报告往返闭合残差）；可选 `points` 输入批量输出 `transformedPoints`/`pointCount`；
+  `sourceWidth`/`sourceHeight` 成对开启后输出 `validRegion`（轴对齐包围盒）、`validArea`、
+  `validRegionJson`（源矩形四角变换后的四边形、面积、是否镜像、方向）。行列式/条件数继续按原阈值
+  拒绝奇异与 >1e12；新增 `warnConditionNumber`（默认 10000，0 关闭）超过时输出 `near-singular-matrix`
+  软告警。诊断补充 `matrixColumnMajor2x3`、`forwardDeterminant`、`rotationSense`、布局/剪切/矩阵口径说明
+  与所有参数来源。
+  **升级注意**：新参数均有默认值，旧流程与已保存配方行为不变（默认 `components`/`up`/不取逆）；
+  但 `components` 模式下显式设置 `matrixOrder=columnMajor` 会被拒绝，`matrixMode=matrix` 下残留任何
+  分量参数/端口也会被拒绝（防止两条路径混用）；`invert=true` 时 `sourceFrame`/`targetFrame`/`unit`/
+  `determinant`/分量输出全部描述逆变换。
+- **二维/三维位姿节点与显式姿态约定（`coordinate.pose` / `coordinate.pose3D`）**：`coordinate.pose` 明确为 2D 位姿节点
+  （Pose2D，角度单位为度并规范到 (−180, 180]，由 `angleUnit` 标明），新增行优先 `rotationMatrixJson`（2×2）、
+  `homogeneousMatrixJson`（3×3，[[R,t],[0,1]]）、`poseSource` / `provenanceJson` 位姿来源记录，以及可选
+  `referencePose` 输入（同坐标系/同单位）输出 `positionError`、`positionErrorX/Y`、`angleErrorDeg`（0..180）与
+  `signedAngleErrorDeg`。新增 `coordinate.pose3D`（独立数据端口类型 `CoordinatePose3D`，与 `CoordinatePose2D`
+  区分）：平移 X/Y/Z + 姿态可由欧拉角（显式 `eulerOrder` 六种轴序 + `eulerConvention` intrinsic/extrinsic，
+  角度为度并规范到 (−180, 180]）或四元数（`qw/qx/qy/qz`，Hamilton w 在前，自动归一化并取规范符号 w≥0）给出；
+  始终同时输出规范四元数（`qw..qz`、`quaternionJson`）、按轴命名的欧拉角（`eulerXDeg/YDeg/ZDeg`）以及
+  `eulerOrder`/`eulerConvention`/`eulerComposition`（如 `R = Rz * Ry * Rx (intrinsic ZYX)`）、
+  `rotationMatrixJson`（3×3 行优先）、`homogeneousMatrixJson`（4×4 行优先）、`poseSource` / `provenanceJson` 与
+  参考位姿误差（`positionError`、`positionErrorX/Y/Z`、`angleErrorDeg` 测地角 0..180）。`match.pose3d` 同步显式
+  输出其欧拉角约定（`eulerOrder=ZYX`、`eulerConvention=intrinsic`、`eulerComposition`），不再有无标识的 RPY 约定。
+  **升级注意**：现有 `coordinate.pose` 参数与旧输出语义不变，新增端口均为附加端口，旧配方无需修改；
+  新增数据端口类型 `CoordinatePose3D` 追加在 `VisionDataType` 末尾，不改变既有枚举数值。
+
 - **统一坐标契约**：所有坐标值统一携带 `x/y/z/frame/unit/timestamp/valid/uncertainty{sigmaX,sigmaY,sigmaZ}`；
   坐标系名称、单位、原点定义、轴方向与左/右手约定由 `VisionFrameContract` 定义一次，不再靠口头约定。
   `coordinate.point` / `coordinate.point3D` / `coordinate.pose` 新增时间戳（ISO-8601 UTC）、有效性、
@@ -136,6 +731,26 @@
 
 ### 变更
 
+- **坐标节点统一异常与诊断输出（`coordinate.*`）**：所有坐标节点（含 `coordinate.transformAffine`
+  及新增的 `coordinate.pose3D`）统一输出诊断信封端口：`valid`、`found`、`errorCode`、`warningCount`、
+  `sourceFrame`、`targetFrame`、`unit`、`transformPath`、`conditionNumber`、`residual`、`diagnosticsJson`。
+  - `valid` 继承统一坐标的 `Valid`（变换节点按输入传播，`valid=false` 会被标记而不是修正）；
+    `found` 成功执行恒为 true；成功时 `errorCode=none`；`warningCount` 统计软告警
+    （`unverified-frame` / `invalid-coordinate` / `non-rigid-transform` / `handedness-changed` /
+    `provenance-incomplete` / `duplicate-edges-removed`，明细在 `diagnosticsJson.warnings`）。
+  - `sourceFrame`/`targetFrame` 为本次跨越的起止坐标系（`coordinate.frameTree` 没有单一坐标系对，故不声明/不输出这两个端口）；
+    `transformPath` 为实际路径（如 `Workpiece -> Fixture -> RobotBase`，单坐标系为坐标系名，`frameTree` 为空串）；
+    `unit` 为输出单位（`frameTree` 多条边单位不一致时为 `mixed`）；`conditionNumber` 为所用线性映射的
+    条件数（无线性映射的字面量节点为 0）；`residual` 为逆变换往返残差、三维刚体矩阵残差或坐标树反向边闭合残差（精确或不适用的节点为 0）。
+  - `diagnosticsJson` 与既有 `diagnostics` 同内容：在节点原有诊断字段之上合并上述信封字段与 `warnings` 数组；
+    **`diagnostics` 里的顶层 `valid` 现在反映实际有效性**（此前固定写 `true`），原有节点诊断字段全部保留。
+  - 失败消息统一为 `{nodeType} errorCode={code}: {原说明} {结构化失败 JSON}`，仍抛出 `InvalidOperationException`；
+    `code` 覆盖 `invalidFrame` / `unknownFrame` / `unverifiedFrame` / `frameMismatch` / `unitMismatch` /
+    `frameUnitMismatch` / `invalidUnit` / `nonFinite` / `outOfRange` / `degenerateTransform` / `illConditioned` /
+    `handednessChanged` / `implicitCoordinateGuess` / `projectivePoleCrossing` / `conflictingGraph` /
+    `noPath` / `lengthBelowMinimum` / `invalidJson` / `invalidParameter` 等，未命中时回落 `invalidInput`。
+  **升级注意**：新端口为增量输出，旧流程与已保存配方无需改动；按完整错误文本前缀或逐字匹配旧异常消息、
+  或断言 `diagnostics.valid` 恒为 `true` 的脚本/测试需同步调整。frameTree 未提供 `sourceFrame`/`targetFrame`。
 - **match.template 掩膜计分图峰值修复（`scoreMapWeighting=templateMask`）**：OpenCV 掩膜归一化相关在
   滑窗内场景方差为零的退化位置（如模板盖在纯黑背景）返回 NaN/Inf，字节缩放后成为假的 255 峰，
   `scoreMapPeakX/Y` 会指向假位置。现按滑窗方差把退化位置清零并兜底清除非有限值，峰值只来自有定义的

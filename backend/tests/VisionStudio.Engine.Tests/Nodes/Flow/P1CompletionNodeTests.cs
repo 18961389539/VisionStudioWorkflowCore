@@ -336,6 +336,57 @@ public sealed class P1CompletionNodeTests
         Assert.Contains("8-bit", depth.Message);
     }
 
+    [Fact]
+    public async Task Fuse_SupportsWeightedDiffOverflowMaskAutoConvertAndTimestampCheck()
+    {
+        using var a = Constant(16, 200);
+        using var b = Constant(16, 100);
+        using var maskMat = new Mat(16, 16, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(maskMat, new Rect(0, 0, 8, 8), Scalar.All(255), -1);
+
+        // Weighted with unnormalized weights causing overflow & mask zeroing outside ROI
+        var weighted = await Run(new ImageFuseNode(), "image.fuse",
+            Inputs(("image1", a), ("image2", b), ("mask", maskMat)),
+            """{"mode":"weighted","weightsJson":"[1.0, 1.0]","normalizeWeights":false}""");
+        using var wImg = Result(weighted);
+        Assert.Equal(255, wImg.Mat.At<byte>(2, 2)); // 200+100=300 saturated to 255
+        Assert.Equal(0, wImg.Mat.At<byte>(12, 12)); // masked out
+        Assert.Equal(256L, weighted.Outputs["overflowPixelCount"].Require<long>("overflowPixelCount"));
+        Assert.Equal(1.0, weighted.Outputs["clippedRatio"].Require<double>("clippedRatio"), 6);
+        Assert.Equal("[1,1]", weighted.Outputs["weightsJson"].Require<string>("weightsJson"));
+        Assert.True(weighted.Outputs.ContainsKey("validMask"));
+
+        // Diff mode (abs)
+        var diff = await Run(new ImageFuseNode(), "image.fuse",
+            Inputs(("image1", b), ("image2", a)), """{"mode":"diff","diffMode":"abs"}""");
+        using var dImg = Result(diff);
+        Assert.Equal(100, dImg.Mat.At<byte>(0, 0));
+
+        // AutoConvert mixed 8U 1ch + 16U 3ch
+        using var g8 = new Mat(8, 8, MatType.CV_8UC1, Scalar.All(255));
+        using var c16 = new Mat(8, 8, MatType.CV_16UC3, Scalar.All(65535));
+        var auto = await Run(new ImageFuseNode(), "image.fuse",
+            Inputs(("image1", g8), ("image2", c16)), """{"mode":"mean","depthColorPolicy":"autoConvert"}""");
+        using var autoImg = Result(auto);
+        Assert.Equal(MatType.CV_16U, autoImg.Mat.Depth());
+        Assert.Equal(3, autoImg.Mat.Channels());
+        Assert.Equal(65535, autoImg.Mat.At<Vec3w>(0, 0).Item0);
+
+        // Timestamp skew check on FrameSet
+        using var badSync = new VisionFrameSet("sync-bad", "host", 2500, false,
+            new Dictionary<string, IVisionImage>
+            {
+                ["cam-a"] = VisionImage.Own(Constant(16, 120)),
+                ["cam-b"] = VisionImage.Own(Constant(16, 140))
+            },
+            new Dictionary<string, VisionFrameSetFrameInfo>());
+        var skewErr = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new ImageFuseNode(), "image.fuse",
+                new Dictionary<string, VisionValue> { ["frameSet"] = VisionValue.FrameSet(badSync) },
+                """{"sourceMode":"frameSet","timestampPolicy":"fail","maxTimestampSkewUs":1000}"""));
+        Assert.Contains("timestampSkewExceeded", skewErr.Message);
+    }
+
     // ------------------------------------------------------------ calibration.conveyor
 
     [Fact]

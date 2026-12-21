@@ -32,7 +32,9 @@ internal static partial class JLVisionMatching
         double step,
         int requestedPyramidLevels,
         int resolvedPyramidLevels,
-        bool squaredDifference,
+        string scoringMode,
+        bool subpixel,
+        double texturePenalty,
         double minScore,
         int acceptLimit,
         double scaleMin,
@@ -52,10 +54,17 @@ internal static partial class JLVisionMatching
         var trainRange = Math.Max(Math.Abs(searchStart), Math.Abs(searchEnd));
         var angleExtent = searchEnd - searchStart;
         var metric = ignorePolarity ? "ignore_global_polarity" : "use_polarity";
+        var managedRescore = scoringMode is "sqdiff" or "ncc";
         summary["scaleSamples"] = scales.Count;
         summary["polarityMode"] = metric;
         summary["nccTrainingAngleCoverageDeg"] = trainRange * 180 / Math.PI;
-        summary["subpixel"] = true;
+        summary["subpixel"] = subpixel;
+        summary["subpixelMethod"] = subpixel ? "jlvision-find_ncc_model" : "none";
+        summary["scoringMode"] = scoringMode;
+        summary["scoreRangeMin"] = 0d;
+        summary["scoreRangeMax"] = 1d;
+        summary["scoreDirection"] = "higher-is-better";
+        summary["texturePenaltyFactor"] = texturePenalty;
         var searched = 0;
         var cacheHit = true;
         var candidateIndex = 0;
@@ -141,7 +150,7 @@ internal static partial class JLVisionMatching
                         }
                     });
                 cacheHit &= lease.Hit;
-                var numMatches = squaredDifference || acceptLimit > 1 || scales.Count > 1 || widenedSearch || angleExtent > 1e-9
+                var numMatches = managedRescore || acceptLimit > 1 || scales.Count > 1 || widenedSearch || angleExtent > 1e-9
                     ? Math.Min(100, Math.Max(acceptLimit, acceptLimit * 4))
                     : 1;
                 var model = (JlNCCModel)lease.Model;
@@ -197,7 +206,7 @@ internal static partial class JLVisionMatching
                 }
                 summary["nccNativeOverlap"] = nativeOverlap;
                 summary["nccOverlapPolicy"] = overlapPolicy;
-                matchingScene.FindNccModel(model, searchStart, angleExtent, squaredDifference ? .001 : minScore, numMatches, nativeOverlap, "true", 0,
+                matchingScene.FindNccModel(model, searchStart, angleExtent, managedRescore ? .001 : minScore, numMatches, nativeOverlap, subpixel ? "true" : "false", 0,
                     out var rows, out var cols, out var angles, out var scores);
                 using (rows)
                 using (cols)
@@ -208,9 +217,13 @@ internal static partial class JLVisionMatching
                     {
                         var angle = angles[index].D;
                         if (angle < searchStart - 1e-9 || angle > searchEnd + 1e-9) continue;
-                        var candidateScore = squaredDifference
-                            ? Ssd(matchingScene, modelImage, cols[index].D, rows[index].D, angle, modelOriginX, modelOriginY)
-                            : scores[index].D;
+                        var candidateScore = scoringMode switch
+                        {
+                            "sqdiff" => Ssd(matchingScene, modelImage, cols[index].D, rows[index].D, angle, modelOriginX, modelOriginY),
+                            "ncc" => NormalizedCorrelation(matchingScene, modelImage, cols[index].D, rows[index].D, angle, modelOriginX, modelOriginY),
+                            _ => Math.Clamp(scores[index].D, 0, 1)
+                        };
+                        candidateScore = Math.Clamp(candidateScore * texturePenalty, 0, 1);
                         rawCandidateCount++;
                         if (candidateScore > peakScore) peakScore = candidateScore;
                         matchedCandidates.Add(new(cols[index].D, rows[index].D, angle, scale, scale, candidateScore,
@@ -251,7 +264,7 @@ internal static partial class JLVisionMatching
     private static Mat BuildNccScoreMap(
         Mat scoreScene,
         Mat templateBuffer,
-        bool squaredDifference,
+        string scoringMode,
         int offsetX,
         int offsetY,
         int fullWidth,
@@ -298,7 +311,12 @@ internal static partial class JLVisionMatching
             if (probe.Width > scoreScene.Width || probe.Height > scoreScene.Height)
                 throw new InvalidOperationException("Template is larger than the score-map search window.");
             using var result = new Mat();
-            var mode = squaredDifference ? TemplateMatchModes.SqDiffNormed : TemplateMatchModes.CCoeffNormed;
+            var mode = scoringMode switch
+            {
+                "sqdiff" => TemplateMatchModes.SqDiffNormed,
+                "ncc" => TemplateMatchModes.CCorrNormed,
+                _ => TemplateMatchModes.CCoeffNormed
+            };
             if (probeMask is not null)
             {
                 Cv2.MatchTemplate(scoreScene, probe, result, mode, probeMask);
@@ -306,7 +324,7 @@ internal static partial class JLVisionMatching
             }
             else
                 Cv2.MatchTemplate(scoreScene, probe, result, mode);
-            if (squaredDifference)
+            if (scoringMode == "sqdiff")
                 Cv2.Subtract(Scalar.All(1), result, result);
             using var scaled = new Mat();
             result.ConvertTo(scaled, MatType.CV_8UC1, 255);
@@ -386,14 +404,14 @@ internal static partial class JLVisionMatching
     private static Mat BuildUnitScaleNccScoreMap(
         Mat scoreScene,
         Mat templateBuffer,
-        bool squaredDifference,
+        string scoringMode,
         int offsetX,
         int offsetY,
         int fullWidth,
         int fullHeight,
         VisionRoi? ignoreRoi,
         CancellationToken token)
-        => BuildNccScoreMap(scoreScene, templateBuffer, squaredDifference, offsetX, offsetY, fullWidth, fullHeight,
+        => BuildNccScoreMap(scoreScene, templateBuffer, scoringMode, offsetX, offsetY, fullWidth, fullHeight,
             ignoreRoi, softIgnore: false, ignoreSoftWeight: 0, ignoreFeatherPx: 0, templateAngleDeg: 0,
             templateRoi: null, useTemplateMask: false, token);
 
@@ -510,10 +528,10 @@ internal static partial class JLVisionMatching
 
     private static string Key(Mat template, bool shape, double range, double step, double x, double y, int levels = 0,
         double scaleMin = 1, double scaleMax = 1, double scaleStep = 0, bool ignorePolarity = false, int minContrast = 5,
-        double scaleXMin = 1, double scaleXMax = 1, double scaleYMin = 1, double scaleYMax = 1, string clutterConfig = "")
+        double scaleXMin = 1, double scaleXMax = 1, double scaleYMin = 1, double scaleYMax = 1, string clutterConfig = "", string polarityMode = "positive")
     {
         var fingerprint = TemplateFingerprints.GetValue(template, static mat => ContentFingerprint(mat));
-        return FormattableString.Invariant($"{shape}:{template.Width}:{template.Height}:{template.Type()}:{range:R}:{step:R}:{x:R}:{y:R}:{levels}:{scaleMin:R}:{scaleMax:R}:{scaleStep:R}:{scaleXMin:R}:{scaleXMax:R}:{scaleYMin:R}:{scaleYMax:R}:{ignorePolarity}:{minContrast}:{clutterConfig}:{fingerprint}");
+        return FormattableString.Invariant($"{shape}:{template.Width}:{template.Height}:{template.Type()}:{range:R}:{step:R}:{x:R}:{y:R}:{levels}:{scaleMin:R}:{scaleMax:R}:{scaleStep:R}:{scaleXMin:R}:{scaleXMax:R}:{scaleYMin:R}:{scaleYMax:R}:{ignorePolarity}:{polarityMode}:{minContrast}:{clutterConfig}:{fingerprint}");
     }
 
     private static string ContentFingerprint(Mat template)

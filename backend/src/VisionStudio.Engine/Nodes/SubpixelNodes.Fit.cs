@@ -54,6 +54,11 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
         if (maxAxisRatio <= 0 && legacyEccentricity > 0)
             maxAxisRatio = legacyEccentricity >= 1 ? 100000 : 1 / Math.Sqrt(1 - legacyEccentricity * legacyEccentricity);
         var minPointSpan = Gate(node, "minPointSpan", 0, 100000);
+        // 退化椭圆检测：超过该轴比视为近退化并拒绝（保留几何供复核）；0 关闭。默认 10000 只拦截极端压扁的伪椭圆。
+        var degenerateAxisRatio = Gate(node, "degenerateAxisRatio", 0, 10_000_000);
+        if (degenerateAxisRatio is > 0 and < 1)
+            throw new InvalidOperationException("measure.fitEllipse degenerateAxisRatio must be 0 (off) or >= 1.");
+        var maxEstimatedTiltDeg = Gate(node, "maxEstimatedTiltDeg", 0, 90);
         var minInlierRatio = node.GetDouble("minInlierRatio", 0.5);
         if (!double.IsFinite(minInlierRatio) || minInlierRatio is <= 0 or > 1)
             throw new InvalidOperationException("measure.fitEllipse minInlierRatio must be within (0,1].");
@@ -93,30 +98,94 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
         var rmsError = residuals.Count == 0 || !fit.Fitted ? 0 : Math.Sqrt(residuals.Sum(value => value * value) / residuals.Count);
         var maxRadialError = residuals.Count == 0 || !fit.Fitted ? 0 : residuals.Max();
 
+        var angleConvention = "image-y-down; angleDeg measured from +X toward +Y (clockwise on screen) along the major axis, normalized to [0,180)";
+        var angleDirection = "cw-positive-on-screen";
+        var minorMajorRatio = width > 1e-12 ? height / width : 0d;
         var rmsPassed = maxRms <= 0 || rmsError <= maxRms;
         var radialPassed = maxRadial <= 0 || maxRadialError <= maxRadial;
         var coveragePassed = minCoverage <= 0 || arc.CoverageDeg + 1e-9 >= minCoverage;
         var gapPassed = maxGap <= 0 || arc.MaxAngularGapDeg <= maxGap + 1e-9;
+        var coverageSufficient = coveragePassed && gapPassed;
+        var coverageReason = !fit.Fitted ? "not-fitted"
+            : !coveragePassed ? "coverage-below-min"
+            : !gapPassed ? "max-angular-gap-exceeded" : "ok";
         var majorPassed = minMajorAxis <= 0 || width + 1e-9 >= minMajorAxis;
         var minorPassed = minMinorAxis <= 0 || height + 1e-9 >= minMinorAxis;
         var ratioPassed = minAxisRatio <= 0 || axisRatio + 1e-9 >= minAxisRatio;
         var maxRatioPassed = maxAxisRatio <= 0 || axisRatio <= maxAxisRatio + 1e-9;
+        var axisRatioPassed = ratioPassed && maxRatioPassed;
+        var degenerateExceeded = fit.Fitted && degenerateAxisRatio > 0 && axisRatio > degenerateAxisRatio + 1e-9;
+        var isDegenerate = degenerateExceeded || (!fit.Fitted &&
+            fit.Reason is "axis-degenerate" or "near-collinear" or "ill-conditioned" or "non-finite-result");
+        var degenerateReason = !isDegenerate ? "none" : fit.Fitted ? "extreme-axis-ratio" : fit.Reason;
+        var estimatedTiltDeg = fit.Fitted && minorMajorRatio > 0
+            ? Math.Acos(Math.Clamp(minorMajorRatio, 0, 1)) * 180 / Math.PI : 0d;
+        var perspectiveDistortionRatio = fit.Fitted ? Math.Clamp(1 - minorMajorRatio, 0, 1) : 0d;
+        var perspectiveSeverity = !fit.Fitted ? "unknown"
+            : estimatedTiltDeg < 15 ? "none"
+            : estimatedTiltDeg < 35 ? "mild"
+            : estimatedTiltDeg < 55 ? "moderate" : "strong";
+        var perspectiveDistortionSuspected = fit.Fitted && !fit.IsNearCircle && estimatedTiltDeg >= 15;
+        var tiltAnglePassed = maxEstimatedTiltDeg <= 0 || !fit.Fitted || estimatedTiltDeg <= maxEstimatedTiltDeg + 1e-9;
         var gatesEnabled = maxRms > 0 || maxRadial > 0 || minCoverage > 0 || maxGap > 0 || minMajorAxis > 0 ||
-                           minMinorAxis > 0 || minAxisRatio > 0 || maxAxisRatio > 0;
-        var gateFound = rmsPassed && radialPassed && coveragePassed && gapPassed && majorPassed && minorPassed && ratioPassed && maxRatioPassed;
+                           minMinorAxis > 0 || minAxisRatio > 0 || maxAxisRatio > 0 ||
+                           degenerateExceeded || maxEstimatedTiltDeg > 0;
+        var gateFound = rmsPassed && radialPassed && coveragePassed && gapPassed && majorPassed && minorPassed &&
+                        axisRatioPassed && !degenerateExceeded && tiltAnglePassed;
         var found = fit.Fitted && gateFound;
         var reason = !fit.Fitted ? fit.Reason
+            : degenerateExceeded ? "degenerate-ellipse"
             : !rmsPassed ? "rms-exceeded"
             : !radialPassed ? "radial-error-exceeded"
             : !coveragePassed ? "insufficient-coverage"
             : !gapPassed ? "max-angular-gap-exceeded"
             : !majorPassed ? "major-axis-below-minimum"
             : !minorPassed ? "minor-axis-below-minimum"
-            : !ratioPassed || !maxRatioPassed ? "axis-ratio-out-of-range" : "ok";
+            : !axisRatioPassed ? "axis-ratio-out-of-range"
+            : !tiltAnglePassed ? "tilt-angle-exceeded" : "ok";
         var evaluationState = !fit.Fitted || gatesEnabled ? (found ? "pass" : "fail") : "not-evaluated";
         var inlierIndices = Enumerable.Range(0, residuals.Count).Where(i => fit.InlierMask[i]).ToArray();
         var outlierIndices = Enumerable.Range(0, residuals.Count).Where(i => !fit.InlierMask[i]).ToArray();
         var uncertainty = fit.Uncertainty ?? new EllipseUncertainty(0, 0, 0, 0, 90, "unavailable", "[[0,0],[0,0]]", "[[0,0],[0,0]]", 0);
+        var centerUncertaintyPx = Math.Sqrt(uncertainty.CenterStdDevX * uncertainty.CenterStdDevX +
+                                            uncertainty.CenterStdDevY * uncertainty.CenterStdDevY);
+        var angleRadians = angle * Math.PI / 180;
+        var majorAxisUnitX = Math.Cos(angleRadians);
+        var majorAxisUnitY = Math.Sin(angleRadians);
+        var majorAxisStart = new VisionPoint2D(geometry.CenterX - majorAxisUnitX * geometry.SemiMajor,
+            geometry.CenterY - majorAxisUnitY * geometry.SemiMajor);
+        var majorAxisEnd = new VisionPoint2D(geometry.CenterX + majorAxisUnitX * geometry.SemiMajor,
+            geometry.CenterY + majorAxisUnitY * geometry.SemiMajor);
+        var residualsJson = fit.Fitted
+            ? JsonSerializer.Serialize(residuals.Select(value => Math.Round(value, 6)).ToArray())
+            : "[]";
+        var meanResidual = fit.Fitted && residuals.Count > 0 ? residuals.Average() : 0d;
+        var inlierResiduals = fit.Fitted ? inlierIndices.Select(index => residuals[index]).ToArray() : [];
+        var inlierResidualRms = inlierResiduals.Length > 0
+            ? Math.Sqrt(inlierResiduals.Sum(value => value * value) / inlierResiduals.Length) : 0d;
+        var inlierResidualMax = inlierResiduals.Length > 0 ? inlierResiduals.Max() : 0d;
+        var outlierThresholdUsed = fit.Fitted ? fit.OutlierThresholdUsed : outlierThreshold;
+        var outlierThresholdSource = outlierThreshold > 0 ? "parameter" : fit.Fitted ? "auto" : "none";
+        var perspectiveDiagnosticsJson = JsonSerializer.Serialize(new
+        {
+            model = "orthographic-tilt-approximation",
+            fitted = fit.Fitted,
+            axisRatio = Math.Round(axisRatio, 6),
+            minorMajorRatio = Math.Round(minorMajorRatio, 6),
+            foreshorteningRatio = Math.Round(minorMajorRatio, 6),
+            estimatedTiltDeg = Math.Round(estimatedTiltDeg, 4),
+            perspectiveDistortionRatio = Math.Round(perspectiveDistortionRatio, 6),
+            severity = perspectiveSeverity,
+            suspected = perspectiveDistortionSuspected,
+            angleDeg = Math.Round(angle, 4),
+            angleConvention,
+            majorAxis = Math.Round(width, 6),
+            minorAxis = Math.Round(height, 6),
+            center = new { x = Math.Round(geometry.CenterX, 6), y = Math.Round(geometry.CenterY, 6) },
+            assumptions = "A single 2D ellipse cannot separate a true ellipse from a tilted/perspective-projected circle; tilt is the orthographic estimate acos(minor/major). Use calibrated pose or multi-view for metric 3D interpretation.",
+            gateMaxEstimatedTiltDeg = maxEstimatedTiltDeg,
+            tiltAnglePassed
+        });
 
         var overlays = BuildOverlays(contour.Points, rectangle, ellipse, arc, fit.InlierMask, uncertainty,
             showOverlays, fit.IsNearCircle);
@@ -125,21 +194,34 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
             ("selectionMetric", "contour-area"), ("pointCount", contour.Points.Count),
             ("fitMethod", fit.MethodUsed), ("loss", loss), ("maxIterations", iterations),
             ("ransacIterations", fit.RansacIterations), ("refinementIterations", fit.RefinementIterations),
-            ("outlierThreshold", outlierThreshold), ("minInlierCount", minInlierCount), ("minInlierRatio", minInlierRatio),
+            ("outlierThreshold", outlierThreshold), ("outlierThresholdUsed", outlierThresholdUsed),
+            ("outlierThresholdSource", outlierThresholdSource),
+            ("minInlierCount", minInlierCount), ("minInlierRatio", minInlierRatio),
             ("weightSource", weightSource), ("duplicateCount", fit.DuplicateCount), ("uniquePointCount", fit.UniquePointCount),
             ("dataSpan", fit.DataSpan), ("inlierCount", inlierIndices.Length), ("outlierCount", outlierIndices.Length),
             ("center", $"{geometry.CenterX:0.###},{geometry.CenterY:0.###}"),
-            ("width", width), ("height", height), ("angleDeg", angle), ("angleMod180", angleMod180),
-            ("axisRatio", axisRatio), ("rmsError", rmsError), ("maxRadialError", maxRadialError),
+            ("width", width), ("height", height), ("majorAxis", width), ("minorAxis", height),
+            ("angleDeg", angle), ("angleMod180", angleMod180),
+            ("angleConvention", angleConvention), ("angleDirection", angleDirection),
+            ("majorAxisUnitX", majorAxisUnitX), ("majorAxisUnitY", majorAxisUnitY),
+            ("axisRatio", axisRatio), ("minorMajorRatio", minorMajorRatio), ("axisRatioPassed", axisRatioPassed),
+            ("degenerateAxisRatio", degenerateAxisRatio), ("isDegenerate", isDegenerate), ("degenerateReason", degenerateReason),
+            ("rmsError", rmsError), ("maxRadialError", maxRadialError), ("meanResidual", meanResidual),
+            ("inlierResidualRms", inlierResidualRms), ("inlierResidualMax", inlierResidualMax),
             ("residualDefinition", "newton-nearest-ellipse-distance"),
             ("maxRmsError", maxRms), ("maxRadialErrorLimit", maxRadial),
             ("coverageDeg", arc.CoverageDeg), ("maxAngularGapDeg", arc.MaxAngularGapDeg),
+            ("coverageSufficient", coverageSufficient), ("coverageReason", coverageReason),
+            ("estimatedTiltDeg", estimatedTiltDeg), ("perspectiveDistortionRatio", perspectiveDistortionRatio),
+            ("perspectiveSeverity", perspectiveSeverity), ("perspectiveDistortionSuspected", perspectiveDistortionSuspected),
+            ("maxEstimatedTiltDeg", maxEstimatedTiltDeg), ("tiltAnglePassed", tiltAnglePassed),
             ("startAngleDeg", arc.StartAngleDeg), ("endAngleDeg", arc.EndAngleDeg), ("arcDirection", arc.ArcDirection),
             ("minCoverageDeg", minCoverage), ("maxAngularGapDegLimit", maxGap),
             ("coveragePassed", coveragePassed), ("gapPassed", gapPassed),
             ("isNearCircle", fit.IsNearCircle), ("angleValid", fit.AngleValid), ("shape", fit.Shape),
             ("nearCircleMinorRatio", nearCircleMinorRatio), ("angleUncertainty", uncertainty.AngleUncertainty),
             ("centerStdDevX", uncertainty.CenterStdDevX), ("centerStdDevY", uncertainty.CenterStdDevY),
+            ("centerUncertaintyPx", centerUncertaintyPx),
             ("majorAxisStdDev", uncertainty.MajorAxisStdDev), ("minorAxisStdDev", uncertainty.MinorAxisStdDev),
             ("angleStdDev", uncertainty.AngleStdDev), ("confidence", uncertainty.Confidence),
             ("centerCovariance", uncertainty.CenterCovariance), ("axisCovariance", uncertainty.AxisCovariance),
@@ -151,17 +233,45 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
             ["contours"] = VisionValue.Contours(contours),
             ["rectangle"] = VisionValue.Rectangle(rectangle),
             ["center"] = VisionValue.Point(new VisionPoint2D(geometry.CenterX, geometry.CenterY)),
+            ["centerX"] = VisionValue.Double(geometry.CenterX),
+            ["centerY"] = VisionValue.Double(geometry.CenterY),
             ["pose"] = VisionValue.Pose(new VisionPose2D(geometry.CenterX, geometry.CenterY, angle)),
             ["width"] = VisionValue.Double(width),
             ["height"] = VisionValue.Double(height),
+            ["majorAxis"] = VisionValue.Double(width),
+            ["minorAxis"] = VisionValue.Double(height),
             ["angle"] = VisionValue.Double(angle),
             ["angleMod180"] = VisionValue.Double(angleMod180),
+            ["angleConvention"] = VisionValue.String(angleConvention),
+            ["angleDirection"] = VisionValue.String(angleDirection),
+            ["majorAxisUnitX"] = VisionValue.Double(majorAxisUnitX),
+            ["majorAxisUnitY"] = VisionValue.Double(majorAxisUnitY),
+            ["majorAxisStart"] = VisionValue.Point(majorAxisStart),
+            ["majorAxisEnd"] = VisionValue.Point(majorAxisEnd),
             ["semiMajor"] = VisionValue.Double(geometry.SemiMajor),
             ["semiMinor"] = VisionValue.Double(geometry.SemiMinor),
             ["axisPolarityKnown"] = VisionValue.Boolean(false),
             ["axisRatio"] = VisionValue.Double(axisRatio),
+            ["minorMajorRatio"] = VisionValue.Double(minorMajorRatio),
+            ["axisRatioPassed"] = VisionValue.Boolean(axisRatioPassed),
+            ["isDegenerate"] = VisionValue.Boolean(isDegenerate),
+            ["degenerateReason"] = VisionValue.String(degenerateReason),
             ["rmsError"] = VisionValue.Double(rmsError),
             ["maxRadialError"] = VisionValue.Double(maxRadialError),
+            ["meanResidual"] = VisionValue.Double(meanResidual),
+            ["inlierResidualRms"] = VisionValue.Double(inlierResidualRms),
+            ["inlierResidualMax"] = VisionValue.Double(inlierResidualMax),
+            ["residualsJson"] = VisionValue.String(residualsJson),
+            ["outlierThresholdUsed"] = VisionValue.Double(outlierThresholdUsed),
+            ["outlierThresholdSource"] = VisionValue.String(outlierThresholdSource),
+            ["coverageSufficient"] = VisionValue.Boolean(coverageSufficient),
+            ["coverageReason"] = VisionValue.String(coverageReason),
+            ["estimatedTiltDeg"] = VisionValue.Double(estimatedTiltDeg),
+            ["perspectiveDistortionRatio"] = VisionValue.Double(perspectiveDistortionRatio),
+            ["perspectiveSeverity"] = VisionValue.String(perspectiveSeverity),
+            ["perspectiveDistortionSuspected"] = VisionValue.Boolean(perspectiveDistortionSuspected),
+            ["tiltAnglePassed"] = VisionValue.Boolean(tiltAnglePassed),
+            ["perspectiveDiagnosticsJson"] = VisionValue.String(perspectiveDiagnosticsJson),
             ["angleCoverageDeg"] = VisionValue.Double(arc.CoverageDeg),
             ["coverageDeg"] = VisionValue.Double(arc.CoverageDeg),
             ["startAngleDeg"] = VisionValue.Double(arc.StartAngleDeg),
@@ -181,6 +291,7 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
             ["angleUncertainty"] = VisionValue.String(uncertainty.AngleUncertainty),
             ["centerStdDevX"] = VisionValue.Double(uncertainty.CenterStdDevX),
             ["centerStdDevY"] = VisionValue.Double(uncertainty.CenterStdDevY),
+            ["centerUncertaintyPx"] = VisionValue.Double(centerUncertaintyPx),
             ["majorAxisStdDev"] = VisionValue.Double(uncertainty.MajorAxisStdDev),
             ["minorAxisStdDev"] = VisionValue.Double(uncertainty.MinorAxisStdDev),
             ["angleStdDev"] = VisionValue.Double(uncertainty.AngleStdDev),
@@ -210,10 +321,21 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
             ["selectedIndex"] = selectedIndex, ["selectBy"] = selectBy, ["selectionMetric"] = "contour-area",
             ["candidateCount"] = contours.Count, ["center"] = $"{geometry.CenterX:0.###},{geometry.CenterY:0.###}",
             ["width"] = Math.Round(width, 3), ["height"] = Math.Round(height, 3),
+            ["majorAxis"] = Math.Round(width, 3), ["minorAxis"] = Math.Round(height, 3),
             ["angleDeg"] = Math.Round(angle, 3), ["angleMod180"] = Math.Round(angleMod180, 3),
-            ["axisRatio"] = Math.Round(axisRatio, 4), ["rmsError"] = Math.Round(rmsError, 4),
-            ["maxRadialError"] = Math.Round(maxRadialError, 4), ["coverageDeg"] = Math.Round(arc.CoverageDeg, 3),
+            ["angleDirection"] = angleDirection,
+            ["axisRatio"] = Math.Round(axisRatio, 4), ["axisRatioPassed"] = axisRatioPassed,
+            ["isDegenerate"] = isDegenerate, ["degenerateReason"] = degenerateReason,
+            ["rmsError"] = Math.Round(rmsError, 4), ["maxRadialError"] = Math.Round(maxRadialError, 4),
+            ["inlierResidualRms"] = Math.Round(inlierResidualRms, 6),
+            ["outlierThresholdUsed"] = Math.Round(outlierThresholdUsed, 6),
+            ["coverageDeg"] = Math.Round(arc.CoverageDeg, 3),
             ["maxAngularGapDeg"] = Math.Round(arc.MaxAngularGapDeg, 3),
+            ["coverageSufficient"] = coverageSufficient, ["coverageReason"] = coverageReason,
+            ["estimatedTiltDeg"] = Math.Round(estimatedTiltDeg, 4),
+            ["perspectiveSeverity"] = perspectiveSeverity,
+            ["perspectiveDistortionSuspected"] = perspectiveDistortionSuspected,
+            ["centerUncertaintyPx"] = Math.Round(centerUncertaintyPx, 6),
             ["isNearCircle"] = fit.IsNearCircle, ["angleValid"] = fit.AngleValid,
             ["inlierCount"] = inlierIndices.Length, ["outlierCount"] = outlierIndices.Length,
             ["confidence"] = Math.Round(uncertainty.Confidence, 4),

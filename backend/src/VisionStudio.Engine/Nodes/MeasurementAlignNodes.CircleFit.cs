@@ -55,6 +55,47 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
         if (!double.IsFinite(tolerance) || tolerance is <= 0 or > 1)
             throw new InvalidOperationException("measure.fitCircleFixedRadius tolerancePx must be within (0, 1].");
 
+        // 固定半径误差范围：maxAllowedRadialError 管外侧（too far），minAllowedRadialError 管内侧（too close）；
+        // minAllowedRadialError=0 沿用旧语义，与 maxAllowedRadialError 对称。
+        var minAllowedRadialError = node.GetDouble("minAllowedRadialError", 0);
+        if (!double.IsFinite(minAllowedRadialError) || minAllowedRadialError is < 0 or > 1_000_000)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius minAllowedRadialError must be within 0..1000000 (0 disables/uses maxAllowedRadialError).");
+
+        var outlierMethod = (node.GetString("outlierMethod", "none") ?? "none").Trim().ToLowerInvariant();
+        if (outlierMethod is not ("none" or "ransac"))
+            throw new InvalidOperationException("measure.fitCircleFixedRadius outlierMethod must be none or ransac.");
+        var ransacThresholdPx = node.GetDouble("ransacThresholdPx", 1.0);
+        if (outlierMethod == "ransac" && (!double.IsFinite(ransacThresholdPx) || ransacThresholdPx is <= 0 or > 1_000_000))
+            throw new InvalidOperationException("measure.fitCircleFixedRadius ransacThresholdPx must be finite within (0, 1000000].");
+        var ransacIterations = node.GetInt("ransacIterations", 200);
+        if (ransacIterations is < 1 or > 100_000)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius ransacIterations must be within 1..100000.");
+        var ransacConfidence = node.GetDouble("ransacConfidence", 0.99);
+        if (!double.IsFinite(ransacConfidence) || ransacConfidence is <= 0 or >= 1)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius ransacConfidence must be within (0, 1).");
+        var minInlierCount = node.GetInt("minInlierCount", 3);
+        if (minInlierCount is < 3 or > 1_000_000)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius minInlierCount must be within 3..1000000.");
+        var randomSeed = node.GetInt("randomSeed", 0);
+        if (randomSeed < 0)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius randomSeed must be >= 0.");
+        var centerPriorWeight = node.GetDouble("centerPriorWeight", 0);
+        if (!double.IsFinite(centerPriorWeight) || centerPriorWeight is < 0 or > 1_000_000)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius centerPriorWeight must be within 0..1000000 (0 disables).");
+        var radiusDeviationWarningRatio = node.GetDouble("radiusDeviationWarningRatio", 0.02);
+        if (!double.IsFinite(radiusDeviationWarningRatio) || radiusDeviationWarningRatio is < 0 or > 1)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius radiusDeviationWarningRatio must be within 0..1.");
+
+        VisionPoint2D? centerPrior = null;
+        if (context.TryGetValue("centerPrior", out var centerPriorValue))
+        {
+            centerPrior = centerPriorValue.Require<VisionPoint2D>("centerPrior");
+            if (!double.IsFinite(centerPrior.Value.X) || !double.IsFinite(centerPrior.Value.Y))
+                throw new InvalidOperationException("measure.fitCircleFixedRadius centerPrior must be finite.");
+        }
+        if (centerPriorWeight > 0 && centerPrior is null)
+            throw new InvalidOperationException("measure.fitCircleFixedRadius centerPriorWeight > 0 requires the centerPrior input port.");
+
         if (points.Count < 3)
         {
             timer.Stop();
@@ -88,7 +129,15 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
             result = CircleFitting.FitFixedRadius(fitPoints, radius, new CircleFitting.FixedRadiusFitOptions
             {
                 MaxIterations = maxIterations,
-                TolerancePx = tolerance
+                TolerancePx = tolerance,
+                OutlierMethod = outlierMethod,
+                RansacThresholdPx = ransacThresholdPx,
+                RansacIterations = ransacIterations,
+                RansacConfidence = ransacConfidence,
+                MinInlierCount = minInlierCount,
+                RandomSeed = randomSeed,
+                CenterPrior = centerPrior,
+                CenterPriorWeight = centerPriorWeight
             }, cancellationToken);
         }
         catch (InvalidOperationException ex)
@@ -99,14 +148,18 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
 
         var circle = result.Circle;
         var residuals = result.SignedResiduals;
+        var outerRadialLimit = maxRadial;
+        var innerRadialLimit = minAllowedRadialError > 0 ? minAllowedRadialError : maxRadial;
         var tooCloseCount = 0;
         var tooFarCount = 0;
-        if (maxRadial > 0)
+        if (innerRadialLimit > 0 || outerRadialLimit > 0)
         {
-            foreach (var signed in residuals)
+            for (var i = 0; i < residuals.Length; i++)
             {
-                if (signed < -maxRadial) tooCloseCount++;
-                else if (signed > maxRadial) tooFarCount++;
+                if (result.InlierMask is { } mask && i < mask.Length && !mask[i]) continue;
+                var signed = residuals[i];
+                if (innerRadialLimit > 0 && signed < -innerRadialLimit) tooCloseCount++;
+                else if (outerRadialLimit > 0 && signed > outerRadialLimit) tooFarCount++;
             }
         }
         var halfSweepRad = Math.Max(1e-9, result.AngleCoverageDeg / 2 * Math.PI / 180);
@@ -116,8 +169,9 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
         var angularGapOk = maxAngularGapLimit <= 0 || result.MaxAngularGapDeg + 1e-9 <= maxAngularGapLimit;
         var observabilityOk = maxCenterUncertainty <= 0 || centerUncertaintyPx <= maxCenterUncertainty;
         var rmsPassed = maxRms <= 0 || result.RmsError <= maxRms + 1e-12;
-        var radialPassed = maxRadial <= 0 || tooCloseCount == 0 && tooFarCount == 0;
-        var gatesEnabled = maxRms > 0 || maxRadial > 0 || minArcCoverage > 0 || maxAngularGapLimit > 0 || maxCenterUncertainty > 0;
+        var radialPassed = (innerRadialLimit <= 0 || tooCloseCount == 0) && (outerRadialLimit <= 0 || tooFarCount == 0);
+        var gatesEnabled = maxRms > 0 || maxRadial > 0 || minAllowedRadialError > 0
+            || minArcCoverage > 0 || maxAngularGapLimit > 0 || maxCenterUncertainty > 0;
         var withinTolerance = rmsPassed && radialPassed && arcCoverageOk && angularGapOk && observabilityOk;
         // 未收敛的圆心只是迭代历史最优，不能参与判定；收敛后才看公差。
         var fitFound = result.Converged;
@@ -140,6 +194,71 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
         var fittedFreeRadius = result.FittedFreeRadius ?? 0;
         var fixedRadiusDeviation = result.FixedRadiusDeviation ?? 0;
         var radiusConsistency = result.RadiusConsistency ?? 0;
+        var activePointCount = result.InlierCount + result.OutlierCount;
+        var inlierRatio = activePointCount > 0 ? result.InlierCount / (double)activePointCount : 0d;
+        var radiusDeviation = result.FixedRadiusDeviation ?? result.MeanSignedError;
+        var radiusDeviationSource = result.FixedRadiusDeviation.HasValue ? "free-fit" : "mean-radial-residual";
+        var radiusDeviationPct = radius > 1e-12 ? radiusDeviation / radius * 100d : 0d;
+
+        var warnings = new List<Dictionary<string, object?>>();
+        if (result.FittedFreeRadius.HasValue && result.FixedRadiusDeviation is { } fixedDeviation)
+        {
+            var freeRms = result.FreeRmsError ?? result.RmsError;
+            var warnThreshold = Math.Max(3d * freeRms, radiusDeviationWarningRatio * radius);
+            if (Math.Abs(fixedDeviation) > warnThreshold + 1e-9)
+            {
+                warnings.Add(new Dictionary<string, object?>
+                {
+                    ["code"] = "fixed-radius-deviates-from-fit",
+                    ["message"] = "Fixed radius deviates from the free-fit radius well beyond residual noise; verify the known radius.",
+                    ["fixedRadius"] = radius,
+                    ["fittedFreeRadius"] = Math.Round(fittedFreeRadius, 6),
+                    ["deviation"] = Math.Round(fixedDeviation, 6),
+                    ["threshold"] = Math.Round(warnThreshold, 6)
+                });
+            }
+        }
+        if (result.RadiusSystematicError)
+        {
+            warnings.Add(new Dictionary<string, object?>
+            {
+                ["code"] = "radius-systematic-bias",
+                ["message"] = "Radial residuals show a systematic bias against the fixed radius (points tend to one side).",
+                ["meanSignedError"] = Math.Round(result.MeanSignedError, 6),
+                ["stdError"] = Math.Round(result.RadiusBiasStdError, 6)
+            });
+        }
+        if (outlierMethod == "ransac" && activePointCount > 0 && result.OutlierCount / (double)activePointCount > 0.3)
+        {
+            warnings.Add(new Dictionary<string, object?>
+            {
+                ["code"] = "high-outlier-ratio",
+                ["message"] = "More than 30% of weighted points were rejected as outliers; verify the fixed radius and input points.",
+                ["inlierCount"] = result.InlierCount,
+                ["outlierCount"] = result.OutlierCount,
+                ["outlierRatio"] = Math.Round(result.OutlierCount / (double)activePointCount, 6)
+            });
+        }
+        var radiusWarning = warnings.Count > 0;
+        var warningsJson = JsonSerializer.Serialize(warnings);
+        var centerResidualsJson = JsonSerializer.Serialize(Enumerable.Range(0, points.Count).Select(i =>
+        {
+            var dx = points[i].X - circle.X;
+            var dy = points[i].Y - circle.Y;
+            var distance = Math.Sqrt(dx * dx + dy * dy);
+            var radial = residuals[i];
+            var unit = distance > 1e-12 ? radial / distance : 0d;
+            return new
+            {
+                index = i,
+                x = Math.Round(points[i].X, 6),
+                y = Math.Round(points[i].Y, 6),
+                radial = Math.Round(radial, 6),
+                residualX = Math.Round(dx * unit, 6),
+                residualY = Math.Round(dy * unit, 6),
+                inlier = result.InlierMask is null || i >= result.InlierMask.Length || result.InlierMask[i]
+            };
+        }));
         timer.Stop();
 
         var diagnostics = CoordinateValidation.Diagnostics(
@@ -148,10 +267,24 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
             ("rmsError", result.RmsError), ("maxError", result.MaxError), ("pointCount", points.Count),
             ("iterations", result.Iterations), ("converged", result.Converged), ("withinTolerance", withinTolerance),
             ("maxRmsError", maxRms), ("maxAllowedRadialError", maxRadial),
+            ("minAllowedRadialError", minAllowedRadialError),
+            ("innerRadialLimit", innerRadialLimit), ("outerRadialLimit", outerRadialLimit),
             ("tooCloseCount", tooCloseCount), ("tooFarCount", tooFarCount),
             ("minSignedError", result.MinSignedError), ("maxSignedError", result.MaxSignedError),
             ("radiusBias", result.MeanSignedError), ("radiusBiasStdError", result.RadiusBiasStdError),
             ("radiusSystematicError", result.RadiusSystematicError),
+            ("radiusDeviation", radiusDeviation), ("radiusDeviationPct", radiusDeviationPct),
+            ("radiusDeviationSource", radiusDeviationSource),
+            ("radiusUncertainty", result.RadiusUncertainty), ("radiusUncertaintySource", result.RadiusUncertaintySource),
+            ("freeRadiusStdDev", result.FreeRadiusStdDev), ("freeRmsError", result.FreeRmsError),
+            ("outlierMethod", outlierMethod), ("inlierCount", result.InlierCount), ("outlierCount", result.OutlierCount),
+            ("inlierRatio", inlierRatio), ("ransacIterations", result.RansacIterations),
+            ("ransacThresholdPx", ransacThresholdPx), ("ransacConfidence", ransacConfidence), ("minInlierCount", minInlierCount),
+            ("centerPriorApplied", result.CenterPriorApplied), ("centerPriorPullPx", result.CenterPriorPullPx),
+            ("centerPriorWeight", result.CenterPriorWeight),
+            ("centerResidualRms", result.RmsError), ("centerResidualMax", result.MaxError),
+            ("radiusWarning", radiusWarning), ("warningCount", warnings.Count), ("warningsJson", warningsJson),
+            ("fitMode", "centerOnly"),
             ("fittedFreeRadius", fittedFreeRadius), ("fixedRadiusDeviation", fixedRadiusDeviation),
             ("radiusConsistency", radiusConsistency), ("freeFitAvailable", freeAvailable),
             ("arcCoverageDeg", result.AngleCoverageDeg), ("minArcCoverageDeg", minArcCoverage), ("arcCoverageOk", arcCoverageOk),
@@ -203,6 +336,26 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
             ["radiusBias"] = VisionValue.Double(result.MeanSignedError),
             ["radiusBiasStdError"] = VisionValue.Double(result.RadiusBiasStdError),
             ["radiusSystematicError"] = VisionValue.Boolean(result.RadiusSystematicError),
+            ["fitMode"] = VisionValue.String("centerOnly"),
+            ["radiusDeviation"] = VisionValue.Double(radiusDeviation),
+            ["radiusDeviationPct"] = VisionValue.Double(radiusDeviationPct),
+            ["radiusDeviationSource"] = VisionValue.String(radiusDeviationSource),
+            ["radiusUncertainty"] = VisionValue.Double(result.RadiusUncertainty),
+            ["radiusUncertaintySource"] = VisionValue.String(result.RadiusUncertaintySource),
+            ["centerResidualRms"] = VisionValue.Double(result.RmsError),
+            ["centerResidualMax"] = VisionValue.Double(result.MaxError),
+            ["centerResidualsJson"] = VisionValue.String(centerResidualsJson),
+            ["inlierCount"] = VisionValue.Integer(result.InlierCount),
+            ["outlierCount"] = VisionValue.Integer(result.OutlierCount),
+            ["inlierRatio"] = VisionValue.Double(inlierRatio),
+            ["outlierMethod"] = VisionValue.String(outlierMethod),
+            ["ransacIterations"] = VisionValue.Integer(result.RansacIterations),
+            ["centerPriorApplied"] = VisionValue.Boolean(result.CenterPriorApplied),
+            ["centerPriorPullPx"] = VisionValue.Double(result.CenterPriorPullPx),
+            ["centerPriorWeight"] = VisionValue.Double(result.CenterPriorWeight),
+            ["radiusWarning"] = VisionValue.Boolean(radiusWarning),
+            ["warningCount"] = VisionValue.Integer(warnings.Count),
+            ["warningsJson"] = VisionValue.String(warningsJson),
             ["fittedFreeRadius"] = VisionValue.Double(fittedFreeRadius),
             ["fixedRadiusDeviation"] = VisionValue.Double(fixedRadiusDeviation),
             ["radiusConsistency"] = VisionValue.Double(radiusConsistency),
@@ -218,6 +371,8 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
             ["evaluationState"] = VisionValue.String(evaluationState),
             ["diagnostics"] = VisionValue.String(diagnostics)
         };
+        if (result.FreeRadiusStdDev is { } freeRadiusStdDev)
+            outputs["freeRadiusStdDev"] = VisionValue.Double(freeRadiusStdDev);
         var summary = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["radius"] = radius, ["centerX"] = Math.Round(circle.X, 6), ["centerY"] = Math.Round(circle.Y, 6),
@@ -229,6 +384,21 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
             ["radiusBias"] = Math.Round(result.MeanSignedError, 6),
             ["radiusBiasStdError"] = Math.Round(result.RadiusBiasStdError, 6),
             ["radiusSystematicError"] = result.RadiusSystematicError,
+            ["fitMode"] = "centerOnly",
+            ["radiusDeviation"] = Math.Round(radiusDeviation, 6),
+            ["radiusDeviationPct"] = Math.Round(radiusDeviationPct, 6),
+            ["radiusDeviationSource"] = radiusDeviationSource,
+            ["radiusUncertainty"] = Math.Round(result.RadiusUncertainty, 6),
+            ["radiusUncertaintySource"] = result.RadiusUncertaintySource,
+            ["centerResidualRms"] = Math.Round(result.RmsError, 6),
+            ["centerResidualMax"] = Math.Round(result.MaxError, 6),
+            ["inlierCount"] = result.InlierCount, ["outlierCount"] = result.OutlierCount,
+            ["inlierRatio"] = Math.Round(inlierRatio, 6), ["outlierMethod"] = outlierMethod,
+            ["ransacIterations"] = result.RansacIterations,
+            ["centerPriorApplied"] = result.CenterPriorApplied,
+            ["centerPriorPullPx"] = Math.Round(result.CenterPriorPullPx, 6),
+            ["centerPriorWeight"] = result.CenterPriorWeight,
+            ["radiusWarning"] = radiusWarning, ["warningCount"] = warnings.Count,
             ["fittedFreeRadius"] = Math.Round(fittedFreeRadius, 6),
             ["fixedRadiusDeviation"] = Math.Round(fixedRadiusDeviation, 6),
             ["radiusConsistency"] = Math.Round(radiusConsistency, 6),
@@ -272,6 +442,12 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
                 ["qualityPassed"] = VisionValue.Boolean(false),
                 ["pointCount"] = VisionValue.Integer(count),
                 ["iterations"] = VisionValue.Integer(0),
+                ["fitMode"] = VisionValue.String("centerOnly"),
+                ["inlierCount"] = VisionValue.Integer(0),
+                ["outlierCount"] = VisionValue.Integer(0),
+                ["radiusWarning"] = VisionValue.Boolean(false),
+                ["warningCount"] = VisionValue.Integer(0),
+                ["warningsJson"] = VisionValue.String("[]"),
                 ["reason"] = VisionValue.String(reason),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
@@ -279,6 +455,7 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
             {
                 ["found"] = false, ["fitFound"] = false, ["qualityPassed"] = false,
                 ["reason"] = reason, ["pointCount"] = count, ["radius"] = radius,
+                ["fitMode"] = "centerOnly", ["radiusWarning"] = false, ["warningCount"] = 0,
                 ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
             });
     }

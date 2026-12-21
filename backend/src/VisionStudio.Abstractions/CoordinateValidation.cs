@@ -38,6 +38,18 @@ public static class CoordinateValidation
         RequireCoordinateMetadata(point.Timestamp, point.Valid, point.Uncertainty, name);
         return point;
     }
+    public static VisionCoordinatePose3D RequireFinitePose(VisionCoordinatePose3D pose, string name)
+    {
+        RequireFinite(pose.X, name + ".x"); RequireFinite(pose.Y, name + ".y"); RequireFinite(pose.Z, name + ".z");
+        RequireFinite(pose.Qw, name + ".qw"); RequireFinite(pose.Qx, name + ".qx");
+        RequireFinite(pose.Qy, name + ".qy"); RequireFinite(pose.Qz, name + ".qz");
+        var norm = Math.Sqrt(pose.Qw * pose.Qw + pose.Qx * pose.Qx + pose.Qy * pose.Qy + pose.Qz * pose.Qz);
+        if (!double.IsFinite(norm) || Math.Abs(norm - 1) > 1e-6)
+            throw new InvalidOperationException($"{name}.quaternion must be a unit quaternion, got |q|={norm:0.######}.");
+        RequireFrame(pose.Frame, name + ".frame"); RequireUnit(pose.Unit, name + ".unit");
+        RequireCoordinateMetadata(pose.Timestamp, pose.Valid, pose.Uncertainty, name);
+        return pose;
+    }
 
     /// <summary>Validate the metadata shared by every coordinate value.</summary>
     public static void RequireCoordinateMetadata(DateTimeOffset? timestamp, bool valid, VisionCoordinateUncertainty? uncertainty, string name)

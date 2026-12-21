@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
@@ -57,19 +58,45 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
     {
         cancellationToken.ThrowIfCancellationRequested();
         var key = node.GetString("operator", "smoothContours").Trim();
-        var op = JlContourOperations.Resolve(key);
-        ValidateOperatorContract(node,op);
+        JlContourOperator op;
+        try
+        {
+            op = JlContourOperations.Resolve(key);
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or ArgumentException)
+        {
+            throw new InvalidOperationException($"Unsupported jlvision.contourOp operator '{key}': {ex.Message}", ex);
+        }
+        var backendParam = node.GetString("backend", "auto").Trim().ToLowerInvariant();
+        if (backendParam is not ("auto" or "jlvision" or "managed"))
+            throw new InvalidOperationException("jlvision.contourOp backend must be auto, jlvision or managed.");
+        var platformScope = op.IgnoresInput ? PortableContourOps.ScopeWindowsOnly : PortableContourOps.GetPlatformScope(key);
+        var useManaged = !op.IgnoresInput && (backendParam == "managed" || (backendParam == "auto" && !OperatingSystem.IsWindows()));
+        if (backendParam == "jlvision" && !OperatingSystem.IsWindows())
+            throw new InvalidOperationException($"jlvision.contourOp operator='{key}' with backend='jlvision' requires Windows native JLVisionLib; use backend='managed' or 'auto' on Linux.");
+        if (useManaged && platformScope == PortableContourOps.ScopeWindowsOnly)
+            throw new InvalidOperationException($"jlvision.contourOp operator='{key}' is Windows/JLVision-only (platformScope={platformScope}) and has no managed/OpenCV equivalent.");
+
+        ValidateOperatorContract(node, op);
         var input = op.IgnoresInput ? Array.Empty<VisionContour>() : context.Require<IReadOnlyList<VisionContour>>("contour");
         OperatorParameterForms.Validate(node);
 
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "size", 5), "size");
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "row", 0), "row");
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "column", 0), "column");
+        var pSize = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "size", 5), "size");
+        var pRow = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "row", 0), "row");
+        var pColumn = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "column", 0), "column");
         CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "phi", 0), "phi");
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "length1", 10), "length1");
+        var pLength1 = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "length1", 10), "length1");
         CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "length2", 10), "length2");
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "min", 0), "min");
-        CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "max", 1e9), "max");
+        var pMin = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "min", 0), "min");
+        var pMax = CoordinateValidation.RequireFinite(OperatorParameterForms.Number(node, "max", 1e9), "max");
+        var pCount = node.GetInt("count", 3);
+
+        if (key is "smoothContours" or "segmentContours" && pCount < 1)
+            throw new InvalidOperationException($"jlvision.contourOp operator='{key}' requires count >= 1.");
+        if (key is "clipContours" or "cropContours" && (pSize <= 0 || pLength1 <= 0))
+            throw new InvalidOperationException($"jlvision.contourOp operator='{key}' requires positive size (height) and length1 (width).");
+        if (key is "selectShapeXld" or "selectContoursXld" && pMin > pMax)
+            throw new InvalidOperationException($"jlvision.contourOp operator='{key}' requires min <= max.");
 
         if (op.NeedsSecond && !context.TryGetValue("contour2", out _))
             throw new InvalidOperationException($"JLVision contour operator '{key}' requires a contour2 input.");
@@ -121,37 +148,66 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
             var max = OperatorParameterForms.Number(node, "max", 1e9);
             var mode = node.GetString("mode", string.Empty).Trim();
 
-            var items = op.IgnoresInput ? new List<VisionContour?> { null } : [.. source.Select(item => (VisionContour?)item)];
-            foreach (var contour in items)
+            var backendUsed = "jlvision";
+            if (useManaged)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                using var owned = contour is null ? new JlXLDCont() : ToXld(contour);
-                var local = new JlContourArgs
+                var secondList = op.NeedsSecond ? context.Require<IReadOnlyList<VisionContour>>("contour2") : Array.Empty<VisionContour>();
+                IReadOnlyList<VisionContour> managedOutput = key switch
                 {
-                    Contour = owned,
-                    Second = second,
-                    Region = region,
-                    Size = size,
-                    Count = iterations,
-                    Row = row,
-                    Column = column,
-                    Phi = phi,
-                    Length1 = length1,
-                    Length2 = length2,
-                    Min = min,
-                    Max = max,
-                    Mode = mode
+                    "closeContours" => PortableContourOps.Close(source, cancellationToken),
+                    "smoothContours" => PortableContourOps.Smooth(source, iterations, cancellationToken),
+                    "segmentContours" => PortableContourOps.SegmentLines(source, iterations, size, Math.Max(size, length1), cancellationToken),
+                    "genParallelContour" => PortableContourOps.Parallel(source, size, cancellationToken),
+                    "clipContours" => PortableContourOps.ClipRect(source, column, row, length1, size, closeClipped: false, cancellationToken),
+                    "cropContours" => PortableContourOps.ClipRect(source, column, row, length1, size, closeClipped: !string.Equals(mode, "false", StringComparison.OrdinalIgnoreCase), cancellationToken),
+                    "selectShapeXld" => PortableContourOps.SelectByBound(source, string.IsNullOrWhiteSpace(mode) ? "contlength" : mode, min, max, cancellationToken),
+                    "selectContoursXld" => PortableContourOps.SelectByBound(source, string.IsNullOrWhiteSpace(mode) ? "closed" : mode, min, max, cancellationToken),
+                    "sortContoursXld" => PortableContourOps.Sort(source, mode, cancellationToken),
+                    "shapeTransXld" => PortableContourOps.ShapeTrans(source, mode, cancellationToken),
+                    "unionClosedContours" => PortableContourOps.BooleanOp(source, secondList, "union", cancellationToken),
+                    "differenceClosedContours" => PortableContourOps.BooleanOp(source, secondList, "difference", cancellationToken),
+                    "intersectionClosedContours" => PortableContourOps.BooleanOp(source, secondList, "intersection", cancellationToken),
+                    _ => throw new InvalidOperationException($"jlvision.contourOp operator='{key}' is not supported on managed backend.")
                 };
-                using var result = op.Run(local);
-                var firstOutput = output.Count;
-                aggregatePoints += AppendContours(result, output, cancellationToken);
-                if (output.Count > MaxAggregateContours || aggregatePoints > MaxAggregatePoints)
-                    throw new InvalidOperationException(
-                        $"jlvision.contourOp stage=aggregate-budget: operator='{key}', outputCount={output.Count}, aggregatePointCount={aggregatePoints}, contourLimit={MaxAggregateContours}, pointLimit={MaxAggregatePoints}. No partial contours were emitted; reduce the input set or split the operation.");
-                if (contour is not null)
-                    for (var i = firstOutput; i < output.Count; i++) output[i] = output[i] with { Unit = contour.Unit, CoordinateFrame = contour.CoordinateFrame };
-                else
-                    for (var i = firstOutput; i < output.Count; i++) output[i] = output[i] with { Unit = generatedUnit, CoordinateFrame = generatedFrame };
+                output.AddRange(managedOutput);
+                backendUsed = key is "segmentContours" or "unionClosedContours" or "differenceClosedContours" or "intersectionClosedContours"
+                    ? "opencv"
+                    : "managed";
+            }
+            else
+            {
+                var items = op.IgnoresInput ? new List<VisionContour?> { null } : [.. source.Select(item => (VisionContour?)item)];
+                foreach (var contour in items)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    using var owned = contour is null ? new JlXLDCont() : ToXld(contour);
+                    var local = new JlContourArgs
+                    {
+                        Contour = owned,
+                        Second = second,
+                        Region = region,
+                        Size = size,
+                        Count = iterations,
+                        Row = row,
+                        Column = column,
+                        Phi = phi,
+                        Length1 = length1,
+                        Length2 = length2,
+                        Min = min,
+                        Max = max,
+                        Mode = mode
+                    };
+                    using var result = op.Run(local);
+                    var firstOutput = output.Count;
+                    aggregatePoints += AppendContours(result, output, cancellationToken);
+                    if (output.Count > MaxAggregateContours || aggregatePoints > MaxAggregatePoints)
+                        throw new InvalidOperationException(
+                            $"jlvision.contourOp stage=aggregate-budget: operator='{key}', outputCount={output.Count}, aggregatePointCount={aggregatePoints}, contourLimit={MaxAggregateContours}, pointLimit={MaxAggregatePoints}. No partial contours were emitted; reduce the input set or split the operation.");
+                    if (contour is not null)
+                        for (var i = firstOutput; i < output.Count; i++) output[i] = output[i] with { Unit = contour.Unit, CoordinateFrame = contour.CoordinateFrame };
+                    else
+                        for (var i = firstOutput; i < output.Count; i++) output[i] = output[i] with { Unit = generatedUnit, CoordinateFrame = generatedFrame };
+                }
             }
 
             var pointCount = output.Sum(item => item.Points.Count);
@@ -165,8 +221,11 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
                 ["count"] = VisionValue.Integer(output.Count),
                 ["pointCount"] = VisionValue.Integer(pointCount),
                 ["operator"] = VisionValue.String(key),
+                ["algorithmBackend"] = VisionValue.String(backendUsed),
+                ["platformScope"] = VisionValue.String(platformScope),
                 ["diagnostics"] = VisionValue.String(JLVisionNodeSupport.Diagnostics(
-                    node.Type, "standard", 0, ("operator", key), ("inputCount", source.Count),
+                    node.Type, "standard", 0, ("operator", key), ("algorithmBackend", backendUsed), ("platformScope", platformScope),
+                    ("inputCount", source.Count),
                     ("outputCount", output.Count), ("outputPointCount", pointCount),
                     ("contour2Policy", op.NeedsSecond ? "first-contour-applied-to-every-input" : "not-used"),
                     ("contour2Count", secondContourCount), ("aggregateContourLimit", MaxAggregateContours),
@@ -174,7 +233,8 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
             };
             var summary = new Dictionary<string, object?>
             {
-                ["algorithmBackend"] = "jlvision",
+                ["algorithmBackend"] = backendUsed,
+                ["platformScope"] = platformScope,
                 ["operator"] = key,
                 ["operatorLabel"] = op.Label,
                 ["parametersUsed"] = op.Note,
@@ -188,8 +248,10 @@ public sealed class JLVisionContourOpNode : IVisionNodeExecutor
         }
         catch (JlOperatorException ex)
         {
+            var match = Regex.Match(ex.Message, @"\b(\d{4,5})\b");
+            var nativeErrorCode = match.Success ? match.Groups[1].Value : $"0x{ex.HResult:X8}";
             throw new InvalidOperationException(
-                $"JLVision contour operator '{key}' failed: {ex.Message} (parameters: {op.Note}).", ex);
+                $"JLVision contour operator '{key}' failed [nativeErrorCode={nativeErrorCode}]: {ex.Message} (parameters: {op.Note}).", ex);
         }
         finally
         {

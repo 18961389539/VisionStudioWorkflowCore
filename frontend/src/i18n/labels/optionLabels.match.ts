@@ -1,7 +1,22 @@
 // 从 catalogLabels.ts 按领域拆分（纯移动）。
 export const optionLabelsMatch: Record<string, Record<string, Record<string, string>>> = {
+  'match.contourDistance': {
+    'direction': {
+      'forward': '正向（待测 → 参考）',
+      'reverse': '反向（参考 → 待测）',
+      'bidirectional': '双向（对称）',
+    },
+    'distanceMetric': {
+      'max': '最大值 / Hausdorff',
+      'hausdorff': 'Hausdorff 距离',
+      'chamfer': 'Chamfer 距离',
+      'percentile': '鲁棒百分位距离',
+      'mean': '平均距离',
+    },
+  },
   'match.feature': {
     'detector': {
+      'akaze': 'AKAZE（非线性尺度空间，二进制描述子）',
       'orb': 'ORB（快速，二进制描述子）',
       'sift': 'SIFT（旋转 + 缩放，浮点描述子）',
     },
@@ -13,16 +28,34 @@ export const optionLabelsMatch: Record<string, Record<string, Record<string, str
   },
   'match.homography': {
     'method': {
-      'least-squares': '最小二乘（全点参与）',
+      'dlt': '归一化 DLT（全点最小二乘）',
+      'least-squares': '归一化 DLT 最小二乘（全点参与）',
       'lmeds': 'LMEDS（最小中值）',
+      'magsac': 'MAGSAC（MAGSAC++ 鲁棒估计）',
       'ransac': 'RANSAC（鲁棒，推荐）',
+      'usac': 'USAC（默认）',
+      'usac-magsac': 'USAC-MAGSAC（MAGSAC++ 鲁棒估计）',
     },
   },
   'match.pose3d': {
+    'ransacMethod': {
+      'ap3p': 'AP3P（4 点）',
+      'epnp': 'EPnP（默认内层）',
+      'ippe': 'IPPE（平面）',
+      'ippe-square': 'IPPE Square（平面）',
+      'iterative': '迭代法（LM）',
+      'p3p': 'P3P（4 点）',
+      'sqpnp': 'SQPnP（全局）',
+    },
     'solver': {
       'ap3p': 'AP3P（最少 4 点）',
+      'epnp': 'EPnP（非共面，4+ 点）',
       'ippe': 'IPPE（平面，快）',
       'iterative': '迭代法（LM）',
+      'p3p': 'P3P（最少 4 点）',
+      'ransac': 'RANSAC-PnP（鲁棒）',
+      'ransac-pnp': 'RANSAC-PnP（别名）',
+      'sqpnp': 'SQPnP（全局求解）',
     },
   },
   'match.shape': {
@@ -50,6 +83,16 @@ export const optionLabelsMatch: Record<string, Record<string, Record<string, str
       'legacy': '旧模板图像',
       'trained': '训练模型（推荐）',
     },
+    'nmsMode': {
+      'hard': '硬抑制（丢弃重叠）',
+      'soft': '软抑制（分数 × (1 - IoU)）',
+    },
+    'polarityMode': {
+      'auto': '自动（跟随忽略极性）',
+      'positive': '正极性（亮/暗方向与模板一致）',
+      'negative': '负极性（反转模板极性）',
+      'bidirectional': '双极性（两种极性均可匹配）',
+    },
     'parameterSource': {
       'auto': '自动（训练时由 JLVision 确定）',
       'manual': '手动（工程师填写）',
@@ -75,8 +118,20 @@ export const optionLabelsMatch: Record<string, Record<string, Record<string, str
       'soft': '软忽略（均值插值 + 得分加权）',
     },
     'method': {
-      'ccoeff-normed': '归一化互相关',
-      'sqdiff-normed': '归一化平方差',
+      'ccoeff-normed': 'ZNCC（零均值归一化互相关）',
+      'zncc': '旧别名：ZNCC',
+      'ncc': 'NCC（原始灰度归一化互相关）',
+      'sqdiff': 'SQDIFF（1 − 归一化平方差）',
+      'sqdiff-normed': '旧别名：SQDIFF',
+    },
+    'templateMode': {
+      'gray': '灰度模板',
+      'edge': '边缘模板（Canny）',
+    },
+    'lowTexturePolicy': {
+      'downgrade': '降权（拒绝零方差并惩罚低纹理）',
+      'error': '报错（退化模板直接失败）',
+      'allow': '允许（不做保护）',
     },
     'nmsMode': {
       'hard': '硬抑制（丢弃重叠）',

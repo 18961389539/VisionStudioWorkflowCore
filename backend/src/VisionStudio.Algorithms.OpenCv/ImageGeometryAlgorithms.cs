@@ -28,25 +28,53 @@ internal static class ImageGeometryAlgorithms
 
     internal static GradientResult Gradient(
         Mat source, string op, int kernelSize, string scaleMode, bool emitDirection, CancellationToken cancellationToken)
+        => GradientEx(source, op, kernelSize, scaleMode, emitDirection, "magnitude", "0_360", BorderTypes.Reflect101, 8, false, cancellationToken).Base;
+
+    internal sealed record ExtendedGradientResult(
+        GradientResult Base,
+        Mat? GradX,
+        Mat? GradY,
+        double EdgeDensity,
+        double[] DirectionHistogram,
+        double DominantAngleDeg);
+
+    internal static ExtendedGradientResult GradientEx(
+        Mat source, string op, int kernelSize, string scaleMode, bool emitDirection,
+        string component, string angleRange, BorderTypes borderType, int histogramBins, bool emitComponents,
+        CancellationToken cancellationToken)
     {
         using var gray = ToGrayCopy(source);
         using var gray32 = new Mat();
         gray.ConvertTo(gray32, MatType.CV_32F, 1, 0);
         using var dx = new Mat();
         using var dy = new Mat();
-        if (op == "scharr")
+        using var magnitude = new Mat();
+        if (op == "laplacian")
         {
-            Cv2.Scharr(gray32, dx, MatType.CV_32F, 1, 0);
-            Cv2.Scharr(gray32, dy, MatType.CV_32F, 0, 1);
+            using var lap = new Mat();
+            Cv2.Laplacian(gray32, lap, MatType.CV_32F, kernelSize, 1, 0, borderType);
+            Cv2.Absdiff(lap, Scalar.All(0), magnitude);
+            lap.CopyTo(dx);
+            dy.Create(gray32.Size(), MatType.CV_32F);
+            dy.SetTo(Scalar.All(0));
+        }
+        else if (op == "scharr")
+        {
+            Cv2.Scharr(gray32, dx, MatType.CV_32F, 1, 0, 1, 0, borderType);
+            Cv2.Scharr(gray32, dy, MatType.CV_32F, 0, 1, 1, 0, borderType);
+            if (component == "x") Cv2.Absdiff(dx, Scalar.All(0), magnitude);
+            else if (component == "y") Cv2.Absdiff(dy, Scalar.All(0), magnitude);
+            else Cv2.Magnitude(dx, dy, magnitude);
         }
         else
         {
-            Cv2.Sobel(gray32, dx, MatType.CV_32F, 1, 0, kernelSize);
-            Cv2.Sobel(gray32, dy, MatType.CV_32F, 0, 1, kernelSize);
+            Cv2.Sobel(gray32, dx, MatType.CV_32F, 1, 0, kernelSize, 1, 0, borderType);
+            Cv2.Sobel(gray32, dy, MatType.CV_32F, 0, 1, kernelSize, 1, 0, borderType);
+            if (component == "x") Cv2.Absdiff(dx, Scalar.All(0), magnitude);
+            else if (component == "y") Cv2.Absdiff(dy, Scalar.All(0), magnitude);
+            else Cv2.Magnitude(dx, dy, magnitude);
         }
 
-        using var magnitude = new Mat();
-        Cv2.Magnitude(dx, dy, magnitude);
         cancellationToken.ThrowIfCancellationRequested();
         Cv2.MinMaxLoc(magnitude, out var minimum, out var maximum, out _, out _);
         var mean = Cv2.Mean(magnitude).Val0;
@@ -54,6 +82,8 @@ internal static class ImageGeometryAlgorithms
 
         var magnitudeOut = new Mat();
         Mat? directionOut = null;
+        Mat? gradXOut = null;
+        Mat? gradYOut = null;
         try
         {
             if (scaleMode == "stretch")
@@ -68,19 +98,71 @@ internal static class ImageGeometryAlgorithms
                 magnitude.ConvertTo(magnitudeOut, source.Depth() == MatType.CV_32F ? MatType.CV_32F : source.Depth());
             }
 
-            if (emitDirection)
+            if (emitComponents)
             {
-                directionOut = new Mat();
-                Cv2.Phase(dx, dy, directionOut, angleInDegrees: true);
+                gradXOut = dx.Clone();
+                gradYOut = dy.Clone();
+            }
+
+            using var phase = new Mat();
+            if (op == "laplacian")
+            {
+                phase.Create(gray32.Size(), MatType.CV_32F);
+                phase.SetTo(Scalar.All(0));
+            }
+            else
+            {
+                Cv2.Phase(dx, dy, phase, angleInDegrees: true);
                 using var negativeMask = new Mat();
-                Cv2.Compare(directionOut, Scalar.All(0), negativeMask, CmpTypes.LT);
+                Cv2.Compare(phase, Scalar.All(0), negativeMask, CmpTypes.LT);
                 using var shifted = new Mat();
-                Cv2.Add(directionOut, Scalar.All(360), shifted);
-                shifted.CopyTo(directionOut, negativeMask);
+                Cv2.Add(phase, Scalar.All(360), shifted);
+                shifted.CopyTo(phase, negativeMask);
+                if (angleRange == "0_180")
+                {
+                    using var ge180 = new Mat();
+                    Cv2.Compare(phase, Scalar.All(180), ge180, CmpTypes.GE);
+                    using var folded = new Mat();
+                    Cv2.Subtract(phase, Scalar.All(180), folded);
+                    folded.CopyTo(phase, ge180);
+                }
                 using var zeroGradient = new Mat();
                 Cv2.Compare(magnitude, Scalar.All(0), zeroGradient, CmpTypes.LE);
-                directionOut.SetTo(0, zeroGradient);
+                phase.SetTo(0, zeroGradient);
             }
+
+            if (emitDirection)
+                directionOut = phase.Clone();
+
+            var hist = new double[histogramBins];
+            var maxAngle = angleRange == "0_180" ? 180.0 : 360.0;
+            using var magCont = magnitude.IsContinuous() ? null : magnitude.Clone();
+            using var phaCont = phase.IsContinuous() ? null : phase.Clone();
+            (magCont ?? magnitude).GetArray(out float[] magVals);
+            (phaCont ?? phase).GetArray(out float[] phaVals);
+            long edgeCount = 0;
+            var edgeThresh = Math.Max(1e-6, percentile * 0.25);
+            for (var i = 0; i < magVals.Length; i++)
+            {
+                var m = magVals[i];
+                if (!float.IsFinite(m) || m <= 0) continue;
+                if (m >= edgeThresh) edgeCount++;
+                var bin = Math.Clamp((int)(phaVals[i] / maxAngle * histogramBins), 0, histogramBins - 1);
+                hist[bin] += m;
+            }
+            var histSum = hist.Sum();
+            var bestBin = 0;
+            if (histSum > 0)
+            {
+                for (var b = 0; b < histogramBins; b++)
+                {
+                    if (hist[b] > hist[bestBin]) bestBin = b;
+                    hist[b] /= histSum;
+                }
+            }
+            var dominantAngle = (bestBin + 0.5) * (maxAngle / histogramBins);
+            var edgeDensity = magVals.Length == 0 ? 0d : (double)edgeCount / magVals.Length;
+
             var zeroGradientPixels = 0;
             using (var zero = new Mat())
             {
@@ -88,12 +170,15 @@ internal static class ImageGeometryAlgorithms
                 zeroGradientPixels = Cv2.CountNonZero(zero);
             }
             var outputScale = scaleMode == "stretch" ? (percentile > 1e-9 ? 255d / percentile : 255d) : 1d;
-            return new GradientResult(magnitudeOut, directionOut, mean, maximum, percentile, zeroGradientPixels, outputScale);
+            var baseRes = new GradientResult(magnitudeOut, directionOut, mean, maximum, percentile, zeroGradientPixels, outputScale);
+            return new ExtendedGradientResult(baseRes, gradXOut, gradYOut, edgeDensity, hist, dominantAngle);
         }
         catch
         {
             magnitudeOut.Dispose();
             directionOut?.Dispose();
+            gradXOut?.Dispose();
+            gradYOut?.Dispose();
             throw;
         }
     }

@@ -161,6 +161,58 @@ public sealed class FrequencyFilterNodeTests
         Assert.Contains("float32", depth.Message);
     }
 
+    [Fact]
+    public async Task Convolve_Presets_Oddness_ElementLimit_OverflowPolicies_AndSummary()
+    {
+        using var grad = Gradient();
+
+        // Preset sobelX with overflowPolicy=float32 preserves signed responses without clipping
+        var sobelFloat = await Run(new CustomConvolutionNode(), "image.convolve", grad,
+            """{"kernelPreset":"sobelX","normalize":false,"overflowPolicy":"float32"}""");
+        using var sobelOut = Result(sobelFloat);
+        Assert.Equal(MatType.CV_32F, sobelOut.Mat.Depth());
+        var summaryJson = sobelFloat.Outputs["kernelSummaryJson"].Require<string>("kernelSummaryJson");
+        using var summaryDoc = JsonDocument.Parse(summaryJson);
+        Assert.Equal("sobelx", summaryDoc.RootElement.GetProperty("preset").GetString());
+        Assert.Equal(9, summaryDoc.RootElement.GetProperty("elementCount").GetInt32());
+
+        // overflowPolicy=fail rejects overflow on 8-bit image
+        using var bright = new Mat(16, 16, MatType.CV_8UC1, Scalar.All(200));
+        var failEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new CustomConvolutionNode(), "image.convolve", bright,
+                """{"kernelJson":"[[2]]","normalize":false,"overflowPolicy":"fail"}"""));
+        Assert.Contains("overflow", failEx.Message, StringComparison.OrdinalIgnoreCase);
+
+        // requireOddKernel rejects even dimensions
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new CustomConvolutionNode(), "image.convolve", grad,
+                """{"kernelJson":"[[1,1],[1,1]]","requireOddKernel":true}"""));
+
+        // maxKernelElements rejects oversized kernels
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new CustomConvolutionNode(), "image.convolve", grad,
+                """{"kernelPreset":"gaussian3","maxKernelElements":4}"""));
+    }
+
+    [Fact]
+    public async Task FftFilter_Notch_Spectrum_Complex_Energy_Detrend_AndAntiWrap()
+    {
+        using var textured = PeriodicStripes(periodPx: 4, amplitude: 40, horizontalVariation: true);
+        var res = await Run(new FftFilterNode(), "image.fftFilter", textured,
+            """{"filter":"notch","wavelengthMinPx":3,"wavelengthMaxPx":6,"dataDomain":"complex","detrendMode":"hannWindow","antiWrapMarginPx":16,"emitSpectrum":true,"centeredSpectrum":true}""");
+
+        using var outImg = Result(res);
+        using var specImg = res.Outputs["spectrumImage"].Require<VisionImage>("spectrumImage");
+        using var complexImg = res.Outputs["complexSpectrum"].Require<VisionImage>("complexSpectrum");
+
+        Assert.Equal(MatType.CV_8UC1, specImg.Mat.Type());
+        Assert.Equal(MatType.CV_32FC2, complexImg.Mat.Type());
+        Assert.True(res.Outputs["energyBefore"].Require<double>("energyBefore") > 0);
+        Assert.True(res.Outputs["energyAfter"].Require<double>("energyAfter") > 0);
+        Assert.True(res.Outputs["energyRetentionRatio"].Require<double>("energyRetentionRatio") is > 0 and <= 1.1);
+        Assert.False(string.IsNullOrWhiteSpace(res.Outputs["cutoffSummaryJson"].Require<string>("cutoffSummaryJson")));
+    }
+
     // ---------------------------------------------------------------- 辅助
 
     private static async Task<NodeExecutorResult> Run(

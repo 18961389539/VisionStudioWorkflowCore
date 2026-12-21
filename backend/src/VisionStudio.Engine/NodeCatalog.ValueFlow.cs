@@ -292,6 +292,7 @@ public static partial class BuiltInNodeCatalog
         .. JlVisionAdvancedCatalog.Items,
         .. ContourThicknessCatalog.Items,
         .. RegionCatalog.Items,
+        .. RegionSegmentationCatalog.Items,
         .. DefectCatalog.Items,
         .. AlignmentRegionCatalog.Items,
         .. ColorTextCatalog.Items,

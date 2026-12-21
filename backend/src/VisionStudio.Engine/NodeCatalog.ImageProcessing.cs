@@ -10,9 +10,13 @@ public static partial class BuiltInNodeCatalog
             "Channel Extract",
             "Preprocess",
             [ExecIn, new("image", VisionDataType.Image)],
-            [new("image", VisionDataType.Image), new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double), new("diagnostics", VisionDataType.String), Next],
+            [new("image", VisionDataType.Image), new("channelName", VisionDataType.String),
+             new("minValue", VisionDataType.Double), new("maxValue", VisionDataType.Double),
+             new("mean", VisionDataType.Double), new("saturationRatio", VisionDataType.Double),
+             new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double),
+             new("diagnostics", VisionDataType.String), Next],
             [
-                new("channel", "Channel", "select", "gray", Description: "Channel to extract: gray/B/G/R, HSV hue/saturation/value, or average/max gray. Color/HSV channels require a color input; unknown values fail.", Options:
+                new("channel", "Channel", "select", "gray", Description: "Channel name or index to extract: gray, blue, green, red, alpha, hue, saturation, value, average, or max. Color/HSV channels require >= 3 channels; alpha requires 4 channels.", Options:
                 [
                     new("Gray", "gray"),
                     new("Average Gray", "average"),
@@ -20,21 +24,32 @@ public static partial class BuiltInNodeCatalog
                     new("Blue", "blue"),
                     new("Green", "green"),
                     new("Red", "red"),
+                    new("Alpha", "alpha"),
                     new("Hue", "hue"),
                     new("Saturation", "saturation"),
                     new("Value", "value")
-                ])
-            ,
+                ]),
+                new("channelOrder", "Channel Order", "select", "auto",
+                    Options:
+                    [
+                        new("Auto (from channels/metadata)", "auto"),
+                        new("Gray (1ch)", "gray"),
+                        new("BGR (3ch)", "bgr"),
+                        new("RGB (3ch)", "rgb"),
+                        new("BGRA (4ch)", "bgra"),
+                        new("RGBA (4ch)", "rgba")
+                    ],
+                    Description: "Input channel color order. Auto infers gray/bgr/bgra from channel count and metadata, or honors explicit BGR/RGB/BGRA/RGBA."),
                 new("weights", "Gray Weights", "select", "bt601", VisibleWhen: new("channel", ["gray", "luminance"]),
                     Options: [new("BT.601", "bt601"), new("BT.709", "bt709"), new("Average", "avg")],
-                    Description: "Luma weights for RGB to gray (gray/luminance only). BT.601 uses the native conversion; BT.709 and Average use per-channel weighting.")
+                    Description: "Luma weights for RGB/BGR to gray (gray/luminance only). BT.601 uses the native conversion; BT.709 and Average use per-channel weighting.")
                 ,new("borderType", "Border Type", "text", "default", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
                 new("kernelSize", "Kernel Size", "number", 5, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability.") { Integer = true },
                 new("sigmaX", "Sigma X", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
                 new("sigmaY", "Sigma Y", "number", 0, Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),
                 new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000, Group: "Advanced",
                     Description: "Hard pixel budget checked before the channel buffer is allocated. Exceeding it fails with pixelBudgetExceeded.") { Integer = true }],
-            "Extract one channel (gray/B/G/R or HSV H/S/V, plus average/max gray) as a single-channel image. Gray/luminance also selects luma weights. Color channels require color input; unknown channels fail deterministically.",
+            "Extract one named channel (gray/R/G/B/A, HSV H/S/V, or average/max gray) as a single-channel 8-bit, 16-bit, or 32-bit float image with explicit BGR/RGB/BGRA/RGBA channel order and channel range/saturation statistics.",
             "builtin",
             new VisionToolCapabilities(EmitsOverlay: false)),
         new(
@@ -44,22 +59,28 @@ public static partial class BuiltInNodeCatalog
             [ExecIn, new("image", VisionDataType.Image), new("roi", VisionDataType.Roi, Required: false)],
             [new("image", VisionDataType.Image), new("meanIntensity", VisionDataType.Double), new("minIntensity", VisionDataType.Double), new("maxIntensity", VisionDataType.Double),
              new("width", VisionDataType.Integer), new("height", VisionDataType.Integer), new("channels", VisionDataType.Integer),
+             new("edgeLossRatio", VisionDataType.Double, Required: false),
              new("sigmaColor", VisionDataType.Double, Required: false), new("sigmaSpace", VisionDataType.Double, Required: false),
              new("diameter", VisionDataType.Integer, Required: false),
              new("diagnostics", VisionDataType.String, Required: false), Next],
             [
                 new("method", "Filter Method", "select", "gaussian", Options:
                 [
+                    new("Mean (Box)", "mean"),
                     new("Gaussian", "gaussian"),
                     new("Median", "median"),
-                    new("Bilateral", "bilateral")
-                ], Description: "Filter family: gaussian for general noise, median for salt-and-pepper noise, bilateral for edge-preserving smoothing of flat areas."),
-                new("kernelSize", "Kernel Size", "number", 5, 3, 31, 2, VisibleWhen: new("method", ["gaussian", "median"]),
-                    Description: "Odd kernel size in pixels (3..31). Used by gaussian and median."),
+                    new("Bilateral", "bilateral"),
+                    new("Guided (Edge-Preserving)", "guided")
+                ], Description: "Filter family: mean for fast box smoothing, gaussian for general noise, median for salt-and-pepper noise, bilateral or guided for edge-preserving smoothing."),
+                new("kernelSize", "Kernel Size", "number", 5, 3, 31, 2, VisibleWhen: new("method", ["mean", "gaussian", "median", "guided"]),
+                    Description: "Odd kernel size in pixels (3..31). Used by mean, gaussian, median and guided."),
                 new("sigmaX", "Sigma X", "number", 0, 0, 20, 0.5,
                     Description: "0 derives sigma from the kernel size.", VisibleWhen: new("method", ["gaussian"])),
                 new("sigmaY", "Sigma Y", "number", 0, 0, 20, 0.5,
                     Description: "0 mirrors sigmaX.", VisibleWhen: new("method", ["gaussian"])),
+                new("guidedEps", "Guided Regularization (eps)", "number", 0.01, 1e-6, 1.0, 0.005, Group: "Kernel", VisibleWhen: new("method", ["guided"]),
+                    Description: "Regularization parameter eps in normalized [0..1] intensity squared. Smaller eps preserves weaker edges; larger eps smooths more aggressively.")
+                { Advanced = true },
                 new("diameter", "Diameter (0=auto)", "number", 0, 0, 31, 1, Group: "Kernel", VisibleWhen: new("method", ["bilateral"]),
                     Description: "Bilateral neighbourhood diameter in pixels. 0 derives it from sigmaSpace (5 for small sigmas, up to 9), which is what OpenCV documents as the sane default."),
                 new("sigmaColor", "Sigma Color", "number", 25, 1, 500, 1, Group: "Kernel", VisibleWhen: new("method", ["bilateral"]),
@@ -67,12 +88,19 @@ public static partial class BuiltInNodeCatalog
                 new("sigmaSpace", "Sigma Space", "number", 25, 1, 500, 1, Group: "Kernel", VisibleWhen: new("method", ["bilateral"]),
                     Description: "Spatial extent of the bilateral kernel in pixels. Large values average far-away similar pixels, which is slow but flattens low-frequency texture.")
             ,
-                new("borderType", "Border Type", "select", "reflect", VisibleWhen: new("method", ["gaussian", "median"]), Options: [new("Default", "default"), new("Reflect", "reflect"), new("Replicate", "replicate"), new("Constant", "constant"), new("Wrap", "wrap")], Description: "Border extrapolation for the filter kernel. Default and Wrap are accepted by the gaussian path only; median rejects them."),
+                new("borderType", "Border Type", "select", "reflect", VisibleWhen: new("method", ["mean", "gaussian", "median", "guided"]), Options: [new("Default", "default"), new("Reflect", "reflect"), new("Reflect101", "reflect101"), new("Replicate", "replicate"), new("Constant", "constant"), new("Wrap", "wrap")], Description: "Border extrapolation for the filter kernel."),
+                new("parameterMode", "Parameter Mode", "select", "fixed", Group: "Advanced",
+                    Options: [new("Fixed parameters", "fixed"), new("Adaptive (noise-driven)", "adaptive")],
+                    Description: "fixed uses the configured kernel/sigma/eps values; adaptive scales smoothing strength automatically from estimated input noise.")
+                { Advanced = true },
+                new("maxKernelOps", "Max Kernel Ops (0=off)", "number", 0, 0, 2000000000, 1000000, Group: "Advanced",
+                    Description: "Optional operation budget checking imagePixels * kernelSize^2 before filtering; 0 disables the extra kernel-op cap.")
+                { Integer = true, Advanced = true },
                 new("maxPixels", "Max Pixels", "number", 64000000, 1000, 500000000, 1000, Group: "Advanced",
                     Description: "Hard pixel budget checked before the filter runs. Exceeding it fails with pixelBudgetExceeded so a large image cannot allocate full-size buffers silently. With a masked ROI, bilateral filters only the ROI plus a diameter-sized halo, so a small selection stays fast on a large frame.") { Integer = true },
                 new("reportQualityDelta", "Report Quality Delta", "boolean", false, Group: "Diagnostics",
                     Description: "When on, records before/after brightness, contrast, sharpness, noise sigma and saturation delta in the diagnostics. Costs roughly two qualityMetrics runs, so keep it off in production loops.")],
-            "Gaussian suppresses general noise, median removes salt-and-pepper while preserving edges, and bilateral smooths flat areas while keeping edges. Wire: image → filtered image. Gaussian and median require an odd kernel size and clear pixels outside a wired ROI; bilateral works on 8-bit 1 or 3 channel images and only replaces pixels inside a wired ROI (a diameter-sized halo is filtered for speed). Common before calipers/edges; large kernels hurt localization. Failures: gaussian/median reject an even kernel or invalid sigma; bilateral rejects non-8-bit input, unsupported channel counts, or an empty ROI. algorithmBackend is opencv for bilateral and jlvision for gaussian/median.",
+            "Mean, Gaussian, median, bilateral, and guided image filtering with explicit kernel size, border mode, 8/16/32-bit float support, adaptive noise-driven parameters, kernel operation budget, ROI masking, quality delta, and edgeLossRatio.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false)),
         new(
@@ -89,6 +117,13 @@ public static partial class BuiltInNodeCatalog
              new("roiStdIntensity", VisionDataType.Double, Required: false),
              new("roiNonZeroCount", VisionDataType.Integer, Required: false),
              new("roiForegroundRatio", VisionDataType.Double, Required: false),
+             new("foregroundAreaBefore", VisionDataType.Integer, Required: false),
+             new("foregroundAreaAfter", VisionDataType.Integer, Required: false),
+             new("foregroundAreaDelta", VisionDataType.Integer, Required: false),
+             new("connectedComponentsBefore", VisionDataType.Integer, Required: false),
+             new("connectedComponentsAfter", VisionDataType.Integer, Required: false),
+             new("connectedComponentsDelta", VisionDataType.Integer, Required: false),
+             new("kernelMask", VisionDataType.Image, Required: false),
              new("diagnostics", VisionDataType.String, Required: false), Next],
             [
                 new("operation", "Operation", "select", "open", Group: "Operation", Options:
@@ -134,9 +169,31 @@ public static partial class BuiltInNodeCatalog
                 [
                     new("Rectangle", "rect"),
                     new("Ellipse", "ellipse"),
-                    new("Cross", "cross")
-                ], VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]),
-                    Description: "Structuring-element shape for erode/dilate/open/close: rectangle, ellipse or cross. Gray top-hat, bottom-hat and gradient always use a rectangle."),
+                    new("Cross", "cross"),
+                    new("Custom Matrix", "custom")
+                ], VisibleWhen: new("operation", ["erode", "dilate", "open", "close", "whiteTopHat", "blackBottomHat", "gradient"]),
+                    Description: "Structuring-element shape: rectangle, ellipse, cross, or custom (defined via customKernelJson)."),
+                new("customKernelJson", "Custom Kernel JSON", "text", "", Group: "Advanced",
+                    VisibleWhen: new("shape", ["custom"]),
+                    Description: "2D JSON binary/integer matrix (odd dimensions, e.g. [[0,1,0],[1,1,1],[0,1,0]]) used when shape=custom.")
+                { Advanced = true },
+                new("channelPolicy", "Multi-Channel Policy", "select", "auto", Group: "Advanced",
+                    Options:
+                    [
+                        new("Auto (per-channel / gray for top-hat)", "auto"),
+                        new("Per-Channel (preserve color)", "perChannel"),
+                        new("Convert to Grayscale", "gray"),
+                        new("Reject Color Input", "rejectColor")
+                    ],
+                    Description: "Explicit policy for 3/4-channel inputs: auto, perChannel, convert to gray, or reject non-single-channel inputs.")
+                { Advanced = true },
+                new("maxSafeKernelSize", "Max Safe Kernel Size (0=off)", "number", 0, 0, 255, 2, Group: "Advanced",
+                    Description: "Upper bound on kernel width/height to prevent merging adjacent objects; 0 disables.")
+                { Integer = true, Advanced = true },
+                new("mergePolicy", "Target Merge Policy", "select", "warn", Group: "Advanced",
+                    Options: [new("Warn on merge", "warn"), new("Fail on merge", "fail")],
+                    Description: "Action when dilate/close merges connected components or exceeds maxSafeKernelSize.")
+                { Advanced = true },
                 new("inputMode", "Input Mode", "select", "auto", Group: "Input",
                     VisibleWhen: new("operation", ["erode", "dilate", "open", "close"]), Options:
                     [
@@ -235,6 +292,20 @@ public static partial class BuiltInNodeCatalog
             [
                 new("found", VisionDataType.Boolean),
                 new("score", VisionDataType.Double),
+                new("scoreThreshold", VisionDataType.Double, Required: false),
+                new("confidence", VisionDataType.Double, Required: false),
+                new("ambiguity", VisionDataType.Double, Required: false),
+                new("candidateCount", VisionDataType.Integer, Required: false),
+                new("position", VisionDataType.Point2D, Required: false),
+                new("inlierCount", VisionDataType.Integer, Required: false),
+                new("overlap", VisionDataType.Double, Required: false),
+                new("occlusionRatio", VisionDataType.Double, Required: false),
+                new("algorithmBackend", VisionDataType.String, Required: false),
+                new("reason", VisionDataType.String, Required: false),
+                new("candidatesJson", VisionDataType.String, Required: false),
+                new("coordinateFrame", VisionDataType.String, Required: false),
+                new("unit", VisionDataType.String, Required: false),
+                new("diagnosticsJson", VisionDataType.String, Required: false),
                 new("angle", VisionDataType.Double, Required: false),
                 new("x", VisionDataType.Double, Required: false),
                 new("y", VisionDataType.Double, Required: false),
@@ -263,6 +334,21 @@ public static partial class BuiltInNodeCatalog
                 new("polarityMode", VisionDataType.String, Required: false),
                 new("angleSpanDeg", VisionDataType.Double, Required: false),
                 new("subpixelMethod", VisionDataType.String, Required: false),
+                new("scoringMode", VisionDataType.String, Required: false),
+                new("scoreRangeMin", VisionDataType.Double, Required: false),
+                new("scoreRangeMax", VisionDataType.Double, Required: false),
+                new("scoreDirection", VisionDataType.String, Required: false),
+                new("templateVariance", VisionDataType.Double, Required: false),
+                new("validMaskRatio", VisionDataType.Double, Required: false),
+                new("scoreGap", VisionDataType.Double, Required: false),
+                new("peakToSecondPeakRatio", VisionDataType.Double, Required: false),
+                new("degenerateResponseCount", VisionDataType.Integer, Required: false),
+                new("matchRegionArea", VisionDataType.Double, Required: false),
+                new("validOverlapRatio", VisionDataType.Double, Required: false),
+                new("scoreMapValidMin", VisionDataType.Double, Required: false),
+                new("scoreMapValidMax", VisionDataType.Double, Required: false),
+                new("scoreMapValidWidth", VisionDataType.Integer, Required: false),
+                new("scoreMapValidHeight", VisionDataType.Integer, Required: false),
                 new("diagnostics", VisionDataType.String),
                 Next
             ],
@@ -309,12 +395,31 @@ public static partial class BuiltInNodeCatalog
                 ], Description: "Default hard uses JLVision ReduceDomain + reject centers inside ignoreRoi. soft is explicit engine-managed mean-lerp (not JL soft-NCC): lerp ignored pixels toward scene mean by (1-ignoreSoftWeight), optional feather, and multiply candidate scores by residual weight."),
                 new("ignoreSoftWeight", "Ignore Soft Weight", "number", 0, 0, 1, 0.05, Group: "Ignore Region", VisibleWhen: new("ignoreMode", ["soft"]), Description: "Residual weight inside ignoreRoi when Ignore Mode is soft (0 ≈ full mean-fill / score suppress; 1 ≈ no ignore). Ignored for hard mode."),
                 new("ignoreFeatherPx", "Ignore Feather (px)", "number", 0, 0, 64, 1, Unit: "px", Group: "Ignore Region", VisibleWhen: new("ignoreMode", ["soft"]), Description: "Gaussian feather on the soft weight mask / score-map weights. 0 = sharp soft edge. Hard mode ignores this."),
-                new("minScore", "Min Score", "number", 0.5, 0, 1, 0.01, Group: "Matching", Description: "Minimum NCC score (0..1) for a match to be reported as found."),
+                new("minScore", "Min Score", "number", 0.5, 0, 1, 0.01, Group: "Matching", Description: "Minimum match score (0..1, higher is better) for a match to be reported as found. Applies to all scoring modes (zncc, ncc, sqdiff)."),
                 new("method", "Method", "select", "ccoeff-normed", Group: "Matching", Options:
                 [
-                    new("Normalized cross-correlation", "ccoeff-normed"),
-                    new("Normalized squared difference", "sqdiff-normed")
-                ], Description: "Template matching score method used by the NCC search."),
+                    new("ZNCC (zero-mean normalized correlation)", "ccoeff-normed"),
+                    new("NCC (raw-intensity normalized correlation)", "ncc"),
+                    new("SQDIFF (1 - normalized SSD)", "sqdiff"),
+                    new("Legacy alias: ZNCC", "zncc"),
+                    new("Legacy alias: SQDIFF", "sqdiff-normed")
+                ], Description: "Scoring mode. All modes output 0..1 with higher-is-better: zncc = zero-mean normalized cross-correlation (JLVision FindNccModel, invariant to linear brightness/contrast changes); ncc = raw-intensity cosine similarity dot/sqrt(sum(a^2)*sum(t^2)) (contrast-gain invariant, brightness-offset sensitive); sqdiff = 1 - sum((a-t)^2)/sqrt(sum(a^2)*sum(t^2))."),
+                new("templateMode", "Template Mode", "select", "gray", Group: "Matching", Options:
+                [
+                    new("Gray template", "gray"),
+                    new("Edge template (Canny)", "edge")
+                ], Description: "gray matches grayscale intensities. edge converts both scene and template to binary Canny edge maps before scoring (more robust to illumination changes, less discriminative for textureless shapes)."),
+                new("edgeLowThreshold", "Edge Low Threshold", "number", 50, 0, 255, 1, Unit: "gray", Group: "Edge", VisibleWhen: new("templateMode", ["edge"]), Description: "Canny low hysteresis threshold used when Template Mode is edge (0..255, <= high threshold)."),
+                new("edgeHighThreshold", "Edge High Threshold", "number", 150, 0, 255, 1, Unit: "gray", Group: "Edge", VisibleWhen: new("templateMode", ["edge"]), Description: "Canny high hysteresis threshold used when Template Mode is edge (0..255, >= low threshold)."),
+                new("subpixel", "Subpixel Refinement", "boolean", true, Group: "Matching", Description: "Enables JLVision FindNccModel subpixel pose refinement. When false the native search runs without subpixel refinement and subpixelMethod reports none."),
+                new("lowTexturePolicy", "Low Texture Policy", "select", "downgrade", Group: "Robustness", Options:
+                [
+                    new("Downgrade (reject zero variance, penalize low texture)", "downgrade"),
+                    new("Error (fail on degenerate template)", "error"),
+                    new("Allow (no guard)", "allow")
+                ], Description: "Behavior when the valid template mask area has zero variance (solid-color template) or variance below minTemplateVariance. downgrade rejects zero-variance templates (found=false, reason=template-variance-zero) and multiplies scores by variance/minTemplateVariance; error throws; allow runs unmodified."),
+                new("minTemplateVariance", "Min Template Variance", "number", 0, 0, 65025, 1, Group: "Robustness", Description: "0 disables the low-texture penalty. A positive value penalizes or rejects templates whose valid-mask variance is below this threshold according to lowTexturePolicy."),
+                new("occlusionThreshold", "Occlusion Residual Threshold", "number", 25, 0, 255, 1, Unit: "gray", Group: "Diagnostics", Description: "Residual threshold in gray levels after least-squares brightness/contrast alignment when estimating occlusionRatio. Lower values flag smaller intensity deviations as occluded."),
                 new("maxTargets", "Max Targets", "number", 1, 1, 50, 1, Group: "Multi-target", Description: "Accepted matches. found/score/x/y/angle stay the best match. Default 1 keeps older single-result workflows."),
                 new("minCenterDistance", "Min Center Distance", "number", 0, 0, 10000, 1, Unit: "px", Group: "Multi-target", Description: "0 keeps every accepted center. A positive distance drops a later match whose center is closer than this to a better one."),
                 new("duplicateOverlapThreshold", "Duplicate Box IoU Threshold (0=off)", "number", 0.3, 0, 1, 0.01, Group: "Multi-target", Description: "IoU gate for multi-match NMS on axis-aligned boxes. hard: drop later overlaps; soft: linear Soft-NMS decay score*=(1-IoU). 0 disables overlap NMS (center distance still applies)."),
@@ -334,9 +439,11 @@ public static partial class BuiltInNodeCatalog
                 new("scaleMaxPercent", "Scale Max", "number", 100, 50, 200, 1, Unit: "%", Group: "Scale", Description: "Largest uniform scale to resample. Must be greater than or equal to Scale Min."),
                 new("scaleStepPercent", "Scale Search Step", "number", 10, 1, 50, 1, Unit: "%", Group: "Scale", Description: "Ignored when min and max are both 100. At most 41 samples; widen the step or narrow the range if the search is rejected.")
             ,
+                new("timeoutMs", "Timeout (ms)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Limits", Description: "Wall-clock deadline for one match call. 0 disables the explicit timeout; when exceeded the node returns found=false with reason=timeout instead of failing the run."),
+                new("computeBudgetMs", "Compute Budget (ms)", "number", 0, 0, 3600000, 100, Unit: "ms", Group: "Limits", Description: "Compute-time budget for one match call. 0 disables it; when exceeded the node returns found=false with reason=compute-budget-exceeded. When both budgets are set the smaller one wins."),
                 new("diagnosticsLevel", "Diagnostics Level", "select", "standard", Group: "Diagnostics", Options: [new("Minimal", "minimal"), new("Standard", "standard"), new("Verbose", "verbose")], Description: "Controls how many fields are included in the diagnostics JSON payload."),
                 ],
-            "JLVision cached NCC pyramid matching (CreateNccModel / FindNccModel). Wire: scene image + template port or templatePath; optional templateRoi (ReduceDomain before create), searchRoi, ignoreRoi; outputs found/score/pose/detections for roi.transform or measurement. Key params: minScore, angle window (searchAngleStart/End or angleRangeDeg), pyramidLevels, maxTargets, duplicateOverlapThreshold, ignorePolarity; default hard NMS prefers FindNccModel MaxOverlap. algorithmBackend=jlvision. Explicit-only engine extras: soft ignoreMode (mean-lerp, not JL soft-NCC) and Soft-NMS; scale search is discrete resampled models; scoreMap is diagnostic OpenCV unit-scale planes, not a JLVision pyramid score cube. No clutter/deformation/continuous scaled NCC — use match.shape. angle is CCW template-to-image. found=false: low score, outside angle window, ignoreRoi blocks, or missing template.",
+            "JLVision cached NCC pyramid matching (CreateNccModel / FindNccModel) with explicit ZNCC/NCC/SQDIFF scoring (all 0..1, higher-is-better), optional edge templates, subpixel refinement, template mask, discrete scale search and multi-target NMS. Wire: scene image + template port or templatePath; optional templateRoi (ReduceDomain before create), searchRoi, ignoreRoi; outputs found/score/pose/detections plus templateVariance, validMaskRatio, scoreGap, peakToSecondPeakRatio, degenerateResponseCount, matchRegionArea, validOverlapRatio, occlusionRatio and scoreMap valid range. Low-texture/solid templates are rejected or penalized by lowTexturePolicy/minTemplateVariance; occlusionRatio estimates residual coverage after brightness/contrast fit. algorithmBackend=jlvision. Explicit-only engine extras: soft ignoreMode (mean-lerp, not JL soft-NCC) and Soft-NMS; scale search is discrete resampled models; scoreMap is diagnostic OpenCV unit-scale planes, not a JLVision pyramid score cube. No clutter/deformation/continuous scaled NCC — use match.shape. angle is CCW template-to-image. found=false: low score, outside angle window, ignoreRoi blocks, degenerate template, or missing template.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: true, Deterministic: false)),
         new(
@@ -505,7 +612,7 @@ public static partial class BuiltInNodeCatalog
             "measure.rotatedRect",
             "Rotated Rectangle",
             "Measurement",
-            [ExecIn, new("image", VisionDataType.Image)],
+            [ExecIn, new("image", VisionDataType.Image), new("previousAngle", VisionDataType.Double, Required: false)],
             [
                 new("image", VisionDataType.Image),
                 new("rectangle", VisionDataType.Rectangle2D),
@@ -526,11 +633,35 @@ public static partial class BuiltInNodeCatalog
                 new("roiBoundaryDistancePx", VisionDataType.Double, Required: false),
                 new("roiBoundaryBasis", VisionDataType.String), new("roiTouchReason", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), Next
-            
-                ,new("dimensionalUseBlockedReason", VisionDataType.String, Required: false),],
+                ,new("dimensionalUseBlockedReason", VisionDataType.String, Required: false),
+                new("angleMod180", VisionDataType.Double, Required: false),
+                new("angleConvention", VisionDataType.String, Required: false),
+                new("continuousAngleDeg", VisionDataType.Double, Required: false),
+                new("angleDeltaDeg", VisionDataType.Double, Required: false),
+                new("angleReferenceUsed", VisionDataType.Boolean, Required: false),
+                new("length", VisionDataType.Double, Required: false),
+                new("breadth", VisionDataType.Double, Required: false),
+                new("corners", VisionDataType.PointList, Required: false),
+                new("cornersJson", VisionDataType.String, Required: false),
+                new("cornerOrder", VisionDataType.String, Required: false),
+                new("outerBox", VisionDataType.Rectangle2D, Required: false),
+                new("innerBox", VisionDataType.Rectangle2D, Required: false),
+                new("rectangularity", VisionDataType.Double, Required: false),
+                new("deviationRms", VisionDataType.Double, Required: false),
+                new("deviationMax", VisionDataType.Double, Required: false),
+                new("deviationTolerancePx", VisionDataType.Double, Required: false),
+                new("inlierRatio", VisionDataType.Double, Required: false),
+                new("isRectangleLike", VisionDataType.Boolean, Required: false),
+                new("edgeCoverageJson", VisionDataType.String, Required: false),
+                new("minEdgeCoverage", VisionDataType.Double, Required: false),
+                new("edgeDirectionsJson", VisionDataType.String, Required: false),
+                new("edgeGeometryValid", VisionDataType.Boolean, Required: false),
+                new("edgeDirectionDeviationDeg", VisionDataType.Double, Required: false),
+                new("directionStability", VisionDataType.Double, Required: false),],
             [new("minArea", "Min Area", "number", 500, 1, 99999999, 10, Unit: "px²", Group: "Contour", Description: "Minimum contour area in px^2; contours below it are ignored. No accepted contour fails with distinct reasons: noContours vs allContoursBelowMinArea."),
-             new("unit", "Unit Label", "text", "px", Group: "Reporting", Description: "Label only, no conversion. px sets dimensionalUseAllowed=false so downstream sizing cannot release a pixel value as a physical dimension.")],
-            "Minimum-area rotated rectangle around the largest accepted contour. Emits rectangle, centre, pose, angle, width/height, contour area, aspect ratio, candidateCount/filteredCount/selectedIndex and JSON diagnostics. A ROI can clip a part, yet the minimum rectangle still returns; roiApplied/touchesRoiBoundary/roiBoundaryDistancePx (basis=axis-aligned-roi-bounds, touch within 1 px) flag that the contour reaches the ROI boundary and reason=contour-touches-roi-boundary asks for a larger ROI. unit=px marks dimensionalUseAllowed=false; declare mm or another physical unit when the input is calibrated.",
+             new("unit", "Unit Label", "text", "px", Group: "Reporting", Description: "Label only, no conversion. px sets dimensionalUseAllowed=false so downstream sizing cannot release a pixel value as a physical dimension."),
+             new("deviationTolerancePx", "Deviation Tolerance (px)", "number", 1, 0, 1000000, 0.1, Unit: "px", Group: "Quality", Description: "Contour-point distance to the rectangle boundary counted as an inlier for rectangularity/deviation evaluation and isRectangleLike; 0 counts only exact-boundary points.")],
+            "Minimum-area rotated rectangle around the largest accepted contour with canonical long/short semantics: width/length is always the long side, height/breadth the short side, and angle is the long-side direction normalized to [0,180) (image y-down, clockwise positive), so rotating across 90 deg no longer swaps width/height or jumps the angle. Optional previousAngle input unwraps continuousAngleDeg to the equivalent angle (mod 180) nearest the reference plus angleDeltaDeg. Outputs four ordered rotated corners (corners/cornersJson/cornerOrder), axis-aligned outerBox and maximum inscribed axis-aligned innerBox, contour deviation evaluation (rectangularity, deviationRms/deviationMax, inlierRatio, deviationTolerancePx, isRectangleLike) and per-edge direction stability diagnostics (edgeCoverageJson/minEdgeCoverage, edgeDirectionsJson, edgeGeometryValid, edgeDirectionDeviationDeg, directionStability). Emits rectangle, centre, pose, angle, width/height, contour area, aspect ratio, candidateCount/filteredCount/selectedIndex and JSON diagnostics. A ROI can clip a part, yet the minimum rectangle still returns; roiApplied/touchesRoiBoundary/roiBoundaryDistancePx flag that the contour reaches the ROI boundary. unit=px marks dimensionalUseAllowed=false; declare mm or another physical unit when the input is calibrated.",
             "builtin",
             new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true)),
         new(

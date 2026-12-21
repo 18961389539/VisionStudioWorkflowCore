@@ -37,6 +37,17 @@ export const optionLabelsContour: Record<string, Record<string, Record<string, s
       'decimate': '点数抽稀',
     },
   },
+  'contour.matchXld': {
+    'operation': {
+      'match': '运行时匹配',
+      'createModel': '仅创建轮廓模型',
+    },
+    'polarityMode': {
+      'any': '任意极性',
+      'positive': '正绕向',
+      'negative': '负绕向',
+    },
+  },
   'contour.merge': {
     'mode': {
       'repair': '断口连接',

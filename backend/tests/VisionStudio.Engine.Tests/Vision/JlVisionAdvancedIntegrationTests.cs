@@ -700,5 +700,91 @@ public sealed class JlVisionAdvancedIntegrationTests
         registry.Register(BuiltInNodeCatalog.Items.Single(i => i.Type == executor.Type), executor, "test");
         Assert.NotNull(new VisionWorkflowCompiler(registry).Compile(new("psf", "psf", [Node(executor, new { @operator = "psfMotion" })], [])));
     }
+
+    [Fact]
+    public async Task Restoration_Category_Denoise_Roi_HallucinationGuard_Confidence_AndTraceability()
+    {
+        using var noisy = new Mat(48, 48, MatType.CV_8UC1, Scalar.All(120));
+        Cv2.Randn(noisy, Scalar.All(120), Scalar.All(25));
+        using var srcImg = VisionImage.Own(noisy.Clone());
+        var roi = new VisionRoi(VisionRoiType.Rectangle, 0, 0, 24, 24);
+
+        var res = await Run(new JLVisionRestorationNode(),
+            new { @operator = "denoiseBilateral", restorationCategory = "denoise", denoiseStrength = 15.0, strengthBlend = 0.8 },
+            new() { ["image"] = VisionValue.Image(srcImg), ["roi"] = VisionValue.Roi(roi) });
+        using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+
+        Assert.Equal("denoise", res.Outputs["restorationCategory"].Require<string>("restorationCategory"));
+        Assert.Contains("denoiseBilateral", res.Outputs["supportedAlgorithmsJson"].Require<string>("supportedAlgorithmsJson"));
+        Assert.True(res.Outputs["restorationStrength"].Require<double>("restorationStrength") > 0);
+        Assert.InRange(res.Outputs["confidence"].Require<double>("confidence"), 0.0, 1.0);
+        Assert.True(res.Outputs["isRestoredDerivative"].Require<bool>("isRestoredDerivative"));
+        Assert.Contains("NOT replace", res.Outputs["traceabilityWarning"].Require<string>("traceabilityWarning"));
+        Assert.Equal("true", outImg.Metadata["notForRawTraceability"]);
+        Assert.True(res.Outputs.ContainsKey("validMask"));
+        // Outside ROI (40,40) remains identical to input
+        Assert.Equal(noisy.At<byte>(40, 40), outImg.Mat.At<byte>(40, 40));
+
+        // Category mismatch fails
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new JLVisionRestorationNode(), new { @operator = "denoiseNlm", restorationCategory = "deblur" },
+                new() { ["image"] = VisionValue.Image(srcImg) }));
+
+        // Hallucination guard fails when textureGain exceeds maxTextureGain=1.0 on inpainting
+        using var flat = new Mat(48, 48, MatType.CV_8UC1, Scalar.All(128));
+        Cv2.Rectangle(flat, new Rect(16, 16, 16, 16), Scalar.All(250), -1);
+        using var flatImg = VisionImage.Own(flat);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Run(new JLVisionRestorationNode(),
+                new { @operator = "harmonic", maxTextureGain = 1.0, hallucinationPolicy = "fail" },
+                new() { ["image"] = VisionValue.Image(flatImg), ["region"] = VisionValue.Region(Region(20, 20, 4)) }));
+    }
+
+    [Fact]
+    public async Task Surface_CalibrationCurve_FlatField_Clamp_InvalidPixels_Noise_Version_AndExport()
+    {
+        using var gray = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(120));
+        Cv2.Circle(gray, new Point(16, 16), 8, Scalar.All(200), -1);
+        gray.Set(0, 0, (byte)255); // saturated pixel -> invalidCount >= 1
+        using var ff = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(128));
+        using var srcImg = VisionImage.Own(gray);
+        using var ffImg = VisionImage.Own(ff);
+        var exportFile = Path.Combine(Path.GetTempPath(), $"surface_test_{Guid.NewGuid():N}.csv");
+        try
+        {
+            var res = await Run(new JLVisionSurfaceNode(),
+                new
+                {
+                    @operator = "sfsPentland",
+                    heightUnit = "um",
+                    calibrationCurveJson = "[[-10,-10],[0,0],[10,50]]",
+                    calibrationVersion = "surf-cal-2.1",
+                    enableHeightClamp = true,
+                    minHeight = -5.0,
+                    maxHeight = 5.0,
+                    exportPath = exportFile,
+                    exportFormat = "csv"
+                },
+                new() { ["image"] = VisionValue.Image(srcImg), ["flatField"] = VisionValue.Image(ffImg) });
+            using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+
+            Assert.Equal("um", res.Outputs["unit"].Require<string>("unit"));
+            Assert.Equal("surf-cal-2.1", res.Outputs["calibrationVersion"].Require<string>("calibrationVersion"));
+            Assert.Equal("surf-cal-2.1", outImg.Metadata["surfaceCalibrationVersion"]);
+            Assert.True(res.Outputs["invalidPixelCount"].Require<long>("invalidPixelCount") >= 1);
+            Assert.True(res.Outputs["invalidPixelRatio"].Require<double>("invalidPixelRatio") > 0);
+            Assert.True(res.Outputs["surfaceNoise"].Require<double>("surfaceNoise") >= 0);
+            Assert.InRange(res.Outputs["heightMin"].Require<double>("heightMin"), -5.001, 5.001);
+            Assert.InRange(res.Outputs["heightMax"].Require<double>("heightMax"), -5.001, 5.001);
+            Assert.Contains("flatField applied", res.Outputs["intensityToHeightRelation"].Require<string>("intensityToHeightRelation"));
+            Assert.Equal(exportFile, res.Outputs["exportedPath"].Require<string>("exportedPath"));
+            Assert.True(File.Exists(exportFile));
+            Assert.True(res.Outputs.ContainsKey("validMask"));
+        }
+        finally
+        {
+            if (File.Exists(exportFile)) File.Delete(exportFile);
+        }
+    }
 }
 

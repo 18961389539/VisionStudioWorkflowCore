@@ -64,7 +64,7 @@ public sealed partial class ReferenceCompareNode
 
         if (referenceSamples.Count > 1)
         {
-            if (settings.ReferenceAggregation == "median")
+            if (settings.ReferenceAggregation is "median" or "minDiff")
             {
                 var alignedSamples = new List<float[]> { (float[])anchor.Clone() };
                 var validMasks = new List<byte[]> { Enumerable.Repeat((byte)255, pixelCount).ToArray() };

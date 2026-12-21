@@ -12,15 +12,36 @@ internal static class JlVisionOperatorCatalog
     internal static readonly IReadOnlyList<NodeCatalogItem> Items =
     [
         new("jlvision.imageOp", "Image Operations", "Preprocess",
-            [new("exec", VisionDataType.Control), new("image", VisionDataType.Image), new("image2", VisionDataType.Image, Required: false) { RequiredWhen = new("operator", ["compose3", "rgb3ToGray"]) }, new("image3", VisionDataType.Image, Required: false) { RequiredWhen = new("operator", ["compose3", "rgb3ToGray"]) }],
+            [new("exec", VisionDataType.Control), new("image", VisionDataType.Image),
+             new("image2", VisionDataType.Image, Required: false) { RequiredWhen = new("operator", ["compose3", "rgb3ToGray"]) },
+             new("image3", VisionDataType.Image, Required: false) { RequiredWhen = new("operator", ["compose3", "rgb3ToGray"]) },
+             new("roi", VisionDataType.Roi, Required: false),
+             new("domain", VisionDataType.Region, Required: false)],
             [new("image", VisionDataType.Image), new("overlay", VisionDataType.Image), new("transform", VisionDataType.Transform2D, Required: false), new("operator", VisionDataType.String),
+                new("operatorGroup", VisionDataType.String), new("preferredStandardNode", VisionDataType.String),
+                new("openCvDifferenceNote", VisionDataType.String), new("nativeErrorCode", VisionDataType.Integer),
+                new("algorithmBackend", VisionDataType.String),
+                new("crossPlatformDiffJson", VisionDataType.String, Required: false),
                 new("width", VisionDataType.Integer), new("height", VisionDataType.Integer),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
+                new("operatorGroup", "Operator Group", "select", "all", Group: "Operation", Options:
+                [
+                    new("All Operators", "all"),
+                    new("Arithmetic & Point", "arithmetic"),
+                    new("Trigonometry", "trigonometry"),
+                    new("Bitwise", "bitwise"),
+                    new("Filters & Edges", "filter"),
+                    new("Gray Morphology", "morphology"),
+                    new("Channel & Domain", "channel"),
+                    new("Spatial Geometry", "spatial")
+                ], Description: "Scopes jlvision.imageOp to a single functional group and validates that the selected operator belongs to it.") { Advanced = true },
                 new("operator", "Operator", "select", "abs", Group: "Operation", Options:
                     [.. JlImageOperations.All.Values.Where(op => !op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.imageOp", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision JlImage operator to run. Spatial operations use explicit pixel-affine mappings and also emit transform; other entries map to the native operation. Parameters adapt to the selected operation."),
+                new("compareWithOpenCv", "Compare With OpenCV", "boolean", false, Group: "Diagnostics",
+                    Description: "When true for supported operators, runs an OpenCV reference pass and emits crossPlatformDiffJson for regression checks.") { Advanced = true },
                 new("lutJson", "Gray Lookup Table", "textarea", System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(0, 256)), Group: "Parameters", Description: "JSON array of 256 integers in 0..255; entry i defines the output for input gray i."),
                 new("row", "Row", "number", 0, -10000000, 10000000, 1, Unit: "px", Group: "Parameters", Description: "Crop origin row or top margin for the selected operation."),
                 new("column", "Column", "number", 0, -10000000, 10000000, 1, Unit: "px", Group: "Parameters", Description: "Crop origin column or left margin for the selected operation."),
@@ -50,20 +71,51 @@ internal static class JlVisionOperatorCatalog
             [new("exec", VisionDataType.Control)],
             [new("image", VisionDataType.Image), new("overlay", VisionDataType.Image), new("operator", VisionDataType.String),
                 new("width", VisionDataType.Integer), new("height", VisionDataType.Integer),
+                new("seed", VisionDataType.Integer), new("sampleIndex", VisionDataType.Integer),
+                new("isTestData", VisionDataType.Boolean), new("generationParamsJson", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "genImageGrayRamp", Group: "Operation", Options:
-                    [.. JlImageOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
-                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
-                    Description: "JLVision JlImage generator to run. The node synthesises an image without any input."),
+                    [
+                        .. JlImageOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                            .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key)),
+                        new("Geometric Shapes (genGeometricShapes)", "genGeometricShapes"),
+                        new("Noise Pattern (genNoise)", "genNoise"),
+                        new("Test Texture (genTestTexture)", "genTestTexture"),
+                        new("Defect Sample (genDefectSample)", "genDefectSample")
+                    ],
+                    Description: "JLVision or synthetic test image generator to run without any input."),
                 new("size", "Width", "number", 256, 1, 32768, 1, Unit: "px", Group: "Parameters", Description: "Output width in pixels."),
                 new("size2", "Height", "number", 256, 1, 32768, 1, Unit: "px", Group: "Parameters", Description: "Output height in pixels."),
+                new("seed", "Random Seed", "number", 42, -2147483648, 2147483647, 1, Group: "Parameters",
+                    Description: "Fixed random seed for reproducible synthetic patterns, noise, and defect samples.") { Advanced = true },
+                new("sampleIndex", "Sample Index", "number", 0, 0, 1000000, 1, Group: "Parameters",
+                    Description: "Zero-based sample index combined with seed to generate distinct reproducible batch items.") { Advanced = true },
+                new("patternMode", "Pattern Sub-Mode", "select", "auto", Group: "Parameters", Options:
+                [
+                    new("Auto", "auto"),
+                    new("Circle", "circle"),
+                    new("Rectangle", "rectangle"),
+                    new("Grid", "grid"),
+                    new("Gaussian Noise", "gaussian"),
+                    new("Uniform Noise", "uniform"),
+                    new("Salt & Pepper Noise", "saltPepper"),
+                    new("Checkerboard", "checkerboard"),
+                    new("Sinusoidal Grating", "sinusoid"),
+                    new("Concentric Rings", "rings"),
+                    new("Scratch Defects", "scratch"),
+                    new("Spot Defects", "spot"),
+                    new("Mixed Defects", "mixed")
+                ], Description: "Sub-pattern for managed synthetic generators (genGeometricShapes, genNoise, genTestTexture, genDefectSample).") { Advanced = true },
+                new("defectCount", "Defect Count", "number", 3, 0, 100, 1, Group: "Parameters",
+                    Description: "Number of synthetic defects to inject when operator=genDefectSample.") { Advanced = true },
+                new("noiseSigma", "Noise Sigma", "number", 15, 0, 255, 1, Group: "Parameters",
+                    Description: "Noise standard deviation / intensity for genNoise and genDefectSample.") { Advanced = true },
                 new("maxOutputPixels", "Max Output Pixels", "number", 100000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
                     Description: "Output allocation budget, rejected before generation so a 32768-square request cannot exhaust memory.")
             ],
-            "Generates a synthetic image without any input: gray ramp, first-order surface or second-order surface. " +
-            "Split from jlvision.imageOp so the generator entry carries no unused image input; the operators themselves are the same native JlImage calls. " +
-            "Width/Height drive the generated canvas; the allocation is checked against Max Output Pixels before the native call.",
+            "Generates a synthetic test image without any input: JLVision gray ramp/surfaces or deterministic geometric shapes, noise, test textures, and defect samples. " +
+            "All generated images are tagged as synthetic test data (isTestData=true) to prevent accidental production use, and reproduce identically for the same seed and sampleIndex.",
             "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
 
         new("jlvision.regionFeature", "Region Feature Extraction", "Measurement",
@@ -269,12 +321,17 @@ internal static class JlVisionOperatorCatalog
                 new("contour2", VisionDataType.Contour, Required: false), new("region", VisionDataType.Region, Required: false)],
             [new("contours", VisionDataType.Contour), new("overlay", VisionDataType.Image), new("count", VisionDataType.Integer),
                 new("pointCount", VisionDataType.Integer), new("operator", VisionDataType.String),
+                new("algorithmBackend", VisionDataType.String, Required: false),
+                new("platformScope", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "smoothContours", Group: "Operation", Options:
                     [.. JlContourOperations.All.Values.Where(op => !op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.contourOp", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision XLD contour operator, applied to each input contour; set/region operators use contour2 or region."),
+                new("backend", "Backend", "select", "auto", Group: "Operation",
+                    Options: [new("Auto (JLVision on Windows, Managed/OpenCV on Linux)", "auto"), new("JLVision (Windows native)", "jlvision"), new("Managed / OpenCV (cross-platform)", "managed")],
+                    Description: "Selects native JLVision XLD or portable Managed/OpenCV backend. Windows-only operators fail explicitly on managed/Linux."),
                 new("size", "Size", "number", 5, 0, 100000, 0.5, Group: "Parameters", Description: "Distance/radius/line distance depending on the operator."),
                 new("count", "Count", "number", 3, 0, 100000, 1, Group: "Parameters", Description: "Regression point count for smoothing, smooth count for segmentation."),
                 new("row", "Row", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Generator centre row / clip row1."),
@@ -296,21 +353,129 @@ internal static class JlVisionOperatorCatalog
             // addNoiseWhiteContourXld 随机加噪：按 image.synthetic 先例标 Deterministic=false（重试会得到另一条轮廓）。
             "builtin", new VisionToolCapabilities(EmitsOverlay: true, Deterministic: false)),
 
+        new("contour.smooth", "Contour Smooth", "Contour",
+            [new("exec", VisionDataType.Control), new("contours", VisionDataType.Contour)],
+            [new("contours", VisionDataType.Contour), new("count", VisionDataType.Integer), new("pointCount", VisionDataType.Integer),
+                new("algorithmBackend", VisionDataType.String), new("platformScope", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+            [
+                new("regressionPoints", "Regression Points", "number", 5, 1, 1001, 1, Group: "Parameters", Description: "Window size for moving-average contour smoothing (>= 1).") { Integer = true }
+            ],
+            "Dedicated cross-platform contour smoothing node split from jlvision.contourOp.",
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
+
+        new("contour.close", "Contour Close", "Contour",
+            [new("exec", VisionDataType.Control), new("contours", VisionDataType.Contour)],
+            [new("contours", VisionDataType.Contour), new("count", VisionDataType.Integer), new("pointCount", VisionDataType.Integer),
+                new("algorithmBackend", VisionDataType.String), new("platformScope", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+            [],
+            "Dedicated cross-platform contour closing node split from jlvision.contourOp.",
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
+
+        new("contour.segment", "Contour Segment", "Contour",
+            [new("exec", VisionDataType.Control), new("contours", VisionDataType.Contour)],
+            [new("contours", VisionDataType.Contour), new("count", VisionDataType.Integer), new("pointCount", VisionDataType.Integer),
+                new("algorithmBackend", VisionDataType.String), new("platformScope", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+            [
+                new("smoothCount", "Smooth Count", "number", 3, 1, 1001, 1, Group: "Parameters", Description: "Pre-smoothing regression window (>= 1).") { Integer = true },
+                new("maxLineDist1", "Max Line Dist 1", "number", 4, 0, 10000, 0.5, Unit: "px", Group: "Parameters", Description: "Primary line approximation distance threshold."),
+                new("maxLineDist2", "Max Line Dist 2", "number", 2, 0, 10000, 0.5, Unit: "px", Group: "Parameters", Description: "Secondary line approximation distance threshold.")
+            ],
+            "Dedicated cross-platform contour line-segmentation node split from jlvision.contourOp.",
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
+
+        new("contour.parallel", "Contour Parallel", "Contour",
+            [new("exec", VisionDataType.Control), new("contours", VisionDataType.Contour)],
+            [new("contours", VisionDataType.Contour), new("count", VisionDataType.Integer), new("pointCount", VisionDataType.Integer),
+                new("algorithmBackend", VisionDataType.String), new("platformScope", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+            [
+                new("distance", "Offset Distance", "number", 5, -10000, 10000, 0.5, Unit: "px", Group: "Parameters", Description: "Signed normal offset distance in pixels.")
+            ],
+            "Dedicated cross-platform parallel contour offset node split from jlvision.contourOp.",
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
+
+        new("contour.clip", "Contour Clip", "Contour",
+            [new("exec", VisionDataType.Control), new("contours", VisionDataType.Contour)],
+            [new("contours", VisionDataType.Contour), new("count", VisionDataType.Integer), new("pointCount", VisionDataType.Integer),
+                new("algorithmBackend", VisionDataType.String), new("platformScope", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+            [
+                new("x", "Rect X", "number", 0, -1e9, 1e9, 1, Unit: "px", Group: "Parameters", Description: "Clip rectangle left X."),
+                new("y", "Rect Y", "number", 0, -1e9, 1e9, 1, Unit: "px", Group: "Parameters", Description: "Clip rectangle top Y."),
+                new("width", "Rect Width", "number", 100, 0.01, 1e9, 1, Unit: "px", Group: "Parameters", Description: "Clip rectangle width (> 0)."),
+                new("height", "Rect Height", "number", 100, 0.01, 1e9, 1, Unit: "px", Group: "Parameters", Description: "Clip rectangle height (> 0)."),
+                new("closeClipped", "Close Clipped", "boolean", true, Group: "Parameters", Description: "Keep clipped contours closed when applicable.")
+            ],
+            "Dedicated cross-platform contour rectangle-clipping node split from jlvision.contourOp.",
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
+
+        new("contour.boolean", "Contour Boolean", "Contour",
+            [new("exec", VisionDataType.Control), new("contour1", VisionDataType.Contour), new("contour2", VisionDataType.Contour)],
+            [new("contours", VisionDataType.Contour), new("count", VisionDataType.Integer), new("pointCount", VisionDataType.Integer),
+                new("algorithmBackend", VisionDataType.String), new("platformScope", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
+            [
+                new("operation", "Operation", "select", "union", Group: "Operation",
+                    Options: [new("Union", "union"), new("Difference", "difference"), new("Intersection", "intersection")],
+                    Description: "Closed contour boolean operation.")
+            ],
+            "Dedicated cross-platform closed-contour boolean node split from jlvision.contourOp.",
+            "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
+
         new("jlvision.contourGen", "Contour Generator", "Contour",
             [new("exec", VisionDataType.Control)],
             [new("contours", VisionDataType.Contour), new("overlay", VisionDataType.Image), new("count", VisionDataType.Integer),
                 new("pointCount", VisionDataType.Integer), new("operator", VisionDataType.String),
+                new("startPoint", VisionDataType.Point2D, Required: false),
+                new("endPoint", VisionDataType.Point2D, Required: false),
+                new("isClosed", VisionDataType.Boolean, Required: false),
+                new("isSelfIntersecting", VisionDataType.Boolean, Required: false),
+                new("generationParamsJson", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "genCircle", Group: "Operation", Options:
-                    [.. JlContourOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
-                        .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
-                    Description: "JLVision XLD contour generator to run. The node synthesises contours without any input."),
-                new("size", "Size", "number", 5, 0, 100000, 0.5, Group: "Parameters", Description: "Radius (circle/cross) or half width (rectangle2) depending on the generator."),
-                new("row", "Row", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Generator centre row / first polygon row."),
-                new("column", "Column", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Generator centre column / first polygon column."),
-                new("phi", "Phi", "number", 0, -6.2832, 6.2832, 0.001, Unit: "rad", Group: "Parameters", Description: "Generator orientation."),
-                new("length1", "Length 1", "number", 10, 0, 1e9, 0.5, Group: "Parameters", Description: "Second radius (ellipse) or half height (rectangle2)."),
+                    [
+                        .. JlContourOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                            .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key)),
+                        new("Line segment (genLine)", "genLine"),
+                        new("Circular arc (genArc)", "genArc"),
+                        new("Regular polygon (genPolygon)", "genPolygon"),
+                        new("Spiral curve (genSpiral)", "genSpiral"),
+                        new("Parametric curve (genParametric)", "genParametric"),
+                        new("Sampled points (genSamplePoints)", "genSamplePoints"),
+                        new("Structured test contour (genTestShape)", "genTestShape")
+                    ],
+                    Description: "Contour generator to run without any input (native XLD or unified parametric/test generators)."),
+                new("size", "Size", "number", 5, 0, 100000, 0.5, Group: "Parameters", Description: "Radius (circle/arc/polygon/cross/startRadius) or half width (rectangle2)."),
+                new("row", "Row", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Generator centre row or line start row."),
+                new("column", "Column", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Generator centre column or line start column."),
+                new("endRow", "End Row", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", VisibleWhen: new("operator", ["genLine"]), Description: "Line end row (Y)."),
+                new("endColumn", "End Column", "number", 50, -1e9, 1e9, 0.5, Group: "Parameters", VisibleWhen: new("operator", ["genLine"]), Description: "Line end column (X)."),
+                new("angleUnit", "Angle Unit", "select", "rad", Group: "Parameters", Options: [new("Radians", "rad"), new("Degrees", "deg")], Description: "Unit for phi, startAngle and endAngle."),
+                new("phi", "Phi", "number", 0, -3600, 3600, 0.01, Group: "Parameters", Description: "Generator orientation in angleUnit."),
+                new("startAngle", "Start Angle", "number", 0, -3600, 3600, 0.1, Group: "Parameters", VisibleWhen: new("operator", ["genArc", "genSpiral"]), Description: "Start angle in angleUnit."),
+                new("endAngle", "End Angle", "number", 3.14159265, -3600, 3600, 0.1, Group: "Parameters", VisibleWhen: new("operator", ["genArc", "genSpiral"]), Description: "End angle in angleUnit."),
+                new("length1", "Length 1", "number", 10, 0, 1e9, 0.5, Group: "Parameters", Description: "Second radius (ellipse/parametric), endRadius (spiral) or half height (rectangle2)."),
+                new("sides", "Polygon Sides", "number", 6, 3, 1000, 1, Group: "Parameters", VisibleWhen: new("operator", ["genPolygon"]), Description: "Number of vertices for regular polygon (>= 3).") { Integer = true },
+                new("turns", "Spiral Turns", "number", 3, 0.1, 100, 0.5, Group: "Parameters", VisibleWhen: new("operator", ["genSpiral"]), Description: "Number of turns for spiral."),
+                new("parametricType", "Parametric Curve", "select", "lissajous", Group: "Parameters", VisibleWhen: new("operator", ["genParametric"]),
+                    Options: [new("Lissajous", "lissajous"), new("Rose", "rose"), new("Sine wave", "sine")], Description: "Parametric curve family."),
+                new("freqX", "Freq X / Petals", "number", 3, 0.1, 100, 0.5, Group: "Parameters", VisibleWhen: new("operator", ["genParametric"]), Description: "X frequency (Lissajous/sine) or petal factor (rose)."),
+                new("freqY", "Freq Y", "number", 2, 0.1, 100, 0.5, Group: "Parameters", VisibleWhen: new("operator", ["genParametric"]), Description: "Y frequency for Lissajous."),
+                new("testPattern", "Test Pattern", "select", "notchedSquare", Group: "Parameters", VisibleWhen: new("operator", ["genTestShape"]),
+                    Options: [new("Notched square", "notchedSquare"), new("Chamfered rect", "chamferedRect"), new("Gear", "gear"), new("Bow-tie (self-intersecting)", "bowTie"), new("Concentric ring + hole", "concentricRing")],
+                    Description: "Structured test contour pattern."),
+                new("closed", "Closed Contour", "boolean", true, Group: "Sampling", Description: "Whether the generated contour is closed or open."),
+                new("samplingMode", "Sampling Mode", "select", "auto", Group: "Sampling",
+                    Options: [new("Auto (operator default)", "auto"), new("By arc spacing", "spacing"), new("By fixed point count", "count")],
+                    Description: "How boundary points are sampled."),
+                new("samplingSpacing", "Sampling Spacing", "number", 2, 0.01, 10000, 0.1, Unit: "px", Group: "Sampling", VisibleWhen: new("samplingMode", ["spacing"]), Description: "Target arc-length spacing between generated points."),
+                new("sampleCount", "Sample Point Count", "number", 64, 2, 20000, 1, Group: "Sampling", VisibleWhen: new("samplingMode", ["count"]), Description: "Fixed number of generated points.") { Integer = true },
+                new("seed", "Random Seed", "number", 42, -2147483648, 2147483647, 1, Group: "Noise", Description: "Deterministic random seed for sampled points or noise.") { Integer = true },
+                new("noiseSigma", "Noise Sigma", "number", 0, 0, 1000, 0.05, Unit: "px", Group: "Noise", Description: "Optional radial perturbation amplitude (px) using seed."),
                 new("coordinateFrame", "Generated Frame", "text", "ImagePixel", Group: "Contract",
                     Description: "Coordinate frame stamped on generated contours; must be explicit and non-empty."),
                 new("unit", "Generated Unit", "text", "px", Group: "Contract",
@@ -322,9 +487,14 @@ internal static class JlVisionOperatorCatalog
             "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
 
         new("jlvision.threshold", "Threshold and Region Segmentation", "Preprocess",
-            [new("exec", VisionDataType.Control), new("image", VisionDataType.Image), new("image2", VisionDataType.Image, Required: false)],
+            [new("exec", VisionDataType.Control), new("image", VisionDataType.Image), new("image2", VisionDataType.Image, Required: false),
+             new("roi", VisionDataType.Roi, Required: false), new("domain", VisionDataType.Region, Required: false)],
             [new("region", VisionDataType.Region), new("overlay", VisionDataType.Image), new("operator", VisionDataType.String),
                 new("area", VisionDataType.Integer), new("components", VisionDataType.Integer),
+                new("regionCount", VisionDataType.Integer), new("connectedComponentCount", VisionDataType.Integer),
+                new("foregroundRatio", VisionDataType.Double), new("algorithmBackend", VisionDataType.String),
+                new("crossPlatformIou", VisionDataType.Double, Required: false),
+                new("crossPlatformDiffJson", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "threshold", Group: "Operation", Options:
@@ -339,15 +509,24 @@ internal static class JlVisionOperatorCatalog
                 new("mult", "Multiplier", "number", 0, -1e6, 1e6, 0.1, Group: "Threshold", Description: "stdDevScale / offset / tolerance depending on the operator."),
                 new("count", "Count", "number", 5, 1, 100000, 1, Group: "Threshold", Description: "minSize / maxLength / raster size depending on the operator."),
                 new("mode", "Mode", "text", "", Group: "Threshold", Description: "Method name for localThreshold (default adapted_std_deviation)."),
-                new("mode2", "Light/Dark", "text", "", Group: "Threshold", Description: "dark or light for local/var/dyn threshold.")
+                new("mode2", "Light/Dark", "text", "", Group: "Threshold", Description: "dark or light for local/var/dyn threshold."),
+                new("invert", "Invert Region", "boolean", false, Group: "Advanced", Description: "Complements the segmented region within the active ROI/domain.") { Advanced = true },
+                new("colorMode", "Color Mode", "select", "gray", Group: "Advanced",
+                    Options: [new("Grayscale", "gray"), new("Per-channel Color Range", "colorRange")],
+                    Description: "gray thresholds single-channel/luminance; colorRange intersects per-channel [min1..max1, min2..max2, min3..max3] bounds on 3-channel images.")
+                { Advanced = true },
+                new("min1", "Channel 1 Min", "number", 0, -1e9, 1e9, 1, Group: "Advanced", Description: "Channel 1 lower bound for colorRange mode.") { Advanced = true },
+                new("max1", "Channel 1 Max", "number", 255, -1e9, 1e9, 1, Group: "Advanced", Description: "Channel 1 upper bound for colorRange mode.") { Advanced = true },
+                new("min2", "Channel 2 Min", "number", 0, -1e9, 1e9, 1, Group: "Advanced", Description: "Channel 2 lower bound for colorRange mode.") { Advanced = true },
+                new("max2", "Channel 2 Max", "number", 255, -1e9, 1e9, 1, Group: "Advanced", Description: "Channel 2 upper bound for colorRange mode.") { Advanced = true },
+                new("min3", "Channel 3 Min", "number", 0, -1e9, 1e9, 1, Group: "Advanced", Description: "Channel 3 lower bound for colorRange mode.") { Advanced = true },
+                new("max3", "Channel 3 Max", "number", 255, -1e9, 1e9, 1, Group: "Advanced", Description: "Channel 3 upper bound for colorRange mode.") { Advanced = true },
+                new("compareWithOpenCv", "Compare with OpenCV", "boolean", false, Group: "Advanced",
+                    Description: "When enabled, runs an equivalent OpenCV reference threshold and reports crossPlatformIou and crossPlatformDiffJson.")
+                { Advanced = true }
             ],
-            "JLVision threshold and segmentation operators producing a platform region: global min/max threshold, automatic (sigma) threshold, " +
-            "binary histogram threshold, dual threshold, fast threshold, hysteresis threshold, local threshold (adapted_std_deviation), variance threshold, " +
-            "dynamic threshold against a second image, local maxima/minima and region growing. " +
-            "Area and component count are reported so a threshold that silently selects nothing is visible immediately. " +
-            "Operators that need a second image fail up front when image2 is missing. " +
-            "Options marked 'prefer <standard node>' duplicate a standard node; use the standard entry for single-step workflows (it adds ROI, pixel budgets and quality diagnostics).",
-            "builtin", new VisionToolCapabilities(EmitsOverlay: true)),
+            "JLVision threshold and segmentation operators producing a platform region with ROI/domain scoping, grayscale or colorRange segmentation, regionCount/connectedComponentCount/foregroundRatio, algorithmBackend, and optional OpenCV cross-platform comparison.",
+            "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true)),
 
         new("jlvision.contourFeature", "Contour Feature Extraction", "Measurement",
             [new("exec", VisionDataType.Control), new("contour", VisionDataType.Contour), new("contour2", VisionDataType.Contour, Required: false) { RequiredWhen = new("feature", JlContourFeatures.All.Where(p => p.Value.NeedsSecond).Select(p => p.Key).ToArray()) }],

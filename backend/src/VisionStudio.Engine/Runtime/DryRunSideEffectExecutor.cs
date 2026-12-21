@@ -87,6 +87,9 @@ internal static class DryRunSideEffectExecutor
             VisionDataType.Image => VisionValue.Image(VisionImage.Own(new Mat(64, 64, MatType.CV_8UC1, Scalar.All(0)))),
             VisionDataType.FrameSet => MockFrameSet(node, catalog),
             VisionDataType.CoordinatePose2D => VisionValue.CoordinatePose(new VisionCoordinatePose2D(0, 0, 0, "RobotBase", "mm")),
+            VisionDataType.CoordinatePose3D => VisionValue.CoordinatePose3D(new VisionCoordinatePose3D(0, 0, 0, 1, 0, 0, 0, "RobotBase", "mm")),
+            VisionDataType.CoordinateLine3D => VisionValue.CoordinateLine3D(new VisionCoordinateLine3D(
+                new VisionCoordinatePoint3D(0, 0, 0, "RobotBase", "mm"), new VisionCoordinatePoint3D(1, 0, 0, "RobotBase", "mm"))),
             VisionDataType.RobotTarget2D => VisionValue.RobotTarget(new VisionRobotTarget2D(
                 0, 0, 0, "RobotBase", "mm", NodeParameterValue.Resolve(node, catalog, "robotId") ?? "dry-run", "DryRun")),
             VisionDataType.DeviceTagValue => VisionValue.DeviceTag(new VisionDeviceTagValue(

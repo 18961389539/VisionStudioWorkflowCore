@@ -40,7 +40,16 @@ internal static partial class JLVisionMatching
         public int ClutterContrast { get; set; }
         public double MinScore { get; set; }
         public string Method { get; set; } = string.Empty;
+        public string ScoringMode { get; set; } = "zncc";
         public bool SquaredDifference { get; set; }
+        public bool NccManagedScoring { get; set; }
+        public bool Subpixel { get; set; } = true;
+        public string TemplateMode { get; set; } = "gray";
+        public double EdgeLowThreshold { get; set; } = 50;
+        public double EdgeHighThreshold { get; set; } = 150;
+        public string LowTexturePolicy { get; set; } = "downgrade";
+        public double MinTemplateVariance { get; set; }
+        public double OcclusionThreshold { get; set; } = 25;
         public int AcceptLimit { get; set; }
         public int Maximum { get; set; }
         public double DuplicateOverlapThreshold { get; set; }
@@ -70,6 +79,19 @@ internal static partial class JLVisionMatching
         public double OriginX { get; set; }
         public double OriginY { get; set; }
         public double MinArea { get; set; }
+        public string PolarityMode { get; set; } = "positive";
+        public double MaxOcclusionRatio { get; set; } = 1;
+        public double QualityTolerancePx { get; set; } = 2.5;
+    }
+
+    internal static string ResolveShapePolarityMode(NodeDefinition node)
+    {
+        var raw = node.GetString("polarityMode", "auto").Trim().ToLowerInvariant();
+        if (raw == "auto")
+            return node.GetBool("ignorePolarity", false) ? "bidirectional" : "positive";
+        if (raw is not ("positive" or "negative" or "bidirectional"))
+            throw new InvalidOperationException($"match.shape polarityMode '{raw}' is not supported (use auto, positive, negative, or bidirectional).");
+        return raw;
     }
 
     private static MatchParameters ParseMatchParameters(NodeExecutionContext context, NodeDefinition node, bool shape, bool hasSavedModel, Mat templateBuffer)
@@ -143,23 +165,49 @@ internal static partial class JLVisionMatching
         var scaleStep = shape ? Math.Clamp(node.GetDouble("scaleStepPercent", 1), .1, 10) / 100d : 0d;
         var clutterRoi = shape ? node.GetRoi("clutterRoi") : null;
         var clutterEnabled = clutterRoi is not null;
-        var ignorePolarity = node.GetBool("ignorePolarity", false);
+        var polarityMode = shape ? ResolveShapePolarityMode(node) : "positive";
+        var ignorePolarity = shape ? polarityMode == "bidirectional" : node.GetBool("ignorePolarity", false);
         var minContrast = shape ? Math.Clamp(node.GetInt("minContrast", 5), 1, 255) : 5;
         var clutterContrast = shape ? Math.Clamp(node.GetInt("clutterContrast", minContrast), 1, 255) : 5;
         if (clutterEnabled && clutterContrast < minContrast)
             throw new InvalidOperationException("Clutter Contrast must be at least the Minimum Feature Contrast used to train the model.");
         var minScore = Math.Clamp(node.GetDouble("minScore", shape ? .6 : .5), 0, 1);
         var method = node.GetString("method", "ccoeff-normed").Trim().ToLowerInvariant();
-        if (!shape && method is not ("ccoeff-normed" or "sqdiff-normed")) throw new InvalidOperationException($"Unsupported template matching method '{method}'.");
-        var squaredDifference = !shape && method == "sqdiff-normed";
+        var scoringMode = shape ? "zncc" : method switch
+        {
+            "ccoeff-normed" or "zncc" => "zncc",
+            "ccorr-normed" or "ncc" => "ncc",
+            "sqdiff-normed" or "sqdiff" => "sqdiff",
+            _ => throw new InvalidOperationException($"Unsupported template matching method '{method}' (use zncc, ncc, or sqdiff).")
+        };
+        var squaredDifference = !shape && scoringMode == "sqdiff";
+        var nccManagedScoring = !shape && scoringMode == "ncc";
+        var subpixel = node.GetBool("subpixel", true);
+        var templateMode = !shape ? node.GetString("templateMode", "gray").Trim().ToLowerInvariant() : "gray";
+        if (!shape && templateMode is not ("gray" or "edge"))
+            throw new InvalidOperationException($"match.template templateMode '{templateMode}' is not supported (use gray or edge).");
+        var edgeLowThreshold = !shape ? node.GetDouble("edgeLowThreshold", 50) : 50d;
+        var edgeHighThreshold = !shape ? node.GetDouble("edgeHighThreshold", 150) : 150d;
+        if (!shape && (!double.IsFinite(edgeLowThreshold) || !double.IsFinite(edgeHighThreshold)
+            || edgeLowThreshold < 0 || edgeLowThreshold > 255 || edgeHighThreshold < 0 || edgeHighThreshold > 255 || edgeLowThreshold > edgeHighThreshold))
+            throw new InvalidOperationException("match.template edgeLowThreshold/edgeHighThreshold must be finite with 0 <= low <= high <= 255.");
+        var lowTexturePolicy = !shape ? node.GetString("lowTexturePolicy", "downgrade").Trim().ToLowerInvariant() : "allow";
+        if (!shape && lowTexturePolicy is not ("downgrade" or "error" or "allow"))
+            throw new InvalidOperationException($"match.template lowTexturePolicy '{lowTexturePolicy}' is not supported (use downgrade, error, or allow).");
+        var minTemplateVariance = !shape ? node.GetDouble("minTemplateVariance", 0) : 0d;
+        if (!shape && (!double.IsFinite(minTemplateVariance) || minTemplateVariance < 0 || minTemplateVariance > 65025))
+            throw new InvalidOperationException("match.template minTemplateVariance must be finite and within 0..65025 (0 disables the low-texture penalty).");
+        var occlusionThreshold = !shape ? node.GetDouble("occlusionThreshold", 25) : 25d;
+        if (!shape && (!double.IsFinite(occlusionThreshold) || occlusionThreshold < 0 || occlusionThreshold > 255))
+            throw new InvalidOperationException("match.template occlusionThreshold must be finite and within 0..255 gray levels.");
         var acceptLimit = Math.Clamp(node.GetInt("maxTargets", shape ? 5 : 1), 1, shape ? 100 : 50);
-        var maximum = !shape && squaredDifference ? 100 : acceptLimit;
+        var maximum = !shape && (squaredDifference || nccManagedScoring) ? 100 : acceptLimit;
         var duplicateOverlapThreshold = shape ? 0d : node.GetDouble("duplicateOverlapThreshold", 0.3);
         if (!shape && (!double.IsFinite(duplicateOverlapThreshold) || duplicateOverlapThreshold < 0 || duplicateOverlapThreshold > 1))
             throw new InvalidOperationException("match.template duplicateOverlapThreshold must be finite and between 0 and 1.");
-        var nmsMode = shape ? "hard" : node.GetString("nmsMode", "hard").Trim().ToLowerInvariant();
-        if (!shape && nmsMode is not ("hard" or "soft"))
-            throw new InvalidOperationException("match.template nmsMode must be hard or soft.");
+        var nmsMode = node.GetString("nmsMode", "hard").Trim().ToLowerInvariant();
+        if (nmsMode is not ("hard" or "soft"))
+            throw new InvalidOperationException("nmsMode must be hard or soft.");
         var nmsSortKey = shape ? "score" : node.GetString("nmsSortKey", "score").Trim().ToLowerInvariant();
         if (!shape && nmsSortKey is not ("score" or "scorethenabsangle" or "scorethenscale"))
             throw new InvalidOperationException("match.template nmsSortKey must be score, scoreThenAbsAngle, or scoreThenScale.");
@@ -226,6 +274,12 @@ internal static partial class JLVisionMatching
         var contrastEnabled = runtimeContrastThreshold > 0 || contrastFractionThreshold > 0;
         var originX = (templateBuffer.Width - 1) / 2d; var originY = (templateBuffer.Height - 1) / 2d;
         var minArea = node.GetDouble("minArea", 200);
+        var maxOcclusionRatio = shape ? node.GetDouble("maxOcclusionRatio", 1) : 1d;
+        if (shape && (!double.IsFinite(maxOcclusionRatio) || maxOcclusionRatio < 0 || maxOcclusionRatio > 1))
+            throw new InvalidOperationException("match.shape maxOcclusionRatio must be finite and within 0..1.");
+        var qualityTolerancePx = shape ? node.GetDouble("qualityTolerancePx", 2.5) : 2.5d;
+        if (shape && (!double.IsFinite(qualityTolerancePx) || qualityTolerancePx < 0.5 || qualityTolerancePx > 20))
+            throw new InvalidOperationException("match.shape qualityTolerancePx must be finite and within 0.5..20 pixels.");
         return new MatchParameters
         {
             Range = range,
@@ -258,7 +312,16 @@ internal static partial class JLVisionMatching
             ClutterContrast = clutterContrast,
             MinScore = minScore,
             Method = method,
+            ScoringMode = scoringMode,
             SquaredDifference = squaredDifference,
+            NccManagedScoring = nccManagedScoring,
+            Subpixel = subpixel,
+            TemplateMode = templateMode,
+            EdgeLowThreshold = edgeLowThreshold,
+            EdgeHighThreshold = edgeHighThreshold,
+            LowTexturePolicy = lowTexturePolicy,
+            MinTemplateVariance = minTemplateVariance,
+            OcclusionThreshold = occlusionThreshold,
             AcceptLimit = acceptLimit,
             Maximum = maximum,
             DuplicateOverlapThreshold = duplicateOverlapThreshold,
@@ -287,7 +350,10 @@ internal static partial class JLVisionMatching
             ContrastEnabled = contrastEnabled,
             OriginX = originX,
             OriginY = originY,
-            MinArea = minArea
+            MinArea = minArea,
+            PolarityMode = polarityMode,
+            MaxOcclusionRatio = maxOcclusionRatio,
+            QualityTolerancePx = qualityTolerancePx
         };
     }
 
@@ -312,6 +378,18 @@ internal static partial class JLVisionMatching
             summary["scaleMaxPercent"] = p.NccScaleMax * 100;
             summary["scaleStepPercent"] = p.NccScaleStep * 100;
             summary["scaleSearch"] = Math.Abs(p.NccScaleMin - 1) < 1e-9 && Math.Abs(p.NccScaleMax - 1) < 1e-9 ? "fixed" : "discrete-resampled-ncc";
+            summary["scoringMode"] = p.ScoringMode;
+            summary["scoreRangeMin"] = 0d;
+            summary["scoreRangeMax"] = 1d;
+            summary["scoreDirection"] = "higher-is-better";
+            summary["subpixel"] = p.Subpixel;
+            summary["subpixelMethod"] = p.Subpixel ? "jlvision-find_ncc_model" : "none";
+            summary["templateMode"] = p.TemplateMode;
+            summary["edgeLowThreshold"] = p.EdgeLowThreshold;
+            summary["edgeHighThreshold"] = p.EdgeHighThreshold;
+            summary["lowTexturePolicy"] = p.LowTexturePolicy;
+            summary["minTemplateVariance"] = p.MinTemplateVariance;
+            summary["occlusionThreshold"] = p.OcclusionThreshold;
             summary["maxTargets"] = p.AcceptLimit;
             summary["duplicateOverlapThreshold"] = p.DuplicateOverlapThreshold;
             summary["nmsMode"] = p.NmsMode;
@@ -342,6 +420,18 @@ internal static partial class JLVisionMatching
             summary["scaleToleranceXPercent"] = p.ScaleToleranceX * 100;
             summary["scaleToleranceYPercent"] = p.ScaleToleranceY * 100;
             summary["ignorePolarity"] = p.IgnorePolarity;
+            summary["polarityMode"] = p.PolarityMode switch
+            {
+                "negative" => "negative_polarity",
+                "bidirectional" => "ignore_global_polarity",
+                _ => "use_polarity"
+            };
+            summary["polarityModeResolved"] = p.PolarityMode;
+            summary["subpixel"] = p.Subpixel;
+            summary["subpixelMethod"] = p.Subpixel ? "jlvision_least_squares" : "none";
+            summary["nmsMode"] = p.NmsMode;
+            summary["maxOcclusionRatio"] = p.MaxOcclusionRatio;
+            summary["qualityTolerancePx"] = p.QualityTolerancePx;
             summary["clutterEnabled"] = p.ClutterEnabled;
             if (p.ClutterEnabled) summary["maxClutterScore"] = p.MaxClutterScore;
             summary["scoreUsingClutter"] = p.ScoreUsingClutter;

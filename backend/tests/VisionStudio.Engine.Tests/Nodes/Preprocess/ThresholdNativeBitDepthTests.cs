@@ -393,4 +393,34 @@ public sealed class ThresholdNativeBitDepthTests
         Assert.Equal("normalized8", legacyDiag.GetProperty("computeDomain").GetString());
         Assert.Equal("8-bit normalized (0..255)", legacyDiag.GetProperty("thresholdUnits").GetString());
     }
+
+    [Fact]
+    public async Task AllBlackAndAllWhiteWarnings_AndThresholdStatsJson()
+    {
+        using var flat = new Mat(16, 16, MatType.CV_8UC1, Scalar.All(100));
+
+        // All-black manual
+        var black = await new ThresholdNode().ExecuteAsync(Ctx(new() { ["image"] = Img(flat) }),
+            Def("image.threshold", """{"mode":"manual","threshold":200}"""), CancellationToken.None);
+        Assert.Equal(1L, black.Outputs["warningCount"].Require<long>("warningCount"));
+        using var blackStats = JsonDocument.Parse(black.Outputs["thresholdStatsJson"].Require<string>("thresholdStatsJson"));
+        Assert.True(blackStats.RootElement.GetProperty("allBlack").GetBoolean());
+        Assert.False(blackStats.RootElement.GetProperty("allWhite").GetBoolean());
+
+        // All-white manual (inverted)
+        var white = await new ThresholdNode().ExecuteAsync(Ctx(new() { ["image"] = Img(flat) }),
+            Def("image.threshold", """{"mode":"manual","threshold":200,"invert":true}"""), CancellationToken.None);
+        Assert.Equal(1L, white.Outputs["warningCount"].Require<long>("warningCount"));
+        using var whiteStats = JsonDocument.Parse(white.Outputs["thresholdStatsJson"].Require<string>("thresholdStatsJson"));
+        Assert.False(whiteStats.RootElement.GetProperty("allBlack").GetBoolean());
+        Assert.True(whiteStats.RootElement.GetProperty("allWhite").GetBoolean());
+
+        // Otsu on uniform image warns all-white or all-black
+        var otsuUniform = await new ThresholdNode().ExecuteAsync(Ctx(new() { ["image"] = Img(flat) }),
+            Def("image.threshold", """{"mode":"otsu"}"""), CancellationToken.None);
+        Assert.Equal(1L, otsuUniform.Outputs["warningCount"].Require<long>("warningCount"));
+        var otsuDiag = ParseDiag(otsuUniform);
+        var otsuWarnings = otsuDiag.GetProperty("warnings").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Contains(otsuWarnings, w => w is "all-black-output" or "all-white-output");
+    }
 }

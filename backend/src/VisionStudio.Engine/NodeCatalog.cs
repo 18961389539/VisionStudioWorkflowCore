@@ -6,7 +6,7 @@ public static partial class BuiltInNodeCatalog
     private static readonly PortDescriptor Next = new("next", VisionDataType.Control);
 
     private static readonly IReadOnlyList<NodeCatalogItem> RawItems =
-    [
+    ((NodeCatalogItem[])[
         .. AcquisitionItems,
         .. InspectionCatalog.Items,
         .. SurfaceCatalog.Items,
@@ -14,7 +14,10 @@ public static partial class BuiltInNodeCatalog
         .. CoordinateItems,
         .. DeviceItems,
         .. ValueFlowItems,
-    ];
+    ]).Select(PreprocessCatalogContract.Apply)
+      .Select(DefectCatalogContract.Apply)
+      .Select(MeasurementResultContract.DeclareOutputs)
+      .ToArray();
 
     // Compute-only built-ins explicitly declare absence of device actions, including for Try validation.
     // File-backed template matching stays outside automatic retry because its file can change between attempts.

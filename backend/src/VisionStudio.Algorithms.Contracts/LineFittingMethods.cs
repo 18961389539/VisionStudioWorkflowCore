@@ -38,12 +38,13 @@ public static class LineFittingMethods
         return value switch
         {
             "" or "tukey" => "tukey",
+            "ols" or "ordinary" or "ordinaryleastsquares" or "ordinary-least-squares" => "ols",
             "tls" or "least-squares" or "leastsquares" => "tls",
             "huber" => "huber",
             "ransac" => "ransac",
             "theilsen" or "theil-sen" or "theil_sen" => "theilSen",
             _ => throw new InvalidOperationException(
-                $"measure.fitLine fitMethod '{method}' must be tls, huber, tukey, ransac or theilSen.")
+                $"measure.fitLine fitMethod '{method}' must be ols, tls, huber, tukey, ransac or theilSen.")
         };
     }
 
@@ -102,6 +103,15 @@ public static class LineFittingMethods
         var threshold = double.IsFinite(options.SeedThreshold) && options.SeedThreshold > 0 ? options.SeedThreshold : 2;
         switch (method)
         {
+            case "ols":
+            {
+                var fit = WeightedOls(points, weights);
+                var residuals = Residuals(points, fit.Cx, fit.Cy, fit.Ux, fit.Uy, cancellationToken);
+                var (limit, _) = MadLimit(residuals, 2, NumericalFloor(points));
+                iterations = 1;
+                inlierLimit = limit;
+                return fit;
+            }
             case "tls":
             {
                 var all = Enumerable.Range(0, points.Count).ToArray();
@@ -677,6 +687,61 @@ public static class LineFittingMethods
             else { ux = x / length; uy = y / length; }
         }
         return (cx, cy, ux, uy);
+    }
+
+    /// <summary>
+    /// 普通最小二乘（OLS）：最小化单一坐标方向的平方残差。按方差主轴自动选择 y 对 x
+    /// 或 x 对 y 回归，因此水平线与垂直线都不会因斜率除零或无限大而失稳；返回拟合直线的
+    /// 加权质心与单位方向，后续残差/不确定度仍按垂直距离统一计算。
+    /// </summary>
+    private static (double Cx, double Cy, double Ux, double Uy) WeightedOls(
+        IReadOnlyList<VisionPoint2D> points, double[] weights)
+    {
+        double total = 0, cx = 0, cy = 0;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var w = weights[i];
+            if (w <= 0) continue;
+            total += w;
+            cx += points[i].X * w;
+            cy += points[i].Y * w;
+        }
+        if (!(total > 1e-12) || !double.IsFinite(total))
+            throw new InvalidOperationException("A line cannot be fit when all supporting points coincide or have zero weight.");
+        cx /= total;
+        cy /= total;
+        double sxx = 0, syy = 0, sxy = 0;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var w = weights[i];
+            if (w <= 0) continue;
+            var ex = points[i].X - cx;
+            var ey = points[i].Y - cy;
+            sxx += w * ex * ex;
+            syy += w * ey * ey;
+            sxy += w * ex * ey;
+        }
+        double ux, uy;
+        if (sxx >= syy)
+        {
+            if (!(sxx > 1e-18) || !double.IsFinite(sxx))
+                throw new InvalidOperationException("A line cannot be fit when all points coincide.");
+            // 以 x 为自变量、y 为因变量：y = a·x + b 的普通最小二乘。
+            ux = 1;
+            uy = sxy / sxx;
+        }
+        else
+        {
+            if (!(syy > 1e-18) || !double.IsFinite(syy))
+                throw new InvalidOperationException("A line cannot be fit when all points coincide.");
+            // 垂直/近垂直分布改用 x 对 y 回归，避免斜率无限大把方向算丢。
+            ux = sxy / syy;
+            uy = 1;
+        }
+        var length = double.Hypot(ux, uy);
+        if (!(length > 1e-12) || !double.IsFinite(length))
+            throw new InvalidOperationException("A line cannot be fit when all points coincide.");
+        return (cx, cy, ux / length, uy / length);
     }
 
     private static double[] Residuals(IReadOnlyList<VisionPoint2D> points, double cx, double cy, double ux, double uy,

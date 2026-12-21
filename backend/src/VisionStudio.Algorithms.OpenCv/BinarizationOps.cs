@@ -21,14 +21,23 @@ internal static class BinarizationOps
         bool invert,
         out bool autoGray,
         out string effectiveMode,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int adaptiveBlockSize = 15,
+        double adaptiveC = 5)
     {
         cancellationToken.ThrowIfCancellationRequested();
         mode = mode.Trim().ToLowerInvariant();
-        if (mode is not ("auto" or "otsu" or "fixed" or "direct"))
-            throw new InvalidOperationException("Contour binarization must be auto, fixed or direct.");
+        if (mode is not ("auto" or "otsu" or "fixed" or "adaptive" or "direct"))
+            throw new InvalidOperationException("Contour binarization must be auto, fixed, adaptive or direct.");
         if (mode == "fixed" && (!double.IsFinite(threshold) || threshold is < 0 or > 255))
             throw new InvalidOperationException("Fixed contour threshold must be finite in 0..255.");
+        if (mode == "adaptive")
+        {
+            if (adaptiveBlockSize < 3 || adaptiveBlockSize > 255 || (adaptiveBlockSize & 1) == 0)
+                throw new InvalidOperationException("Adaptive threshold block size must be an odd integer in 3..255.");
+            if (!double.IsFinite(adaptiveC))
+                throw new InvalidOperationException("Adaptive threshold constant C must be finite.");
+        }
         effectiveMode = mode is "auto" or "otsu" ? "otsu" : mode;
         var gray = PreprocessImageHelpers.ToGray8(source, out autoGray, out var owned);
         try
@@ -48,6 +57,17 @@ internal static class BinarizationOps
                         Cv2.Threshold(gray, binary, 0, 255, ThresholdTypes.Binary | ThresholdTypes.Otsu);
                         if (invert) Cv2.BitwiseNot(binary, binary);
                     }
+                }
+                else if (mode == "adaptive")
+                {
+                    Cv2.AdaptiveThreshold(
+                        gray,
+                        binary,
+                        255,
+                        AdaptiveThresholdTypes.GaussianC,
+                        invert ? ThresholdTypes.BinaryInv : ThresholdTypes.Binary,
+                        adaptiveBlockSize,
+                        adaptiveC);
                 }
                 else
                 {

@@ -308,4 +308,35 @@ public sealed class ImageUndistortMappingTests
             Assert.Contains(item.Outputs, port => port.Name == name);
         Assert.Contains(item.Inputs, port => port.Name == "points" && port.DataType == VisionDataType.PointList);
     }
+
+    [Fact]
+    public async Task CropValidFov_MapCache_ReprojectionRms_PointComparison_AndPointsOnlyMode()
+    {
+        var brownJson = JsonSerializer.Serialize(Brown());
+        using var input = new Mat(480, 640, MatType.CV_8UC1, Scalar.All(200));
+
+        // First call populates map cache; cropValid crops to valid bounding box
+        var first = await new ImageUndistortNode().ExecuteAsync(
+            Ctx(input.Clone(), brownJson, [new VisionPoint2D(450, 330), new VisionPoint2D(320, 240)]),
+            Def("""{"sizeMapping":"strict","fovMode":"cropValid","useMapCache":true}"""), default);
+        using var firstOut = first.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(Brown().Rms, first.Outputs["reprojectionRms"].Require<double>("reprojectionRms"), 6);
+        Assert.True(first.Outputs.ContainsKey("pointComparisonJson"));
+        using var compDoc = JsonDocument.Parse(first.Outputs["pointComparisonJson"].Require<string>("pointComparisonJson"));
+        Assert.Equal(2, compDoc.RootElement.GetArrayLength());
+        Assert.True(compDoc.RootElement[0].GetProperty("shiftPx").GetDouble() > 0);
+
+        // Second call hits map cache
+        var second = await new ImageUndistortNode().ExecuteAsync(
+            Ctx(input.Clone(), brownJson, [new VisionPoint2D(450, 330)]),
+            Def("""{"sizeMapping":"strict","fovMode":"keepOriginal","useMapCache":true}"""), default);
+        Assert.True((bool)second.Summary["mapCacheHit"]!);
+
+        // pointsOnly mode maps batch points without warping full image
+        var ptsOnly = await new ImageUndistortNode().ExecuteAsync(
+            Ctx(input.Clone(), brownJson, [new VisionPoint2D(450, 330)]),
+            Def("""{"sizeMapping":"strict","executionMode":"pointsOnly"}"""), default);
+        Assert.Equal("pointsonly", ptsOnly.Summary["executionMode"]);
+        Assert.Single(ptsOnly.Outputs["mappedPoints"].Require<IReadOnlyList<VisionPoint2D>>("mappedPoints"));
+    }
 }

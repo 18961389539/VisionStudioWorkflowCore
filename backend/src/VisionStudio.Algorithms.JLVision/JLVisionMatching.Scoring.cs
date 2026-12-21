@@ -135,20 +135,22 @@ internal static partial class JLVisionMatching
             ? candidate.Score * (1 - Math.Clamp(clutter, 0, 1))
             : candidate.Score;
 
-    private static JlTuple CreateShapeSearchSubPixel(int maxDeformationPx, bool clutterEnabled) =>
-        maxDeformationPx > 0
-            ? new JlTuple(new[] { "least_squares", $"max_deformation {maxDeformationPx}" })
-            : new JlTuple(clutterEnabled ? "interpolation" : "least_squares");
+    private static JlTuple CreateShapeSearchSubPixel(int maxDeformationPx, bool clutterEnabled, bool subpixel) =>
+        !subpixel
+            ? new JlTuple("none")
+            : maxDeformationPx > 0
+                ? new JlTuple(new[] { "least_squares", $"max_deformation {maxDeformationPx}" })
+                : new JlTuple(clutterEnabled ? "interpolation" : "least_squares");
 
     private static JlTuple CreateShapeSearchMinScore(double minScore, double maxClutterScore, bool clutterEnabled) =>
         new(clutterEnabled ? new[] { minScore, maxClutterScore } : new[] { minScore });
 
     private static void FindShapeWithOptions(JlImage image, JlShapeModel model, double angleStart, double angleExtent,
         double minScore, double maxClutterScore, int numMatches, int numLevels, int maxDeformationPx, bool clutterEnabled,
-        double maxOverlap, double greediness, out JlTuple rows, out JlTuple columns, out JlTuple angles, out JlTuple scores)
+        double maxOverlap, double greediness, bool subpixel, out JlTuple rows, out JlTuple columns, out JlTuple angles, out JlTuple scores)
     {
         using var minimumScores = CreateShapeSearchMinScore(minScore, maxClutterScore, clutterEnabled);
-        using var subPixel = CreateShapeSearchSubPixel(maxDeformationPx, clutterEnabled);
+        using var subPixel = CreateShapeSearchSubPixel(maxDeformationPx, clutterEnabled, subpixel);
         using var levels = new JlTuple(numLevels);
         using var modelId = new JlTuple(model);
         using var start = new JlTuple(angleStart);
@@ -162,11 +164,11 @@ internal static partial class JLVisionMatching
 
     private static void FindScaledShapeWithOptions(JlImage image, JlShapeModel model, double angleStart, double angleExtent,
         double scaleMin, double scaleMax, double minScore, double maxClutterScore, int numMatches, int numLevels,
-        int maxDeformationPx, bool clutterEnabled, double maxOverlap, double greediness, out JlTuple rows, out JlTuple columns, out JlTuple angles,
+        int maxDeformationPx, bool clutterEnabled, double maxOverlap, double greediness, bool subpixel, out JlTuple rows, out JlTuple columns, out JlTuple angles,
         out JlTuple scales, out JlTuple scores)
     {
         using var minimumScores = CreateShapeSearchMinScore(minScore, maxClutterScore, clutterEnabled);
-        using var subPixel = CreateShapeSearchSubPixel(maxDeformationPx, clutterEnabled);
+        using var subPixel = CreateShapeSearchSubPixel(maxDeformationPx, clutterEnabled, subpixel);
         using var levels = new JlTuple(numLevels);
         using var modelId = new JlTuple(model);
         using var start = new JlTuple(angleStart);
@@ -182,11 +184,11 @@ internal static partial class JLVisionMatching
 
     private static void FindAnisoShapeWithOptions(JlImage image, JlShapeModel model, double angleStart, double angleExtent,
         double scaleYMin, double scaleYMax, double scaleXMin, double scaleXMax, double minScore, double maxClutterScore,
-        int numMatches, int numLevels, int maxDeformationPx, bool clutterEnabled, double maxOverlap, double greediness, out JlTuple rows,
+        int numMatches, int numLevels, int maxDeformationPx, bool clutterEnabled, double maxOverlap, double greediness, bool subpixel, out JlTuple rows,
         out JlTuple columns, out JlTuple angles, out JlTuple scaleY, out JlTuple scaleX, out JlTuple scores)
     {
         using var minimumScores = CreateShapeSearchMinScore(minScore, maxClutterScore, clutterEnabled);
-        using var subPixel = CreateShapeSearchSubPixel(maxDeformationPx, clutterEnabled);
+        using var subPixel = CreateShapeSearchSubPixel(maxDeformationPx, clutterEnabled, subpixel);
         using var levels = new JlTuple(numLevels);
         using var modelId = new JlTuple(model);
         using var start = new JlTuple(angleStart);
@@ -214,5 +216,129 @@ internal static partial class JLVisionMatching
         using var a2 = ar.MultImage(ar, 1d, 0d); using var t2 = tr.MultImage(tr, 1d, 0d); using var domain = tr.GetDomain();
         var energy = Math.Sqrt(a2.Intensity(domain, out double _) * t2.Intensity(domain, out double _));
         return energy > 0 ? 1 - Math.Clamp(squared.Intensity(domain, out double _) / energy, 0, 1) : 0;
+    }
+
+    /// <summary>
+    /// NCC 模式（raw intensity cosine similarity）：不做去均值，只对能量归一化。
+    /// 对对比度增益不敏感、对亮度偏移敏感；结果钳制到 0..1 并保持 higher-is-better 契约。
+    /// </summary>
+    private static double NormalizedCorrelation(JlImage scene, JlImage template, double x, double y, double angle, double originX, double originY)
+    {
+        using var source = JLVisionImages.ToMat(scene);
+        template.GetImageSize(out int width, out int height);
+        using var inverse = new Mat(2, 3, MatType.CV_64FC1);
+        var c = Math.Cos(angle); var s = Math.Sin(angle);
+        inverse.Set(0, 0, c); inverse.Set(0, 1, -s); inverse.Set(0, 2, originX - c * x + s * y);
+        inverse.Set(1, 0, s); inverse.Set(1, 1, c); inverse.Set(1, 2, originY - s * x - c * y);
+        using var aligned = new Mat();
+        JLVisionOperators.WarpAffine(source, aligned, inverse, new(width, height));
+        using var alignedImage = JLVisionImages.FromMat(aligned);
+        using var ar = alignedImage.ConvertImageType("real");
+        using var tr = template.ConvertImageType("real");
+        using var product = ar.MultImage(tr, 1d, 0d);
+        using var a2 = ar.MultImage(ar, 1d, 0d);
+        using var t2 = tr.MultImage(tr, 1d, 0d);
+        using var domain = tr.GetDomain();
+        var dot = product.Intensity(domain, out double _);
+        var energy = Math.Sqrt(a2.Intensity(domain, out double _) * t2.Intensity(domain, out double _));
+        return energy > 1e-9 ? Math.Clamp(dot / energy, 0, 1) : 0;
+    }
+
+    /// <summary>
+    /// 模板在有效掩膜区域内的方差与有效掩膜占比。纯色/低纹理模板的 NCC 响应没有定义，
+    /// 提前统计出来用于 lowTexturePolicy 报错或降权，并作为统一输出 templateVariance/validMaskRatio。
+    /// </summary>
+    private static (double Variance, double ValidMaskRatio, int ValidPixels) TemplateMaskStatistics(
+        Mat templateBuffer, VisionRoi? templateRoi, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var mask = new Mat(templateBuffer.Height, templateBuffer.Width, MatType.CV_8UC1, Scalar.All(255));
+        if (templateRoi is not null)
+        {
+            mask.SetTo(Scalar.All(0));
+            FillRoiMask(mask, templateRoi, new Rect(0, 0, templateBuffer.Width, templateBuffer.Height), token);
+        }
+        var validPixels = Cv2.CountNonZero(mask);
+        if (validPixels < 16)
+            throw new InvalidOperationException("Template mask must cover at least 16 pixels.");
+        var validMaskRatio = validPixels / (double)(templateBuffer.Width * templateBuffer.Height);
+        Cv2.MeanStdDev(templateBuffer, out _, out var stddev, mask);
+        return (stddev.Val0 * stddev.Val0, validMaskRatio, validPixels);
+    }
+
+    /// <summary>
+    /// 遮挡比例估计：把场景按最优位姿对齐回模板坐标系，用最小二乘拟合亮度/对比度
+    /// (scene ≈ gain * template + offset) 后统计残差超过 occlusionThreshold 的有效像素占比。
+    /// 对亮度/对比度变化鲁棒；模板方差为零或有效像素不足时返回 0。
+    /// </summary>
+    private static (double OcclusionRatio, double ResidualRms, int ValidPixels) EstimateTemplateOcclusion(
+        Mat sceneGray, Mat templateGray, VisionRoi? templateRoi, ShapeMatchCandidate candidate,
+        double sceneX, double sceneY, double residualThreshold, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var width = Math.Max(1, candidate.Width);
+        var height = Math.Max(1, candidate.Height);
+        if (sceneX < -width || sceneY < -height || sceneX > sceneGray.Width + width || sceneY > sceneGray.Height + height)
+            return (0, 0, 0);
+        using var scaledTemplate = new Mat();
+        if (width == templateGray.Width && height == templateGray.Height && Math.Abs(candidate.ScaleX - 1d) < 1e-9)
+            templateGray.CopyTo(scaledTemplate);
+        else
+            Cv2.Resize(templateGray, scaledTemplate, new Size(width, height), 0, 0,
+                candidate.ScaleX < 1d ? InterpolationFlags.Area : InterpolationFlags.Linear);
+        using var mask = new Mat(height, width, MatType.CV_8UC1, Scalar.All(255));
+        if (templateRoi is not null)
+        {
+            using var baseMask = new Mat(templateGray.Height, templateGray.Width, MatType.CV_8UC1, Scalar.All(0));
+            FillRoiMask(baseMask, templateRoi, new Rect(0, 0, templateGray.Width, templateGray.Height), token);
+            if (width == templateGray.Width && height == templateGray.Height) baseMask.CopyTo(mask);
+            else Cv2.Resize(baseMask, mask, new Size(width, height), 0, 0, InterpolationFlags.Nearest);
+        }
+        using var inverse = new Mat(2, 3, MatType.CV_64FC1);
+        var c = Math.Cos(candidate.Angle); var s = Math.Sin(candidate.Angle);
+        inverse.Set(0, 0, c); inverse.Set(0, 1, -s);
+        inverse.Set(0, 2, candidate.OriginX - c * sceneX + s * sceneY);
+        inverse.Set(1, 0, s); inverse.Set(1, 1, c);
+        inverse.Set(1, 2, candidate.OriginY - s * sceneX - c * sceneY);
+        using var aligned = new Mat();
+        JLVisionOperators.WarpAffine(sceneGray, aligned, inverse, new Size(width, height));
+
+        double sumT = 0, sumA = 0, sumTT = 0, sumTA = 0;
+        var count = 0;
+        for (var y = 0; y < height; y++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (var x = 0; x < width; x++)
+            {
+                if (mask.At<byte>(y, x) == 0) continue;
+                double t = scaledTemplate.At<byte>(y, x);
+                double a = aligned.At<byte>(y, x);
+                sumT += t; sumA += a; sumTT += t * t; sumTA += t * a;
+                count++;
+            }
+        }
+        if (count < 16) return (0, 0, count);
+        var meanT = sumT / count; var meanA = sumA / count;
+        var varianceT = sumTT / count - meanT * meanT;
+        if (varianceT <= 1e-9) return (0, 0, count);
+        var covariance = sumTA / count - meanT * meanA;
+        var gain = covariance / varianceT;
+        var offset = meanA - gain * meanT;
+        double residualSquares = 0;
+        var occluded = 0;
+        for (var y = 0; y < height; y++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (var x = 0; x < width; x++)
+            {
+                if (mask.At<byte>(y, x) == 0) continue;
+                double t = scaledTemplate.At<byte>(y, x);
+                double a = aligned.At<byte>(y, x);
+                var residual = a - (gain * t + offset);
+                residualSquares += residual * residual;
+                if (Math.Abs(residual) > residualThreshold) occluded++;
+            }
+        }
+        return (Math.Clamp(occluded / (double)count, 0, 1), Math.Sqrt(residualSquares / count), count);
     }
 }

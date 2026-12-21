@@ -406,8 +406,9 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
 
         var source = context.RequireImage("image");
         var mask = MaskThreshold.Read(node);
+        var strictMask = node.GetBool("strictMask", false);
         ValidateMask(source.Mat, mask, cancellationToken);
-        using var binary = mask.Apply(source.Mat);
+        using var binary = mask.Apply(source.Mat, strictByte: strictMask);
 
         var retrieval = node.GetString("retrieval", "external").Trim().ToLowerInvariant() switch
         {
@@ -415,6 +416,9 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
             "all" => RetrievalModes.Tree,
             _ => throw new InvalidOperationException("contour.fromMask retrieval must be external or all.")
         };
+        var connectivity = node.GetString("connectivity", "8").Trim();
+        if (connectivity is not ("8" or "4"))
+            throw new InvalidOperationException("contour.fromMask connectivity must be 4 or 8.");
         var approximation = node.GetString("approximation", "simple").Trim().ToLowerInvariant() switch
         {
             "simple" => ContourApproximationModes.ApproxSimple,
@@ -441,7 +445,15 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
             _ => throw new InvalidOperationException("contour.fromMask overflowPolicy must be fail, keepLargest or decimate.")
         };
 
-        Cv2.FindContours(binary, out Point[][] contours, out HierarchyIndex[] hierarchy, retrieval, approximation);
+        ContourNodesHelper.FindContoursWithConnectivity(
+            binary,
+            retrieval,
+            approximation,
+            connectivity,
+            out var contours,
+            out var hierarchy,
+            cancellationToken);
+        var hierarchyArr = hierarchy ?? Array.Empty<HierarchyIndex>();
         var candidates = new List<(int Original, double Area)>();
         for (var index = 0; index < contours.Length; index++)
         {
@@ -496,7 +508,7 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
         var outputIndexByOriginal = active
             .Select((item, position) => (item.Original, position))
             .ToDictionary(pair => pair.Original, pair => pair.position);
-        var depths = Enumerable.Repeat(-1, hierarchy.Length).ToArray();
+        var depths = Enumerable.Repeat(-1, hierarchyArr.Length).ToArray();
         int Depth(int index)
         {
             var pending = new Stack<int>();
@@ -504,7 +516,7 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
             while (current >= 0 && depths[current] < 0)
             {
                 pending.Push(current);
-                current = hierarchy[current].Parent;
+                current = hierarchyArr[current].Parent;
             }
             var depth = current < 0 ? -1 : depths[current];
             while (pending.TryPop(out var item)) depths[item] = ++depth;
@@ -512,28 +524,83 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
         }
 
         var results = new List<VisionContour>(active.Count);
+        var imageSize = new VisionImageSize(source.Mat.Cols, source.Mat.Rows);
         foreach (var (original, _) in active)
         {
             var points = contours[original];
             if (points.Length > maxPoints && overflowPolicy == PolicyFail)
                 throw new InvalidOperationException($"contour.fromMask contour {original} has {points.Length} points which exceeds maxPoints={maxPoints}.");
-            var parent = hierarchy.Length > original ? hierarchy[original].Parent : -1;
+            var parent = hierarchyArr.Length > original ? hierarchyArr[original].Parent : -1;
             // 父轮廓被溢出策略丢弃时，保留下来的孔洞退化为无父（-1），层级信息在 diagnostics 的 dropped 计数里可追溯。
             var parentIndex = parent >= 0 && outputIndexByOriginal.TryGetValue(parent, out var mapped) ? mapped : -1;
-            var isHole = hierarchy.Length > original && Depth(original) % 2 == 1;
-            results.Add(ContourNodesHelper.ToContour(points, results.Count, parentIndex, isHole, maxPoints));
+            var isHole = hierarchyArr.Length > original && Depth(original) % 2 == 1;
+            results.Add(ContourNodesHelper.ToContour(
+                points,
+                results.Count,
+                parentIndex,
+                isHole,
+                maxPoints,
+                sourceId: node.Id,
+                sourceImageSize: imageSize,
+                pixelOrSubpixel: ContourPrecision.Pixel,
+                cancellationToken: cancellationToken));
         }
+
+        var regionArea = (double)JLVisionOperators.CountNonZero(binary);
+        var isEmptyMask = regionArea <= 0d;
+        var netContourArea = results.Sum(c => c.IsHole ? -c.Area : c.Area);
+        var totalPerimeter = results.Sum(c => c.Perimeter);
+        var areaDifference = Math.Abs(regionArea - netContourArea);
+        var areaRelativeDiff = regionArea > 0d ? areaDifference / regionArea : (netContourArea > 0d ? 1d : 0d);
+        var areaTolerance = Math.Max(4d, totalPerimeter * 0.6d + 1d);
+        var areaConsistent = isEmptyMask
+            ? netContourArea <= 1e-6
+            : (droppedOriginals.Count == 0 && minArea <= 0d ? areaDifference <= areaTolerance : areaRelativeDiff <= 0.2d);
+        var emptyStatus = isEmptyMask
+            ? "empty-mask"
+            : results.Count == 0
+                ? "filtered-to-empty"
+                : "non-empty";
+        var foregroundRule = mask.Invert
+            ? $"pixel < {mask.Value} (inverted)"
+            : $"pixel >= {mask.Value}";
+
+        var areaConsistencyJson = JsonSerializer.Serialize(new
+        {
+            regionAreaPixels = regionArea,
+            netContourArea,
+            areaDifference,
+            areaRelativeDiff,
+            areaTolerance,
+            areaConsistent,
+            retrieval = retrieval == RetrievalModes.External ? "external" : "all"
+        });
+        var orientationsJson = JsonSerializer.Serialize(results.Select(c => new
+        {
+            index = c.Index,
+            contourId = c.ContourId,
+            isHole = c.IsHole,
+            orientation = c.Orientation
+        }));
 
         var emittedTotalPoints = active.Sum(item => EmittedPoints(contours, item.Original, decimatedOriginals.Contains(item.Original), maxPoints));
         var truncated = droppedOriginals.Count > 0 || decimatedOriginals.Count > 0;
         var diagnostics = CoordinateValidation.Diagnostics(
             Type,
             ("maskMode", mask.Mode),
+            ("strictMask", strictMask),
             ("threshold", mask.Value),
             ("invert", mask.Invert),
+            ("foregroundRule", foregroundRule),
+            ("isEmpty", isEmptyMask),
+            ("emptyStatus", emptyStatus),
             ("retrieval", retrieval == RetrievalModes.External ? "external" : "all"),
+            ("connectivity", connectivity),
             ("approximation", approximation == ContourApproximationModes.ApproxSimple ? "simple" : "none"),
             ("contourCount", results.Count),
+            ("regionArea", regionArea),
+            ("contourAreaSum", netContourArea),
+            ("areaConsistent", areaConsistent),
             ("totalPoints", emittedTotalPoints), ("maxContours", maxContours), ("maxPoints", maxPoints), ("maxTotalPoints", maxTotalPoints),
             ("failurePolicy", overflowPolicy == PolicyFail ? "atomic; no partial contours" : overflowPolicy),
             ("overflowPolicy", overflowPolicy),
@@ -547,6 +614,12 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
                 ["contours"] = VisionValue.Contours(results),
                 ["count"] = VisionValue.Integer(results.Count),
                 ["found"] = VisionValue.Boolean(results.Count > 0),
+                ["isEmpty"] = VisionValue.Boolean(isEmptyMask),
+                ["regionArea"] = VisionValue.Double(regionArea),
+                ["contourAreaSum"] = VisionValue.Double(netContourArea),
+                ["areaConsistent"] = VisionValue.Boolean(areaConsistent),
+                ["areaConsistencyJson"] = VisionValue.String(areaConsistencyJson),
+                ["orientationsJson"] = VisionValue.String(orientationsJson),
                 ["truncated"] = VisionValue.Boolean(truncated),
                 ["droppedContours"] = VisionValue.Integer(droppedOriginals.Count),
                 ["decimatedContours"] = VisionValue.Integer(decimatedOriginals.Count),
@@ -556,8 +629,16 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
             {
                 ["contourCount"] = results.Count,
                 ["maskMode"] = mask.Mode,
+                ["strictMask"] = strictMask,
                 ["threshold"] = mask.Value,
                 ["invert"] = mask.Invert,
+                ["foregroundRule"] = foregroundRule,
+                ["isEmpty"] = isEmptyMask,
+                ["emptyStatus"] = emptyStatus,
+                ["connectivity"] = connectivity,
+                ["regionArea"] = regionArea,
+                ["contourAreaSum"] = netContourArea,
+                ["areaConsistent"] = areaConsistent,
                 ["minArea"] = minArea,
                 ["overflowPolicy"] = overflowPolicy,
                 ["truncated"] = truncated,

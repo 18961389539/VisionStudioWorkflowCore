@@ -12,9 +12,16 @@ internal static class JlContourCodec
     internal static VisionContour Segment(int index, VisionPoint2D start, VisionPoint2D end)
     {
         var length = Math.Sqrt(Math.Pow(end.X - start.X, 2) + Math.Pow(end.Y - start.Y, 2));
-        return new(index, new[] { start, end }, -1, false, 0, length, 0,
-            new(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y), Math.Abs(end.X - start.X), Math.Abs(end.Y - start.Y)),
-            new((start.X + end.X) / 2, (start.Y + end.Y) / 2, length / 2)) { Closed = false };
+        return ContourCanonicalizer.Canonicalize(
+            new(index, new[] { start, end }, -1, false, 0, length, 0,
+                new(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y), Math.Abs(end.X - start.X), Math.Abs(end.Y - start.Y)),
+                new((start.X + end.X) / 2, (start.Y + end.Y) / 2, length / 2))
+            {
+                Closed = false,
+                PixelOrSubpixel = ContourPrecision.Subpixel
+            },
+            sourceId: "jlvision-segment",
+            pixelOrSubpixel: ContourPrecision.Subpixel);
     }
 
     internal static JlXLDCont ToNative(IReadOnlyList<VisionContour> contours)
@@ -42,8 +49,24 @@ internal static class JlContourCodec
                     }
                     else
                     {
-                        using var rows = new JlTuple(contour.Points.Select(p => p.Y).ToArray());
-                        using var columns = new JlTuple(contour.Points.Select(p => p.X).ToArray());
+                        var nativePoints = contour.Points;
+                        var needsClosingPoint = contour.IsClosed && nativePoints.Count >= 3 &&
+                            (Math.Abs(nativePoints[0].X - nativePoints[^1].X) >= 1e-6 ||
+                             Math.Abs(nativePoints[0].Y - nativePoints[^1].Y) >= 1e-6);
+                        var rowValues = new double[nativePoints.Count + (needsClosingPoint ? 1 : 0)];
+                        var colValues = new double[rowValues.Length];
+                        for (var i = 0; i < nativePoints.Count; i++)
+                        {
+                            rowValues[i] = nativePoints[i].Y;
+                            colValues[i] = nativePoints[i].X;
+                        }
+                        if (needsClosingPoint)
+                        {
+                            rowValues[^1] = nativePoints[0].Y;
+                            colValues[^1] = nativePoints[0].X;
+                        }
+                        using var rows = new JlTuple(rowValues);
+                        using var columns = new JlTuple(colValues);
                         item.GenContourPolygonXld(rows, columns);
                     }
                 }
@@ -113,9 +136,16 @@ internal static class JlContourCodec
                     if (data.Length > 67108864) throw new InvalidOperationException("单条轮廓原生属性快照超过 64 MB。");
                     snapshot = new("jlvision-xld-v1", Fingerprint(points, closed, attributes, data), data);
                 }
-                output.Add(new(output.Count, points, -1, false, area, perimeter,
+                var raw = new VisionContour(output.Count, points, -1, false, area, perimeter,
                     perimeter > 0 ? Math.Min(1, 4 * Math.PI * area / (perimeter * perimeter)) : 0,
-                    new(x, y, points.Max(p => p.X) - x, points.Max(p => p.Y) - y), new(column, row, radius)) { Closed = closed, Attributes = attributes.Count > 0 ? attributes : null, NativeSnapshot = snapshot });
+                    new(x, y, points.Max(p => p.X) - x, points.Max(p => p.Y) - y), new(column, row, radius))
+                {
+                    Closed = closed,
+                    Attributes = attributes.Count > 0 ? attributes : null,
+                    NativeSnapshot = snapshot,
+                    PixelOrSubpixel = ContourPrecision.Subpixel
+                };
+                output.Add(ContourCanonicalizer.Canonicalize(raw, sourceId: "jlvision-xld", pixelOrSubpixel: ContourPrecision.Subpixel, cancellationToken: token));
             }
         }
         return output;

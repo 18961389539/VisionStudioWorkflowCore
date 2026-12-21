@@ -9,14 +9,11 @@ internal static class PreprocessEnhancementAlgorithms
         double Brightness, double Contrast, double Sharpness, double NoiseSigma,
         double SaturationRatio, double DarkRatio, double Entropy, long PixelCount);
 
-    internal static Mat Clahe(Mat source, Mat? mask, double clipLimit, int tilesX, int tilesY, string colorMode)
+    internal static Mat Clahe(Mat source, Mat? mask, double clipLimit, int tilesX, int tilesY, string colorMode, int? inputBitDepth = null)
     {
-        // 常量图（单值平场、全黑/全白）没有可分配的动态范围：OpenCV 的 CLAHE 对退化直方图
-        // 会把整幅推到 255，等于把平场放大成饱和噪声。这种情况直接恒等返回。
+        // 常量图或动态范围极小的均匀平场：避免 OpenCV CLAHE 把平坦区域噪声放大成饱和伪影。
         using (var probe = new Mat())
         {
-            // 常量判定要看真正的处理输入：3 通道源在任何 colorMode 下都先塌成单通道；
-            // 单通道源本身就是灰度，不能再做 BGR2GRAY（OpenCV 会直接报通道数非法）。
             var toGray = source.Channels() != 1;
             var uniform = source;
             if (toGray) { Cv2.CvtColor(source, probe, ColorConversionCodes.BGR2GRAY); uniform = probe; }
@@ -24,9 +21,11 @@ internal static class PreprocessEnhancementAlgorithms
             double maximum;
             if (mask is null) Cv2.MinMaxLoc(uniform, out minimum, out maximum);
             else Cv2.MinMaxLoc(uniform, out minimum, out maximum, out _, out _, mask);
-            if (Math.Abs(maximum - minimum) < 1e-12)
-                return ReferenceEquals(uniform, source) ? source.Clone() : uniform.Clone();
+            var minRange = source.Depth() == MatType.CV_16U ? 2d : 1e-12;
+            if (Math.Abs(maximum - minimum) < minRange)
+                return (source.Channels() != 1 && colorMode == "gray") ? probe.Clone() : source.Clone();
         }
+
         using var clahe = CLAHE.Create(clipLimit, new Size(tilesX, tilesY));
         if (source.Channels() == 1 || colorMode == "gray")
         {
@@ -46,6 +45,39 @@ internal static class PreprocessEnhancementAlgorithms
                 return result;
             }
             finally { enhanced?.Dispose(); }
+        }
+
+        if (source.Depth() == MatType.CV_16U)
+        {
+            var maxVal = inputBitDepth is >= 8 and <= 16 ? (double)((1 << inputBitDepth.Value) - 1) : 65535d;
+            using var bgr32 = new Mat();
+            source.ConvertTo(bgr32, MatType.CV_32F, 1d / maxVal);
+            using var lab32 = new Mat();
+            Cv2.CvtColor(bgr32, lab32, ColorConversionCodes.BGR2Lab);
+            Cv2.Split(lab32, out var ch32);
+            using var restored32 = new Mat();
+            try
+            {
+                using var l16 = new Mat();
+                ch32[0].ConvertTo(l16, MatType.CV_16UC1, 65535d / 100d);
+                using var l16Out = new Mat();
+                clahe.Apply(l16, l16Out);
+                l16Out.ConvertTo(ch32[0], MatType.CV_32FC1, 100d / 65535d);
+                Cv2.Merge(ch32, restored32);
+            }
+            finally { foreach (var c in ch32) c.Dispose(); }
+
+            using var out32 = new Mat();
+            Cv2.CvtColor(restored32, out32, ColorConversionCodes.Lab2BGR);
+            Mat? bgr16 = new Mat();
+            try
+            {
+                out32.ConvertTo(bgr16, MatType.CV_16UC3, maxVal);
+                var result = PreprocessGapMath.Composite(bgr16, source, mask);
+                bgr16 = null;
+                return result;
+            }
+            finally { bgr16?.Dispose(); }
         }
 
         using var lab = new Mat();
@@ -281,15 +313,189 @@ internal static class PreprocessEnhancementAlgorithms
     }
 
     internal static Mat MixChannels(Mat source, double[] weights, double offset)
+        => MixChannelsMatrix(source, [weights], [offset], source.Depth(), out _, out _, out _);
+
+    internal static Mat MeanFilter(Mat source, int kernelSize, BorderTypes border)
     {
-        var kernel = new float[weights.Length];
-        for (var i = 0; i < weights.Length; i++) kernel[i] = (float)weights[i];
-        using var kernelMat = new Mat(1, weights.Length, MatType.CV_32FC1);
-        Marshal.Copy(kernel, 0, kernelMat.Data, kernel.Length);
-        using var mixed = new Mat();
-        Cv2.Transform(source, mixed, kernelMat);
         var output = new Mat();
-        try { mixed.ConvertTo(output, MatType.CV_8U, 1, offset); return output; }
+        try
+        {
+            Cv2.Blur(source, output, new Size(kernelSize, kernelSize), new Point(-1, -1), border);
+            return output;
+        }
         catch { output.Dispose(); throw; }
+    }
+
+    internal static Mat GuidedFilter(Mat source, int kernelSize, double eps, BorderTypes border)
+    {
+        var depth = source.Depth();
+        var scale = depth == MatType.CV_16U ? 1d / 65535d : depth == MatType.CV_8U ? 1d / 255d : 1d;
+        var invScale = depth == MatType.CV_16U ? 65535d : depth == MatType.CV_8U ? 255d : 1d;
+
+        using var src32 = new Mat();
+        source.ConvertTo(src32, MatType.CV_32F, scale);
+        var ksize = new Size(kernelSize, kernelSize);
+
+        Cv2.Split(src32, out var chs);
+        var outChs = new Mat[chs.Length];
+        try
+        {
+            for (var i = 0; i < chs.Length; i++)
+            {
+                var p = chs[i];
+                using var meanI = new Mat();
+                Cv2.BoxFilter(p, meanI, MatType.CV_32F, ksize, new Point(-1, -1), true, border);
+                using var pp = new Mat();
+                Cv2.Multiply(p, p, pp);
+                using var meanII = new Mat();
+                Cv2.BoxFilter(pp, meanII, MatType.CV_32F, ksize, new Point(-1, -1), true, border);
+                using var meanISq = new Mat();
+                Cv2.Multiply(meanI, meanI, meanISq);
+                using var varI = new Mat();
+                Cv2.Subtract(meanII, meanISq, varI);
+                using var denom = new Mat();
+                Cv2.Add(varI, Scalar.All(eps), denom);
+                using var a = new Mat();
+                Cv2.Divide(varI, denom, a);
+                using var aMeanI = new Mat();
+                Cv2.Multiply(a, meanI, aMeanI);
+                using var b = new Mat();
+                Cv2.Subtract(meanI, aMeanI, b);
+
+                using var meanA = new Mat();
+                using var meanB = new Mat();
+                Cv2.BoxFilter(a, meanA, MatType.CV_32F, ksize, new Point(-1, -1), true, border);
+                Cv2.BoxFilter(b, meanB, MatType.CV_32F, ksize, new Point(-1, -1), true, border);
+
+                using var q = new Mat();
+                Cv2.Multiply(meanA, p, q);
+                Cv2.Add(q, meanB, q);
+                outChs[i] = q.Clone();
+            }
+
+            using var merged32 = new Mat();
+            Cv2.Merge(outChs, merged32);
+            if (depth == MatType.CV_32F) return merged32.Clone();
+
+            var output = new Mat();
+            try
+            {
+                merged32.ConvertTo(output, depth, invScale);
+                return output;
+            }
+            catch { output.Dispose(); throw; }
+        }
+        finally
+        {
+            foreach (var c in chs) c.Dispose();
+            foreach (var c in outChs) c?.Dispose();
+        }
+    }
+
+    internal static Mat MixChannelsMatrix(
+        Mat source,
+        double[][] matrix,
+        double[] offsets,
+        MatType targetDepth,
+        out long overflowPixels,
+        out long underflowPixels,
+        out long clippedPixels)
+    {
+        var outChannels = matrix.Length;
+        var inChannels = matrix[0].Length;
+        var kernel = new float[outChannels * inChannels];
+        for (var r = 0; r < outChannels; r++)
+            for (var c = 0; c < inChannels; c++)
+                kernel[r * inChannels + c] = (float)matrix[r][c];
+
+        using var kernelMat = new Mat(outChannels, inChannels, MatType.CV_32FC1);
+        Marshal.Copy(kernel, 0, kernelMat.Data, kernel.Length);
+
+        using var src32 = source.Depth() == MatType.CV_32F ? null : new Mat();
+        var floatSource = source;
+        if (src32 is not null)
+        {
+            source.ConvertTo(src32, MatType.CV_32F);
+            floatSource = src32;
+        }
+
+        var mixed = new Mat();
+        try
+        {
+            Cv2.Transform(floatSource, mixed, kernelMat);
+            if (offsets.Any(o => o != 0d))
+            {
+                var bias = new Scalar(
+                    offsets.Length > 0 ? offsets[0] : 0d,
+                    offsets.Length > 1 ? offsets[1] : 0d,
+                    offsets.Length > 2 ? offsets[2] : 0d,
+                    offsets.Length > 3 ? offsets[3] : 0d);
+                Cv2.Add(mixed, bias, mixed);
+            }
+
+            overflowPixels = 0;
+            underflowPixels = 0;
+            clippedPixels = 0;
+
+            if (targetDepth == MatType.CV_8U || targetDepth == MatType.CV_16U)
+            {
+                var targetMax = targetDepth == MatType.CV_8U ? 255.0 : 65535.0;
+                using var cont = mixed.IsContinuous() ? null : mixed.Clone();
+                var scan = cont ?? mixed;
+                using var flat = scan.Channels() == 1 ? null : scan.Reshape(1);
+                var flatTarget = flat ?? scan;
+                flatTarget.GetArray(out float[] vals);
+                var pixelCount = vals.Length / outChannels;
+                for (var p = 0; p < pixelCount; p++)
+                {
+                    var anyOver = false;
+                    var anyUnder = false;
+                    var baseIdx = p * outChannels;
+                    for (var ch = 0; ch < outChannels; ch++)
+                    {
+                        var v = vals[baseIdx + ch];
+                        if (!float.IsFinite(v) || v > targetMax) anyOver = true;
+                        else if (v < 0f) anyUnder = true;
+                    }
+                    if (anyOver) overflowPixels++;
+                    if (anyUnder) underflowPixels++;
+                    if (anyOver || anyUnder) clippedPixels++;
+                }
+
+                var output = new Mat();
+                try
+                {
+                    mixed.ConvertTo(output, targetDepth);
+                    mixed.Dispose();
+                    return output;
+                }
+                catch
+                {
+                    output.Dispose();
+                    throw;
+                }
+            }
+
+            if (targetDepth == MatType.CV_32F)
+                return mixed;
+
+            var converted = new Mat();
+            try
+            {
+                mixed.ConvertTo(converted, targetDepth);
+                mixed.Dispose();
+                return converted;
+            }
+            catch
+            {
+                converted.Dispose();
+                throw;
+            }
+        }
+        catch
+        {
+            mixed.Dispose();
+            throw;
+        }
     }
 }

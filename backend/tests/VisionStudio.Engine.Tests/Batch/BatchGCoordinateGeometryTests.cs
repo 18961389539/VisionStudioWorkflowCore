@@ -91,10 +91,12 @@ public sealed class BatchGCoordinateGeometryTests
         var unitError = await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new FrameTreeNode().ExecuteAsync(Ctx(new()),Def("coordinate.frameTree",unitConflict),CancellationToken.None));
         Assert.Contains("share a unit", unitError.Message);
 
-        // 互逆边（相差 360° 的角度）合法接受。
+        // 精确互逆的反向边对也构成 A->B->A 闭环，必须作为错误报告，而不是留给运行时才发现。
         var inversePair = "{\"transformsJson\":\"[{\\\"sourceFrame\\\":\\\"A\\\",\\\"targetFrame\\\":\\\"B\\\",\\\"unit\\\":\\\"mm\\\",\\\"x\\\":100,\\\"y\\\":0,\\\"angleDeg\\\":0},{\\\"sourceFrame\\\":\\\"B\\\",\\\"targetFrame\\\":\\\"A\\\",\\\"unit\\\":\\\"mm\\\",\\\"x\\\":-100,\\\"y\\\":0,\\\"angleDeg\\\":360}]\"}";
-        var accepted = await new FrameTreeNode().ExecuteAsync(Ctx(new()),Def("coordinate.frameTree",inversePair),CancellationToken.None);
-        Assert.Equal(2L,(long)accepted.Outputs["transformCount"].Value!);
+        var cycleError = await Assert.ThrowsAsync<InvalidOperationException>(async()=>await new FrameTreeNode().ExecuteAsync(Ctx(new()),Def("coordinate.frameTree",inversePair),CancellationToken.None));
+        Assert.Contains("errorCode=cycleDetected", cycleError.Message);
+        Assert.Contains("closed loop", cycleError.Message);
+        Assert.Contains("A -> B -> A", cycleError.Message);
     }
     [Fact] public async Task GeometryNodes_IntersectDistanceAngle()
     {

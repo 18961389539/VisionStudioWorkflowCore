@@ -116,4 +116,149 @@ public sealed class BatchIMeasurePreprocessTests
             Def("image.rotate", "{\"angleDeg\":450,\"expand\":false}"), CancellationToken.None);
         Assert.Contains("\"normalizedAngleDeg\":90", (string)normalized.Outputs["diagnostics"].Value!);
     }
+
+    [Fact]
+    public async Task Crop_RotatedRect_ZeroCopy_AndMaxCropPixels()
+    {
+        using var src = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(10));
+        Cv2.Rectangle(src, new Rect(20, 20, 20, 20), Scalar.All(200), -1);
+        using var srcImg = VisionImage.Own(src.Clone());
+        srcImg.SetMetadata(new Dictionary<string, string> { ["calibrationId"] = "cal-crop" });
+
+        // Zero-copy view shares underlying buffer with srcImg.Mat
+        var zeroCopyRes = await new ImageCropNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(srcImg) }),
+            Def("image.crop", """{"x":20,"y":20,"width":20,"height":20,"copyMode":"zeroCopy"}"""),
+            CancellationToken.None);
+        using var zeroOut = zeroCopyRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal("zeroCopy", zeroCopyRes.Summary["copyMode"]);
+        Assert.Equal("cal-crop", zeroOut.Metadata["calibrationId"]);
+        Assert.True(zeroOut.Mat.IsSubmatrix());
+
+        // Rotated rectangle crop via rotatedRect port
+        var rotRect = new VisionRectangle2D(30, 30, 16, 16, 45);
+        var rotRes = await new ImageCropNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(srcImg), ["rotatedRect"] = VisionValue.Rectangle(rotRect) }),
+            Def("image.crop", "{}"),
+            CancellationToken.None);
+        using var rotOut = rotRes.Outputs["image"].Require<VisionImage>("image");
+        using var rotMask = rotRes.Outputs["roiMask"].Require<VisionImage>("roiMask");
+        Assert.Equal(16, rotOut.Width);
+        Assert.Equal(16, rotOut.Height);
+        Assert.Equal(256, Cv2.CountNonZero(rotMask.Mat));
+
+        // maxCropPixels budget rejects oversized crop
+        var budgetEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ImageCropNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(srcImg) }),
+                Def("image.crop", """{"x":0,"y":0,"width":50,"height":50,"maxCropPixels":1000}"""),
+                CancellationToken.None).AsTask());
+        Assert.Contains("pixelBudgetExceeded", budgetEx.Message);
+    }
+
+    [Fact]
+    public async Task Resize_Lanczos_ScalesRoi_PixelSize_AndCalibrationMetadata()
+    {
+        using var mat = new Mat(32, 64, MatType.CV_16UC1, Scalar.All(1000));
+        Cv2.Rectangle(mat, new Rect(16, 8, 32, 16), Scalar.All(40000), -1);
+        using var img = VisionImage.Own(mat);
+        var calJson = JsonSerializer.Serialize(new CameraCalibrationModel(
+            64, 32, [[500.0, 0.0, 31.5], [0.0, 500.0, 15.5], [0.0, 0.0, 1.0]], new double[5], 0.1));
+        img.SetMetadata(new Dictionary<string, string>
+        {
+            ["pixelSizeUm"] = "4.0",
+            ["calibrationJson"] = calJson
+        });
+        var roi = new VisionRoi(VisionRoiType.Rectangle, X: 10, Y: 4, Width: 20, Height: 10);
+
+        var res = await new ImageResizeNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(img), ["roi"] = VisionValue.Roi(roi) }),
+            Def("image.resize", """{"width":128,"height":64,"interpolation":"lanczos","inputKind":"gray"}"""),
+            CancellationToken.None);
+
+        using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_16U, outImg.Mat.Depth());
+        Assert.Equal(2.0, res.Outputs["scaleX"].Require<double>("scaleX"), 6);
+        Assert.Equal(2.0, res.Outputs["scaleY"].Require<double>("scaleY"), 6);
+
+        var scaledRoi = res.Outputs["scaledRoi"].Require<VisionRoi>("scaledRoi");
+        Assert.Equal(20.0, scaledRoi.X!.Value, 6);
+        Assert.Equal(8.0, scaledRoi.Y!.Value, 6);
+        Assert.Equal(40.0, scaledRoi.Width!.Value, 6);
+        Assert.Equal(20.0, scaledRoi.Height!.Value, 6);
+
+        Assert.Equal("2", outImg.Metadata["pixelSizeUm"]);
+        var updatedCal = JsonSerializer.Deserialize<CameraCalibrationModel>(
+            res.Outputs["updatedCalibrationJson"].Require<string>("updatedCalibrationJson"))!;
+        Assert.Equal(128, updatedCal.ImageWidth);
+        Assert.Equal(64, updatedCal.ImageHeight);
+        Assert.Equal(1000.0, updatedCal.CameraMatrix[0][0], 6);
+        Assert.Equal(63.5, updatedCal.CameraMatrix[0][2], 6);
+    }
+
+    [Fact]
+    public async Task Rotate_CustomCenter_BorderMode_ValidMask_RoiUpdate_AndMetadata()
+    {
+        using var mat = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(100));
+        using var img = VisionImage.Own(mat);
+        img.SetMetadata(new Dictionary<string, string> { ["cameraId"] = "cam-rot" });
+        var roi = new VisionRoi(VisionRoiType.Circle, X: 20, Y: 16, Radius: 5);
+
+        var res = await new ImageRotateNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(img), ["roi"] = VisionValue.Roi(roi) }),
+            Def("image.rotate", """{"angleDeg":90,"expand":false,"centerMode":"custom","centerX":15.5,"centerY":15.5,"borderMode":"reflect","inputKind":"gray"}"""),
+            CancellationToken.None);
+
+        using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+        using var maskImg = res.Outputs["validMask"].Require<VisionImage>("validMask");
+        Assert.Equal(32, outImg.Width);
+        Assert.Equal(32, outImg.Height);
+        Assert.Equal("cam-rot", outImg.Metadata["cameraId"]);
+        Assert.True(Cv2.CountNonZero(maskImg.Mat) > 0);
+        Assert.False(string.IsNullOrWhiteSpace(res.Outputs["rotationMatrixJson"].Require<string>("rotationMatrixJson")));
+
+        var rotatedRoi = res.Outputs["rotatedRoi"].Require<VisionRoi>("rotatedRoi");
+        Assert.Equal(VisionRoiType.Circle, rotatedRoi.Type);
+        // 90 deg CCW around (15.5, 15.5): (20, 16) -> (16, 11)
+        Assert.InRange(rotatedRoi.X!.Value, 15.5, 16.5);
+        Assert.InRange(rotatedRoi.Y!.Value, 10.5, 11.5);
+    }
+
+    [Fact]
+    public async Task Perspective_AutoOrder_Collinear_ReprojectionError_DistortionGuard_AndCalibrationBinding()
+    {
+        using var mat = new Mat(120, 120, MatType.CV_8UC1, Scalar.All(40));
+        Cv2.Rectangle(mat, new Rect(20, 20, 80, 80), Scalar.All(200), -1);
+        using var img = VisionImage.Own(mat);
+
+        // Auto-order scrambled corners (BR, TL, BL, TR) + calibration version binding
+        var autoRes = await new PerspectiveCorrectionNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(img) }),
+            Def("image.perspective",
+                """{"x1":100,"y1":100,"x2":20,"y2":20,"x3":20,"y3":100,"x4":100,"y4":20,"cornerOrderMode":"autoOrder","calibrationAssetId":"persp-1","calibrationVersion":"v2.1"}"""),
+            CancellationToken.None);
+
+        using var outImg = autoRes.Outputs["image"].Require<VisionImage>("image");
+        using var maskImg = autoRes.Outputs["validMask"].Require<VisionImage>("validMask");
+        Assert.InRange(autoRes.Outputs["reprojectionErrorPx"].Require<double>("reprojectionErrorPx"), 0, 1e-3);
+        Assert.Equal("v2.1", autoRes.Outputs["calibrationVersion"].Require<string>("calibrationVersion"));
+        Assert.Equal("v2.1", outImg.Metadata["calibrationVersion"]);
+        Assert.Equal("persp-1", outImg.Metadata["calibrationAssetId"]);
+        Assert.True(Cv2.CountNonZero(maskImg.Mat) > 0);
+
+        // Collinear triplet rejected
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new PerspectiveCorrectionNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(img) }),
+                Def("image.perspective", """{"x1":10,"y1":10,"x2":50,"y2":10,"x3":90,"y3":10,"x4":10,"y4":90}"""),
+                CancellationToken.None).AsTask());
+
+        // Excessive perspective skew rejected when maxPerspectiveRatio is set
+        var skewEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new PerspectiveCorrectionNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(img) }),
+                Def("image.perspective", """{"x1":10,"y1":10,"x2":110,"y2":10,"x3":70,"y3":100,"x4":50,"y4":100,"maxPerspectiveRatio":2.0}"""),
+                CancellationToken.None).AsTask());
+        Assert.Contains("excessiveDistortion", skewEx.Message);
+    }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using JLVisionLib;
+using OpenCvSharp;
 using VisionStudio.Algorithms;
 
 namespace VisionStudio.Engine.Nodes;
@@ -7,6 +8,260 @@ namespace VisionStudio.Engine.Nodes;
 public sealed class ContourFromPointsNode : IVisionNodeExecutor
 {
     public string Type => "contour.fromPoints";
+
+    private static List<(VisionPoint2D Point, int OriginalIndex)> DeduplicateAll(
+        IReadOnlyList<VisionPoint2D> raw,
+        out int duplicateCount)
+    {
+        var result = new List<(VisionPoint2D Point, int OriginalIndex)>(raw.Count);
+        var seen = new List<VisionPoint2D>(raw.Count);
+        duplicateCount = 0;
+        const double epsSq = 1e-18;
+        for (var i = 0; i < raw.Count; i++)
+        {
+            var pt = raw[i];
+            var isDup = false;
+            for (var j = 0; j < seen.Count; j++)
+            {
+                var dx = pt.X - seen[j].X;
+                var dy = pt.Y - seen[j].Y;
+                if (dx * dx + dy * dy <= epsSq)
+                {
+                    isDup = true;
+                    break;
+                }
+            }
+            if (isDup)
+            {
+                duplicateCount++;
+                continue;
+            }
+            seen.Add(pt);
+            result.Add((pt, i));
+        }
+        return result;
+    }
+
+    private static List<(VisionPoint2D Point, int OriginalIndex)> ComputeConvexHull(
+        List<(VisionPoint2D Point, int OriginalIndex)> items)
+    {
+        if (items.Count <= 2) return items.ToList();
+        var sorted = items
+            .OrderBy(x => x.Point.X)
+            .ThenBy(x => x.Point.Y)
+            .ToList();
+
+        static double Cross(VisionPoint2D o, VisionPoint2D a, VisionPoint2D b) =>
+            (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+
+        var lower = new List<(VisionPoint2D Point, int OriginalIndex)>();
+        foreach (var p in sorted)
+        {
+            while (lower.Count >= 2 && Cross(lower[^2].Point, lower[^1].Point, p.Point) <= 0)
+                lower.RemoveAt(lower.Count - 1);
+            lower.Add(p);
+        }
+
+        var upper = new List<(VisionPoint2D Point, int OriginalIndex)>();
+        for (var i = sorted.Count - 1; i >= 0; i--)
+        {
+            var p = sorted[i];
+            while (upper.Count >= 2 && Cross(upper[^2].Point, upper[^1].Point, p.Point) <= 0)
+                upper.RemoveAt(upper.Count - 1);
+            upper.Add(p);
+        }
+
+        lower.RemoveAt(lower.Count - 1);
+        upper.RemoveAt(upper.Count - 1);
+        lower.AddRange(upper);
+        return lower;
+    }
+
+    private static List<(VisionPoint2D Point, int OriginalIndex)> ComputeNearestNeighbor(
+        List<(VisionPoint2D Point, int OriginalIndex)> items,
+        bool startFromFirst,
+        CancellationToken cancellationToken)
+    {
+        if (items.Count <= 2) return items.ToList();
+        var remaining = new List<(VisionPoint2D Point, int OriginalIndex)>(items);
+        var startIdx = 0;
+        if (!startFromFirst)
+        {
+            for (var i = 1; i < remaining.Count; i++)
+            {
+                if (remaining[i].Point.X < remaining[startIdx].Point.X ||
+                    (Math.Abs(remaining[i].Point.X - remaining[startIdx].Point.X) < 1e-12 &&
+                     remaining[i].Point.Y < remaining[startIdx].Point.Y))
+                {
+                    startIdx = i;
+                }
+            }
+        }
+
+        var ordered = new List<(VisionPoint2D Point, int OriginalIndex)>(items.Count) { remaining[startIdx] };
+        remaining.RemoveAt(startIdx);
+
+        while (remaining.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var cur = ordered[^1].Point;
+            var bestIdx = 0;
+            var bestDist = double.MaxValue;
+            for (var i = 0; i < remaining.Count; i++)
+            {
+                var dx = remaining[i].Point.X - cur.X;
+                var dy = remaining[i].Point.Y - cur.Y;
+                var d = dx * dx + dy * dy;
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestIdx = i;
+                }
+            }
+            ordered.Add(remaining[bestIdx]);
+            remaining.RemoveAt(bestIdx);
+        }
+
+        return ordered;
+    }
+
+    private static List<(VisionPoint2D Point, int OriginalIndex)> ComputeAlphaShape(
+        List<(VisionPoint2D Point, int OriginalIndex)> items,
+        double alpha,
+        CancellationToken cancellationToken)
+    {
+        if (items.Count <= 3)
+            return ComputeConvexHull(items);
+
+        var minX = items.Min(p => p.Point.X);
+        var minY = items.Min(p => p.Point.Y);
+        var maxX = items.Max(p => p.Point.X);
+        var maxY = items.Max(p => p.Point.Y);
+        var pad = Math.Max(10d, Math.Max(maxX - minX, maxY - minY) * 0.1d);
+
+        var rect = new Rect(
+            (int)Math.Floor(minX - pad),
+            (int)Math.Floor(minY - pad),
+            (int)Math.Ceiling(maxX - minX + 2 * pad) + 2,
+            (int)Math.Ceiling(maxY - minY + 2 * pad) + 2);
+
+        using var subdiv = new Subdiv2D(rect);
+        for (var i = 0; i < items.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            subdiv.Insert(new Point2f((float)items[i].Point.X, (float)items[i].Point.Y));
+        }
+
+        var triangleList = subdiv.GetTriangleList();
+        int FindNearestIndex(float x, float y)
+        {
+            var best = -1;
+            var bestD = double.MaxValue;
+            for (var i = 0; i < items.Count; i++)
+            {
+                var dx = items[i].Point.X - x;
+                var dy = items[i].Point.Y - y;
+                var d = dx * dx + dy * dy;
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = i;
+                }
+            }
+            return bestD <= 1e-2 ? best : -1;
+        }
+
+        var triangles = new List<(int A, int B, int C, double Circumradius)>();
+        foreach (var tri in triangleList)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var ia = FindNearestIndex(tri.Item0, tri.Item1);
+            var ib = FindNearestIndex(tri.Item2, tri.Item3);
+            var ic = FindNearestIndex(tri.Item4, tri.Item5);
+            if (ia < 0 || ib < 0 || ic < 0 || ia == ib || ib == ic || ia == ic) continue;
+
+            var pa = items[ia].Point;
+            var pb = items[ib].Point;
+            var pc = items[ic].Point;
+            var a = Math.Sqrt((pb.X - pc.X) * (pb.X - pc.X) + (pb.Y - pc.Y) * (pb.Y - pc.Y));
+            var b = Math.Sqrt((pa.X - pc.X) * (pa.X - pc.X) + (pa.Y - pc.Y) * (pa.Y - pc.Y));
+            var c = Math.Sqrt((pa.X - pb.X) * (pa.X - pb.X) + (pa.Y - pb.Y) * (pa.Y - pb.Y));
+            var area2 = Math.Abs((pb.X - pa.X) * (pc.Y - pa.Y) - (pc.X - pa.X) * (pb.Y - pa.Y));
+            if (area2 <= 1e-9) continue;
+            var r = (a * b * c) / (2d * area2);
+            triangles.Add((ia, ib, ic, r));
+        }
+
+        if (triangles.Count == 0)
+            return ComputeConvexHull(items);
+
+        var effectiveAlpha = alpha > 0d
+            ? alpha
+            : triangles.Select(t => t.Circumradius).OrderBy(r => r).ElementAt(triangles.Count / 2) * 2.0d;
+
+        var edgeCounts = new Dictionary<(int Min, int Max), (int U, int V, int Count)>();
+        void AddEdge(int u, int v)
+        {
+            var key = u < v ? (u, v) : (v, u);
+            edgeCounts[key] = edgeCounts.TryGetValue(key, out var existing)
+                ? (existing.U, existing.V, existing.Count + 1)
+                : (u, v, 1);
+        }
+
+        var keptTriangles = 0;
+        foreach (var t in triangles)
+        {
+            if (t.Circumradius > effectiveAlpha) continue;
+            keptTriangles++;
+            AddEdge(t.A, t.B);
+            AddEdge(t.B, t.C);
+            AddEdge(t.C, t.A);
+        }
+
+        if (keptTriangles == 0)
+            return ComputeConvexHull(items);
+
+        var adj = new Dictionary<int, List<int>>();
+        foreach (var (_, edge) in edgeCounts)
+        {
+            if (edge.Count != 1) continue;
+            if (!adj.TryGetValue(edge.U, out var lu)) adj[edge.U] = lu = [];
+            if (!adj.TryGetValue(edge.V, out var lv)) adj[edge.V] = lv = [];
+            lu.Add(edge.V);
+            lv.Add(edge.U);
+        }
+
+        if (adj.Count < 3)
+            return ComputeConvexHull(items);
+
+        // Extract largest boundary loop.
+        var visited = new HashSet<int>();
+        List<int>? bestLoop = null;
+        foreach (var start in adj.Keys)
+        {
+            if (visited.Contains(start)) continue;
+            var loop = new List<int> { start };
+            visited.Add(start);
+            var cur = start;
+            var prev = -1;
+            while (true)
+            {
+                var next = adj[cur].FirstOrDefault(n => n != prev && (!visited.Contains(n) || (n == start && loop.Count >= 3)), -1);
+                if (next < 0 || next == start) break;
+                loop.Add(next);
+                visited.Add(next);
+                prev = cur;
+                cur = next;
+            }
+            if (bestLoop is null || loop.Count > bestLoop.Count)
+                bestLoop = loop;
+        }
+
+        return bestLoop is { Count: >= 3 }
+            ? bestLoop.Select(idx => items[idx]).ToList()
+            : ComputeConvexHull(items);
+    }
+
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -14,9 +269,20 @@ public sealed class ContourFromPointsNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
         var closed = node.GetBool("closed", true);
+        var pointsOrdered = node.GetBool("pointsOrdered", true);
+        var generationMode = node.GetString("generationMode", "sequential").Trim();
+        if (generationMode is not ("sequential" or "convexHull" or "alphaShape" or "nearestNeighbor"))
+            throw new InvalidOperationException("contour.fromPoints generationMode must be sequential, convexHull, alphaShape or nearestNeighbor.");
+        var alpha = node.GetDouble("alpha", 0);
+        if (!double.IsFinite(alpha) || alpha < 0)
+            throw new InvalidOperationException("contour.fromPoints alpha must be finite and >= 0.");
+
+        if (!pointsOrdered && generationMode == "sequential")
+            throw new InvalidOperationException("contour.fromPoints unordered point sets (pointsOrdered=false) cannot use sequential mode; select convexHull, alphaShape or nearestNeighbor.");
+
         VisionPoint2D[] raw;
-        var source = context.TryGetValue("pointList",out var wired)?"pointList-port":context.TryGetValue("pointsJson",out _)?"pointsJson-port":"pointsJson-parameter";
-        if (source=="pointList-port")
+        var source = context.TryGetValue("pointList", out var wired) ? "pointList-port" : context.TryGetValue("pointsJson", out _) ? "pointsJson-port" : "pointsJson-parameter";
+        if (source == "pointList-port")
         {
             // 断链修复：轮廓/检测点集可以直连，不再强制走 JSON 文本
             var list = wired.Require<IReadOnlyList<VisionPoint2D>>("pointList");
@@ -33,44 +299,135 @@ public sealed class ContourFromPointsNode : IVisionNodeExecutor
             if (data.Count > ToleranceGeometry.MaxPoints || data.Any(p => p is null || p.Length != 2)) throw new InvalidOperationException("Contour requires at most 20000 [x,y] pairs.");
             raw = data.Select(p => new VisionPoint2D(p[0], p[1])).ToArray();
         }
-        var points = ToleranceGeometry.Points(raw, closed);
-        var removedCount=raw.Length-points.Length;
-        var sourceIndices=new List<int>();
-        for(var i=0;i<raw.Length;i++)
+
+        VisionPoint2D[] points;
+        List<int> sourceIndices;
+        int duplicateCount;
+
+        if (generationMode == "sequential")
         {
-            if(sourceIndices.Count==0 || raw[i]!=points[sourceIndices.Count-1]) { sourceIndices.Add(i); if(sourceIndices.Count==points.Length) break; }
+            points = ToleranceGeometry.Points(raw, closed);
+            duplicateCount = raw.Length - points.Length;
+            sourceIndices = [];
+            for (var i = 0; i < raw.Length; i++)
+            {
+                if (sourceIndices.Count == 0 || raw[i] != points[sourceIndices.Count - 1])
+                {
+                    sourceIndices.Add(i);
+                    if (sourceIndices.Count == points.Length) break;
+                }
+            }
+            if (sourceIndices.Count != points.Length)
+            {
+                sourceIndices = [];
+                for (var i = 0; i < raw.Length && sourceIndices.Count < points.Length; i++)
+                    if (raw[i] == points[sourceIndices.Count]) sourceIndices.Add(i);
+            }
         }
-        if(sourceIndices.Count!=points.Length)
+        else
         {
-            sourceIndices=[];
-            for(var i=0;i<raw.Length&&sourceIndices.Count<points.Length;i++) if(raw[i]==points[sourceIndices.Count]) sourceIndices.Add(i);
+            foreach (var p in raw)
+            {
+                if (!double.IsFinite(p.X) || !double.IsFinite(p.Y) || Math.Abs(p.X) > 100_000_000 || Math.Abs(p.Y) > 100_000_000)
+                    throw new InvalidOperationException("Contour point coordinates must be finite within +/-100000000.");
+            }
+            var deduped = DeduplicateAll(raw, out duplicateCount);
+            var ordered = generationMode switch
+            {
+                "convexHull" => ComputeConvexHull(deduped),
+                "alphaShape" => ComputeAlphaShape(deduped, alpha, cancellationToken),
+                "nearestNeighbor" => ComputeNearestNeighbor(deduped, pointsOrdered, cancellationToken),
+                _ => deduped
+            };
+            points = ordered.Select(x => x.Point).ToArray();
+            sourceIndices = ordered.Select(x => x.OriginalIndex).ToList();
         }
-        var indexMap=JsonSerializer.Serialize(sourceIndices);
+
+        var indexMap = JsonSerializer.Serialize(sourceIndices);
         var distinctCount = points.Distinct().Count();
         // 闭合轮廓至少需要 3 个不同点才有多边形面积；两点只能作为开放折线输出。
         if (distinctCount < 2 || (closed && distinctCount < 3))
-            return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, closed && distinctCount == 2 ? "closed-contour-needs-three-distinct-points" : "insufficient-points", new() { ["contours"] = VisionValue.Contours([]), ["count"] = VisionValue.Integer(0),["warningCount"]=VisionValue.Integer(removedCount),["sourceIndicesJson"]=VisionValue.String(indexMap),["inputSource"]=VisionValue.String(source),["distinctPointCount"]=VisionValue.Integer(distinctCount),["closed"]=VisionValue.Boolean(closed) }, nodeType: Type));
+            return ValueTask.FromResult(ToleranceGeometry.Missing(points.Length, closed && distinctCount == 2 ? "closed-contour-needs-three-distinct-points" : "insufficient-points", new()
+            {
+                ["contours"] = VisionValue.Contours([]),
+                ["count"] = VisionValue.Integer(0),
+                ["warningCount"] = VisionValue.Integer(duplicateCount),
+                ["duplicateCount"] = VisionValue.Integer(duplicateCount),
+                ["sourceIndicesJson"] = VisionValue.String(indexMap),
+                ["inputSource"] = VisionValue.String(source),
+                ["distinctPointCount"] = VisionValue.Integer(distinctCount),
+                ["closed"] = VisionValue.Boolean(closed),
+                ["generationMode"] = VisionValue.String(generationMode),
+                ["pointsOrdered"] = VisionValue.Boolean(pointsOrdered),
+                ["orderedPointsJson"] = VisionValue.String("[]"),
+                ["selfIntersecting"] = VisionValue.Boolean(false)
+            }, nodeType: Type));
+
         using var curve = ToleranceGeometryJl.Curve(points, closed);
         using var length = curve.LengthXld();
         var area = closed && points.Length >= 3 ? Math.Abs(curve.AreaCenterXld(out double _, out double _, out string _)) : 0;
         curve.SmallestRectangle1Xld(out double top, out double left, out double bottom, out double right);
         curve.SmallestCircleXld(out double row, out double col, out double radius);
         var perimeter = length.D;
-        var contour = new VisionContour(0, points, -1, false, area, perimeter, perimeter > 0 ? Math.Min(1, 4 * Math.PI * area / (perimeter * perimeter)) : 0,
-            new(left, top, right - left, bottom - top), new(col, row, radius)) { Closed = closed };
+
+        var rawContour = new VisionContour(0, points, -1, false, area, perimeter, perimeter > 0 ? Math.Min(1, 4 * Math.PI * area / (perimeter * perimeter)) : 0,
+            new(left, top, right - left, bottom - top), new(col, row, radius))
+        {
+            ContourId = $"{node.Id}:contour-0",
+            SourceId = node.Id,
+            Closed = closed,
+            IsClosed = closed,
+            IsOrdered = true,
+            PixelOrSubpixel = ContourPrecision.Subpixel
+        };
+        var contour = ContourCanonicalizer.Canonicalize(
+            rawContour,
+            sourceId: node.Id,
+            pixelOrSubpixel: ContourPrecision.Subpixel,
+            cancellationToken: cancellationToken);
+        var selfIntersecting = ContourCanonicalizer.FindSelfIntersection(contour.Points, closed, cancellationToken) is not null;
+        var orderedPointsJson = JsonSerializer.Serialize(contour.Points.Select(p => new[] { p.X, p.Y }));
+
         cancellationToken.ThrowIfCancellationRequested();
-        var diag = CoordinateValidation.Diagnostics(Type, ("found", true), ("sampleCount", points.Length), ("area", area),
+        var diag = CoordinateValidation.Diagnostics(Type, ("found", true), ("sampleCount", contour.Points.Count), ("area", area),
             ("perimeter", perimeter), ("closed", closed), ("boundingWidth", right - left), ("boundingHeight", bottom - top),
-            ("inputSource",source),("inputCount",raw.Length),("removedCount",removedCount),("sourceIndices",sourceIndices));
+            ("inputSource", source), ("inputCount", raw.Length), ("removedCount", duplicateCount), ("duplicateCount", duplicateCount),
+            ("generationMode", generationMode), ("pointsOrdered", pointsOrdered), ("selfIntersecting", selfIntersecting),
+            ("isValid", contour.IsValid), ("orientation", contour.Orientation), ("sourceIndices", sourceIndices));
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
         {
-            ["contours"] = VisionValue.Contours([contour]), ["found"] = VisionValue.Boolean(true),
-            ["count"] = VisionValue.Integer(1), ["sampleCount"] = VisionValue.Integer(points.Length),
-            ["warningCount"] = VisionValue.Integer(removedCount),["sourceIndicesJson"] = VisionValue.String(indexMap),["inputSource"] = VisionValue.String(source),
+            ["contours"] = VisionValue.Contours([contour]),
+            ["found"] = VisionValue.Boolean(true),
+            ["count"] = VisionValue.Integer(1),
+            ["sampleCount"] = VisionValue.Integer(contour.Points.Count),
+            ["warningCount"] = VisionValue.Integer(duplicateCount),
+            ["duplicateCount"] = VisionValue.Integer(duplicateCount),
+            ["sourceIndicesJson"] = VisionValue.String(indexMap),
+            ["inputSource"] = VisionValue.String(source),
+            ["closed"] = VisionValue.Boolean(closed),
+            ["distinctPointCount"] = VisionValue.Integer(distinctCount),
+            ["generationMode"] = VisionValue.String(generationMode),
+            ["pointsOrdered"] = VisionValue.Boolean(pointsOrdered),
+            ["orderedPointsJson"] = VisionValue.String(orderedPointsJson),
+            ["selfIntersecting"] = VisionValue.Boolean(selfIntersecting),
             ["diagnostics"] = VisionValue.String(diag)
         },
-            new Dictionary<string, object?> { ["found"] = true, ["sampleCount"] = points.Length, ["area"] = area, ["perimeter"] = perimeter, ["closed"] = closed, ["algorithmBackend"] = "jlvision", ["diagnostics"] = diag },
-            [new("point-contour", VisionOverlayType.Contour, Points: (closed ? points.Append(points[0]) : points).Select(p => new VisionOverlayPoint(p.X, p.Y)).ToArray())]));
+            new Dictionary<string, object?>
+            {
+                ["found"] = true,
+                ["sampleCount"] = contour.Points.Count,
+                ["area"] = area,
+                ["perimeter"] = perimeter,
+                ["closed"] = closed,
+                ["generationMode"] = generationMode,
+                ["pointsOrdered"] = pointsOrdered,
+                ["selfIntersecting"] = selfIntersecting,
+                ["duplicateCount"] = duplicateCount,
+                ["isValid"] = contour.IsValid,
+                ["algorithmBackend"] = "jlvision",
+                ["diagnostics"] = diag
+            },
+            [new("point-contour", VisionOverlayType.Contour, Points: (closed ? contour.Points.Append(contour.Points[0]) : contour.Points).Select(p => new VisionOverlayPoint(p.X, p.Y)).ToArray())]));
     }
 }
 
@@ -616,14 +973,76 @@ public sealed class ConcentricityNode : IVisionNodeExecutor
         cancellationToken.ThrowIfCancellationRequested();
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.Circle(context, "circleB");
-        var offset = new VisionPoint2D(b.X - a.X, b.Y - a.Y); var distance = MeasurementMath.Hypot(offset.X, offset.Y);
-        if (!double.IsFinite(distance) || !double.IsFinite(offset.X) || !double.IsFinite(offset.Y)) throw new InvalidOperationException("measure.concentricity produced non-finite output.");
-        var limit = node.GetDouble("maxCenterDistance", 0); if (!double.IsFinite(limit) || limit < 0) throw new InvalidOperationException("measure.concentricity maxCenterDistance must be finite and >= 0 (0 disables the tolerance).");
+        var eccentricityMode = (node.GetString("eccentricityMode", "radial") ?? "radial").Trim().ToLowerInvariant();
+        if (eccentricityMode is not ("radial" or "diametral" or "coaxial"))
+            throw new InvalidOperationException("measure.concentricity eccentricityMode must be radial, diametral or coaxial.");
+        var axisDirectionParam = node.GetDouble("axisDirectionDeg", 0);
+        if (!double.IsFinite(axisDirectionParam))
+            throw new InvalidOperationException("measure.concentricity axisDirectionDeg must be finite.");
+        // 参考圆（基准）与实测圆：支持新语义 datumCircle/measuredCircle，同时兼容旧 circleA/circleB。
+        var hasDatumCircle = context.TryGetValue("datumCircle", out var datumCircleValue);
+        var hasMeasuredCircle = context.TryGetValue("measuredCircle", out var measuredCircleValue);
+        var hasLegacyA = context.TryGetValue("circleA", out _);
+        var hasLegacyB = context.TryGetValue("circleB", out _);
+        VisionCircle circleA, circleB;
+        string referenceRole, measuredRole;
+        bool legacyCircleInputs;
+        if (hasDatumCircle || hasMeasuredCircle)
+        {
+            if (!hasDatumCircle || !hasMeasuredCircle)
+                throw new InvalidOperationException("measure.concentricity datumCircle and measuredCircle inputs must be provided together.");
+            if (hasLegacyA || hasLegacyB)
+                throw new InvalidOperationException("measure.concentricity accepts either datumCircle/measuredCircle or circleA/circleB, not both.");
+            circleA = datumCircleValue.Require<VisionCircle>("datumCircle");
+            circleB = measuredCircleValue.Require<VisionCircle>("measuredCircle");
+            ValidateCircle(circleA, "datumCircle");
+            ValidateCircle(circleB, "measuredCircle");
+            referenceRole = "datumCircle";
+            measuredRole = "measuredCircle";
+            legacyCircleInputs = false;
+        }
+        else
+        {
+            circleA = ToleranceGeometry.Circle(context, "circleA");
+            circleB = ToleranceGeometry.Circle(context, "circleB");
+            referenceRole = "circleA";
+            measuredRole = "circleB";
+            legacyCircleInputs = true;
+        }
+
+        // 两圆可来自不同坐标系：各自可选 Transform2D 映射到同一比较坐标系后再求偏移。
+        VisionTransform2D? referenceTransform = null;
+        VisionTransform2D? measuredTransform = null;
+        if (context.TryGetValue("referenceTransform", out var referenceTransformValue))
+            referenceTransform = referenceTransformValue.Require<VisionTransform2D>("referenceTransform");
+        if (context.TryGetValue("measuredTransform", out var measuredTransformValue))
+            measuredTransform = measuredTransformValue.Require<VisionTransform2D>("measuredTransform");
+        if (referenceTransform is not null && measuredTransform is not null &&
+            (!string.Equals(referenceTransform.TargetFrame, measuredTransform.TargetFrame, StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(referenceTransform.TargetUnit, measuredTransform.TargetUnit, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("measure.concentricity referenceTransform/measuredTransform must target the same frame and unit.");
+        var comparisonFrame = referenceTransform?.TargetFrame ?? measuredTransform?.TargetFrame ?? "image";
+        var comparisonUnit = referenceTransform?.TargetUnit ?? measuredTransform?.TargetUnit ?? "px";
+        var (mappedA, referenceFrameScale) = MapCircle(circleA, referenceTransform);
+        var (mappedB, measuredFrameScale) = MapCircle(circleB, measuredTransform);
+        var referenceCenter = new VisionPoint2D(mappedA.X, mappedA.Y);
+        var measuredCenter = new VisionPoint2D(mappedB.X, mappedB.Y);
+        var offset = new VisionPoint2D(measuredCenter.X - referenceCenter.X, measuredCenter.Y - referenceCenter.Y);
+        var distance = MeasurementMath.Hypot(offset.X, offset.Y);
+        if (!double.IsFinite(distance) || !double.IsFinite(offset.X) || !double.IsFinite(offset.Y)
+            || !double.IsFinite(mappedA.Radius) || !double.IsFinite(mappedB.Radius))
+            throw new InvalidOperationException("measure.concentricity produced non-finite output.");
+        var limit = node.GetDouble("maxCenterDistance", 0);
+        if (!double.IsFinite(limit) || limit < 0)
+            throw new InvalidOperationException("measure.concentricity maxCenterDistance must be finite and >= 0 (0 disables the tolerance).");
         var requireQualityKnown = node.GetBool("requireQualityKnown", false);
+        var requireReferenceQuality = node.GetBool("requireReferenceQuality", false);
         var maxFitError = node.GetDouble("maxFitError", 0);
         var minSampleCount = node.GetInt("minSampleCount", 0);
         var minCoverageDeg = node.GetDouble("minCoverageDeg", 0);
+        var maxReferenceFitError = node.GetDouble("maxReferenceFitError", 0);
+        var minReferenceSampleCount = node.GetInt("minReferenceSampleCount", 0);
+        var minReferenceCoverageDeg = node.GetDouble("minReferenceCoverageDeg", 0);
         if (!double.IsFinite(maxFitError) || maxFitError < 0)
             throw new InvalidOperationException("measure.concentricity maxFitError must be finite and >= 0 (0 disables the gate).");
         if (minSampleCount < 0)
@@ -633,42 +1052,92 @@ var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.
         var maxCenterUncertainty = node.GetDouble("maxCenterUncertainty", 0);
         if (!double.IsFinite(maxCenterUncertainty) || maxCenterUncertainty < 0)
             throw new InvalidOperationException("measure.concentricity maxCenterUncertainty must be finite and >= 0 (0 disables the gate).");
+        if (!double.IsFinite(maxReferenceFitError) || maxReferenceFitError < 0)
+            throw new InvalidOperationException("measure.concentricity maxReferenceFitError must be finite and >= 0 (0 disables the gate).");
+        if (minReferenceSampleCount < 0)
+            throw new InvalidOperationException("measure.concentricity minReferenceSampleCount must be >= 0 (0 disables the gate).");
+        if (!double.IsFinite(minReferenceCoverageDeg) || minReferenceCoverageDeg is < 0 or > 360)
+            throw new InvalidOperationException("measure.concentricity minReferenceCoverageDeg must be within 0..360 (0 disables the gate).");
 
-        var qualityA = ReadQuality(context, "circleA", "qualityA");
-        var qualityB = ReadQuality(context, "circleB", "qualityB");
-        // 质量门一旦配置就必须有证据：缺少元数据时不得给出合格结论。
-        string? qualityFailure = null;
-        foreach (var (name, quality) in new[] { ("circleA", qualityA), ("circleB", qualityB) })
+        // 轴线同心度扩展：datumAxis 提供轴线方向，或 axisDirectionDeg 定义通过参考圆心的轴线方向。
+        var axisSource = "referenceCenterDirection";
+        var axisDirectionDegValue = NormalizeAngle360(axisDirectionParam);
+        var axisRadians = axisDirectionDegValue * Math.PI / 180;
+        double referenceAxisOffset, measuredAxisOffset;
+        if (context.TryGetValue("datumAxis", out var datumAxisValue))
         {
-            if (quality is null)
-            {
-                if (requireQualityKnown) qualityFailure ??= "quality-unknown:" + name;
-                continue;
-            }
-            if (maxFitError > 0)
-            {
-                if (quality.FitError is not { } fitError) qualityFailure ??= "quality-unknown:" + name;
-                else if (fitError > maxFitError + 1e-12) qualityFailure ??= "quality-insufficient:" + name;
-            }
-            if (minSampleCount > 0 && (quality.SampleCount ?? 0) < minSampleCount) qualityFailure ??= "quality-insufficient:" + name;
-            if (minCoverageDeg > 0 && (quality.CoverageDeg ?? 0) < minCoverageDeg) qualityFailure ??= "quality-insufficient:" + name;
+            var axisLine = datumAxisValue.Require<VisionLine2D>("datumAxis");
+            var (lineGeometry, ux, uy, _) = ToleranceGeometry.Line(axisLine);
+            axisSource = "datumAxis";
+            axisRadians = Math.Atan2(uy, ux);
+            axisDirectionDegValue = NormalizeAngle360(axisRadians * 180 / Math.PI);
+            var normalX = -Math.Sin(axisRadians);
+            var normalY = Math.Cos(axisRadians);
+            referenceAxisOffset = (referenceCenter.X - lineGeometry.Start.X) * normalX + (referenceCenter.Y - lineGeometry.Start.Y) * normalY;
+            measuredAxisOffset = (measuredCenter.X - lineGeometry.Start.X) * normalX + (measuredCenter.Y - lineGeometry.Start.Y) * normalY;
         }
+        else
+        {
+            var normalX = -Math.Sin(axisRadians);
+            var normalY = Math.Cos(axisRadians);
+            referenceAxisOffset = 0;
+            measuredAxisOffset = offset.X * normalX + offset.Y * normalY;
+        }
+        var axisUnitX = Math.Cos(axisRadians);
+        var axisUnitY = Math.Sin(axisRadians);
+        var axisSignedOffset = measuredAxisOffset - referenceAxisOffset;
+        var axisRadialOffset = Math.Abs(axisSignedOffset);
+        var axisAlongOffset = offset.X * axisUnitX + offset.Y * axisUnitY;
+        var axisCoaxiality = 2 * axisRadialOffset;
+
+        var qualityA = legacyCircleInputs
+            ? ReadFirstQuality(context, referenceRole, "qualityA", "referenceQuality")
+            : ReadFirstQuality(context, referenceRole, "referenceQuality", "qualityA");
+        var qualityB = legacyCircleInputs
+            ? ReadFirstQuality(context, measuredRole, "qualityB", "measuredQuality")
+            : ReadFirstQuality(context, measuredRole, "measuredQuality", "qualityB");
+        // 质量门一旦配置就必须有证据：缺少元数据时不得给出合格结论。基准圆可单独启用更严格的门限。
+        var referenceMaxFitError = StricterUpperLimit(maxFitError, maxReferenceFitError);
+        var referenceMinSampleCount = Math.Max(minSampleCount, minReferenceSampleCount);
+        var referenceMinCoverageDeg = Math.Max(minCoverageDeg, minReferenceCoverageDeg);
+        var referenceQualityFailure = EvaluateQuality(qualityA, referenceRole, requireQualityKnown || requireReferenceQuality,
+            referenceMaxFitError, referenceMinSampleCount, referenceMinCoverageDeg);
+        var measuredQualityFailure = EvaluateQuality(qualityB, measuredRole, requireQualityKnown,
+            maxFitError, minSampleCount, minCoverageDeg);
+        var qualityFailure = referenceQualityFailure ?? measuredQualityFailure;
         var qualityOk = qualityFailure is null;
-        // 圆心不确定度包络：短弧拟合的圆心误差沿角平分线放大，偏移判定用 distance+包络，避免"看起来通过"。
-        double? CenterUncertainty(FitQuality? quality)
-        {
-            if (quality?.FitError is not { } fitError) return null;
-            var coverage = quality.CoverageDeg ?? 360;
-            var lever = Math.Max(1e-9, 1 - Math.Cos(Math.Max(1e-9, coverage / 2 * Math.PI / 180)));
-            return fitError / lever;
-        }
-        var uncertaintyA = CenterUncertainty(qualityA);
-        var uncertaintyB = CenterUncertainty(qualityB);
+        var (uncertaintyA, uncertaintySourceA) = ResolveCenterUncertainty(qualityA, referenceFrameScale);
+        var (uncertaintyB, uncertaintySourceB) = ResolveCenterUncertainty(qualityB, measuredFrameScale);
         double? centerUncertainty = uncertaintyA is { } ua && uncertaintyB is { } ub ? Math.Sqrt(ua * ua + ub * ub) : null;
+        var uncertaintyAvailable = centerUncertainty.HasValue;
+        var uncertaintySource = !uncertaintyAvailable ? "unavailable"
+            : uncertaintySourceA == uncertaintySourceB ? uncertaintySourceA : "mixed";
+        double? offsetStdDevX = qualityA?.CenterStdDevX is { } xA && qualityB?.CenterStdDevX is { } xB
+            ? Math.Sqrt(xA * referenceFrameScale * xA * referenceFrameScale + xB * measuredFrameScale * xB * measuredFrameScale) : null;
+        double? offsetStdDevY = qualityA?.CenterStdDevY is { } yA && qualityB?.CenterStdDevY is { } yB
+            ? Math.Sqrt(yA * referenceFrameScale * yA * referenceFrameScale + yB * measuredFrameScale * yB * measuredFrameScale) : null;
+        double? referenceRadiusUncertainty = qualityA?.RadiusStdDev is { } rA ? rA * referenceFrameScale : null;
+        double? measuredRadiusUncertainty = qualityB?.RadiusStdDev is { } rB ? rB * measuredFrameScale : null;
         var uncertaintyOk = maxCenterUncertainty <= 0 || centerUncertainty is { } u && u <= maxCenterUncertainty;
         var offsetUpperBound = distance + (centerUncertainty ?? 0);
+        double selectedValue, selectedUpperBound;
+        if (eccentricityMode == "diametral")
+        {
+            selectedValue = 2 * distance;
+            selectedUpperBound = 2 * offsetUpperBound;
+        }
+        else if (eccentricityMode == "coaxial")
+        {
+            selectedValue = axisCoaxiality;
+            selectedUpperBound = 2 * (axisRadialOffset + (centerUncertainty ?? 0));
+        }
+        else
+        {
+            selectedValue = distance;
+            selectedUpperBound = offsetUpperBound;
+        }
         var toleranceEnabled = limit > 0;
-        var within = toleranceEnabled && offsetUpperBound <= limit + 1e-9 && qualityOk && uncertaintyOk;
+        var within = toleranceEnabled && selectedUpperBound <= limit + 1e-9 && qualityOk && uncertaintyOk;
         var evaluationState = !toleranceEnabled ? "not-evaluated"
             : !qualityOk ? "quality-insufficient"
             : !uncertaintyOk ? "uncertainty-exceeded"
@@ -676,19 +1145,46 @@ var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.
         var reason = !toleranceEnabled ? "not-evaluated"
             : !qualityOk ? qualityFailure!
             : !uncertaintyOk ? "center-uncertainty-exceeded"
-            : within ? "ok" : "center-distance-exceeded";
-        // circleA 是基准：centerOffset = circleB - circleA。图像 y 向下，Atan2(dy,dx) 的正角在屏幕上顺时针。
+            : within ? "ok" : eccentricityMode == "coaxial" ? "axis-coaxiality-exceeded" : "center-distance-exceeded";
+        // 参考圆是基准：centerOffset = measured - reference。图像 y 向下，Atan2(dy,dx) 的正角在屏幕上顺时针。
         var angle = Math.Atan2(offset.Y, offset.X) * 180 / Math.PI;
+        var offsetDirectionDeg = NormalizeAngle360(angle);
+        var directionDefined = distance > 1e-12;
+        var offsetUnitX = directionDefined ? offset.X / distance : 0;
+        var offsetUnitY = directionDefined ? offset.Y / distance : 0;
+        var referenceQualityOk = referenceQualityFailure is null;
+        var measuredQualityOk = measuredQualityFailure is null;
+        var angleDirectionText = "image-y-down; positive atan2 angle is clockwise on screen";
         var diag = CoordinateValidation.Diagnostics(Type,
-            ("centerDistance", distance), ("diametralOffset", 2 * distance), ("offsetAngleDeg", angle),
-            ("angleDirection", "image-y-down; positive atan2 angle is clockwise on screen"),
-            ("angleMathDeg", -angle),
+            ("centerDistance", distance), ("diametralOffset", 2 * distance), ("eccentricity", distance),
+            ("concentricity", 2 * distance), ("eccentricityMode", eccentricityMode),
+            ("measuredValue", selectedValue), ("toleranceUpperBound", selectedUpperBound),
+            ("offsetAngleDeg", angle), ("offsetDirectionDeg", offsetDirectionDeg),
+            ("directionDefined", directionDefined), ("offsetUnitX", offsetUnitX), ("offsetUnitY", offsetUnitY),
+            ("angleDirection", angleDirectionText), ("angleMathDeg", -angle),
             ("centerUncertaintyPx", centerUncertainty), ("offsetUpperBound", offsetUpperBound),
+            ("uncertaintyAvailable", uncertaintyAvailable), ("uncertaintySource", uncertaintySource),
+            ("referenceCenterUncertainty", uncertaintyA), ("measuredCenterUncertainty", uncertaintyB),
             ("maxCenterUncertainty", maxCenterUncertainty), ("uncertaintyOk", uncertaintyOk),
-            ("deltaX", offset.X), ("deltaY", offset.Y), ("referenceCircle", "circleA"),
+            ("deltaX", offset.X), ("deltaY", offset.Y), ("referenceCircle", referenceRole),
+            ("measuredCircle", measuredRole), ("referenceCenterX", referenceCenter.X), ("referenceCenterY", referenceCenter.Y),
+            ("measuredCenterX", measuredCenter.X), ("measuredCenterY", measuredCenter.Y),
+            ("referenceRadius", mappedA.Radius), ("measuredRadius", mappedB.Radius),
+            ("coordinateTransformApplied", referenceTransform is not null || measuredTransform is not null),
+            ("referenceTransformApplied", referenceTransform is not null), ("measuredTransformApplied", measuredTransform is not null),
+            ("comparisonFrame", comparisonFrame), ("comparisonUnit", comparisonUnit),
+            ("referenceFrameScale", referenceFrameScale), ("measuredFrameScale", measuredFrameScale),
+            ("axisSource", axisSource), ("axisDirectionDeg", axisDirectionDegValue),
+            ("axisUnitX", axisUnitX), ("axisUnitY", axisUnitY), ("axisSignedOffset", axisSignedOffset),
+            ("axisRadialOffset", axisRadialOffset), ("axisAlongOffset", axisAlongOffset), ("axisCoaxiality", axisCoaxiality),
+            ("referenceAxisOffset", referenceAxisOffset), ("measuredAxisOffset", measuredAxisOffset),
             ("maxCenterDistance", limit), ("toleranceEnabled", toleranceEnabled),
-            ("requireQualityKnown", requireQualityKnown), ("maxFitError", maxFitError),
-            ("minSampleCount", minSampleCount), ("minCoverageDeg", minCoverageDeg),
+            ("requireQualityKnown", requireQualityKnown), ("requireReferenceQuality", requireReferenceQuality),
+            ("referenceQualityOk", referenceQualityOk), ("referenceQualityReason", referenceQualityFailure ?? "ok"),
+            ("measuredQualityOk", measuredQualityOk), ("measuredQualityReason", measuredQualityFailure ?? "ok"),
+            ("maxFitError", maxFitError), ("minSampleCount", minSampleCount), ("minCoverageDeg", minCoverageDeg),
+            ("maxReferenceFitError", maxReferenceFitError), ("minReferenceSampleCount", minReferenceSampleCount),
+            ("minReferenceCoverageDeg", minReferenceCoverageDeg),
             ("fitErrorA", qualityA?.FitError), ("fitErrorB", qualityB?.FitError),
             ("sampleCountA", qualityA?.SampleCount), ("sampleCountB", qualityB?.SampleCount),
             ("coverageDegA", qualityA?.CoverageDeg), ("coverageDegB", qualityB?.CoverageDeg),
@@ -696,19 +1192,56 @@ var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.
         var outputs = new Dictionary<string, VisionValue>
         {
             ["centerDistance"] = VisionValue.Double(distance), ["diametralOffset"] = VisionValue.Double(2 * distance),
+            ["eccentricity"] = VisionValue.Double(distance), ["concentricity"] = VisionValue.Double(2 * distance),
+            ["eccentricityMode"] = VisionValue.String(eccentricityMode),
+            ["measuredValue"] = VisionValue.Double(selectedValue),
+            ["toleranceBasis"] = VisionValue.String(eccentricityMode), ["toleranceLimit"] = VisionValue.Double(limit),
+            ["toleranceUpperBound"] = VisionValue.Double(selectedUpperBound),
             ["centerOffset"] = VisionValue.Point(offset), ["deltaX"] = VisionValue.Double(offset.X), ["deltaY"] = VisionValue.Double(offset.Y),
-            ["offsetAngleDeg"] = VisionValue.Double(angle), ["referenceCircle"] = VisionValue.String("circleA"),
-            ["angleDirection"] = VisionValue.String("image-y-down; positive atan2 angle is clockwise on screen"),
+            ["offsetX"] = VisionValue.Double(offset.X), ["offsetY"] = VisionValue.Double(offset.Y),
+            ["offsetDistance"] = VisionValue.Double(distance), ["offsetAngleDeg"] = VisionValue.Double(angle),
+            ["offsetDirectionDeg"] = VisionValue.Double(offsetDirectionDeg),
+            ["offsetUnitX"] = VisionValue.Double(offsetUnitX), ["offsetUnitY"] = VisionValue.Double(offsetUnitY),
+            ["directionDefined"] = VisionValue.Boolean(directionDefined),
+            ["referenceCircle"] = VisionValue.String(referenceRole), ["measuredCircle"] = VisionValue.String(measuredRole),
+            ["referenceCenter"] = VisionValue.Point(referenceCenter), ["measuredCenter"] = VisionValue.Point(measuredCenter),
+            ["referenceRadius"] = VisionValue.Double(mappedA.Radius), ["measuredRadius"] = VisionValue.Double(mappedB.Radius),
+            ["unit"] = VisionValue.String(comparisonUnit),
+            ["coordinateTransformApplied"] = VisionValue.Boolean(referenceTransform is not null || measuredTransform is not null),
+            ["referenceTransformApplied"] = VisionValue.Boolean(referenceTransform is not null),
+            ["measuredTransformApplied"] = VisionValue.Boolean(measuredTransform is not null),
+            ["comparisonFrame"] = VisionValue.String(comparisonFrame), ["comparisonUnit"] = VisionValue.String(comparisonUnit),
+            ["referenceFrameScale"] = VisionValue.Double(referenceFrameScale), ["measuredFrameScale"] = VisionValue.Double(measuredFrameScale),
+            ["axisSource"] = VisionValue.String(axisSource), ["axisDirectionDeg"] = VisionValue.Double(axisDirectionDegValue),
+            ["axisDirectionUnitX"] = VisionValue.Double(axisUnitX), ["axisDirectionUnitY"] = VisionValue.Double(axisUnitY),
+            ["axisSignedOffset"] = VisionValue.Double(axisSignedOffset), ["axisRadialOffset"] = VisionValue.Double(axisRadialOffset),
+            ["axisAlongOffset"] = VisionValue.Double(axisAlongOffset), ["axisCoaxiality"] = VisionValue.Double(axisCoaxiality),
+            ["referenceAxisOffset"] = VisionValue.Double(referenceAxisOffset), ["measuredAxisOffset"] = VisionValue.Double(measuredAxisOffset),
+            ["angleDirection"] = VisionValue.String(angleDirectionText),
             ["angleMathDeg"] = VisionValue.Double(-angle),
             ["centerUncertaintyPx"] = VisionValue.Double(centerUncertainty ?? 0),
+            ["uncertaintyAvailable"] = VisionValue.Boolean(uncertaintyAvailable),
+            ["uncertaintySource"] = VisionValue.String(uncertaintySource),
+            ["referenceCenterUncertainty"] = VisionValue.Double(uncertaintyA ?? 0),
+            ["measuredCenterUncertainty"] = VisionValue.Double(uncertaintyB ?? 0),
             ["offsetUpperBound"] = VisionValue.Double(offsetUpperBound),
             ["uncertaintyOk"] = VisionValue.Boolean(uncertaintyOk),
             ["withinTolerance"] = VisionValue.Boolean(within), ["toleranceEnabled"] = VisionValue.Boolean(toleranceEnabled),
             ["qualityStatusA"] = VisionValue.String(qualityA is null ? "unknown" : "known"),
             ["qualityStatusB"] = VisionValue.String(qualityB is null ? "unknown" : "known"),
+            ["referenceQualityStatus"] = VisionValue.String(qualityA is null ? "unknown" : "known"),
+            ["measuredQualityStatus"] = VisionValue.String(qualityB is null ? "unknown" : "known"),
+            ["referenceQualityOk"] = VisionValue.Boolean(referenceQualityOk),
+            ["measuredQualityOk"] = VisionValue.Boolean(measuredQualityOk),
+            ["referenceQualityReason"] = VisionValue.String(referenceQualityFailure ?? "ok"),
+            ["measuredQualityReason"] = VisionValue.String(measuredQualityFailure ?? "ok"),
             ["evaluationState"] = VisionValue.String(evaluationState), ["reason"] = VisionValue.String(reason),
             ["diagnostics"] = VisionValue.String(diag)
         };
+        if (offsetStdDevX is { } stdX) outputs["offsetStdDevX"] = VisionValue.Double(stdX);
+        if (offsetStdDevY is { } stdY) outputs["offsetStdDevY"] = VisionValue.Double(stdY);
+        if (referenceRadiusUncertainty is { } radiusUncertaintyA) outputs["referenceRadiusUncertainty"] = VisionValue.Double(radiusUncertaintyA);
+        if (measuredRadiusUncertainty is { } radiusUncertaintyB) outputs["measuredRadiusUncertainty"] = VisionValue.Double(radiusUncertaintyB);
         if (qualityA?.FitError is { } errorA) outputs["fitErrorA"] = VisionValue.Double(errorA);
         if (qualityB?.FitError is { } errorB) outputs["fitErrorB"] = VisionValue.Double(errorB);
         if (qualityA?.SampleCount is { } countA) outputs["sampleCountA"] = VisionValue.Integer(countA);
@@ -718,21 +1251,123 @@ var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.
         return ValueTask.FromResult(new NodeExecutorResult(outputs,
             new Dictionary<string, object?>
             {
-                ["centerDistance"] = distance, ["diametralOffset"] = 2 * distance, ["unit"] = "px",
-                ["offsetAngleDeg"] = angle, ["referenceCircle"] = "circleA",
-                ["angleDirection"] = "image-y-down; positive atan2 angle is clockwise on screen",
+                ["centerDistance"] = distance, ["diametralOffset"] = 2 * distance, ["eccentricity"] = distance,
+                ["concentricity"] = 2 * distance, ["eccentricityMode"] = eccentricityMode,
+                ["measuredValue"] = selectedValue, ["toleranceUpperBound"] = selectedUpperBound,
+                ["unit"] = comparisonUnit,
+                ["offsetX"] = offset.X, ["offsetY"] = offset.Y, ["offsetDistance"] = distance,
+                ["offsetDirectionDeg"] = offsetDirectionDeg, ["directionDefined"] = directionDefined,
+                ["offsetAngleDeg"] = angle, ["referenceCircle"] = referenceRole, ["measuredCircle"] = measuredRole,
+                ["referenceRadius"] = mappedA.Radius, ["measuredRadius"] = mappedB.Radius,
+                ["comparisonFrame"] = comparisonFrame, ["comparisonUnit"] = comparisonUnit,
+                ["referenceTransformApplied"] = referenceTransform is not null,
+                ["measuredTransformApplied"] = measuredTransform is not null,
+                ["axisSource"] = axisSource, ["axisDirectionDeg"] = axisDirectionDegValue,
+                ["axisRadialOffset"] = axisRadialOffset, ["axisAlongOffset"] = axisAlongOffset,
+                ["axisCoaxiality"] = axisCoaxiality,
+                ["angleDirection"] = angleDirectionText,
                 ["angleMathDeg"] = -angle, ["centerUncertaintyPx"] = centerUncertainty,
+                ["uncertaintyAvailable"] = uncertaintyAvailable, ["uncertaintySource"] = uncertaintySource,
                 ["offsetUpperBound"] = offsetUpperBound, ["uncertaintyOk"] = uncertaintyOk,
                 ["withinTolerance"] = within, ["toleranceEnabled"] = toleranceEnabled,
                 ["qualityStatusA"] = qualityA is null ? "unknown" : "known",
                 ["qualityStatusB"] = qualityB is null ? "unknown" : "known",
+                ["referenceQualityOk"] = referenceQualityOk, ["measuredQualityOk"] = measuredQualityOk,
+                ["referenceQualityReason"] = referenceQualityFailure ?? "ok",
+                ["measuredQualityReason"] = measuredQualityFailure ?? "ok",
                 ["evaluationState"] = evaluationState, ["reason"] = reason, ["diagnostics"] = diag
             },
-            [ToleranceGeometry.Segment("circle-centre-offset", new(new(a.X, a.Y), new(b.X, b.Y)))]));
+            [ToleranceGeometry.Segment("circle-centre-offset", new(referenceCenter, measuredCenter))]));
     }
 
     /// <summary>上游圆拟合的可选质量证据：缺省表示调用方没有提供，不等于质量合格。</summary>
-    private sealed record FitQuality(double? FitError, int? SampleCount, double? CoverageDeg);
+    private sealed record FitQuality(double? FitError, int? SampleCount, double? CoverageDeg,
+        double? CenterStdDevX = null, double? CenterStdDevY = null, double? CenterStdDev = null,
+        double? CenterUncertainty = null, double? RadiusStdDev = null);
+
+    private static void ValidateCircle(VisionCircle circle, string port)
+    {
+        if (!double.IsFinite(circle.X) || !double.IsFinite(circle.Y) || !double.IsFinite(circle.Radius)
+            || Math.Abs(circle.X) > 100_000_000 || Math.Abs(circle.Y) > 100_000_000 || Math.Abs(circle.Radius) > 100_000_000)
+            throw new InvalidOperationException($"measure.concentricity {port} must be finite within +/-100000000 px.");
+        if (circle.Radius <= 0)
+            throw new InvalidOperationException($"measure.concentricity {port} radius must be positive.");
+    }
+
+    private static (VisionCircle Circle, double Scale) MapCircle(VisionCircle circle, VisionTransform2D? transform)
+    {
+        if (transform is null) return (circle, 1d);
+        var center = transform.Apply(new VisionPoint2D(circle.X, circle.Y));
+        var px = transform.Apply(new VisionPoint2D(circle.X + 1, circle.Y));
+        var py = transform.Apply(new VisionPoint2D(circle.X, circle.Y + 1));
+        var sx = MeasurementMath.Hypot(px.X - center.X, px.Y - center.Y);
+        var sy = MeasurementMath.Hypot(py.X - center.X, py.Y - center.Y);
+        var scale = Math.Sqrt(sx * sy);
+        if (!double.IsFinite(scale) || scale <= 0 || !double.IsFinite(center.X) || !double.IsFinite(center.Y))
+            throw new InvalidOperationException("measure.concentricity circle transform produced a non-finite or degenerate mapping.");
+        var mapped = new VisionCircle(center.X, center.Y, circle.Radius * scale);
+        ValidateCircle(mapped, "mapped circle");
+        return (mapped, scale);
+    }
+
+    private static double NormalizeAngle360(double angle)
+    {
+        var value = angle % 360;
+        return value < 0 ? value + 360 : value;
+    }
+
+    private static double StricterUpperLimit(double first, double second)
+    {
+        if (first <= 0) return second;
+        if (second <= 0) return first;
+        return Math.Min(first, second);
+    }
+
+    private static string? EvaluateQuality(
+        FitQuality? quality, string role, bool requireKnown,
+        double maxFitError, int minSampleCount, double minCoverageDeg)
+    {
+        if (quality is null) return requireKnown ? "quality-unknown:" + role : null;
+        if (maxFitError > 0)
+        {
+            if (quality.FitError is not { } fitError) return "quality-unknown:" + role;
+            if (fitError > maxFitError + 1e-12) return "quality-insufficient:" + role;
+        }
+        if (minSampleCount > 0)
+        {
+            if (quality.SampleCount is not { } sampleCount) return "quality-unknown:" + role;
+            if (sampleCount < minSampleCount) return "quality-insufficient:" + role;
+        }
+        if (minCoverageDeg > 0)
+        {
+            if (quality.CoverageDeg is not { } coverageDeg) return "quality-unknown:" + role;
+            if (coverageDeg < minCoverageDeg) return "quality-insufficient:" + role;
+        }
+        return null;
+    }
+
+    private static (double? Value, string Source) ResolveCenterUncertainty(FitQuality? quality, double frameScale)
+    {
+        if (quality is null) return (null, "unavailable");
+        if (quality.CenterStdDevX is { } stdX && quality.CenterStdDevY is { } stdY)
+            return (Math.Sqrt(stdX * stdX + stdY * stdY) * frameScale, "quality-center-stddev");
+        if (quality.CenterStdDev is { } std) return (std * frameScale, "quality-center-stddev");
+        if (quality.CenterUncertainty is { } uncertainty) return (uncertainty * frameScale, "quality-center-stddev");
+        if (quality.FitError is { } fitError)
+        {
+            var coverage = quality.CoverageDeg ?? 360;
+            var lever = Math.Max(1e-9, 1 - Math.Cos(Math.Max(1e-9, coverage / 2 * Math.PI / 180)));
+            return (fitError / lever * frameScale, "quality-fit-error-coverage");
+        }
+        return (null, "unavailable");
+    }
+
+    private static FitQuality? ReadFirstQuality(NodeExecutionContext context, string label, params string[] ports)
+    {
+        foreach (var port in ports)
+            if (context.TryGetValue(port, out _)) return ReadQuality(context, label, port);
+        return null;
+    }
 
     private static FitQuality? ReadQuality(NodeExecutionContext context, string label, string port)
     {
@@ -744,19 +1379,35 @@ var a = ToleranceGeometry.Circle(context, "circleA"); var b = ToleranceGeometry.
             if (document.RootElement.ValueKind != JsonValueKind.Object)
                 throw new InvalidOperationException($"{label} quality '{port}' must be a JSON object with fitError/sampleCount/coverageDeg.");
             double? fitError = null; int? sampleCount = null; double? coverageDeg = null;
+            double? centerStdDevX = null; double? centerStdDevY = null; double? centerStdDev = null;
+            double? centerUncertainty = null; double? radiusStdDev = null;
             foreach (var property in document.RootElement.EnumerateObject())
             {
                 var key = property.Name;
-                if (key.Equals("fitError", StringComparison.OrdinalIgnoreCase) || key.Equals("rmsError", StringComparison.OrdinalIgnoreCase) || key.Equals("residualPx", StringComparison.OrdinalIgnoreCase))
+                if (key.Equals("fitError", StringComparison.OrdinalIgnoreCase) || key.Equals("rmsError", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("residualPx", StringComparison.OrdinalIgnoreCase) || key.Equals("inlierResidualRms", StringComparison.OrdinalIgnoreCase))
                     fitError = property.Value.GetDouble();
                 else if (key.Equals("sampleCount", StringComparison.OrdinalIgnoreCase) || key.Equals("inlierCount", StringComparison.OrdinalIgnoreCase))
                     sampleCount = property.Value.GetInt32();
                 else if (key.Equals("coverageDeg", StringComparison.OrdinalIgnoreCase))
                     coverageDeg = property.Value.GetDouble();
+                else if (key.Equals("centerStdDevX", StringComparison.OrdinalIgnoreCase))
+                    centerStdDevX = property.Value.GetDouble();
+                else if (key.Equals("centerStdDevY", StringComparison.OrdinalIgnoreCase))
+                    centerStdDevY = property.Value.GetDouble();
+                else if (key.Equals("centerStdDev", StringComparison.OrdinalIgnoreCase) || key.Equals("centerStdDevPx", StringComparison.OrdinalIgnoreCase))
+                    centerStdDev = property.Value.GetDouble();
+                else if (key.Equals("centerUncertaintyPx", StringComparison.OrdinalIgnoreCase) || key.Equals("centerUncertainty", StringComparison.OrdinalIgnoreCase))
+                    centerUncertainty = property.Value.GetDouble();
+                else if (key.Equals("radiusStdDev", StringComparison.OrdinalIgnoreCase) || key.Equals("radiusUncertainty", StringComparison.OrdinalIgnoreCase))
+                    radiusStdDev = property.Value.GetDouble();
             }
-            if (fitError is < 0 || sampleCount is < 0 || coverageDeg is < 0 or > 360)
+            if (fitError is < 0 || sampleCount is < 0 || coverageDeg is < 0 or > 360
+                || centerStdDevX is < 0 || centerStdDevY is < 0 || centerStdDev is < 0
+                || centerUncertainty is < 0 || radiusStdDev is < 0)
                 throw new InvalidOperationException($"{label} quality '{port}' has out-of-range values.");
-            return new FitQuality(fitError, sampleCount, coverageDeg);
+            return new FitQuality(fitError, sampleCount, coverageDeg,
+                centerStdDevX, centerStdDevY, centerStdDev, centerUncertainty, radiusStdDev);
         }
         catch (JsonException ex)
         {

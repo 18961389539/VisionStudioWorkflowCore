@@ -1,5 +1,9 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesUV: Record<string, string> = {
+  underSegmentationRisk: '欠分割风险',
+  unfilledHoleCount: '未填孔洞数',
+  validEdgePointRatio: '有效边缘点比例',
+  validPointRatio: '有效点比例',
   usableLevels: '有效层数',
   unalignedSimilarity: '未对齐相似度',
   usedSampleCount: '使用样本数',
@@ -26,6 +30,8 @@ export const portNamesUV: Record<string, string> = {
  viaFrame: '经由坐标帧',
  unlocatedCount: '未定位数量',
  validMask: '有效掩膜',
+ validMaskRatio: '有效掩膜占比',
+ validOverlapRatio: '有效重叠比例',
  validRatio: '有效比例',
   "validPixelCount": "有效像素数",
   validMeanIntensity: '有效区平均灰度',
@@ -56,4 +62,13 @@ export const portNamesUV: Record<string, string> = {
   "unmatchedThresholdExceeded": "端口：unmatchedThresholdExceeded",
   "valid": "输入与计算有效",
   uncoveredCellCount: '未覆盖板区数',
+  validityChecked: '已校验有效期',
+  visualizationJson: '坐标树可视化 JSON',
+  uncertainty: '不确定度',
+  validPointCount: '有效点数',
+  validOverlapArea: '有效重叠面积',
+  validOverlapPolygon: '有效重叠区域多边形 JSON',
+  uncertaintyPx: '位置不确定度（px）',
+  uncertaintyJson: '不确定度估计 JSON',
+  useRansac: '启用 RANSAC-PnP',
 };

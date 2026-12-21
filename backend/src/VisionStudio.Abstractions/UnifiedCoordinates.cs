@@ -130,6 +130,10 @@ public readonly record struct VisionCoordinate(
         new(pose.X, pose.Y, pose.Z, pose.Frame, pose.Unit, pose.Timestamp, pose.Valid,
             pose.Uncertainty ?? VisionCoordinateUncertainty.None);
 
+    public static VisionCoordinate FromPose3D(VisionCoordinatePose3D pose) =>
+        new(pose.X, pose.Y, pose.Z, pose.Frame, pose.Unit, pose.Timestamp, pose.Valid,
+            pose.Uncertainty ?? VisionCoordinateUncertainty.None);
+
     public VisionCoordinatePoint2D ToPoint2D() =>
         new(X, Y, Frame, Unit, Z, Timestamp, Valid, Uncertainty);
 

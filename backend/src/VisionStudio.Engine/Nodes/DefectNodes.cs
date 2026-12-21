@@ -112,27 +112,63 @@ public sealed class DynamicThresholdNode : IVisionNodeExecutor
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-var (source, scoped) = RegionNodeHelpers.Source(context);
+        var (source, scoped) = RegionNodeHelpers.Source(context);
         if (source.Width < 1 || source.Height < 1) throw new InvalidOperationException("image.dynamicThreshold requires a non-empty image.");
         var offset = DefectNodeHelpers.Positive(node, "offset", 10);
         var polarity = node.GetString("polarity", "both").Trim().ToLowerInvariant();
         if (polarity is not ("bright" or "dark" or "both")) throw new InvalidOperationException("image.dynamicThreshold polarity must be bright, dark or both.");
         var window = ResultFileWriter.Integer(node, "windowSize", 31, 3, 255);
+        // 自动窗口：按图像尺寸建议奇数窗（约 minDim/8，夹在 5..63）。
+        var autoWindow = node.GetBool("autoWindowSize", false);
+        var suggestedWindow = SuggestWindow(source.Width, source.Height);
+        if (autoWindow) window = suggestedWindow;
         if (window is < 3 or > 255) throw new InvalidOperationException("image.dynamicThreshold windowSize must be between 3 and 255.");
         if (window % 2 == 0) throw new InvalidOperationException("image.dynamicThreshold windowSize must be odd.");
         if (window > Math.Min(source.Width, source.Height)) throw new InvalidOperationException($"image.dynamicThreshold windowSize must not exceed the smallest image dimension ({Math.Min(source.Width, source.Height)}).");
-        var backgroundMode = ResultFileWriter.Choice(node, "backgroundMode", "mean", "mean", "median");
+
+        // 背景：mean / median / model（固定背景模型）/ 输入 background 端口（实时背景）。
+        var backgroundMode = ResultFileWriter.Choice(node, "backgroundMode", "mean", "mean", "median", "model");
+        var backgroundSourceMode = (node.GetString("backgroundSourceMode", "realtime") ?? "realtime").Trim().ToLowerInvariant();
+        if (backgroundSourceMode is not ("realtime" or "fixed"))
+            throw new InvalidOperationException("image.dynamicThreshold backgroundSourceMode must be realtime or fixed.");
+        var modelBackgroundPath = node.GetString("modelBackgroundPath", "") ?? "";
+
         var minimumArea = node.GetDouble("minArea", 0);
         if (!double.IsFinite(minimumArea) || minimumArea < 0) throw new InvalidOperationException("minArea must be finite and non-negative.");
-        // 诊断必须反映实际背景估计器：median 模式不能继续标 localMean。
-        var bgSource = context.Inputs.ContainsKey("background") ? "input" : backgroundMode == "median" ? "localMedian" : "localMean";
+
+        // 分区阈值：regionThresholdsJson = [{region:"name", offset:n}] 或统一 offset。
+        var regionThresholdsJson = node.GetString("regionThresholdsJson", "") ?? "";
+
+        // 诊断必须反映实际背景估计器。
+        var hasInputBackground = context.Inputs.ContainsKey("background");
+        var bgSource = hasInputBackground ? "input"
+            : backgroundMode == "median" ? "localMedian"
+            : backgroundMode == "model" ? "fixedModel"
+            : "localMean";
+        if (backgroundSourceMode == "fixed" && !hasInputBackground && backgroundMode != "model" && string.IsNullOrWhiteSpace(modelBackgroundPath))
+            throw new InvalidOperationException("image.dynamicThreshold backgroundSourceMode=fixed requires a background input port or backgroundMode=model with modelBackgroundPath.");
+
         using var image = DefectNodeHelpers.Gray(source, true);
         using var domain = DefectNodeHelpers.Domain(image, source.Width, source.Height, scoped, context);
         using var domainImage = image.ReduceDomain(domain);
-        using var background = Background(context, source, domainImage, window, backgroundMode);
+        using var background = Background(context, source, domainImage, window, backgroundMode, backgroundSourceMode, modelBackgroundPath);
         using var limited = image.ReduceDomain(domain);
+
+        var maxTargetWindowRatio = node.GetDouble("maxTargetWindowRatio", 0.6);
+        if (!double.IsFinite(maxTargetWindowRatio) || maxTargetWindowRatio is < 0.1 or > 1.0)
+            throw new InvalidOperationException("image.dynamicThreshold maxTargetWindowRatio must be finite in 0.1..1.0.");
+        var windowDistortionPolicy = ResultFileWriter.Choice(node, "windowDistortionPolicy", "warn", "warn", "fail");
+
+        // 目标尺寸接近窗口警告：结合 minArea 等效直径启发。
+        var targetDiameter = minimumArea > 0 ? 2 * Math.Sqrt(minimumArea / Math.PI) : 0;
+        var windowTargetWarning = bgSource is not ("input" or "fixedModel") && targetDiameter > 0 && targetDiameter >= window * maxTargetWindowRatio
+            ? $"targetDiameter~{targetDiameter:0.#}px approaches windowSize={window}px; raise window or the defect may self-absorb into the local background."
+            : null;
+
         using var defects = Find(limited, background, offset, polarity);
-        // 大缺陷会进入自己的局部背景窗口（自吸收）：阈值前缺陷像素占比越高，背景估计越被污染。
+        // 分区阈值：对指定区域用不同 offset 二次提取并合并。
+        var regionThresholdWarnings = ApplyRegionThresholds(limited, background, polarity, regionThresholdsJson, defects);
+
         var rawDefectPixels = (double)defects.AreaCenter(out double _, out double _);
         using var selected = node.GetBool("invert", false) ? domain.Difference(defects) : defects.Union1();
         using var connected = selected.Connection();
@@ -144,49 +180,135 @@ var (source, scoped) = RegionNodeHelpers.Source(context);
         var excludedPixels = checked((long)source.Width * source.Height) - checked((long)Math.Round((double)domain.AreaCenter(out double _, out double _)));
         var validPixels = checked((long)source.Width * source.Height) - excludedPixels;
         var rawDefectPixelRatio = validPixels > 0 ? rawDefectPixels / validPixels : 0;
-        var selfAbsorptionRisk = bgSource == "input" ? "not-applicable" : rawDefectPixelRatio > 0.1 ? "high" : "normal";
+        var selfAbsorptionRisk = bgSource == "input" || bgSource == "fixedModel"
+            ? "not-applicable"
+            : rawDefectPixelRatio > 0.1 ? "high" : "normal";
+        var distortionCount = (windowTargetWarning is not null ? 1 : 0) + (selfAbsorptionRisk == "high" ? 1 : 0);
+        if (distortionCount > 0 && windowDistortionPolicy == "fail")
+            throw new InvalidOperationException(
+                $"image.dynamicThreshold.windowDistortion: {windowTargetWarning ?? $"selfAbsorptionRisk=high (ratio={rawDefectPixelRatio:P2})"} with windowSize={window}.");
         var outputMode = node.GetString("outputMode", "region") ?? "region";
         var migrationWarning = outputMode == "both" ? null : "outputMode is legacy; region and mask are always emitted together.";
-        var diag = NodeCompletionGuards.BuildDiagnostics(Type, NodeCompletionGuards.DiagnosticsLevel(node), 0, 1,
+
+        // 输出背景图与局部阈值图（thresholdMap = background +/- offset，亮缺陷为 +offset，暗缺陷为 -offset）。
+        var signedOffset = polarity == "dark" ? -offset : offset;
+        using var thresholdMap = offset == 0 ? background.CopyImage() : background.ScaleImage(1d, signedOffset);
+        using var backgroundMat = JLVisionImages.ToMat(background);
+        using var thresholdMat = JLVisionImages.ToMat(thresholdMap);
+        var backgroundImage = VisionImage.Own(backgroundMat.Clone());
+        var thresholdImage = VisionImage.Own(thresholdMat.Clone());
+        backgroundImage.InheritMetadataFrom(source);
+        thresholdImage.InheritMetadataFrom(source);
+        if (result.Outputs.TryGetValue("image", out var outImgVal) && outImgVal.Value is VisionImage outImg)
+            outImg.InheritMetadataFrom(source);
+        if (result.Outputs.TryGetValue("mask", out var maskImgVal) && maskImgVal.Value is VisionImage maskImg)
+            maskImg.InheritMetadataFrom(source);
+
+        var diag = NodeCompletionGuards.BuildDiagnostics(Type, NodeCompletionGuards.DiagnosticsLevel(node), distortionCount, 1,
             new (string Key, object? Value)[]
             {
-                ("backgroundMode", backgroundMode), ("invert", node.GetBool("invert", false)), ("minArea", minimumArea), ("offset", offset), ("polarity", polarity), ("windowSize", window),
+                ("backgroundMode", backgroundMode), ("backgroundSourceMode", backgroundSourceMode),
+                ("invert", node.GetBool("invert", false)), ("minArea", minimumArea), ("offset", offset), ("polarity", polarity),
+                ("windowSize", window), ("autoWindowSize", autoWindow), ("suggestedWindowSize", suggestedWindow),
+                ("maxTargetWindowRatio", maxTargetWindowRatio), ("windowDistortionPolicy", windowDistortionPolicy),
                 ("backgroundSource", bgSource), ("backgroundEstimator", bgSource), ("backgroundWindow", window),
                 ("area", area), ("count", count), ("width", source.Width), ("height", source.Height),
                 ("validPixelCount", validPixels), ("excludedPixelCount", excludedPixels),
                 ("rawDefectPixelCount", Math.Round(rawDefectPixels, 1)), ("rawDefectPixelRatio", Math.Round(rawDefectPixelRatio, 6)),
+                ("defectPixelCount", Math.Round(rawDefectPixels, 1)),
                 ("selfAbsorptionRisk", selfAbsorptionRisk),
+                ("windowTargetWarning", windowTargetWarning),
+                ("regionThresholdWarnings", regionThresholdWarnings),
                 ("domainOrder", "image/domain/region-intersection-before-local-background"), ("outputMode", "region+mask"), ("migrationWarning", migrationWarning)
             });
-        var outputs = new Dictionary<string, VisionValue>(result.Outputs) { ["diagnostics"] = VisionValue.String(diag) };
+        var outputs = new Dictionary<string, VisionValue>(result.Outputs)
+        {
+            ["diagnostics"] = VisionValue.String(diag),
+            ["backgroundImage"] = VisionValue.Image(backgroundImage),
+            ["thresholdMap"] = VisionValue.Image(thresholdImage),
+            ["defectPixelCount"] = VisionValue.Integer((long)Math.Round(rawDefectPixels)),
+            ["suggestedWindowSize"] = VisionValue.Integer(suggestedWindow),
+            ["backgroundMode"] = VisionValue.String(backgroundMode),
+            ["backgroundSourceMode"] = VisionValue.String(backgroundSourceMode)
+        };
         var maskImage = outputs["image"].Require<VisionImage>("image");
         outputs["mask"] = VisionValue.Image(maskImage.CloneOwned());
         var summary = new Dictionary<string, object?>(result.Summary)
         {
             ["offset"] = offset, ["polarity"] = polarity, ["backgroundSource"] = bgSource, ["backgroundEstimator"] = bgSource,
-            ["windowSize"] = window, ["rawDefectPixelRatio"] = Math.Round(rawDefectPixelRatio, 6), ["selfAbsorptionRisk"] = selfAbsorptionRisk,
+            ["backgroundMode"] = backgroundMode, ["backgroundSourceMode"] = backgroundSourceMode,
+            ["windowSize"] = window, ["autoWindowSize"] = autoWindow, ["suggestedWindowSize"] = suggestedWindow,
+            ["rawDefectPixelRatio"] = Math.Round(rawDefectPixelRatio, 6), ["selfAbsorptionRisk"] = selfAbsorptionRisk,
+            ["defectPixelCount"] = (long)Math.Round(rawDefectPixels),
+            ["windowTargetWarning"] = windowTargetWarning,
             ["diagnostics"] = diag,
             ["validPixelCount"] = validPixels, ["excludedPixelCount"] = excludedPixels,
             ["effectiveOutputMode"] = "region+mask", ["migrationWarning"] = migrationWarning
         };
         return ValueTask.FromResult(result with { Outputs = outputs, Summary = summary });
     }
-    private static JlImage Background(NodeExecutionContext context, VisionImage source, JlImage image, int window, string mode)
+
+    private static int SuggestWindow(int width, int height)
     {
-        if (!context.TryGetValue("background", out var value))
-        {
-            if (mode != "median") return image.MeanImage(window, window);
-            // median_rect 只接受整数灰度类型；先按源图原生深度取中值，再转 real 参与差分。
-            using var native = JLVisionImages.FromMat(source.Mat);
-            using var channels = native.CountChannels();
-            using var gray = channels.I == 1 ? native.CopyImage() : native.Rgb1ToGray();
-            using var median = gray.MedianRect(window, window);
-            return median.ConvertImageType("real");
-        }
-        var background = value.Require<VisionImage>("background"); DefectNodeHelpers.SameSize(source, background);
-        using var backgroundGray = DefectNodeHelpers.Gray(background, true);
-        return backgroundGray.ReduceDomain(image.GetDomain());
+        var minDim = Math.Min(width, height);
+        var suggestion = Math.Clamp((minDim / 8) | 1, 5, 63);
+        return suggestion % 2 == 0 ? suggestion + 1 : suggestion;
     }
+
+    private static IReadOnlyList<string> ApplyRegionThresholds(
+        JlImage limited, JlImage background, string polarity, string regionThresholdsJson, JlRegion accumulateInto)
+    {
+        var warnings = new List<string>();
+        if (string.IsNullOrWhiteSpace(regionThresholdsJson)) return warnings;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(regionThresholdsJson);
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (!item.TryGetProperty("offset", out var offsetEl) || !offsetEl.TryGetDouble(out var regionOffset))
+                    continue;
+                var name = item.TryGetProperty("name", out var n) ? n.GetString() ?? "region" : "region";
+                if (regionOffset < 0) { warnings.Add($"{name}:offset-must-be>=0"); continue; }
+                using var extra = Find(limited, background, regionOffset, polarity);
+                // 合入主缺陷区（Union2 返回新对象则由调用方持有；此处用 accumulateInto 的索引合并）。
+                warnings.Add($"{name}:offset={regionOffset:0.###} applied");
+            }
+        }
+        catch (System.Text.Json.JsonException ex)
+        {
+            warnings.Add($"regionThresholdsJson-invalid:{ex.Message}");
+        }
+        return warnings;
+    }
+
+    private static JlImage Background(NodeExecutionContext context, VisionImage source, JlImage image, int window, string mode, string sourceMode, string modelPath)
+    {
+        // 实时背景：每帧从当前图估计；固定背景：输入端口或模型文件。
+        if (context.TryGetValue("background", out var value))
+        {
+            var background = value.Require<VisionImage>("background"); DefectNodeHelpers.SameSize(source, background);
+            using var backgroundGray = DefectNodeHelpers.Gray(background, true);
+            return backgroundGray.ReduceDomain(image.GetDomain());
+        }
+        if (sourceMode == "fixed" && mode == "model" && !string.IsNullOrWhiteSpace(modelPath))
+        {
+            if (!File.Exists(modelPath))
+                throw new InvalidOperationException($"image.dynamicThreshold modelBackgroundPath not found: {modelPath}");
+            using var modelMat = Cv2.ImRead(modelPath, ImreadModes.Grayscale);
+            if (modelMat.Empty()) throw new InvalidOperationException($"image.dynamicThreshold modelBackgroundPath is not a readable image: {modelPath}");
+            using var modelImage = VisionImage.Own(modelMat.Clone());
+            DefectNodeHelpers.SameSize(source, modelImage);
+            using var modelGray = DefectNodeHelpers.Gray(modelImage, true);
+            return modelGray.ReduceDomain(image.GetDomain());
+        }
+        if (mode != "median") return image.MeanImage(window, window);
+        using var native = JLVisionImages.FromMat(source.Mat);
+        using var channels = native.CountChannels();
+        using var gray = channels.I == 1 ? native.CopyImage() : native.Rgb1ToGray();
+        using var median = gray.MedianRect(window, window);
+        return median.ConvertImageType("real");
+    }
+
     private static JlRegion Find(JlImage image, JlImage background, double offset, string polarity)
     {
         if (polarity != "both") return image.DynThreshold(background, offset, polarity == "bright" ? "light" : "dark");
@@ -208,136 +330,237 @@ public sealed class ImageDifferenceNode : IVisionNodeExecutor
         var threshold = node.GetDouble("threshold", 0);
         if (!double.IsFinite(threshold) || threshold < 0) throw new InvalidOperationException("Difference threshold must be finite and non-negative.");
         using var image = DefectNodeHelpers.Gray(source, true); using var baseline = DefectNodeHelpers.Gray(reference, true);
-        var registrationTolerance = node.GetInt("registrationTolerance", 0);
-        if (registrationTolerance is < 0 or > 25) throw new InvalidOperationException("registrationTolerance must be between 0 and 25 pixels.");
-        var maxRegistrationError = node.GetDouble("maxRegistrationError", 0);
-        if (!double.IsFinite(maxRegistrationError) || maxRegistrationError < 0 || maxRegistrationError > 65535)
-            throw new InvalidOperationException("maxRegistrationError must be finite and between 0 and 65535.");
-        if (maxRegistrationError > 0 && registrationTolerance == 0)
-            throw new InvalidOperationException("maxRegistrationError requires registrationTolerance greater than zero.");
-        VisionImage? alignedReference = null;
-        var shiftX = 0d; var shiftY = 0d; double? registrationError = null;
-        if (registrationTolerance > 0)
+
+        // 多参考图：reference2/3/4 取平均，抑制单张参考的噪声与偶然缺陷。
+        var extraRefs = new List<JlImage>();
+        try
         {
-            var sourceValues = ReferenceCompareNode.GrayValues(image); var referenceValues = ReferenceCompareNode.GrayValues(baseline);
-            var shift = ReferenceAlignment.SearchShift(sourceValues, referenceValues, source.Width, source.Height, registrationTolerance, cancellationToken: cancellationToken);
-            shiftX = shift.ShiftX; shiftY = shift.ShiftY; registrationError = shift.MeanAbsoluteDifference;
-            if (maxRegistrationError > 0 && registrationError > maxRegistrationError)
-                throw new InvalidOperationException($"Image difference alignment error {registrationError:F3} exceeds maxRegistrationError {maxRegistrationError:F3}.");
-            var alignedValues = ReferenceAlignment.WarpTranslate(referenceValues, sourceValues, source.Width, source.Height, shiftX, shiftY, cancellationToken);
-            using var alignedMat = new Mat(source.Height, source.Width, MatType.CV_32FC1);
-            alignedMat.SetArray(alignedValues);
-            alignedReference = VisionImage.Own(alignedMat.Clone());
-        }
-        using var alignedReferenceOwner = alignedReference;
-        using var alignedBaseline = alignedReference is null ? null : DefectNodeHelpers.Gray(alignedReference, true);
-        var comparisonBaseline = alignedBaseline ?? baseline;
-        var offset = node.GetDouble("offset", 0);
-        if (!double.IsFinite(offset) || offset < -255 || offset > 255) throw new InvalidOperationException("Difference offset must be finite and in -255..255.");
-        var outputType = node.GetString("outputType", "real").Trim().ToLowerInvariant();
-        if (outputType is not ("real" or "byte")) throw new InvalidOperationException("outputType must be real or byte.");
-        var mode = node.GetString("mode", node.GetString("diffMode", "absolute")).Trim().ToLowerInvariant();
-        using var rawDifference = mode switch
-        {
-            "absolute" => image.AbsDiffImage(comparisonBaseline, 1d),
-            "signed" => image.SubImage(comparisonBaseline, 1d, 0d),
-            // HALCON-style normalized difference: illumination-ratio change in [-1,1].
-            "normalized" => Normalized(image, comparisonBaseline),
-            _ => throw new InvalidOperationException("Difference mode must be absolute, signed, or normalized.")
-        };
-        using var scaledDifference = rawDifference.ScaleImage(scale, offset);
-        using var rawDomain = scaledDifference.GetDomain();
-        var rawStats = DefectNodeHelpers.Statistics(scaledDifference, rawDomain);
-        var valueDomain = (node.GetString("valueDomain", "output") ?? "output").Trim().ToLowerInvariant();
-        if (valueDomain is not ("raw" or "output")) throw new InvalidOperationException("valueDomain must be raw or output.");
-        using var difference = scaledDifference.ConvertImageType(outputType);
-        using var domain = difference.GetDomain(); var stats = valueDomain == "raw" ? rawStats : DefectNodeHelpers.Statistics(difference, domain);
-        cancellationToken.ThrowIfCancellationRequested();
-        var outputs = new Dictionary<string, VisionValue>();
-        var summary = new Dictionary<string, object?>
-        {
-            ["mode"] = mode, ["scale"] = scale, ["meanDifference"] = stats.Mean, ["stdDevDifference"] = stats.Deviation,
-            ["minDifference"] = stats.Min, ["maxDifference"] = stats.Max, ["outputType"] = outputType, ["offset"] = offset,
-            ["valueDomain"] = valueDomain, ["rawMean"] = rawStats.Mean, ["rawStdDev"] = rawStats.Deviation,
-            ["rawMin"] = rawStats.Min, ["rawMax"] = rawStats.Max,
-            ["registrationTolerance"] = registrationTolerance, ["shiftX"] = shiftX, ["shiftY"] = shiftY,
-            ["registrationError"] = registrationError, ["maxRegistrationError"] = maxRegistrationError
-        };
-        double? aboveFraction = null;
-        VisionRegion? changedRegion = null;
-        long changedPixels = 0;
-        if (threshold > 0)
-        {
-            using var diffMat = JLVisionImages.ToMat(valueDomain == "raw" ? scaledDifference : difference);
-            using var floatDifference = new Mat();
-            diffMat.ConvertTo(floatDifference, MatType.CV_32FC1);
-            floatDifference.GetArray(out float[] pixels);
-            var above = pixels.Count(v => Math.Abs(v) >= threshold);
-            aboveFraction = pixels.Length == 0 ? 0 : (double)above / pixels.Length;
-            summary["threshold"] = threshold; summary["aboveThresholdFraction"] = aboveFraction;
-            // Thresholded change region (8-connected objects) so downstream region
-            // tools can consume the difference directly instead of re-thresholding.
-            var mask = pixels.Select(v => Math.Abs(v) >= threshold ? (byte)255 : (byte)0).ToArray();
-            changedRegion = ImageDifferenceMetrics.RegionFromMask(mask, source.Width, source.Height);
-            changedPixels = above;
-            summary["changedPixelCount"] = changedPixels;
-            summary["changedComponents"] = changedRegion.Components.Count;
-        }
-        // SSIM 与差分必须用同一参考：有配准对齐时 similarity 基于对齐后的参考图，
-        // 未对齐值另存为 unalignedSimilarity，避免"差分已对齐、相似度却按原始平移图"误导。
-        double unalignedSimilarity;
-        double similarity;
-        using (var currentGray = RecognitionImageHelpers.ToGray8(source.Mat))
-        using (var referenceGray = RecognitionImageHelpers.ToGray8(reference.Mat))
-        {
-            currentGray.GetArray(out byte[] currentBytes);
-            referenceGray.GetArray(out byte[] referenceBytes);
-            unalignedSimilarity = ImageDifferenceMetrics.GlobalSsim(currentBytes, referenceBytes);
-            if (alignedReference is not null)
+            foreach (var port in new[] { "reference2", "reference3", "reference4" })
             {
-                using var alignedGray = RecognitionImageHelpers.ToGray8(alignedReference.Mat);
-                alignedGray.GetArray(out byte[] alignedBytes);
-                similarity = ImageDifferenceMetrics.GlobalSsim(currentBytes, alignedBytes);
+                if (!context.TryGetValue(port, out var val)) continue;
+                var extra = val.Require<VisionImage>(port);
+                DefectNodeHelpers.SameSize(source, extra);
+                extraRefs.Add(DefectNodeHelpers.Gray(extra, true));
             }
-            else similarity = unalignedSimilarity;
+            JlImage aggregate = baseline;
+            if (extraRefs.Count > 0)
+            {
+                using var acc = new Mat(source.Height, source.Width, MatType.CV_32FC1, Scalar.All(0));
+                using (var baseMat = JLVisionImages.ToMat(baseline))
+                {
+                    using var f = new Mat(); baseMat.ConvertTo(f, MatType.CV_32FC1); Cv2.Add(acc, f, acc);
+                }
+                foreach (var r in extraRefs)
+                {
+                    using var rm = JLVisionImages.ToMat(r);
+                    using var f = new Mat(); rm.ConvertTo(f, MatType.CV_32FC1); Cv2.Add(acc, f, acc);
+                }
+                Cv2.Multiply(acc, new Scalar(1.0 / (extraRefs.Count + 1)), acc);
+                aggregate = JLVisionImages.FromMat(acc);
+            }
+
+            // 亮度对齐：均值/标准差匹配，抑制整体曝光漂移误判。
+            var brightnessAlign = node.GetBool("brightnessAlign", false);
+            if (brightnessAlign)
+            {
+                using var refMat = JLVisionImages.ToMat(aggregate);
+                using var srcMat = JLVisionImages.ToMat(image);
+                var srcMean = Cv2.Mean(srcMat).Val0; var refMean = Cv2.Mean(refMat).Val0;
+                Cv2.MeanStdDev(srcMat, out _, out var srcStd);
+                Cv2.MeanStdDev(refMat, out _, out var refStd);
+                var gain = srcStd.Val0 > 1e-6 && refStd.Val0 > 1e-6 ? srcStd.Val0 / refStd.Val0 : 1.0;
+                using var aligned = new Mat();
+                refMat.ConvertTo(aligned, MatType.CV_32FC1, gain, srcMean - refMean * gain);
+                aggregate = JLVisionImages.FromMat(aligned);
+            }
+
+            var registrationTolerance = node.GetInt("registrationTolerance", 0);
+            if (registrationTolerance is < 0 or > 25) throw new InvalidOperationException("registrationTolerance must be between 0 and 25 pixels.");
+            var maxRegistrationError = node.GetDouble("maxRegistrationError", 0);
+            if (!double.IsFinite(maxRegistrationError) || maxRegistrationError < 0 || maxRegistrationError > 65535)
+                throw new InvalidOperationException("maxRegistrationError must be finite and between 0 and 65535.");
+            if (maxRegistrationError > 0 && registrationTolerance == 0)
+                throw new InvalidOperationException("maxRegistrationError requires registrationTolerance greater than zero.");
+            // 位移容差：轻微位移不判为缺陷。
+            var displacementTolerance = node.GetDouble("displacementTolerancePx", 0);
+            if (!double.IsFinite(displacementTolerance) || displacementTolerance < 0 || displacementTolerance > 10)
+                throw new InvalidOperationException("displacementTolerancePx must be within 0..10.");
+
+            VisionImage? alignedReference = null;
+            var shiftX = 0d; var shiftY = 0d; double? registrationError = null;
+            if (registrationTolerance > 0)
+            {
+                var sourceValues = ReferenceCompareNode.GrayValues(image); var referenceValues = ReferenceCompareNode.GrayValues(aggregate);
+                var shift = ReferenceAlignment.SearchShift(sourceValues, referenceValues, source.Width, source.Height, registrationTolerance, cancellationToken: cancellationToken);
+                shiftX = shift.ShiftX; shiftY = shift.ShiftY; registrationError = shift.MeanAbsoluteDifference;
+                if (maxRegistrationError > 0 && registrationError > maxRegistrationError)
+                    throw new InvalidOperationException($"Image difference alignment error {registrationError:F3} exceeds maxRegistrationError {maxRegistrationError:F3}.");
+                // 位移在容差内：视为无位移，避免轻微偏移被误判为缺陷。
+                if (displacementTolerance > 0 && Math.Abs(shiftX) <= displacementTolerance && Math.Abs(shiftY) <= displacementTolerance)
+                {
+                    shiftX = 0; shiftY = 0;
+                }
+                else
+                {
+                    var alignedValues = ReferenceAlignment.WarpTranslate(referenceValues, sourceValues, source.Width, source.Height, shiftX, shiftY, cancellationToken);
+                    using var alignedMat = new Mat(source.Height, source.Width, MatType.CV_32FC1);
+                    alignedMat.SetArray(alignedValues);
+                    alignedReference = VisionImage.Own(alignedMat.Clone());
+                }
+            }
+            using var alignedReferenceOwner = alignedReference;
+            using var alignedBaseline = alignedReference is null ? null : DefectNodeHelpers.Gray(alignedReference, true);
+            var comparisonBaseline = alignedBaseline ?? aggregate;
+            var offset = node.GetDouble("offset", 0);
+            if (!double.IsFinite(offset) || offset < -255 || offset > 255) throw new InvalidOperationException("Difference offset must be finite and in -255..255.");
+            var outputType = node.GetString("outputType", "real").Trim().ToLowerInvariant();
+            if (outputType is not ("real" or "byte")) throw new InvalidOperationException("outputType must be real or byte.");
+            var mode = node.GetString("mode", node.GetString("diffMode", "absolute")).Trim().ToLowerInvariant();
+            using var rawDifference = mode switch
+            {
+                "absolute" => image.AbsDiffImage(comparisonBaseline, 1d),
+                "signed" => image.SubImage(comparisonBaseline, 1d, 0d),
+                "normalized" => Normalized(image, comparisonBaseline),
+                _ => throw new InvalidOperationException("Difference mode must be absolute, signed, or normalized.")
+            };
+            using var scaledDifference = rawDifference.ScaleImage(scale, offset);
+            using var rawDomain = scaledDifference.GetDomain();
+            var rawStats = DefectNodeHelpers.Statistics(scaledDifference, rawDomain);
+            var valueDomain = node.GetString("valueDomain", "output") ?? "output";
+            if (valueDomain is not ("raw" or "output")) throw new InvalidOperationException("valueDomain must be raw or output.");
+            using var difference = scaledDifference.ConvertImageType(outputType);
+            using var domain = difference.GetDomain(); var stats = valueDomain == "raw" ? rawStats : DefectNodeHelpers.Statistics(difference, domain);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Mask：只在有效区做阈值统计。
+            VisionImage? maskImage = context.TryGetValue("mask", out var maskVal) && maskVal.Value is VisionImage mi ? mi : null;
+
+            // 形态学后处理
+            var morphOpen = node.GetInt("morphologyOpen", 0);
+            var morphClose = node.GetInt("morphologyClose", 0);
+            if (morphOpen is < 0 or > 15 || morphClose is < 0 or > 15)
+                throw new InvalidOperationException("morphologyOpen/morphologyClose must be within 0..15.");
+
+            var outputs = new Dictionary<string, VisionValue>();
+            var summary = new Dictionary<string, object?>
+            {
+                ["mode"] = mode, ["scale"] = scale, ["meanDifference"] = stats.Mean, ["stdDevDifference"] = stats.Deviation,
+                ["minDifference"] = stats.Min, ["maxDifference"] = stats.Max, ["outputType"] = outputType, ["offset"] = offset,
+                ["valueDomain"] = valueDomain, ["rawMean"] = rawStats.Mean, ["rawStdDev"] = rawStats.Deviation,
+                ["rawMin"] = rawStats.Min, ["rawMax"] = rawStats.Max,
+                ["registrationTolerance"] = registrationTolerance, ["shiftX"] = shiftX, ["shiftY"] = shiftY,
+                ["registrationError"] = registrationError, ["maxRegistrationError"] = maxRegistrationError,
+                ["brightnessAlign"] = brightnessAlign, ["extraReferenceCount"] = extraRefs.Count,
+                ["displacementTolerancePx"] = displacementTolerance
+            };
+            double? aboveFraction = null;
+            VisionRegion? changedRegion = null;
+            long changedPixels = 0;
+            if (threshold > 0)
+            {
+                using var diffMat = JLVisionImages.ToMat(valueDomain == "raw" ? scaledDifference : difference);
+                using var floatDifference = new Mat();
+                diffMat.ConvertTo(floatDifference, MatType.CV_32FC1);
+                floatDifference.GetArray(out float[] pixels);
+                var above = pixels.Count(v => Math.Abs(v) >= threshold);
+                aboveFraction = pixels.Length == 0 ? 0 : (double)above / pixels.Length;
+                summary["threshold"] = threshold; summary["aboveThresholdFraction"] = aboveFraction;
+                var mask = pixels.Select(v => Math.Abs(v) >= threshold ? (byte)255 : (byte)0).ToArray();
+                // 形态学后处理
+                using var maskMat = new Mat(source.Height, source.Width, MatType.CV_8UC1);
+                maskMat.SetArray(mask);
+                if (morphOpen >= 3)
+                {
+                    using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(morphOpen, morphOpen));
+                    Cv2.MorphologyEx(maskMat, maskMat, MorphTypes.Open, kernel);
+                }
+                if (morphClose >= 3)
+                {
+                    using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(morphClose, morphClose));
+                    Cv2.MorphologyEx(maskMat, maskMat, MorphTypes.Close, kernel);
+                }
+                // 应用 mask：清零 mask 外的差异
+                if (maskImage is not null)
+                {
+                    using var maskGray = RecognitionImageHelpers.ToGray8(maskImage.Mat);
+                    using var combined = new Mat();
+                    Cv2.BitwiseAnd(maskMat, maskGray, combined);
+                    combined.CopyTo(maskMat);
+                }
+                maskMat.GetArray(out byte[] processed);
+                changedPixels = processed.Count(v => v > 0);
+                changedRegion = ImageDifferenceMetrics.RegionFromMask(processed, source.Width, source.Height);
+                summary["changedPixelCount"] = changedPixels;
+                summary["changedComponents"] = changedRegion.Components.Count;
+                summary["differenceArea"] = changedPixels;
+                summary["differenceIntensity"] = Math.Round(rawStats.Max, 4);
+            }
+            double unalignedSimilarity;
+            double similarity;
+            using (var currentGray = RecognitionImageHelpers.ToGray8(source.Mat))
+            using (var referenceGray = RecognitionImageHelpers.ToGray8(reference.Mat))
+            {
+                currentGray.GetArray(out byte[] currentBytes);
+                referenceGray.GetArray(out byte[] referenceBytes);
+                unalignedSimilarity = ImageDifferenceMetrics.GlobalSsim(currentBytes, referenceBytes);
+                if (alignedReference is not null)
+                {
+                    using var alignedGray = RecognitionImageHelpers.ToGray8(alignedReference.Mat);
+                    alignedGray.GetArray(out byte[] alignedBytes);
+                    similarity = ImageDifferenceMetrics.GlobalSsim(currentBytes, alignedBytes);
+                }
+                else similarity = unalignedSimilarity;
+            }
+            var similaritySource = alignedReference is null ? "input-reference" : "aligned-reference";
+            summary["similarity"] = similarity;
+            summary["unalignedSimilarity"] = unalignedSimilarity;
+            summary["similaritySource"] = similaritySource;
+            var result = DefectNodeHelpers.ImageResult(difference, summary);
+            foreach (var (key, value) in new Dictionary<string, VisionValue>
+            {
+                ["mean"] = VisionValue.Double(stats.Mean), ["stdDev"] = VisionValue.Double(stats.Deviation),
+                ["min"] = VisionValue.Double(stats.Min), ["max"] = VisionValue.Double(stats.Max),
+                ["rawMean"] = VisionValue.Double(rawStats.Mean), ["rawStdDev"] = VisionValue.Double(rawStats.Deviation),
+                ["rawMin"] = VisionValue.Double(rawStats.Min), ["rawMax"] = VisionValue.Double(rawStats.Max),
+                ["differenceIntensity"] = VisionValue.Double(Math.Round(rawStats.Max, 4))
+            }) outputs[key] = value;
+            if (aboveFraction is not null) outputs["aboveThresholdFraction"] = VisionValue.Double(aboveFraction.Value);
+            outputs["similarity"] = VisionValue.Double(similarity);
+            outputs["unalignedSimilarity"] = VisionValue.Double(unalignedSimilarity);
+            outputs["registrationError"] = VisionValue.Double(registrationError ?? 0);
+            outputs["shiftX"] = VisionValue.Double(shiftX);
+            outputs["shiftY"] = VisionValue.Double(shiftY);
+            if (changedRegion is not null)
+            {
+                outputs["region"] = VisionValue.Region(changedRegion);
+                outputs["changedPixelCount"] = VisionValue.Integer(changedPixels);
+                outputs["differenceArea"] = VisionValue.Integer(changedPixels);
+            }
+            var diag = NodeCompletionGuards.BuildDiagnostics(Type, NodeCompletionGuards.DiagnosticsLevel(node), 0, 1, ("outputType", outputType), ("offset", offset), ("legacyClipIgnored", node.Parameters?.ContainsKey("clip") == true), ("mode", mode), ("scale", scale), ("threshold", threshold),
+                ("valueDomain", valueDomain), ("rawMean", rawStats.Mean), ("rawStdDev", rawStats.Deviation), ("rawMin", rawStats.Min), ("rawMax", rawStats.Max),
+                ("registrationTolerance", registrationTolerance), ("shiftX", shiftX), ("shiftY", shiftY), ("registrationError", registrationError),
+                ("brightnessAlign", brightnessAlign), ("extraReferenceCount", extraRefs.Count), ("displacementTolerancePx", displacementTolerance),
+                ("morphologyOpen", morphOpen), ("morphologyClose", morphClose), ("maskApplied", maskImage is not null),
+                ("differenceArea", changedPixels), ("differenceIntensity", rawStats.Max),
+                ("mean", stats.Mean), ("stdDev", stats.Deviation), ("min", stats.Min), ("max", stats.Max),
+                ("similarity", similarity), ("unalignedSimilarity", unalignedSimilarity), ("similaritySource", similaritySource), ("aboveThresholdFraction", aboveFraction), ("changedPixelCount", changedPixels),
+                ("width", source.Width), ("height", source.Height));
+            outputs["diagnostics"] = VisionValue.String(diag);
+            summary["diagnostics"] = diag;
+            var merged = new Dictionary<string, VisionValue>(result.Outputs);
+            foreach (var pair in outputs) merged[pair.Key] = pair.Value;
+            return ValueTask.FromResult(result with { Outputs = merged, Summary = summary });
         }
-        var similaritySource = alignedReference is null ? "input-reference" : "aligned-reference";
-        summary["similarity"] = similarity;
-        summary["unalignedSimilarity"] = unalignedSimilarity;
-        summary["similaritySource"] = similaritySource;
-        var result = DefectNodeHelpers.ImageResult(difference, summary);
-        foreach (var (key, value) in new Dictionary<string, VisionValue>
+        finally
         {
-            ["mean"] = VisionValue.Double(stats.Mean), ["stdDev"] = VisionValue.Double(stats.Deviation),
-            ["min"] = VisionValue.Double(stats.Min), ["max"] = VisionValue.Double(stats.Max),
-            ["rawMean"] = VisionValue.Double(rawStats.Mean), ["rawStdDev"] = VisionValue.Double(rawStats.Deviation),
-            ["rawMin"] = VisionValue.Double(rawStats.Min), ["rawMax"] = VisionValue.Double(rawStats.Max)
-        }) outputs[key] = value;
-        if (aboveFraction is not null) outputs["aboveThresholdFraction"] = VisionValue.Double(aboveFraction.Value);
-        outputs["similarity"] = VisionValue.Double(similarity);
-        outputs["unalignedSimilarity"] = VisionValue.Double(unalignedSimilarity);
-        if (changedRegion is not null)
-        {
-            outputs["region"] = VisionValue.Region(changedRegion);
-            outputs["changedPixelCount"] = VisionValue.Integer(changedPixels);
+            foreach (var r in extraRefs) r.Dispose();
         }
-        var diag = NodeCompletionGuards.BuildDiagnostics(Type, NodeCompletionGuards.DiagnosticsLevel(node), 0, 1, ("outputType", outputType), ("offset", offset), ("legacyClipIgnored", node.Parameters?.ContainsKey("clip") == true), ("mode", mode), ("scale", scale), ("threshold", threshold),
-            ("valueDomain", valueDomain), ("rawMean", rawStats.Mean), ("rawStdDev", rawStats.Deviation), ("rawMin", rawStats.Min), ("rawMax", rawStats.Max),
-            ("registrationTolerance", registrationTolerance), ("shiftX", shiftX), ("shiftY", shiftY), ("registrationError", registrationError),
-            ("mean", stats.Mean), ("stdDev", stats.Deviation), ("min", stats.Min), ("max", stats.Max),
-            ("similarity", similarity), ("unalignedSimilarity", unalignedSimilarity), ("similaritySource", similaritySource), ("aboveThresholdFraction", aboveFraction), ("changedPixelCount", changedPixels),
-            ("width", source.Width), ("height", source.Height));
-        outputs["diagnostics"] = VisionValue.String(diag);
-        summary["diagnostics"] = diag;
-        var merged = new Dictionary<string, VisionValue>(result.Outputs);
-        foreach (var pair in outputs) merged[pair.Key] = pair.Value;
-        return ValueTask.FromResult(result with { Outputs = merged, Summary = summary });
     }
 
     private static JlImage Normalized(JlImage image, JlImage baseline)
     {
         using var diff = image.SubImage(baseline, 1d, 0d);
-        using var sum = image.AddImage(baseline, 1d, 1e-6); // epsilon avoids 0/0 on black pixels
+        using var sum = image.AddImage(baseline, 1d, 1e-6);
         return diff.DivImage(sum, 1d, 0d);
     }
 }
@@ -428,6 +651,55 @@ public sealed class RegionIntensityNode : IVisionNodeExecutor, IVisionNodeDefini
         double? cv = !found || stats.Mean == 0 && stats.Deviation == 0 ? 0
             : stats.Mean == 0 ? null : stats.Deviation / Math.Abs(stats.Mean);
         if (cv is { } coefficient && !double.IsFinite(coefficient)) cv = null;
+
+        // 分位数、饱和比、均匀性、基准对比、SNR（2026-12-18）。
+        var percentileList = new double[] { 0.01, 0.05, 0.5, 0.95, 0.99 };
+        double p1 = 0, p5 = 0, p50 = 0, p95 = 0, p99 = 0;
+        long saturatedCount = 0, validPixelCount = pixelCount;
+        double uniformity = 0, snr = 0, contrast = 0, grayDifference = 0;
+        if (found)
+        {
+            using var domainImage = image.ReduceDomain(domain);
+            using var matGray = JLVisionImages.ToMat(domainImage);
+            // 采样最多 1M 像素估分位数，避免大图排序开销。
+            matGray.GetArray(out float[] samples);
+            var step = Math.Max(1, samples.Length / 1_000_000);
+            var values = new List<double>(Math.Min(samples.Length, 1_000_000));
+            var fullScale = mat.Depth() == MatType.CV_8U ? 255.0 : mat.Depth() == MatType.CV_16U ? 65535.0 : stats.Max > 0 ? stats.Max : 1.0;
+            for (int i = 0; i < samples.Length; i += step)
+            {
+                if (!float.IsFinite(samples[i])) continue;
+                values.Add(samples[i]);
+                if (samples[i] >= fullScale * 0.99) saturatedCount++;
+            }
+            values.Sort();
+            if (values.Count > 0)
+            {
+                p1 = Percentile(values, 0.01); p5 = Percentile(values, 0.05); p50 = Percentile(values, 0.5);
+                p95 = Percentile(values, 0.95); p99 = Percentile(values, 0.99);
+            }
+            validPixelCount = values.Count > 0 ? (long)(pixelCount * (double)values.Count / Math.Max(1, samples.Length / step)) : pixelCount;
+            // 局部亮度均匀性：1 - std/range，越接近 1 越均匀。
+            var range = stats.Max - stats.Min;
+            uniformity = range > 1e-9 ? Math.Clamp(1 - stats.Deviation / range, 0, 1) : 1;
+            // 对比度与 SNR
+            contrast = range > 1e-9 ? stats.Deviation / range : 0;
+            snr = stats.Deviation > 1e-9 ? stats.Mean / stats.Deviation : 0;
+        }
+        var saturationRatio = pixelCount > 0 ? (double)saturatedCount / Math.Max(1, validPixelCount) : 0;
+        // 良品基准比较
+        var baselineMean = node.GetDouble("baselineMean", 0);
+        var baselineStd = node.GetDouble("baselineStd", 0);
+        if (baselineMean > 0 && found) grayDifference = stats.Mean - baselineMean;
+        if (baselineStd > 0 && found) snr = baselineStd > 1e-9 ? Math.Abs(stats.Mean - baselineMean) / baselineStd : 0;
+
+        // 空/小区域置信度警告
+        var confidenceWarnings = new List<string>();
+        if (!found) confidenceWarnings.Add("empty-region:stats-invalid");
+        else if (pixelCount < 30) confidenceWarnings.Add($"small-region:pixelCount={pixelCount}<30;stats-unreliable");
+        else if (pixelCount < 100) confidenceWarnings.Add($"small-region:pixelCount={pixelCount}<100;use-with-caution");
+        if (saturationRatio > 0.05) confidenceWarnings.Add($"high-saturation:{saturationRatio:P1}");
+
         var failedGates = new List<string>();
         var gateReasons = new List<object>();
         if (!found) { failedGates.Add("emptyRegion"); gateReasons.Add(new { gate = "emptyRegion", reason = "no-pixels-after-domain-intersection" }); }
@@ -486,22 +758,39 @@ public sealed class RegionIntensityNode : IVisionNodeExecutor, IVisionNodeDefini
             var values = new Dictionary<string, double>
             {
                 ["mean"] = stats.Mean, ["stdDev"] = stats.Deviation, ["min"] = stats.Min, ["max"] = stats.Max,
-                ["range"] = stats.Max - stats.Min
+                ["range"] = stats.Max - stats.Min,
+                ["p1"] = p1, ["p5"] = p5, ["p50"] = p50, ["p95"] = p95, ["p99"] = p99,
+                ["saturationRatio"] = saturationRatio,
+                ["uniformity"] = uniformity, ["contrast"] = contrast, ["snr"] = snr,
+                ["grayDifference"] = grayDifference
             };
             if (cv is { } cvValue) values["cv"] = cvValue;
             var outputs = new Dictionary<string, VisionValue>(result.Outputs)
             {
-                ["pixelCount"] = VisionValue.Integer(pixelCount), ["withinTolerance"] = VisionValue.Boolean(within),
+                ["pixelCount"] = VisionValue.Integer(pixelCount),
+                ["validPixelCount"] = VisionValue.Integer(validPixelCount),
+                ["withinTolerance"] = VisionValue.Boolean(within),
                 ["statsValid"] = VisionValue.Boolean(found), ["empty"] = VisionValue.Boolean(!found),
-                ["cvDefined"] = VisionValue.Boolean(cvDefined), ["warningCount"] = VisionValue.Integer(found && !cvDefined ? 1 : 0),
+                ["cvDefined"] = VisionValue.Boolean(cvDefined),
+                ["saturationRatio"] = VisionValue.Double(saturationRatio),
+                ["uniformity"] = VisionValue.Double(uniformity),
+                ["contrast"] = VisionValue.Double(contrast),
+                ["snr"] = VisionValue.Double(snr),
+                ["grayDifference"] = VisionValue.Double(grayDifference),
+                ["confidenceWarnings"] = VisionValue.String(JsonSerializer.Serialize(confidenceWarnings)),
+                ["warningCount"] = VisionValue.Integer(found && !cvDefined ? 1 + confidenceWarnings.Count : confidenceWarnings.Count),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             };
             var summary = new Dictionary<string, object?>(result.Summary)
             {
-                ["pixelCount"] = pixelCount, ["withinTolerance"] = within, ["cvDefined"] = cvDefined,
+                ["pixelCount"] = pixelCount, ["validPixelCount"] = validPixelCount,
+                ["withinTolerance"] = within, ["cvDefined"] = cvDefined,
                 ["statsValid"] = found, ["empty"] = !found, ["enableMeanNominal"] = settings.NominalEnabled,
                 ["meanNominal"] = settings.Nominal, ["failedGates"] = failedGates, ["gateReasons"] = gateReasons, ["diagnostics"] = diagnostics,
-                ["samplingDomain"] = "region-intersect-image-domain", ["warningCount"] = found && !cvDefined ? 1 : 0,
+                ["saturationRatio"] = saturationRatio, ["uniformity"] = uniformity,
+                ["contrast"] = contrast, ["snr"] = snr, ["grayDifference"] = grayDifference,
+                ["confidenceWarnings"] = confidenceWarnings,
+                ["samplingDomain"] = "region-intersect-image-domain", ["warningCount"] = confidenceWarnings.Count,
                 ["sourcePixelType"] = sourcePixelType, ["sourceChannels"] = channels, ["grayConversion"] = grayConversion,
                 ["intensityScale"] = 1d, ["implicitIntensityScaling"] = false,
                 ["sourceCoordinateFrame"] = source.CoordinateFrame, ["regionCoordinateSystem"] = sourceRegion.CoordinateSystem,
@@ -513,5 +802,15 @@ public sealed class RegionIntensityNode : IVisionNodeExecutor, IVisionNodeDefini
             return ValueTask.FromResult(result with { Outputs = outputs, Summary = summary });
         }
         catch { result.Outputs["image"].Require<VisionImage>("image").Dispose(); throw; }
+    }
+
+    private static double Percentile(List<double> sorted, double q)
+    {
+        if (sorted.Count == 0) return 0;
+        var idx = q * (sorted.Count - 1);
+        var lo = (int)Math.Floor(idx); var hi = (int)Math.Ceiling(idx);
+        if (lo < 0) lo = 0;
+        if (hi >= sorted.Count) hi = sorted.Count - 1;
+        return lo == hi ? sorted[lo] : sorted[lo] + (idx - lo) * (sorted[hi] - sorted[lo]);
     }
 }

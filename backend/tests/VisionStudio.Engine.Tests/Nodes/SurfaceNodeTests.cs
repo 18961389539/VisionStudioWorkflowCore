@@ -10,7 +10,7 @@ namespace VisionStudio.Engine.Tests;
 
 public sealed class SurfaceNodeTests
 {
-    private static async Task<NodeExecutorResult> Run(SurfaceNode op, Mat? source = null, Mat? mask = null,
+    private static async Task<NodeExecutorResult> Run(IVisionNodeExecutor op, Mat? source = null, Mat? mask = null,
         VisionContour[]? paths = null, string json = "{}")
     {
         using var registry = new VisionNodeRegistry();

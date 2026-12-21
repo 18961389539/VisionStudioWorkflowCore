@@ -302,6 +302,33 @@ export type RobotHandshakeSignals = ContractDto<'RobotHandshakeSignals'>;
 
 export type CoordinatePose2D = ContractDto<'VisionCoordinatePose2D'>;
 
+/** 三维带坐标系位姿：平移 X/Y/Z + 规范单位四元数（w,x,y,z，Hamilton，主动旋转）。 */
+export type CoordinatePose3D = {
+  x: number;
+  y: number;
+  z: number;
+  qw: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  frame: string;
+  unit: string;
+  timestamp?: string | null;
+  valid?: boolean;
+  uncertainty?: {
+    sigmaX: number;
+    sigmaY?: number;
+    sigmaZ?: number;
+    confidence?: number | null;
+  } | null;
+};
+
+/** 三维带坐标系直线/线段：两个带 frame/unit 的 CoordinatePoint3D 端点。 */
+export type CoordinateLine3D = {
+  start: ContractDto<'VisionCoordinatePoint3D'>;
+  end: ContractDto<'VisionCoordinatePoint3D'>;
+};
+
 export type RobotTarget2D = ContractDto<'VisionRobotTarget2D'>;
 
 export type RobotDescriptor =

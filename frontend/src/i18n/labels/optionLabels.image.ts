@@ -57,6 +57,37 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
       'tight': '紧包围框',
     },
   },
+  'image.register': {
+    'operation': {
+      'auto': '自动',
+      'generateMatrix': '生成配准矩阵',
+      'transformImage': '变换图像',
+      'transformCoordinates': '变换坐标',
+    },
+    'model': {
+      'auto': '自动检测',
+      'rigid': '刚性',
+      'similarity': '相似',
+      'affine': '仿射',
+      'perspective': '透视',
+    },
+    'direction': {
+      'forward': '正向（源 → 目标）',
+      'inverse': '反向（目标 → 源）',
+    },
+    'interpolation': {
+      'nearest': '最近邻',
+      'linear': '双线性',
+      'cubic': '双三次',
+    },
+    'borderMode': {
+      'constant': '常数填充',
+      'replicate': '复制边缘',
+      'reflect': '镜像',
+      'reflect101': '镜像 101',
+      'wrap': '环绕',
+    },
+  },
   'image.undistort': {
     'sizeMapping': {
       'strict': '严格匹配标定尺寸',

@@ -40,6 +40,52 @@ public sealed class JLVisionGeneratorNodeTests
     }
 
     [Fact]
+    public async Task ImageGen_ManagedGenerators_ReproducibleSeed_SampleIndex_BitDepth_ColorSpace_Budget_AndTestTag()
+    {
+        var def1 = new NodeDefinition("n1", "jlvision.imageGen", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"operator":"genDefectSample","size":32,"size2":24,"seed":123,"sampleIndex":2,"defectCount":4,"noiseSigma":12,"outputBitDepth":"16","outputColorSpace":"srgb"}"""));
+        var res1 = await new JLVisionImageGenNode().ExecuteAsync(new NodeExecutionContext(new Dictionary<string, VisionValue>()), def1, CancellationToken.None);
+        var res2 = await new JLVisionImageGenNode().ExecuteAsync(new NodeExecutionContext(new Dictionary<string, VisionValue>()), def1, CancellationToken.None);
+        using var img1 = res1.Outputs["image"].Require<VisionImage>("image");
+        using var img2 = res2.Outputs["image"].Require<VisionImage>("image");
+        using var ov1 = res1.Outputs["overlay"].Require<VisionImage>("overlay");
+        using var ov2 = res2.Outputs["overlay"].Require<VisionImage>("overlay");
+
+        Assert.Equal(OpenCvSharp.MatType.CV_16U, img1.Mat.Depth());
+        Assert.Equal(3, img1.Mat.Channels());
+        Assert.True(res1.Outputs["isTestData"].Require<bool>("isTestData"));
+        Assert.Equal("true", img1.Metadata["isTestData"]);
+        Assert.Equal("synthetic-test-only", img1.Metadata["dataOrigin"]);
+        Assert.Equal(123L, res1.Outputs["seed"].Require<long>("seed"));
+        Assert.Equal(2L, res1.Outputs["sampleIndex"].Require<long>("sampleIndex"));
+        Assert.Contains("genDefectSample", res1.Outputs["generationParamsJson"].Require<string>("generationParamsJson"));
+
+        // Exact reproducibility for same seed + sampleIndex
+        using var diff = new OpenCvSharp.Mat();
+        OpenCvSharp.Cv2.Absdiff(img1.Mat, img2.Mat, diff);
+        Assert.Equal(0.0, OpenCvSharp.Cv2.Sum(diff).Val0);
+
+        // Different sampleIndex yields different image
+        var def3 = new NodeDefinition("n1", "jlvision.imageGen", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"operator":"genNoise","size":32,"size2":24,"seed":123,"sampleIndex":5,"patternMode":"gaussian"}"""));
+        var res3 = await new JLVisionImageGenNode().ExecuteAsync(new NodeExecutionContext(new Dictionary<string, VisionValue>()), def3, CancellationToken.None);
+        using var img3 = res3.Outputs["image"].Require<VisionImage>("image");
+        using var ov3 = res3.Outputs["overlay"].Require<VisionImage>("overlay");
+        Assert.Equal(32, img3.Width);
+        Assert.Equal(24, img3.Height);
+
+        // Budget rejection
+        var budgetDef = new NodeDefinition("n1", "jlvision.imageGen", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"operator":"genTestTexture","size":100,"size2":100,"maxOutputPixels":1000}"""));
+        var budgetErr = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new JLVisionImageGenNode().ExecuteAsync(new NodeExecutionContext(new Dictionary<string, VisionValue>()), budgetDef, CancellationToken.None).AsTask());
+        Assert.Contains("pixelBudgetExceeded", budgetErr.Message);
+    }
+
+    [Fact]
     public async Task RegionGen_GeneratesWithoutInputOnExplicitCanvas()
     {
         var node = new NodeDefinition("n1", "jlvision.regionGen", null, null,

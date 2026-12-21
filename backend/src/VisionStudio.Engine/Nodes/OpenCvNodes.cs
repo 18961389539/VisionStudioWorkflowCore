@@ -333,32 +333,34 @@ public sealed class ThresholdNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
         var mode = node.GetString("mode", "manual").Trim().ToLowerInvariant();
         var computeDomain = NativeThresholdCore.ParseComputeDomain(node, Type);
+        var inputBitDepth = PreprocessImageHelpers.InputBitDepth(node, Type);
+        using var ctx = PreprocessContract.Prepare(context, node, Type,
+            new PreprocessOptions(DefaultBackend: "jlvision"), cancellationToken: cancellationToken);
         // 原生位深只在 16 位/浮点输入上启用；8 位输入本来就是原生精度，继续走 legacy 路径避免行为漂移。
         if (computeDomain == NativeThresholdCore.Native && (mode is "adaptive" or "manual" or "otsu"))
         {
-            var probe = context.RequireImage("image").Mat;
+            var probe = ctx.SourceMat;
             if (probe.Depth() != MatType.CV_8U)
             {
                 var native = NativeThresholdCore.Execute(context, node, mode, cancellationToken);
-                return ValueTask.FromResult(EnrichThresholdResult(native, mode, node.GetBool("invert", false), cancellationToken));
+                return ValueTask.FromResult(EnrichThresholdResult(ctx, native, mode, node.GetBool("invert", false), cancellationToken));
             }
         }
         if (mode == "adaptive")
         {
             // 自适应与 Otsu 已合并为阈值模式的取值：直接调用内部实现，输出由本节点统一补齐。
             var adaptive = AdaptiveThresholdCore.Execute(context, node, Type, cancellationToken);
-            return ValueTask.FromResult(EnrichThresholdResult(adaptive, "adaptive", node.GetBool("invert", false), cancellationToken));
+            return ValueTask.FromResult(EnrichThresholdResult(ctx, adaptive, "adaptive", node.GetBool("invert", false), cancellationToken));
         }
         if (mode == "otsu")
         {
             var otsu = OtsuThresholdCore.Execute(context, node, Type, cancellationToken);
-            return ValueTask.FromResult(EnrichThresholdResult(otsu, "otsu", node.GetBool("invert", false), cancellationToken));
+            return ValueTask.FromResult(EnrichThresholdResult(ctx, otsu, "otsu", node.GetBool("invert", false), cancellationToken));
         }
         if (mode != "manual") throw new InvalidOperationException($"Unsupported threshold mode '{mode}'.");
 
-        var sourceImage = context.RequireImage("image");
-        var source = sourceImage.Mat;
-        if (source.Empty()) throw new InvalidOperationException("image.threshold requires a non-empty image.");
+        var sourceImage = ctx.Source;
+        var source = ctx.SourceMat;
         var threshold = node.GetDouble("threshold", 128);
         if (!double.IsFinite(threshold) || threshold is < 0 or > 255)
             throw new InvalidOperationException("Manual threshold must be finite in 0..255.");
@@ -366,10 +368,8 @@ public sealed class ThresholdNode : IVisionNodeExecutor
         if (!double.IsFinite(maxValue) || maxValue is < 1 or > 255)
             throw new InvalidOperationException("image.threshold maxValue (foreground value) must be finite in 1..255.");
         var invert = node.GetBool("invert", false);
-        var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
-        var inputBitDepth = PreprocessImageHelpers.InputBitDepth(node, Type);
+        var roi = ctx.Roi;
         var byteScale = source.Depth() == MatType.CV_16U ? PreprocessImageHelpers.ByteScale(inputBitDepth) : 1d;
-        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source);
         var started = Stopwatch.StartNew();
 
         var gray = PreprocessImageHelpers.ToGray8(source, out var converted, out var ownedGray, inputBitDepth);
@@ -418,25 +418,47 @@ public sealed class ThresholdNode : IVisionNodeExecutor
             outputs["nonZeroCount"] = VisionValue.Integer(Convert.ToInt64(summary["nonZeroCount"]!));
             // 分母必须是 ROI 像素数：ROI 外已清零但仍占面积，用整图面积会让 ROI 越小、占比越接近 0。
             // 分子是 long，必须显式转 double，否则 10000/20000 走整除得 0。
-            var fgRatio = domain.PixelCount > 0 ? (double)Convert.ToInt64(summary["nonZeroCount"]!) / domain.PixelCount : 0d;
+            var nonZeroCount = Convert.ToInt64(summary["nonZeroCount"]!);
+            var fgRatio = domain.PixelCount > 0 ? (double)nonZeroCount / domain.PixelCount : 0d;
             outputs["foregroundRatio"] = VisionValue.Double(fgRatio);
             summary["foregroundRatio"] = Math.Round(fgRatio, 6);
             summary["domainPixels"] = domain.PixelCount;
+            var warnings = new List<string>();
             // 自检：手动阈值选中几乎为空或几乎全选，通常是阈值/极性/ROI 配错。此时额外算一次 Otsu 给出对照值，
             // 正常取值不付这份代价。前景占比已含 ROI 口径，所以告警对 ROI 同样成立。
             if (fgRatio <= ThresholdNode.ExtremeLowRatio || fgRatio >= ThresholdNode.ExtremeHighRatio)
             {
                 var suggested = OtsuThresholdCore.Level(gray, domain, cancellationToken);
-                var warning = $"manual threshold {threshold:0.###} selected {fgRatio * 100:0.###}% of the domain ({Convert.ToInt64(summary["nonZeroCount"])} px of {domain.PixelCount}); Otsu suggests {suggested:0.###}. Check the level, invert, or the ROI.";
-                outputs["warningCount"] = VisionValue.Integer(1);
-                summary["warningCount"] = 1;
+                var warning = $"manual threshold {threshold:0.###} selected {fgRatio * 100:0.###}% of the domain ({nonZeroCount} px of {domain.PixelCount}); Otsu suggests {suggested:0.###}. Check the level, invert, or the ROI.";
+                warnings.Add(fgRatio == 0 ? "all-black-output" : fgRatio >= 1.0 - 1e-12 ? "all-white-output" : "extreme-foreground-ratio");
+                outputs["warningCount"] = VisionValue.Integer(warnings.Count);
+                summary["warningCount"] = warnings.Count;
                 summary["thresholdWarning"] = warning;
                 summary["suggestedThreshold"] = suggested;
             }
 
+            var statsJson = JsonSerializer.Serialize(new
+            {
+                mode = "manual",
+                computeDomain,
+                units = NativeThresholdCore.UnitsLabel(computeDomain, source),
+                threshold,
+                invert,
+                foregroundRatio = Math.Round(fgRatio, 6),
+                nonZeroCount,
+                domainPixels = domain.PixelCount,
+                nonFinitePixelCount = ctx.NonFinitePixelCount,
+                allBlack = nonZeroCount == 0,
+                allWhite = domain.PixelCount > 0 && nonZeroCount >= domain.PixelCount
+            });
+            outputs["thresholdStatsJson"] = VisionValue.String(statsJson);
+            summary["thresholdStatsJson"] = statsJson;
+
             summary["processingTimeMs"] = started.Elapsed.TotalMilliseconds;
             cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
+            var outImg = outputs["image"].Require<VisionImage>("image");
+            return ValueTask.FromResult(PreprocessContract.Finish(ctx, new NodeExecutorResult(outputs, summary),
+                outputImage: outImg, outputColorSpace: "gray", algorithmBackend: "jlvision", warnings: warnings));
         }
         catch
         {
@@ -449,7 +471,7 @@ public sealed class ThresholdNode : IVisionNodeExecutor
         }
     }
 
-    private static NodeExecutorResult EnrichThresholdResult(NodeExecutorResult inner, string mode, bool invert, CancellationToken cancellationToken)
+    private static NodeExecutorResult EnrichThresholdResult(PreprocessContext ctx, NodeExecutorResult inner, string mode, bool invert, CancellationToken cancellationToken)
     {
         var outputs = new Dictionary<string, VisionValue>(inner.Outputs);
         var summary = new Dictionary<string, object?>(inner.Summary) { ["mode"] = mode, ["invert"] = invert };
@@ -481,8 +503,45 @@ public sealed class ThresholdNode : IVisionNodeExecutor
             // 否则会多出一个"分母是整图面积"的第二真值来源，ROI 越小占比越偏。
             if (!outputs.ContainsKey("threshold") && summary.TryGetValue("threshold", out var thr) && thr is double d)
                 outputs["threshold"] = VisionValue.Double(d);
+
+            var warnings = new List<string>();
+            var nonZero = Convert.ToInt64(summary["nonZeroCount"]!);
+            var domainPixels = summary.TryGetValue("domainPixels", out var dp) && dp is not null ? Convert.ToInt64(dp) : (long)owned.Mat.Total();
+            var fgRatio = outputs.TryGetValue("foregroundRatio", out var fgVal) && fgVal.Value is double fgd
+                ? fgd
+                : (domainPixels > 0 ? (double)nonZero / domainPixels : 0d);
+            if (fgRatio <= ThresholdNode.ExtremeLowRatio)
+                warnings.Add(nonZero == 0 ? "all-black-output" : "extreme-low-foreground-ratio");
+            else if (fgRatio >= ThresholdNode.ExtremeHighRatio)
+                warnings.Add(domainPixels > 0 && nonZero >= domainPixels ? "all-white-output" : "extreme-high-foreground-ratio");
+
+            if (warnings.Count > 0)
+            {
+                outputs["warningCount"] = VisionValue.Integer(warnings.Count);
+                summary["warningCount"] = warnings.Count;
+            }
+
+            var computeDomain = summary.TryGetValue("computeDomain", out var cd) && cd is string cds ? cds : "normalized8";
+            var statsJson = JsonSerializer.Serialize(new
+            {
+                mode,
+                computeDomain,
+                units = NativeThresholdCore.UnitsLabel(computeDomain, ctx.SourceMat),
+                threshold = outputs.TryGetValue("threshold", out var tv) && tv.Value is double td ? (double?)td : null,
+                invert,
+                foregroundRatio = Math.Round(fgRatio, 6),
+                nonZeroCount = nonZero,
+                domainPixels,
+                nonFinitePixelCount = ctx.NonFinitePixelCount,
+                allBlack = nonZero == 0,
+                allWhite = domainPixels > 0 && nonZero >= domainPixels
+            });
+            outputs["thresholdStatsJson"] = VisionValue.String(statsJson);
+            summary["thresholdStatsJson"] = statsJson;
+
             cancellationToken.ThrowIfCancellationRequested();
-            return inner with { Outputs = outputs, Summary = summary };
+            return PreprocessContract.Finish(ctx, inner with { Outputs = outputs, Summary = summary },
+                outputImage: owned, outputColorSpace: "gray", algorithmBackend: "jlvision", warnings: warnings);
         }
         catch
         {

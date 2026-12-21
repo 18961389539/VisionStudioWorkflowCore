@@ -13,15 +13,69 @@ internal static class P1CompletionCatalog
     internal static readonly IReadOnlyList<NodeCatalogItem> Items =
     [
         new("defect.cluster", "Cluster Defects", "Defect",
-            [Exec, new("detections", VisionDataType.DetectionList)],
             [
-                new("detections", VisionDataType.DetectionList), new("count", VisionDataType.Integer),
-                new("mergedCount", VisionDataType.Integer), new("inputCount", VisionDataType.Integer),
-                new("largestArea", VisionDataType.Double), new("clustersJson", VisionDataType.String), new("diagnostics", VisionDataType.String), Next
+                Exec,
+                new("detections", VisionDataType.DetectionList),
+                new("featuresJson", VisionDataType.String, Required: false)
             ],
             [
+                new("detections", VisionDataType.DetectionList), new("count", VisionDataType.Integer),
+                new("inputCount", VisionDataType.Integer), new("outputCount", VisionDataType.Integer),
+                new("mergedCount", VisionDataType.Integer), new("countReduction", VisionDataType.Integer),
+                new("countChanged", VisionDataType.Boolean),
+                new("memberCount", VisionDataType.Integer), new("meanMemberCount", VisionDataType.Double),
+                new("maxMemberCount", VisionDataType.Integer),
+                new("largestArea", VisionDataType.Double),
+                new("minInterClusterDistance", VisionDataType.Double),
+                new("maxInterClusterDistance", VisionDataType.Double),
+                new("meanInterClusterDistance", VisionDataType.Double),
+                new("clustersJson", VisionDataType.String), new("memberCountsJson", VisionDataType.String),
+                new("clusterBoundsJson", VisionDataType.String), new("interClusterDistancesJson", VisionDataType.String),
+                new("diagnostics", VisionDataType.String), Next
+            ],
+            [
+                new("clusterMode", "Cluster Mode", "select", "connected", Group: "Clustering",
+                    Options: [new("Connected components", "connected"), new("DBSCAN", "dbscan"), new("Hierarchical", "hierarchical")],
+                    Description: "connected keeps the historical union-find over an x-sweep. dbscan groups density-connected points with minPts. hierarchical merges closest clusters first and cuts at mergeDistance."),
+                new("distanceMetric", "Distance Metric", "select", "boundingBoxGap", Group: "Clustering",
+                    Options: [new("Bounding-box gap", "boundingBoxGap"), new("Centroid distance", "centroid"), new("Hybrid", "hybrid")],
+                    Description: "boundingBoxGap keeps one long scratch from being split (historical). centroid uses centre distance. hybrid averages both."),
                 new("linkDistancePx", "Link Distance", "number", 5, 0, 10000, 0.5, Unit: "px", Group: "Clustering",
-                    Description: "Bounding-box gap at or below this distance joins two detections into one defect. 0 only merges overlapping boxes. Gap (not centroid distance) is what keeps one long scratch from being split into two."),
+                    Description: "Historical merge radius. Two boxes join when the gap between them is at most this distance. 0 only merges overlapping boxes."),
+                new("mergeDistancePx", "Merge Distance", "number", 5, 0, 10000, 0.5, Unit: "px", Group: "Clustering",
+                    Description: "Alias of linkDistancePx used by the new algorithms. Prefer this name in new recipes."),
+                new("minClusterSize", "Min Cluster Size", "number", 1, 1, 10000, 1, Group: "Clustering",
+                    Description: "Clusters with fewer members are split back into singletons instead of being dropped. 1 keeps historical behaviour."),
+                new("minClusterArea", "Min Cluster Area (0=off)", "number", 0, 0, 1e9, 1, Unit: "px²", Group: "Clustering",
+                    Description: "Clusters whose total area is below this are split back into singletons; 0 disables."),
+                new("positionWeight", "Position Weight", "number", 1, 0, 10, 0.1, Group: "Features",
+                    Description: "Weight of the position term in multi-feature distance. 1 with the other weights at 0 reproduces pure geometric clustering."),
+                new("areaWeight", "Area Weight", "number", 0, 0, 10, 0.1, Group: "Features",
+                    Description: "Weight of relative area difference. Raise it to stop large and tiny blobs from merging."),
+                new("colorWeight", "Color Weight", "number", 0, 0, 10, 0.1, Group: "Features",
+                    Description: "Weight of color distance. Requires featuresJson color vectors."),
+                new("textureWeight", "Texture Weight", "number", 0, 0, 10, 0.1, Group: "Features",
+                    Description: "Weight of texture distance. Requires featuresJson texture vectors."),
+                new("shapeWeight", "Shape Weight", "number", 0, 0, 10, 0.1, Group: "Features",
+                    Description: "Weight of shape distance (aspect + circularity). Derived from detection geometry; no extra input needed."),
+                new("maxAreaRatio", "Max Area Ratio (0=off)", "number", 0, 0, 1000, 0.1, Group: "Guard",
+                    Description: "Reject a merge when larger/smaller area exceeds this ratio. Prevents adjacent independent defects of very different size from being glued together. 0 disables."),
+                new("requireSameClass", "Require Same Class", "boolean", false, Group: "Guard",
+                    Description: "Only merge detections that share the same ClassId. Use it after classify when different defect types must stay separate."),
+                new("colorTolerance", "Color Tolerance (0=off)", "number", 0, 0, 10, 0.01, Group: "Guard",
+                    Description: "Hard gate on color distance; pairs above it never merge even if geometry is close. Requires featuresJson."),
+                new("textureTolerance", "Texture Tolerance (0=off)", "number", 0, 0, 10, 0.01, Group: "Guard",
+                    Description: "Hard gate on texture distance. Requires featuresJson."),
+                new("shapeTolerance", "Shape Tolerance (0=off)", "number", 0, 0, 10, 0.01, Group: "Guard",
+                    Description: "Hard gate on shape distance (aspect + circularity). Stops elongated scratches from merging with round pits."),
+                new("minPts", "DBSCAN minPts", "number", 2, 1, 100, 1, Group: "Algorithm",
+                    Description: "Minimum neighbours for a core point in dbscan mode. Points below it become noise and are emitted as singleton clusters."),
+                new("linkage", "Hierarchical Linkage", "select", "single", Group: "Algorithm",
+                    Options: [new("Single (min)", "single"), new("Complete (max)", "complete"), new("Average", "average")],
+                    Description: "Inter-cluster distance used by hierarchical mode before cutting at mergeDistance."),
+                new("featuresJson", "Features JSON", "textarea", "", Group: "Features",
+                    Description: "Optional per-detection features: [{detectionIndex, color:[...], texture:[...]}]. Used by color/texture weights and tolerances.")
+                { OverriddenByPorts = ["featuresJson"] },
                 new("maxDetections", "Maximum Input Detections", "number", 5000, 1, 50000, 100, Group: "Limits",
                     Description: "Refuse oversized input lists instead of spending minutes in the pairwise pass. Cluster or filter upstream when a noisy threshold produces thousands of specks."),
                 new("maxMembers", "Max Members per Cluster (0=off)", "number", 0, 0, 50000, 1, Group: "Limits", Description: "Bound transitive chain growth; oversized clusters fail or split according to limitPolicy."),
@@ -29,31 +83,68 @@ internal static class P1CompletionCatalog
                 new("limitPolicy", "Cluster Limit Policy", "select", "fail", Options: [new("Fail", "fail"), new("Split oversized clusters", "split")], Group: "Limits", Description: "fail refuses unbounded clusters; split emits bounded chunks and reports splitClusterCount."),
                 new("maxCandidatePairs", "Max Candidate Pairs", "number", 1000000, 1000, 100000000, 1000, Group: "Limits", Description: "Budget for bounding-box gap evaluations in the x-sweep. Dense overlapping inputs fail explicitly instead of running unbounded."),
             ],
-            "Merge nearby detections into one defect each: two boxes join when the gap between them is at most linkDistancePx. Wire: detections -> detections/count/mergedCount. The merged area is the sum of member areas and the merged perimeter is the sum of member perimeters, so circularity of a cluster is a coarse filter only - rebuild the true outline with region/contour nodes when the shape matters. A cluster keeps its class id only when every member shares it. Deterministic and order-independent: union-find over an x-sorted sweep, members are reported in source-index order and clusters are sorted by bounding box then smallest member index, so an input permutation does not change the cluster set or its order. Candidate gap evaluations are capped by maxCandidatePairs.",
+            "Merge nearby detections into one defect each with optional multi-feature guards. clusterMode selects connected (historical union-find over an x-sweep), dbscan or hierarchical. distanceMetric chooses bounding-box gap (keeps one long scratch from being split), centroid or hybrid. Feature weights (position/area/color/texture/shape) and hard tolerances stop adjacent independent defects from being wrongly merged - a close pair with very different area, color, texture or shape is rejected and counted in rejectedByFeatureGuard. minClusterSize/minClusterArea split undersized clusters back into singletons instead of dropping them. Wire: detections (+ optional featuresJson) -> detections/count/inputCount/outputCount/mergedCount/countChanged + memberCountsJson/clusterBoundsJson/interClusterDistancesJson/clustersJson. The merged area is the sum of member areas and the merged perimeter is the sum of member perimeters, so circularity of a cluster is a coarse filter only. A cluster keeps its class id only when every member shares it. Deterministic and order-independent.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: []),
 
         new("defect.classify", "Classify Defects", "Defect",
-            [Exec, new("detections", VisionDataType.DetectionList)],
+            [
+                Exec,
+                new("detections", VisionDataType.DetectionList),
+                new("classScoresJson", VisionDataType.String, Required: false),
+                new("humanReviewJson", VisionDataType.String, Required: false)
+            ],
             [
                 new("detections", VisionDataType.DetectionList), new("count", VisionDataType.Integer),
+                new("classId", VisionDataType.Integer), new("className", VisionDataType.String),
+                new("classConfidence", VisionDataType.Double), new("unknownScore", VisionDataType.Double),
+                new("modelVersion", VisionDataType.String), new("trainingDataVersion", VisionDataType.String),
+                new("unknownCount", VisionDataType.Integer), new("unclassifiedCount", VisionDataType.Integer),
+                new("multiLabelCount", VisionDataType.Integer), new("reviewAppliedCount", VisionDataType.Integer),
+                new("rejectedByThreshold", VisionDataType.Integer),
                 new("ngCount", VisionDataType.Integer), new("ok", VisionDataType.Boolean),
-                new("unclassifiedCount", VisionDataType.Integer), new("classCountsJson", VisionDataType.String),
+                new("classCountsJson", VisionDataType.String), new("classConfidencesJson", VisionDataType.String),
+                new("rationaleJson", VisionDataType.String), new("classBalanceJson", VisionDataType.String),
                 new("detectionDiagnosticsJson", VisionDataType.String), new("diagnostics", VisionDataType.String), Next
             ],
             [
+                new("classificationMode", "Classification Mode", "select", "rules", Group: "Rules",
+                    Options: [new("Rule table", "rules"), new("Model scores", "scores"), new("Hybrid (model then rules)", "hybrid")],
+                    Description: "rules uses the ordered geometry rule table. scores reads classScoresJson from the input port or parameter. hybrid prefers accepted model scores and falls back to rules."),
                 new("rulesJson", "Rules JSON", "textarea",
-                    """[{"name":"scratch","classId":1,"minAspect":3,"minArea":50},{"name":"pit","classId":2,"maxArea":500,"minCircularity":0.6},{"name":"stain","classId":3,"minArea":500}]""",
+                    """[{"name":"scratch","classId":1,"className":"scratch","classLevel":"major","minAspect":3,"minArea":50},{"name":"pit","classId":2,"className":"pit","classLevel":"minor","maxArea":500,"minCircularity":0.6},{"name":"stain","classId":3,"className":"stain","classLevel":"minor","minArea":500}]""",
                     Group: "Rules",
-                    Description: "Ordered rule list; the first matching rule wins. Fields: name, classId, minArea, maxArea, minAspect, maxAspect, minCircularity, maxCircularity. 0 or an omitted field disables that bound. Aspect is long side over short side. Business classId must be 1..10000; 0 is reserved for unclassified."),
+                    Description: "Ordered rule list; the first matching rule wins. Fields: name, classId, className, classLevel (minor/major/critical), weight, minArea, maxArea, minAspect, maxAspect, minCircularity, maxCircularity. 0 or an omitted field disables that bound. Aspect is long side over short side. Business classId must be 1..10000; 0 is reserved for unknown."),
+                new("rejectThreshold", "Reject Threshold", "number", 0.5, 0, 1, 0.01, Group: "Grading",
+                    Description: "Hard gate: classConfidence below this value is forced to the unknown class (classId=0). Low-confidence results are NEVER stamped as a specific defect type."),
+                new("multiLabel", "Multi-Label", "boolean", false, Group: "Grading",
+                    Description: "When on, detections can carry several labels whose scores reach multiLabelThreshold. The primary classId/className still report the highest-scoring label."),
+                new("multiLabelThreshold", "Multi-Label Threshold", "number", 0.5, 0, 1, 0.01, Group: "Grading",
+                    Description: "Secondary labels are kept only when their score is at least this value (multi-label mode only)."),
                 new("rejectUnclassified", "Reject Unclassified", "boolean", true, Group: "Rules",
-                    Description: "Count detections that match no rule as NG (default). Turn it off while tuning a new rule set so unmatched blobs do not fail the part."),
+                    Description: "Count unknown detections as NG (default). Turn it off while tuning a new rule set so unmatched blobs do not fail the part."),
+                new("preferHumanReview", "Prefer Human Review", "boolean", true, Group: "Review",
+                    Description: "Human review entries from humanReviewJson override model and rule results for the matching detectionIndex."),
+                new("modelVersion", "Model Version", "text", "rules-1", Group: "Provenance",
+                    Description: "Version label written to modelVersion output and diagnostics for backend traceability."),
+                new("trainingDataVersion", "Training Data Version", "text", "", Group: "Provenance",
+                    Description: "Training dataset version written to trainingDataVersion output and diagnostics."),
+                new("classWeightsJson", "Class Weights JSON", "text", "", Group: "Imbalance",
+                    Description: "JSON object of classId -> weight (0..100] applied to model scores. Use it to lift rare classes under class imbalance."),
+                new("minClassSamples", "Min Class Samples", "number", 5, 0, 1000000, 1, Group: "Imbalance",
+                    Description: "Classes with fewer hits than this are reported as fewShot in classBalanceJson."),
                 new("maxDetections", "Maximum Input Detections", "number", 5000, 1, 50000, 100, Group: "Limits",
                     Description: "Refuse oversized input lists before building per-detection diagnostics."),
                 new("maxDiagnosticEntries", "Max Diagnostic Entries", "number", 200, 1, 5000, 1, Group: "Limits",
-                    Description: "Upper bound for per-detection rule diagnostics; diagnosticsTruncated reports when entries were dropped. Counts and rule hash are always complete."),
+                    Description: "Upper bound for per-detection diagnostics; diagnosticsTruncated reports when entries were dropped. Counts and rule hash are always complete."),
+                new("classScoresJson", "Class Scores JSON", "textarea", "", Group: "Model",
+                    Description: "Optional model scores used when classificationMode is scores or hybrid. Array of {detectionIndex, scores:{className:score}} or {detectionIndex, scores:[...], classIds:[...], classNames:[...]}.")
+                { OverriddenByPorts = ["classScoresJson"] },
+                new("humanReviewJson", "Human Review JSON", "textarea", "", Group: "Review",
+                    Description: "Optional human review feedback: [{detectionIndex, classId, className, classLevel, reviewer, note}]. Used for review carry-back and retraining samples.")
+                { OverriddenByPorts = ["humanReviewJson"] },
             ],
-            "Grade each detection by an ordered rule table and stamp its class id. Wire: detections -> detections (ClassId set)/ngCount/ok/classCountsJson. Rules are matched on area, aspect ratio and circularity only - intensity-based grading needs a separate node because it requires the source image. Unmatched detections get ClassId=0 (unclassified) and count as NG unless rejectUnclassified is off. Duplicate names, duplicate class ids and inverted or out-of-range bounds (aspect < 1, circularity > 1) fail loudly instead of silently never matching. Per-detection diagnostics are capped by maxDiagnosticEntries; the total count and rules hash stay complete.",
+            "Classify each detection by rules, model scores or both, with an explicit unknown class and a reject threshold. Wire: detections (+ optional classScoresJson / humanReviewJson) -> detections/classId/className/classConfidence/unknownScore/modelVersion. Low confidence is never promoted to a concrete defect type: anything below rejectThreshold becomes classId=0 (unknown). Rules match area/aspect/circularity and now carry className/classLevel/weight. Model scores arrive as classScoresJson from an upstream inference node. Multi-label mode keeps secondary labels above multiLabelThreshold. Human review JSON overrides the automatic result and is the feedback path for retraining. classBalanceJson reports few-shot classes and imbalance ratio. Duplicate names, duplicate class ids and inverted or out-of-range bounds fail loudly instead of silently never matching.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: []),
 
@@ -64,11 +155,15 @@ internal static class P1CompletionCatalog
              new("image3", VisionDataType.Image, Required: false), new("image4", VisionDataType.Image, Required: false),
              new("image5", VisionDataType.Image, Required: false), new("image6", VisionDataType.Image, Required: false),
              new("image7", VisionDataType.Image, Required: false), new("image8", VisionDataType.Image, Required: false),
-             new("frameSet", VisionDataType.FrameSet, Required: false) { RequiredWhen = new("sourceMode", ["frameSet"]) }],
+             new("frameSet", VisionDataType.FrameSet, Required: false) { RequiredWhen = new("sourceMode", ["frameSet"]) },
+             new("mask", VisionDataType.Image, Required: false)],
             [
                 new("image", VisionDataType.Image), new("width", VisionDataType.Integer),
                 new("height", VisionDataType.Integer), new("channels", VisionDataType.Integer),
-                new("inputCount", VisionDataType.Integer), new("diagnostics", VisionDataType.String), Next
+                new("inputCount", VisionDataType.Integer), new("weightsJson", VisionDataType.String),
+                new("overflowPixelCount", VisionDataType.Integer), new("clippedRatio", VisionDataType.Double),
+                new("timestampSkewUs", VisionDataType.Double, Required: false),
+                new("diagnostics", VisionDataType.String), Next
             ],
             [
                 new("sourceMode", "Input Source", "select", "images", Group: "Fusion", Options:
@@ -85,10 +180,34 @@ internal static class P1CompletionCatalog
                 new("mode", "Fusion Mode", "select", "mean", Group: "Fusion", Options:
                 [
                     new("Mean (random noise / sqrt(N))", "mean"),
+                    new("Weighted Sum", "weighted"),
                     new("Median (removes transient specks)", "median"),
                     new("Minimum (darkest pixel)", "min"),
-                    new("Maximum (brightest pixel)", "max")
-                ], Description: "Mean is the fast default for noise averaging. Median rejects a bright speck that only appears in one frame but costs O(N) per pixel. Min/max suit multi-exposure fusion and dark/bright reference building."),
+                    new("Maximum (brightest pixel)", "max"),
+                    new("Difference (image1 vs rest)", "diff")
+                ], Description: "Mean is the fast default for noise averaging. Weighted uses weightsJson. Median rejects transient specks. Min/max suit multi-exposure fusion. Difference computes |image1 - image2| or signed difference."),
+                new("weightsJson", "Weights (JSON or CSV)", "text", "", Group: "Fusion",
+                    Description: "Optional per-input weights for weighted mode, e.g. [0.7, 0.3] or 0.7,0.3.") { Advanced = true },
+                new("normalizeWeights", "Normalize Weights", "boolean", true, Group: "Fusion",
+                    Description: "When true, weights are normalized to sum to 1.0 before weighted fusion.") { Advanced = true },
+                new("diffMode", "Difference Mode", "select", "abs", Group: "Fusion", Options:
+                [
+                    new("Absolute |A - B|", "abs"),
+                    new("Signed (A - B)", "signed")
+                ], Description: "Absolute difference or signed difference for diff mode.") { Advanced = true },
+                new("depthColorPolicy", "Bit Depth & Color Policy", "select", "strict", Group: "Fusion", Options:
+                [
+                    new("Strict (Require Identical Depth & Channels)", "strict"),
+                    new("Auto-Convert to Common Depth & Color Space", "autoConvert")
+                ], Description: "strict rejects mismatched bit depths or channel counts; autoConvert promotes inputs to a common depth and color space.") { Advanced = true },
+                new("timestampPolicy", "Timestamp Check Policy", "select", "ignore", Group: "Fusion", Options:
+                [
+                    new("Ignore", "ignore"),
+                    new("Warn in Diagnostics", "warn"),
+                    new("Fail on Skew Exceeded", "fail")
+                ], Description: "Controls multi-camera timestamp skew validation for FrameSet inputs.") { Advanced = true },
+                new("maxTimestampSkewUs", "Max Timestamp Skew (us)", "number", 0, 0, 1000000000, 100, Unit: "us", Group: "Limits",
+                    Description: "Maximum allowed FrameSet trigger skew in microseconds (0 uses FrameSet.WithinTolerance only).") { Advanced = true },
                 new("maxPixels", "Maximum Input Pixels", "number", 16000000, 1000, 200000000, 1000000, Group: "Limits",
                     Description: "Hard cap on the input area. Median holds every input plus the output in memory, so a full-resolution stack multiplies quickly."),
                 new("maxFrameSetMembers", "Maximum FrameSet Cameras", "number", 8, 2, 64, 1, Group: "Limits",
@@ -97,7 +216,7 @@ internal static class P1CompletionCatalog
                     Description: "Cap on input count x frame area. Fusion holds all inputs plus the output, so this prevents a valid per-image size from multiplying into an out-of-memory stack."),
             
                 new("referenceGrid", "Reference Grid", "text", "", Group: "Advanced", Description: "Read by the executor; exposed for tuning and traceability."),],
-            "Fuse registered images pixel by pixel using mean, median, min or max. Images must share size, channel count and depth. Connect two to eight individual image inputs or one synchronized FrameSet. For raw camera images, extract each frame, register and warp it to a shared reference grid, then connect the aligned images to the individual inputs. The default alignment policy checks known coordinate frame metadata, and FrameSet diagnostics list the camera IDs. Mean uses float64 for 32-bit integer, float32 and float64 inputs, float32 for other depths, then converts back to the source depth with saturation. Median supports 8-bit inputs.",
+            "Fuse registered images pixel by pixel using mean, weighted, median, min, max or diff. Supports optional valid-region mask, auto bit-depth/color adaptation, overflow/clipping metrics, and FrameSet timestamp skew checking.",
             "builtin", new VisionToolCapabilities(SupportsRoi: false, EmitsOverlay: false, Deterministic: true),
             Actions: []),
 

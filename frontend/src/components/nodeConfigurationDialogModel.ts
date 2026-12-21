@@ -71,7 +71,9 @@ export function parameterVisibility(params: {
   /** 这些推理节点的输出坐标无法经过居中裁剪重映射，运行时会拒绝 crop=true。 */
   const unsupportedCropParameterNames = ['inference.detection', 'inference.segmentation', 'inference.obb', 'inference.instanceSegmentation', 'inference.pose', 'inference.anomaly'].includes(type)
     ? ['crop'] : [];
-  const portHiddenParameterNames = [...((['coordinate.point', 'coordinate.point3D', 'coordinate.pose'].includes(type) ? connectedInputPorts.filter(port => ['x', 'y', 'z', 'thetaDeg'].includes(port))
+  const portHiddenParameterNames = [...((type === 'coordinate.pose3D' ? connectedInputPorts.filter(port => ['x', 'y', 'z', 'eulerXDeg', 'eulerYDeg', 'eulerZDeg', 'qw', 'qx', 'qy', 'qz', 'poseSource'].includes(port))
+    : type === 'coordinate.pose' ? connectedInputPorts.filter(port => ['x', 'y', 'thetaDeg', 'poseSource'].includes(port))
+    : ['coordinate.point', 'coordinate.point3D'].includes(type) ? connectedInputPorts.filter(port => ['x', 'y', 'z', 'thetaDeg'].includes(port))
     : type === 'device.writeTag' && connectedInputPorts.includes('value') ? ['valueType', 'fallbackValue']
     : type === 'text.match' || type === 'text.validate' ? connectedInputPorts.filter(port => ['text', 'expected'].includes(port))
     : type === 'jlvision.matrixOp' ? connectedInputPorts.filter(port => ['matrixA', 'matrixB'].includes(port))

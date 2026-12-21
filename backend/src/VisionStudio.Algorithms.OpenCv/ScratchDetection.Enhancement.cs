@@ -84,6 +84,14 @@ public static partial class ScratchDetection
             case "tophat":
                 EnhanceTophat(residualMat, width, height, scales, options, orientationAllowed, best, bestOrientation, token);
                 break;
+            case "blackhat":
+                // 黑帽 = 闭运算 − 原图，等价于对反相信号做顶帽；适合亮背景暗划痕。
+                using (var inverted = new Mat())
+                {
+                    Cv2.Subtract(new Scalar(0), residualMat, inverted);
+                    EnhanceTophat(inverted, width, height, scales, options, orientationAllowed, best, bestOrientation, token);
+                }
+                break;
             case "log":
                 EnhanceLog(residualMat, width, height, scales, orientationAllowed, best, bestOrientation, token);
                 break;

@@ -122,9 +122,18 @@ public sealed class PreprocessGapNodeTests
             Def("image.clahe", """{"colorMode":"gray"}"""), CancellationToken.None);
         Assert.Equal(1L, gray.Outputs["channels"].Require<long>("channels"));
 
+        // 16 位输入保留 CV_16U 精度；32 位浮点输入仍被明确拒绝
+        var res16 = await new ClaheNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(new Mat(8, 8, MatType.CV_16UC1, Scalar.All(1000)))) }),
+            Def("image.clahe", """{"clipLimit":0,"tilesX":4,"tilesY":4}"""), CancellationToken.None);
+        using var out16 = res16.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_16U, out16.Mat.Depth());
+        Assert.True(res16.Outputs["clipLimit"].Require<double>("clipLimit") >= 0.5);
+        Assert.True(res16.Outputs["noiseAmplification"].Require<double>("noiseAmplification") >= 0);
+
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await new ClaheNode().ExecuteAsync(
-                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(new Mat(8, 8, MatType.CV_16UC1, Scalar.All(1000)))) }),
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(new Mat(8, 8, MatType.CV_32FC1, Scalar.All(1)))) }),
                 Def("image.clahe"), CancellationToken.None));
     }
 
@@ -537,7 +546,7 @@ public sealed class PreprocessGapNodeTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await new DepthScaleNode().ExecuteAsync(
-                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(new Mat(8, 8, MatType.CV_32FC1, Scalar.All(1)))) }),
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(new Mat(8, 8, MatType.CV_64FC1, Scalar.All(1)))) }),
                 Def("image.depthScale"), CancellationToken.None));
     }
 
@@ -753,5 +762,527 @@ public sealed class PreprocessGapNodeTests
                 Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(gray.Clone())) }),
                 Def("image.sharpen", """{"maxPixels":1000}"""), CancellationToken.None));
         Assert.Contains("image.sharpen.pixelBudgetExceeded", sharpen.Message);
+    }
+
+    [Fact]
+    public async Task WhiteBalance_GrayCard_ColorDeviation_AndCameraWbRecord()
+    {
+        using var biased = VisionImage.Own(new Mat(32, 32, MatType.CV_8UC3, new Scalar(80, 120, 180)));
+        biased.SetMetadata(new Dictionary<string, string>
+        {
+            ["cameraWbMode"] = "Manual",
+            ["cameraGainR"] = "1.42"
+        });
+        var roi = new VisionRoi(VisionRoiType.Rectangle, X: 4, Y: 4, Width: 16, Height: 16);
+
+        var res = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(biased), ["roi"] = VisionValue.Roi(roi) }),
+            Def("image.whiteBalance", """{"mode":"grayCard","roiMode":"estimateAndApplyFullImage"}"""),
+            CancellationToken.None);
+
+        using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+        var devBefore = res.Outputs["colorDeviationBefore"].Require<double>("colorDeviationBefore");
+        var devAfter = res.Outputs["colorDeviationAfter"].Require<double>("colorDeviationAfter");
+        var devDelta = res.Outputs["colorDeviationDelta"].Require<double>("colorDeviationDelta");
+        Assert.True(devBefore > 10d);
+        Assert.True(devAfter < devBefore);
+        Assert.True(devDelta < 0d);
+
+        var recordJson = res.Outputs["cameraWbRecordJson"].Require<string>("cameraWbRecordJson");
+        using var recordDoc = JsonDocument.Parse(recordJson);
+        Assert.Equal("graycard", recordDoc.RootElement.GetProperty("mode").GetString());
+        Assert.False(recordDoc.RootElement.GetProperty("locked").GetBoolean());
+        Assert.Equal("1.42", recordDoc.RootElement.GetProperty("cameraMetadata").GetProperty("cameraGainR").GetString());
+        Assert.Equal("graycard", outImg.Metadata["whiteBalanceMode"]);
+
+        var gainR = res.Outputs["gainR"].Require<double>("gainR");
+        var gainG = res.Outputs["gainG"].Require<double>("gainG");
+        var gainB = res.Outputs["gainB"].Require<double>("gainB");
+        var locked = await new WhiteBalanceNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(biased) }),
+            Def("image.whiteBalance", $$"""{"mode":"locked","lockedR":{{gainR}},"lockedG":{{gainG}},"lockedB":{{gainB}}}"""),
+            CancellationToken.None);
+        using var lockedImg = locked.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal("true", lockedImg.Metadata["whiteBalanceLocked"]);
+        Assert.Equal(gainR, locked.Outputs["gainR"].Require<double>("gainR"), 6);
+    }
+
+    [Fact]
+    public async Task Clahe_SupportsMaskPort_AutoClipLimit_16BitColor_AndContrastMetrics()
+    {
+        using var img16 = new Mat(32, 32, MatType.CV_16UC3);
+        for (var y = 0; y < 32; y++)
+            for (var x = 0; x < 32; x++)
+                img16.Set(y, x, new Vec3w((ushort)(1000 + x * 100), (ushort)(2000 + x * 150), (ushort)(3000 + y * 150)));
+        using var maskMat = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(maskMat, new Rect(4, 4, 24, 24), Scalar.All(255), -1);
+
+        var res = await new ClaheNode().ExecuteAsync(
+            Ctx(new()
+            {
+                ["image"] = VisionValue.Image(VisionImage.Own(img16.Clone())),
+                ["mask"] = VisionValue.Image(VisionImage.Own(maskMat.Clone()))
+            }),
+            Def("image.clahe", """{"clipLimit":0,"tilesX":4,"tilesY":4,"colorMode":"luminance","reportQualityDelta":true}"""),
+            CancellationToken.None);
+
+        using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_16U, outImg.Mat.Depth());
+        Assert.Equal(3, outImg.Mat.Channels());
+        Assert.True(res.Outputs["clipLimit"].Require<double>("clipLimit") >= 0.5);
+        Assert.True(res.Outputs["noiseAmplification"].Require<double>("noiseAmplification") >= 0);
+        Assert.True(res.Outputs["localContrastRatio"].Require<double>("localContrastRatio") > 0);
+        Assert.True(res.Outputs["globalContrastRatio"].Require<double>("globalContrastRatio") > 0);
+        Assert.False(string.IsNullOrWhiteSpace(res.Outputs["qualityDelta"].Require<string>("qualityDelta")));
+    }
+
+    [Fact]
+    public async Task ContrastNormalize_ZScore_LockedReference_MultiChannel16Bit_AndIgnoreBackground()
+    {
+        // Z-score + ignoreZeroBackground + mask
+        using var mat = new Mat(16, 16, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(mat, new Rect(4, 4, 8, 8), Scalar.All(100), -1);
+        Cv2.Rectangle(mat, new Rect(8, 4, 4, 8), Scalar.All(200), -1);
+        var zRes = await new ContrastNormalizeNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(mat.Clone())) }),
+            Def("image.contrastNormalize", """{"method":"zscore","ignoreZeroBackground":true,"outputMin":0,"outputMax":255}"""),
+            CancellationToken.None);
+        using var zOut = zRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.True(zRes.Outputs["dynamicRangeBefore"].Require<double>("dynamicRangeBefore") > 90);
+        Assert.True(zRes.Outputs["dynamicRangeRatio"].Require<double>("dynamicRangeRatio") > 0);
+        Assert.True(zRes.Outputs["clippedRatio"].Require<double>("clippedRatio") >= 0);
+        Assert.Equal(1L, zRes.Outputs["warningCount"].Require<long>("warningCount")); // auto mode emits per-frame drift warning
+
+        // Locked reference mode prevents per-frame drift (warningCount=0, exact scaleUsed/offsetUsed)
+        var locked = await new ContrastNormalizeNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(mat.Clone())) }),
+            Def("image.contrastNormalize", """{"method":"minmax","referenceMode":"locked","lockedMin":50,"lockedMax":150,"outputMin":0,"outputMax":255}"""),
+            CancellationToken.None);
+        using var lockedOut = locked.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(0L, locked.Outputs["warningCount"].Require<long>("warningCount"));
+        Assert.Equal(2.55, locked.Outputs["scaleUsed"].Require<double>("scaleUsed"), 6);
+        Assert.True(locked.Outputs["clippedRatio"].Require<double>("clippedRatio") > 0);
+
+        // Multi-channel 16-bit perChannel preserves 16-bit and 3 channels
+        using var color16 = new Mat(8, 8, MatType.CV_16UC3, new Scalar(1000, 2000, 3000));
+        Cv2.Rectangle(color16, new Rect(0, 0, 4, 8), new Scalar(10000, 20000, 30000), -1);
+        var res16 = await new ContrastNormalizeNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(color16)) }),
+            Def("image.contrastNormalize", """{"channelMode":"perChannel","outputMin":0,"outputMax":65535}"""),
+            CancellationToken.None);
+        using var out16 = res16.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_16U, out16.Mat.Depth());
+        Assert.Equal(3, out16.Mat.Channels());
+    }
+
+    [Fact]
+    public async Task IlluminationNormalize_FlatField_Subtract_NonUniformity_Drift_AndOverexposure()
+    {
+        // Uneven gradient illumination: left 60, right 200
+        using var gradient = new Mat(32, 64, MatType.CV_8UC1);
+        using var flatField = new Mat(32, 64, MatType.CV_8UC1);
+        for (var y = 0; y < 32; y++)
+            for (var x = 0; x < 64; x++)
+            {
+                var bg = (byte)(60 + 140 * x / 63);
+                gradient.Set(y, x, bg);
+                flatField.Set(y, x, bg);
+            }
+        var ffVision = VisionImage.Own(flatField.Clone());
+        ffVision.SetMetadata(new Dictionary<string, string> { ["flatFieldVersion"] = "ff-2026.12" });
+
+        // Flat-field division flattens gradient and records version
+        var ffRes = await new IlluminationNormalizeNode().ExecuteAsync(
+            Ctx(new()
+            {
+                ["image"] = VisionValue.Image(VisionImage.Own(gradient.Clone())),
+                ["flatField"] = VisionValue.Image(ffVision)
+            }),
+            Def("image.illuminationNormalize", """{"windowSize":15,"targetMean":128,"referenceMean":80,"maxDriftRatio":0.2}"""),
+            CancellationToken.None);
+        using var ffOut = ffRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal("ff-2026.12", ffRes.Outputs["flatFieldVersion"].Require<string>("flatFieldVersion"));
+        Assert.True(ffRes.Outputs["nonUniformityBefore"].Require<double>("nonUniformityBefore") > 0.2);
+        Assert.True(ffRes.Outputs["nonUniformityAfter"].Require<double>("nonUniformityAfter") < 0.05);
+        Assert.True(ffRes.Outputs["illuminationDrift"].Require<double>("illuminationDrift") > 0.2);
+        Assert.True(ffRes.Outputs["warningCount"].Require<long>("warningCount") >= 1);
+        Assert.False(string.IsNullOrWhiteSpace(ffRes.Outputs["distributionBeforeJson"].Require<string>("distributionBeforeJson")));
+        Assert.False(string.IsNullOrWhiteSpace(ffRes.Outputs["distributionAfterJson"].Require<string>("distributionAfterJson")));
+
+        // Low-frequency subtraction with gaussian estimator + reflect101 + overexposure warning
+        var subRes = await new IlluminationNormalizeNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(gradient.Clone())) }),
+            Def("image.illuminationNormalize", """{"operation":"subtract","backgroundEstimator":"gaussian","borderMode":"reflect101","windowSize":15,"targetMean":255,"overexposureWarningThreshold":0.01}"""),
+            CancellationToken.None);
+        using var subOut = subRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.True(subRes.Outputs["warningCount"].Require<long>("warningCount") >= 1);
+    }
+
+    [Fact]
+    public async Task QualityMetrics_ExtendedMetrics_AndPassWarnFailPolicies()
+    {
+        using var img = new Mat(32, 32, MatType.CV_8UC3, new Scalar(60, 100, 180));
+        Cv2.Rectangle(img, new Rect(8, 8, 16, 16), new Scalar(220, 220, 220), -1);
+
+        var passRes = await new QualityMetricsNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(img.Clone())) }),
+            Def("image.qualityMetrics", """{"qualityPolicy":"pass","minContrast":10}"""),
+            CancellationToken.None);
+        Assert.True(passRes.Outputs["qualityPassed"].Require<bool>("qualityPassed"));
+        Assert.Equal("pass", passRes.Outputs["qualityStatus"].Require<string>("qualityStatus"));
+        Assert.True(passRes.Outputs["dynamicRange"].Require<double>("dynamicRange") > 50);
+        Assert.True(passRes.Outputs["edgeDensity"].Require<double>("edgeDensity") > 0);
+        Assert.True(passRes.Outputs["blurScore"].Require<double>("blurScore") is > 0 and <= 1);
+        Assert.True(passRes.Outputs["brightnessUniformity"].Require<double>("brightnessUniformity") is >= 0 and <= 1);
+        Assert.True(passRes.Outputs["textureStrength"].Require<double>("textureStrength") > 0);
+        Assert.True(passRes.Outputs["colorDeviation"].Require<double>("colorDeviation") > 0);
+        Assert.True(double.IsFinite(passRes.Outputs["snr"].Require<double>("snr")));
+
+        var warnRes = await new QualityMetricsNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(img.Clone())) }),
+            Def("image.qualityMetrics", """{"qualityPolicy":"warn","minContrast":250}"""),
+            CancellationToken.None);
+        Assert.False(warnRes.Outputs["qualityPassed"].Require<bool>("qualityPassed"));
+        Assert.Equal("warn", warnRes.Outputs["qualityStatus"].Require<string>("qualityStatus"));
+        Assert.Equal(1L, warnRes.Outputs["qualityViolationCount"].Require<long>("qualityViolationCount"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new QualityMetricsNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(img.Clone())) }),
+                Def("image.qualityMetrics", """{"qualityPolicy":"fail","minContrast":250}"""),
+                CancellationToken.None).AsTask());
+    }
+
+    [Fact]
+    public async Task ImageFilter_MeanGuided_16BitFloat_Adaptive_KernelBudget_AndEdgeLoss()
+    {
+        using var step = NoisyStep(64, 64, noise: 18);
+
+        // Mean filter + edgeLossRatio + reportQualityDelta
+        var meanRes = await new ImageFilterNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(step.Clone())) }),
+            Def("image.filter", """{"method":"mean","kernelSize":7,"borderType":"reflect101","reportQualityDelta":true}"""),
+            CancellationToken.None);
+        using var meanOut = meanRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.True(meanRes.Outputs["edgeLossRatio"].Require<double>("edgeLossRatio") > 0);
+        Assert.False(string.IsNullOrWhiteSpace(meanRes.Outputs["qualityDelta"].Require<string>("qualityDelta")));
+
+        // Guided filter preserves edges better (lower edgeLossRatio than mean) and supports 16-bit & float32
+        var guidedRes = await new ImageFilterNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(step.Clone())) }),
+            Def("image.filter", """{"method":"guided","kernelSize":7,"guidedEps":0.005,"parameterMode":"adaptive","reportQualityDelta":true}"""),
+            CancellationToken.None);
+        using var guidedOut = guidedRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.True(guidedRes.Outputs["edgeLossRatio"].Require<double>("edgeLossRatio") < meanRes.Outputs["edgeLossRatio"].Require<double>("edgeLossRatio"));
+
+        using var img16 = new Mat(16, 16, MatType.CV_16UC1, Scalar.All(25000));
+        var guided16 = await new ImageFilterNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(img16)) }),
+            Def("image.filter", """{"method":"guided","kernelSize":5}"""),
+            CancellationToken.None);
+        using var out16 = guided16.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_16U, out16.Mat.Depth());
+
+        // Kernel ops budget rejects oversized kernel before filtering
+        var budgetEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ImageFilterNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(step.Clone())) }),
+                Def("image.filter", """{"method":"gaussian","kernelSize":15,"maxKernelOps":10000}"""),
+                CancellationToken.None).AsTask());
+        Assert.Contains("kernelBudgetExceeded", budgetEx.Message);
+    }
+
+    [Fact]
+    public async Task ImageSharpen_Methods_Threshold_EdgeProtection_Overshoot_AndMeasurementCap()
+    {
+        using var step = NoisyStep(48, 48, noise: 10);
+
+        // Unsharp without edge protection produces overshoot & ringing
+        var unsharp = await new ImageSharpenNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(step.Clone())) }),
+            Def("image.sharpen", """{"method":"unsharp","windowSize":5,"amount":3.0,"edgeProtection":false}"""),
+            CancellationToken.None);
+        using var _ = unsharp.Outputs["image"].Require<VisionImage>("image");
+        Assert.True(unsharp.Outputs["overshootRatio"].Require<double>("overshootRatio") > 0);
+        Assert.True(unsharp.Outputs["noiseAmplification"].Require<double>("noiseAmplification") > 0);
+        Assert.Equal("displayOnly", unsharp.Outputs["usageScope"].Require<string>("usageScope"));
+
+        // Edge protection eliminates 3x3 neighborhood overshoot
+        var protectedRes = await new ImageSharpenNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(step.Clone())) }),
+            Def("image.sharpen", """{"method":"highBoost","windowSize":5,"amount":3.0,"threshold":15,"edgeProtection":true}"""),
+            CancellationToken.None);
+        using var __ = protectedRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(0d, protectedRes.Outputs["overshootRatio"].Require<double>("overshootRatio"), 6);
+        Assert.Equal(0d, protectedRes.Outputs["ringingRatio"].Require<double>("ringingRatio"), 6);
+
+        // Laplacian + usageScope=measurement caps gain to metrologyMaxAmount and warns
+        var metrologyRes = await new ImageSharpenNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(step.Clone())) }),
+            Def("image.sharpen", """{"method":"laplacian","amount":4.0,"usageScope":"measurement","metrologyMaxAmount":0.75}"""),
+            CancellationToken.None);
+        using var ___ = metrologyRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal("measurement", metrologyRes.Outputs["usageScope"].Require<string>("usageScope"));
+        Assert.Equal(0.75, metrologyRes.Outputs["amountUsed"].Require<double>("amountUsed"), 6);
+        Assert.True(metrologyRes.Outputs["warningCount"].Require<long>("warningCount") >= 1);
+    }
+
+    [Fact]
+    public async Task ImageFlip_Handedness_RoiAndCalibrationSync_AndCoordinateWarnings()
+    {
+        using var mat = new Mat(20, 40, MatType.CV_8UC1, Scalar.All(10));
+        using var img = VisionImage.Own(mat);
+        var calJson = JsonSerializer.Serialize(new CameraCalibrationModel(
+            40, 20, [[500.0, 0.0, 12.0], [0.0, 500.0, 8.0], [0.0, 0.0, 1.0]], new double[5], 0.1));
+        img.SetMetadata(new Dictionary<string, string> { ["calibrationJson"] = calJson });
+        var roi = new VisionRoi(VisionRoiType.Rectangle, X: 4, Y: 2, Width: 10, Height: 6);
+
+        var hRes = await new ImageFlipNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(img), ["roi"] = VisionValue.Roi(roi) }),
+            Def("image.flip", """{"mode":"horizontal"}"""),
+            CancellationToken.None);
+        using var hOut = hRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.True(hRes.Outputs["handednessChanged"].Require<bool>("handednessChanged"));
+        Assert.Equal("flipped-x-handedness-inverted", hRes.Outputs["axisOrientation"].Require<string>("axisOrientation"));
+        Assert.False(string.IsNullOrWhiteSpace(hRes.Outputs["transformMatrixJson"].Require<string>("transformMatrixJson")));
+
+        var flippedRoi = hRes.Outputs["flippedRoi"].Require<VisionRoi>("flippedRoi");
+        Assert.Equal(26.0, flippedRoi.X!.Value, 6); // 40 - (4 + 10)
+        Assert.Equal(2.0, flippedRoi.Y!.Value, 6);
+
+        var updatedCal = JsonSerializer.Deserialize<CameraCalibrationModel>(hOut.Metadata["calibrationJson"])!;
+        Assert.Equal(27.0, updatedCal.CameraMatrix[0][2], 6); // 40 - 1 - 12
+
+        using var diagDoc = JsonDocument.Parse(hRes.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson"));
+        var warnings = diagDoc.RootElement.GetProperty("warnings").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Contains(warnings, w => w!.Contains("image-coordinate-handedness-inverted"));
+        Assert.Contains(warnings, w => w!.Contains("robot-coordinate-handeye-recalibration-required"));
+
+        // Both mode preserves handedness
+        var bothRes = await new ImageFlipNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(img) }),
+            Def("image.flip", """{"mode":"both"}"""),
+            CancellationToken.None);
+        using var _ = bothRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.False(bothRes.Outputs["handednessChanged"].Require<bool>("handednessChanged"));
+
+        // geometrySyncPolicy=fail rejects mirror flip on calibrated image
+        var syncEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ImageFlipNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(img) }),
+                Def("image.flip", """{"mode":"vertical","geometrySyncPolicy":"fail"}"""),
+                CancellationToken.None).AsTask());
+        Assert.Contains("geometrySyncRequired", syncEx.Message);
+    }
+
+    [Fact]
+    public async Task ImageWarpAffine_NearSingular_Inverse_Tiled_Components_AndRoi()
+    {
+        using var mat = new Mat(128, 128, MatType.CV_8UC1, Scalar.All(80));
+        Cv2.Rectangle(mat, new Rect(32, 32, 48, 48), Scalar.All(220), -1);
+        using var img = VisionImage.Own(mat);
+
+        // Near-singular matrix rejected
+        var nearSingular = new VisionTransform2D("CurrentImage", "Target", "px", 1, 0, 0, 0, 1e-9, 0, 0, 0, 1);
+        var singEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ImageWarpAffineNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(img), ["transform"] = VisionValue.Transform(nearSingular) }),
+                Def("image.warpAffine", "{}"),
+                CancellationToken.None).AsTask());
+        Assert.Contains("nearSingularMatrix", singEx.Message);
+
+        // Tiled cubic warp with inverse mapping, shear/scale/rotation decomposition, validMask, and warpedRoi
+        var affine = new VisionTransform2D("CurrentImage", "Target", "px", 1.0, 0.1, 5.0, 0.0, 1.0, -3.0, 0, 0, 1);
+        var roi = new VisionRoi(VisionRoiType.Rectangle, X: 20, Y: 20, Width: 30, Height: 30);
+        var res = await new ImageWarpAffineNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(img), ["transform"] = VisionValue.Transform(affine), ["roi"] = VisionValue.Roi(roi) }),
+            Def("image.warpAffine", """{"interpolation":"cubic","mappingDirection":"inverse","borderMode":"reflect","tileSize":64}"""),
+            CancellationToken.None);
+
+        using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+        using var validMask = res.Outputs["validMask"].Require<VisionImage>("validMask");
+        Assert.Equal(4L, Convert.ToInt64(res.Summary["tileCount"]));
+        Assert.True(Cv2.CountNonZero(validMask.Mat) > 0);
+        Assert.True(res.Outputs.ContainsKey("warpedRoi"));
+
+        var compJson = res.Outputs["affineComponentsJson"].Require<string>("affineComponentsJson");
+        using var compDoc = JsonDocument.Parse(compJson);
+        Assert.Equal("inverse", compDoc.RootElement.GetProperty("mappingDirection").GetString());
+        Assert.InRange(Math.Abs(compDoc.RootElement.GetProperty("shear").GetDouble()), 0.05, 0.15);
+    }
+
+    [Fact]
+    public async Task PolarUnwrap_Resolutions_CenterOffset_InversePoints_AndNonCircularWarning()
+    {
+        // Off-center ring: ring centered at (60, 60) but unwrapped at (72, 60) -> triggers non-circular/offcenter warning
+        using var ring = Ring(60, 60, 20, 30, size: 120);
+        using var img = VisionImage.Own(ring);
+
+        var stripPts = new VisionPoint2D[] { new(0, 0), new(18, 10) };
+        var res = await new PolarUnwrapNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(img), ["stripPoints"] = VisionValue.PointList(stripPts) }),
+            Def("image.polarUnwrap",
+                """{"centerX":60,"centerY":60,"centerOffsetX":12,"centerOffsetY":0,"innerRadius":10,"outerRadius":50,"radialSamples":40,"angularSamples":36,"angleStartDeg":0,"angleSweepDeg":360,"direction":"clockwise"}"""),
+            CancellationToken.None);
+
+        using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+        using var validMask = res.Outputs["validMask"].Require<VisionImage>("validMask");
+        Assert.Equal(1.0, res.Outputs["radialResolutionPx"].Require<double>("radialResolutionPx"), 6);
+        Assert.Equal(10.0, res.Outputs["angularResolutionDeg"].Require<double>("angularResolutionDeg"), 6);
+        Assert.Equal(72.0, res.Outputs["centerX"].Require<double>("centerX"), 6);
+        Assert.False(string.IsNullOrWhiteSpace(res.Outputs["inverseMapJson"].Require<string>("inverseMapJson")));
+        Assert.True(res.Outputs["warningCount"].Require<long>("warningCount") >= 1);
+
+        var sourcePts = res.Outputs["sourcePoints"].Require<IReadOnlyList<VisionPoint2D>>("sourcePoints");
+        Assert.Equal(2, sourcePts.Count);
+        // u=0, v=0 -> angle = 5 deg, r = 10.5 -> x = 72 + 10.5 * cos(5deg) ~ 82.46
+        Assert.InRange(sourcePts[0].X, 82.0, 83.0);
+    }
+
+    [Fact]
+    public async Task DepthScale_32F_Units_InvalidDepth_Confidence_Clipping_AndStats()
+    {
+        // 16U camera raw units: 0=invalid, 1000..4000 (depthScaleToMm=0.5 -> 500..2000 mm -> 0.5..2.0 m)
+        using var depth16 = new Mat(2, 4, MatType.CV_16UC1);
+        depth16.Set(0, 0, (ushort)0);     // invalid sentinel
+        depth16.Set(0, 1, (ushort)1000);  // 0.5 m
+        depth16.Set(0, 2, (ushort)2000);  // 1.0 m
+        depth16.Set(0, 3, (ushort)3000);  // 1.5 m
+        depth16.Set(1, 0, (ushort)4000);  // 2.0 m
+        depth16.Set(1, 1, (ushort)2500);  // 1.25 m (low confidence -> excluded)
+        depth16.Set(1, 2, (ushort)10000); // 5.0 m (exceeds maxDepthClip=2.5 -> invalidated)
+        depth16.Set(1, 3, (ushort)2000);  // 1.0 m
+
+        using var conf = new Mat(2, 4, MatType.CV_8UC1, Scalar.All(255));
+        conf.Set(1, 1, (byte)10); // below minConfidence=50
+
+        using var srcImg = VisionImage.Own(depth16);
+        srcImg.SetMetadata(new Dictionary<string, string> { ["cameraDepthCal"] = "depth-cal-v1" });
+
+        var res = await new DepthScaleNode().ExecuteAsync(
+            Ctx(new()
+            {
+                ["image"] = VisionValue.Image(srcImg),
+                ["confidence"] = VisionValue.Image(VisionImage.Own(conf))
+            }),
+            Def("image.depthScale",
+                """{"outputBits":"32f","inputUnit":"raw","outputUnit":"m","depthScaleToMm":0.5,"ignoreInvalidDepth":true,"invalidDepthValue":0,"minConfidence":50,"minDepthClip":0.1,"maxDepthClip":2.5,"depthClipMode":"invalidate"}"""),
+            CancellationToken.None);
+
+        using var outImg = res.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_32F, outImg.Mat.Depth());
+        Assert.Equal("m", res.Outputs["depthUnit"].Require<string>("depthUnit"));
+        Assert.Equal("m", outImg.Metadata["depthUnit"]);
+        Assert.Equal("depth-cal-v1", outImg.Metadata["cameraDepthCal"]);
+        // 5 valid pixels out of 8 (0, low-conf, and 5.0m excluded)
+        Assert.Equal(5.0 / 8.0, res.Outputs["validDepthRatio"].Require<double>("validDepthRatio"), 6);
+        Assert.Equal(0.5, res.Outputs["minDepth"].Require<double>("minDepth"), 4);
+        Assert.Equal(2.0, res.Outputs["maxDepth"].Require<double>("maxDepth"), 4);
+        Assert.Equal(1.0, res.Outputs["medianDepth"].Require<double>("medianDepth"), 4);
+    }
+
+    [Fact]
+    public async Task ImageDistanceTransform_Chessboard_MaxPoint_Unit_Stats_AndBitDepths()
+    {
+        using var mask = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(mask, new Rect(6, 6, 20, 20), Scalar.All(255), -1);
+
+        var cRes = await new ImageDistanceTransformNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(mask.Clone())) }),
+            Def("image.distanceTransform", """{"distanceType":"c","maskSize":3,"mode":"foreground"}"""),
+            CancellationToken.None);
+        using var cOut = cRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_32F, cOut.Mat.Depth());
+        Assert.Equal("px", cRes.Outputs["distanceUnit"].Require<string>("distanceUnit"));
+        var maxPt = cRes.Outputs["maxDistancePoint"].Require<VisionPoint2D>("maxDistancePoint");
+        Assert.InRange(maxPt.X, 14, 17);
+        Assert.InRange(maxPt.Y, 14, 17);
+        Assert.False(string.IsNullOrWhiteSpace(cRes.Outputs["distanceStatsJson"].Require<string>("distanceStatsJson")));
+
+        // Explicit 16-bit output
+        var u16Res = await new ImageDistanceTransformNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(mask.Clone())) }),
+            Def("image.distanceTransform", """{"distanceType":"l2","outputBitDepth":"16"}"""),
+            CancellationToken.None);
+        using var u16Out = u16Res.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_16U, u16Out.Mat.Depth());
+    }
+
+    [Fact]
+    public async Task ImageGradient_Laplacian_Components_AngleRange_Histogram_AndEdgeQuality()
+    {
+        using var step = NoisyStep(32, 32, noise: 0); // vertical step at x=16
+
+        var sobelRes = await new ImageGradientNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(step.Clone())) }),
+            Def("image.gradient", """{"operator":"sobel","component":"x","angleRange":"0_180","borderType":"replicate","histogramBins":9,"emitComponents":true}"""),
+            CancellationToken.None);
+        using var sOut = sobelRes.Outputs["image"].Require<VisionImage>("image");
+        using var dirOut = sobelRes.Outputs["direction"].Require<VisionImage>("direction");
+        using var gx = sobelRes.Outputs["gradX"].Require<VisionImage>("gradX");
+        using var gy = sobelRes.Outputs["gradY"].Require<VisionImage>("gradY");
+        Assert.True(sobelRes.Outputs["edgeDensity"].Require<double>("edgeDensity") > 0);
+        Assert.False(string.IsNullOrWhiteSpace(sobelRes.Outputs["edgeQualityJson"].Require<string>("edgeQualityJson")));
+        using var histDoc = JsonDocument.Parse(sobelRes.Outputs["directionHistogramJson"].Require<string>("directionHistogramJson"));
+        Assert.Equal("0_180", histDoc.RootElement.GetProperty("angleRange").GetString());
+        Assert.Equal(9, histDoc.RootElement.GetProperty("bins").GetInt32());
+
+        // Laplacian 16-bit
+        using var img16 = new Mat(24, 24, MatType.CV_16UC1, Scalar.All(1000));
+        Cv2.Rectangle(img16, new Rect(8, 8, 8, 8), Scalar.All(40000), -1);
+        var lapRes = await new ImageGradientNode().ExecuteAsync(
+            Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(img16)) }),
+            Def("image.gradient", """{"operator":"laplacian","kernelSize":3}"""),
+            CancellationToken.None);
+        using var lapOut = lapRes.Outputs["image"].Require<VisionImage>("image");
+        Assert.Equal(MatType.CV_16U, lapOut.Mat.Depth());
+        Assert.True(lapRes.Outputs["maxMagnitude"].Require<double>("maxMagnitude") > 0);
+    }
+
+    [Fact]
+    public async Task ImageInpaint_Telea_NS_Harmonic_MaskValidation_Boundary_Provenance_AndMetrologyGuard()
+    {
+        using var img = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(120));
+        Cv2.Rectangle(img, new Rect(12, 12, 8, 8), Scalar.All(10), -1);
+        using var mask = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(mask, new Rect(12, 12, 8, 8), Scalar.All(255), -1);
+
+        foreach (var method in new[] { "telea", "ns", "harmonic" })
+        {
+            var res = await new MaskedRepairNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(img.Clone())), ["mask"] = VisionValue.Image(VisionImage.Own(mask.Clone())) }),
+                Def("image.inpaint", $$"""{"method":"{{method}}","radius":3,"precision":0.01}"""),
+                CancellationToken.None);
+            using var repaired = res.Outputs["image"].Require<VisionImage>("image");
+            using var boundary = res.Outputs["repairBoundaryMask"].Require<VisionImage>("repairBoundaryMask");
+
+            Assert.Equal(method, res.Outputs["methodUsed"].Require<string>("methodUsed"));
+            Assert.Equal(3.0, res.Outputs["radiusUsed"].Require<double>("radiusUsed"), 6);
+            Assert.Equal(64L, res.Outputs["repairedAreaPx"].Require<long>("repairedAreaPx"));
+            Assert.True(res.Outputs["repairedAreaRatio"].Require<double>("repairedAreaRatio") > 0);
+            Assert.True(res.Outputs["repairBoundaryLengthPx"].Require<long>("repairBoundaryLengthPx") > 0);
+            Assert.True(Cv2.CountNonZero(boundary.Mat) > 0);
+            Assert.True(res.Outputs["isRepairedDerivative"].Require<bool>("isRepairedDerivative"));
+            Assert.True(res.Outputs["notForCriticalMetrology"].Require<bool>("notForCriticalMetrology"));
+            Assert.Contains("MUST NOT", res.Outputs["metrologyWarning"].Require<string>("metrologyWarning"));
+            Assert.Contains(method, res.Outputs["repairProvenanceJson"].Require<string>("repairProvenanceJson"));
+            Assert.Equal("true", repaired.Metadata["notForCriticalMetrology"]);
+            // Repaired center pixel should move from 10 toward surrounding 120
+            Assert.True(repaired.Mat.At<byte>(16, 16) > 60);
+        }
+
+        // Empty mask rejected
+        using var emptyMask = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(0));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new MaskedRepairNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(img.Clone())), ["mask"] = VisionValue.Image(VisionImage.Own(emptyMask)) }),
+                Def("image.inpaint", "{}"), CancellationToken.None).AsTask());
+
+        // Full mask rejected
+        using var fullMask = new Mat(32, 32, MatType.CV_8UC1, Scalar.All(255));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new MaskedRepairNode().ExecuteAsync(
+                Ctx(new() { ["image"] = VisionValue.Image(VisionImage.Own(img.Clone())), ["mask"] = VisionValue.Image(VisionImage.Own(fullMask)) }),
+                Def("image.inpaint", "{}"), CancellationToken.None).AsTask());
     }
 }

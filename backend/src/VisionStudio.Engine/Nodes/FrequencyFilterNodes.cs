@@ -57,13 +57,55 @@ public sealed class CustomConvolutionNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        var source = context.RequireImage("image");
+        using var ctx = PreprocessContract.Prepare(context, node, Type,
+            new PreprocessOptions(AllowRoi: false, DefaultBackend: "opencv"),
+            cancellationToken: cancellationToken);
+        var source = ctx.Source;
         TextureFilterMath.ValidateDepth(source.Mat, Type);
-        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, source.Mat);
 
-        var kernel = ParseKernel(node.GetString("kernelJson", DefaultKernel));
+        var preset = node.GetString("kernelPreset", "custom").Trim().ToLowerInvariant();
+        if (preset is not ("custom" or "identity" or "sharpen" or "box3" or "gaussian3" or "sobelx" or "sobely" or "laplacian" or "emboss"))
+            throw new InvalidOperationException($"image.convolve kernelPreset '{preset}' is unsupported.");
+
+        double[][] kernel;
+        string kernelSource;
+        if (preset != "custom")
+        {
+            kernel = BuildPresetKernel(preset);
+            kernelSource = $"preset:{preset}";
+        }
+        else if (context.TryGetValue("kernel", out var kernelPortVal))
+        {
+            kernel = ReadKernelImage(kernelPortVal.Require<VisionImage>("kernel").Mat);
+            kernelSource = "port";
+        }
+        else
+        {
+            kernel = ParseKernel(node.GetString("kernelJson", DefaultKernel));
+            kernelSource = "kernelJson";
+        }
+
+        var rows = kernel.Length;
+        var cols = kernel[0].Length;
+        var elementCount = rows * cols;
+        var requireOddKernel = node.GetBool("requireOddKernel", false);
+        if (requireOddKernel && (rows % 2 == 0 || cols % 2 == 0))
+            throw new InvalidOperationException($"image.convolve requireOddKernel=true requires odd kernel dimensions; got {cols}x{rows}.");
+        var maxKernelElements = node.GetInt("maxKernelElements", 961);
+        if (maxKernelElements is < 1 or > 961)
+            throw new InvalidOperationException("image.convolve maxKernelElements must be within 1..961.");
+        if (elementCount > maxKernelElements)
+            throw new InvalidOperationException($"image.convolve kernel has {elementCount} elements ({cols}x{rows}), exceeding maxKernelElements={maxKernelElements}.");
+
+        var overflowPolicy = node.GetString("overflowPolicy", "saturate").Trim().ToLowerInvariant();
+        if (overflowPolicy is not ("saturate" or "float32" or "fail"))
+            throw new InvalidOperationException("image.convolve overflowPolicy must be saturate, float32 or fail.");
+
         var normalize = node.GetBool("normalize", true);
         var kernelSum = kernel.SelectMany(row => row).Sum();
+        var absSum = kernel.SelectMany(row => row).Sum(Math.Abs);
+        var minWeight = kernel.SelectMany(row => row).Min();
+        var maxWeight = kernel.SelectMany(row => row).Max();
         var normalizeEpsilon = node.GetDouble("normalizeEpsilon", 1e-12);
         if (!double.IsFinite(normalizeEpsilon) || normalizeEpsilon <= 0)
             throw new InvalidOperationException("image.convolve normalizeEpsilon must be finite and > 0.");
@@ -81,8 +123,6 @@ public sealed class CustomConvolutionNode : IVisionNodeExecutor
 
         var anchorX = node.GetInt("anchorX", -1);
         var anchorY = node.GetInt("anchorY", -1);
-        var cols = kernel[0].Length;
-        var rows = kernel.Length;
         if (anchorX < -1 || anchorX >= cols)
             throw new InvalidOperationException($"image.convolve anchorX must be -1 (center) or 0..{cols - 1}.");
         if (anchorY < -1 || anchorY >= rows)
@@ -103,29 +143,64 @@ public sealed class CustomConvolutionNode : IVisionNodeExecutor
                 "image.convolve borderType must be reflect101, reflect, replicate or constant.")
         };
 
-        var image = VisionImage.Own(FrequencyFilterAlgorithms.Convolve(
-            source.Mat, kernel, normalize ? kernelSum : 1, anchor, delta, border, cancellationToken));
+        var targetDepth = overflowPolicy == "float32" || ctx.OutputBitDepthSetting is "32f" or "32"
+            ? MatType.CV_32F
+            : source.Mat.Depth();
+
+        var convolvedMat = FrequencyFilterAlgorithms.ConvolveWithOverflow(
+            source.Mat, kernel, normalize ? kernelSum : 1, anchor, delta, border,
+            targetDepth, out var overflowCount, cancellationToken);
+        if (overflowPolicy == "fail" && overflowCount > 0)
+        {
+            convolvedMat.Dispose();
+            throw new InvalidOperationException(
+                $"image.convolve.overflow: {overflowCount} sample(s) exceeded target depth {PreprocessP1Diagnostics.DepthName(targetDepth)} range.");
+        }
+
+        var image = VisionImage.Own(convolvedMat);
         timer.Stop();
+
+        var kernelSummaryJson = JsonSerializer.Serialize(new
+        {
+            preset,
+            source = kernelSource,
+            rows,
+            cols,
+            elementCount,
+            sum = Math.Round(kernelSum, 6),
+            absSum = Math.Round(absSum, 6),
+            minWeight = Math.Round(minWeight, 6),
+            maxWeight = Math.Round(maxWeight, 6),
+            normalized = normalize,
+            normalizationFactor = normalize ? kernelSum : 1d,
+            anchorX = anchor?.X ?? cols / 2,
+            anchorY = anchor?.Y ?? rows / 2,
+            borderType,
+            overflowPolicy
+        });
 
         return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
         {
             var saturation = PreprocessP1Diagnostics.Saturation(image.Mat);
             var diagnostics = PreprocessP1Diagnostics.Diagnostics(Type, "convolve",
                 [
-                    .. PreprocessP1Diagnostics.DepthFields(source.Mat, image.Mat, null, 1d),
+                    .. PreprocessP1Diagnostics.DepthFields(source.Mat, image.Mat, ctx.ExplicitInputBitDepth, 1d),
                     ("processingTimeMs", timer.Elapsed.TotalMilliseconds),
-                    ("kernelWidth", cols), ("kernelHeight", rows), ("kernelSum", kernelSum),
+                    ("kernelPreset", preset), ("kernelSource", kernelSource),
+                    ("kernelWidth", cols), ("kernelHeight", rows), ("elementCount", elementCount),
+                    ("kernelSum", kernelSum), ("absSum", absSum),
                     ("normalized", normalize), ("normalizeEpsilon", normalizeEpsilon),
                     ("normalizationFactor", normalize ? kernelSum : 1d), ("delta", delta),
                     ("anchorX", anchor?.X ?? cols / 2), ("anchorY", anchor?.Y ?? rows / 2),
                     ("anchorMode", anchor is null ? "center" : "explicit"),
+                    ("overflowPolicy", overflowPolicy), ("overflowPixelCount", overflowCount),
                     ("inputMin", inputRange.Min), ("inputMax", inputRange.Max),
                     ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High),
                     ("saturatedRatio", saturation.Ratio), ("nonFinitePixels", saturation.NonFinite),
                     ("saturationDomain", saturation.Domain),
                     ("borderType", borderType), ("elapsedMs", timer.Elapsed.TotalMilliseconds)
                 ]);
-            return new NodeExecutorResult(
+            return PreprocessContract.Finish(ctx, new NodeExecutorResult(
                 new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["image"] = VisionValue.Image(image),
@@ -135,16 +210,56 @@ public sealed class CustomConvolutionNode : IVisionNodeExecutor
                     ["kernelWidth"] = VisionValue.Integer(cols),
                     ["kernelHeight"] = VisionValue.Integer(rows),
                     ["kernelSum"] = VisionValue.Double(kernelSum),
+                    ["kernelSummaryJson"] = VisionValue.String(kernelSummaryJson),
+                    ["overflowPixelCount"] = VisionValue.Integer(overflowCount),
                     ["diagnostics"] = VisionValue.String(diagnostics)
                 },
                 new Dictionary<string, object?>
                 {
-                    ["kernelWidth"] = cols, ["kernelHeight"] = rows, ["kernelSum"] = kernelSum,
+                    ["kernelPreset"] = preset, ["kernelWidth"] = cols, ["kernelHeight"] = rows, ["kernelSum"] = kernelSum,
+                    ["kernelSummaryJson"] = kernelSummaryJson, ["overflowPolicy"] = overflowPolicy, ["overflowPixelCount"] = overflowCount,
                     ["normalized"] = normalize, ["delta"] = delta, ["borderType"] = borderType,
                     ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                     ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
-                });
+                }), outputImage: image, algorithmBackend: "opencv");
         }, cancellationToken));
+    }
+
+    private static double[][] BuildPresetKernel(string preset) => preset switch
+    {
+        "identity" => [[0, 0, 0], [0, 1, 0], [0, 0, 0]],
+        "sharpen" => [[0, -1, 0], [-1, 5, -1], [0, -1, 0]],
+        "box3" => [[1, 1, 1], [1, 1, 1], [1, 1, 1]],
+        "gaussian3" => [[1, 2, 1], [2, 4, 2], [1, 2, 1]],
+        "sobelx" => [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]],
+        "sobely" => [[-1, -2, -1], [0, 0, 0], [1, 2, 1]],
+        "laplacian" => [[0, 1, 0], [1, -4, 1], [0, 1, 0]],
+        "emboss" => [[-2, -1, 0], [-1, 1, 1], [0, 1, 2]],
+        _ => throw new InvalidOperationException($"image.convolve kernelPreset '{preset}' is unsupported.")
+    };
+
+    private static double[][] ReadKernelImage(Mat mat)
+    {
+        if (mat.Empty() || mat.Channels() != 1)
+            throw new InvalidOperationException("image.convolve kernel port must be a non-empty single-channel image.");
+        if (mat.Rows > TextureFilterMath.MaxKernelSize || mat.Cols > TextureFilterMath.MaxKernelSize)
+            throw new InvalidOperationException($"image.convolve kernel image {mat.Cols}x{mat.Rows} exceeds {TextureFilterMath.MaxKernelSize}x{TextureFilterMath.MaxKernelSize}.");
+        using var f32 = mat.Depth() == MatType.CV_32F ? null : new Mat();
+        if (f32 is not null) mat.ConvertTo(f32, MatType.CV_32F);
+        var src = f32 ?? mat;
+        var rows = new double[src.Rows][];
+        for (var r = 0; r < src.Rows; r++)
+        {
+            rows[r] = new double[src.Cols];
+            for (var c = 0; c < src.Cols; c++)
+            {
+                var v = (double)src.At<float>(r, c);
+                if (!double.IsFinite(v) || Math.Abs(v) > TextureFilterMath.MaxKernelValue)
+                    throw new InvalidOperationException($"image.convolve kernel values must be finite within +/-{TextureFilterMath.MaxKernelValue}.");
+                rows[r][c] = v;
+            }
+        }
+        return rows;
     }
 
     private static double[][] ParseKernel(string json)
@@ -210,9 +325,19 @@ public sealed class FftFilterNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        var source = context.RequireImage("image");
+        using var ctx = PreprocessContract.Prepare(context, node, Type,
+            new PreprocessOptions(AllowRoi: false, DefaultBackend: "opencv"),
+            cancellationToken: cancellationToken);
+        var source = ctx.Source;
         TextureFilterMath.ValidateDepth(source.Mat, Type);
         var options = ReadOptions(node);
+
+        var frequencyUnit = node.GetString("frequencyUnit", "wavelengthPx").Trim().ToLowerInvariant();
+        if (frequencyUnit is not ("wavelengthpx" or "cyclesperpixel"))
+            throw new InvalidOperationException("image.fftFilter frequencyUnit must be wavelengthPx or cyclesPerPixel.");
+        var dataDomain = node.GetString("dataDomain", "real").Trim().ToLowerInvariant();
+        if (dataDomain is not ("real" or "complex"))
+            throw new InvalidOperationException("image.fftFilter dataDomain must be real or complex.");
 
         var result = FrequencyFilterAlgorithms.Filter(source.Mat, options, cancellationToken);
         var paddedWidth = result.PaddedWidth;
@@ -220,7 +345,29 @@ public sealed class FftFilterNode : IVisionNodeExecutor
         var passRatio = result.PassRatio;
         var channels = source.Mat.Channels();
         var image = VisionImage.Own(result.Image);
+        var spectrumImage = result.SpectrumImage is null ? null : VisionImage.Own(result.SpectrumImage);
+        var complexSpectrum = result.ComplexSpectrum is null ? null : VisionImage.Own(result.ComplexSpectrum);
+        spectrumImage?.InheritMetadataFrom(source);
+        complexSpectrum?.InheritMetadataFrom(source);
         timer.Stop();
+
+        var fLow = Math.Min(0.5, 1.0 / options.WavelengthMaxPx);
+        var fHigh = Math.Min(0.5, 1.0 / options.WavelengthMinPx);
+        var cutoffSummaryJson = JsonSerializer.Serialize(new
+        {
+            frequencyUnit,
+            filter = options.Filter,
+            wavelengthMinPx = options.WavelengthMinPx,
+            wavelengthMaxPx = options.WavelengthMaxPx,
+            cutoffLowCyclesPerPx = Math.Round(fLow, 6),
+            cutoffHighCyclesPerPx = Math.Round(fHigh, 6),
+            directionDeg = options.DirectionDeg,
+            directionWidthDeg = options.DirectionWidthDeg,
+            maskBlurPx = options.MaskBlurPx,
+            centeredSpectrum = options.CenteredSpectrum,
+            detrendMode = options.DetrendMode,
+            antiWrapMarginPx = options.AntiWrapMarginPx
+        });
 
         var filter = options.Filter;
         var channelMeans = Enumerable.Range(0, channels).Select(index =>
@@ -254,31 +401,44 @@ public sealed class FftFilterNode : IVisionNodeExecutor
                 ("wavelengthMaxPx", options.WavelengthMaxPx), ("directionDeg", options.DirectionDeg),
                 ("directionWidthDeg", options.DirectionWidthDeg), ("maskBlurPx", options.MaskBlurPx),
                 ("keepDc", options.KeepDc), ("outputMode", options.OutputMode),
+                ("frequencyUnit", frequencyUnit), ("dataDomain", dataDomain),
+                ("centeredSpectrum", options.CenteredSpectrum), ("detrendMode", options.DetrendMode),
+                ("antiWrapMarginPx", options.AntiWrapMarginPx),
+                ("energyBefore", result.EnergyBefore), ("energyAfter", result.EnergyAfter),
+                ("energyRetentionRatio", result.EnergyRetentionRatio),
                 ("sourceWidth", source.Mat.Width), ("sourceHeight", source.Mat.Height),
                 ("paddedWidth", paddedWidth), ("paddedHeight", paddedHeight),
                 ("paddingPosition", "bottom-right; reflect101"), ("paddingContract", "zero-padded size with reflect101 extension; periodic wrap-around at padded border"),
-                ("frequencyUnit", "cycles/pixel"), ("directionBasis", "+x=0deg, +y=90deg, y-down"),
+                ("directionBasis", "+x=0deg, +y=90deg, y-down"),
                 ("maskPassRatio", passRatio), ("nearEmptyMask", passRatio < 1e-6),
                 ("meanRestore", options.OutputMode == "removed" && source.Mat.Depth() != MatType.CV_32F ? "per-channel input mean" : "none (pure difference)"),
                 ("channelMeans", channelMeans), ("outputMin", outputRange.Min), ("outputMax", outputRange.Max),
                 ("saturatedLowPixels", saturatedLow), ("saturatedHighPixels", saturatedHigh), ("saturatedRatio", saturationRatio),
                 ("channels", channels),
                 ("elapsedMs", timer.Elapsed.TotalMilliseconds));
-            return new NodeExecutorResult(
-                new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["image"] = VisionValue.Image(image),
-                    ["width"] = VisionValue.Integer(image.Width),
-                    ["height"] = VisionValue.Integer(image.Height),
-                    ["channels"] = VisionValue.Integer(channels),
-                    ["maskPassRatio"] = VisionValue.Double(passRatio),
-                    ["paddedWidth"] = VisionValue.Integer(paddedWidth),
-                    ["paddedHeight"] = VisionValue.Integer(paddedHeight),
-                    ["channelMeansJson"] = VisionValue.String(channelMeansJson),
-                    ["saturatedPixelCount"] = VisionValue.Integer(saturatedLow + saturatedHigh),
-                    ["saturatedRatio"] = VisionValue.Double(saturationRatio),
-                    ["diagnostics"] = VisionValue.String(diagnostics)
-                },
+            var outputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["image"] = VisionValue.Image(image),
+                ["width"] = VisionValue.Integer(image.Width),
+                ["height"] = VisionValue.Integer(image.Height),
+                ["channels"] = VisionValue.Integer(channels),
+                ["maskPassRatio"] = VisionValue.Double(passRatio),
+                ["paddedWidth"] = VisionValue.Integer(paddedWidth),
+                ["paddedHeight"] = VisionValue.Integer(paddedHeight),
+                ["energyBefore"] = VisionValue.Double(result.EnergyBefore),
+                ["energyAfter"] = VisionValue.Double(result.EnergyAfter),
+                ["energyRetentionRatio"] = VisionValue.Double(result.EnergyRetentionRatio),
+                ["cutoffSummaryJson"] = VisionValue.String(cutoffSummaryJson),
+                ["channelMeansJson"] = VisionValue.String(channelMeansJson),
+                ["saturatedPixelCount"] = VisionValue.Integer(saturatedLow + saturatedHigh),
+                ["saturatedRatio"] = VisionValue.Double(saturationRatio),
+                ["diagnostics"] = VisionValue.String(diagnostics)
+            };
+            if (spectrumImage is not null) outputs["spectrumImage"] = VisionValue.Image(spectrumImage);
+            if (complexSpectrum is not null) outputs["complexSpectrum"] = VisionValue.Image(complexSpectrum);
+
+            return PreprocessContract.Finish(ctx, new NodeExecutorResult(
+                outputs,
                 new Dictionary<string, object?>
                 {
                     ["filter"] = filter,
@@ -289,21 +449,26 @@ public sealed class FftFilterNode : IVisionNodeExecutor
                     ["maskPassRatio"] = passRatio,
                     ["paddedWidth"] = paddedWidth,
                     ["paddedHeight"] = paddedHeight,
+                    ["energyBefore"] = result.EnergyBefore,
+                    ["energyAfter"] = result.EnergyAfter,
+                    ["energyRetentionRatio"] = result.EnergyRetentionRatio,
+                    ["cutoffSummaryJson"] = cutoffSummaryJson,
                     ["channelMeansJson"] = channelMeansJson,
                     ["saturatedRatio"] = saturationRatio,
                     ["keepDc"] = options.KeepDc,
                     ["outputMode"] = options.OutputMode,
                     ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                     ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
-                });
+                }), outputImage: image, algorithmBackend: "opencv");
         }, cancellationToken));
     }
 
     private static FrequencyFilterAlgorithms.Options ReadOptions(NodeDefinition node)
     {
         var filter = node.GetString("filter", "bandstop").Trim().ToLowerInvariant();
+        if (filter == "notch") filter = "bandstop";
         if (filter is not ("lowpass" or "highpass" or "bandpass" or "bandstop"))
-            throw new InvalidOperationException("image.fftFilter filter must be lowpass, highpass, bandpass or bandstop.");
+            throw new InvalidOperationException("image.fftFilter filter must be lowpass, highpass, bandpass, bandstop or notch.");
 
         var wavelengthMinPx = node.GetDouble("wavelengthMinPx", 3);
         var wavelengthMaxPx = node.GetDouble("wavelengthMaxPx", 30);
@@ -335,7 +500,19 @@ public sealed class FftFilterNode : IVisionNodeExecutor
         if (maxPixels is < 1000 or > 64_000_000)
             throw new InvalidOperationException("image.fftFilter maxPixels must be within 1000..64000000.");
 
-        return new FrequencyFilterAlgorithms.Options(filter, wavelengthMinPx, wavelengthMaxPx, directionDeg, directionWidthDeg,
-            maskBlurPx, node.GetBool("keepDc", true), outputMode, maxPixels);
+        var centeredSpectrum = node.GetBool("centeredSpectrum", true);
+        var emitSpectrum = node.GetBool("emitSpectrum", true);
+        var dataDomain = node.GetString("dataDomain", "real").Trim().ToLowerInvariant();
+        var detrendMode = node.GetString("detrendMode", "none").Trim().ToLowerInvariant();
+        if (detrendMode is not ("none" or "mean" or "hannwindow"))
+            throw new InvalidOperationException("image.fftFilter detrendMode must be none, mean or hannWindow.");
+        var antiWrapMarginPx = node.GetInt("antiWrapMarginPx", 0);
+        if (antiWrapMarginPx is < 0 or > 512)
+            throw new InvalidOperationException("image.fftFilter antiWrapMarginPx must be within 0..512.");
+
+        return new FrequencyFilterAlgorithms.Options(
+            filter, wavelengthMinPx, wavelengthMaxPx, directionDeg, directionWidthDeg,
+            maskBlurPx, node.GetBool("keepDc", true), outputMode, maxPixels,
+            centeredSpectrum, emitSpectrum, dataDomain == "complex", detrendMode, antiWrapMarginPx);
     }
 }

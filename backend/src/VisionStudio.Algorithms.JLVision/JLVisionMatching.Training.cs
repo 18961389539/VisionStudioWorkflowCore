@@ -126,7 +126,9 @@ internal static partial class JLVisionMatching
         var scaleYMin = anisotropicScale ? 1 - scaleToleranceY : scaleMin;
         var scaleYMax = anisotropicScale ? 1 + scaleToleranceY : scaleMax;
         var scaleStep = Math.Clamp(node.GetDouble("scaleStepPercent", 1), .1, 10) / 100d;
-        var ignorePolarity = node.GetBool("ignorePolarity", false);
+        var polarityMode = ResolveShapePolarityMode(node);
+        var ignorePolarity = polarityMode == "bidirectional";
+        var negativePolarity = polarityMode == "negative";
         var minContrast = Math.Clamp(node.GetInt("minContrast", 5), 1, 255);
         MatchingAutoTuneRecommendation? autoTune = null;
         if (MatchingAutoTune.IsAutoEnabled(node))
@@ -139,7 +141,9 @@ internal static partial class JLVisionMatching
         var clutterContrast = Math.Clamp(node.GetInt("clutterContrast", minContrast), 1, 255);
         if (clutterRoi is not null && clutterContrast < minContrast)
             throw new InvalidOperationException("Clutter Contrast must be at least the Minimum Feature Contrast used to train the model.");
-        using var sourceImage = JLVisionImages.FromMat(crop);
+        using var invertedCrop = negativePolarity ? new Mat() : null;
+        if (invertedCrop is not null) Cv2.BitwiseNot(crop, invertedCrop);
+        using var sourceImage = JLVisionImages.FromMat(negativePolarity ? invertedCrop! : crop);
         using var maskImage = JLVisionImages.FromMat(roiMask);
         using var trainingRegion = maskImage.Threshold(1d, 255d);
         using var image = sourceImage.ReduceDomain(trainingRegion);
@@ -224,7 +228,7 @@ internal static partial class JLVisionMatching
                 ["trainingScaleXMin"] = scaleXMin, ["trainingScaleXMax"] = scaleXMax,
                 ["trainingScaleYMin"] = scaleYMin, ["trainingScaleYMax"] = scaleYMax,
                 ["trainingScaleToleranceXPercent"] = scaleToleranceX * 100, ["trainingScaleToleranceYPercent"] = scaleToleranceY * 100,
-                ["trainingIgnorePolarity"] = ignorePolarity, ["trainingMinContrast"] = minContrast,
+                ["trainingIgnorePolarity"] = ignorePolarity, ["trainingPolarityMode"] = polarityMode, ["trainingMinContrast"] = minContrast,
                 ["trainingClutterEnabled"] = clutterRoi is not null, ["trainingClutterContrast"] = clutterRoi is not null ? clutterContrast : null,
                 ["trainingAutoTune"] = autoTune is null ? null : new Dictionary<string, object?>
                 {

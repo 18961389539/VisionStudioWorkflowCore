@@ -1,3 +1,4 @@
+using System.Text.Json;
 using VisionStudio.Algorithms;
 using VisionStudio.Abstractions;
 
@@ -6,58 +7,223 @@ namespace VisionStudio.Engine.Nodes;
 public sealed class PointLineDistanceNode : IVisionNodeExecutor
 {
     public string Type => "measure.pointLineDistance";
+
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-var point = context.Require<VisionPoint2D>("point"); var line = context.Require<VisionLine2D>("line");
-        if (new[] { point.X, point.Y, line.Start.X, line.Start.Y, line.End.X, line.End.Y }.Any(v => !double.IsFinite(v)))
-            throw new InvalidOperationException("Point and line coordinates must be finite.");
-        var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y;
-        var length = MeasurementMath.Hypot(dx, dy);
-        if (!double.IsFinite(length) || length < 1e-9) throw new InvalidOperationException("距离计算要求有限、非零长度的直线。");
-        var ux = dx / length; var uy = dy / length;
-        var rawT = ((point.X - line.Start.X) * ux + (point.Y - line.Start.Y) * uy) / length;
+
         var segment = node.GetBool("segment", false);
-        var t = segment ? Math.Clamp(rawT, 0, 1) : rawT;
-        var closest = new VisionPoint2D(line.Start.X + t * dx, line.Start.Y + t * dy);
-        var projected = new VisionPoint2D(line.Start.X + rawT * dx, line.Start.Y + rawT * dy);
-        var distance = MeasurementMath.Hypot(point.X - closest.X, point.Y - closest.Y);
-        // 端点容差与 withinSegment 共用同一常量，避免“投影刚好在端点内”与 clamped 判定互相矛盾。
-        const double endpointTolerance = 1e-9;
-        var within = rawT >= -endpointTolerance && rawT <= 1 + endpointTolerance;
-        var signed = (point.X - line.Start.X) * uy - (point.Y - line.Start.Y) * ux;
-        if (new[] { distance, closest.X, closest.Y, projected.X, projected.Y, rawT, signed }.Any(v => !double.IsFinite(v)))
-            throw new InvalidOperationException("点线距离计算超出有限数值范围，请检查坐标单位和幅值。");
-        var clamped = Math.Abs(t - rawT) > endpointTolerance;
-        // segment=false 时不做截断，rawT 越界仍按无限直线量测，clampReason 显式说明未截断。
-        var clampReason = !segment ? "not-clamped"
-            : rawT < -endpointTolerance ? "clamped-to-start"
-            : rawT > 1 + endpointTolerance ? "clamped-to-end"
-            : "none";
-        var endpointDistance = Math.Min(MeasurementMath.Hypot(point.X - line.Start.X, point.Y - line.Start.Y),
-            MeasurementMath.Hypot(point.X - line.End.X, point.Y - line.End.Y));
         var maxDistance = node.GetDouble("maxDistance", 0);
         if (!double.IsFinite(maxDistance) || maxDistance < 0)
             throw new InvalidOperationException("measure.pointLineDistance maxDistance must be finite and >= 0 (0 disables the gate).");
         var requireWithinSegment = node.GetBool("requireWithinSegment", false);
-        // 单位/坐标系标签必须随距离一起传播：px 距离若被下游标定流程当毫米使用会静默放大 1/像素尺寸。
-        var sourceFrame = CoordinateValidation.RequireFrame(node.GetString("sourceFrame", "image"), "sourceFrame");
-        var sourceUnit = CoordinateValidation.RequirePixelOrMechanicalUnit(node.GetString("sourceUnit", "px"), "sourceUnit");
-        if (!VisionCoordinateConventions.IsPixelUnit(sourceUnit))
-            throw new InvalidOperationException(
-                "measure.pointLineDistance.physicalUnitRequiresProvenance: Point2D and Line2D carry no frame/unit provenance, so sourceUnit cannot promote pixel coordinates to a physical unit. Transform geometry with coordinate.transformPoint / coordinate.transformLine first.");
         var pixelUnitPolicy = (node.GetString("pixelUnitPolicy", "reject") ?? "reject").Trim().ToLowerInvariant();
         if (pixelUnitPolicy is not ("warn" or "reject"))
             throw new InvalidOperationException("measure.pointLineDistance pixelUnitPolicy must be reject or warn.");
-        var pixelUnitUncalibrated = VisionCoordinateConventions.IsPixelUnit(sourceUnit)
+        var targetUnitRaw = (node.GetString("targetUnit", "") ?? "").Trim();
+        if (targetUnitRaw.Length > 0)
+            CoordinateValidation.RequirePixelOrMechanicalUnit(targetUnitRaw, "targetUnit");
+        var pixelSize = node.GetDouble("pixelSize", 0);
+        if (!double.IsFinite(pixelSize) || pixelSize < 0)
+            throw new InvalidOperationException("measure.pointLineDistance pixelSize must be finite and >= 0 (required when converting px to a physical targetUnit).");
+        var allowUnprovenancedUnits = node.GetBool("allowUnprovenancedUnits", false);
+        var signedNormalJson = node.GetString("signedNormalJson", "") ?? "";
+
+        var hasPoint2D = context.TryGetValue("point", out var pointValue);
+        var hasLine2D = context.TryGetValue("line", out var lineValue);
+        var hasPoint3D = context.TryGetValue("point3D", out var point3DValue);
+        var hasLine3D = context.TryGetValue("line3D", out var line3DValue);
+        var is3D = hasPoint3D || hasLine3D;
+        if (is3D && (hasPoint2D || hasLine2D))
+            throw new InvalidOperationException("measure.pointLineDistance accepts either 2D point+line or 3D point3D+line3D, not both.");
+        if (is3D)
+        {
+            if (!hasPoint3D || !hasLine3D)
+                throw new InvalidOperationException("measure.pointLineDistance 3D mode requires both point3D (CoordinatePoint3D) and line3D (CoordinateLine3D).");
+        }
+        else
+        {
+            if (!hasPoint2D || !hasLine2D)
+                throw new InvalidOperationException("measure.pointLineDistance requires both point and line inputs (or point3D and line3D for 3D).");
+        }
+
+        var dimension = is3D ? "3D" : "2D";
+        var metadataSource = is3D ? "coordinateTypes" : "parameters";
+        string sourceFrame, sourceUnit, resultUnit;
+        string pointFrame, lineFrame, pointUnit, lineUnit, lineEndUnit;
+        var frameConsistent = true;
+        var lineEndpointsCompatible = true;
+        var pointValid = true;
+        var lineValid = true;
+
+        double pointX, pointY, pointZ;
+        double lineStartX, lineStartY, lineStartZ;
+        double lineEndX, lineEndY, lineEndZ;
+        double dx, dy, dz, lineLengthSource;
+
+        VisionPoint2D point2D = default, lineStart2D = default, lineEnd2D = default;
+        if (is3D)
+        {
+            var rawPoint = point3DValue.Require<VisionCoordinatePoint3D>("point3D");
+            var rawLine = line3DValue.Require<VisionCoordinateLine3D>("line3D");
+            var pointCoord = CoordinateValidation.RequireFinitePoint3D(rawPoint, "point3D");
+            var lineStartCoord = CoordinateValidation.RequireFinitePoint3D(rawLine.Start, "line3D.start");
+            var lineEndCoord = CoordinateValidation.RequireFinitePoint3D(rawLine.End, "line3D.end");
+            var physicalUnits = new[] { "mm", "cm", "m", "um", "in" };
+            CoordinateValidation.RequireUnit(pointCoord.Unit, "point3D.unit", physicalUnits);
+            CoordinateValidation.RequireUnit(lineStartCoord.Unit, "line3D.start.unit", physicalUnits);
+            CoordinateValidation.RequireUnit(lineEndCoord.Unit, "line3D.end.unit", physicalUnits);
+            pointFrame = CoordinateValidation.RequireFrame(pointCoord.Frame, "point3D.frame");
+            lineFrame = CoordinateValidation.RequireFrame(lineStartCoord.Frame, "line3D.start.frame");
+            var lineEndFrame = CoordinateValidation.RequireFrame(lineEndCoord.Frame, "line3D.end.frame");
+            frameConsistent = string.Equals(pointFrame, lineFrame, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(lineFrame, lineEndFrame, StringComparison.OrdinalIgnoreCase);
+            if (!frameConsistent)
+                throw new InvalidOperationException(
+                    $"measure.pointLineDistance.frameMismatch: point3D frame '{pointFrame}', line3D start frame '{lineFrame}' and end frame '{lineEndFrame}' must match.");
+            lineEndpointsCompatible = rawLine.EndpointsCompatible;
+            pointValid = pointCoord.Valid;
+            lineValid = lineStartCoord.Valid && lineEndCoord.Valid;
+            sourceFrame = pointFrame;
+            sourceUnit = lineStartCoord.Unit;
+            pointUnit = pointCoord.Unit;
+            lineUnit = lineStartCoord.Unit;
+            lineEndUnit = lineEndCoord.Unit;
+            resultUnit = targetUnitRaw.Length > 0 ? targetUnitRaw : sourceUnit;
+            if (VisionCoordinateConventions.IsPixelUnit(resultUnit))
+                throw new InvalidOperationException("measure.pointLineDistance.targetUnit: 3D coordinate inputs cannot be converted to pixel targetUnit.");
+            var pointToSource = LinearUnitFactor(pointCoord.Unit, sourceUnit, "point3D.unit", "line3D.start.unit");
+            var endToSource = LinearUnitFactor(lineEndCoord.Unit, sourceUnit, "line3D.end.unit", "line3D.start.unit");
+            pointX = pointCoord.X * pointToSource; pointY = pointCoord.Y * pointToSource; pointZ = pointCoord.Z * pointToSource;
+            lineStartX = lineStartCoord.X; lineStartY = lineStartCoord.Y; lineStartZ = lineStartCoord.Z;
+            lineEndX = lineEndCoord.X * endToSource; lineEndY = lineEndCoord.Y * endToSource; lineEndZ = lineEndCoord.Z * endToSource;
+            dx = lineEndX - lineStartX; dy = lineEndY - lineStartY; dz = lineEndZ - lineStartZ;
+            lineLengthSource = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+        else
+        {
+            point2D = pointValue.Require<VisionPoint2D>("point");
+            var line2D = lineValue.Require<VisionLine2D>("line");
+            lineStart2D = line2D.Start; lineEnd2D = line2D.End;
+            if (new[] { point2D.X, point2D.Y, lineStart2D.X, lineStart2D.Y, lineEnd2D.X, lineEnd2D.Y }.Any(value => !double.IsFinite(value)))
+                throw new InvalidOperationException("Point and line coordinates must be finite.");
+            sourceFrame = CoordinateValidation.RequireFrame(node.GetString("sourceFrame", "image"), "sourceFrame");
+            sourceUnit = CoordinateValidation.RequirePixelOrMechanicalUnit(node.GetString("sourceUnit", "px"), "sourceUnit");
+            if (!VisionCoordinateConventions.IsPixelUnit(sourceUnit) && !allowUnprovenancedUnits)
+                throw new InvalidOperationException(
+                    "measure.pointLineDistance.physicalUnitRequiresProvenance: Point2D and Line2D carry no frame/unit provenance, so sourceUnit cannot promote pixel coordinates to a physical unit. Transform geometry with coordinate.transformPoint / coordinate.transformLine first.");
+            resultUnit = targetUnitRaw.Length > 0 ? targetUnitRaw : sourceUnit;
+            pointFrame = sourceFrame; lineFrame = sourceFrame; pointUnit = sourceUnit; lineUnit = sourceUnit; lineEndUnit = sourceUnit;
+            pointX = point2D.X; pointY = point2D.Y; pointZ = 0;
+            lineStartX = lineStart2D.X; lineStartY = lineStart2D.Y; lineStartZ = 0;
+            lineEndX = lineEnd2D.X; lineEndY = lineEnd2D.Y; lineEndZ = 0;
+            dx = lineEndX - lineStartX; dy = lineEndY - lineStartY; dz = 0;
+            lineLengthSource = MeasurementMath.Hypot(dx, dy);
+        }
+
+        if (!double.IsFinite(lineLengthSource) || lineLengthSource < 1e-9)
+            throw new InvalidOperationException("距离计算要求有限、非零长度的直线。");
+        var ux = dx / lineLengthSource; var uy = dy / lineLengthSource; var uz = is3D ? dz / lineLengthSource : 0;
+        var rawT = ((pointX - lineStartX) * ux + (pointY - lineStartY) * uy + (pointZ - lineStartZ) * uz) / lineLengthSource;
+        var t = segment ? Math.Clamp(rawT, 0, 1) : rawT;
+        var closestX = lineStartX + t * dx; var closestY = lineStartY + t * dy; var closestZ = lineStartZ + t * dz;
+        var projectedX = lineStartX + rawT * dx; var projectedY = lineStartY + rawT * dy; var projectedZ = lineStartZ + rawT * dz;
+        var vectorX = pointX - closestX; var vectorY = pointY - closestY; var vectorZ = pointZ - closestZ;
+        var distanceSource = Math.Sqrt(vectorX * vectorX + vectorY * vectorY + vectorZ * vectorZ);
+        var projectedVectorX = pointX - projectedX; var projectedVectorY = pointY - projectedY; var projectedVectorZ = pointZ - projectedZ;
+        var lineDistanceSource = Math.Sqrt(projectedVectorX * projectedVectorX + projectedVectorY * projectedVectorY + projectedVectorZ * projectedVectorZ);
+
+        const double endpointTolerance = 1e-9;
+        var within = rawT >= -endpointTolerance && rawT <= 1 + endpointTolerance;
+        var clamped = Math.Abs(t - rawT) > endpointTolerance;
+        var clampReason = !segment ? "not-clamped"
+            : rawT < -endpointTolerance ? "clamped-to-start"
+            : rawT > 1 + endpointTolerance ? "clamped-to-end"
+            : "none";
+        var startDistance = Math.Sqrt(Math.Pow(pointX - lineStartX, 2) + Math.Pow(pointY - lineStartY, 2) + Math.Pow(pointZ - lineStartZ, 2));
+        var endDistance = Math.Sqrt(Math.Pow(pointX - lineEndX, 2) + Math.Pow(pointY - lineEndY, 2) + Math.Pow(pointZ - lineEndZ, 2));
+        var endpointDistanceSource = Math.Min(startDistance, endDistance);
+
+        // 距离方向：由最近点指向被测点（distanceVector）及其单位方向。
+        var directionDefined = distanceSource > 1e-12;
+        var distanceDirectionX = directionDefined ? vectorX / distanceSource : 0;
+        var distanceDirectionY = directionDefined ? vectorY / distanceSource : 0;
+        var distanceDirectionZ = directionDefined ? vectorZ / distanceSource : 0;
+        var distanceDirectionPolarDeg = directionDefined ? Math.Atan2(distanceDirectionY, distanceDirectionX) * 180 / Math.PI : 0;
+
+        double signedDistanceSource;
+        double signedNormalX = 0, signedNormalY = 0, signedNormalZ = 0;
+        bool signedDistanceDefined = true;
+        string signedConvention;
+        if (is3D)
+        {
+            var requestedNormal = ParseNormalVector(signedNormalJson);
+            if (requestedNormal is null)
+            {
+                signedDistanceSource = lineDistanceSource;
+                signedDistanceDefined = false;
+                signedConvention = "3DUnsignedWithoutNormal";
+            }
+            else
+            {
+                var normal = requestedNormal.Value;
+                var dotAlong = normal.X * ux + normal.Y * uy + normal.Z * uz;
+                var perpendicularX = normal.X - dotAlong * ux;
+                var perpendicularY = normal.Y - dotAlong * uy;
+                var perpendicularZ = normal.Z - dotAlong * uz;
+                var perpendicularLength = Math.Sqrt(perpendicularX * perpendicularX + perpendicularY * perpendicularY + perpendicularZ * perpendicularZ);
+                if (!double.IsFinite(perpendicularLength) || perpendicularLength < 1e-12)
+                    throw new InvalidOperationException("measure.pointLineDistance signedNormalJson must not be parallel to the line in 3D.");
+                signedNormalX = perpendicularX / perpendicularLength;
+                signedNormalY = perpendicularY / perpendicularLength;
+                signedNormalZ = perpendicularZ / perpendicularLength;
+                signedDistanceSource = projectedVectorX * signedNormalX + projectedVectorY * signedNormalY + projectedVectorZ * signedNormalZ;
+                signedConvention = "3DRequestedNormalProjectedPerpendicularToLine";
+            }
+        }
+        else
+        {
+            signedNormalX = uy; signedNormalY = -ux; signedNormalZ = 0;
+            signedDistanceSource = (pointX - lineStartX) * signedNormalX + (pointY - lineStartY) * signedNormalY;
+            signedConvention = "StartToEndLeftNormalImageYDown";
+        }
+
+        // 单位转换：2D px->physical 需要 pixelSize；physical->physical 使用标准换算；3D 只做物理单位换算。
+        var conversionFactor = is3D
+            ? LinearUnitFactor(sourceUnit, resultUnit, "line3D.start.unit", "targetUnit")
+            : PixelOrLinearUnitFactor(sourceUnit, resultUnit, pixelSize);
+        var unitConverted = Math.Abs(conversionFactor - 1) > 1e-15
+            || (is3D && (!string.Equals(pointUnit, sourceUnit, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(lineEndUnit, sourceUnit, StringComparison.OrdinalIgnoreCase)));
+        var distance = distanceSource * conversionFactor;
+        var lineDistance = lineDistanceSource * conversionFactor;
+        var signedDistance = signedDistanceSource * conversionFactor;
+        var endpointDistance = endpointDistanceSource * conversionFactor;
+        var lineLength = lineLengthSource * conversionFactor;
+        var closestOutX = closestX * conversionFactor; var closestOutY = closestY * conversionFactor; var closestOutZ = closestZ * conversionFactor;
+        var projectedOutX = projectedX * conversionFactor; var projectedOutY = projectedY * conversionFactor; var projectedOutZ = projectedZ * conversionFactor;
+        var closestPoint2D = new VisionPoint2D(closestOutX, closestOutY);
+        var projectedPoint2D = new VisionPoint2D(projectedOutX, projectedOutY);
+        var closestPoint3D = new VisionCoordinatePoint3D(closestOutX, closestOutY, closestOutZ, sourceFrame, resultUnit,
+            is3D ? point3DValue.Require<VisionCoordinatePoint3D>("point3D").Timestamp : null, pointValid && lineValid);
+        var projectedPoint3D = new VisionCoordinatePoint3D(projectedOutX, projectedOutY, projectedOutZ, sourceFrame, resultUnit,
+            is3D ? point3DValue.Require<VisionCoordinatePoint3D>("point3D").Timestamp : null, pointValid && lineValid);
+
+        if (new[] { distance, closestOutX, closestOutY, closestOutZ, projectedOutX, projectedOutY, rawT, signedDistance }.Any(value => !double.IsFinite(value)))
+            throw new InvalidOperationException("点线距离计算超出有限数值范围，请检查坐标单位和幅值。");
+
+        // 既有像素/机械单位策略只针对 2D 无溯源点线；3D 坐标自带 frame/unit。
+        var unitCalibrated = !VisionCoordinateConventions.IsPixelUnit(sourceUnit);
+        var pixelUnitUncalibrated = !is3D && VisionCoordinateConventions.IsPixelUnit(sourceUnit)
             && !VisionCoordinateConventions.IsKnownImageFrameName(sourceFrame);
         if (pixelUnitUncalibrated && pixelUnitPolicy == "reject")
             throw new InvalidOperationException(
                 $"measure.pointLineDistance pixelUnitPolicy=reject: sourceUnit=px cannot be used in frame '{sourceFrame}'; calibrate to a physical unit before assigning a world/robot frame.");
         var warningCount = pixelUnitUncalibrated && pixelUnitPolicy == "warn" ? 1 : 0;
+
         var gateEnabled = maxDistance > 0 || requireWithinSegment;
         var segmentPassed = !requireWithinSegment || within;
         var distancePassed = maxDistance <= 0 || distance <= maxDistance + 1e-9;
@@ -65,73 +231,192 @@ var point = context.Require<VisionPoint2D>("point"); var line = context.Require<
         var reason = !segmentPassed ? "outside-segment" : !distancePassed ? "distance-exceeded" : gateEnabled ? "ok" : "not-evaluated";
         var evaluationState = !gateEnabled ? "not-evaluated" : withinTolerance ? "pass" : "fail";
         var referenceKind = segment ? "segment" : "infinite-line";
-        const string signedConvention = "StartToEndLeftNormalImageYDown";
         var diag = CoordinateValidation.Diagnostics(Type,
-            ("distance", distance), ("referenceKind", referenceKind), ("distanceTo", segment ? "segment" : "line"), ("signedDistance", signed),
-            ("signedDistanceTo", "infiniteLine"), ("endpointDistance", endpointDistance), ("rawProjectionT", rawT), ("projectionT", t),
-            ("projectionClamped", clamped), ("clampReason", clampReason), ("withinSegment", within),
+            ("distance", distance), ("distanceSourceUnit", distanceSource), ("dimension", dimension),
+            ("referenceKind", referenceKind), ("distanceTo", segment ? "segment" : "line"), ("signedDistance", signedDistance),
+            ("signedDistanceDefined", signedDistanceDefined), ("signedDistanceTo", "infiniteLine"),
+            ("lineDistance", lineDistance), ("endpointDistance", endpointDistance), ("lineLength", lineLength),
+            ("closestPointX", closestOutX), ("closestPointY", closestOutY), ("closestPointZ", closestOutZ),
+            ("projectedPointX", projectedOutX), ("projectedPointY", projectedOutY), ("projectedPointZ", projectedOutZ),
+            ("rawProjectionT", rawT), ("projectionT", t), ("projectionRatio", t), ("projectionClamped", clamped),
+            ("clampReason", clampReason), ("withinSegment", within),
+            ("distanceDirectionDefined", directionDefined), ("distanceDirectionX", distanceDirectionX),
+            ("distanceDirectionY", distanceDirectionY), ("distanceDirectionZ", distanceDirectionZ),
+            ("distanceDirectionPolarDeg", distanceDirectionPolarDeg),
+            ("signedNormalX", signedNormalX), ("signedNormalY", signedNormalY), ("signedNormalZ", signedNormalZ),
             ("maxDistance", maxDistance), ("requireWithinSegment", requireWithinSegment),
-            ("sourceFrame", sourceFrame), ("sourceUnit", sourceUnit), ("unitCalibrated", !string.Equals(sourceUnit, "px", StringComparison.OrdinalIgnoreCase)),
+            ("sourceFrame", sourceFrame), ("lineFrame", lineFrame), ("pointFrame", pointFrame), ("resultFrame", sourceFrame),
+            ("sourceUnit", sourceUnit), ("pointUnit", pointUnit), ("lineUnit", lineUnit), ("lineEndUnit", lineEndUnit), ("resultUnit", resultUnit),
+            ("targetUnit", resultUnit), ("unitConverted", unitConverted), ("unitConversionFactor", conversionFactor),
+            ("unitCalibrated", unitCalibrated), ("coordinateMetadataSource", metadataSource),
+            ("frameConsistent", frameConsistent), ("lineEndpointsCompatible", lineEndpointsCompatible),
+            ("pointValid", pointValid), ("lineValid", lineValid),
             ("pixelUnitPolicy", pixelUnitPolicy), ("pixelUnitUncalibrated", pixelUnitUncalibrated), ("warningCount", warningCount),
-            ("signedConvention", signedConvention),
-            ("withinTolerance", withinTolerance), ("reason", reason), ("evaluationState", evaluationState));
+            ("signedConvention", signedConvention), ("withinTolerance", withinTolerance), ("reason", reason),
+            ("evaluationState", evaluationState));
+
         var outputs = new Dictionary<string, VisionValue> {
-            ["distance"] = VisionValue.Double(distance), ["closestPoint"] = VisionValue.Point(closest), ["projectedPoint"] = VisionValue.Point(projected),
+            ["distance"] = VisionValue.Double(distance), ["closestPoint"] = VisionValue.Point(closestPoint2D),
+            ["projectedPoint"] = VisionValue.Point(projectedPoint2D),
+            ["closestPoint3D"] = VisionValue.CoordinatePoint3D(closestPoint3D),
+            ["projectedPoint3D"] = VisionValue.CoordinatePoint3D(projectedPoint3D),
+            ["closestPointX"] = VisionValue.Double(closestOutX), ["closestPointY"] = VisionValue.Double(closestOutY),
+            ["closestPointZ"] = VisionValue.Double(closestOutZ),
+            ["projectedPointX"] = VisionValue.Double(projectedOutX), ["projectedPointY"] = VisionValue.Double(projectedOutY),
+            ["projectedPointZ"] = VisionValue.Double(projectedOutZ),
             // signedDistance/lineDistance 始终是无限直线垂距；segment 只在投影落在线段内时才有定义。
-            ["signedDistance"] = VisionValue.Double(signed), ["lineDistance"] = VisionValue.Double(Math.Abs(signed)),
+            ["signedDistance"] = VisionValue.Double(signedDistance), ["lineDistance"] = VisionValue.Double(lineDistance),
+            ["signedDistanceDefined"] = VisionValue.Boolean(signedDistanceDefined),
             ["signedConvention"] = VisionValue.String(signedConvention),
+            ["signedNormalX"] = VisionValue.Double(signedNormalX), ["signedNormalY"] = VisionValue.Double(signedNormalY),
+            ["signedNormalZ"] = VisionValue.Double(signedNormalZ),
             ["referenceKind"] = VisionValue.String(referenceKind), ["endpointDistance"] = VisionValue.Double(endpointDistance),
-            ["projectionT"] = VisionValue.Double(t),
-            ["rawProjectionT"] = VisionValue.Double(rawT), ["projectionClamped"] = VisionValue.Boolean(clamped), ["clampReason"] = VisionValue.String(clampReason),
-            ["withinSegment"] = VisionValue.Boolean(within),
-            ["sourceFrame"] = VisionValue.String(sourceFrame), ["sourceUnit"] = VisionValue.String(sourceUnit),
-            ["unitCalibrated"] = VisionValue.Boolean(!string.Equals(sourceUnit, "px", StringComparison.OrdinalIgnoreCase)),
+            ["lineLength"] = VisionValue.Double(lineLength),
+            ["projectionT"] = VisionValue.Double(t), ["projectionRatio"] = VisionValue.Double(t),
+            ["rawProjectionT"] = VisionValue.Double(rawT), ["projectionClamped"] = VisionValue.Boolean(clamped),
+            ["clampReason"] = VisionValue.String(clampReason), ["withinSegment"] = VisionValue.Boolean(within),
+            ["distanceVectorX"] = VisionValue.Double(vectorX * conversionFactor),
+            ["distanceVectorY"] = VisionValue.Double(vectorY * conversionFactor),
+            ["distanceVectorZ"] = VisionValue.Double(vectorZ * conversionFactor),
+            ["distanceDirectionDefined"] = VisionValue.Boolean(directionDefined),
+            ["distanceDirectionX"] = VisionValue.Double(distanceDirectionX),
+            ["distanceDirectionY"] = VisionValue.Double(distanceDirectionY),
+            ["distanceDirectionZ"] = VisionValue.Double(distanceDirectionZ),
+            ["distanceDirectionPolarDeg"] = VisionValue.Double(distanceDirectionPolarDeg),
+            ["dimension"] = VisionValue.String(dimension),
+            ["sourceFrame"] = VisionValue.String(sourceFrame), ["lineFrame"] = VisionValue.String(lineFrame),
+            ["pointFrame"] = VisionValue.String(pointFrame), ["resultFrame"] = VisionValue.String(sourceFrame),
+            ["sourceUnit"] = VisionValue.String(sourceUnit), ["pointUnit"] = VisionValue.String(pointUnit),
+            ["lineUnit"] = VisionValue.String(lineUnit), ["lineEndUnit"] = VisionValue.String(lineEndUnit), ["resultUnit"] = VisionValue.String(resultUnit),
+            ["targetUnit"] = VisionValue.String(resultUnit), ["unit"] = VisionValue.String(resultUnit),
+            ["unitConverted"] = VisionValue.Boolean(unitConverted), ["unitConversionFactor"] = VisionValue.Double(conversionFactor),
+            ["unitCalibrated"] = VisionValue.Boolean(unitCalibrated),
+            ["coordinateMetadataSource"] = VisionValue.String(metadataSource),
+            ["frameConsistent"] = VisionValue.Boolean(frameConsistent), ["lineEndpointsCompatible"] = VisionValue.Boolean(lineEndpointsCompatible),
+            ["pointValid"] = VisionValue.Boolean(pointValid), ["lineValid"] = VisionValue.Boolean(lineValid),
             ["warningCount"] = VisionValue.Integer(warningCount),
             ["withinTolerance"] = VisionValue.Boolean(withinTolerance), ["reason"] = VisionValue.String(reason),
-            ["evaluationState"] = VisionValue.String(evaluationState),
-            ["diagnostics"] = VisionValue.String(diag) };
-        if (segment && within) outputs["signedSegmentDistance"] = VisionValue.Double(signed);
-        var overlays = new List<VisionOverlay>
+            ["evaluationState"] = VisionValue.String(evaluationState), ["diagnostics"] = VisionValue.String(diag) };
+        if (unitConverted)
         {
-            new("line-reference", VisionOverlayType.Line, X: line.Start.X, Y: line.Start.Y, X2: line.End.X, Y2: line.End.Y, Stroke: "#1677ff", StrokeWidth: 1.5),
-            new("line-start", VisionOverlayType.Point, X: line.Start.X, Y: line.Start.Y, Stroke: "#1677ff"),
-            new("line-end", VisionOverlayType.Point, X: line.End.X, Y: line.End.Y, Stroke: "#1677ff"),
-            new("point-line-distance", VisionOverlayType.Line, X: point.X, Y: point.Y, X2: closest.X, Y2: closest.Y, Stroke: "#722ed1", StrokeWidth: 2, Label: "closest"),
-        };
-        // projectedPoint 是无限直线上的垂足；segment 截断时与 closestPoint 分开绘制，避免把端点距离误看成垂距。
-        if (MeasurementMath.Hypot(projected.X - closest.X, projected.Y - closest.Y) > endpointTolerance)
-            overlays.Add(new VisionOverlay("point-line-projection", VisionOverlayType.Line, X: point.X, Y: point.Y, X2: projected.X, Y2: projected.Y, Stroke: "#8c8c8c", StrokeWidth: 1, Label: "projection"));
+            outputs["distanceInSourceUnit"] = VisionValue.Double(distanceSource);
+            outputs["signedDistanceInSourceUnit"] = VisionValue.Double(signedDistanceSource);
+        }
+        if (segment && within && signedDistanceDefined) outputs["signedSegmentDistance"] = VisionValue.Double(signedDistance);
+
+        var overlays = new List<VisionOverlay>();
+        if (!is3D)
+        {
+            overlays.Add(new VisionOverlay("line-reference", VisionOverlayType.Line, X: lineStart2D.X, Y: lineStart2D.Y, X2: lineEnd2D.X, Y2: lineEnd2D.Y, Stroke: "#1677ff", StrokeWidth: 1.5));
+            overlays.Add(new VisionOverlay("line-start", VisionOverlayType.Point, X: lineStart2D.X, Y: lineStart2D.Y, Stroke: "#1677ff"));
+            overlays.Add(new VisionOverlay("line-end", VisionOverlayType.Point, X: lineEnd2D.X, Y: lineEnd2D.Y, Stroke: "#1677ff"));
+            overlays.Add(new VisionOverlay("point-line-distance", VisionOverlayType.Line, X: point2D.X, Y: point2D.Y, X2: closestX, Y2: closestY, Stroke: "#722ed1", StrokeWidth: 2, Label: "closest"));
+            if (MeasurementMath.Hypot(projectedOutX - closestOutX, projectedOutY - closestOutY) > endpointTolerance)
+                overlays.Add(new VisionOverlay("point-line-projection", VisionOverlayType.Line, X: point2D.X, Y: point2D.Y, X2: projectedX, Y2: projectedY, Stroke: "#8c8c8c", StrokeWidth: 1, Label: "projection"));
+        }
         return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?> {
-            ["distance"] = distance, ["segment"] = segment, ["referenceKind"] = referenceKind,
-            ["signedConvention"] = signedConvention,
-            ["signedDistanceMeaning"] = "到无限直线的有向垂距", ["endpointDistance"] = endpointDistance,
-            ["clampReason"] = clampReason,
+            ["distance"] = distance, ["signedDistance"] = signedDistance, ["lineDistance"] = lineDistance,
+            ["dimension"] = dimension, ["segment"] = segment, ["referenceKind"] = referenceKind,
+            ["signedConvention"] = signedConvention, ["signedDistanceMeaning"] = signedDistanceDefined ? "到无限直线的有向垂距" : "3D未提供法向，signedDistance等于无符号垂距",
+            ["endpointDistance"] = endpointDistance, ["clampReason"] = clampReason,
+            ["projectionT"] = t, ["rawProjectionT"] = rawT,
+            ["distanceDirectionX"] = distanceDirectionX, ["distanceDirectionY"] = distanceDirectionY,
+            ["distanceDirectionZ"] = distanceDirectionZ, ["distanceDirectionPolarDeg"] = distanceDirectionPolarDeg,
+            ["sourceFrame"] = sourceFrame, ["resultFrame"] = sourceFrame,
+            ["sourceUnit"] = sourceUnit, ["pointUnit"] = pointUnit, ["lineUnit"] = lineUnit, ["lineEndUnit"] = lineEndUnit,
+            ["resultUnit"] = resultUnit, ["unitConverted"] = unitConverted,
+            ["unitConversionFactor"] = conversionFactor, ["coordinateMetadataSource"] = metadataSource,
+            ["pointFrame"] = pointFrame, ["lineFrame"] = lineFrame, ["frameConsistent"] = frameConsistent,
             ["withinTolerance"] = withinTolerance, ["reason"] = reason, ["evaluationState"] = evaluationState,
             ["diagnostics"] = diag },
             overlays));
     }
+
+    private readonly record struct Normal3D(double X, double Y, double Z);
+
+    private static Normal3D? ParseNormalVector(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array || document.RootElement.GetArrayLength() != 3)
+                throw new InvalidOperationException("measure.pointLineDistance signedNormalJson must be a JSON array [nx,ny,nz].");
+            var x = document.RootElement[0].GetDouble();
+            var y = document.RootElement[1].GetDouble();
+            var z = document.RootElement[2].GetDouble();
+            if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z)
+                || Math.Sqrt(x * x + y * y + z * z) < 1e-12)
+                throw new InvalidOperationException("measure.pointLineDistance signedNormalJson must be finite and non-zero.");
+            return new Normal3D(x, y, z);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"measure.pointLineDistance signedNormalJson is not valid JSON: {ex.Message}");
+        }
+    }
+
+    private static double LinearUnitFactor(string fromUnit, string toUnit, string fromLabel, string toLabel)
+    {
+        var from = fromUnit.Trim().ToLowerInvariant();
+        var to = toUnit.Trim().ToLowerInvariant();
+        if (from == to) return 1d;
+        var meters = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["um"] = 1e-6, ["mm"] = 1e-3, ["cm"] = 1e-2, ["m"] = 1d, ["in"] = 0.0254d
+        };
+        if (!meters.ContainsKey(from) || !meters.ContainsKey(to))
+            throw new InvalidOperationException($"measure.pointLineDistance {fromLabel}/{toLabel}: unsupported unit conversion '{fromUnit}' -> '{toUnit}' (supported: um, mm, cm, m, in).");
+        return meters[from] / meters[to];
+    }
+
+    private static double PixelOrLinearUnitFactor(string fromUnit, string toUnit, double pixelSize)
+    {
+        var from = fromUnit.Trim().ToLowerInvariant();
+        var to = toUnit.Trim().ToLowerInvariant();
+        if (from == to) return 1d;
+        if (from == "px")
+        {
+            if (to == "px") return 1d;
+            if (pixelSize <= 0)
+                throw new InvalidOperationException("measure.pointLineDistance pixelSize must be > 0 to convert sourceUnit=px to a physical targetUnit.");
+            return pixelSize;
+        }
+        if (to == "px")
+            throw new InvalidOperationException("measure.pointLineDistance targetUnit px cannot be reached from a physical sourceUnit; use px source or a physical targetUnit.");
+        return LinearUnitFactor(from, to, "sourceUnit", "targetUnit");
+    }
 }
+
 
 public sealed class CircleSpacingNode : IVisionNodeExecutor
 {
     public string Type => "measure.circleSpacing";
+    private const int MaxCircles = 256;
+
+    private readonly record struct CircleEntry(VisionCircle Circle, int InputIndex);
+
+    private sealed record PairGeometry(
+        double CenterDistance, double EdgeDistance, bool GapValid, double? Gap, double GapUncertainty,
+        string Relation, bool Contained, bool DisksIntersect, bool BoundariesIntersect, bool Overlapping,
+        bool HasPointCircle, bool PointCircleAllowed, double EffectiveTolerance,
+        double ExternalGap, double InternalGap, bool InternalTangent,
+        double TangentBandLow, double TangentBandHigh, double? GapConfidenceLower, double? GapConfidenceUpper,
+        double CenterDistanceUncertainty, double DirectionAngleDeg, double DirectionDeg360,
+        double DirectionUnitX, double DirectionUnitY, bool DirectionDefined);
+
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-        var a = context.Require<VisionCircle>("circleA"); var b = context.Require<VisionCircle>("circleB");
-        if (new[] { a.X, a.Y, b.X, b.Y }.Any(v => !double.IsFinite(v))) throw new InvalidOperationException("Circle centers must be finite.");
-        if (!double.IsFinite(a.Radius) || !double.IsFinite(b.Radius) || a.Radius < 0 || b.Radius < 0) throw new InvalidOperationException("Circle radii must be finite and non-negative.");
-        var centers = MeasurementMath.Hypot(a.X - b.X, a.Y - b.Y);
-        if (!double.IsFinite(centers)) throw new InvalidOperationException("measure.circleSpacing produced non-finite output.");
+
         // 相切判据必须是可解释的长度公差：1e-9 px 远小于拟合/标定不确定度，
         // 会让本应相切的结果因数值噪声跳到 overlapping/separate。
         var tolerance = node.GetDouble("relationTolerancePx", 1e-6);
         if (!double.IsFinite(tolerance) || tolerance is < 0 or > 1)
             throw new InvalidOperationException("measure.circleSpacing relationTolerancePx must be finite within 0..1 px.");
-        var radiusDifference = Math.Abs(a.Radius - b.Radius);
         // 拟合不确定度必须参与相切/间隙判定：半径与圆心的拟合误差直接传播到间隙。
         var centerUncertainty = node.GetDouble("centerUncertaintyPx", 0);
         var radiusUncertainty = node.GetDouble("radiusUncertaintyPx", 0);
@@ -141,25 +426,118 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
         var zeroRadiusPolicy = (node.GetString("zeroRadiusPolicy", "reject") ?? "reject").Trim().ToLowerInvariant();
         if (zeroRadiusPolicy is not ("allowpointcircle" or "reject"))
             throw new InvalidOperationException("measure.circleSpacing zeroRadiusPolicy must be allowPointCircle or reject.");
-        var hasPointCircle = a.Radius == 0 || b.Radius == 0;
-        var pointCircleAllowed = !hasPointCircle || zeroRadiusPolicy == "allowpointcircle";
-        var gapUncertainty = Math.Sqrt(2) * centerUncertainty + Math.Sqrt(2) * radiusUncertainty;
-        var effectiveTolerance = tolerance + gapUncertainty;
-        var externalGap = Math.Abs(centers - (a.Radius + b.Radius));
-        var internalGap = Math.Abs(centers - radiusDifference);
-        var internalTangent = radiusDifference > 0 && internalGap <= effectiveTolerance;
-        var boundariesIntersect = externalGap <= effectiveTolerance || internalTangent;
-        var contained = !boundariesIntersect && centers < radiusDifference;
-        var disksIntersect = centers <= a.Radius + b.Radius;
-        // Point-to-circumference gap equals centre distance when the allowed zero-radius
-        // circle is external. Contained/tangent point circles still have no clearance gap.
-        var gapValid = pointCircleAllowed && !contained && !boundariesIntersect;
-        double? gap = gapValid ? centers - a.Radius - b.Radius : null;
-        double? gapConfidenceLower = gap is { } gapVal ? gapVal - gapUncertainty : null;
-        double? gapConfidenceUpper = gap is { } gapVal2 ? gapVal2 + gapUncertainty : null;
-        var tangentBandLow = externalGap - gapUncertainty;
-        var tangentBandHigh = externalGap + gapUncertainty;
-        var relation = boundariesIntersect ? "tangent" : contained ? "contained" : disksIntersect ? "overlapping" : "separate";
+
+        var spacingModeRaw = (node.GetString("spacingMode", "auto") ?? "auto").Trim().ToLowerInvariant();
+        if (spacingModeRaw is not ("auto" or "pair" or "nearest" or "index" or "adjacent"))
+            throw new InvalidOperationException("measure.circleSpacing spacingMode must be auto, pair, nearest, index or adjacent.");
+        var sortByRaw = (node.GetString("sortBy", "input") ?? "input").Trim().ToLowerInvariant();
+        if (sortByRaw is not ("input" or "x" or "y" or "radius" or "axis"))
+            throw new InvalidOperationException("measure.circleSpacing sortBy must be input, x, y, radius or axis.");
+        var sortDescending = node.GetBool("sortDescending", false);
+        var arrayDirectionDeg = node.GetDouble("arrayDirectionDeg", 0);
+        if (!double.IsFinite(arrayDirectionDeg))
+            throw new InvalidOperationException("measure.circleSpacing arrayDirectionDeg must be finite.");
+        var indexA = node.GetInt("indexA", 0);
+        var indexB = node.GetInt("indexB", 1);
+        if (indexA is < 0 or > 1000000 || indexB is < 0 or > 1000000)
+            throw new InvalidOperationException("measure.circleSpacing indexA/indexB must be non-negative integers within 0..1000000.");
+
+        var fromJson = context.TryGetValue("circlesJson", out var circlesJsonValue);
+        List<CircleEntry> entries;
+        if (fromJson)
+        {
+            entries = ParseCirclesJson(circlesJsonValue.Require<string>("circlesJson"));
+        }
+        else
+        {
+            var hasA = context.TryGetValue("circleA", out var circleAValue);
+            var hasB = context.TryGetValue("circleB", out var circleBValue);
+            if (!hasA && !hasB)
+                throw new InvalidOperationException("measure.circleSpacing requires at least 2 circles: connect circleA and circleB, or circlesJson with at least 2 entries.");
+            if (!hasA || !hasB)
+                throw new InvalidOperationException("measure.circleSpacing requires at least 2 circles: both circleA and circleB must be connected (one is missing).");
+            var legacyA = circleAValue.Require<VisionCircle>("circleA");
+            var legacyB = circleBValue.Require<VisionCircle>("circleB");
+            ValidateCircle(legacyA, "circleA");
+            ValidateCircle(legacyB, "circleB");
+            entries = new List<CircleEntry> { new(legacyA, 0), new(legacyB, 1) };
+        }
+        if (entries.Count < 2)
+            throw new InvalidOperationException($"measure.circleSpacing requires at least 2 circles (got {entries.Count}).");
+        if (entries.Count > MaxCircles)
+            throw new InvalidOperationException($"measure.circleSpacing supports at most {MaxCircles} circles (got {entries.Count}).");
+
+        var ordered = SortEntries(entries, sortByRaw, sortDescending, arrayDirectionDeg);
+        var circleCount = ordered.Count;
+        var allPairs = new List<(int IndexA, int IndexB, PairGeometry Geometry)>();
+        for (var i = 0; i < circleCount; i++)
+        for (var j = i + 1; j < circleCount; j++)
+            allPairs.Add((i, j, ComputePair(ordered[i].Circle, ordered[j].Circle,
+                tolerance, centerUncertainty, radiusUncertainty, zeroRadiusPolicy)));
+
+        var adjacentPairs = new List<(int IndexA, int IndexB, PairGeometry Geometry)>();
+        for (var i = 0; i + 1 < circleCount; i++)
+            adjacentPairs.Add((i, i + 1, ComputePair(ordered[i].Circle, ordered[i + 1].Circle,
+                tolerance, centerUncertainty, radiusUncertainty, zeroRadiusPolicy)));
+
+        var resolvedSpacingMode = spacingModeRaw == "auto" ? (fromJson ? "nearest" : "pair") : spacingModeRaw;
+        int selectedIndexA, selectedIndexB;
+        string selectionRule;
+        if (resolvedSpacingMode == "nearest")
+        {
+            var best = allPairs.OrderBy(pair => pair.Geometry.CenterDistance).ThenBy(pair => pair.IndexA).ThenBy(pair => pair.IndexB).First();
+            selectedIndexA = best.IndexA;
+            selectedIndexB = best.IndexB;
+            selectionRule = "nearest-center-distance";
+        }
+        else if (resolvedSpacingMode == "adjacent")
+        {
+            if (indexA >= circleCount - 1)
+                throw new InvalidOperationException(
+                    $"measure.circleSpacing adjacent mode requires 0 <= indexA < circleCount - 1 (circleCount={circleCount}, indexA={indexA}).");
+            selectedIndexA = indexA;
+            selectedIndexB = indexA + 1;
+            selectionRule = "adjacent-index";
+        }
+        else
+        {
+            if (indexA >= circleCount || indexB >= circleCount)
+                throw new InvalidOperationException(
+                    $"measure.circleSpacing specified index out of range (circleCount={circleCount}, indexA={indexA}, indexB={indexB}).");
+            if (indexA == indexB)
+                throw new InvalidOperationException($"measure.circleSpacing indexA and indexB must be distinct (both {indexA}).");
+            selectedIndexA = indexA;
+            selectedIndexB = indexB;
+            selectionRule = resolvedSpacingMode == "pair" ? "pair-indices" : "specified-index";
+        }
+
+        var selectedEntryA = ordered[selectedIndexA];
+        var selectedEntryB = ordered[selectedIndexB];
+        var selected = ComputePair(selectedEntryA.Circle, selectedEntryB.Circle,
+            tolerance, centerUncertainty, radiusUncertainty, zeroRadiusPolicy);
+        var a = selectedEntryA.Circle;
+        var b = selectedEntryB.Circle;
+        var centers = selected.CenterDistance;
+        if (!double.IsFinite(centers)) throw new InvalidOperationException("measure.circleSpacing produced non-finite output.");
+        var gap = selected.Gap;
+        var gapValid = selected.GapValid;
+        var gapUncertainty = selected.GapUncertainty;
+        var effectiveTolerance = selected.EffectiveTolerance;
+        var externalGap = selected.ExternalGap;
+        var internalGap = selected.InternalGap;
+        var internalTangent = selected.InternalTangent;
+        var boundariesIntersect = selected.BoundariesIntersect;
+        var contained = selected.Contained;
+        var disksIntersect = selected.DisksIntersect;
+        var relation = selected.Relation;
+        var hasPointCircle = selected.HasPointCircle;
+        var pointCircleAllowed = selected.PointCircleAllowed;
+        var gapConfidenceLower = selected.GapConfidenceLower;
+        var gapConfidenceUpper = selected.GapConfidenceUpper;
+        var tangentBandLow = selected.TangentBandLow;
+        var tangentBandHigh = selected.TangentBandHigh;
+        var centerDistanceUncertainty = selected.CenterDistanceUncertainty;
+
         // 门限独立的可选间隙/中心距判定：几何关系始终输出，公差语义不污染 gap 的物理含义。
         var minGap = node.GetDouble("minGap", 0);
         var maxGap = node.GetDouble("maxGap", 0);
@@ -171,7 +549,6 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
             throw new InvalidOperationException("measure.circleSpacing minGap must not exceed maxGap.");
         var toleranceEnabled = minGap > 0 || maxGap > 0 || maxCenterDistance > 0;
         var gapGatesEnabled = minGap > 0 || maxGap > 0;
-        var centerDistanceUncertainty = Math.Sqrt(2) * centerUncertainty;
         var withinTolerance = false;
         var denseResampleRequired = false;
         string toleranceReason;
@@ -195,7 +572,51 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
             else { withinTolerance = true; toleranceReason = "ok"; }
         }
         var evaluationState = !toleranceEnabled ? "not-evaluated" : withinTolerance ? "pass" : "fail";
-        var diag = CoordinateValidation.Diagnostics(Type, ("centerDistance", centers), ("gap", gap), ("gapValid", gapValid), ("relation", relation),
+
+        // 批量统计：全部无序圆对的最大/最小圆心距与边缘距离。
+        var pairCenterDistances = allPairs.Select(pair => pair.Geometry.CenterDistance).ToArray();
+        var pairEdgeDistances = allPairs.Select(pair => pair.Geometry.EdgeDistance).ToArray();
+        var minPairCenterDistance = pairCenterDistances.Min();
+        var maxPairCenterDistance = pairCenterDistances.Max();
+        var minPairEdgeDistance = pairEdgeDistances.Min();
+        var maxPairEdgeDistance = pairEdgeDistances.Max();
+        var validGapValues = allPairs.Where(pair => pair.Geometry.GapValid && pair.Geometry.Gap.HasValue)
+            .Select(pair => pair.Geometry.Gap!.Value).ToArray();
+        // 阵列节距统计：按排序后相邻圆对计算圆心节距与边缘节距。
+        var adjacencyCenterPitches = adjacentPairs.Select(pair => pair.Geometry.CenterDistance).ToArray();
+        var adjacencyEdgePitches = adjacentPairs.Select(pair => pair.Geometry.EdgeDistance).ToArray();
+        var centerPitchStats = ComputeStats(adjacencyCenterPitches);
+        var edgePitchStats = ComputeStats(adjacencyEdgePitches);
+        var arrayPitchCv = centerPitchStats.Mean > 1e-12 ? centerPitchStats.StdDev / centerPitchStats.Mean : 0;
+        var directionSumX = 0d; var directionSumY = 0d; var directionCount = 0;
+        foreach (var pair in adjacentPairs)
+        {
+            if (!pair.Geometry.DirectionDefined) continue;
+            directionSumX += pair.Geometry.DirectionUnitX;
+            directionSumY += pair.Geometry.DirectionUnitY;
+            directionCount++;
+        }
+        var arrayDirectionCoherence = directionCount > 0 ? MeasurementMath.Hypot(directionSumX, directionSumY) / directionCount : 0;
+        var arrayDirectionDefined = directionCount > 0 && arrayDirectionCoherence > 1e-9;
+        var arrayDirectionDegValue = arrayDirectionDefined
+            ? NormalizeAngle360(Math.Atan2(directionSumY, directionSumX) * 180 / Math.PI) : 0;
+
+        var sortedIndicesJson = JsonSerializer.Serialize(ordered.Select(entry => entry.InputIndex).ToArray());
+        var orderedCirclesJson = JsonSerializer.Serialize(ordered.Select((entry, index) => new
+        {
+            index,
+            inputIndex = entry.InputIndex,
+            x = Math.Round(entry.Circle.X, 6),
+            y = Math.Round(entry.Circle.Y, 6),
+            radius = Math.Round(entry.Circle.Radius, 6)
+        }).ToArray());
+        var pairsJson = JsonSerializer.Serialize(allPairs.Select(pair => PairRow(pair.IndexA, pair.IndexB, ordered, pair.Geometry)).ToArray());
+        var adjacentPairsJson = JsonSerializer.Serialize(adjacentPairs.Select(pair => PairRow(pair.IndexA, pair.IndexB, ordered, pair.Geometry)).ToArray());
+        var nearestNeighbors = BuildNearestNeighbors(ordered, tolerance, centerUncertainty, radiusUncertainty, zeroRadiusPolicy);
+        var nearestNeighborsJson = JsonSerializer.Serialize(nearestNeighbors);
+
+        var diag = CoordinateValidation.Diagnostics(Type, ("centerDistance", centers), ("gap", gap), ("gapValid", gapValid),
+            ("edgeDistance", selected.EdgeDistance), ("relation", relation),
             ("contained", contained), ("disksIntersect", disksIntersect), ("boundariesIntersect", boundariesIntersect),
             ("internalTangent", internalTangent), ("relationTolerancePx", tolerance),
             ("centerUncertaintyPx", centerUncertainty), ("radiusUncertaintyPx", radiusUncertainty),
@@ -210,9 +631,26 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
             ("hasPointCircle", hasPointCircle), ("zeroRadiusPolicy", zeroRadiusPolicy),
             ("pointCircleAllowed", pointCircleAllowed),
             ("gapDefinition", "centerDistance - radiusA - radiusB; only for non-contained, non-intersecting circles (allowed point circles included)"),
+            ("spacingMode", resolvedSpacingMode), ("selectionRule", selectionRule),
+            ("sortBy", sortByRaw), ("sortDescending", sortDescending), ("circleCount", circleCount),
+            ("pairCount", allPairs.Count), ("indexA", selectedIndexA), ("indexB", selectedIndexB),
+            ("inputIndexA", selectedEntryA.InputIndex), ("inputIndexB", selectedEntryB.InputIndex),
+            ("directionAngleDeg", selected.DirectionAngleDeg), ("directionDeg360", selected.DirectionDeg360),
+            ("minPairCenterDistance", minPairCenterDistance), ("maxPairCenterDistance", maxPairCenterDistance),
+            ("minPairEdgeDistance", minPairEdgeDistance), ("maxPairEdgeDistance", maxPairEdgeDistance),
+            ("validGapPairCount", validGapValues.Length),
+            ("arrayPitchCount", adjacentPairs.Count), ("arrayPitchMean", centerPitchStats.Mean),
+            ("arrayPitchMin", centerPitchStats.Min), ("arrayPitchMax", centerPitchStats.Max),
+            ("arrayPitchStdDev", centerPitchStats.StdDev), ("arrayPitchRange", centerPitchStats.Range),
+            ("arrayDirectionDeg", arrayDirectionDegValue), ("arrayDirectionDefined", arrayDirectionDefined),
+            ("arrayDirectionCoherence", arrayDirectionCoherence),
             ("reason", toleranceReason), ("evaluationState", evaluationState));
+
         var outputs = new Dictionary<string, VisionValue> {
             ["centerDistance"] = VisionValue.Double(centers),
+            ["edgeDistance"] = VisionValue.Double(selected.EdgeDistance),
+            ["centerPitch"] = VisionValue.Double(centers),
+            ["edgePitch"] = VisionValue.Double(selected.EdgeDistance),
             ["gapValid"] = VisionValue.Boolean(gapValid),
             ["hasPointCircle"] = VisionValue.Boolean(hasPointCircle),
             ["zeroRadiusPolicy"] = VisionValue.String(zeroRadiusPolicy == "allowpointcircle" ? "allowPointCircle" : "reject"),
@@ -230,7 +668,50 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
             ["tangentBandLow"] = VisionValue.Double(tangentBandLow),
             ["tangentBandHigh"] = VisionValue.Double(tangentBandHigh),
             ["denseResampleRequired"] = VisionValue.Boolean(denseResampleRequired),
+            ["directionAngleDeg"] = VisionValue.Double(selected.DirectionAngleDeg),
+            ["directionDeg360"] = VisionValue.Double(selected.DirectionDeg360),
+            ["directionUnitX"] = VisionValue.Double(selected.DirectionUnitX),
+            ["directionUnitY"] = VisionValue.Double(selected.DirectionUnitY),
+            ["directionDefined"] = VisionValue.Boolean(selected.DirectionDefined),
+            ["spacingMode"] = VisionValue.String(resolvedSpacingMode),
+            ["selectionRule"] = VisionValue.String(selectionRule),
+            ["sortBy"] = VisionValue.String(sortByRaw), ["sortDescending"] = VisionValue.Boolean(sortDescending),
+            ["circleCount"] = VisionValue.Integer(circleCount), ["pairCount"] = VisionValue.Integer(allPairs.Count),
+            ["indexA"] = VisionValue.Integer(selectedIndexA), ["indexB"] = VisionValue.Integer(selectedIndexB),
+            ["inputIndexA"] = VisionValue.Integer(selectedEntryA.InputIndex), ["inputIndexB"] = VisionValue.Integer(selectedEntryB.InputIndex),
+            ["sortedIndicesJson"] = VisionValue.String(sortedIndicesJson),
+            ["orderedCirclesJson"] = VisionValue.String(orderedCirclesJson),
+            ["pairsJson"] = VisionValue.String(pairsJson),
+            ["adjacentPairsJson"] = VisionValue.String(adjacentPairsJson),
+            ["nearestNeighborsJson"] = VisionValue.String(nearestNeighborsJson),
+            ["minPairCenterDistance"] = VisionValue.Double(minPairCenterDistance),
+            ["maxPairCenterDistance"] = VisionValue.Double(maxPairCenterDistance),
+            ["minPairEdgeDistance"] = VisionValue.Double(minPairEdgeDistance),
+            ["maxPairEdgeDistance"] = VisionValue.Double(maxPairEdgeDistance),
+            ["minSpacing"] = VisionValue.Double(minPairCenterDistance),
+            ["maxSpacing"] = VisionValue.Double(maxPairCenterDistance),
+            ["validGapPairCount"] = VisionValue.Integer(validGapValues.Length),
+            ["arrayPitchCount"] = VisionValue.Integer(adjacentPairs.Count),
+            ["arrayPitchMean"] = VisionValue.Double(centerPitchStats.Mean),
+            ["arrayPitchMin"] = VisionValue.Double(centerPitchStats.Min),
+            ["arrayPitchMax"] = VisionValue.Double(centerPitchStats.Max),
+            ["arrayPitchStdDev"] = VisionValue.Double(centerPitchStats.StdDev),
+            ["arrayPitchRange"] = VisionValue.Double(centerPitchStats.Range),
+            ["arrayEdgePitchMean"] = VisionValue.Double(edgePitchStats.Mean),
+            ["arrayEdgePitchMin"] = VisionValue.Double(edgePitchStats.Min),
+            ["arrayEdgePitchMax"] = VisionValue.Double(edgePitchStats.Max),
+            ["arrayEdgePitchStdDev"] = VisionValue.Double(edgePitchStats.StdDev),
+            ["arrayEdgePitchRange"] = VisionValue.Double(edgePitchStats.Range),
+            ["arrayPitchCoefficientOfVariation"] = VisionValue.Double(arrayPitchCv),
+            ["arrayDirectionDeg"] = VisionValue.Double(arrayDirectionDegValue),
+            ["arrayDirectionCoherence"] = VisionValue.Double(arrayDirectionCoherence),
+            ["arrayDirectionDefined"] = VisionValue.Boolean(arrayDirectionDefined),
             ["diagnostics"] = VisionValue.String(diag) };
+        if (validGapValues.Length > 0)
+        {
+            outputs["minPairGap"] = VisionValue.Double(validGapValues.Min());
+            outputs["maxPairGap"] = VisionValue.Double(validGapValues.Max());
+        }
         if (gap is { } validGap)
         {
             outputs["gap"] = VisionValue.Double(validGap);
@@ -238,8 +719,13 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
             outputs["gapConfidenceLower"] = VisionValue.Double(gapConfidenceLower!.Value);
             outputs["gapConfidenceUpper"] = VisionValue.Double(gapConfidenceUpper!.Value);
         }
+        var overlays = new List<VisionOverlay>
+        {
+            new("circle-centers", VisionOverlayType.Line, X: a.X, Y: a.Y, X2: b.X, Y2: b.Y, Stroke: "#722ed1", StrokeWidth: 1.5)
+        };
         return ValueTask.FromResult(new NodeExecutorResult(outputs,
-            new Dictionary<string, object?> { ["centerDistance"] = centers, ["gap"] = gap, ["gapValid"] = gapValid,
+            new Dictionary<string, object?> { ["centerDistance"] = centers, ["edgeDistance"] = selected.EdgeDistance,
+                ["gap"] = gap, ["gapValid"] = gapValid,
                 ["hasPointCircle"] = hasPointCircle, ["zeroRadiusPolicy"] = zeroRadiusPolicy, ["pointCircleAllowed"] = pointCircleAllowed,
                 ["overlapping"] = disksIntersect && !boundariesIntersect, ["disksIntersect"] = disksIntersect,
                 ["boundariesIntersect"] = boundariesIntersect, ["contained"] = contained, ["relation"] = relation,
@@ -249,8 +735,231 @@ public sealed class CircleSpacingNode : IVisionNodeExecutor
                 ["gapUncertaintyPx"] = gapUncertainty, ["effectiveRelationTolerancePx"] = effectiveTolerance,
                 ["gapConfidenceLower"] = gapConfidenceLower, ["gapConfidenceUpper"] = gapConfidenceUpper,
                 ["denseResampleRequired"] = denseResampleRequired,
+                ["directionAngleDeg"] = selected.DirectionAngleDeg, ["directionDeg360"] = selected.DirectionDeg360,
+                ["spacingMode"] = resolvedSpacingMode, ["selectionRule"] = selectionRule,
+                ["sortBy"] = sortByRaw, ["circleCount"] = circleCount, ["pairCount"] = allPairs.Count,
+                ["indexA"] = selectedIndexA, ["indexB"] = selectedIndexB,
+                ["inputIndexA"] = selectedEntryA.InputIndex, ["inputIndexB"] = selectedEntryB.InputIndex,
+                ["minPairCenterDistance"] = minPairCenterDistance, ["maxPairCenterDistance"] = maxPairCenterDistance,
+                ["minPairEdgeDistance"] = minPairEdgeDistance, ["maxPairEdgeDistance"] = maxPairEdgeDistance,
+                ["arrayPitchCount"] = adjacentPairs.Count, ["arrayPitchMean"] = centerPitchStats.Mean,
+                ["arrayPitchMin"] = centerPitchStats.Min, ["arrayPitchMax"] = centerPitchStats.Max,
+                ["arrayPitchStdDev"] = centerPitchStats.StdDev, ["arrayPitchRange"] = centerPitchStats.Range,
+                ["arrayDirectionDeg"] = arrayDirectionDegValue,
                 ["reason"] = toleranceReason, ["evaluationState"] = evaluationState, ["diagnostics"] = diag },
-            [new VisionOverlay("circle-centers", VisionOverlayType.Line, X: a.X, Y: a.Y, X2: b.X, Y2: b.Y, Stroke: "#722ed1", StrokeWidth: 1.5)]));
+            overlays));
+    }
+
+    private static void ValidateCircle(VisionCircle circle, string label)
+    {
+        if (!double.IsFinite(circle.X) || !double.IsFinite(circle.Y))
+            throw new InvalidOperationException("Circle centers must be finite.");
+        if (!double.IsFinite(circle.Radius) || circle.Radius < 0)
+            throw new InvalidOperationException("Circle radii must be finite and non-negative.");
+    }
+
+    private static List<CircleEntry> ParseCirclesJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            throw new InvalidOperationException("measure.circleSpacing circlesJson must be a JSON array of at least 2 circles.");
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"measure.circleSpacing circlesJson is not valid JSON: {ex.Message}");
+        }
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+                throw new InvalidOperationException("measure.circleSpacing circlesJson must be a JSON array of circles ({x,y,r} or [x,y,r]).");
+            var entries = new List<CircleEntry>();
+            var inputIndex = 0;
+            foreach (var element in document.RootElement.EnumerateArray())
+            {
+                double x, y, radius;
+                if (element.ValueKind == JsonValueKind.Object)
+                {
+                    x = ReadNumber(element, "x", inputIndex);
+                    y = ReadNumber(element, "y", inputIndex);
+                    radius = TryReadNumber(element, "r", out var rValue)
+                        ? rValue
+                        : TryReadNumber(element, "radius", out var radiusValue)
+                            ? radiusValue
+                            : throw new InvalidOperationException($"measure.circleSpacing circlesJson[{inputIndex}] must contain numeric x, y and r/radius.");
+                }
+                else if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() >= 3)
+                {
+                    x = element[0].GetDouble();
+                    y = element[1].GetDouble();
+                    radius = element[2].GetDouble();
+                }
+                else
+                {
+                    throw new InvalidOperationException($"measure.circleSpacing circlesJson[{inputIndex}] must be an object {{x,y,r}} or array [x,y,r].");
+                }
+                ValidateCircle(new VisionCircle(x, y, radius), $"circlesJson[{inputIndex}]");
+                entries.Add(new CircleEntry(new VisionCircle(x, y, radius), inputIndex));
+                inputIndex++;
+            }
+            if (entries.Count < 2)
+                throw new InvalidOperationException($"measure.circleSpacing circlesJson requires at least 2 circles (got {entries.Count}).");
+            if (entries.Count > MaxCircles)
+                throw new InvalidOperationException($"measure.circleSpacing supports at most {MaxCircles} circles (got {entries.Count}).");
+            return entries;
+        }
+    }
+
+    private static double ReadNumber(JsonElement element, string name, int index)
+    {
+        if (!TryReadNumber(element, name, out var value))
+            throw new InvalidOperationException($"measure.circleSpacing circlesJson[{index}] must contain numeric x, y and r/radius.");
+        return value;
+    }
+
+    private static bool TryReadNumber(JsonElement element, string name, out double value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (!property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (property.Value.ValueKind != JsonValueKind.Number)
+                throw new InvalidOperationException($"measure.circleSpacing circlesJson property '{name}' must be numeric.");
+            value = property.Value.GetDouble();
+            return true;
+        }
+        value = 0;
+        return false;
+    }
+
+    private static List<CircleEntry> SortEntries(
+        List<CircleEntry> entries, string sortBy, bool descending, double arrayDirectionDeg)
+    {
+        var radians = arrayDirectionDeg * Math.PI / 180;
+        var ux = Math.Cos(radians);
+        var uy = Math.Sin(radians);
+        IEnumerable<CircleEntry> sorted = sortBy switch
+        {
+            "x" => entries.OrderBy(entry => entry.Circle.X).ThenBy(entry => entry.Circle.Y).ThenBy(entry => entry.InputIndex),
+            "y" => entries.OrderBy(entry => entry.Circle.Y).ThenBy(entry => entry.Circle.X).ThenBy(entry => entry.InputIndex),
+            "radius" => entries.OrderBy(entry => entry.Circle.Radius).ThenBy(entry => entry.InputIndex),
+            "axis" => entries.OrderBy(entry => entry.Circle.X * ux + entry.Circle.Y * uy)
+                .ThenBy(entry => entry.Circle.Y).ThenBy(entry => entry.InputIndex),
+            _ => entries.OrderBy(entry => entry.InputIndex)
+        };
+        var list = sorted.ToList();
+        if (descending) list.Reverse();
+        return list;
+    }
+
+    private static PairGeometry ComputePair(
+        VisionCircle first, VisionCircle second, double tolerance,
+        double centerUncertainty, double radiusUncertainty, string zeroRadiusPolicy)
+    {
+        var centerDistance = MeasurementMath.Hypot(first.X - second.X, first.Y - second.Y);
+        if (!double.IsFinite(centerDistance))
+            throw new InvalidOperationException("measure.circleSpacing produced non-finite output.");
+        var radiusDifference = Math.Abs(first.Radius - second.Radius);
+        var gapUncertainty = Math.Sqrt(2) * centerUncertainty + Math.Sqrt(2) * radiusUncertainty;
+        var effectiveTolerance = tolerance + gapUncertainty;
+        var externalGap = Math.Abs(centerDistance - (first.Radius + second.Radius));
+        var internalGap = Math.Abs(centerDistance - radiusDifference);
+        var internalTangent = radiusDifference > 0 && internalGap <= effectiveTolerance;
+        var boundariesIntersect = externalGap <= effectiveTolerance || internalTangent;
+        var contained = !boundariesIntersect && centerDistance < radiusDifference;
+        var disksIntersect = centerDistance <= first.Radius + second.Radius;
+        var hasPointCircle = first.Radius == 0 || second.Radius == 0;
+        var pointCircleAllowed = !hasPointCircle || zeroRadiusPolicy == "allowpointcircle";
+        var gapValid = pointCircleAllowed && !contained && !boundariesIntersect;
+        double? gap = gapValid ? centerDistance - first.Radius - second.Radius : null;
+        double? gapConfidenceLower = gap is { } gapVal ? gapVal - gapUncertainty : null;
+        double? gapConfidenceUpper = gap is { } gapVal2 ? gapVal2 + gapUncertainty : null;
+        var relation = boundariesIntersect ? "tangent" : contained ? "contained" : disksIntersect ? "overlapping" : "separate";
+        var dx = second.X - first.X;
+        var dy = second.Y - first.Y;
+        var directionAngle = Math.Atan2(dy, dx) * 180 / Math.PI;
+        var directionDefined = centerDistance > 1e-12;
+        var directionUnitX = directionDefined ? dx / centerDistance : 0;
+        var directionUnitY = directionDefined ? dy / centerDistance : 0;
+        return new PairGeometry(
+            centerDistance, centerDistance - first.Radius - second.Radius, gapValid, gap, gapUncertainty,
+            relation, contained, disksIntersect, boundariesIntersect, disksIntersect && !boundariesIntersect,
+            hasPointCircle, pointCircleAllowed, effectiveTolerance,
+            externalGap, internalGap, internalTangent,
+            externalGap - gapUncertainty, externalGap + gapUncertainty, gapConfidenceLower, gapConfidenceUpper,
+            Math.Sqrt(2) * centerUncertainty, directionAngle, NormalizeAngle360(directionAngle),
+            directionUnitX, directionUnitY, directionDefined);
+    }
+
+    private static double NormalizeAngle360(double angle)
+    {
+        var value = angle % 360;
+        return value < 0 ? value + 360 : value;
+    }
+
+    private static (double Mean, double Min, double Max, double StdDev, double Range) ComputeStats(double[] values)
+    {
+        if (values.Length == 0) return (0, 0, 0, 0, 0);
+        var mean = values.Average();
+        var min = values.Min();
+        var max = values.Max();
+        var stdDev = Math.Sqrt(values.Select(value => (value - mean) * (value - mean)).Average());
+        return (mean, min, max, stdDev, max - min);
+    }
+
+    private static object PairRow(int indexA, int indexB, List<CircleEntry> ordered, PairGeometry geometry)
+        => new
+        {
+            indexA, indexB,
+            inputIndexA = ordered[indexA].InputIndex,
+            inputIndexB = ordered[indexB].InputIndex,
+            centerDistance = Math.Round(geometry.CenterDistance, 6),
+            edgeDistance = Math.Round(geometry.EdgeDistance, 6),
+            gap = geometry.Gap is { } gap ? Math.Round(gap, 6) : (double?)null,
+            gapValid = geometry.GapValid,
+            relation = geometry.Relation,
+            directionAngleDeg = Math.Round(geometry.DirectionAngleDeg, 6),
+            directionDeg360 = Math.Round(geometry.DirectionDeg360, 6)
+        };
+
+    private static object[] BuildNearestNeighbors(
+        List<CircleEntry> ordered, double tolerance, double centerUncertainty, double radiusUncertainty, string zeroRadiusPolicy)
+    {
+        var rows = new List<object>();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            var bestIndex = -1;
+            var bestDistance = double.MaxValue;
+            PairGeometry? bestGeometry = null;
+            for (var j = 0; j < ordered.Count; j++)
+            {
+                if (i == j) continue;
+                var geometry = ComputePair(ordered[i].Circle, ordered[j].Circle,
+                    tolerance, centerUncertainty, radiusUncertainty, zeroRadiusPolicy);
+                if (geometry.CenterDistance < bestDistance - 1e-12
+                    || geometry.CenterDistance <= bestDistance + 1e-12 && bestIndex >= 0 && j < bestIndex)
+                {
+                    bestDistance = geometry.CenterDistance;
+                    bestIndex = j;
+                    bestGeometry = geometry;
+                }
+            }
+            if (bestGeometry is null) continue;
+            rows.Add(new
+            {
+                index = i, inputIndex = ordered[i].InputIndex,
+                nearestIndex = bestIndex, nearestInputIndex = ordered[bestIndex].InputIndex,
+                centerDistance = Math.Round(bestGeometry.CenterDistance, 6),
+                edgeDistance = Math.Round(bestGeometry.EdgeDistance, 6),
+                gapValid = bestGeometry.GapValid,
+                gap = bestGeometry.Gap is { } gap ? Math.Round(gap, 6) : (double?)null,
+                relation = bestGeometry.Relation,
+                directionAngleDeg = Math.Round(bestGeometry.DirectionAngleDeg, 6),
+                directionDeg360 = Math.Round(bestGeometry.DirectionDeg360, 6)
+            });
+        }
+        return rows.ToArray();
     }
 }
 
@@ -601,6 +1310,9 @@ public sealed class FitLineNode : IVisionNodeExecutor
         var maxEvidencePoints = node.GetInt("maxEvidencePoints", 256);
         if (maxEvidencePoints is < 1 or > 512)
             throw new InvalidOperationException("measure.fitLine maxEvidencePoints must be within 1..512.");
+        var nearCoincidentTolerance = node.GetDouble("nearCoincidentTolerance", 1e-6);
+        if (!double.IsFinite(nearCoincidentTolerance) || nearCoincidentTolerance is < 0 or > 1_000_000)
+            throw new InvalidOperationException("measure.fitLine nearCoincidentTolerance must be finite within 0..1000000 (0 disables near-coincident pair counting).");
 
         // Optional PointList input (edge points, contour samples, caliper arrays); point1..point12 stays supported.
         var hasPointList = context.TryGetValue("points", out var pointListValue);
@@ -627,6 +1339,11 @@ public sealed class FitLineNode : IVisionNodeExecutor
         }
         else pointEntries = MultiPointFit.ReadEntries(context, cancellationToken);
         var points = pointEntries.Select(entry => entry.Point).ToArray();
+        var nearCoincidentStats = AnalyzeNearCoincident(points, nearCoincidentTolerance, cancellationToken);
+        var nearCoincidentPairs = nearCoincidentStats.PairCount;
+        var nearCoincidentPoints = nearCoincidentStats.PointCount;
+        var nearCoincident = nearCoincidentPairs > 0;
+        var minPointSeparation = double.IsFinite(nearCoincidentStats.MinDistance) ? nearCoincidentStats.MinDistance : 0d;
 
         double[]? inputWeights = null;
         if (context.TryGetValue("weights", out var weightsValue))
@@ -763,6 +1480,7 @@ public sealed class FitLineNode : IVisionNodeExecutor
         if (!(length > 1e-12) || !double.IsFinite(length)) throw new InvalidOperationException("measure.fitLine produced a degenerate line.");
         var axial = ((points[^1].X - points[0].X) * dx + (points[^1].Y - points[0].Y) * dy) / length;
         var directionSign = axial >= 0 ? 1 : -1;
+        var endpointSource = useLegacyPath ? "legacy-jlvision-line" : "inlier-projection-extent";
         var evaluationState = !gatesEnabled ? "not-evaluated" : found ? "pass" : "fail";
 
         // Source indices are one-based input slot numbers (point1..point12) or one-based PointList positions.
@@ -838,6 +1556,11 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ("seedThresholdSource", seedThresholdSource),
             ("duplicatePointPolicy", duplicatePointPolicy), ("duplicatePointCount", duplicatePointCount),
             ("fitPointCount", fitPoints.Length),
+            ("nearCoincident", nearCoincident), ("nearCoincidentTolerance", nearCoincidentTolerance),
+            ("nearCoincidentPairCount", nearCoincidentPairs), ("nearCoincidentPointCount", nearCoincidentPoints),
+            ("minPointSeparation", minPointSeparation),
+            ("startPointX", line.Start.X), ("startPointY", line.Start.Y),
+            ("endPointX", line.End.X), ("endPointY", line.End.Y), ("endpointSource", endpointSource),
             ("evidenceClassificationThresholdPx", seedThreshold),
             ("evidenceClassificationThreshold", evidenceClassificationThreshold), ("evidenceClassificationUnit", residualUnit),
             ("sourceIndexBase", 1),
@@ -889,7 +1612,15 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ["angleMod180"] = VisionValue.Double(angleMod180), ["directionSign"] = VisionValue.Integer(directionSign), ["polarityKnown"] = VisionValue.Boolean(true),
             ["rmsError"] = VisionValue.Double(fitResult.RmsError), ["maxError"] = VisionValue.Double(fitResult.MaxError), ["allPointRmsError"] = VisionValue.Double(allPointRms),
             ["inlierCount"] = VisionValue.Integer(fitResult.InlierCount), ["pointCount"] = VisionValue.Integer(points.Length), ["outlierCount"] = VisionValue.Integer(outliers),
-            ["inlierRatio"] = VisionValue.Double(inlierRatio), ["found"] = VisionValue.Boolean(found), ["reason"] = VisionValue.String(reason),
+            ["inlierRatio"] = VisionValue.Double(inlierRatio), ["outlierRatio"] = VisionValue.Double(outlierRatio),
+            ["nearCoincident"] = VisionValue.Boolean(nearCoincident),
+            ["nearCoincidentPairCount"] = VisionValue.Integer(nearCoincidentPairs),
+            ["nearCoincidentPointCount"] = VisionValue.Integer(nearCoincidentPoints),
+            ["nearCoincidentTolerance"] = VisionValue.Double(nearCoincidentTolerance),
+            ["minPointSeparation"] = VisionValue.Double(minPointSeparation),
+            ["startPoint"] = VisionValue.Point(line.Start), ["endPoint"] = VisionValue.Point(line.End),
+            ["endpointSource"] = VisionValue.String(endpointSource),
+            ["found"] = VisionValue.Boolean(found), ["reason"] = VisionValue.String(reason),
             ["duplicatePointCount"] = VisionValue.Integer(duplicatePointCount), ["fitPointCount"] = VisionValue.Integer(fitPoints.Length),
             ["duplicatePointPolicy"] = VisionValue.String(duplicatePointPolicy),
             ["inlierSourceIndicesJson"] = VisionValue.String(inlierSourcesJson),
@@ -928,6 +1659,11 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ["maxEvidencePoints"] = maxEvidencePoints,
             ["rmsError"] = Math.Round(fitResult.RmsError, 4), ["maxError"] = Math.Round(fitResult.MaxError, 4), ["allPointRmsError"] = Math.Round(allPointRms, 4),
             ["inlierCount"] = fitResult.InlierCount, ["inlierRatio"] = Math.Round(inlierRatio, 6),
+            ["outlierRatio"] = Math.Round(outlierRatio, 6),
+            ["nearCoincident"] = nearCoincident, ["nearCoincidentPairCount"] = nearCoincidentPairs,
+            ["nearCoincidentPointCount"] = nearCoincidentPoints,
+            ["minPointSeparation"] = Math.Round(minPointSeparation, 6),
+            ["endpointSource"] = endpointSource,
             ["angleStdDev"] = Math.Round(fitResult.AngleStdDevDeg, 6), ["lineOffsetStdDev"] = Math.Round(fitResult.LineOffsetStdDev, 6),
             ["directionStdDev"] = Math.Round(fitResult.DirectionStdDevRad, 6), ["positionStdDev"] = Math.Round(fitResult.PositionStdDev, 6),
             ["confidence"] = Math.Round(fitResult.Confidence, 6), ["effectivePointCount"] = Math.Round(fitResult.EffectivePointCount, 6),
@@ -935,6 +1671,80 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ["fitIterations"] = fitResult.Iterations, ["fitElapsedMs"] = Math.Round(fitResult.ElapsedMs, 3),
             ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState, ["diagnostics"] = diag
         }, overlays));
+    }
+
+    /// <summary>
+    /// 近重合点检查：用网格统计间距 ≤ tolerance 的点对与涉及点数，并用平面扫描求最近点对距离。
+    /// tolerance=0 只关闭网格配对统计（精确重复点仍由 duplicatePointCount 单独报告）。
+    /// </summary>
+    private static (double MinDistance, int PairCount, int PointCount) AnalyzeNearCoincident(
+        VisionPoint2D[] points, double tolerance, CancellationToken cancellationToken)
+    {
+        var n = points.Length;
+        if (n < 2) return (double.PositiveInfinity, 0, 0);
+        var pairCount = 0;
+        var involved = new bool[n];
+        if (tolerance > 0)
+        {
+            var cells = new Dictionary<(long X, long Y), List<int>>();
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+                var scaledX = points[i].X / tolerance;
+                var scaledY = points[i].Y / tolerance;
+                if (!double.IsFinite(scaledX) || !double.IsFinite(scaledY) ||
+                    Math.Abs(scaledX) > 1e15 || Math.Abs(scaledY) > 1e15) continue;
+                var cellX = (long)Math.Floor(scaledX);
+                var cellY = (long)Math.Floor(scaledY);
+                for (var dx = -1; dx <= 1; dx++)
+                for (var dy = -1; dy <= 1; dy++)
+                {
+                    if (!cells.TryGetValue((cellX + dx, cellY + dy), out var bucket)) continue;
+                    foreach (var j in bucket)
+                    {
+                        if (DistanceSquared(points[i], points[j]) > tolerance * tolerance) continue;
+                        pairCount++;
+                        involved[i] = true;
+                        involved[j] = true;
+                    }
+                }
+                if (!cells.TryGetValue((cellX, cellY), out var own)) cells[(cellX, cellY)] = own = new List<int>();
+                own.Add(i);
+            }
+        }
+        var pointCount = 0;
+        for (var i = 0; i < involved.Length; i++)
+            if (involved[i]) pointCount++;
+
+        var order = Enumerable.Range(0, n).OrderBy(i => points[i].X).ThenBy(i => points[i].Y).ToArray();
+        var bestSquared = DistanceSquared(points[order[0]], points[order[1]]);
+        var active = new SortedSet<(double Y, int Index)>();
+        var left = 0;
+        for (var right = 0; right < n; right++)
+        {
+            if ((right & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var current = points[order[right]];
+            var limit = Math.Sqrt(bestSquared);
+            while (left < right && current.X - points[order[left]].X > limit)
+            {
+                active.Remove((points[order[left]].Y, order[left]));
+                left++;
+            }
+            foreach (var item in active.GetViewBetween((current.Y - limit, int.MinValue), (current.Y + limit, int.MaxValue)))
+            {
+                var d2 = DistanceSquared(current, points[item.Index]);
+                if (d2 < bestSquared) bestSquared = d2;
+            }
+            active.Add((current.Y, order[right]));
+        }
+        return (Math.Sqrt(bestSquared), pairCount, pointCount);
+    }
+
+    private static double DistanceSquared(VisionPoint2D a, VisionPoint2D b)
+    {
+        var dx = a.X - b.X;
+        var dy = a.Y - b.Y;
+        return dx * dx + dy * dy;
     }
 }
 

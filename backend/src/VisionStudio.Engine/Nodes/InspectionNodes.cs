@@ -30,7 +30,7 @@ public abstract class InspectionNode(string type) : IVisionNodeExecutor
             values.Add(p.Name, v);
         }
         var run = new InspectionRun(context, values, cancellationToken);
-        if (Type == "match.contourDistance") run.Distance();
+        if (Type == "match.contourDistance") run.Distance(node);
         else
         {
             var image = context.RequireImage("image").Mat;
@@ -41,8 +41,8 @@ public abstract class InspectionNode(string type) : IVisionNodeExecutor
             switch (Type)
             {
                 case "calibration.gridRectification": run.Grid(gray, image); break;
-                case "match.modelQuality": run.Quality(gray); break;
-                case "defect.glueBead": run.Glue(gray, node.GetBool("closed", false)); break;
+                case "match.modelQuality": run.Quality(gray, node); break;
+                case "defect.glueBead": run.Glue(gray, node); break;
                 case "defect.scratch": run.Scratches(gray, node); break;
                 default: run.Scan(gray, Type); break;
             }

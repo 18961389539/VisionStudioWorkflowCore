@@ -39,6 +39,14 @@ public sealed class VisionImage : IVisionImage, IDisposable
             if (!string.IsNullOrWhiteSpace(key)) _metadata[key] = value;
     }
 
+    internal void InheritMetadataFrom(VisionImage? source)
+    {
+        if (source is null || ReferenceEquals(source, this) || source._metadata.Count == 0) return;
+        foreach (var (key, value) in source._metadata)
+            if (!string.IsNullOrWhiteSpace(key) && !_metadata.ContainsKey(key))
+                _metadata[key] = value;
+    }
+
     public static VisionImage Own(Mat mat) => new(mat, ownsMat: true, owner: null);
     public static VisionImage Borrow(Mat mat) => new(mat, ownsMat: false, owner: null);
 

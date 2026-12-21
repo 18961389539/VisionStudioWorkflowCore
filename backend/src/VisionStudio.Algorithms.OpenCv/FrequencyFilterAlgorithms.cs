@@ -7,13 +7,23 @@ internal static class FrequencyFilterAlgorithms
     internal sealed record Options(
         string Filter, double WavelengthMinPx, double WavelengthMaxPx,
         double DirectionDeg, double DirectionWidthDeg, double MaskBlurPx,
-        bool KeepDc, string OutputMode, int MaxPixels);
+        bool KeepDc, string OutputMode, int MaxPixels,
+        bool CenteredSpectrum = true, bool EmitSpectrum = false, bool EmitComplex = false,
+        string DetrendMode = "none", int AntiWrapMarginPx = 0);
 
-    internal sealed record FftResult(Mat Image, int PaddedWidth, int PaddedHeight, double PassRatio);
+    internal sealed record FftResult(
+        Mat Image, int PaddedWidth, int PaddedHeight, double PassRatio,
+        Mat? SpectrumImage = null, Mat? ComplexSpectrum = null,
+        double EnergyBefore = 0, double EnergyAfter = 0, double EnergyRetentionRatio = 1);
 
     internal static Mat Convolve(
         Mat source, double[][] kernel, double divisor, Point? anchor, double delta, BorderTypes border,
         CancellationToken cancellationToken)
+        => ConvolveWithOverflow(source, kernel, divisor, anchor, delta, border, source.Depth(), out _, cancellationToken);
+
+    internal static Mat ConvolveWithOverflow(
+        Mat source, double[][] kernel, double divisor, Point? anchor, double delta, BorderTypes border,
+        MatType targetDepth, out long overflowCount, CancellationToken cancellationToken)
     {
         var rows = kernel.Length;
         var cols = kernel[0].Length;
@@ -29,13 +39,29 @@ internal static class FrequencyFilterAlgorithms
         using var filtered32 = new Mat();
         Cv2.Filter2D(source32, filtered32, MatType.CV_32F, kernelMat, anchor, delta, border);
         cancellationToken.ThrowIfCancellationRequested();
-        return ToSourceDepth(filtered32, source.Type());
+
+        overflowCount = 0;
+        if (targetDepth == MatType.CV_8U || targetDepth == MatType.CV_16U)
+        {
+            var maxVal = targetDepth == MatType.CV_8U ? 255f : 65535f;
+            using var cont = filtered32.IsContinuous() ? null : filtered32.Clone();
+            var scan = cont ?? filtered32;
+            using var flat = scan.Channels() == 1 ? null : scan.Reshape(1);
+            (flat ?? scan).GetArray(out float[] vals);
+            foreach (var v in vals)
+                if (!float.IsFinite(v) || v < 0f || v > maxVal) overflowCount++;
+        }
+
+        if (targetDepth == MatType.CV_32F)
+            return filtered32.Clone();
+
+        return ToSourceDepth(filtered32, MatType.MakeType(targetDepth.Depth, source.Channels()));
     }
 
     internal static FftResult Filter(Mat source, Options options, CancellationToken cancellationToken)
     {
-        var paddedWidth = Cv2.GetOptimalDFTSize(source.Cols);
-        var paddedHeight = Cv2.GetOptimalDFTSize(source.Rows);
+        var paddedWidth = Cv2.GetOptimalDFTSize(source.Cols + options.AntiWrapMarginPx);
+        var paddedHeight = Cv2.GetOptimalDFTSize(source.Rows + options.AntiWrapMarginPx);
         var paddedPixels = (long)paddedWidth * paddedHeight;
         if (paddedPixels > options.MaxPixels)
             throw new InvalidOperationException(
@@ -50,17 +76,40 @@ internal static class FrequencyFilterAlgorithms
         var channels = source.Channels();
         var split = Cv2.Split(source);
         var filtered = new Mat[channels];
+        Mat? spectrumImage = null;
+        Mat? complexSpectrum = null;
+        double energyBefore = 0, energyAfter = 0;
         try
         {
             for (var index = 0; index < channels; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                filtered[index] = FilterChannel(split[index], mask, paddedWidth, paddedHeight, options, cancellationToken);
+                var (chOut, chSpec, chComplex, eBefore, eAfter) = FilterChannelEx(
+                    split[index], mask, paddedWidth, paddedHeight, options,
+                    captureSpectrum: index == 0 && (options.EmitSpectrum || options.EmitComplex),
+                    cancellationToken);
+                filtered[index] = chOut;
+                energyBefore += eBefore;
+                energyAfter += eAfter;
+                if (index == 0)
+                {
+                    spectrumImage = chSpec;
+                    complexSpectrum = chComplex;
+                }
             }
 
+            var energyRetention = energyBefore > 1e-12 ? energyAfter / energyBefore : 1.0;
             using var merged = new Mat();
             Cv2.Merge(filtered, merged);
-            return new FftResult(ToSourceDepth(merged, source.Type()), paddedWidth, paddedHeight, passRatio);
+            var outMat = ToSourceDepth(merged, source.Type());
+            return new FftResult(outMat, paddedWidth, paddedHeight, passRatio,
+                spectrumImage, complexSpectrum, energyBefore, energyAfter, energyRetention);
+        }
+        catch
+        {
+            spectrumImage?.Dispose();
+            complexSpectrum?.Dispose();
+            throw;
         }
         finally
         {
@@ -156,29 +205,69 @@ internal static class FrequencyFilterAlgorithms
         return value;
     }
 
-    private static Mat FilterChannel(
-        Mat channel, Mat mask, int paddedWidth, int paddedHeight, Options options, CancellationToken cancellationToken)
+    private static (Mat Output, Mat? SpectrumImage, Mat? ComplexSpectrum, double EnergyBefore, double EnergyAfter) FilterChannelEx(
+        Mat channel, Mat mask, int paddedWidth, int paddedHeight, Options options, bool captureSpectrum, CancellationToken cancellationToken)
     {
         using var source32 = new Mat();
         channel.ConvertTo(source32, MatType.CV_32F);
+        var chMean = Cv2.Mean(source32).Val0;
+
+        using var work32 = source32.Clone();
+        if (options.DetrendMode == "mean")
+        {
+            Cv2.Subtract(work32, Scalar.All(chMean), work32);
+        }
+        else if (options.DetrendMode == "hannwindow")
+        {
+            Cv2.Subtract(work32, Scalar.All(chMean), work32);
+            using var hann = new Mat();
+            Cv2.CreateHanningWindow(hann, work32.Size(), MatType.CV_32F);
+            Cv2.Multiply(work32, hann, work32);
+        }
+
         using var padded = new Mat();
-        Cv2.CopyMakeBorder(source32, padded, 0, paddedHeight - source32.Rows, 0, paddedWidth - source32.Cols,
+        Cv2.CopyMakeBorder(work32, padded, 0, paddedHeight - work32.Rows, 0, paddedWidth - work32.Cols,
             BorderTypes.Reflect101, Scalar.All(0));
         cancellationToken.ThrowIfCancellationRequested();
         using var spectrum = new Mat();
         Cv2.Dft(padded, spectrum, DftFlags.ComplexOutput);
         cancellationToken.ThrowIfCancellationRequested();
 
+        var energyBefore = ComputeL2Energy(source32);
         var planes = Cv2.Split(spectrum);
+        Mat? specImg = null;
+        Mat? complexImg = null;
         try
         {
             Cv2.Multiply(planes[0], mask, planes[0]);
             Cv2.Multiply(planes[1], mask, planes[1]);
             using var merged = new Mat();
             Cv2.Merge(planes, merged);
+
+            if (captureSpectrum && options.EmitComplex)
+                complexImg = merged.Clone();
+
+            if (captureSpectrum && options.EmitSpectrum)
+            {
+                using var mag = new Mat();
+                Cv2.Magnitude(planes[0], planes[1], mag);
+                Cv2.Add(mag, Scalar.All(1.0), mag);
+                Cv2.Log(mag, mag);
+                if (options.CenteredSpectrum) FftShiftInPlace(mag);
+                using var norm = new Mat();
+                Cv2.Normalize(mag, norm, 0, 255, NormTypes.MinMax);
+                specImg = new Mat();
+                norm.ConvertTo(specImg, MatType.CV_8UC1);
+            }
+
             using var inverse = new Mat();
             Cv2.Idft(merged, inverse, DftFlags.Scale | DftFlags.RealOutput);
             using var cropped = new Mat(inverse, new Rect(0, 0, source32.Cols, source32.Rows));
+            if (options.DetrendMode is "mean" or "hannwindow" && options.OutputMode != "removed")
+                Cv2.Add(cropped, Scalar.All(chMean), cropped);
+
+            var energyAfter = ComputeL2Energy(cropped);
+
             if (options.OutputMode == "removed")
             {
                 Mat? removed = new Mat();
@@ -189,17 +278,44 @@ internal static class FrequencyFilterAlgorithms
                     {
                         var result = removed;
                         removed = null;
-                        return result;
+                        return (result, specImg, complexImg, energyBefore, ComputeL2Energy(result));
                     }
                     // 整型残差加回输入均值，避免负半周被饱和截掉。
                     var centered = new Mat();
-                    try { removed.ConvertTo(centered, MatType.CV_32F, 1.0, Cv2.Mean(channel).Val0); return centered; }
+                    try { removed.ConvertTo(centered, MatType.CV_32F, 1.0, chMean); return (centered, specImg, complexImg, energyBefore, ComputeL2Energy(centered)); }
                     catch { centered.Dispose(); throw; }
                 }
                 finally { removed?.Dispose(); }
             }
-            return cropped.Clone();
+            return (cropped.Clone(), specImg, complexImg, energyBefore, energyAfter);
+        }
+        catch
+        {
+            specImg?.Dispose();
+            complexImg?.Dispose();
+            throw;
         }
         finally { foreach (var plane in planes) plane.Dispose(); }
+    }
+
+    private static double ComputeL2Energy(Mat f32)
+    {
+        using var sq = new Mat();
+        Cv2.Multiply(f32, f32, sq);
+        return Cv2.Sum(sq).Val0;
+    }
+
+    private static void FftShiftInPlace(Mat mat)
+    {
+        var cx = mat.Cols / 2;
+        var cy = mat.Rows / 2;
+        if (cx == 0 || cy == 0) return;
+        using var q0 = new Mat(mat, new Rect(0, 0, cx, cy));
+        using var q1 = new Mat(mat, new Rect(cx, 0, cx, cy));
+        using var q2 = new Mat(mat, new Rect(0, cy, cx, cy));
+        using var q3 = new Mat(mat, new Rect(cx, cy, cx, cy));
+        using var tmp = new Mat();
+        q0.CopyTo(tmp); q3.CopyTo(q0); tmp.CopyTo(q3);
+        q1.CopyTo(tmp); q2.CopyTo(q1); tmp.CopyTo(q2);
     }
 }

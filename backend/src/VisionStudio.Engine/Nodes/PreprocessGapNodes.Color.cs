@@ -15,16 +15,15 @@ public sealed class WhiteBalanceNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        var source = context.RequireImage("image");
-        var sourceMat = source.Mat;
-        if (sourceMat.Empty()) throw new InvalidOperationException("image.whiteBalance requires a non-empty image.");
-        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, sourceMat);
-        if (sourceMat.Depth() != MatType.CV_8U || sourceMat.Channels() != 3)
-            throw new InvalidOperationException("image.whiteBalance requires an 8-bit 3-channel (BGR) image.");
+        using var ctx = PreprocessContract.Prepare(context, node, Type,
+            new PreprocessOptions(AllowedChannels: [3], AllowedDepths: [MatType.CV_8U], DefaultBackend: "managed"),
+            cancellationToken: cancellationToken);
+        var source = ctx.Source;
+        var sourceMat = ctx.SourceMat;
 
         var mode = node.GetString("mode", "grayWorld").Trim().ToLowerInvariant();
-        if (mode is not ("grayworld" or "whitepatch" or "manual" or "locked"))
-            throw new InvalidOperationException($"image.whiteBalance mode '{mode}' is not supported (grayWorld | whitePatch | manual | locked).");
+        if (mode is not ("grayworld" or "graycard" or "whitepatch" or "manual" or "locked"))
+            throw new InvalidOperationException($"image.whiteBalance mode '{mode}' is not supported (grayWorld | grayCard | whitePatch | manual | locked).");
         var percentile = node.GetDouble("percentile", 99);
         if (!double.IsFinite(percentile) || percentile is < 50 or > 100)
             throw new InvalidOperationException("image.whiteBalance percentile must be within 50..100.");
@@ -92,16 +91,52 @@ public sealed class WhiteBalanceNode : IVisionNodeExecutor
         var inputGains = balanced.InputGains;
         var gains = balanced.AppliedGains;
         var clipping = balanced.Clipping;
-        var autoEstimate = mode is "grayworld" or "whitepatch";
+        var autoEstimate = mode is "grayworld" or "graycard" or "whitepatch";
         var preserveApplied = autoEstimate && preserve;
         var qualityPassed = violations.Length == 0;
         var applyScope = roiMode == "estimateonly" ? "none" : roiMode == "estimateandapply" && roi is not null ? "roi" : "wholeImage";
         var sampleScope = roi is not null ? "roi" : "wholeImage";
+        var colorDeviationBefore = MeasureLabChroma(sourceMat, mask);
+        var colorDeviationAfter = MeasureLabChroma(balanced.Image, mask);
+        var colorDeviationDelta = colorDeviationAfter - colorDeviationBefore;
+        var cameraMetadata = source.Metadata
+            .Where(kv => kv.Key.Contains("wb", StringComparison.OrdinalIgnoreCase)
+                || kv.Key.Contains("whiteBalance", StringComparison.OrdinalIgnoreCase)
+                || kv.Key.Contains("camera", StringComparison.OrdinalIgnoreCase)
+                || kv.Key.Contains("gain", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        var cameraWbRecordJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            mode,
+            locked = mode == "locked",
+            roiApplied = roi is not null,
+            roiMode,
+            sampleScope,
+            applyScope,
+            gainR = Math.Round(gains[2], 6),
+            gainG = Math.Round(gains[1], 6),
+            gainB = Math.Round(gains[0], 6),
+            inputGainR = Math.Round(inputGains[2], 6),
+            inputGainG = Math.Round(inputGains[1], 6),
+            inputGainB = Math.Round(inputGains[0], 6),
+            colorDeviationBefore = Math.Round(colorDeviationBefore, 4),
+            colorDeviationAfter = Math.Round(colorDeviationAfter, 4),
+            colorDeviationDelta = Math.Round(colorDeviationDelta, 4),
+            cameraMetadata
+        });
         Mat? output = balanced.Image;
         try
         {
             var image = VisionImage.Own(output);
             output = null;
+            image.InheritMetadataFrom(source);
+            var updatedMeta = new Dictionary<string, string>(image.Metadata, StringComparer.OrdinalIgnoreCase)
+            {
+                ["whiteBalanceMode"] = mode,
+                ["whiteBalanceGains"] = $"{gains[2]:0.######},{gains[1]:0.######},{gains[0]:0.######}",
+                ["whiteBalanceLocked"] = (mode == "locked").ToString().ToLowerInvariant()
+            };
+            image.SetMetadata(updatedMeta);
             return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
             {
                 var payload = System.Text.Json.JsonSerializer.Serialize(new
@@ -162,7 +197,7 @@ public sealed class WhiteBalanceNode : IVisionNodeExecutor
                     ("clippedLowAddedPixels", clipping.NewlyLow),
                     ("clippingScope", "wholeImage, per channel sample (0=low, 255=high)"),
                     ("meansScope", autoEstimate ? "valid reference pixels" : "sample scope"));
-                return new NodeExecutorResult(
+                return PreprocessContract.Finish(ctx, new NodeExecutorResult(
                     new Dictionary<string, VisionValue>
                     {
                         ["image"] = VisionValue.Image(image),
@@ -183,6 +218,10 @@ public sealed class WhiteBalanceNode : IVisionNodeExecutor
                         ["clippedHighAddedRatio"] = VisionValue.Double(clipping.HighAddedRatio),
                         ["clippedLowRatioBefore"] = VisionValue.Double(clipping.LowRatioBefore),
                         ["clippedLowRatioAfter"] = VisionValue.Double(clipping.LowRatioAfter),
+                        ["colorDeviationBefore"] = VisionValue.Double(colorDeviationBefore),
+                        ["colorDeviationAfter"] = VisionValue.Double(colorDeviationAfter),
+                        ["colorDeviationDelta"] = VisionValue.Double(colorDeviationDelta),
+                        ["cameraWbRecordJson"] = VisionValue.String(cameraWbRecordJson),
                         ["diagnostics"] = VisionValue.String(diagnostics)
                     },
                     new Dictionary<string, object?>
@@ -208,13 +247,38 @@ public sealed class WhiteBalanceNode : IVisionNodeExecutor
                         ["clippedHighAddedPixels"] = clipping.NewlyHigh,
                         ["clippedLowPixels"] = clipping.LowAfter,
                         ["clippedLowPixelsBefore"] = clipping.LowBefore,
+                        ["colorDeviationBefore"] = colorDeviationBefore,
+                        ["colorDeviationAfter"] = colorDeviationAfter,
+                        ["colorDeviationDelta"] = colorDeviationDelta,
+                        ["cameraWbRecordJson"] = cameraWbRecordJson,
                         ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
-                    });
+                    }), outputImage: image, algorithmBackend: "managed");
             }, cancellationToken));
         }
         finally
         {
             output?.Dispose();
+        }
+    }
+
+    internal static double MeasureLabChroma(Mat bgr8, Mat? mask)
+    {
+        using var lab = new Mat();
+        Cv2.CvtColor(bgr8, lab, ColorConversionCodes.BGR2Lab);
+        Cv2.Split(lab, out var ch);
+        try
+        {
+            using var a32 = new Mat();
+            using var b32 = new Mat();
+            ch[1].ConvertTo(a32, MatType.CV_32F, 1d, -128d);
+            ch[2].ConvertTo(b32, MatType.CV_32F, 1d, -128d);
+            using var chroma = new Mat();
+            Cv2.Magnitude(a32, b32, chroma);
+            return (mask is null ? Cv2.Mean(chroma) : Cv2.Mean(chroma, mask)).Val0;
+        }
+        finally
+        {
+            foreach (var c in ch) c.Dispose();
         }
     }
 }
@@ -229,9 +293,11 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        var source = context.RequireImage("image");
-        var sourceMat = source.Mat;
-        if (sourceMat.Empty()) throw new InvalidOperationException("image.qualityMetrics requires a non-empty image.");
+        using var ctx = PreprocessContract.Prepare(context, node, Type,
+            new PreprocessOptions(AllowRoi: false, DefaultBackend: "opencv"),
+            cancellationToken: cancellationToken);
+        var source = ctx.Source;
+        var sourceMat = ctx.SourceMat;
         if (sourceMat.Depth() is not (MatType.CV_8U or MatType.CV_16U or MatType.CV_32F))
             throw new InvalidOperationException("image.qualityMetrics requires 8-bit, 16-bit or float32 input.");
         if (sourceMat.Channels() is not (1 or 3))
@@ -260,9 +326,10 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
         var maxSaturationRatio = Gate("maxSaturationRatio", node.GetDouble("maxSaturationRatio", 0));
         var maxDarkRatio = Gate("maxDarkRatio", node.GetDouble("maxDarkRatio", 0));
         var minSharpness = Gate("minSharpness", node.GetDouble("minSharpness", 0));
-        var qualityPolicy = node.GetString("qualityPolicy", "report").Trim().ToLowerInvariant();
-        if (qualityPolicy is not ("report" or "fail"))
-            throw new InvalidOperationException("image.qualityMetrics qualityPolicy must be report or fail.");
+        var qualityPolicy = node.GetString("qualityPolicy", "warn").Trim().ToLowerInvariant();
+        if (qualityPolicy == "report") qualityPolicy = "warn";
+        if (qualityPolicy is not ("pass" or "warn" or "fail"))
+            throw new InvalidOperationException("image.qualityMetrics qualityPolicy must be pass, warn or fail.");
         PreprocessP1Diagnostics.RequirePixelBudget(node, Type, sourceMat);
         var started = Stopwatch.StartNew();
 
@@ -345,12 +412,17 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
             if (maxDarkRatio > 0 && darkRatio > maxDarkRatio) violations.Add($"darkRatio {darkRatio:0.####} > maxDarkRatio {maxDarkRatio:0.####}");
             if (minSharpness > 0 && sharpness < minSharpness) violations.Add($"sharpness {sharpness:0.###} < minSharpness {minSharpness:0.###}");
             var qualityPassed = violations.Count == 0;
+            var qualityStatus = qualityPassed ? "pass" : (qualityPolicy == "fail" ? "fail" : "warn");
             if (!qualityPassed && qualityPolicy == "fail")
                 throw new InvalidOperationException(
                     $"image.qualityMetrics.qualityGateFailed: {string.Join("; ", violations)}. " +
                     $"Measured brightness={brightness:0.###}, contrast={contrast:0.###}, sharpness={sharpness:0.###}, noiseSigma={noiseSigma:0.###}, " +
                     $"saturationRatio={saturationRatio:0.####}, darkRatio={darkRatio:0.####}, entropy={entropy:0.###}, pixelCount={pixelCount}. " +
-                    "Set qualityPolicy=report to keep the metrics without failing.");
+                    "Set qualityPolicy=warn or pass to keep the metrics without failing.");
+
+            var (snr, dynamicRange, brightnessUniformity, edgeDensity, blurScore, textureStrength, colorDeviation) =
+                MeasureExtendedQuality(prepared, effectiveMask, brightness, contrast, sharpness, noiseSigma);
+            var warnings = (!qualityPassed && qualityPolicy == "warn") ? violations : new List<string>();
 
             var gateBits = sourceMat.Depth() == MatType.CV_16U && uint16Alignment == "low" ? (validBits == 0 ? (int?)null : validBits) : null;
             var (clipped, _) = PreprocessP1Diagnostics.ConversionStats(sourceMat, gateBits, uint16Scale);
@@ -360,8 +432,13 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
                         uint16Scale, clippedPixelCount: clipped, nonFinitePixelCount: invalidPixelsWholeImage),
                     ("processingTimeMs", started.Elapsed.TotalMilliseconds),
                     ("brightness", brightness), ("contrast", contrast),
-                    ("sharpness", sharpness), ("noiseSigma", noiseSigma), ("saturationRatio", saturationRatio),
-                    ("darkRatio", darkRatio), ("entropy", entropy), ("pixelCount", pixelCount),
+                    ("sharpness", sharpness), ("noiseSigma", noiseSigma),
+                    ("snr", snr), ("dynamicRange", dynamicRange),
+                    ("saturationRatio", saturationRatio), ("darkRatio", darkRatio),
+                    ("brightnessUniformity", brightnessUniformity), ("edgeDensity", edgeDensity),
+                    ("blurScore", blurScore), ("textureStrength", textureStrength),
+                    ("colorDeviation", colorDeviation),
+                    ("entropy", entropy), ("pixelCount", pixelCount),
                     ("grayRule", sourceMat.Channels() == 3 ? "BGR->BT.601 gray" : "single channel"),
                     ("inputScaling", sourceMat.Depth() == MatType.CV_16U
                         ? $"UInt16 validBits={uint16Bits} alignment={uint16Alignment} scale={uint16Scale:0.######} to 8-bit"
@@ -376,34 +453,44 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
                     ("contrastDefinition", "P95-P5"), ("sharpnessDefinition", "mean((SobelX3^2+SobelY3^2))"),
                     ("noiseSigmaDefinition", "mean(abs(Laplacian3))/(sqrt(20)*sqrt(2/pi))"),
                     ("ratioDenominator", "valid ROI pixels after NaN/Inf exclusion"),
-                    ("qualityPolicy", qualityPolicy), ("qualityPassed", qualityPassed),
+                    ("qualityPolicy", qualityPolicy), ("qualityStatus", qualityStatus), ("qualityPassed", qualityPassed),
                     ("qualityViolationCount", violations.Count),
                     ("qualityViolations", violations.Count == 0 ? string.Empty : string.Join("; ", violations))
                 ]);
-        return ValueTask.FromResult(new NodeExecutorResult(
+        return ValueTask.FromResult(PreprocessContract.Finish(ctx, new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["found"] = VisionValue.Boolean(true),
                 ["brightness"] = VisionValue.Double(brightness), ["contrast"] = VisionValue.Double(contrast),
                 ["sharpness"] = VisionValue.Double(sharpness), ["noiseSigma"] = VisionValue.Double(noiseSigma),
+                ["snr"] = VisionValue.Double(snr), ["dynamicRange"] = VisionValue.Double(dynamicRange),
                 ["saturationRatio"] = VisionValue.Double(saturationRatio), ["darkRatio"] = VisionValue.Double(darkRatio),
+                ["brightnessUniformity"] = VisionValue.Double(brightnessUniformity), ["edgeDensity"] = VisionValue.Double(edgeDensity),
+                ["blurScore"] = VisionValue.Double(blurScore), ["textureStrength"] = VisionValue.Double(textureStrength),
+                ["colorDeviation"] = VisionValue.Double(colorDeviation),
                 ["entropy"] = VisionValue.Double(entropy), ["pixelCount"] = VisionValue.Integer(pixelCount),
                 ["invalidPixelCount"] = VisionValue.Integer(invalidPixels),
                 ["invalidPixelCountWholeImage"] = VisionValue.Integer(invalidPixelsWholeImage),
                 ["qualityPassed"] = VisionValue.Boolean(qualityPassed),
+                ["qualityStatus"] = VisionValue.String(qualityStatus),
                 ["qualityViolationCount"] = VisionValue.Integer(violations.Count),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
             new Dictionary<string, object?>
             {
                 ["found"] = true, ["brightness"] = brightness, ["contrast"] = contrast, ["sharpness"] = sharpness,
-                ["noiseSigma"] = noiseSigma, ["saturationRatio"] = saturationRatio, ["darkRatio"] = darkRatio,
+                ["noiseSigma"] = noiseSigma, ["snr"] = snr, ["dynamicRange"] = dynamicRange,
+                ["saturationRatio"] = saturationRatio, ["darkRatio"] = darkRatio,
+                ["brightnessUniformity"] = brightnessUniformity, ["edgeDensity"] = edgeDensity,
+                ["blurScore"] = blurScore, ["textureStrength"] = textureStrength,
+                ["colorDeviation"] = colorDeviation,
                 ["entropy"] = entropy, ["pixelCount"] = pixelCount, ["invalidPixelCount"] = invalidPixels,
                 ["invalidPixelCountWholeImage"] = invalidPixelsWholeImage, ["roiApplied"] = roi is not null,
+                ["qualityPolicy"] = qualityPolicy, ["qualityStatus"] = qualityStatus,
                 ["qualityPassed"] = qualityPassed, ["qualityViolationCount"] = violations.Count,
                 ["processingTimeMs"] = started.Elapsed.TotalMilliseconds,
                 ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
-            }));
+            }), algorithmBackend: "opencv", warnings: warnings));
         }
         finally
         {
@@ -427,6 +514,72 @@ public sealed class QualityMetricsNode : IVisionNodeExecutor
         Cv2.BitwiseAnd(first, second, combined);
         return combined;
     }
+
+    private static (double Snr, double DynamicRange, double BrightnessUniformity, double EdgeDensity, double BlurScore, double TextureStrength, double ColorDeviation)
+        MeasureExtendedQuality(Mat prepared8, Mat? mask, double brightness, double contrast, double sharpness, double noiseSigma)
+    {
+        using var gray = prepared8.Channels() == 1 ? null : new Mat();
+        var g = prepared8;
+        if (gray is not null)
+        {
+            Cv2.CvtColor(prepared8, gray, prepared8.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
+            g = gray;
+        }
+
+        double minVal, maxVal;
+        if (mask is null) Cv2.MinMaxLoc(g, out minVal, out maxVal);
+        else Cv2.MinMaxLoc(g, out minVal, out maxVal, out _, out _, mask);
+        var dynamicRange = Math.Max(0d, maxVal - minVal);
+
+        var snr = contrast > 1e-6 ? 20d * Math.Log10(contrast / Math.Max(1e-6, noiseSigma)) : 0d;
+        var blurScore = 1d / (1d + Math.Max(0d, sharpness) / 100d);
+
+        // Brightness uniformity: 1 - CV of low-frequency illumination field
+        var kSize = Math.Max(3, (Math.Min(g.Width, g.Height) / 4) | 1);
+        using var g32 = new Mat();
+        g.ConvertTo(g32, MatType.CV_32F);
+        using var lowFreq = new Mat();
+        Cv2.BoxFilter(g32, lowFreq, MatType.CV_32F, new Size(kSize, kSize));
+        Scalar lfMean, lfStd;
+        if (mask is null) Cv2.MeanStdDev(lowFreq, out lfMean, out lfStd);
+        else Cv2.MeanStdDev(lowFreq, out lfMean, out lfStd, mask);
+        var cv = lfMean.Val0 > 1e-6 ? lfStd.Val0 / lfMean.Val0 : 0d;
+        var brightnessUniformity = Math.Clamp(1d - cv, 0d, 1d);
+
+        // Edge density & texture strength via Sobel + Laplacian
+        using var sx = new Mat();
+        using var sy = new Mat();
+        Cv2.Sobel(g32, sx, MatType.CV_32F, 1, 0, 3);
+        Cv2.Sobel(g32, sy, MatType.CV_32F, 0, 1, 3);
+        using var gradMag = new Mat();
+        Cv2.Magnitude(sx, sy, gradMag);
+        using var edgeMask = new Mat();
+        Cv2.Compare(gradMag, Scalar.All(30.0), edgeMask, CmpTypes.GE);
+        if (mask is not null) Cv2.BitwiseAnd(edgeMask, mask, edgeMask);
+        var validCount = mask is null ? (long)g.Total() : Cv2.CountNonZero(mask);
+        var edgeDensity = validCount == 0 ? 0d : (double)Cv2.CountNonZero(edgeMask) / validCount;
+
+        using var lap = new Mat();
+        Cv2.Laplacian(g32, lap, MatType.CV_32F, 3);
+        using var absLap = new Mat();
+        Cv2.Absdiff(lap, Scalar.All(0), absLap);
+        var textureStrength = (mask is null ? Cv2.Mean(absLap) : Cv2.Mean(absLap, mask)).Val0;
+
+        var colorDeviation = 0d;
+        if (prepared8.Channels() >= 3)
+        {
+            using var bgr = new Mat();
+            var color = prepared8;
+            if (prepared8.Channels() == 4)
+            {
+                Cv2.CvtColor(prepared8, bgr, ColorConversionCodes.BGRA2BGR);
+                color = bgr;
+            }
+            colorDeviation = WhiteBalanceNode.MeasureLabChroma(color, mask);
+        }
+
+        return (snr, dynamicRange, brightnessUniformity, edgeDensity, blurScore, textureStrength, colorDeviation);
+    }
 }
 
 public sealed class DepthScaleNode : IVisionNodeExecutor
@@ -439,88 +592,239 @@ public sealed class DepthScaleNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        var source = context.RequireImage("image");
-        var sourceMat = source.Mat;
-        if (sourceMat.Empty()) throw new InvalidOperationException("image.depthScale requires a non-empty image.");
-        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, sourceMat);
+        using var ctx = PreprocessContract.Prepare(context, node, Type,
+            new PreprocessOptions(AllowedDepths: [MatType.CV_8U, MatType.CV_16U, MatType.CV_32F], AllowRoi: false, DefaultBackend: "opencv"),
+            cancellationToken: cancellationToken);
+        var source = ctx.Source;
+        var sourceMat = ctx.SourceMat;
         var sourceBits = sourceMat.Depth() switch
         {
             MatType.CV_8U => 8,
             MatType.CV_16U => 16,
-            _ => throw new InvalidOperationException($"image.depthScale supports 8-bit and 16-bit integer images; received depth {sourceMat.Depth()}.")
+            MatType.CV_32F => 32,
+            _ => throw new InvalidOperationException($"image.depthScale supports 8U, 16U and 32F images; received depth {sourceMat.Depth()}.")
         };
 
         var inputBits = node.GetInt("inputBits", 0);
         if (inputBits == 0) inputBits = sourceBits;
-        if (inputBits is < 8 or > 16) throw new InvalidOperationException("image.depthScale inputBits must be 0 or within 8..16.");
-        if (inputBits > 8 && sourceBits != 16)
-            throw new InvalidOperationException($"image.depthScale inputBits={inputBits} requires a 16-bit container; the image is {sourceBits}-bit.");
+        if (sourceBits == 32)
+        {
+            if (inputBits != 32)
+                throw new InvalidOperationException("image.depthScale inputBits must be 0 or 32 for 32-bit float input.");
+        }
+        else
+        {
+            if (inputBits is < 8 or > 16)
+                throw new InvalidOperationException("image.depthScale inputBits must be 0 or within 8..16.");
+            if (inputBits > 8 && sourceBits != 16)
+                throw new InvalidOperationException($"image.depthScale inputBits={inputBits} requires a 16-bit container; the image is {sourceBits}-bit.");
+        }
+
         var alignment = node.GetString("alignment", "low").Trim().ToLowerInvariant();
         if (alignment is not ("low" or "high"))
             throw new InvalidOperationException("image.depthScale alignment must be low or high.");
         if (alignment == "high" && sourceBits != 16)
             throw new InvalidOperationException("image.depthScale alignment=high requires a 16-bit container.");
         var rightShift = alignment == "high" ? sourceBits - inputBits : 0;
-        var effectiveInputMax = ((1 << inputBits) - 1) << rightShift;
+        var effectiveInputMax = sourceBits == 32 ? 1.0 : ((1 << inputBits) - 1) << rightShift;
 
-        var outputBits = node.GetString("outputBits", "8").Trim();
-        var targetBits = outputBits switch
+        var outputBitsStr = node.GetString("outputBits", "8").Trim().ToLowerInvariant();
+        var targetBits = outputBitsStr switch
         {
             "8" => 8,
             "16" => 16,
-            _ => throw new InvalidOperationException($"image.depthScale outputBits '{outputBits}' is not supported (8 | 16).")
+            "32f" or "32" => 32,
+            _ => throw new InvalidOperationException($"image.depthScale outputBits '{outputBitsStr}' is not supported (8 | 16 | 32f).")
         };
+
+        var inputUnit = node.GetString("inputUnit", "raw").Trim().ToLowerInvariant();
+        if (inputUnit is not ("raw" or "mm" or "m"))
+            throw new InvalidOperationException("image.depthScale inputUnit must be raw, mm or m.");
+        var outputUnitRaw = node.GetString("outputUnit", "auto").Trim().ToLowerInvariant();
+        if (outputUnitRaw is not ("auto" or "raw" or "mm" or "m"))
+            throw new InvalidOperationException("image.depthScale outputUnit must be auto, raw, mm or m.");
+        var resolvedOutputUnit = outputUnitRaw == "auto" ? inputUnit : outputUnitRaw;
+        var depthScaleToMm = node.GetDouble("depthScaleToMm", 1.0);
+        if (!double.IsFinite(depthScaleToMm) || depthScaleToMm <= 0)
+            throw new InvalidOperationException("image.depthScale depthScaleToMm must be finite and > 0.");
+
+        var invalidDepthValue = node.GetDouble("invalidDepthValue", 0);
+        if (!double.IsFinite(invalidDepthValue))
+            throw new InvalidOperationException("image.depthScale invalidDepthValue must be finite.");
+        var ignoreInvalidDepth = node.GetBool("ignoreInvalidDepth", false);
+
+        var minDepthClip = node.GetDouble("minDepthClip", 0);
+        var maxDepthClip = node.GetDouble("maxDepthClip", 0);
+        if (!double.IsFinite(minDepthClip) || !double.IsFinite(maxDepthClip))
+            throw new InvalidOperationException("image.depthScale minDepthClip/maxDepthClip must be finite.");
+        var depthClipMode = node.GetString("depthClipMode", "clamp").Trim().ToLowerInvariant();
+        if (depthClipMode is not ("clamp" or "invalidate"))
+            throw new InvalidOperationException("image.depthScale depthClipMode must be clamp or invalidate.");
+        var minConfidence = node.GetDouble("minConfidence", 0);
+        if (!double.IsFinite(minConfidence) || minConfidence < 0)
+            throw new InvalidOperationException("image.depthScale minConfidence must be finite and >= 0.");
+
+        float[]? confidenceVals = null;
+        if (context.TryGetValue("confidence", out var confVal))
+        {
+            var confMat = confVal.Require<VisionImage>("confidence").Mat;
+            if (confMat.Empty() || confMat.Size() != sourceMat.Size() || confMat.Channels() != 1)
+                throw new InvalidOperationException(
+                    $"image.depthScale confidence must be a non-empty single-channel image matching {sourceMat.Width}x{sourceMat.Height}.");
+            using var conf32 = confMat.Depth() == MatType.CV_32F ? null : new Mat();
+            if (conf32 is not null) confMat.ConvertTo(conf32, MatType.CV_32F);
+            var cSrc = conf32 ?? confMat;
+            using var cCont = cSrc.IsContinuous() ? null : cSrc.Clone();
+            (cCont ?? cSrc).GetArray(out confidenceVals);
+        }
+
         var scale = node.GetDouble("scale", 0);
         var offset = node.GetDouble("offset", 0);
         if (!double.IsFinite(offset)) throw new InvalidOperationException("image.depthScale offset must be finite.");
         if (!double.IsFinite(scale) || scale < 0) throw new InvalidOperationException("image.depthScale scale must be finite and >= 0 (0=auto).");
         var overflowPolicy = ResultFileWriter.Choice(node, "overflowPolicy", "fail", "fail", "saturate");
-        var autoScale = ((1 << targetBits) - 1.0) / ((1 << inputBits) - 1.0);
+
+        var unitScale = ComputeUnitConversionFactor(inputUnit, resolvedOutputUnit, depthScaleToMm);
+        var autoScale = (inputUnit != resolvedOutputUnit || inputUnit != "raw")
+            ? unitScale
+            : (sourceBits == 32 || targetBits == 32)
+                ? 1.0
+                : ((1 << targetBits) - 1.0) / ((1 << inputBits) - 1.0);
         if (scale <= 0) scale = autoScale;
 
-        var targetMax = (1 << targetBits) - 1;
+        var targetMax = targetBits == 32 ? double.PositiveInfinity : (1 << targetBits) - 1;
         var containerScale = scale / (1 << rightShift);
         var channels = sourceMat.Channels();
         var sampleCount = (long)sourceMat.Width * sourceMat.Height;
+
+        using var src32 = sourceMat.Depth() == MatType.CV_32F ? null : new Mat();
+        if (src32 is not null) sourceMat.ConvertTo(src32, MatType.CV_32F);
+        var fSrc = src32 ?? sourceMat;
+        using var fCont = fSrc.IsContinuous() ? null : fSrc.Clone();
+        var flatSrc = fCont ?? fSrc;
+        using var flatView = channels == 1 ? null : flatSrc.Reshape(1);
+        (flatView ?? flatSrc).GetArray(out float[] rawValues);
+
+        var outFloat = new float[rawValues.Length];
+        var validDepthSamples = new List<double>((int)Math.Min(sampleCount, int.MaxValue));
         long overflowPixels = 0;
         double maxClipAmount = 0;
-        if (sourceBits == 8)
+        long validDepthPixels = 0;
+        var hasClipRange = maxDepthClip > minDepthClip;
+
+        for (var p = 0; p < sampleCount; p++)
         {
-            sourceMat.GetArray(out byte[] values);
-            CountOverflow(values, channels, scale, offset, targetMax, rightShift, ref overflowPixels, ref maxClipAmount);
+            if ((p & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var lowConf = confidenceVals is not null && minConfidence > 0 && confidenceVals[p] < minConfidence;
+            var pixelClipped = false;
+            var pixelValid = !lowConf;
+
+            for (var ch = 0; ch < channels; ch++)
+            {
+                var idx = p * channels + ch;
+                var raw = rawValues[idx] / (double)(1 << rightShift);
+                var isInvalid = !double.IsFinite(raw) || (ignoreInvalidDepth && Math.Abs(raw - invalidDepthValue) <= 1e-12);
+                if (lowConf || isInvalid)
+                {
+                    pixelValid = false;
+                    outFloat[idx] = targetBits == 32 && !double.IsFinite(raw) && !ignoreInvalidDepth ? float.NaN : (float)invalidDepthValue;
+                    continue;
+                }
+
+                var mapped = raw * scale + offset;
+                if (hasClipRange)
+                {
+                    if (mapped < minDepthClip || mapped > maxDepthClip)
+                    {
+                        if (depthClipMode == "invalidate")
+                        {
+                            pixelValid = false;
+                            outFloat[idx] = (float)invalidDepthValue;
+                            continue;
+                        }
+                        mapped = Math.Clamp(mapped, minDepthClip, maxDepthClip);
+                    }
+                }
+
+                if (targetBits != 32)
+                {
+                    var clip = Math.Max(0d, Math.Max(-mapped, mapped - targetMax));
+                    if (clip > 0)
+                    {
+                        pixelClipped = true;
+                        maxClipAmount = Math.Max(maxClipAmount, clip);
+                    }
+                }
+                outFloat[idx] = (float)mapped;
+                if (ch == 0 && pixelValid) validDepthSamples.Add(mapped);
+            }
+
+            if (pixelValid) validDepthPixels++;
+            if (pixelClipped) overflowPixels++;
         }
-        else
-        {
-            sourceMat.GetArray(out ushort[] values);
-            CountOverflow(values, channels, scale, offset, targetMax, rightShift, ref overflowPixels, ref maxClipAmount);
-        }
+
         var overflowRatio = sampleCount == 0 ? 0 : (double)overflowPixels / sampleCount;
-        // 上采样同样可能越界：16 位容器里的 8 位数据乘大 scale，或任意映射配大 offset。
-        // 溢出保护必须与位深方向无关，否则只会漏掉“看起来安全”的 8→16。
         if (overflowPolicy == "fail" && overflowPixels > 0)
             throw new InvalidOperationException(
                 $"image.depthScale would clip {overflowPixels} pixels (ratio {overflowRatio:P2}, max clip {maxClipAmount:0.####}, {inputBits}->{targetBits} bits); set overflowPolicy=saturate to acknowledge the loss.");
 
+        var validDepthRatio = sampleCount == 0 ? 0d : (double)validDepthPixels / sampleCount;
+        double minDepth = 0, maxDepth = 0, medianDepth = 0;
+        if (validDepthSamples.Count > 0)
+        {
+            validDepthSamples.Sort();
+            minDepth = validDepthSamples[0];
+            maxDepth = validDepthSamples[^1];
+            var mid = validDepthSamples.Count / 2;
+            medianDepth = validDepthSamples.Count % 2 == 1
+                ? validDepthSamples[mid]
+                : 0.5 * (validDepthSamples[mid - 1] + validDepthSamples[mid]);
+        }
+
         Mat? output = null;
         try
         {
-            output = new Mat();
-            sourceMat.ConvertTo(output, targetBits == 8 ? MatType.CV_8U : MatType.CV_16U, containerScale, offset);
+            using var out32Mat = new Mat(sourceMat.Rows, sourceMat.Cols, MatType.CV_32FC(channels));
+            using var outFlat = channels == 1 ? null : out32Mat.Reshape(1);
+            (outFlat ?? out32Mat).SetArray(outFloat);
+            if (targetBits == 32)
+            {
+                output = out32Mat.Clone();
+            }
+            else
+            {
+                output = new Mat();
+                out32Mat.ConvertTo(output, targetBits == 8 ? MatType.CV_8U : MatType.CV_16U);
+            }
             cancellationToken.ThrowIfCancellationRequested();
             var image = VisionImage.Own(output);
             output = null;
+            image.InheritMetadataFrom(source);
+            var updatedMeta = new Dictionary<string, string>(image.Metadata, StringComparer.OrdinalIgnoreCase)
+            {
+                ["depthUnit"] = resolvedOutputUnit,
+                ["depthScaleToMm"] = depthScaleToMm.ToString("G12", System.Globalization.CultureInfo.InvariantCulture)
+            };
+            image.SetMetadata(updatedMeta);
+
             return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
             {
                 var diagnostics = CoordinateValidation.Diagnostics(Type, ("inputBits", inputBits),
                     ("outputBits", targetBits), ("containerBits", sourceBits), ("alignment", alignment),
                     ("rightShift", rightShift), ("effectiveInputMax", effectiveInputMax),
+                    ("inputUnit", inputUnit), ("outputUnit", resolvedOutputUnit), ("depthUnit", resolvedOutputUnit),
+                    ("depthScaleToMm", depthScaleToMm),
+                    ("ignoreInvalidDepth", ignoreInvalidDepth), ("invalidDepthValue", invalidDepthValue),
+                    ("validDepthPixels", validDepthPixels), ("validDepthRatio", validDepthRatio),
+                    ("minDepth", minDepth), ("maxDepth", maxDepth), ("medianDepth", medianDepth),
+                    ("minDepthClip", minDepthClip), ("maxDepthClip", maxDepthClip), ("depthClipMode", depthClipMode),
                     ("logicalScale", scale), ("scaleUsed", containerScale), ("offsetUsed", offset),
                     ("autoScale", autoScale), ("channels", image.Mat.Channels()),
                     ("overflowPolicy", overflowPolicy), ("overflowPixelCount", overflowPixels),
                     ("overflowRatio", overflowRatio), ("maxClipAmount", maxClipAmount),
                     ("overflowCheck", "all mappings; pixel counted once when any channel clips"),
                     ("downscale", targetBits < inputBits));
-                return new NodeExecutorResult(
+                return PreprocessContract.Finish(ctx, new NodeExecutorResult(
                     new Dictionary<string, VisionValue>
                     {
                         ["image"] = VisionValue.Image(image),
@@ -532,6 +836,11 @@ public sealed class DepthScaleNode : IVisionNodeExecutor
                         ["overflowPixelCount"] = VisionValue.Integer(overflowPixels),
                         ["overflowRatio"] = VisionValue.Double(overflowRatio),
                         ["maxClipAmount"] = VisionValue.Double(maxClipAmount),
+                        ["depthUnit"] = VisionValue.String(resolvedOutputUnit),
+                        ["validDepthRatio"] = VisionValue.Double(validDepthRatio),
+                        ["minDepth"] = VisionValue.Double(minDepth),
+                        ["maxDepth"] = VisionValue.Double(maxDepth),
+                        ["medianDepth"] = VisionValue.Double(medianDepth),
                         ["diagnostics"] = VisionValue.String(diagnostics)
                     },
                     new Dictionary<string, object?>
@@ -539,11 +848,13 @@ public sealed class DepthScaleNode : IVisionNodeExecutor
                         ["inputBits"] = inputBits, ["outputBits"] = targetBits, ["scaleUsed"] = containerScale,
                         ["offsetUsed"] = offset, ["autoScale"] = autoScale, ["alignment"] = alignment,
                         ["rightShift"] = rightShift, ["effectiveInputMax"] = effectiveInputMax,
+                        ["inputUnit"] = inputUnit, ["outputUnit"] = resolvedOutputUnit, ["depthUnit"] = resolvedOutputUnit,
+                        ["validDepthRatio"] = validDepthRatio, ["minDepth"] = minDepth, ["maxDepth"] = maxDepth, ["medianDepth"] = medianDepth,
                         ["channels"] = image.Mat.Channels(), ["overflowPolicy"] = overflowPolicy,
                         ["overflowPixelCount"] = overflowPixels, ["overflowRatio"] = overflowRatio,
                         ["maxClipAmount"] = maxClipAmount, ["algorithmBackend"] = "opencv",
                         ["diagnostics"] = diagnostics
-                    });
+                    }), outputImage: image, algorithmBackend: "opencv");
             }, cancellationToken));
         }
         finally
@@ -551,23 +862,25 @@ public sealed class DepthScaleNode : IVisionNodeExecutor
             output?.Dispose();
         }
     }
-    private static void CountOverflow<T>(T[] values, int channels, double scale, double offset,
-        double targetMax, int rightShift, ref long overflowPixels, ref double maxClipAmount) where T : unmanaged
+
+    private static double ComputeUnitConversionFactor(string inputUnit, string outputUnit, double depthScaleToMm)
     {
-        for (var index = 0; index < values.Length; index += channels)
+        if (inputUnit == outputUnit) return 1.0;
+        var toMm = inputUnit switch
         {
-            var clipped = false;
-            for (var channel = 0; channel < channels && index + channel < values.Length; channel++)
-            {
-                var raw = Convert.ToDouble(values[index + channel]) / (1 << rightShift);
-                var mapped = raw * scale + offset;
-                var clip = Math.Max(0d, Math.Max(-mapped, mapped - targetMax));
-                if (clip <= 0) continue;
-                clipped = true;
-                maxClipAmount = Math.Max(maxClipAmount, clip);
-            }
-            if (clipped) overflowPixels++;
-        }
+            "raw" => depthScaleToMm,
+            "mm" => 1.0,
+            "m" => 1000.0,
+            _ => 1.0
+        };
+        var fromMm = outputUnit switch
+        {
+            "raw" => 1.0 / depthScaleToMm,
+            "mm" => 1.0,
+            "m" => 0.001,
+            _ => 1.0
+        };
+        return toMm * fromMm;
     }
 }
 
@@ -581,108 +894,244 @@ public sealed class ChannelMixNode : IVisionNodeExecutor
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        var source = context.RequireImage("image");
-        var sourceMat = source.Mat;
-        if (sourceMat.Empty()) throw new InvalidOperationException("image.channelMix requires a non-empty image.");
-        PreprocessP1Diagnostics.RequirePixelBudget(node, Type, sourceMat);
-        if (sourceMat.Depth() != MatType.CV_8U)
-            throw new InvalidOperationException("image.channelMix requires an 8-bit image; convert 16-bit sources with image.depthScale first.");
-        var channelCount = sourceMat.Channels();
+        using var ctx = PreprocessContract.Prepare(context, node, Type,
+            new PreprocessOptions(AllowedDepths: [MatType.CV_8U, MatType.CV_16U, MatType.CV_32F], AllowRoi: false, DefaultBackend: "opencv"),
+            cancellationToken: cancellationToken);
+        var source = ctx.Source;
+        var rawSourceMat = ctx.SourceMat;
+        var channelCount = rawSourceMat.Channels();
         if (channelCount is < 1 or > 4)
             throw new InvalidOperationException($"image.channelMix supports 1..4 channel images; received {channelCount}.");
 
-        var weights = new[]
-        {
-            node.GetDouble("weight1", .114), node.GetDouble("weight2", .587),
-            node.GetDouble("weight3", .299), node.GetDouble("weight4", 0)
-        };
-        for (var i = 0; i < channelCount; i++)
-        {
-            if (!double.IsFinite(weights[i])) throw new InvalidOperationException($"image.channelMix weight{i + 1} must be finite.");
-            // OpenCV 走 CV_32F 卷积核：有限 double 超出 float 范围会静默变成 Inf 并饱和输出。
-            if (!float.IsFinite((float)weights[i]))
-                throw new InvalidOperationException(
-                    $"image.channelMix weight{i + 1} = {weights[i]:R} is not representable as a finite float32 value; keep |weight| <= {float.MaxValue:R}.");
-        }
-        var used = weights.Take(channelCount).ToArray();
-        if (used.All(w => Math.Abs(w) < 1e-12))
-            throw new InvalidOperationException("image.channelMix all weights are zero; a mix needs at least one nonzero weight.");
-        var normalize = node.GetBool("normalize", true);
-        var normalizeEpsilon = node.GetDouble("normalizeEpsilon", 1e-9);
-        if (!double.IsFinite(normalizeEpsilon) || normalizeEpsilon <= 0)
-            throw new InvalidOperationException("image.channelMix normalizeEpsilon must be finite and > 0.");
-        var normalizationFactor = 1d;
-        if (normalize)
-        {
-            var sum = used.Sum();
-            if (Math.Abs(sum) < normalizeEpsilon)
-                throw new InvalidOperationException($"image.channelMix weights sum to {sum:R}, below normalizeEpsilon={normalizeEpsilon:R}; set normalize=false for an explicitly signed mix.");
-            normalizationFactor = sum;
-            used = used.Select(w => w / sum).ToArray();
-        }
-        var offset = node.GetDouble("offset", 0);
-        if (!double.IsFinite(offset)) throw new InvalidOperationException("image.channelMix offset must be finite.");
-        if (!float.IsFinite((float)offset))
-            throw new InvalidOperationException(
-                $"image.channelMix offset = {offset:R} is not representable as a finite float32 value; keep |offset| <= {float.MaxValue:R}.");
+        var nonFinitePolicy = node.GetString("nonFinitePolicy", "report").Trim().ToLowerInvariant();
+        Mat? sanitizedSource = null;
+        if (nonFinitePolicy == "zero" && ctx.NonFinitePixelCount > 0)
+            sanitizedSource = PreprocessContract.SanitizeNonFinite(rawSourceMat, out _);
+        var sourceMat = sanitizedSource ?? rawSourceMat;
 
-        Mat? output = null;
         try
         {
-            output = PreprocessEnhancementAlgorithms.MixChannels(sourceMat, used, offset);
-            cancellationToken.ThrowIfCancellationRequested();
-            var image = VisionImage.Own(output);
-            output = null;
-            return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
+            var clipPolicy = node.GetString("clipPolicy", "saturate").Trim().ToLowerInvariant();
+            if (clipPolicy is not ("saturate" or "fail" or "unbounded"))
+                throw new InvalidOperationException("image.channelMix clipPolicy must be saturate, fail or unbounded.");
+
+            var targetDepth = ctx.OutputBitDepthSetting switch
             {
-                var payload = System.Text.Json.JsonSerializer.Serialize(new
+                "auto" => clipPolicy == "unbounded" ? MatType.CV_32F : sourceMat.Depth(),
+                "8" => MatType.CV_8U,
+                "16" => MatType.CV_16U,
+                "32f" or "32" => MatType.CV_32F,
+                _ => throw new InvalidOperationException($"image.channelMix outputBitDepth '{ctx.OutputBitDepthSetting}' is unsupported.")
+            };
+            if (clipPolicy == "unbounded" && targetDepth != MatType.CV_32F)
+                throw new InvalidOperationException("image.channelMix clipPolicy=unbounded requires outputBitDepth=auto or 32f.");
+
+            var normalize = node.GetBool("normalize", true);
+            var normalizeEpsilon = node.GetDouble("normalizeEpsilon", 1e-9);
+            if (!double.IsFinite(normalizeEpsilon) || normalizeEpsilon <= 0)
+                throw new InvalidOperationException("image.channelMix normalizeEpsilon must be finite and > 0.");
+
+            var offset = node.GetDouble("offset", 0);
+            if (!double.IsFinite(offset)) throw new InvalidOperationException("image.channelMix offset must be finite.");
+            if (!float.IsFinite((float)offset))
+                throw new InvalidOperationException(
+                    $"image.channelMix offset = {offset:R} is not representable as a finite float32 value; keep |offset| <= {float.MaxValue:R}.");
+
+            var matrixJson = node.GetString("matrixJson", "").Trim();
+            double[][] matrix;
+            double[] offsets;
+            if (matrixJson.Length > 0)
+            {
+                (matrix, offsets) = ParseMixMatrix(matrixJson, channelCount, offset);
+            }
+            else
+            {
+                var weights = new[]
                 {
-                    channelOrder = channelCount == 4 ? "BGRA" : channelCount == 3 ? "BGR" : "gray",
-                    channels = channelCount,
-                    channelIndices = Enumerable.Range(0, channelCount).ToArray(),
-                    weights = used.Select(w => Math.Round(w, 6)).ToArray(),
-                    normalizationFactor,
-                    normalize,
-                    normalizeEpsilon,
-                    offset,
-                    alphaWeight = channelCount == 4 ? (double?)used[3] : null,
-                    outputAlpha = "opaque gray"
-                });
-                var saturation = PreprocessP1Diagnostics.ByteSaturation(image.Mat, 255);
-                var diagnostics = CoordinateValidation.Diagnostics(Type, ("channels", channelCount),
-                    ("inputChannels", channelCount), ("outputChannels", 1),
-                    ("channelsMeaning", "input channel count; the output is always one gray channel"),
-                    ("channelOrder", channelCount == 4 ? "BGRA" : channelCount == 3 ? "BGR" : "gray"),
-                    ("channelIndices", Enumerable.Range(0, channelCount).ToArray()),
-                    ("weight4Meaning", channelCount == 4 ? "alpha" : "unused"),
-                    ("normalize", normalize), ("normalizeEpsilon", normalizeEpsilon),
-                    ("normalizationFactor", normalizationFactor), ("offset", offset),
-                    ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High),
-                    ("saturatedRatio", saturation.Ratio),
-                    ("weights", string.Join(",", used.Select(w => w.ToString("0.####")))));
-                return new NodeExecutorResult(
-                    new Dictionary<string, VisionValue>
+                    node.GetDouble("weight1", .114), node.GetDouble("weight2", .587),
+                    node.GetDouble("weight3", .299), node.GetDouble("weight4", 0)
+                };
+                for (var i = 0; i < channelCount; i++)
+                {
+                    if (!double.IsFinite(weights[i])) throw new InvalidOperationException($"image.channelMix weight{i + 1} must be finite.");
+                    if (!float.IsFinite((float)weights[i]))
+                        throw new InvalidOperationException(
+                            $"image.channelMix weight{i + 1} = {weights[i]:R} is not representable as a finite float32 value; keep |weight| <= {float.MaxValue:R}.");
+                }
+                matrix = [weights.Take(channelCount).ToArray()];
+                offsets = [offset];
+            }
+
+            var outChannels = matrix.Length;
+            var normalizationFactors = new double[outChannels];
+            for (var r = 0; r < outChannels; r++)
+            {
+                if (matrix[r].All(w => Math.Abs(w) < 1e-12))
+                    throw new InvalidOperationException($"image.channelMix row {r} weights are all zero; a mix needs at least one nonzero weight.");
+                if (normalize)
+                {
+                    var sum = matrix[r].Sum();
+                    if (Math.Abs(sum) < normalizeEpsilon)
+                        throw new InvalidOperationException($"image.channelMix weights sum to {sum:R}, below normalizeEpsilon={normalizeEpsilon:R}; set normalize=false for an explicitly signed mix.");
+                    normalizationFactors[r] = sum;
+                    for (var c = 0; c < channelCount; c++)
+                        matrix[r][c] /= sum;
+                }
+                else
+                {
+                    normalizationFactors[r] = 1d;
+                }
+            }
+
+            var used = matrix[0];
+            var normalizationFactor = normalizationFactors[0];
+
+            Mat? output = null;
+            try
+            {
+                output = PreprocessEnhancementAlgorithms.MixChannelsMatrix(
+                    sourceMat, matrix, offsets, targetDepth,
+                    out var overflowPixels, out var underflowPixels, out var clippedPixels);
+                if (clipPolicy == "fail" && clippedPixels > 0)
+                {
+                    output.Dispose();
+                    output = null;
+                    throw new InvalidOperationException(
+                        $"{Type}.overflow: {clippedPixels} pixel(s) clipped ({overflowPixels} overflow, {underflowPixels} underflow) for target depth {PreprocessP1Diagnostics.DepthName(targetDepth)}.");
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                var image = VisionImage.Own(output);
+                output = null;
+                var outColorSpace = outChannels switch
+                {
+                    1 => "gray",
+                    3 => "srgb",
+                    4 => "bgra",
+                    _ => "unknown"
+                };
+
+                return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
+                {
+                    var payload = System.Text.Json.JsonSerializer.Serialize(new
                     {
-                        ["image"] = VisionValue.Image(image),
-                        ["channels"] = VisionValue.Integer(channelCount),
-                        ["inputChannels"] = VisionValue.Integer(channelCount),
-                        ["outputChannels"] = VisionValue.Integer(1),
-                        ["weightsJson"] = VisionValue.String(payload),
-                        ["diagnostics"] = VisionValue.String(diagnostics)
-                    },
-                    new Dictionary<string, object?>
-                    {
-                        ["channels"] = channelCount, ["inputChannels"] = channelCount, ["outputChannels"] = 1,
-                        ["normalize"] = normalize, ["offset"] = offset,
-                        ["normalizationFactor"] = normalizationFactor, ["saturatedRatio"] = saturation.Ratio,
-                        ["weightsJson"] = payload, ["algorithmBackend"] = "opencv",
-                        ["diagnostics"] = diagnostics
+                        channelOrder = channelCount == 4 ? "BGRA" : channelCount == 3 ? "BGR" : "gray",
+                        channels = channelCount,
+                        outputChannels = outChannels,
+                        channelIndices = Enumerable.Range(0, channelCount).ToArray(),
+                        weights = used.Select(w => Math.Round(w, 6)).ToArray(),
+                        matrix = matrix.Select(row => row.Select(w => Math.Round(w, 6)).ToArray()).ToArray(),
+                        offsets = offsets.Select(o => Math.Round(o, 6)).ToArray(),
+                        normalizationFactor,
+                        normalizationFactors,
+                        normalize,
+                        normalizeEpsilon,
+                        offset,
+                        clipPolicy,
+                        alphaWeight = channelCount == 4 ? (double?)used[3] : null,
+                        outputAlpha = outChannels == 4 ? "mixed" : "opaque gray"
                     });
-            }, cancellationToken));
+                    var mixMatrixJson = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        inputChannels = channelCount,
+                        outputChannels = outChannels,
+                        matrix = matrix.Select(row => row.Select(w => Math.Round(w, 6)).ToArray()).ToArray(),
+                        offsets = offsets.Select(o => Math.Round(o, 6)).ToArray(),
+                        normalize,
+                        clipPolicy
+                    });
+                    var saturation = PreprocessP1Diagnostics.Saturation(image.Mat);
+                    var diagnostics = CoordinateValidation.Diagnostics(Type,
+                        ("channels", channelCount),
+                        ("inputChannels", channelCount),
+                        ("outputChannels", outChannels),
+                        ("channelOrder", channelCount == 4 ? "BGRA" : channelCount == 3 ? "BGR" : "gray"),
+                        ("channelIndices", Enumerable.Range(0, channelCount).ToArray()),
+                        ("weight4Meaning", channelCount == 4 ? "alpha" : "unused"),
+                        ("normalize", normalize),
+                        ("normalizeEpsilon", normalizeEpsilon),
+                        ("normalizationFactor", normalizationFactor),
+                        ("offset", offset),
+                        ("clipPolicy", clipPolicy),
+                        ("overflowPixelCount", overflowPixels),
+                        ("underflowPixelCount", underflowPixels),
+                        ("clippedPixelCount", clippedPixels),
+                        ("saturatedLowPixels", saturation.Low),
+                        ("saturatedHighPixels", saturation.High),
+                        ("saturatedRatio", saturation.Ratio),
+                        ("saturationDomain", saturation.Domain),
+                        ("weights", string.Join(",", used.Select(w => w.ToString("0.####")))));
+                    return PreprocessContract.Finish(ctx, new NodeExecutorResult(
+                        new Dictionary<string, VisionValue>
+                        {
+                            ["image"] = VisionValue.Image(image),
+                            ["channels"] = VisionValue.Integer(channelCount),
+                            ["inputChannels"] = VisionValue.Integer(channelCount),
+                            ["outputChannels"] = VisionValue.Integer(outChannels),
+                            ["weightsJson"] = VisionValue.String(payload),
+                            ["mixMatrixJson"] = VisionValue.String(mixMatrixJson),
+                            ["overflowPixelCount"] = VisionValue.Integer(overflowPixels),
+                            ["clippedPixelCount"] = VisionValue.Integer(clippedPixels),
+                            ["diagnostics"] = VisionValue.String(diagnostics)
+                        },
+                        new Dictionary<string, object?>
+                        {
+                            ["channels"] = channelCount, ["inputChannels"] = channelCount, ["outputChannels"] = outChannels,
+                            ["normalize"] = normalize, ["offset"] = offset, ["clipPolicy"] = clipPolicy,
+                            ["normalizationFactor"] = normalizationFactor,
+                            ["overflowPixelCount"] = overflowPixels, ["underflowPixelCount"] = underflowPixels,
+                            ["clippedPixelCount"] = clippedPixels, ["saturatedRatio"] = saturation.Ratio,
+                            ["weightsJson"] = payload, ["mixMatrixJson"] = mixMatrixJson,
+                            ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics
+                        }), outputImage: image, outputColorSpace: outColorSpace, algorithmBackend: "opencv");
+                }, cancellationToken));
+            }
+            finally
+            {
+                output?.Dispose();
+            }
         }
         finally
         {
-            output?.Dispose();
+            sanitizedSource?.Dispose();
         }
+    }
+
+    private static (double[][] Matrix, double[] Offsets) ParseMixMatrix(string json, int inputChannels, double defaultOffset)
+    {
+        double[][]? parsed;
+        try
+        {
+            parsed = System.Text.Json.JsonSerializer.Deserialize<double[][]>(json);
+        }
+        catch (System.Text.Json.JsonException ex)
+        {
+            throw new InvalidOperationException($"image.channelMix matrixJson is invalid JSON: {ex.Message}", ex);
+        }
+
+        if (parsed is null || parsed.Length is < 1 or > 4)
+            throw new InvalidOperationException("image.channelMix matrixJson must be a non-empty 2D array with 1..4 output rows.");
+
+        var matrix = new double[parsed.Length][];
+        var offsets = new double[parsed.Length];
+        for (var r = 0; r < parsed.Length; r++)
+        {
+            var row = parsed[r];
+            if (row is null || (row.Length != inputChannels && row.Length != inputChannels + 1))
+                throw new InvalidOperationException(
+                    $"image.channelMix matrixJson row {r} must have {inputChannels} weights (or {inputChannels + 1} with trailing bias); got {row?.Length ?? 0}.");
+            matrix[r] = new double[inputChannels];
+            for (var c = 0; c < inputChannels; c++)
+            {
+                if (!double.IsFinite(row[c]) || !float.IsFinite((float)row[c]))
+                    throw new InvalidOperationException($"image.channelMix matrixJson[{r}][{c}] must be a finite float32-representable number.");
+                matrix[r][c] = row[c];
+            }
+            var rowOffset = row.Length == inputChannels + 1 ? row[inputChannels] : defaultOffset;
+            if (!double.IsFinite(rowOffset) || !float.IsFinite((float)rowOffset))
+                throw new InvalidOperationException($"image.channelMix matrixJson row {r} bias must be a finite float32-representable number.");
+            offsets[r] = rowOffset;
+        }
+        return (matrix, offsets);
     }
 }

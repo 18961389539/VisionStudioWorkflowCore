@@ -18,6 +18,9 @@ export const categories: Record<string, string> = {
 };
 
 export const parameterGroups: Record<string, string> = {
+  Model: '模型',
+  Contour: '轮廓',
+  Quality: '质量',
 };
 
 export const portNames: Record<string, string> = {
@@ -32,7 +35,7 @@ export const descriptions: Record<string, string> = {
   'contour.fromMask': '直接从掩码图提取轮廓，让分割掩码能直接进测量与拟合链路，不必先转区域再 region.toDetections。阈值与取反语义和掩码转区域完全一致；轮廓几何面积不同于区域前景像素数。external 只取外轮廓（测量常用），all 保留层级，奇数深度为孔洞，孔洞内的前景岛不是孔洞；ParentIndex 指向已输出的父轮廓。minArea 去掉噪点；maxContours/maxPoints/maxTotalPoints 预算按 overflowPolicy 处理：fail（默认）原子失败不截断，keepLargest 按面积从小到大丢弃直到装下，decimate 对单轮廓超限均匀抽稀（保留首末点）后再按面积截断；truncated/droppedContours/decimatedContours 显式报告损耗。',
   'contour.toPoints': '把一条轮廓转成点集，喂给轮廓度 / 跳动 / 点集拟合节点；等弧长、按序号抽稀或保留全部点三档。',
   'contour.convexity': '轮廓凸性：面积比凸包、最深凹陷与缺陷个数，用于缺口/啃边判定。',
-  'contour.matchXld': '轮廓形状匹配：半径签名 + 切线角，对平移/旋转/缩放不变。',
+  'contour.matchXld': '轮廓形状匹配：等弧长重采样 + 可选平滑 + 半径签名与切线角，对平移/旋转/缩放不变。支持 operation=createModel 单独创建带版本的 modelJson 模型、运行时通过 modelJson 端口加载（版本/模式校验）、边缘极性过滤、角度/尺度范围、遮挡与部分轮廓匹配（partialMatch、inlierTolerance、maxOcclusionRatio）以及亚像素轮廓质量检查。输出参与匹配的轮廓点数、有效点比例、轮廓覆盖率、遮挡比例、边缘极性、亚像素质量、模型与后端信息。当前为跨平台托管后端（radius-signature-contour-v1），backendInfo 报告 xldAvailable=false、crossPlatformConsistent=true。',
 };
 
 export const parameterDescriptions: Record<string, string> = {
@@ -96,6 +99,20 @@ export const parameterDescriptions: Record<string, string> = {
   "contour.matchXld.angleStartDeg": "执行器读取该参数，用于调优与追溯。原文：Inclusive start of the rotation search window in degrees. The actual discrete search range is reported in diagnostics.",
   "contour.matchXld.angleEndDeg": "执行器读取该参数，用于调优与追溯。原文：Inclusive end of the rotation search window in degrees. Keep the window narrow for rotationally symmetric parts.",
   "contour.matchXld.angleStepDeg": "执行器读取该参数，用于调优与追溯。原文：Maximum angular step in degrees. The implementation snaps it to the signature sample grid and reports the actual step.",
+  "contour.matchXld.scaleMinPercent": "允许的最小尺度（相对模板轮廓的百分比）。0 关闭下限；低于下限时返回 found=false 且 reason=scale-out-of-range。",
+  "contour.matchXld.scaleMaxPercent": "允许的最大尺度（相对模板轮廓的百分比）。0 关闭上限；同时启用时不得小于最小尺度。",
+  "contour.matchXld.coordinateFrame": "传递到 coordinateFrame 输出与 diagnosticsJson 的坐标系名称；不会对轮廓坐标本身做变换。",
+  "contour.matchXld.timeoutMs": "单次匹配的墙钟超时（毫秒）。0 表示不启用显式超时；超时后返回 found=false 且 reason=timeout。",
+  "contour.matchXld.computeBudgetMs": "单次匹配的计算预算（毫秒）。0 表示关闭；超出后返回 found=false 且 reason=compute-budget-exceeded。",
+  'contour.matchXld.operation': 'match 执行运行时匹配（可用 templateContours 内联建模，或通过 modelJson 输入加载已有模型）；createModel 只读取 templateContours 并输出带版本的 modelJson 供后续运行时加载。',
+  'contour.matchXld.modelVersion': '模型版本标签：createModel 写入 modelJson；运行时加载的 modelJson 版本必须与该参数一致，否则返回 found=false 且 reason=model-version-mismatch。',
+  'contour.matchXld.smoothIterations': '重采样前对轮廓点执行的循环移动平均平滑次数（0..20，0 关闭）。参数写入模型；加载 modelJson 时场景轮廓复用模型记录的平滑次数。',
+  'contour.matchXld.resampleStepPx': '生成签名前对轮廓做等弧长重采样的步长（像素，0.1..20）。步长越小几何分辨率越高、耗时越大；写入模型，加载 modelJson 时场景轮廓复用模型记录的步长。',
+  'contour.matchXld.polarityMode': '轮廓绕向极性过滤（图像坐标下有向面积符号）：any 忽略绕向；positive 要求模型/模板与场景轮廓均为正绕向；negative 要求均为负绕向。不匹配返回 found=false 且 reason=polarity-mismatch。',
+  'contour.matchXld.partialMatch': '启用遮挡/部分轮廓匹配：搜索时把每个样本的半径残差截断在 inlierTolerance 内，最终 score = contourCoverage × (1 − inlierRms)。关闭时沿用全样本 1 − rms 旧评分，但仍输出 contourCoverage 与 occludedPointRatio。',
+  'contour.matchXld.inlierTolerance': '归一化半径残差阈值：残差不超过该值的签名样本计为有效内点，用于 contourCoverage、occludedPointRatio 与 partialMatch 评分。',
+  'contour.matchXld.maxOcclusionRatio': '遮挡比例 occludedPointRatio（= 1 − contourCoverage）超过该值时拒绝匹配；1 表示不启用，拒绝时 found=false 且 reason=max-occlusion-ratio。',
+  'contour.matchXld.minSubpixelQuality': '最小亚像素轮廓质量（validPointRatio × 重采样转角平滑度）。0 表示不拒绝；低于阈值时返回 found=false 且 reason=subpixel-quality-below-threshold。',
 };
 
 export const statusNames: Record<string, string> = {
