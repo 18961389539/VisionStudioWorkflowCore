@@ -4,6 +4,7 @@
  * UI（ImageViewer/Readout）只负责显示与交互，这里保证数值可复现、可测试。
  */
 import type { PixelBuffer } from './imagePixels';
+export type { PixelBuffer } from './imagePixels';
 
 export interface Rgb { r: number; g: number; b: number; }
 export interface Hsv { h: number; s: number; v: number; }
@@ -77,7 +78,7 @@ export function sampleLineProfile(
   samples = 100,
 ): number[] {
   const count = Math.max(2, Math.floor(samples));
-  const profile = new Array<number>(count);
+  const profile = Array.from({ length: count }, () => 0);
   for (let i = 0; i < count; i += 1) {
     const t = i / (count - 1);
     const x = Math.max(0, Math.min(width - 1, Math.round(x0 + (x1 - x0) * t)));
@@ -105,7 +106,7 @@ export function computeHistogram(values: ArrayLike<number>, options: HistogramOp
     if (min === undefined) min = Number.isFinite(dataMin) ? dataMin : 0;
     if (max === undefined) max = Number.isFinite(dataMax) ? dataMax : 0;
   }
-  const histogram = new Array<number>(bins).fill(0);
+  const histogram = Array.from({ length: bins }, () => 0);
   const span = max - min;
   for (let i = 0; i < values.length; i += 1) {
     const v = values[i];

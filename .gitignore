@@ -69,6 +69,9 @@ scripts/test-images/_work/
 # 本地协作记忆（WorkBuddy 工作区记忆目录，不入库）
 .workbuddy-ai/
 
+# 自动化代理临时工作目录（不入库）
+.box-agent-scratch/
+
 # 本地调试临时脚本
 backend/.tmp-*.py
 

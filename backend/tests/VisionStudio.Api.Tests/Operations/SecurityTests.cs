@@ -252,11 +252,13 @@ public sealed class SecureVisionStudioApiFactory : IsolatedApiFactory
     private readonly string _root = Path.Combine(Path.GetTempPath(), "visionstudio-security-tests", Guid.NewGuid().ToString("N"));
     private readonly bool _autoLoginAdmin;
     private readonly string? _autoLoginUsername;
+    private readonly bool _enforceCriticalActions;
 
-    public SecureVisionStudioApiFactory(bool autoLoginAdmin = false, string? autoLoginUsername = null)
+    public SecureVisionStudioApiFactory(bool autoLoginAdmin = false, string? autoLoginUsername = null, bool enforceCriticalActions = false)
     {
         _autoLoginAdmin = autoLoginAdmin;
         _autoLoginUsername = autoLoginUsername;
+        _enforceCriticalActions = enforceCriticalActions;
         Directory.CreateDirectory(_root);
     }
 
@@ -267,6 +269,7 @@ public sealed class SecureVisionStudioApiFactory : IsolatedApiFactory
         builder.UseEnvironment("Testing");
         builder.UseContentRoot(_root);
         builder.UseSetting("Security:Enabled", "true");
+        builder.UseSetting("Security:TestingBypassCriticalActions", _enforceCriticalActions ? "false" : "true");
         builder.UseSetting("Security:AutoLoginAdmin", _autoLoginAdmin ? "true" : "false");
         if (_autoLoginUsername is not null) builder.UseSetting("Security:AutoLoginUsername", _autoLoginUsername);
         builder.UseSetting("Security:PasswordPbkdf2Iterations", "100000");

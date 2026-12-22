@@ -404,7 +404,7 @@ var debugImage = context.TryGetValue("debugImage", out _)
         if (debugImage is not null && !debugImage.Mat.Empty())
         {
             using var coverageMask = transformed.BuildMask(debugImage.Mat.Size(), cancellationToken);
-            roiPixelCount = Cv2.CountNonZero(coverageMask);
+            roiPixelCount = RangeSegmentOps.CountNonZero(coverageMask);
             var fullArea = transformed.Type switch
             {
                 VisionRoiType.Circle => Math.PI * (transformed.Radius ?? 0) * (transformed.Radius ?? 0),

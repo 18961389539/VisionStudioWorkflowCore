@@ -2,7 +2,7 @@ using OpenCvSharp;
 
 namespace VisionStudio.Algorithms;
 
-internal static class MatchingGeometryAlgorithms
+internal static partial class MatchingGeometryAlgorithms
 {
     internal sealed record HomographyResult(
         double[] Matrix, int InlierCount, double Rms, double MaxError,
@@ -793,13 +793,5 @@ internal static class MatchingGeometryAlgorithms
         }
         const double toDegrees = 180.0 / Math.PI;
         return (rx * toDegrees, ry * toDegrees, rz * toDegrees);
-    }
-
-    private static bool IsFiniteVector(Mat column)
-    {
-        var rows = column.Rows;
-        for (var row = 0; row < rows; row++)
-            if (!double.IsFinite(column.At<double>(row, 0))) return false;
-        return true;
     }
 }

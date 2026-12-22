@@ -1,4 +1,5 @@
 using VisionStudio.AI.Abstractions;
+using VisionStudio.AI.Diagnostics;
 using VisionStudio.Api.AI;
 using VisionStudio.Api.Security;
 using VisionStudio.Optimization;
@@ -31,6 +32,26 @@ public static class AiEndpoints
             })
             .Produces<CircleDiagnosticResponse>()
             .RequireEngineer("ai.diagnose.circle", "ai");
+
+        // 通用节点诊断：12 类视觉节点通过 INodeTuningAdvisor 接入，前端按 advisor 描述动态生成指标输入。
+        app.MapGet("/api/ai/diagnostics/advisors", (NodeTuningAdvisorRegistry advisors) =>
+                Results.Ok(advisors.Descriptors))
+            .Produces<IReadOnlyList<NodeDiagnosisAdvisorDescriptor>>()
+            .RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapPost("/api/ai/diagnostics/node", async (
+                NodeDiagnosisRequest request,
+                HttpContext context,
+                AiAssistantService service,
+                CancellationToken ct) =>
+            {
+                var actor = context.User.Identity?.Name;
+                var response = await service.DiagnoseNodeAsync(request, actor, ct);
+                AuditContext.SetTarget(context, response.SuggestionId);
+                return Results.Ok(response);
+            })
+            .Produces<NodeDiagnosisResponse>()
+            .RequireEngineer("ai.diagnose.node", "ai");
 
         app.MapPost("/api/ai/workflows/draft", async (
                 WorkflowDraftRequest request,
@@ -73,6 +94,62 @@ public static class AiEndpoints
             .Produces<OptimizationRankResponse>()
             .RequireEngineer("ai.optimization.rank", "ai");
 
+        // 自动调参闭环：自然语言需求 + 已标注数据集 → 隔离回放验证/独立复核/前后对比报告。
+        // 会话在后台运行，前端轮询；不会自动发布配方或触发设备动作。
+        app.MapPost("/api/ai/optimization/sessions", async (
+                StartOptimizationSessionRequest request,
+                HttpContext context,
+                OptimizationSessionService service,
+                CancellationToken ct) =>
+            {
+                var actor = context.User.Identity?.Name;
+                var session = await service.StartAsync(request, actor, ct);
+                AuditContext.SetTarget(context, session.SessionId);
+                return Results.Ok(session);
+            })
+            .Produces<OptimizationSession>()
+            .RequireEngineer("ai.optimization.session.start", "ai");
+
+        app.MapGet("/api/ai/optimization/sessions", async (int? take, OptimizationSessionService service, CancellationToken ct) =>
+                Results.Ok(await service.ListAsync(take ?? 50, ct)))
+            .Produces<IReadOnlyList<OptimizationSession>>()
+            .RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapGet("/api/ai/optimization/sessions/{id}", async (string id, OptimizationSessionService service, CancellationToken ct) =>
+                Results.Ok(await service.GetAsync(id, ct)))
+            .Produces<OptimizationSession>()
+            .RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapPost("/api/ai/optimization/sessions/{id}/adopt", async (
+                string id,
+                OptimizationDecisionRequest? request,
+                HttpContext context,
+                OptimizationSessionService service,
+                CancellationToken ct) =>
+            {
+                AuditContext.SetTarget(context, id);
+                var actor = context.User.Identity?.Name;
+                return Results.Ok(await service.AdoptAsync(id, request, actor, ct));
+            })
+            .Produces<OptimizationAdoptionResult>()
+            .RequireEngineer("ai.optimization.session.adopt", "ai")
+            .WithAudit("ai.optimization.session.adopt", "ai");
+
+        app.MapPost("/api/ai/optimization/sessions/{id}/reject", async (
+                string id,
+                OptimizationDecisionRequest? request,
+                HttpContext context,
+                OptimizationSessionService service,
+                CancellationToken ct) =>
+            {
+                AuditContext.SetTarget(context, id);
+                var actor = context.User.Identity?.Name;
+                return Results.Ok(await service.RejectAsync(id, request, actor, ct));
+            })
+            .Produces<OptimizationSession>()
+            .RequireEngineer("ai.optimization.session.reject", "ai")
+            .WithAudit("ai.optimization.session.reject", "ai");
+
         app.MapGet("/api/ai/suggestions", async (int? take, AiAssistantService service, CancellationToken ct) =>
                 Results.Ok(await service.ListSuggestionsAsync(take ?? 100, ct)))
             .Produces<IReadOnlyList<AiSuggestionSummary>>()
@@ -85,30 +162,30 @@ public static class AiEndpoints
 
         app.MapPost("/api/ai/suggestions/{id}/apply", async (
                 string id,
-                AiSuggestionStatusRequest? request,
+                AiSuggestionApplyRequest? request,
                 HttpContext context,
                 AiAssistantService service,
                 CancellationToken ct) =>
             {
                 AuditContext.SetTarget(context, id);
                 var actor = context.User.Identity?.Name;
-                return Results.Ok(await service.ApplySuggestionAsync(id, actor, request?.Note, ct));
+                return Results.Ok(await service.ApplySuggestionAsync(id, actor, request, ct));
             })
             .Produces<AiSuggestionRecord>()
             .RequireEngineer("ai.suggestions.apply", "ai");
 
         app.MapPost("/api/ai/suggestions/{id}/undo", async (
                 string id,
-                AiSuggestionStatusRequest? request,
+                AiSuggestionUndoRequest? request,
                 HttpContext context,
                 AiAssistantService service,
                 CancellationToken ct) =>
             {
                 AuditContext.SetTarget(context, id);
                 var actor = context.User.Identity?.Name;
-                return Results.Ok(await service.UndoSuggestionAsync(id, actor, request?.Note, ct));
+                return Results.Ok(await service.UndoSuggestionAsync(id, actor, request, ct));
             })
-            .Produces<AiSuggestionRecord>()
+            .Produces<AiSuggestionUndoResult>()
             .RequireEngineer("ai.suggestions.undo", "ai");
 
         app.MapPost("/api/ai/suggestions/{id}/reject", async (

@@ -42,6 +42,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_critical_action_approvals_pending ON critic
     /// </summary>
     private static async Task ApplySecurityUserRoleCheckRebuildAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
     {
+        // v3 基线库早于安全域（v2 已 baselined 却没有 security_* 表）：与 v28 的处理一致，
+        // 没有旧表时跳过整表重建；后续首次启用安全功能时由 SecurityStore 自建当前结构。
+        if (!await TableExistsAsync(connection, tx, "security_users", ct)) return;
         await using (var command = connection.CreateCommand())
         {
             command.Transaction = tx;

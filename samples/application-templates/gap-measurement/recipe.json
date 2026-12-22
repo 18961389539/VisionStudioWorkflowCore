@@ -1,0 +1,215 @@
+{
+  "id": "gap-measurement",
+  "title": "间隙测量",
+  "priority": "P0",
+  "targetCustomer": "汽车零部件厂家",
+  "industry": "汽车零部件",
+  "summary": "用水平卡尺在两条亮边之间测量暗间隙宽度：正常间隙 80 px，异常件 60 px 低于下限；适用于饰板/壳体装配缝隙检测。",
+  "workflow": "gap-measurement-workflow.json",
+  "pixelScaleMm": 0.02,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "gap",
+      "name": "startX",
+      "value": 50,
+      "unit": "px",
+      "note": "卡尺搜索线起点 X=50。"
+    },
+    {
+      "nodeId": "gap",
+      "name": "startY",
+      "value": 240,
+      "unit": "px",
+      "note": "卡尺搜索线 Y=240，穿过间隙中心。"
+    },
+    {
+      "nodeId": "gap",
+      "name": "endX",
+      "value": 590,
+      "unit": "px",
+      "note": "卡尺搜索线终点 X=590。"
+    },
+    {
+      "nodeId": "gap",
+      "name": "sampleWidth",
+      "value": 7,
+      "unit": "px",
+      "note": "采样投影宽度 7 px，抑制噪声。"
+    },
+    {
+      "nodeId": "gap",
+      "name": "edgeThreshold",
+      "value": 12,
+      "unit": "gray",
+      "note": "边缘梯度阈值 12。"
+    },
+    {
+      "nodeId": "gap",
+      "name": "polarity",
+      "value": "dark",
+      "unit": "",
+      "note": "dark：沿搜索线先亮后暗再亮，测量暗间隙。"
+    },
+    {
+      "nodeId": "gap",
+      "name": "nominalWidth",
+      "value": 80,
+      "unit": "px",
+      "note": "名义间隙 80 px。"
+    },
+    {
+      "nodeId": "range-gap",
+      "name": "min",
+      "value": 73,
+      "unit": "px",
+      "note": "间隙下限 73 px。"
+    },
+    {
+      "nodeId": "range-gap",
+      "name": "max",
+      "value": 87,
+      "unit": "px",
+      "note": "间隙上限 87 px。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "两块亮区之间暗间隙 80 px",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "gap",
+          "field": "found",
+          "equals": true
+        },
+        {
+          "nodeId": "range-gap",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "右侧零件左移，间隙缩小到约 60 px",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "gap",
+          "field": "found",
+          "equals": true
+        },
+        {
+          "nodeId": "range-gap",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "把搜索线压在间隙上",
+      "nodeId": "gap",
+      "parameter": "startY",
+      "goal": "让搜索线穿过间隙中点且避开倒角",
+      "range": "y 像素",
+      "check": "查看边缘得分曲线与两个边缘点",
+      "expected": "找到一对清晰暗间隙边"
+    },
+    {
+      "step": 2,
+      "title": "设置极性",
+      "nodeId": "gap",
+      "parameter": "polarity",
+      "goal": "暗间隙选 dark，亮条选 bright",
+      "range": "dark/bright/any",
+      "check": "看 found 与 edge1Quality/edge2Quality",
+      "expected": "found=true 且质量稳定"
+    },
+    {
+      "step": 3,
+      "title": "设定名义宽度与窗口",
+      "nodeId": "gap",
+      "parameter": "nominalWidth",
+      "goal": "direction=closestwidth 时锁定目标间隙",
+      "range": "像素值",
+      "check": "对标准件与极限件回归",
+      "expected": "标准件落在窗口中心"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "found=false 找不到边缘对",
+      "cause": "搜索线没有穿过间隙、极性选反或边缘对比度不足",
+      "action": "在图上确认搜索线位置；按亮暗顺序选 polarity；适当降低 edgeThreshold"
+    },
+    {
+      "symptom": "测到旁边另一条缝",
+      "cause": "搜索线跨过多个间隙，closestwidth 选错候选",
+      "action": "缩短 startX/endX 只覆盖待测间隙，或缩小 minWidth/maxWidth"
+    },
+    {
+      "symptom": "间隙值波动",
+      "cause": "工件倾斜使搜索线不垂直间隙",
+      "action": "使用定位节点先纠偏，或在现场加机械限位；卡尺线必须垂直于被测边"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "间隙测量：卡尺搜索线、极性与名义宽度",
+    "bilibiliTitle": "间隙测量：卡尺搜索线、极性与名义宽度",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 280,
+    "audience": "汽车零部件厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "效果",
+        "content": "80 px 合格与 60 px 超差对比"
+      },
+      {
+        "startSeconds": 45,
+        "title": "卡尺原理",
+        "content": "搜索线、投影宽度与边缘对"
+      },
+      {
+        "startSeconds": 140,
+        "title": "极性",
+        "content": "dark 间隙与 bright 亮条的区别"
+      },
+      {
+        "startSeconds": 220,
+        "title": "现场注意",
+        "content": "垂直度、倒角与多缝隙干扰"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> gap[卡尺测暗间隙]\n  gap --> range[间隙窗口]\n  range --> result[OK/NG]"
+}

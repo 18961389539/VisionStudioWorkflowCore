@@ -115,7 +115,10 @@ public static class ProductionWorkstationEndpoints
         status.StartedAt, status.LastCycleAt, status.CurrentRunId, status.CycleCount, status.OkCount, status.NgCount,
         status.ErrorCount, status.ConsecutiveFailures, status.WatchdogTrips, status.LastDurationMs, status.LastDisposition,
         status.LastError, status.ProductionLocked, status.PtpGuard, status.SynchronizationGuard, status.PendingTraceCount,
-        status.TraceQueueCapacity, status.RecoveryAttempts, status.HasDeviceSideEffects, status.StatusEpoch, status.StatusVersion);
+        status.TraceQueueCapacity, status.RecoveryAttempts, status.HasDeviceSideEffects, status.StatusEpoch, status.StatusVersion,
+        status.ConsecutiveNgCount, status.MaxConsecutiveNgCount, status.ConsecutiveErrorCount, status.LastOkAt, status.LastNgAt,
+        status.ConsecutiveNgWarning, status.ConsecutiveNgStopRequested, status.ConsecutiveNgStopReason,
+        status.ConsecutiveDefects, status.LastNgRecovery, status.SessionId);
 
     private static async Task RequireJobAsync(JobStore jobs, string jobId, CancellationToken ct)
     {

@@ -203,8 +203,9 @@ cd frontend; npm install; npm run dev
 | `linux-arm64` | Ubuntu 24.04 arm64（实验性，`workflow_dispatch` 开关） | 边缘设备/工控机目标。前置条件未齐（OpenCvSharp 官方 runtime pack 仅 linux-x64，`VisionLinuxX64` 判定只覆盖 X64），当前只跑托管编译 + 无原生依赖回归子集，`continue-on-error` |
 | `frontend` / `e2e` | Windows x64 | 前端门与 Playwright 真浏览器（同前） |
 
-`soak-gate.yml` 长稳同样双平台（Windows + Ubuntu 24.04）。引擎/插件性能门禁（`engine-performance-gate.yml`、
-`plugin-performance-gate.yml`）刻意留在固定 self-hosted 机器上：绝对耗时基线绑定机器指纹，换平台就没有可比性。
+`soak-gate.yml` 长稳同样双平台（Windows + Ubuntu 24.04）。引擎/插件/节点级性能门禁（`engine-performance-gate.yml`、
+`plugin-performance-gate.yml`、`node-performance-gate.yml`）刻意留在固定 self-hosted 机器上：绝对耗时基线绑定机器指纹，
+换平台就没有可比性。
 
 Linux 侧的跨平台脚本入口：
 
@@ -215,6 +216,58 @@ bash scripts/quality-gate.sh --scope Backend     # 与 Windows 腿同一口径�
 bash scripts/tests/test-linux-fs.sh              # 文件权限/路径回归
 python3 scripts/compare-test-results.py --windows <dir> --linux <dir>   # 两侧 TRX 差异报告
 ```
+
+### 节点级性能基准（第 11 项）
+
+节点级基准使用确定性合成数据集 `node-bench-v1`（6 分辨率：640x480、1920x1080、2448x2048、4096x3000、
+5472x3648、7680x4320 × gray8/gray16/bgr8 × 高斯模糊/阈值/卡尺测宽，另含 4096x3000 大 ROI、4×4 多 ROI 与
+4 工位并发，standard 共 63 个用例），记录 first/avg/P50/P95/P99/max、托管分配、原生内存、图像复制次数、
+CPU 与 GPU 显存（无 NVIDIA 驱动时记录 `Unavailable`，不伪造 0）。同一固定机器与数据集下，核心节点 P95
+退化超过 10% 进入人工复核并令门禁失败（退出码 10）；跨机器返回 `MACHINE_MISMATCH` 跳过门禁，数据集指纹
+不一致返回 `DATASET_MISMATCH`（退出码 12）。
+
+```powershell
+# 本地快速冒烟 / 标准矩阵 / 更新基线（基线记录机器名，只能由固定基准机生成后提交）
+dotnet run --project backend/src/VisionStudio.Benchmark.Cli -- --node-bench --profile quick --baseline artifacts/baseline.json --output artifacts/node-benchmark-result.json --update-baseline
+./scripts/node-benchmark-gate.ps1 -Profile standard -Samples 5 -Warmup 2 -TolerancePercent 10
+
+# 取消 / 超时 / 异常后的图像资源释放检查
+dotnet run --project backend/src/VisionStudio.Benchmark.Cli -- --node-lifecycle-check --output artifacts/node-lifecycle-result.json
+
+# 浸泡：24h（1440 分钟）无持续内存增长、72h（4320 分钟）无未处理异常/崩溃，需在专用浸泡机执行并归档证据
+dotnet run --project backend/src/VisionStudio.Benchmark.Cli -- --node-soak --duration-minutes 1440 --interval-seconds 60 --output artifacts/node-soak-24h.json
+dotnet run --project backend/src/VisionStudio.Benchmark.Cli -- --node-soak --duration-minutes 4320 --interval-seconds 60 --output artifacts/node-soak-72h.json
+```
+
+`ci/node-benchmark-baseline.json` 为当前基准机（`DESKTOP-BLRGGS8`，28 逻辑 CPU，31 GiB RAM，Windows x64，无 NVIDIA GPU）
+在 Release 构建、`--profile standard --samples 5 --warmup 2` 下生成的基线；`node-performance-gate.yml` 每夜在固定
+self-hosted 机器运行 node-bench 与生命周期检查并上传 `artifacts/node-benchmark-result.json`、`artifacts/node-lifecycle-result.json`，
+支持手动 `update_baseline`。24h/72h 浸泡不建议放进单次 CI 作业，由专用机器按上表命令执行；证据 JSON 的 `completed=true`
+是进程未崩溃完成的标记，默认阈值为工作集增长 64 MiB 或 10%（预热默认 5 秒、封顶为运行时长，采样前强制完整 GC 并丢弃起始基线点）。
+
+### 视觉调试体验（第 12 项）
+
+调试能力覆盖与边界见 `docs/debugging-experience.md`。工程师常用的单节点缓存执行、参数实时预览、图像对比、断点与
+历史/版本对比按以下约定工作：
+
+- 参数调优（`参数调优工作区`）连续拖动/输入采用 80ms 合并窗口，修改立即取消旧预览；轻量节点目标响应 ≤100ms，
+  超目标只显示黄色提示。预览标签直接显示质量评分、关键结果字段（宽度/均值/边缘点数/拟合指标等）与响应/流程/节点耗时，
+  “参数历史”可恢复任意一次预览参数，“版本差异对比”以“修改前 → 修改后”高亮参数与连线变化。
+- 图像查看器在有输入/输出对比源时提供“左右分屏”：同一视口下左右分别显示当前图与对比图，拖动分屏滑块并同步缩放/平移；
+  尺寸不同自动退回“按住对比”。图像预览面板的“锁定结果”冻结当前运行批次用于检查中间结果，“解锁结果”回到最新结果。
+- 画布工具栏“耗时热力图”按节点累计耗时占比给节点着色并显示百分比角标；调试菜单“NG 判定时中断（NG 断点）”让断点会话
+  在 `flow.result`/测量节点给出 `NG` 后暂停。
+- 已知边界：条件断点（字段表达式）、跨运行跳过未变化上游的缓存、不同工件任意多图同步缩放尚未实现；参数历史仅当前
+  调优会话内存保存，结果锁定仅当前编辑器会话有效。
+
+### 统一视觉工站握手机制（第 14 项）
+
+协议细节、状态表与状态码见 `docs/station-handshake.md`。工站通过 `/api/station-handshake/{stationId}` 暴露统一握手：
+`Trigger+CycleId → Busy+Ack → FrameAcquired → CompleteInspection(Done+Result+CycleId) → Publish → ResultAck → Ready`。
+同一 `CycleId` 重复触发返回 `DUPLICATE_CYCLE` 且绝不重复执行生产动作；旧周期读取返回 `STALE_CYCLE` 且不返回结果；断线、
+PLC 重启或视觉软件重启后通过 `Reconnect/Resync` 重新确认状态与待 ACK 结果；相机超时/取消/异常/写或 ACK 超时均有明确
+状态码；生产中切换配方只影响后续周期。握手会话按工站持久化并在文件损坏时 fail-closed；10 万周期确定性仿真回归测试
+覆盖重复触发、断线重连、旧结果读取、ACK 丢失与配方切换。真实 PLC/机器人 I/O 与安全运动仍由现场适配层/控制器负责。
 
 ## 5. 契约生成链（改了后端 DTO 就看这里）
 

@@ -1,0 +1,221 @@
+{
+  "id": "hole-spacing",
+  "name": "孔距测量",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "image.load",
+      "name": "读入样本图",
+      "position": {
+        "x": 40,
+        "y": 180
+      },
+      "parameters": {
+        "path": "samples/application-templates/hole-spacing/images/ok.png",
+        "pathMode": "file",
+        "colorMode": "gray"
+      }
+    },
+    {
+      "id": "threshold",
+      "type": "image.threshold",
+      "name": "阈值分割",
+      "position": {
+        "x": 310,
+        "y": 180
+      },
+      "parameters": {
+        "mode": "manual",
+        "threshold": 80
+      }
+    },
+    {
+      "id": "left-blobs",
+      "type": "measure.blobs",
+      "name": "左孔中心",
+      "position": {
+        "x": 580,
+        "y": 90
+      },
+      "parameters": {
+        "mode": "largest",
+        "threshold": 0,
+        "maxCount": 1,
+        "minArea": 500,
+        "roi": {
+          "type": "Rectangle",
+          "x": 120,
+          "y": 170,
+          "width": 140,
+          "height": 140
+        }
+      }
+    },
+    {
+      "id": "right-blobs",
+      "type": "measure.blobs",
+      "name": "右孔中心",
+      "position": {
+        "x": 580,
+        "y": 280
+      },
+      "parameters": {
+        "mode": "largest",
+        "threshold": 0,
+        "maxCount": 1,
+        "minArea": 500,
+        "roi": {
+          "type": "Rectangle",
+          "x": 340,
+          "y": 170,
+          "width": 160,
+          "height": 140
+        }
+      }
+    },
+    {
+      "id": "distance",
+      "type": "value.arithmetic",
+      "name": "孔距 = 右X - 左X",
+      "position": {
+        "x": 850,
+        "y": 180
+      },
+      "parameters": {
+        "op": "subtract"
+      }
+    },
+    {
+      "id": "range-distance",
+      "type": "value.range",
+      "name": "孔距窗口",
+      "position": {
+        "x": 1120,
+        "y": 180
+      },
+      "parameters": {
+        "min": 205,
+        "max": 235
+      }
+    },
+    {
+      "id": "result",
+      "type": "flow.result",
+      "name": "放行判定",
+      "position": {
+        "x": 1390,
+        "y": 180
+      },
+      "parameters": {
+        "okLabel": "OK",
+        "ngLabel": "NG"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "c1",
+      "sourceNodeId": "load",
+      "sourcePort": "next",
+      "targetNodeId": "threshold",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c2",
+      "sourceNodeId": "threshold",
+      "sourcePort": "next",
+      "targetNodeId": "left-blobs",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c3",
+      "sourceNodeId": "left-blobs",
+      "sourcePort": "next",
+      "targetNodeId": "right-blobs",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c4",
+      "sourceNodeId": "right-blobs",
+      "sourcePort": "next",
+      "targetNodeId": "distance",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c5",
+      "sourceNodeId": "distance",
+      "sourcePort": "next",
+      "targetNodeId": "range-distance",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "c6",
+      "sourceNodeId": "range-distance",
+      "sourcePort": "next",
+      "targetNodeId": "result",
+      "targetPort": "exec",
+      "kind": "control"
+    },
+    {
+      "id": "d1",
+      "sourceNodeId": "load",
+      "sourcePort": "image",
+      "targetNodeId": "threshold",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "d2",
+      "sourceNodeId": "threshold",
+      "sourcePort": "image",
+      "targetNodeId": "left-blobs",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "d3",
+      "sourceNodeId": "threshold",
+      "sourcePort": "image",
+      "targetNodeId": "right-blobs",
+      "targetPort": "image",
+      "kind": "data"
+    },
+    {
+      "id": "d4",
+      "sourceNodeId": "right-blobs",
+      "sourcePort": "x",
+      "targetNodeId": "distance",
+      "targetPort": "a",
+      "kind": "data"
+    },
+    {
+      "id": "d5",
+      "sourceNodeId": "left-blobs",
+      "sourcePort": "x",
+      "targetNodeId": "distance",
+      "targetPort": "b",
+      "kind": "data"
+    },
+    {
+      "id": "d6",
+      "sourceNodeId": "distance",
+      "sourcePort": "result",
+      "targetNodeId": "range-distance",
+      "targetPort": "value",
+      "kind": "data"
+    },
+    {
+      "id": "d7",
+      "sourceNodeId": "range-distance",
+      "sourcePort": "pass",
+      "targetNodeId": "result",
+      "targetPort": "pass",
+      "kind": "data"
+    }
+  ]
+}

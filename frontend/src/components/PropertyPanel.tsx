@@ -617,8 +617,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, onChangeMan
               onClick={() => applyPreset(preset)}>{copy.label}</Button>;
           })}
         </div>
-        <p className="property-presets-note">{text(
-          '一次写入这一组联动参数。搜索几何、模型文件和网络输入尺寸保持不变。',
+        <p className="property-presets-note">{text('一次写入这一组联动参数。搜索几何、模型文件和网络输入尺寸保持不变。',
           'Writes this linked set. Search geometry, model files, and network input size stay as they are.')}</p>
       </div>}
       {catalogItem.parameters.length > 0 && <div className="property-subtitle property-actions">

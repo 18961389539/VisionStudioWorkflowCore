@@ -218,6 +218,70 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
             ctx.fail(f"P2 engine benchmark baseline median missing or non-positive: {case_id}")
     ctx.ok("P2 engine algorithm performance regression gate present")
 
+    node_bench_program = ctx.read_safe("backend/src/VisionStudio.Benchmark.Cli/Program.cs")
+    node_bench_core = ctx.read_safe("backend/src/VisionStudio.Benchmark.Cli/NodeBenchmark.cs")
+    node_bench_cases = ctx.read_safe("backend/src/VisionStudio.Benchmark.Cli/NodeBenchmarkCases.cs")
+    node_bench_images = ctx.read_safe("backend/src/VisionStudio.Benchmark.Cli/NodeBenchmarkImages.cs")
+    node_bench_metrics = ctx.read_safe("backend/src/VisionStudio.Benchmark.Cli/NodeBenchmarkMetrics.cs")
+    node_bench_lifecycle = ctx.read_safe("backend/src/VisionStudio.Benchmark.Cli/NodeLifecycleBenchmark.cs")
+    node_bench_soak = ctx.read_safe("backend/src/VisionStudio.Benchmark.Cli/NodeSoakBenchmark.cs")
+    node_bench_gate = ctx.read_safe("scripts/node-benchmark-gate.ps1")
+    node_bench_workflow = ctx.read_safe(".github/workflows/node-performance-gate.yml")
+    for token in ["--node-bench", "--node-lifecycle-check", "--node-soak", "NodeBenchmark.Run", "NodeLifecycleBenchmark.Run", "NodeSoakBenchmark.Run"]:
+        if token not in node_bench_program:
+            ctx.fail(f"P3 node benchmark CLI dispatch missing: {token}")
+    for token in ["--node-bench", "--baseline", "--profile", "--update-baseline", "--p95-tolerance-percent", "--samples", "--warmup"]:
+        if token not in node_bench_cases:
+            ctx.fail(f"P3 node benchmark options missing: {token}")
+    for token in ["640x480", "1920x1080", "2448x2048", "4096x3000", "5472x3648", "7680x4320", "gray8", "gray16", "bgr8", "node-bench-v1"]:
+        if token not in node_bench_images:
+            ctx.fail(f"P3 node benchmark dataset coverage missing: {token}")
+    for token in ["AvgMs", "P50Ms", "P95Ms", "P99Ms", "FirstRunMs", "ManagedAllocatedBytesPerRun", "NativeMemoryBytes", "ImageCopyCountPerRun", "CpuPercent", "GpuMemoryBytes"]:
+        if token not in node_bench_metrics:
+            ctx.fail(f"P3 node benchmark metric missing: {token}")
+    for token in ["largeRoi", "multiRoi", "concurrent", "VerifyRegionMean"]:
+        if token not in node_bench_cases:
+            ctx.fail(f"P3 node benchmark scenario missing: {token}")
+    for token in ["P95TolerancePercent", "MACHINE_MISMATCH", "DATASET_MISMATCH", "REVIEW_REQUIRED", "requires review", "ExitRegression", "NodeBenchBaselineFile"]:
+        if token not in node_bench_core:
+            ctx.fail(f"P3 node benchmark gate implementation missing: {token}")
+    for token in ["--node-lifecycle-check", "cancellation", "timeout", "exception", "InputImageIntact"]:
+        if token not in node_bench_lifecycle:
+            ctx.fail(f"P3 node lifecycle check missing: {token}")
+    for token in ["--node-soak", "--duration-minutes", "--interval-seconds", "--warmup-seconds", "MEMORY_GROWTH", "AcceptanceTargets", "Completed"]:
+        if token not in node_bench_soak:
+            ctx.fail(f"P3 node soak mode missing: {token}")
+    for token in ["--node-bench", "--p95-tolerance-percent", "--profile", "--baseline", "--output", "$LASTEXITCODE"]:
+        if token not in node_bench_gate:
+            ctx.fail(f"P3 node benchmark gate script missing: {token}")
+    if "runs-on: self-hosted" not in node_bench_workflow or "cron:" not in node_bench_workflow:
+        ctx.fail("P3 node performance gate must run nightly on a fixed self-hosted machine")
+    for token in ["node-benchmark-gate.ps1", "update_baseline", "ci/node-benchmark-baseline.json", "--node-lifecycle-check", "node-lifecycle-result.json"]:
+        if token not in node_bench_workflow:
+            ctx.fail(f"P3 node performance workflow missing: {token}")
+    node_bench_baseline = json.loads(ctx.read_safe("ci/node-benchmark-baseline.json"))
+    if node_bench_baseline.get("schemaVersion") != 1:
+        ctx.fail("P3 node benchmark baseline schemaVersion must be 1")
+    if node_bench_baseline.get("datasetVersion") != "node-bench-v1" or not node_bench_baseline.get("datasetFingerprint"):
+        ctx.fail("P3 node benchmark baseline must record the dataset version and fingerprint")
+    if not node_bench_baseline.get("machine") or node_bench_baseline.get("profile") != "standard":
+        ctx.fail("P3 node benchmark baseline must record the machine identity and standard profile")
+    node_baseline_cases = node_bench_baseline.get("cases", {})
+    for case_id in [
+        "image.blur.gaussian.640x480.gray8.full",
+        "image.threshold.1920x1080.bgr8.full",
+        "measure.caliperWidth.2448x2048.gray16.full",
+        "measure.regionIntensity.4096x3000.gray8.largeRoi",
+        "measure.regionIntensity.4096x3000.gray8.multiRoi",
+        "image.blur.gaussian.1920x1080.gray8.concurrent4",
+    ]:
+        entry = node_baseline_cases.get(case_id)
+        if not isinstance(entry, dict) or float(entry.get("p95Ms", 0)) <= 0:
+            ctx.fail(f"P3 node benchmark baseline P95 missing or non-positive: {case_id}")
+    if len(node_baseline_cases) < 60:
+        ctx.fail("P3 node benchmark baseline must cover the standard six-resolution matrix")
+    ctx.ok("P3 node-level performance baseline, lifecycle and soak gates present")
+
     asset_health = ctx.read_safe("backend/src/VisionStudio.Engine/Diagnostics/AssetHealth.cs")
     diagnostics_service = ctx.read_safe("backend/src/VisionStudio.Api/Diagnostics/DiagnosticsCenterService.cs")
     diagnostics_providers = ctx.read_safe("backend/src/VisionStudio.Api/Diagnostics/AssetHealthProviders.cs")

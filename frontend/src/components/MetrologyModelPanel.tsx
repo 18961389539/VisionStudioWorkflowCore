@@ -13,11 +13,13 @@ type Props = {
 };
 
 function Tree({ title, nodes, selected }: { title: string; nodes: MetrologyTreeNode[]; selected?: string }) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   return <section className="metrology-model-tree">
     <h4>{title}</h4>
-    {nodes.length === 0 ? <p className="metrology-model-empty">无</p> : <ul>
+    {nodes.length === 0 ? <p className="metrology-model-empty">{text('无', 'None')}</p> : <ul>
       {nodes.map(node => <li key={`${title}-${node.id}`} data-selected={selected === node.id || undefined}>
-        <strong>{node.id || '（未命名）'}</strong>
+        <strong>{node.id || text('（未命名）', '(unnamed)')}</strong>
         <span>{node.kind}</span>
         {node.detail && <em>{node.detail}</em>}
       </li>)}
@@ -28,7 +30,7 @@ function Tree({ title, nodes, selected }: { title: string; nodes: MetrologyTreeN
 export default function MetrologyModelPanel({ modelJson, reportJson, disabled, running, onRun }: Props) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
-  const inspection = useMemo(() => inspectMetrologyModel(modelJson), [modelJson]);
+  const inspection = useMemo(() => inspectMetrologyModel(modelJson, lang), [modelJson, lang]);
   const results = useMemo(() => readMetrologyItems(reportJson), [reportJson]);
   const [checked, setChecked] = useState(false);
   const [selected, setSelected] = useState<string>();

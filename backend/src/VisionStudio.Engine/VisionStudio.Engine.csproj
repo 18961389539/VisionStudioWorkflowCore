@@ -22,16 +22,20 @@
     <ProjectReference Include="..\VisionStudio.Imaging\VisionStudio.Imaging.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.Contracts\VisionStudio.Algorithms.Contracts.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.OpenCv\VisionStudio.Algorithms.OpenCv.csproj" />
-    <ProjectReference Include="..\VisionStudio.Algorithms.JLVision\VisionStudio.Algorithms.JLVision.csproj" Condition="'$(VisionLinuxX64)' != 'true'" />
-    <ProjectReference Include="..\VisionStudio.Algorithms.JLVision\VisionStudio.Algorithms.JLVision.csproj" IncludeAssets="compile" ExcludeAssets="runtime" Condition="'$(VisionLinuxX64)' == 'true'" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.JLVision\VisionStudio.Algorithms.JLVision.csproj">
+      <IncludeAssets Condition="'$(VisionLinuxX64)' == 'true'">compile</IncludeAssets>
+      <ExcludeAssets Condition="'$(VisionLinuxX64)' == 'true'">runtime</ExcludeAssets>
+    </ProjectReference>
     <ProjectReference Include="..\VisionStudio.Scripting\VisionStudio.Scripting.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="OpenCvSharp5" />
     <PackageReference Include="OpenCvSharp5.official.runtime.linux-x64" Condition="'$(VisionLinuxX64)' == 'true'" />
     <PackageReference Include="OpenCvSharp5.runtime.win" Condition="'$(VisionLinuxX64)' != 'true'" />
-    <PackageReference Include="JLVisionLib" Condition="'$(VisionLinuxX64)' != 'true'" />
-    <PackageReference Include="JLVisionLib" IncludeAssets="compile" ExcludeAssets="runtime" Condition="'$(VisionLinuxX64)' == 'true'" />
+    <PackageReference Include="JLVisionLib">
+      <IncludeAssets Condition="'$(VisionLinuxX64)' == 'true'">compile</IncludeAssets>
+      <ExcludeAssets Condition="'$(VisionLinuxX64)' == 'true'">runtime</ExcludeAssets>
+    </PackageReference>
     <PackageReference Include="System.Numerics.Tensors" />
     <PackageReference Include="WorkflowCore" />
     <PackageReference Include="WorkflowCore.DSL" />

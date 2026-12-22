@@ -223,4 +223,90 @@ public sealed class MeasurementSystemAnalysisTests
         Assert.Contains("out-of-spec", markdown);
         Assert.Contains("not estimable", markdown);
     }
+
+    [Fact]
+    public void Grr_DistinguishesStandardDeviationStudyVariationToleranceShareAndExpandedUncertainty()
+    {
+        // 独立核算（2 评价人 × 3 工件 × 3 重复）：
+        // A 无偏移；B 整体 +0.001；每次重复为 ±0.002/0 的固定图案。
+        // ANOVA 方差分量：varError=4e-6 → σ_e=0.002；varInter=0；
+        // varAppr≈5e-7 → σ_a=0.000707107；σ_GRR=√(4e-6+5e-7)=0.002121320；
+        // 6σ 研究变差：EV=0.012，AV=0.004242641，GR&R=0.012727922；σ_part=10 → PV=60。
+        var data = new List<GrrMeasurement>();
+        foreach (var (part, value) in new[] { ("P1", 10d), ("P2", 20d), ("P3", 30d) })
+        foreach (var appraiser in new[] { "A", "B" })
+        for (var trial = 1; trial <= 3; trial++)
+        {
+            var offset = appraiser == "A" ? 0 : 0.001;
+            data.Add(new(appraiser, part, trial, value + offset + (trial - 2) * 0.002));
+        }
+
+        var result = MeasurementSystemAnalysis.Grr(data);
+
+        Assert.Equal(0.002, result.RepeatabilityStdDev, 6);
+        Assert.Equal(0.000707, result.ReproducibilityStdDev, 6);
+        Assert.Equal(0.002121, result.GrrStandardDeviation, 6);
+        Assert.Equal(0.012728, result.Grr, 6);                    // 6σ 研究变差，不是标准差
+        Assert.Equal(0.012, result.Repeatability, 6);              // 6σ EV
+        Assert.Equal(0.004243, result.Reproducibility, 6);         // 6σ AV
+        Assert.Equal(2, result.CoverageFactor);
+        Assert.Equal(0.004243, result.ExpandedUncertainty, 6);     // k=2 × σ_GRR
+        Assert.Equal(result.Grr / 6, result.GrrStandardDeviation, 3);
+        Assert.Equal(0.021213, result.PercentGrr, 6);              // %Study Variation = 6σ_GRR / TV
+        Assert.Equal(6.363961, result.Grr / 0.2 * 100, 3);         // 公差占比 = 6σ_GRR / Tolerance × 100（独立值 6.363961%）
+        Assert.InRange(result.DistinctCategories, 6646.803, 6646.805); // ndc = 1.41·PV/GRR
+    }
+
+    [Fact]
+    public void Linearity_ComputesResidualsSlopeConfidenceIntervalAndReferenceSummaries()
+    {
+        // 独立核算数据集：参考值 10/20/30 各 3 次重复（n=9，df=7，t(0.975,7)=2.365）。
+        // Σx=180, Σy=181.47, Sxx=600, Sxy=607.2 → 斜率=1.012，截距=-0.076667，R²=0.9999987；
+        // 线性=|1.012−1|×20=0.24；SSE=0.0008 → 残差 SD=√(0.0008/7)=0.010690；
+        // 斜率 SE=0.01069045/√600=0.00043644 → 95% CI [1.010968, 1.013032]；
+        // 最大|残差|=0.016667；平均偏倚=0.163333。
+        var samples = new[]
+        {
+            (10d, 10.03), (10d, 10.05), (10d, 10.04),
+            (20d, 20.16), (20d, 20.18), (20d, 20.17),
+            (30d, 30.27), (30d, 30.29), (30d, 30.28)
+        };
+
+        var result = MeasurementSystemAnalysis.Linearity(samples);
+
+        Assert.Equal("acceptable", result.Verdict);
+        Assert.Equal(9, result.Points);
+        Assert.Equal(1.012, result.Slope, 6);
+        Assert.Equal(-0.076667, result.Intercept, 6);
+        Assert.Equal(0.999999, result.RSquared, 6);
+        Assert.Equal(0.24, result.Linearity, 6);
+        Assert.Equal(0.163333, result.MeanBias, 6);
+        Assert.Equal(0.01069, result.ResidualStandardDeviation, 6);
+        Assert.Equal(0.016667, result.MaxAbsResidual, 6);
+        Assert.Equal(0.000436, result.SlopeStandardError, 6);
+        Assert.Equal(1.010968, result.SlopeCiLow, 6);
+        Assert.Equal(1.013032, result.SlopeCiHigh, 6);
+        Assert.Equal(20, result.ReferenceRange, 6);
+        Assert.Equal(3, result.DistinctReferences);
+        Assert.Equal(3, result.MinReplicates);
+        Assert.NotNull(result.ReferenceSummaries);
+        Assert.Equal(3, result.ReferenceSummaries!.Count);
+        Assert.Equal(10, result.ReferenceSummaries[0].Reference, 6);
+        Assert.Equal(3, result.ReferenceSummaries[0].Replicates);
+        Assert.Equal(0.04, result.ReferenceSummaries[0].MeanBias, 6);
+        Assert.Equal(0.01, result.ReferenceSummaries[0].StdDev, 6);
+        Assert.Equal(0.17, result.ReferenceSummaries[1].MeanBias, 6);
+        Assert.Equal(0.28, result.ReferenceSummaries[2].MeanBias, 6);
+    }
+
+    [Fact]
+    public void Linearity_DegenerateReferenceReportsDistinctCountAndBias()
+    {
+        var result = MeasurementSystemAnalysis.Linearity(new[] { (10d, 10d), (10d, 12d) });
+        Assert.Equal("not-estimable", result.Verdict);
+        Assert.Equal(1, result.DistinctReferences);
+        Assert.Equal(2, result.MinReplicates);
+        Assert.Equal(1, result.MeanBias, 6);
+        Assert.Single(result.ReferenceSummaries!);
+    }
 }

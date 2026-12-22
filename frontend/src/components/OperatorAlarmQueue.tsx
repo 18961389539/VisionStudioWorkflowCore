@@ -96,39 +96,42 @@ export default function OperatorAlarmQueue({ onAcknowledge, onUndoAcknowledge, b
     });
   };
 
-  return <section className="operator-alarm-queue" aria-label={copy.queueTitle}>
-    <h3>{copy.queueTitle}</h3>
-    {error && <Alert type="warning" showIcon title={copy.queueUnverified} description={error}
-      action={<Button size="small" loading={refreshing} onClick={refresh}>{copy.retryRead}</Button>} />}
-    {visible.length > 0 && <>
-      <ul>
-        {shown.map((alarm) => {
-          const guidance = localizeAlarmGuidance(alarmGuidance(alarm.code), lang);
-          return <li key={alarm.id}>
-            <div>
-              <div className="operator-alarm-message">
-                <Tag color={alarm.severity === 'Critical' || alarm.severity === 'Error' ? 'red' : 'orange'}>{copy[severityKeys[alarm.severity as keyof typeof severityKeys] ?? 'severityInfo']}</Tag>
-                <strong>{alarm.message}</strong>
+  const hasPending = visible.length > 0 || Boolean(error);
+  return <>
+    {hasPending && <section className="operator-alarm-queue" aria-label={copy.queueTitle}>
+      <h3>{copy.queueTitle}</h3>
+      {error && <Alert type="warning" showIcon title={copy.queueUnverified} description={error}
+        action={<Button size="small" loading={refreshing} onClick={refresh}>{copy.retryRead}</Button>} />}
+      {visible.length > 0 && <>
+        <ul>
+          {shown.map((alarm) => {
+            const guidance = localizeAlarmGuidance(alarmGuidance(alarm.code), lang);
+            return <li key={alarm.id}>
+              <div>
+                <div className="operator-alarm-message">
+                  <Tag color={alarm.severity === 'Critical' || alarm.severity === 'Error' ? 'red' : 'orange'}>{copy[severityKeys[alarm.severity as keyof typeof severityKeys] ?? 'severityInfo']}</Tag>
+                  <strong>{alarm.message}</strong>
+                </div>
+                <span className="station-secondary">{alarm.code} · {new Date(alarm.lastRaisedAt ?? alarm.raisedAt).toLocaleString(dateLocale)}</span>
+                <div className="station-secondary" style={{ marginTop: 2 }}>
+                  <div>{copy.guidanceTitle}{guidance.action}</div>
+                  <div>{copy.guidanceRole}{guidance.role}</div>
+                </div>
               </div>
-              <span className="station-secondary">{alarm.code} · {new Date(alarm.lastRaisedAt ?? alarm.raisedAt).toLocaleString(dateLocale)}</span>
-              <div className="station-secondary" style={{ marginTop: 2 }}>
-                <div>{copy.guidanceTitle}{guidance.action}</div>
-                <div>{copy.guidanceRole}{guidance.role}</div>
-              </div>
-            </div>
-            <Button aria-label={copy.ackAria(alarm.message)} title={copy.ackHint}
-              disabled={Boolean(error) || refreshing}
-              loading={busy.has('ack:' + alarm.id)} onClick={() => acknowledge(alarm)}>{copy.ack}</Button>
-          </li>;
-        })}
-      </ul>
-      {(total > initialQueueSize || expanded) && <div className="operator-alarm-queue-more">
-        {!expanded && <span className="station-secondary">{copy.queueShowingTop(shown.length, total)}</span>}
-        <Button size="small" type="link" onClick={() => { setExpanded((value) => !value); refresh(); }}>
-          {expanded ? copy.queueCollapse : copy.queueViewAll(total)}
-        </Button>
-      </div>}
-    </>}
+              <Button aria-label={copy.ackAria(alarm.message)} title={copy.ackHint}
+                disabled={Boolean(error) || refreshing}
+                loading={busy.has('ack:' + alarm.id)} onClick={() => acknowledge(alarm)}>{copy.ack}</Button>
+            </li>;
+          })}
+        </ul>
+        {(total > initialQueueSize || expanded) && <div className="operator-alarm-queue-more">
+          {!expanded && <span className="station-secondary">{copy.queueShowingTop(shown.length, total)}</span>}
+          <Button size="small" type="link" onClick={() => { setExpanded((value) => !value); refresh(); }}>
+            {expanded ? copy.queueCollapse : copy.queueViewAll(total)}
+          </Button>
+        </div>}
+      </>}
+    </section>}
     {undoable.length > 0 && <div className="operator-alarm-recent" role="group" aria-label={copy.recentAcks}>
       <strong>{copy.recentAcks}</strong>
       <ul>
@@ -145,5 +148,5 @@ export default function OperatorAlarmQueue({ onAcknowledge, onUndoAcknowledge, b
         </li>)}
       </ul>
     </div>}
-  </section>;
+  </>;
 }

@@ -149,7 +149,6 @@ export const portNamesNP: Record<string, string> = {
  outputChannels: '输出通道数',
   outOfBoundsSamples: '越界采样数',
   "overPinsIsMeasured": "跨棒距是否为实测值",
-  "pointResidualsJson": "逐点最终直线残差 JSON",
   "outlierSourceIndicesJson": "离群点原始槽位索引 JSON",
   "pointCircleAllowed": "是否允许点圆间隙",
   "outlierSampleIndicesJson": "端口：outlierSampleIndicesJson",

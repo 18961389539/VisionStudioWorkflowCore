@@ -239,6 +239,40 @@ internal static class PreprocessEnhancementAlgorithms
         catch { full.Dispose(); throw; }
     }
 
+    /// <summary>16 位降噪：缩放到 8 位做 NLM，再把 8 位残差按缩放系数还原叠加到 16 位原图。</summary>
+    internal static Mat NonLocalMeans16BitResidual(
+        Mat source16, int? explicitBits, bool useColor, double h, double hColor,
+        int templateWindowSize, int searchWindowSize, Rect? filterRegion, CancellationToken cancellationToken)
+    {
+        var scale = PreprocessImageHelpers.ByteScale(explicitBits);
+        using var src8 = new Mat();
+        source16.ConvertTo(src8, MatType.CV_8U, scale);
+        using var den8 = NonLocalMeans(
+            src8, useColor, h, hColor, templateWindowSize, searchWindowSize, filterRegion, cancellationToken);
+
+        using var src8f = new Mat();
+        using var den8f = new Mat();
+        src8.ConvertTo(src8f, MatType.CV_32F);
+        den8.ConvertTo(den8f, MatType.CV_32F);
+        using var delta8f = new Mat();
+        Cv2.Subtract(den8f, src8f, delta8f);
+
+        using var src16f = new Mat();
+        source16.ConvertTo(src16f, MatType.CV_32F);
+        using var delta16f = new Mat();
+        delta8f.ConvertTo(delta16f, MatType.CV_32F, 1d / scale);
+        using var out16f = new Mat();
+        Cv2.Add(src16f, delta16f, out16f);
+
+        var out16 = new Mat();
+        try
+        {
+            out16f.ConvertTo(out16, MatType.CV_16U);
+            return out16;
+        }
+        catch { out16.Dispose(); throw; }
+    }
+
     internal static Mat Bilateral(
         Mat source, Mat? mask, int diameter, double sigmaColor, double sigmaSpace, CancellationToken cancellationToken,
         Rect? filterRegion = null)
@@ -495,6 +529,22 @@ internal static class PreprocessEnhancementAlgorithms
         catch
         {
             mixed.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>返回 0/255 掩膜的按位取反副本（denoise 的 ROI 外保留原图）。</summary>
+    internal static Mat InvertMask(Mat mask)
+    {
+        var inverse = new Mat();
+        try
+        {
+            Cv2.BitwiseNot(mask, inverse);
+            return inverse;
+        }
+        catch
+        {
+            inverse.Dispose();
             throw;
         }
     }

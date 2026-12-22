@@ -1,0 +1,211 @@
+{
+  "id": "connector-pins",
+  "title": "连接器 PIN 针检测",
+  "priority": "P1",
+  "targetCustomer": "连接器设备厂家",
+  "industry": "连接器",
+  "summary": "统计针脚数量并检查最小针高：正常 8 根、高 48 px；缺针或短针被 minHeight 滤掉后数量不足，判 NG。",
+  "workflow": "connector-pins-workflow.json",
+  "pixelScaleMm": 0.02,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "针脚阈值 80。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "value": 50,
+      "unit": "px²",
+      "note": "针脚最小面积 50 px。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minHeight",
+      "value": 40,
+      "unit": "px",
+      "note": "最小针高 40 px，滤掉短针/弯针。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min",
+      "value": 8,
+      "unit": "根",
+      "note": "针数下限 8。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "max",
+      "value": 8,
+      "unit": "根",
+      "note": "针数上限 8。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "min",
+      "value": 44,
+      "unit": "px",
+      "note": "最大针高下限 44 px。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "max",
+      "value": 52,
+      "unit": "px",
+      "note": "最大针高上限 52 px。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "8 根高度 48 px 的针",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 8
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 48
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "缺第 5 根针，仅 7 根",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 7
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 48
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "确认针脚分割",
+      "nodeId": "threshold",
+      "parameter": "threshold",
+      "goal": "金属针明显亮于塑壳",
+      "range": "0–255",
+      "check": "观察针脚数量与叠加层",
+      "expected": "8 根齐全"
+    },
+    {
+      "step": 2,
+      "title": "设定最小针高",
+      "nodeId": "blobs",
+      "parameter": "minHeight",
+      "goal": "过滤弯针/短针",
+      "range": "像素值",
+      "check": "短针与正常针高度对比",
+      "expected": "短针被过滤掉"
+    },
+    {
+      "step": 3,
+      "title": "设定针数窗口",
+      "nodeId": "range-count",
+      "parameter": "min",
+      "goal": "按连接器规格设置针数",
+      "range": "根",
+      "check": "逐根缺失回归",
+      "expected": "缺针即 count 不足"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "缺针和短针分不清",
+      "cause": "两者都表现为数量不足",
+      "action": "在叠加层/斑点列表看位置；若需区分可增加每根针的 ROI 或高度输出"
+    },
+    {
+      "symptom": "针反光断裂成两截",
+      "cause": "金属针镜面反射",
+      "action": "使用偏振光或低角度光；不要靠提高 minArea 隐藏半截针"
+    },
+    {
+      "symptom": "相邻针粘连",
+      "cause": "曝光过高或光源角度不当",
+      "action": "降低曝光/调整打光，使针间塑壳保持暗背景"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "连接器 PIN 针检测：数量 + 针高双保险",
+    "bilibiliTitle": "连接器 PIN 针检测：数量 + 针高双保险",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 290,
+    "audience": "连接器设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "案例",
+        "content": "8 针齐全与缺针"
+      },
+      {
+        "startSeconds": 40,
+        "title": "流程",
+        "content": "阈值 → 针脚斑点 → 数量/高度"
+      },
+      {
+        "startSeconds": 140,
+        "title": "调参",
+        "content": "minHeight 过滤短针"
+      },
+      {
+        "startSeconds": 230,
+        "title": "干扰",
+        "content": "反光断裂与粘连"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> blobs[针脚斑点]\n  blobs --> count[针数=8]\n  blobs --> height[针高窗口]\n  count --> judge[与]\n  height --> judge\n  judge --> result[OK/NG]"
+}

@@ -1,0 +1,187 @@
+{
+  "id": "barcode-poka-yoke",
+  "title": "条码防错",
+  "priority": "P0",
+  "targetCustomer": "自动化产线",
+  "industry": "自动化产线 / 追溯",
+  "summary": "解码 Code 128 批号并与配方期望值严格比对：批号一致才放行，错批号或漏码立即 NG，防止混料。",
+  "workflow": "barcode-poka-yoke-workflow.json",
+  "pixelScaleMm": 0.04,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "barcode",
+      "name": "mode",
+      "value": "1d",
+      "unit": "",
+      "note": "1d：Code 128；二维码工位改 2d 或 all。"
+    },
+    {
+      "nodeId": "barcode",
+      "name": "preprocess",
+      "value": "none",
+      "unit": "",
+      "note": "none：干净打印省节拍；激光刻印改 auto。"
+    },
+    {
+      "nodeId": "validate",
+      "name": "mode",
+      "value": "equals",
+      "unit": "",
+      "note": "equals：必须与期望批号完全一致。"
+    },
+    {
+      "nodeId": "validate",
+      "name": "expected",
+      "value": "VS-LOT-20261218",
+      "unit": "",
+      "note": "期望批号 VS-LOT-20261218，请按工单更新。"
+    },
+    {
+      "nodeId": "validate",
+      "name": "allowEmpty",
+      "value": false,
+      "unit": "",
+      "note": "false：未读到码直接判 NG。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "条码文本为 VS-LOT-20261218",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "barcode",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "barcode",
+          "field": "text",
+          "equals": "VS-LOT-20261218"
+        },
+        {
+          "nodeId": "validate",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "条码文本为 VS-LOT-REJECTED，属于另一批号",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "validate",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "验证码制与分辨率",
+      "nodeId": "barcode",
+      "parameter": "mode",
+      "goal": "确保所用码制被识别",
+      "range": "1d/2d/all",
+      "check": "看 barcode.count 与 text",
+      "expected": "正常码 count=1 且文本正确"
+    },
+    {
+      "step": 2,
+      "title": "设置预处理",
+      "nodeId": "barcode",
+      "parameter": "preprocess",
+      "goal": "低质量刻印增强识别率",
+      "range": "none/auto",
+      "check": "对比 tryDenoise 前后的解码率",
+      "expected": "产线样本解码率 100%"
+    },
+    {
+      "step": 3,
+      "title": "更新期望批号",
+      "nodeId": "validate",
+      "parameter": "expected",
+      "goal": "换批时同步配方版本",
+      "range": "文本",
+      "check": "用错批样品回归",
+      "expected": "错批 validate.pass=false"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "条码读不到",
+      "cause": "对比度低、码面反光或条码太小",
+      "action": "改用低角度光/偏振片，提高码面与背景对比；必要时开启 auto 预处理与 tryDenoise"
+    },
+    {
+      "symptom": "读到旧批号",
+      "cause": "配方中的 expected 未随工单切换",
+      "action": "把批号纳入配方参数或由 MES 下发；换型后执行首件确认"
+    },
+    {
+      "symptom": "错批仍判 OK",
+      "cause": "validate.mode 被设为 contains 或 expected 为空",
+      "action": "固定为 equals 且 allowEmpty=false，并在配方发布前检查参数"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "条码防错：一行 expected 拦住混料事故",
+    "bilibiliTitle": "条码防错：一行 expected 拦住混料事故",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 250,
+    "audience": "自动化产线",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "混料风险",
+        "content": "演示错批号流入产线"
+      },
+      {
+        "startSeconds": 35,
+        "title": "流程",
+        "content": "读图 → 条码解码 → 文本等值校验 → 放行"
+      },
+      {
+        "startSeconds": 130,
+        "title": "现场调参",
+        "content": "码制、预处理与分辨率"
+      },
+      {
+        "startSeconds": 200,
+        "title": "换线流程",
+        "content": "配方同步 expected 与首件确认"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读标签] --> barcode[条码解码]\n  barcode --> validate[批号 equals]\n  validate --> result[OK/NG]"
+}

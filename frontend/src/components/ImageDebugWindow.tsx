@@ -1,4 +1,5 @@
 import { useMemo, useState, type ChangeEvent, type MouseEvent } from 'react';
+import { useI18n } from '../i18n/provider';
 import type { PixelBuffer } from '../domain/imagePixels';
 import { computeRoiHistogram, extractChannel, sampleLineProfile, type RoiRect } from '../domain/imageProbe';
 import {
@@ -24,6 +25,8 @@ export interface ImageDebugWindowProps {
  * ROI 精确数值编辑、过/欠曝统计、原图与结果图同步缩放开关。纯展示 + 交互，数值全部来自纯函数。
  */
 export function ImageDebugWindow({ buffer, raw16, calibration }: ImageDebugWindowProps) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [readout, setReadout] = useState<PixelReadout | null>(null);
   const [roi, setRoi] = useState<RoiRect>(() => ({ x: 0, y: 0, width: buffer.width, height: buffer.height }));
   const [synced, setSynced] = useState(true);
@@ -34,7 +37,7 @@ export function ImageDebugWindow({ buffer, raw16, calibration }: ImageDebugWindo
   const exposure = useMemo(() => exposureStats(gray.values, maxValue), [gray, maxValue]);
   const histogram = useMemo(
     () => computeRoiHistogram(gray.values, buffer.width, buffer.height, roi, { bins: 16, min: 0, max: maxValue }),
-    [gray, roi, maxValue],
+    [gray, buffer.width, buffer.height, roi, maxValue],
   );
   const midY = roi.y + Math.floor(roi.height / 2);
   const profile = useMemo(
@@ -80,10 +83,10 @@ export function ImageDebugWindow({ buffer, raw16, calibration }: ImageDebugWindo
   const profileSpan = Math.max(1, profileMax - profileMin);
 
   const readoutText = readout
-    ? `(${readout.x}, ${readout.y}) 灰度 ${readout.gray}` +
-      (readout.rawValue !== undefined ? ` 原始 ${readout.rawValue}` : '') +
-      (readout.physical ? ` 物理 ${readout.physical.xMm.toFixed(3)}, ${readout.physical.yMm.toFixed(3)} mm` : '')
-    : '移动鼠标取样';
+    ? `(${readout.x}, ${readout.y}) ${text('灰度', 'Gray')} ${readout.gray}` +
+      (readout.rawValue !== undefined ? ` ${text('原始', 'Raw')} ${readout.rawValue}` : '') +
+      (readout.physical ? ` ${text('物理', 'Physical')} ${readout.physical.xMm.toFixed(3)}, ${readout.physical.yMm.toFixed(3)} mm` : '')
+    : text('移动鼠标取样', 'Move pointer to sample');
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -94,8 +97,8 @@ export function ImageDebugWindow({ buffer, raw16, calibration }: ImageDebugWindo
           position: 'relative',
           width: buffer.width,
           height: buffer.height,
-          background: '#222',
-          color: '#888',
+          background: 'var(--vs-bg-deep)',
+          color: 'var(--vs-text-5)',
           fontSize: 10,
           cursor: 'crosshair',
         }}
@@ -106,12 +109,15 @@ export function ImageDebugWindow({ buffer, raw16, calibration }: ImageDebugWindo
 
       <div data-testid="magnifier" style={{ display: 'grid', gridTemplateColumns: 'repeat(9, 8px)', gap: 1 }}>
         {patch?.values.flatMap((row, dy) =>
-          row.map((value, dx) => (
-            <span
-              key={`${dy}-${dx}`}
-              style={{ width: 8, height: 8, background: `rgb(${value},${value},${value})`, display: 'inline-block' }}
-            />
-          )),
+          row.map((value, dx) => {
+            const hex = Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0');
+            return (
+              <span
+                key={`${dy}-${dx}`}
+                style={{ width: 8, height: 8, background: `#${hex}${hex}${hex}`, display: 'inline-block' }}
+              />
+            );
+          }),
         )}
       </div>
 
@@ -137,15 +143,15 @@ export function ImageDebugWindow({ buffer, raw16, calibration }: ImageDebugWindo
         {histogram.map((count, index) => (
           <span
             key={index}
-            style={{ width: 6, height: `${Math.round((count / histMax) * 40)}px`, background: '#4096ff', display: 'inline-block' }}
+            style={{ width: 6, height: `${Math.round((count / histMax) * 40)}px`, background: 'var(--vs-accent)', display: 'inline-block' }}
           />
         ))}
       </div>
 
-      <svg data-testid="profile" width={Math.min(240, profile.length * 4)} height={40} style={{ background: '#111' }}>
+      <svg data-testid="profile" width={Math.min(240, profile.length * 4)} height={40} style={{ background: 'var(--vs-bg-deep)' }}>
         <polyline
           fill="none"
-          stroke="#73d13d"
+          stroke="var(--vs-status-success)"
           strokeWidth={1}
           points={profile
             .map((value, index) => `${index * 4},${40 - Math.round(((value - profileMin) / profileSpan) * 36)}`)
@@ -155,16 +161,16 @@ export function ImageDebugWindow({ buffer, raw16, calibration }: ImageDebugWindo
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <button type="button" data-testid="exposure-toggle" onClick={() => setShowExposure((value) => !value)}>
-          过/欠曝：{showExposure ? '开' : '关'}
+          {text('过/欠曝：', 'Over/under: ')}{showExposure ? text('开', 'On') : text('关', 'Off')}
         </button>
         {showExposure && (
           <span data-testid="exposure">
-            过曝 {exposure.over}（{(exposure.overRatio * 100).toFixed(1)}%） 欠曝 {exposure.under}（
-            {(exposure.underRatio * 100).toFixed(1)}%）
+            {text(`过曝 ${exposure.over}（${(exposure.overRatio * 100).toFixed(1)}%） 欠曝 ${exposure.under}（${(exposure.underRatio * 100).toFixed(1)}%）`,
+              `Over ${exposure.over} (${(exposure.overRatio * 100).toFixed(1)}%) Under ${exposure.under} (${(exposure.underRatio * 100).toFixed(1)}%)`)}
           </span>
         )}
         <button type="button" data-testid="sync-toggle" onClick={() => setSynced((value) => !value)}>
-          同步缩放：{synced ? '开' : '关'}
+          {text('同步缩放：', 'Sync zoom: ')}{synced ? text('开', 'On') : text('关', 'Off')}
         </button>
       </div>
     </div>

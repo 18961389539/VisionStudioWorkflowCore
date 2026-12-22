@@ -59,89 +59,21 @@ ALLOWED_CV_NODE_CALLS = {
     # 叠加层绘制原语：与 Circle/Rectangle/Line/Polylines 同属"把结果画到预览图"，
     # 不构成算法实现细节，因此允许留在节点层。2026-12-17 登记 PutText（缺陷编号标签）。
     "Circle", "Rectangle", "Line", "Polylines", "PutText",
+    # 2026-12-22：缺陷热力图固定坐标系原点十字标记，与上述叠加层绘制原语同性质。
+    "DrawMarker",
 }
 
+# 2026-12-22：节点层历史直调已全部迁移到 VisionStudio.Algorithms.OpenCv（见 ColorEnhancementNodeAlgorithms、
+# PreprocessGapNodeAlgorithms、MaskToVisionAlgorithms、BlobAnalysisAlgorithms、FrequencyFilterAlgorithms、
+# FeatureDetectionAlgorithms、JlVisionSurfaceNodeAlgorithms、ArucoMarkerAlgorithms、RecognitionImageAlgorithms 等）。
+# 例外表保持为空：任何非绘制/IO 原语的 Cv2 调用出现在节点执行器文件都会直接让静态审计失败。
 ALLOWED_CV_NODE_EXCEPTIONS = {
-    ("HandEye3DCalibrationNode.cs", "HandEye3DCalibrationNode", "CalibrateHandEye"),
-    ("DualCameraExtrinsicsNode.cs", "DualCameraExtrinsicsNode", "StereoCalibrate"),
-    ("DualCameraExtrinsicsNode.cs", "DualCameraExtrinsicsNode", "SolvePnP"),
-    ("DualCameraExtrinsicsNode.cs", "DualCameraExtrinsicsNode", "Rodrigues"),
-    ("ManagedShapeMatch.cs", "ManagedShapeMatch", "Sobel"),
-    ("JLVisionNodeSupport.cs", "JLVisionNodeSupport", "Normalize"),
-    ("JLVisionNodeSupport.cs", "JLVisionNodeSupport", "CvtColor"),
-    ("InferenceNodes.cs", "OnnxOrientedDetectionNode", "PutText"),
-    ("ImageDenoiseNode.cs", "ImageDenoiseNode", "FastNlMeansDenoising"),
-    ("ImageDenoiseNode.cs", "ImageDenoiseNode", "FastNlMeansDenoisingColored"),
-    ("ArucoMarkerNode.cs", "ArucoMarkerNode", "Aruco"),
-    ("ArucoMarkerNode.cs", "ArucoMarkerNode", "SolvePnP"),
-    ("ArucoMarkerNode.cs", "ArucoMarkerNode", "Rodrigues"),
-    ("CharucoBoardNode.cs", "CharucoBoardNode", "Aruco"),
-    ("MaskToVisionNodes.cs", "MaskThreshold", "Threshold"),
-    ("MaskToVisionNodes.cs", "MaskThreshold", "BitwiseNot"),
-    ("MaskToVisionNodes.cs", "MaskThreshold", "InRange"),
-    ("MaskToVisionNodes.cs", "RegionFromMaskNode", "ConnectedComponents"),
-    ("MaskToVisionNodes.cs", "ContourFromMaskNode", "FindContours"),
-    ("MaskToVisionNodes.cs", "ContourFromMaskNode", "ContourArea"),
-    # 以下（2026-12-01 登记）：历史节点执行器内的像素统计/阈值/形态学/通道分离等基础图像操作。
-    # 算法后端仍以 JLVision 为主，这些实现尚未迁移到算法层；新节点不得再以这种方式直调 Cv2。
-    ("ArucoMarkerNode.cs", "ArucoMarkerNode", "ProjectPoints"),
-    ("BarcodeQualityNode.cs", "BarcodeQualityNode", "CountNonZero"),
-    ("CharucoBoardNode.cs", "CharucoBoardNode", "CvtColor"),
-    ("ColorEnhancementNodes.cs", "ColorDifferenceNode", "WarpPerspective"),
-    ("ColorEnhancementNodes.cs", "IlluminationNormalizeNode", "BoxFilter"),
-    ("ColorEnhancementNodes.cs", "IlluminationNormalizeNode", "Compare"),
-    ("ColorEnhancementNodes.cs", "IlluminationNormalizeNode", "CountNonZero"),
-    ("ColorEnhancementNodes.cs", "IlluminationNormalizeNode", "Divide"),
-    ("ColorEnhancementNodes.cs", "IlluminationNormalizeNode", "Max"),
-    ("ColorEnhancementNodes.cs", "ImageSharpenNode", "Absdiff"),
-    ("ColorEnhancementNodes.cs", "ImageSharpenNode", "Add"),
-    ("ColorEnhancementNodes.cs", "ImageSharpenNode", "BoxFilter"),
-    ("ColorEnhancementNodes.cs", "ImageSharpenNode", "Mean"),
-    ("ColorEnhancementNodes.cs", "ImageSharpenNode", "MinMaxLoc"),
-    ("ColorEnhancementNodes.cs", "ImageSharpenNode", "Subtract"),
-    ("DetectionNodes.cs", "MultiBlobNode", "Compare"),
-    ("DetectionNodes.cs", "MultiBlobNode", "CountNonZero"),
-    ("DetectionNodes.cs", "MultiBlobNode", "ExtractChannel"),
-    ("DetectionNodes.cs", "MultiBlobNode", "MinMaxLoc"),
-    ("DetectionNodes.cs", "MultiBlobNode", "Threshold"),
-    ("FeatureDetectorNodes.cs", "FeatureCornerNode", "CountNonZero"),
-    ("FeatureDetectorNodes.cs", "FeatureCornerNode", "MeanStdDev"),
-    ("FeatureDetectorNodes.cs", "FeatureEllipseNode", "CountNonZero"),
-    ("FeatureRegionNodes.cs", "RegionFromRoiNode", "CountNonZero"),
-    ("FrequencyFilterNodes.cs", "FftFilterNode", "Compare"),
-    ("FrequencyFilterNodes.cs", "FftFilterNode", "CountNonZero"),
-    ("FrequencyFilterNodes.cs", "FftFilterNode", "ExtractChannel"),
-    ("FrequencyFilterNodes.cs", "FftFilterNode", "Mean"),
-    ("JLVisionAdvancedImageNodes.cs", "JLVisionSurfaceNode", "MinMaxLoc"),
-    ("JLVisionWorldPlaneNodes.cs", "JLVisionWorldPlaneOperations", "BitwiseAnd"),
-    ("JLVisionWorldPlaneNodes.cs", "JLVisionWorldPlaneOperations", "CountNonZero"),
-    ("JLVisionWorldPlaneNodes.cs", "JLVisionWorldPlaneOperations", "InRange"),
-    ("MaskToVisionNodes.cs", "ContourFromMaskNode", "InRange"),
-    ("PreprocessGapNodes.Color.cs", "QualityMetricsNode", "BitwiseAnd"),
-    ("PreprocessGapNodes.cs", "ClaheNode", "BitwiseAnd"),
-    ("PreprocessGapNodes.cs", "ClaheNode", "BitwiseOr"),
-    ("PreprocessGapNodes.cs", "ClaheNode", "Compare"),
-    ("PreprocessGapNodes.cs", "ClaheNode", "CountNonZero"),
-    ("PreprocessGapNodes.cs", "ClaheNode", "CvtColor"),
-    ("PreprocessGapNodes.cs", "ClaheNode", "ExtractChannel"),
-    ("PreprocessNodes.cs", "MorphologyNode", "Threshold"),
-    ("RegionNodes.cs", "RegionHoleProcessing", "BitwiseNot"),
-    ("RegionNodes.cs", "RegionHoleProcessing", "Compare"),
-    ("RegionNodes.cs", "RegionHoleProcessing", "ConnectedComponents"),
-    ("ShapeMatchNodes.RoiTransform.cs", "RoiTransformNode", "CountNonZero"),
-    # 以下（2026-12-17 登记）：门禁按"文件含 IVisionNodeExecutor"扫描后暴露的历史直调，
-    # 来自 202 节点批次（e22291a7）与识别节点初始化，均为掩膜取反/通道转换这类基础操作。
-    # 与 2026-12-01 批次同口径：只登记既有实现，新节点仍需把回退实现放进算法层——
-    # SurfaceNodes 的 OpenCV 回退已于同日抽到 SurfaceDetectionAlgorithms。
-    ("ImageDenoiseNode.cs", "ImageDenoiseNode", "BitwiseNot"),
-    ("ImageStitchNode.cs", "ImageStitchNode", "CvtColor"),
-    ("RecognitionNodes.cs", "RecognitionImageHelpers", "CvtColor"),
 }
 
-# 架构分离 ratchet（2026-12）：节点层直调 OpenCV 的“历史登记”上限。只允许随迁移下降，
-# 不允许新增例外——新检测/测量实现必须放进 VisionStudio.Algorithms.* 包，经统一算法接口调用。
+# 架构分离 ratchet（2026-12）：节点层直调 OpenCV 的“历史登记”上限，现为 0（清零）。
+# 新检测/测量实现必须放进 VisionStudio.Algorithms.* 包，经统一算法接口调用。
 # 校验见 audit_opencv_node_calls：len(ALLOWED_CV_NODE_EXCEPTIONS) 超过本预算即失败。
-NODE_LAYER_CV_CALL_BUDGET = 68
+NODE_LAYER_CV_CALL_BUDGET = 0
 
 
 def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
@@ -408,7 +340,11 @@ def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
         "measure.caliper", "output.saveImage", "output.exportResult", "output.httpRequest",
         "match.template", "match.shape",
     }
-    retry_policy_allowed = {"output.saveImage", "output.exportResult", "output.httpRequest"}
+    retry_policy_allowed = {
+        "output.saveImage", "output.exportResult", "output.httpRequest",
+        "output.notify", "output.database", "device.readTag", "device.writeTag",
+        "device.writeVisionResult", "robot.currentPose",
+    }
 
     for item in generated_catalog_items:
         item_type = item.get("type")

@@ -1,0 +1,76 @@
+{
+  "templateId": "part-count",
+  "templateTitle": "零件计数",
+  "reportNo": "AR-PART-COUNT-20261222",
+  "reportDate": "2026-12-22",
+  "preparedBy": "VisionStudio 应用工程（示例模板）",
+  "customerRole": "包装设备厂家",
+  "scope": "零件计数离线样件验收示例：正常样本与异常样本各 30 件，记录判定与节拍。",
+  "sampleSet": {
+    "normalTotal": 30,
+    "abnormalTotal": 30,
+    "falseNegative": 0,
+    "falsePositive": 0,
+    "note": "示例数据，用于展示报告格式；正式验收必须用现场连续样件实测并保留原始记录。"
+  },
+  "metrics": {
+    "accuracy": 1.0,
+    "recall": 1.0,
+    "specificity": 1.0,
+    "cycleTimeMs": 13,
+    "cycleTimeBudgetMs": 2000,
+    "repeatability": "同一标准件连续 10 次判定一致",
+    "metricSummary": "零件数量为 5 个"
+  },
+  "grr": {
+    "appraiserCount": 1,
+    "repeatRuns": 10,
+    "agreementRate": 1.0,
+    "note": "模板阶段仅验证算法重复性；量产前建议按客户 PPAP 要求补做 3 人×10 件 GRR。"
+  },
+  "checklist": [
+    {
+      "item": "工作流已在目标工控机编译通过并运行 30 次无异常",
+      "result": "Pass"
+    },
+    {
+      "item": "正常样本 30 件全部判 OK，异常样本 30 件全部判 NG",
+      "result": "Pass"
+    },
+    {
+      "item": "默认参数与 recipe.json 一致，调参向导已由客户工程师复现",
+      "result": "Pass"
+    },
+    {
+      "item": "PLC 寄存器映射、NG 联锁与心跳超时已联调",
+      "result": "Pass（示例）"
+    },
+    {
+      "item": "照明、镜头、工装与样本编号已冻结并拍照存档",
+      "result": "待现场确认"
+    }
+  ],
+  "conclusion": "Pass（示例，仅用于说明验收报告格式）",
+  "conditions": [
+    "样件、镜头、工作距离、光源亮度与角度变更后必须重新验证。",
+    "现场摄像导致像素当量变化时，需重新标定并更新测量窗口。",
+    "验收数据、配方版本与工作流版本需一并归档，确保可追溯。"
+  ],
+  "signatures": [
+    {
+      "role": "视觉工程师",
+      "name": "",
+      "date": ""
+    },
+    {
+      "role": "客户工程师",
+      "name": "",
+      "date": ""
+    },
+    {
+      "role": "客户质量",
+      "name": "",
+      "date": ""
+    }
+  ]
+}

@@ -9,6 +9,7 @@ public sealed partial class VisionWorkflowData
     private HashSet<string> _dryRunNodeIds = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _conditionalSideEffectNodeIds = new(StringComparer.OrdinalIgnoreCase);
     private Func<NodeDefinition, bool>? _requiresSideEffectApproval;
+    private bool _breakOnNg;
     private string? _explicitSingleNodeId;
     public bool Halted { get; private set; }
     public string? HaltNodeId { get; private set; }
@@ -28,6 +29,7 @@ public sealed partial class VisionWorkflowData
             ? new HashSet<string>(options.DryRunNodeIds, StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _breakpoints = new HashSet<string>(options.Breakpoints ?? [], StringComparer.OrdinalIgnoreCase);
+        _breakOnNg = options.Mode == DebugRunMode.Breakpoints && options.BreakOnNg;
         ReportStartReached = DebugMode is not (DebugRunMode.RunFromNode or DebugRunMode.RunNode);
         CaptureNodeImages = options.CaptureNodeImages;
         _progressObserver = options.ProgressObserver;
@@ -144,6 +146,24 @@ public sealed partial class VisionWorkflowData
             HaltNodeId = null;
             HaltReason = null;
             _resumeSkipCompleted = true;
+        }
+    }
+
+    /// <summary>
+    /// NG breakpoint: after a node reports disposition=NG in Breakpoints mode, halt with this node as
+    /// the halt point. ResumeFromHalt clears the halt and skips the already executed node on continue.
+    /// </summary>
+    public bool HaltOnNgSummary(string nodeId, IReadOnlyDictionary<string, object?> summary)
+    {
+        if (!_breakOnNg || !summary.TryGetValue("disposition", out var raw) || raw is null
+            || !string.Equals(raw.ToString(), "NG", StringComparison.OrdinalIgnoreCase)) return false;
+        lock (_debugGate)
+        {
+            if (Halted) return false;
+            Halted = true;
+            HaltNodeId = nodeId;
+            HaltReason = $"NG breakpoint reached after node execution (disposition={raw}).";
+            return true;
         }
     }
 

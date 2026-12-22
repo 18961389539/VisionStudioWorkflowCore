@@ -60,7 +60,7 @@ public sealed class BarcodeQualityNode : IVisionNodeExecutor
             using (var regionMask = roiMask is null ? null : new Mat(roiMask, region))
             {
                 var bins = PreprocessGapMath.Histogram(roiMat, regionMask);
-                var pixelCount = regionMask is null ? (long)roiMat.Width * roiMat.Height : Cv2.CountNonZero(regionMask);
+                var pixelCount = regionMask is null ? (long)roiMat.Width * roiMat.Height : RangeSegmentOps.CountNonZero(regionMask);
                 if (pixelCount == 0)
                     throw new InvalidOperationException("recognition.barcodeQuality ROI mask selects no pixels inside the image.");
                 low = PreprocessGapMath.Percentile(bins, pixelCount, 5);

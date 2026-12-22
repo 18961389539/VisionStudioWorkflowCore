@@ -35,8 +35,9 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
 
         // 归一化：防止不同样本数量导致颜色误导。
         var normalization = (node.GetString("normalizationMethod", "count") ?? "count").Trim().ToLowerInvariant();
-        if (normalization is not ("count" or "density" or "perSample" or "log" or "zscore" or "max"))
+        if (normalization is not ("count" or "density" or "persample" or "log" or "zscore" or "max"))
             throw new InvalidOperationException("defect.heatmap normalizationMethod must be count, density, perSample, log, zscore or max.");
+        var normalizationLabel = normalization == "persample" ? "perSample" : normalization;
         var sampleCount = node.GetInt("sampleCount", 1);
         if (sampleCount is < 1 or > 1_000_000)
             throw new InvalidOperationException("defect.heatmap sampleCount must be within 1..1000000.");
@@ -126,7 +127,7 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
             density[row, column] = normalization switch
             {
                 "density" => cellArea > 1e-9 ? raw / cellArea : raw,
-                "perSample" => raw / (double)sampleCount,
+                "persample" => raw / (double)sampleCount,
                 "log" => Math.Log(1 + raw),
                 _ => raw
             };
@@ -277,7 +278,7 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
             timestamp,
             shift,
             sampleCount,
-            normalizationMethod = normalization,
+            normalizationMethod = normalizationLabel,
             coordinateFrame,
             useFixedFrame,
             origin = new { x = useFixedFrame ? fixedOriginX : originX, y = useFixedFrame ? fixedOriginY : originY },
@@ -323,7 +324,7 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
             duplicateIndexCount = duplicateIndices.Count,
             duplicateIndicesJson,
             outOfBoundsCount,
-            normalizationMethod = normalization,
+            normalizationMethod = normalizationLabel,
             sampleCount,
             maxDensity = Math.Round(maxDensity, 6),
             meanDensity = Math.Round(meanDensity, 6),
@@ -336,7 +337,7 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
             Type, ("inputCount", detections.Length), ("count", unique.Count), ("gridCount", total), ("occupiedCells", occupied), ("totalCells", rows * cols),
             ("hotspotCell", $"{peakColumn},{peakRow}"), ("hotspotCount", hotspotCount),
             ("maxDensity", maxDensity), ("meanDensity", meanDensity), ("meanNonZeroDensity", meanNonZeroDensity),
-            ("normalizationMethod", normalization), ("sampleCount", sampleCount),
+            ("normalizationMethod", normalizationLabel), ("sampleCount", sampleCount),
             ("hotspotThreshold", effectiveHotspotThreshold),
             ("concentration", concentration), ("canvas", $"{canvasWidth}x{canvasHeight}"),
             ("effectiveBounds", $"{originX},{originY},{canvasWidth},{canvasHeight}"),
@@ -359,7 +360,7 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
                 ["maxDensity"] = VisionValue.Double(maxDensity),
                 ["meanDensity"] = VisionValue.Double(meanDensity),
                 ["regionStatistics"] = VisionValue.String(JsonSerializer.Serialize(regionStatistics)),
-                ["normalizationMethod"] = VisionValue.String(normalization),
+                ["normalizationMethod"] = VisionValue.String(normalizationLabel),
                 ["hotspotsJson"] = VisionValue.String(JsonSerializer.Serialize(hotspots)),
                 ["exportJson"] = VisionValue.String(exportJson),
                 ["concentration"] = VisionValue.Double(concentration),
@@ -380,7 +381,7 @@ public sealed class DefectHeatmapNode : IVisionNodeExecutor
                 ["hotspotX"] = Math.Round(hotspotX, 2), ["hotspotY"] = Math.Round(hotspotY, 2),
                 ["hotspotCount"] = hotspotCount,
                 ["maxDensity"] = Math.Round(maxDensity, 6), ["meanDensity"] = Math.Round(meanDensity, 6),
-                ["normalizationMethod"] = normalization, ["sampleCount"] = sampleCount,
+                ["normalizationMethod"] = normalizationLabel, ["sampleCount"] = sampleCount,
                 ["regionStatistics"] = regionStatistics,
                 ["concentration"] = Math.Round(concentration, 4),
                 ["canvas"] = $"{canvasWidth}x{canvasHeight}", ["grid"] = $"{cols}x{rows}",

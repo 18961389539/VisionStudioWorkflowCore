@@ -10,7 +10,18 @@ class ResizeObserverStub {
   disconnect() { /* no-op */ }
 }
 
-beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  vi.stubGlobal('matchMedia', vi.fn(() => ({
+    matches: false,
+    media: '',
+    addListener() { /* no-op */ },
+    removeListener() { /* no-op */ },
+    addEventListener() { /* no-op */ },
+    removeEventListener() { /* no-op */ },
+    dispatchEvent() { return false; },
+  })));
+});
 
 const studySummary = {
   id: 'study-1',

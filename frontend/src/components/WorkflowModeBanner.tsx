@@ -1,5 +1,6 @@
 import { Alert, Card, Select, Space, Table, Tag, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
+import { useI18n } from '../i18n/provider';
 import {
   ALL_MODES,
   MODE_PROFILES,
@@ -28,10 +29,12 @@ interface MatrixRow {
  * 并提示当前模式的中间图像缓存、配方版本锁定与异常恢复策略。纯展示组件。
  */
 export function WorkflowModeBanner({ mode, onChange }: WorkflowModeBannerProps) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const profile = MODE_PROFILES[mode];
 
   const columns: TableColumnsType<MatrixRow> = [
-    { title: '功能', dataIndex: 'operation', render: (operation: WorkflowOperation) => operationLabel[operation] },
+    { title: text('功能', 'Function'), dataIndex: 'operation', render: (operation: WorkflowOperation) => operationLabel[operation] },
     ...ALL_MODES.map((candidate) => ({
       title: modeLabel[candidate],
       key: candidate,
@@ -45,10 +48,10 @@ export function WorkflowModeBanner({ mode, onChange }: WorkflowModeBannerProps) 
   const dataSource: MatrixRow[] = OPERATIONS.map((operation) => ({ operation }));
 
   return (
-    <Card size="small" title={`运行模式：${modeLabel[mode]}`}>
+    <Card size="small" title={`${text('运行模式：', 'Mode: ')}${modeLabel[mode]}`}>
       <Space orientation="vertical" size="small" style={{ width: '100%' }}>
         <Space size={8}>
-          <Typography.Text strong>当前模式</Typography.Text>
+          <Typography.Text strong>{text('当前模式', 'Current mode')}</Typography.Text>
           <Select
             value={mode}
             style={{ width: 160 }}
@@ -61,8 +64,8 @@ export function WorkflowModeBanner({ mode, onChange }: WorkflowModeBannerProps) 
           <Alert
             type="info"
             showIcon
-            title="离线回放"
-            description="使用现场异常图片复现问题，绝不触碰真实 PLC 与机器人；配方版本锁定以保证可复现。"
+            title={text('离线回放', 'Offline replay')}
+            description={text('使用现场异常图片复现问题，绝不触碰真实 PLC 与机器人；配方版本锁定以保证可复现。', 'Reproduce issues with field images without touching real PLCs or robots; recipe versions are locked for reproducibility.')}
           />
         )}
 
@@ -75,7 +78,7 @@ export function WorkflowModeBanner({ mode, onChange }: WorkflowModeBannerProps) 
         />
 
         <Typography.Text type="secondary">
-          中间图像缓存：{profile.imageCache} · 配方版本锁定：{profile.recipeVersionLock} · 异常自动恢复：{profile.autoRecovery}
+          {text('中间图像缓存：', 'Image cache: ')}{profile.imageCache} · {text('配方版本锁定：', 'Recipe lock: ')}{profile.recipeVersionLock} · {text('异常自动恢复：', 'Auto recovery: ')}{profile.autoRecovery}
         </Typography.Text>
       </Space>
     </Card>

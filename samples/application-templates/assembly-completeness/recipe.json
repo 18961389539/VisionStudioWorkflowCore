@@ -1,0 +1,200 @@
+{
+  "id": "assembly-completeness",
+  "title": "装配完整性检测",
+  "priority": "P0",
+  "targetCustomer": "3C装配厂家",
+  "industry": "3C 装配",
+  "summary": "检查装配后 4 个零件/卡扣是否齐全：正常 4 个全部检出，缺 1 个则数量为 3 判 NG；可按工位扩展为多区域模板。",
+  "workflow": "assembly-completeness-workflow.json",
+  "pixelScaleMm": 0.03,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "装配件阈值 80。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "value": 1000,
+      "unit": "px²",
+      "note": "单个装配件最小面积 1000 px。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "maxCount",
+      "value": 16,
+      "unit": "个",
+      "note": "最多输出 16 个斑点。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "roi",
+      "value": {
+        "type": "Rectangle",
+        "x": 0,
+        "y": 0,
+        "width": 640,
+        "height": 480
+      },
+      "unit": "px",
+      "note": "装配件检测矩形 ROI（默认覆盖整个视野）。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min",
+      "value": 4,
+      "unit": "个",
+      "note": "装配件数量下限 4。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "max",
+      "value": 4,
+      "unit": "个",
+      "note": "装配件数量上限 4。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "4 个装配件全部在位",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 4
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "第 3 个装配件缺失，仅 3 个",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 3
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "配置工位 ROI",
+      "nodeId": "blobs",
+      "parameter": "roi",
+      "goal": "只检查本工位装配区域",
+      "range": "矩形 ROI",
+      "check": "确认 ROI 不包含其他工位",
+      "expected": "只统计本工位零件"
+    },
+    {
+      "step": 2,
+      "title": "设定单件面积",
+      "nodeId": "blobs",
+      "parameter": "minArea",
+      "goal": "过滤小异物与反光",
+      "range": "px²",
+      "check": "单件面积与噪声对比",
+      "expected": "正常件全部计数"
+    },
+    {
+      "step": 3,
+      "title": "锁定完整数量",
+      "nodeId": "range-count",
+      "parameter": "min",
+      "goal": "按 BOM 设置应有数量",
+      "range": "个",
+      "check": "逐件拔除做漏装回归",
+      "expected": "每缺一件均 NG"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "缺件仍判 OK",
+      "cause": "range-count 窗口被放宽或 ROI 覆盖了别的工位",
+      "action": "固定数量窗口 min=max 应有数量，并用单个工位 ROI"
+    },
+    {
+      "symptom": "卡扣反光不计数",
+      "cause": "卡扣表面颜色/反光与阈值不匹配",
+      "action": "调整光源或按区域拆成多个检测分支，不同材质分别设阈值"
+    },
+    {
+      "symptom": "已装配件被当成缺件",
+      "cause": "卡扣颜色暗、落在阈值以下",
+      "action": "提高对比度/背光，或改用模板匹配验证卡扣形状"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "装配完整性检测：少装一件也逃不掉",
+    "bilibiliTitle": "装配完整性检测：少装一件也逃不掉",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 280,
+    "audience": "3C装配厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "案例",
+        "content": "4 件齐全与缺件"
+      },
+      {
+        "startSeconds": 40,
+        "title": "流程",
+        "content": "阈值 → 斑点计数 → 数量窗口"
+      },
+      {
+        "startSeconds": 130,
+        "title": "多工位",
+        "content": "ROI 与按材质拆分支"
+      },
+      {
+        "startSeconds": 220,
+        "title": "防错",
+        "content": "与 PLC 联锁阻止流入包装"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> blobs[装配件斑点]\n  blobs --> count[数量=4]\n  count --> result[OK/NG]"
+}

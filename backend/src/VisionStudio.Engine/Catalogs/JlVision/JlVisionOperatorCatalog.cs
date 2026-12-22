@@ -111,8 +111,16 @@ internal static class JlVisionOperatorCatalog
                     Description: "Number of synthetic defects to inject when operator=genDefectSample.") { Advanced = true },
                 new("noiseSigma", "Noise Sigma", "number", 15, 0, 255, 1, Group: "Parameters",
                     Description: "Noise standard deviation / intensity for genNoise and genDefectSample.") { Advanced = true },
+                new("outputBitDepth", "Output Bit Depth", "select", "auto", Group: "Advanced",
+                    Options: [new("Auto", "auto"), new("8-bit", "8"), new("16-bit", "16"), new("32-bit float", "32f")],
+                    Description: "Optional output bit depth conversion applied after generation: auto keeps the generator depth, 8/16 convert to 8U/16U, 32f converts to float32.") { Advanced = true },
+                new("outputColorSpace", "Output Color Space", "select", "auto", Group: "Advanced",
+                    Options: [new("Auto", "auto"), new("Gray", "gray"), new("BGR", "bgr"), new("RGB", "rgb"), new("sRGB", "srgb"), new("Linear", "linear"), new("BGRA", "bgra"), new("RGBA", "rgba")],
+                    Description: "Optional output color space conversion applied after generation: auto keeps the generator channel layout; gray collapses to single channel; bgr/rgb/srgb/linear convert single-channel output to 3 channels and bgra/rgba to 4 channels.") { Advanced = true },
                 new("maxOutputPixels", "Max Output Pixels", "number", 100000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
-                    Description: "Output allocation budget, rejected before generation so a 32768-square request cannot exhaust memory.")
+                    Description: "Output allocation budget, rejected before generation so a 32768-square request cannot exhaust memory."),
+                new("pixelBudget", "Pixel Budget", "number", 64000000, 1000, 500000000, 1000000, Unit: "px", Group: "Limits",
+                    Description: "Additional pixel budget checked together with maxOutputPixels; generation fails with jlvision.imageGen.pixelBudgetExceeded when width x height exceeds the smaller limit.") { Integer = true, Advanced = true }
             ],
             "Generates a synthetic test image without any input: JLVision gray ramp/surfaces or deterministic geometric shapes, noise, test textures, and defect samples. " +
             "All generated images are tagged as synthetic test data (isTestData=true) to prevent accidental production use, and reproduce identically for the same seed and sampleIndex.",

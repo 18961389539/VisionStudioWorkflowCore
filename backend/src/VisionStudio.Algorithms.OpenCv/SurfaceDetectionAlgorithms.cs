@@ -29,8 +29,81 @@ internal static class SurfaceDetectionAlgorithms
         labels.ConvertTo(destination, MatType.CV_8UC1);
     }
 
-    public static void InpaintTelea(Mat gray, Mat mask, Mat destination, int radius) =>
+    public static void InpaintTelea(Mat gray, Mat mask, Mat destination, double radius) =>
         Cv2.Inpaint(gray, mask, destination, radius, InpaintTypes.Telea);
+
+    public static void InpaintNs(Mat gray, Mat mask, Mat destination, double radius) =>
+        Cv2.Inpaint(gray, mask, destination, radius, InpaintTypes.NS);
+
+    /// <summary>可移植的迭代 Laplace 调和插值回退（无 JLVision 时使用）。</summary>
+    public static void HarmonicInterpolationFallback(Mat gray, Mat mask, Mat destination, CancellationToken token)
+    {
+        using var f = new Mat();
+        gray.ConvertTo(f, MatType.CV_32F);
+        using var invMask = new Mat();
+        Cv2.BitwiseNot(mask, invMask);
+        using var lapKernel = new Mat(3, 3, MatType.CV_32F);
+        lapKernel.SetArray(new float[] { 0, 0.25f, 0, 0.25f, 0, 0.25f, 0, 0.25f, 0 });
+        using var next = new Mat();
+        for (var iter = 0; iter < 60; iter++)
+        {
+            token.ThrowIfCancellationRequested();
+            Cv2.Filter2D(f, next, MatType.CV_32F, lapKernel);
+            next.CopyTo(f, mask);
+        }
+        f.ConvertTo(destination, MatType.CV_8UC1);
+    }
+
+    /// <summary>修复边界掩膜与统计：mask 的形态学梯度作为边界，返回边界图与面积/边界长度指标。</summary>
+    public static (Mat BoundaryMask, long AreaPx, double AreaRatio, long BoundaryLengthPx) MeasureRepairBoundary(Mat mask)
+    {
+        using var boundaryKernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3));
+        var boundaryMat = new Mat();
+        try
+        {
+            Cv2.MorphologyEx(mask, boundaryMat, MorphTypes.Gradient, boundaryKernel);
+            var areaPx = (long)Cv2.CountNonZero(mask);
+            var totalPx = (long)mask.Rows * mask.Cols;
+            var areaRatio = totalPx > 0 ? (double)areaPx / totalPx : 0.0;
+            var boundaryLenPx = (long)Cv2.CountNonZero(boundaryMat);
+            return (boundaryMat, areaPx, areaRatio, boundaryLenPx);
+        }
+        catch
+        {
+            boundaryMat.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>光照不均检测的多尺度局部均值背景（较大窗口优先），其余像素统计使用固定基准偏移。</summary>
+    public static (double StdValue, double Unevenness) BuildUnevenLightBackground(
+        Mat gray, Mat background, int[] windows, double fixedBaseline, CancellationToken token)
+    {
+        int h = gray.Height, w = gray.Width;
+        foreach (var win in windows)
+        {
+            token.ThrowIfCancellationRequested();
+            using var mean = new Mat();
+            Cv2.BoxFilter(gray, mean, MatType.CV_32FC1, new Size(win, win));
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                var v = mean.At<float>(y, x);
+                // 多尺度取更平滑的背景（较大窗口优先）
+                if (win == windows[0] || v > background.At<float>(y, x))
+                    background.Set(y, x, v);
+            }
+        }
+        // 固定照明基准：叠加全局偏移
+        if (fixedBaseline != 0)
+            Cv2.Add(background, new Scalar(fixedBaseline), background);
+
+        // 光照不均匀度：背景的标准差 / 动态范围
+        Cv2.MeanStdDev(background, out _, out var bgStd);
+        Cv2.MinMaxLoc(background, out double bgMin, out double bgMax);
+        var unevenness = (bgMax - bgMin) > 1e-9 ? bgStd.Val0 / (bgMax - bgMin) : 0;
+        return (bgStd.Val0, unevenness);
+    }
 
     /// <summary>低于阈值的像素置 255（缺陷为前景），其余置 0。</summary>
     public static void ThresholdBelow(Mat source, double threshold, Mat destination) =>

@@ -53,12 +53,12 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
         var thresholdStabilityDelta = node.GetInt("thresholdStabilityDelta", 1);
         if (thresholdStabilityDelta is < 0 or > 64)
             throw new InvalidOperationException("Blob thresholdStabilityDelta must be within 0..64 (0 disables the probe).");
-        if (threshold == 0 && !IsBinary(source))
+        if (threshold == 0 && !BlobAnalysisAlgorithms.IsBinary(source))
             return ValueTask.FromResult(BinaryInputFailure(sourceImage, node.Type));
         var gray = PreprocessImageHelpers.ToGray8(source, out var converted, out var ownedGray);
         using var stabilitySource = threshold > 0 && thresholdStabilityDelta > 0 ? gray.Clone() : null;
         if (threshold > 0)
-            OpenCvSharp.Cv2.Threshold(gray, gray, threshold, 255, OpenCvSharp.ThresholdTypes.Binary);
+            BlobAnalysisAlgorithms.ThresholdBinaryInPlace(gray, threshold);
         try
         {
             // ROI / region 输入 / domainImage 收敛成一个域，直接交给 JLVision 的 ReduceDomain：
@@ -298,25 +298,6 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
         }
     }
 
-    private static bool IsBinary(Mat source)
-    {
-        if (source.Empty()) return false;
-        using var value = new Mat();
-        using var equal = new Mat();
-        for (var channel = 0; channel < source.Channels(); channel++)
-        {
-            Cv2.ExtractChannel(source, value, channel);
-            Cv2.MinMaxLoc(value, out double min, out double max);
-            if (double.IsNaN(min) || double.IsNaN(max) || double.IsInfinity(min) || double.IsInfinity(max) || min < 0) return false;
-            if (min == max) continue;
-            Cv2.Compare(value, min, equal, CmpTypes.EQ);
-            var atMinimum = Cv2.CountNonZero(equal);
-            Cv2.Compare(value, max, equal, CmpTypes.EQ);
-            if (atMinimum + Cv2.CountNonZero(equal) != value.Rows * value.Cols) return false;
-        }
-        return true;
-    }
-
     private static NodeExecutorResult BinaryInputFailure(VisionImage source, string type)
     {
         const string reason = "inputNotBinary";
@@ -367,7 +348,7 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
         VisionRegionComponent sourceComponent, CancellationToken cancellationToken)
     {
         using var probe = new Mat();
-        OpenCvSharp.Cv2.Threshold(gray, probe, probeThreshold, 255, OpenCvSharp.ThresholdTypes.Binary);
+        BlobAnalysisAlgorithms.ThresholdBinary(gray, probe, probeThreshold);
         JLVisionOperators.FindBlobContours(probe, domain, out var contours, out var areas,
             out var regions, out _, cancellationToken);
         if (contours.Length == 0) return 0;

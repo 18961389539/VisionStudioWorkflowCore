@@ -77,8 +77,18 @@ public static class ContourCanonicalizer
         bool isClosed,
         CancellationToken cancellationToken = default)
     {
-        var edgeCount = isClosed ? points.Count : points.Count - 1;
-        if (edgeCount < 3 || points.Count < 3)
+        // 先去掉连续重复点与闭合重复尾点，避免零长度边或重复尾边与首边被误判为自交。
+        var clean = new List<VisionPoint2D>(points.Count);
+        foreach (var point in points)
+        {
+            if (clean.Count == 0 || !IsDuplicate(clean[^1], point))
+                clean.Add(point);
+        }
+        if (isClosed && clean.Count > 1 && IsDuplicate(clean[0], clean[^1]))
+            clean.RemoveAt(clean.Count - 1);
+        var poly = clean;
+        var edgeCount = isClosed ? poly.Count : poly.Count - 1;
+        if (edgeCount < 3 || poly.Count < 3)
             return null;
 
         // Bound worst-case quadratic checks on huge contours while covering all standard contours.
@@ -90,8 +100,8 @@ public static class ContourCanonicalizer
             if ((i & 255) == 0)
                 cancellationToken.ThrowIfCancellationRequested();
 
-            var a1 = points[i];
-            var a2 = points[(i + 1) % points.Count];
+            var a1 = poly[i];
+            var a2 = poly[(i + 1) % poly.Count];
             var aMinX = Math.Min(a1.X, a2.X);
             var aMaxX = Math.Max(a1.X, a2.X);
             var aMinY = Math.Min(a1.Y, a2.Y);
@@ -102,8 +112,8 @@ public static class ContourCanonicalizer
                 if (isClosed && i == 0 && j == edgeCount - 1)
                     continue;
 
-                var b1 = points[j];
-                var b2 = points[(j + 1) % points.Count];
+                var b1 = poly[j];
+                var b2 = poly[(j + 1) % poly.Count];
 
                 if (Math.Max(b1.X, b2.X) < aMinX - DuplicatePointEpsilon ||
                     Math.Min(b1.X, b2.X) > aMaxX + DuplicatePointEpsilon ||
@@ -300,6 +310,9 @@ public static class ContourCanonicalizer
         }
         return result;
     }
+
+    private static bool IsDuplicate(VisionPoint2D a, VisionPoint2D b)
+        => DistanceSquared(a, b) <= DuplicatePointEpsilon * DuplicatePointEpsilon;
 
     private static double DistanceSquared(VisionPoint2D a, VisionPoint2D b)
     {

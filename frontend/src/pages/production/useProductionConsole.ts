@@ -17,6 +17,7 @@ const text = (zh: string, en: string) => (getInitialLang() === 'en' ? en : zh);
 export function useProductionConsole(stationId?: string, intervalMs = 3_000) {
   const [snapshot, setSnapshot] = useState<OperatorConsoleSnapshot>();
   const [error, setError] = useState<string>();
+  const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date>();
   const [visible, setVisible] = useState(() => (typeof document === 'undefined' ? true : !document.hidden));
@@ -45,9 +46,11 @@ export function useProductionConsole(stationId?: string, intervalMs = 3_000) {
       if (controller.signal.aborted) return;
       setSnapshot(data);
       setError(undefined);
+      setStale(false);
       setLastUpdatedAt(new Date());
     } catch (reason) {
       if (controller.signal.aborted) return;
+      setStale(true);
       setError(isTimeoutError(reason)
         ? text('生产快照读取超时，正在重试。', 'Production snapshot timed out; retrying.')
         : reason instanceof Error
@@ -71,5 +74,5 @@ export function useProductionConsole(stationId?: string, intervalMs = 3_000) {
     };
   }, [read, visible, intervalMs]);
 
-  return { snapshot, error, refreshing, lastUpdatedAt, refresh: read };
+  return { snapshot, error, stale, refreshing, lastUpdatedAt, refresh: read };
 }

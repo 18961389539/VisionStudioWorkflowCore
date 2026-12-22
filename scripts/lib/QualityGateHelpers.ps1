@@ -136,11 +136,14 @@ function Invoke-E2ESmokeGate([string]$Root, [string]$ResultsDir) {
         ASPNETCORE_URLS       = $env:ASPNETCORE_URLS
         VISIONSTUDIO_DATA_ROOT = $env:VISIONSTUDIO_DATA_ROOT
         Security__AutoLoginAdmin = $env:Security__AutoLoginAdmin
+        Security__TestingBypassCriticalActions = $env:Security__TestingBypassCriticalActions
     }
     $env:ASPNETCORE_ENVIRONMENT = 'Development'
     $env:ASPNETCORE_URLS = $e2eApi
     $env:VISIONSTUDIO_DATA_ROOT = $e2eData
     $env:Security__AutoLoginAdmin = 'true'
+    # E2E 烟测覆盖登录/运行/发布主链路，关键操作审批流由 CriticalActionGateTests 覆盖。
+    $env:Security__TestingBypassCriticalActions = 'true'
 
     $apiProcess = Start-Process -FilePath 'dotnet' `
         -ArgumentList @("`"$($apiDll.FullName)`"", '--urls', $e2eApi) `

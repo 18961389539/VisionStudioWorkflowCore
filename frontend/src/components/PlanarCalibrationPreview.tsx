@@ -26,36 +26,36 @@ export default function PlanarCalibrationPreview({ residuals, verification, unit
         <span data-testid="planar-worst-index">{text(`最差点 #${model.worstIndex}`, `Worst point #${model.worstIndex}`)}</span>
       </div>
       <svg viewBox={`0 0 ${model.width} ${model.height}`} role="img" aria-label={text('标定点误差箭头与覆盖范围', 'Calibration error arrows and coverage')}>
-        <polygon data-testid="planar-coverage-hull" points={model.hullPath} fill="rgba(250, 173, 20, 0.16)" stroke="#faad14" strokeDasharray="5 4" strokeWidth="1.5" />
+        <polygon data-testid="planar-coverage-hull" points={model.hullPath} fill="var(--vs-warn-soft-strong)" stroke="var(--vs-warn)" strokeDasharray="5 4" strokeWidth="1.5" />
         {model.arrows.map((arrow) => (
           <line
             key={arrow.index}
             data-testid="planar-error-arrow"
             data-worst={arrow.worst ? 'true' : 'false'}
             x1={arrow.x1} y1={arrow.y1} x2={arrow.x2} y2={arrow.y2}
-            stroke={arrow.worst ? '#f5222d' : '#1677ff'}
+            stroke={arrow.worst ? 'var(--vs-danger)' : 'var(--vs-accent)'}
             strokeWidth={arrow.worst ? 2.4 : 1.4}
             markerEnd={arrow.worst ? 'url(#planar-arrow-worst)' : 'url(#planar-arrow)'}
           />
         ))}
         <defs>
           <marker id="planar-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
-            <path d="M0,0 L7,3 L0,6 Z" fill="#1677ff" />
+            <path d="M0,0 L7,3 L0,6 Z" fill="var(--vs-accent)" />
           </marker>
           <marker id="planar-arrow-worst" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
-            <path d="M0,0 L7,3 L0,6 Z" fill="#f5222d" />
+            <path d="M0,0 L7,3 L0,6 Z" fill="var(--vs-danger)" />
           </marker>
         </defs>
         {model.points.map((point) => (
           <g key={point.index}>
-            <circle cx={point.x} cy={point.y} r={point.worst ? 4.5 : 3} fill={point.worst ? '#f5222d' : '#1677ff'} />
-            <text x={point.x + 6} y={point.y - 6} fontSize="11" fill={point.worst ? '#f5222d' : '#8c8c8c'}>#{point.index}</text>
+            <circle cx={point.x} cy={point.y} r={point.worst ? 4.5 : 3} fill={point.worst ? 'var(--vs-danger)' : 'var(--vs-accent)'} />
+            <text x={point.x + 6} y={point.y - 6} fontSize="11" fill={point.worst ? 'var(--vs-danger)' : 'var(--vs-text-5)'}>#{point.index}</text>
           </g>
         ))}
         {model.outside.map((point) => (
           <g key={`out-${point.index}`}>
-            <circle data-testid="planar-extrapolation-point" cx={point.x} cy={point.y} r="4" fill="none" stroke="#fa8c16" strokeWidth="1.6" />
-            <text x={point.x + 6} y={point.y + 12} fontSize="11" fill="#fa8c16">#{point.index}</text>
+            <circle data-testid="planar-extrapolation-point" cx={point.x} cy={point.y} r="4" fill="none" stroke="var(--vs-canvas-group-orange)" strokeWidth="1.6" />
+            <text x={point.x + 6} y={point.y + 12} fontSize="11" fill="var(--vs-canvas-group-orange)">#{point.index}</text>
           </g>
         ))}
       </svg>

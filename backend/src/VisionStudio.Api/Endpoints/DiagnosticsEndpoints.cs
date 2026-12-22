@@ -61,6 +61,15 @@ public static class DiagnosticsEndpoints
             return Results.File(bytes, "application/zip", $"visionstudio-diagnostics-{DateTimeOffset.Now:yyyyMMdd-HHmmss}.zip");
         }).RequireAdministrator("diagnostics.bundle", "diagnostics");
 
+        // 一键现场诊断包（任务 16）：按用户指定结构导出判定/图片/测量/报警的同周期证据。
+        // 管理员专属——即使脱敏开启，包里仍含节点参数与健康计数；关闭脱敏后还会含设备标识与路径。
+        app.MapPost("/api/diagnostics/field-package", async (
+            FieldDiagnosticPackageRequest? request, FieldDiagnosticPackageService package, CancellationToken ct) =>
+        {
+            var (bytes, _) = await package.CreateAsync(request, ct);
+            return Results.File(bytes, "application/zip", $"VisionStudio-Diagnostic-{DateTimeOffset.Now:yyyyMMdd-HHmmss}.zip");
+        }).RequireAdministrator("diagnostics.field-package", "diagnostics").Produces<byte[]>();
+
         return app;
     }
 }

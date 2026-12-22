@@ -5,6 +5,8 @@ import { useImagePixelSampler } from './useImagePixelSampler';
 import { clipSegmentToImage, useHtmlImage, readPixelated, persistPixelated } from './imageViewerUtils';
 import type { ImageViewerProps } from './imageViewerTypes';
 import { useViewerViewport } from './useViewerViewport';
+import { useImageViewerCompare } from './useImageViewerCompare';
+import { useImageViewerOverlays } from './useImageViewerOverlays';
 import { useViewerCursorStyle } from './useViewerCursorStyle';
 import { useImageViewerInteractions } from './useImageViewerInteractions';
 import { ImageViewerToolbar } from './ImageViewerToolbar';
@@ -54,26 +56,16 @@ export default function ImageViewer({
   const stageRef = useRef<Konva.Stage | null>(null);
   const [showOverlay, setShowOverlay] = useState(true);
   const [overlayFilter, setOverlayFilter] = useState<string[]>([]);
-  const [comparing, setComparing] = useState(false);
-  const comparisonActive = comparing && Boolean(comparisonUrl);
+  const compare = useImageViewerCompare({ previewUrl, comparisonUrl, comparisonWidth, comparisonHeight, imageWidth, imageHeight });
+  const comparisonActive = compare.holding;
+  const editingBlocked = compare.holding || compare.splitActive;
   const displayedUrl = comparisonActive ? comparisonUrl : previewUrl;
   // 像素化（最近邻）默认开：放大即真实像素方块；开关可切回平滑插值
   const [pixelated, setPixelated] = useState(readPixelated);
   useEffect(() => { persistPixelated(pixelated); }, [pixelated]);
   useEffect(() => { setOverlayFilter([]); }, [previewUrl]);
-  useEffect(() => {
-    if (!comparing) return;
-    const release = () => setComparing(false);
-    window.addEventListener('pointerup', release);
-    window.addEventListener('pointercancel', release);
-    window.addEventListener('blur', release);
-    return () => {
-      window.removeEventListener('pointerup', release);
-      window.removeEventListener('pointercancel', release);
-      window.removeEventListener('blur', release);
-    };
-  }, [comparing]);
   const { image, failed } = useHtmlImage(displayedUrl);
+  const { image: compareImage } = useHtmlImage(compare.splitActive ? comparisonUrl : undefined);
   const actualWidth = (comparisonActive ? comparisonWidth : imageWidth) || image?.naturalWidth || 0;
   const actualHeight = (comparisonActive ? comparisonHeight : imageHeight) || image?.naturalHeight || 0;
   // 视口（缩放/平移/适配目标）由独立 hook 持有：它需要跨渲染保住"适配意图"，
@@ -81,7 +73,7 @@ export default function ImageViewer({
   const { size, view, setView, fit, oneToOne, zoomBy, focusSearchLine } = useViewerViewport({
     hostRef, actualWidth, actualHeight, roi, focusTick, measurementGeometry
   });
-  const canDrawMeasurementGeometry = Boolean(!comparisonActive && measurementGeometryEditable && measurementGeometry && (measurementGeometry.type === 'line'
+  const canDrawMeasurementGeometry = Boolean(!editingBlocked && measurementGeometryEditable && measurementGeometry && (measurementGeometry.type === 'line'
     || measurementGeometry.centerEditable !== false && measurementGeometry.radiusEditable !== false));
   const {
     tool, cursorScreen, cursor, setCursor, brushWidth, setBrushWidth,
@@ -100,15 +92,15 @@ export default function ImageViewer({
     actualHeight,
     view,
     setView,
-    roi: comparisonActive ? undefined : roi,
-    roiEnabled: !comparisonActive && roiEnabled,
+    roi: editingBlocked ? undefined : roi,
+    roiEnabled: !editingBlocked && roiEnabled,
     roiPointLimit,
     onRoiChange,
-    measurementGeometry: comparisonActive ? undefined : measurementGeometry,
-    measurementGeometryEditable: !comparisonActive && measurementGeometryEditable,
+    measurementGeometry: editingBlocked ? undefined : measurementGeometry,
+    measurementGeometryEditable: !editingBlocked && measurementGeometryEditable,
     canDrawMeasurementGeometry,
     onMeasurementGeometryChange,
-    caliperDiagnosticSelection: comparisonActive ? undefined : caliperDiagnosticSelection
+    caliperDiagnosticSelection: editingBlocked ? undefined : caliperDiagnosticSelection
   });
   const { pixel, pixelUnavailable } = useImagePixelSampler(image, cursor, actualWidth, actualHeight);
 
@@ -128,17 +120,7 @@ export default function ImageViewer({
     imageHeight: actualHeight
   });
 
-  // 覆盖层按节点筛选：不选=显示全部；选了=只显示所选节点的覆盖层
-  const overlayNodeIds = useMemo(() => {
-    const ids: string[] = [];
-    overlays.forEach((overlay) => {
-      if (overlay.nodeId && !ids.includes(overlay.nodeId)) ids.push(overlay.nodeId);
-    });
-    return ids;
-  }, [overlays]);
-  const visibleOverlays = useMemo(
-    () => (overlayFilter.length === 0 ? overlays : overlays.filter((overlay) => overlay.nodeId && overlayFilter.includes(overlay.nodeId))),
-    [overlays, overlayFilter]);
+  const { overlayNodeIds, visibleOverlays } = useImageViewerOverlays(overlays, overlayFilter);
 
   const showDrawingHint = Boolean(geometryDrawMode && (measurementGeometry?.type === 'line' || measurementGeometry?.type === 'circle'));
   return (
@@ -183,11 +165,16 @@ export default function ImageViewer({
         overlayFilter={overlayFilter}
         onOverlayFilterChange={setOverlayFilter}
         nodeLabels={nodeLabels}
-        comparisonAvailable={Boolean(comparisonUrl)}
+        comparisonAvailable={compare.available}
         comparisonLabel={comparisonLabel}
-        comparing={comparisonActive}
-        onCompareStart={() => setComparing(true)}
-        onCompareEnd={() => setComparing(false)}
+        comparing={compare.holding}
+        onCompareStart={compare.startHold}
+        onCompareEnd={compare.endHold}
+        splitAvailable={compare.splitAvailable}
+        splitActive={compare.splitActive}
+        splitPercent={compare.splitPercent}
+        onToggleSplit={compare.toggleSplit}
+        onSplitPercentChange={compare.setSplitPercent}
       />
       {showDrawingHint && measurementGeometry && <ImageViewerDrawingHint
           kind={measurementGeometry.type}
@@ -205,6 +192,8 @@ export default function ImageViewer({
         size={size}
         view={view}
         image={image}
+        compareImage={compare.splitActive ? compareImage : undefined}
+        compareSplit={compare.splitActive ? compare.splitPercent : undefined}
         imageWidth={actualWidth}
         imageHeight={actualHeight}
         pixelated={pixelated}
@@ -213,22 +202,22 @@ export default function ImageViewer({
         previewUrl={displayedUrl}
         failed={failed}
         emptyHint={emptyHint}
-        emptyAction={comparisonActive ? undefined : emptyAction}
-        showOverlay={showOverlay && !comparisonActive}
-        cropGuide={comparisonActive ? undefined : cropGuide}
-        validMaskOverlay={comparisonActive ? undefined : validMaskOverlay}
+        emptyAction={editingBlocked ? undefined : emptyAction}
+        showOverlay={showOverlay && !editingBlocked}
+        cropGuide={editingBlocked ? undefined : cropGuide}
+        validMaskOverlay={editingBlocked ? undefined : validMaskOverlay}
         visibleOverlays={visibleOverlays}
-        measurementGeometry={comparisonActive ? undefined : measurementGeometry}
+        measurementGeometry={editingBlocked ? undefined : measurementGeometry}
         measurementDraft={measurementDraft}
-        measurementGeometryEditable={!comparisonActive && measurementGeometryEditable}
+        measurementGeometryEditable={!editingBlocked && measurementGeometryEditable}
         geometryDrawMode={geometryDrawMode}
         circleConstructionPoints={circleConstructionPoints}
         circleDrawMode={circleDrawMode}
         cursor={cursor}
-        measurementMarkers={comparisonActive ? [] : measurementMarkers}
-        caliperDiagnosticSelection={comparisonActive ? undefined : caliperDiagnosticSelection}
-        roi={comparisonActive ? undefined : roi}
-        roiEnabled={!comparisonActive && roiEnabled}
+        measurementMarkers={editingBlocked ? [] : measurementMarkers}
+        caliperDiagnosticSelection={editingBlocked ? undefined : caliperDiagnosticSelection}
+        roi={editingBlocked ? undefined : roi}
+        roiEnabled={!editingBlocked && roiEnabled}
         tool={tool}
         draft={draft}
         brushPreview={brushPreview}

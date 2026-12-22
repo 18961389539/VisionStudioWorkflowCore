@@ -1,0 +1,17 @@
+/* 第 12 项调试体验样式：节点耗时热力图、左右分屏对比控件。 */
+.canvas-heat-legend { position: absolute; z-index: 42; top: 10px; left: 12px; display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--vs-border-toolbar); border-radius: 8px; background: var(--vs-bg-badge); color: var(--vs-text-2); font-size: 12px; }
+.heat-swatch { padding: 1px 6px; border-radius: 4px; color: #fff; font-size: 11px; }
+.heat-swatch.heat-1 { background-color: #52c41a; }
+.heat-swatch.heat-2 { background-color: #d48806; }
+.heat-swatch.heat-3 { background-color: #d4380d; }
+.heat-swatch.heat-4 { background-color: #a8071a; }
+.flow-area.show-heatmap .vision-node.heat-level-1,
+.flow-area.show-heatmap .vision-node.heat-level-2,
+.flow-area.show-heatmap .vision-node.heat-level-3,
+.flow-area.show-heatmap .vision-node.heat-level-4 { box-shadow: 0 0 0 2px var(--vs-heat-color), 0 5px 18px var(--vs-shadow); border-color: var(--vs-heat-color); }
+.flow-area.show-heatmap .vision-node.heat-level-1 { --vs-heat-color: #52c41a; background-color: rgba(82, 196, 26, .14); }
+.flow-area.show-heatmap .vision-node.heat-level-2 { --vs-heat-color: #d48806; background-color: rgba(250, 173, 20, .18); }
+.flow-area.show-heatmap .vision-node.heat-level-3 { --vs-heat-color: #d4380d; background-color: rgba(250, 84, 28, .22); }
+.flow-area.show-heatmap .vision-node.heat-level-4 { --vs-heat-color: #a8071a; background-color: rgba(207, 19, 34, .26); }
+.flow-area.show-heatmap .vision-node[data-heat-level]::after { content: attr(data-heat-percent) '%'; position: absolute; top: -9px; left: 10px; z-index: 3; padding: 0 5px; border-radius: 6px; background: var(--vs-heat-color); color: #fff; font-size: 10px; line-height: 16px; font-weight: 600; pointer-events: none; }
+.viewer-split-control input[type='range'] { accent-color: var(--vs-accent); }

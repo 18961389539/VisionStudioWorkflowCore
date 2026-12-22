@@ -184,7 +184,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
             ctx.fail(f"V0.53 plugin production provenance token missing: {token}")
     ctx.ok("V0.53 manifest-based SDK 2.0 + PerNode lifetime + safe runtime discovery + tool-version provenance present")
 
-    plugin_package_source = ctx.read_safe("backend/src/VisionStudio.Api/Plugin/PluginPackageManagement.cs")
+    plugin_package_source = ctx.read_family("backend/src/VisionStudio.Api/Plugin/PluginPackageManagement*.cs")
     plugin_package_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/PluginPackageEndpoints.cs")
     plugin_package_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Plugin/PluginPackageManagementTests.cs")
     plugin_packager = ctx.read_safe("backend/src/VisionStudio.Plugin.Packager/Program.cs")
@@ -464,3 +464,104 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
         if token not in investigation_tests:
             ctx.fail(f"V0.63 verification regression test missing: {token}")
     ctx.ok("V0.63 resolved-case A/B dataset regression gate + signature disappearance evidence present")
+
+    tuning_panel = ctx.read_safe("frontend/src/components/ParameterTuningPanel.tsx")
+    tuning_preview = ctx.read_safe("frontend/src/hooks/useTuningPreview.ts")
+    tuning_insights = ctx.read_safe("frontend/src/domain/tuningPreviewInsights.ts")
+    preview_panel = ctx.read_safe("frontend/src/components/WorkflowImagePreview.tsx")
+    compare_viewer = ctx.read_safe("frontend/src/components/ImageViewer.tsx")
+    compare_toolbar = ctx.read_safe("frontend/src/components/ImageViewerToolbar.tsx")
+    compare_hook = ctx.read_safe("frontend/src/components/useImageViewerCompare.ts")
+    heatmap_source = ctx.read_safe("frontend/src/domain/nodeDurationHeatmap.ts")
+    vision_node = ctx.read_safe("frontend/src/components/VisionNode.tsx")
+    canvas_area = ctx.read_safe("frontend/src/components/EditorCanvasArea.tsx")
+    canvas_toolbar = ctx.read_safe("frontend/src/components/CanvasEditingToolbar.tsx")
+    diff_panel = ctx.read_safe("frontend/src/components/WorkflowVersionDiffPanel.tsx")
+    diff_engine = ctx.read_safe("frontend/src/domain/workflowDiff.ts")
+    debug_runtime = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/VisionWorkflowData.Debug.cs")
+    debug_tests = ctx.read_safe("backend/tests/VisionStudio.Engine.Tests/DebugSessionsAndSideEffectTests.cs")
+    ctx.read_safe("docs/debugging-experience.md")
+    for token in ["PREVIEW_LATENCY_BUDGET_MS", "AUTO_PREVIEW_DEBOUNCE_MS", "previewControl.cancel", "createPreviewHistoryEntry",
+                  "restoreHistoryParameters", "extractPreviewMetrics", "diffWorkflowPayloads", "WorkflowVersionDiffPanel"]:
+        if token not in tuning_panel and token not in tuning_preview and token not in tuning_insights:
+            ctx.fail(f"Item 12 real-time preview / parameter history token missing: {token}")
+    for token in ["AUTO_PREVIEW_DEBOUNCE_MS = 80", "roundTripMs", "cancel", "AbortController"]:
+        if token not in tuning_preview:
+            ctx.fail(f"Item 12 preview debounce/cancel token missing: {token}")
+    for token in ["PREVIEW_LATENCY_BUDGET_MS = 100", "createPreviewHistoryEntry", "appendPreviewHistory", "restoreHistoryParameters", "extractPreviewMetrics"]:
+        if token not in tuning_insights:
+            ctx.fail(f"Item 12 preview insights token missing: {token}")
+    for token in ["锁定结果", "解锁结果", "comparisonImageSource", "comparisonUrl"]:
+        if token not in preview_panel:
+            ctx.fail(f"Item 12 result lock / comparison wiring token missing: {token}")
+    for token in ["useImageViewerCompare", "compareImage", "compareSplit"]:
+        if token not in compare_viewer:
+            ctx.fail(f"Item 12 split compare viewer token missing: {token}")
+    for token in ["splitAvailable", "splitActive", "对比分屏位置", "左右分屏"]:
+        if token not in compare_toolbar:
+            ctx.fail(f"Item 12 split compare toolbar token missing: {token}")
+    if "splitActive" not in compare_hook:
+        ctx.fail("Item 12 split compare hook missing")
+    for token in ["computeNodeHeatLevels", "DURATION_HEAT_LEGEND"]:
+        if token not in heatmap_source:
+            ctx.fail(f"Item 12 duration heatmap model token missing: {token}")
+    for token in ["data-heat-percent", "heat-level-"]:
+        if token not in vision_node:
+            ctx.fail(f"Item 12 duration heatmap node presentation missing: {token}")
+    for token in ["showHeatmap", "show-heatmap", "canvas-heat-legend"]:
+        if token not in canvas_area:
+            ctx.fail(f"Item 12 duration heatmap canvas wiring missing: {token}")
+    if "耗时热力图" not in canvas_toolbar:
+        ctx.fail("Item 12 duration heatmap toolbar toggle missing")
+    for token in ["diffWorkflowPayloads", "sourceNodeId", "targetNodeId"]:
+        if token not in diff_engine:
+            ctx.fail(f"Item 12 WorkflowPayload diff adapter missing: {token}")
+    for token in ["fieldChanges", "parameterChanges", "formatDiffValue"]:
+        if token not in diff_panel and token not in ctx.read_safe("frontend/src/domain/workflowDiffView.ts"):
+            ctx.fail(f"Item 12 version diff before/after view missing: {token}")
+    for token in ["HaltOnNgSummary", "BreakOnNg", "NG breakpoint"]:
+        if token not in debug_runtime:
+            ctx.fail(f"Item 12 NG breakpoint token missing: {token}")
+    if "Session_BreakOnNg_HaltsAfterNgNode_AndContinueSkipsIt" not in debug_tests:
+        ctx.fail("Item 12 NG breakpoint regression test missing")
+    for token in ["# 视觉工程师调试体验（第 12 项）", "参数实时预览", "参数历史", "节点耗时热力图"]:
+        if token not in ctx.read_safe("docs/debugging-experience.md"):
+            ctx.fail(f"Item 12 debugging coverage document token missing: {token}")
+    ctx.ok("Item 12 visual engineer debugging experience: realtime preview, parameter history, split compare, heatmap, NG breakpoint, result lock, version diff present")
+
+    station_models = ctx.read_safe("backend/src/VisionStudio.Engine/Device/VisionStationHandshakeModels.cs")
+    station_session = ctx.read_safe("backend/src/VisionStudio.Engine/Device/VisionStationHandshake.cs")
+    station_service = ctx.read_safe("backend/src/VisionStudio.Api/Devices/StationHandshakeService.cs")
+    station_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/StationHandshakeEndpoints.cs")
+    station_tests = ctx.read_safe("backend/tests/VisionStudio.Engine.Tests/VisionStationHandshakeTests.cs")
+    station_sim_tests = ctx.read_safe("backend/tests/VisionStudio.Engine.Tests/VisionStationHandshakeSimulationTests.cs")
+    station_service_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Devices/StationHandshakeServiceTests.cs")
+    station_endpoint_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Devices/StationHandshakeEndpointTests.cs")
+    station_docs = ctx.read_safe("docs/station-handshake.md")
+    for token in ["VisionStationHandshakeState", "StationHandshakeStatusCodes", "VisionStationHandshakeSnapshot", "VisionStationCycleTicket", "VisionStationResult"]:
+        if token not in station_models:
+            ctx.fail(f"Item 14 station handshake model token missing: {token}")
+    for token in ["VisionStationHandshakeSession", "DuplicateCycle", "StaleCycle", "CameraTimeout", "SoftwareRestart", "AckTimeout", "ReconnectedResync", "Restore("]:
+        if token not in station_session:
+            ctx.fail(f"Item 14 station handshake state machine token missing: {token}")
+    for token in ["StationHandshakeService", "HasPersistedChange", "PersistLocked", "StationHandshake:Path", "StationHandshake:HistoryCapacity", "Reconnect", "Resync"]:
+        if token not in station_service:
+            ctx.fail(f"Item 14 station handshake persistence service token missing: {token}")
+    for token in ["MapStationHandshakeEndpoints", "/api/station-handshake", "/trigger", "/frame-acquired", "/complete", "/publish", "/ack", "/read-result", "/reconnect", "/resync", "RequireAuthorization"]:
+        if token not in station_endpoints:
+            ctx.fail(f"Item 14 station handshake endpoint token missing: {token}")
+    for token in ["VisionStationHandshakeSession", "DUPLICATE_CYCLE", "STALE_CYCLE", "CAMERA_TIMEOUT", "CANCELLED", "EXCEPTION", "SOFTWARE_RESTART", "RECIPE_MISMATCH", "ALREADY_PUBLISHED", "RESULT_ACK_TIMEOUT"]:
+        if token not in station_session and token not in station_models and token not in station_tests:
+            ctx.fail(f"Item 14 station handshake verification token missing: {token}")
+    if "100000Cycles" not in station_sim_tests or "HasNoCycleDisorder" not in station_sim_tests:
+        ctx.fail("Item 14 100k simulated handshake regression missing")
+    if "Service_PersistsAwaitingAckAndRestorationHistory_AcrossSoftwareRestart" not in station_service_tests:
+        ctx.fail("Item 14 station handshake persistence test missing")
+    if "HandshakeEndpoints_MapUnifiedCycleProtocol_AndExposeExplicitStatusCodes" not in station_endpoint_tests:
+        ctx.fail("Item 14 station handshake endpoint test missing")
+    if "services.AddSingleton<StationHandshakeService>()" not in host_registration or "MapStationHandshakeEndpoints" not in ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/EndpointMapping.cs"):
+        ctx.fail("Item 14 station handshake DI/endpoint mapping missing")
+    for token in ["# 统一视觉工站握手机制（第 14 项）", "DUPLICATE_CYCLE", "STALE_CYCLE", "SOFTWARE_RESTART", "100,000"]:
+        if token not in station_docs:
+            ctx.fail(f"Item 14 station handshake document token missing: {token}")
+    ctx.ok("Item 14 unified vision station handshake: CycleId idempotency, stale-result protection, reconnect/resync, restart recovery, 100k simulation present")

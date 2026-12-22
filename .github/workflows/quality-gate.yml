@@ -96,7 +96,7 @@ jobs:
           key: nuget-${{ runner.os }}-${{ matrix.os }}-${{ hashFiles('backend/**/*.csproj', 'backend/**/Directory.Packages.props') }}
           restore-keys: nuget-${{ runner.os }}-${{ matrix.os }}-
       - name: Run backend quality gate (Linux)
-        run: ./scripts/quality-gate.sh --scope Backend
+        run: bash ./scripts/quality-gate.sh --scope Backend
       - name: Upload coverage and TRX artifacts (Linux)
         if: always()
         uses: actions/upload-artifact@v7
@@ -136,7 +136,7 @@ jobs:
           key: nuget-${{ runner.os }}-platform-${{ hashFiles('backend/**/*.csproj', 'backend/**/Directory.Packages.props') }}
           restore-keys: nuget-${{ runner.os }}-platform-
       - name: Run Linux platform gate
-        run: ./scripts/linux-platform-gate.sh
+        run: bash ./scripts/linux-platform-gate.sh
       - name: Upload Linux platform evidence
         if: always()
         uses: actions/upload-artifact@v7

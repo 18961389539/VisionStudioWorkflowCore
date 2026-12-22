@@ -79,6 +79,49 @@ export type CircleDiagnosticResponse = {
   narrative: CircleDiagnosticNarrative;
 };
 
+export type NodeDiagnosisFinding = CircleDiagnosticFinding;
+export type NodeDiagnosisRecommendation = CircleParameterRecommendation;
+export type NodeDiagnosisNarrative = CircleDiagnosticNarrative;
+
+export type NodeDiagnosisResult = {
+  nodeId: string;
+  nodeType: string;
+  advisorId: string;
+  family: string;
+  severity: string;
+  summary: string;
+  findings: NodeDiagnosisFinding[];
+  recommendations: NodeDiagnosisRecommendation[];
+  evidence: string[];
+};
+
+export type NodeDiagnosisResponse = {
+  suggestionId: string;
+  result: NodeDiagnosisResult;
+  narrative: NodeDiagnosisNarrative;
+};
+
+export type NodeDiagnosisAdvisorDescriptor = {
+  advisorId: string;
+  family: string;
+  title: string;
+  nodeType: string;
+  nodeTypes: string[];
+  metrics: string[];
+  parameters: string[];
+  capabilities: string[];
+};
+
+export function isNodeDiagnosisResponse(value: unknown): value is NodeDiagnosisResponse {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<NodeDiagnosisResponse>;
+  return typeof candidate.suggestionId === 'string'
+    && Boolean(candidate.result)
+    && typeof candidate.result?.summary === 'string'
+    && Array.isArray(candidate.result?.findings)
+    && Array.isArray(candidate.result?.recommendations);
+}
+
 export type WorkflowDraftAssumption = { code: string; message: string };
 export type WorkflowDraftValidation = { status: string; errors: string[]; warnings: string[] };
 export type WorkflowDraftResult = {
@@ -120,6 +163,8 @@ export type OptimizationPlan = {
   rationale: string;
 };
 
+export type EvaluationEvidenceStatus = 'Missing' | 'Insufficient' | 'Invalid' | 'Valid';
+
 export type OptimizationTrial = {
   candidateId: string;
   falseNegatives?: number;
@@ -128,6 +173,15 @@ export type OptimizationTrial = {
   trueNegatives?: number;
   measurementStdDevPx?: number | null;
   cycleTimeMs?: number | null;
+  expectedDefectTypes?: number;
+  coveredDefectTypes?: number;
+  measurementBiasPx?: number | null;
+  p95CycleTimeMs?: number | null;
+  p99CycleTimeMs?: number | null;
+  parameterSensitivity?: number | null;
+  positiveSamples?: number | null;
+  negativeSamples?: number | null;
+  validationSampleCount?: number | null;
 };
 
 export type OptimizationRankEntry = {
@@ -137,6 +191,8 @@ export type OptimizationRankEntry = {
   score: number;
   metrics: string[];
   rationale: string;
+  evidenceStatus?: EvaluationEvidenceStatus;
+  evidenceIssues?: string[] | null;
 };
 
 export type OptimizationRanking = {
@@ -144,7 +200,158 @@ export type OptimizationRanking = {
   objective: OptimizationObjective;
   ranking: OptimizationRankEntry[];
   note: string;
+  recommendedCandidateId?: string | null;
 };
+
+export type OptimizationSessionStatus =
+  | 'Pending' | 'Running' | 'AwaitingApproval' | 'Adopted' | 'Rejected' | 'NoUsableCandidate' | 'Failed';
+
+export type OptimizationConstraints = {
+  maxCycleTimeMs?: number | null;
+  maxP95CycleTimeMs?: number | null;
+  maxP99CycleTimeMs?: number | null;
+  maxMeasurementStdDevPx?: number | null;
+  maxMeasurementBiasPx?: number | null;
+  maxParameterSensitivity?: number | null;
+  minPositiveSamples?: number | null;
+  minNegativeSamples?: number | null;
+  requiredDefectTypes?: number | null;
+};
+
+export type OptimizationMetricsSnapshot = {
+  candidateId?: string | null;
+  sampleCount: number;
+  positiveSamples: number;
+  negativeSamples: number;
+  falseNegatives: number;
+  falsePositives: number;
+  errors: number;
+  falseNegativeRate?: number | null;
+  falsePositiveRate?: number | null;
+  measurementStdDevPx?: number | null;
+  measurementBiasPx?: number | null;
+  averageCycleTimeMs?: number | null;
+  p95CycleTimeMs?: number | null;
+  p99CycleTimeMs?: number | null;
+  validationAccuracy?: number | null;
+  expectedDefectTypes: number;
+  coveredDefectTypes: number;
+  evidenceStatus: EvaluationEvidenceStatus;
+};
+
+export type OptimizationBeforeAfterMetric = { metric: string; before: string; after: string };
+
+export type OptimizationCandidateReport = {
+  candidateId: string;
+  values: Record<string, number>;
+  evidenceStatus: EvaluationEvidenceStatus;
+  constraintsSatisfied: boolean;
+  eligibleForRecommendation: boolean;
+  onParetoFront: boolean;
+  holdoutEvaluated: boolean;
+  holdoutPassed: boolean;
+  score: number;
+  metrics: OptimizationMetricsSnapshot;
+  metricNotes: string[];
+  evidenceIssues: string[];
+  constraintViolations: string[];
+};
+
+export type OptimizationFailedSample = {
+  itemId: string;
+  expectedDisposition: string;
+  actualDisposition: string;
+  error?: string | null;
+};
+
+export type HoldoutValidationResult = {
+  candidateId: string;
+  performed: boolean;
+  passed: boolean;
+  itemCount: number;
+  evidenceStatus: EvaluationEvidenceStatus;
+  constraintsSatisfied: boolean;
+  violations: string[];
+  trial?: OptimizationTrial | null;
+  summary: string;
+};
+
+export type OptimizationReport = {
+  sessionId: string;
+  nodeId: string;
+  datasetId: string;
+  requirementText: string;
+  objective: OptimizationObjective;
+  objectiveReason: string;
+  constraints: OptimizationConstraints;
+  recognizedClauses: string[];
+  warnings: string[];
+  plan: OptimizationPlan;
+  ranking: OptimizationRanking;
+  baseline?: OptimizationCandidateReport | null;
+  recommended?: OptimizationCandidateReport | null;
+  beforeAfter: OptimizationBeforeAfterMetric[];
+  paretoFrontCandidateIds: string[];
+  holdout?: HoldoutValidationResult | null;
+  baselineFailedSamples: OptimizationFailedSample[];
+  candidates: OptimizationCandidateReport[];
+  summary: string;
+  generatedAt: string;
+};
+
+export type OptimizationSessionRequest = {
+  nodeId: string;
+  datasetId: string;
+  requirementText: string;
+  ranges?: ParameterRange[] | null;
+  maxCandidates?: number;
+  objectiveOverride?: OptimizationObjective | null;
+  holdoutFraction?: number;
+  workflowId?: string | null;
+  workflowJson?: string | null;
+  sessionId?: string | null;
+};
+
+export type OptimizationSession = {
+  sessionId: string;
+  status: OptimizationSessionStatus;
+  request: OptimizationSessionRequest;
+  report?: OptimizationReport | null;
+  error?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+  decisionNote?: string | null;
+};
+
+export type StartOptimizationSessionRequest = {
+  nodeId: string;
+  datasetId: string;
+  requirementText: string;
+  workflow: unknown;
+  ranges?: ParameterRange[] | null;
+  candidateParameters?: string[] | null;
+  maxCandidates?: number;
+  holdoutFraction?: number;
+  objective?: OptimizationObjective | null;
+  maxItems?: number | null;
+};
+
+export type OptimizationAdoptionResult = {
+  session: OptimizationSession;
+  patchedWorkflow?: unknown | null;
+  createdJobVersion?: number | null;
+};
+
+export function isOptimizationSession(value: unknown): value is OptimizationSession {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const session = value as Record<string, unknown>;
+  return typeof session.sessionId === 'string'
+    && typeof session.status === 'string'
+    && ['Pending', 'Running', 'AwaitingApproval', 'Adopted', 'Rejected', 'NoUsableCandidate', 'Failed'].includes(session.status)
+    && typeof session.createdAt === 'string';
+}
 
 export type OptimizationRankResponse = { suggestionId: string; ranking: OptimizationRanking };
 
@@ -160,8 +367,88 @@ export type AiSuggestionSummary = {
   createdAt: string;
   status: string;
   appliedAt?: string | null;
+  appliedBy?: string | null;
   undoneAt?: string | null;
+  beforeVersion?: string | null;
+  afterVersion?: string | null;
+  undoStatus?: string | null;
+  hasChangeTransaction?: boolean;
 };
+
+export type AiSuggestionHistoryEvent = {
+  action: string;
+  at: string;
+  actor?: string | null;
+  note?: string | null;
+};
+
+/** 建议完整记录（含参数变更事务字段），撤销结果中的 suggestion 使用该结构。 */
+export type AiSuggestionRecord = {
+  suggestionId: string;
+  kind: string;
+  title: string;
+  summary: string;
+  nodeId?: string | null;
+  workflowId?: string | null;
+  providerId: string;
+  isLocalProvider: boolean;
+  createdAt: string;
+  status: string;
+  beforeJson: string;
+  afterJson: string;
+  evidenceJson: string;
+  actor?: string | null;
+  appliedAt?: string | null;
+  appliedBy?: string | null;
+  undoneAt?: string | null;
+  undoneBy?: string | null;
+  history?: AiSuggestionHistoryEvent[] | null;
+  beforeParameters?: unknown;
+  afterParameters?: unknown;
+  beforeVersion?: string | null;
+  afterVersion?: string | null;
+  undoStatus?: string | null;
+  undoMessage?: string | null;
+  hasChangeTransaction?: boolean;
+};
+
+export type AiSuggestionParameterDifference = {
+  parameter: string;
+  currentValue?: unknown;
+  restoreValue?: unknown;
+  manuallyModified: boolean;
+  change: string;
+};
+
+export type AiSuggestionUndoResult = {
+  suggestionId: string;
+  preview: boolean;
+  /** Preview（已生成差异并通过编译校验）/ Blocked（被检查阻止）/ Undone（已恢复）。 */
+  status: string;
+  code: string;
+  message: string;
+  nodeExists: boolean;
+  hasManualEdits: boolean;
+  differences: AiSuggestionParameterDifference[];
+  compileErrors: string[];
+  compileWarnings: string[];
+  restoredVersion?: string | null;
+  restoredWorkflow?: WorkflowPayload | null;
+  suggestion?: AiSuggestionRecord | null;
+  history?: AiSuggestionHistoryEvent[] | null;
+};
+
+export function isAiSuggestionUndoResult(value: unknown): value is AiSuggestionUndoResult {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const candidate = value as Partial<AiSuggestionUndoResult>;
+  return typeof candidate.suggestionId === 'string'
+    && typeof candidate.status === 'string'
+    && typeof candidate.code === 'string'
+    && typeof candidate.message === 'string'
+    && Array.isArray(candidate.differences)
+    && Array.isArray(candidate.compileErrors)
+    && Array.isArray(candidate.compileWarnings);
+}
 
 export function isCircleDiagnosticResponse(value: unknown): value is CircleDiagnosticResponse {
   if (!value || typeof value !== 'object') return false;

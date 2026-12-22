@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  chartTitleKey,
   formatMeasure,
   gradeColor,
   gradeKey,
@@ -70,8 +71,15 @@ describe('metrology display helpers', () => {
     expect(gradeColor('Skipped')).toBe('default');
   });
 
+  it('maps backend chart keys to localized message keys', () => {
+    expect(chartTitleKey('xbar')).toBe('metrology.chart.xbar');
+    expect(chartTitleKey('linearityRegression')).toBe('metrology.chart.linearityRegression');
+    expect(chartTitleKey('unknown-chart')).toBeNull();
+  });
+
   it('formats small values without hiding them as zero', () => {
     expect(formatMeasure(0.00042)).toBe('4.20e-4');
+    expect(formatMeasure(0.002121)).toBe('0.002121');
     expect(formatMeasure(20.013)).toBe('20.013');
     expect(formatMeasure(null)).toBe('—');
   });

@@ -196,8 +196,8 @@ export function HandEyeSamplePreview({
         const isFlagged = flagged.has(p.index);
         return (
           <g key={`${title}-${p.index}`}>
-            {isFlagged && <circle cx={p.px} cy={p.py} r={7} fill="none" stroke="#faad14" strokeWidth={1.5} strokeDasharray="3 2" />}
-            <circle cx={p.px} cy={p.py} r={3} fill={isFlagged ? '#faad14' : color} />
+            {isFlagged && <circle cx={p.px} cy={p.py} r={7} fill="none" stroke="var(--vs-warn)" strokeWidth={1.5} strokeDasharray="3 2" />}
+            <circle cx={p.px} cy={p.py} r={3} fill={isFlagged ? 'var(--vs-warn)' : color} />
             <line x1={p.px} y1={p.py} x2={p.px + Math.cos(rad) * 8} y2={p.py - Math.sin(rad) * 8} stroke={color} strokeWidth={1} />
             <text x={p.px + 5} y={p.py - 5} fontSize={9} fill="var(--vs-text-secondary)">{p.index}</text>
           </g>

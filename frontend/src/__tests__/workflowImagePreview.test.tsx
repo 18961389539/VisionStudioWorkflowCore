@@ -7,7 +7,8 @@ import type { NodeCatalogItem, RunResult } from '../domain/types';
 
 // Keep canvas rendering outside this test; exercise real run-image resolution and selection.
 vi.mock('../components/ImageViewer', () => ({
-  default: ({ previewUrl }: { previewUrl?: string }) => <output data-testid="image-url">{previewUrl ?? 'empty'}</output>
+  default: ({ previewUrl, comparisonUrl }: { previewUrl?: string; comparisonUrl?: string }) =>
+    <output data-testid="image-url" data-compare={comparisonUrl ?? ''}>{previewUrl ?? 'empty'}</output>
 }));
 
 const nodes: Node[] = ['source', 'target'].map((id) => ({
@@ -141,6 +142,21 @@ describe('workflow image preview', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '输出图像端口' }));
     fireEvent.click((await screen.findAllByText(label)).at(-1)!);
     await waitFor(() => expect(screen.getByTestId('image-url')).toHaveTextContent(`/nodes/target/image?portName=${port}`));
+  });
+
+  it('wires the linked comparison source and locks the current run result until unlocked', async () => {
+    availableImages();
+    const view = render(<WorkflowImagePreview {...base} />);
+    await waitFor(() => expect(screen.getByTestId('image-url')).toHaveTextContent('/run-1/nodes/target/image'));
+    expect(screen.getByTestId('image-url')).toHaveAttribute('data-compare', expect.stringContaining('/run-1/nodes/source/image'));
+    fireEvent.click(screen.getByRole('button', { name: '锁定结果' }));
+    expect(screen.getByText(/已锁定运行/)).toBeVisible();
+    view.rerender(<WorkflowImagePreview {...base} result={{ ...result, runId: 'run-2' }} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId('image-url')).toHaveTextContent('/run-1/nodes/target/image');
+    expect(screen.getByText('新运行结果已到达，当前仍显示锁定结果')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '解锁结果' }));
+    await waitFor(() => expect(screen.getByTestId('image-url')).toHaveTextContent('/run-2/nodes/target/image'));
   });
 
   it('releases a removed pinned node and does not silently pin it again after undo', async () => {

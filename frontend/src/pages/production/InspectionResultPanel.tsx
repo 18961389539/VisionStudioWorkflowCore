@@ -5,6 +5,7 @@ import {
   outcomeFromDisposition,
   type InspectionOutcome,
   type OperatorConsoleSnapshot,
+  type OperatorCycleSnapshot,
 } from './productionConsole';
 
 const outcomeColor: Record<InspectionOutcome, string> = {
@@ -15,11 +16,13 @@ const outcomeColor: Record<InspectionOutcome, string> = {
   Unknown: 'default',
 };
 
-export function InspectionResultPanel({ snapshot }: { snapshot: OperatorConsoleSnapshot }) {
+export function InspectionResultPanel({ snapshot, cycle }: { snapshot: OperatorConsoleSnapshot; cycle?: OperatorCycleSnapshot | null }) {
   const { lang, localizeStatus } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const counts = countOutcomes(snapshot.recentTraces);
-  const current = outcomeFromDisposition(snapshot.status.lastDisposition ?? snapshot.latestTrace?.disposition);
+  // 统一周期身份优先：当前判定只认 CurrentCycle，避免与图片/测量来自不同周期。
+  const currentDisposition = cycle?.disposition ?? snapshot.status.lastDisposition ?? snapshot.latestTrace?.disposition;
+  const current = outcomeFromDisposition(currentDisposition);
   const outcomeLabel: Record<InspectionOutcome, string> = {
     Pass: text('OK', 'OK'),
     Fail: text('NG', 'NG'),
@@ -28,7 +31,7 @@ export function InspectionResultPanel({ snapshot }: { snapshot: OperatorConsoleS
     Unknown: text('—', '—'),
   };
   const currentText = current === 'Unknown'
-    ? (localizeStatus(snapshot.status.lastDisposition) ?? '—')
+    ? (localizeStatus(currentDisposition) ?? '—')
     : outcomeLabel[current];
 
   const tiles: Array<{ key: InspectionOutcome; label: string; count: number }> = [

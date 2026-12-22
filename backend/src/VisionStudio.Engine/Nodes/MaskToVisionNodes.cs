@@ -191,7 +191,7 @@ public sealed class RegionFromMaskNode : IVisionNodeExecutor
     {
         budget ??= MaskComponentBudget.Default;
         using var labels = new Mat();
-        var labelCount = Cv2.ConnectedComponents(binary, labels, connectivity, MatType.CV_32S);
+        var labelCount = MaskToVisionAlgorithms.ConnectedComponents(binary, labels, connectivity);
         // 标签数爆炸（每像素一个标签）时按标签分配统计数组会先于任何预算检查耗尽内存；
         // 1_000_000 个连通域已远超 VisionRegion.MaxComponents，此处只做内存护栏。
         if (labelCount - 1 > 1_000_000)
@@ -382,8 +382,7 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
         if (source.Empty() || (source.Type() != MatType.CV_32FC1 && source.Type() != MatType.CV_64FC1))
             throw new InvalidOperationException($"contour.fromMask stage=mask-validation: probability mode requires non-empty single-channel float32/float64; actual depth={source.Depth()}, channels={source.Channels()}.");
         using var invalid = new Mat();
-        Cv2.InRange(source, Scalar.All(0), Scalar.All(1), invalid);
-        if (JLVisionOperators.CountNonZero(invalid) == source.Total()) return;
+        if (MaskToVisionAlgorithms.AllPixelsInRange(source, 0, 1, invalid)) return;
         var rows = source.Rows;
         var cols = source.Cols;
         for (var y = 0; y < rows; y++)
@@ -457,7 +456,7 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
         var candidates = new List<(int Original, double Area)>();
         for (var index = 0; index < contours.Length; index++)
         {
-            var area = Cv2.ContourArea(contours[index]);
+            var area = MaskToVisionAlgorithms.ContourArea(contours[index]);
             if (area < minArea) continue;
             candidates.Add((index, area));
         }
@@ -680,10 +679,9 @@ internal sealed record class MaskThreshold(string Mode, double Value, bool Inver
                     var actual = source.Empty() ? "empty" : $"depth={source.Depth()},channels={source.Channels()}";
                     throw new InvalidOperationException($"Probability masks require a non-empty, single-channel float32 or float64 image; actual {actual}.");
                 }
-                Cv2.InRange(source, Scalar.All(0), Scalar.All(1), binary);
-                if (JLVisionOperators.CountNonZero(binary) != source.Total())
+                if (!MaskToVisionAlgorithms.AllPixelsInRange(source, 0, 1, binary))
                     throw new InvalidOperationException("Probability mask pixels must be finite and within 0..1.");
-                Cv2.InRange(source, Scalar.All(Value), Scalar.All(1), binary);
+                MaskToVisionAlgorithms.InRange(source, Value, 1, binary);
             }
             else
             {
@@ -693,9 +691,9 @@ internal sealed record class MaskThreshold(string Mode, double Value, bool Inver
                     throw new InvalidOperationException($"Byte masks require a non-empty single-channel 8-bit grayscale image; actual {actual}.");
                 }
                 using var gray = strictByte ? source.Clone() : RecognitionImageHelpers.ToGray8(source);
-                Cv2.Threshold(gray, binary, Value - 1, 255, ThresholdTypes.Binary);
+                MaskToVisionAlgorithms.ThresholdBinary(gray, binary, Value - 1, 255);
             }
-            if (Invert) Cv2.BitwiseNot(binary, binary);
+            if (Invert) MaskToVisionAlgorithms.BitwiseNot(binary, binary);
             return binary;
         }
         catch

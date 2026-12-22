@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Empty, Segmented, Tag } from 'antd';
+import { Empty, Segmented, Spin, Tag } from 'antd';
 import type { VisionOverlay } from '../../domain/types';
 import { traces } from '../../services/endpoints';
 import { useI18n } from '../../i18n/provider';
-import type { OperatorTrace } from './productionConsole';
+import type { OperatorCycleSnapshot, OperatorTrace } from './productionConsole';
 
 type View = 'original' | 'result' | 'defects';
 
@@ -58,10 +58,23 @@ function OverlayShape({ overlay }: { overlay: VisionOverlay }) {
   }
 }
 
-export function InspectionImagePanel({ trace }: { trace?: OperatorTrace | null }) {
+export function InspectionImagePanel({ trace, cycle }: { trace?: OperatorTrace | null; cycle?: OperatorCycleSnapshot | null }) {
   const { lang, dateLocale, localizeStatus } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [view, setView] = useState<View>('result');
+
+  // 新周期判定已更新但对应图像/追溯尚未就绪：明确显示加载中，绝不显示上一件工件的图。
+  const waitingForCycle = cycle?.imagePending === true
+    || (cycle != null && (!trace || trace.runId !== cycle.runId));
+  if (waitingForCycle) {
+    return <section className="production-card production-image-card" data-image-state="pending">
+      <header className="production-card-head"><h3>{text('实时图像', 'Live image')}</h3></header>
+      <div className="production-loading" role="status">
+        <Spin />
+        <span>{text('当前图片加载中…', 'Loading current image…')}</span>
+      </div>
+    </section>;
+  }
 
   if (!trace) {
     return <section className="production-card production-image-card">

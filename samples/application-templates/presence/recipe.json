@@ -1,0 +1,180 @@
+{
+  "id": "presence",
+  "title": "有无检测",
+  "priority": "P0",
+  "targetCustomer": "装配设备厂家",
+  "industry": "装配 / 自动上料",
+  "summary": "判断视野内是否存在目标零件：二值化后统计合格面积的连通域数量，数量为 1 判 OK、0 判 NG。",
+  "workflow": "presence-workflow.json",
+  "pixelScaleMm": 0.05,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "灰度阈值 80：背景约 24，零件约 230。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "value": 1000,
+      "unit": "px²",
+      "note": "最小面积 1000 px，过滤阈值噪声。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min",
+      "value": 1,
+      "unit": "个",
+      "note": "数量下限 1。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "max",
+      "value": 1,
+      "unit": "个",
+      "note": "数量上限 1，多放一件也判 NG。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "视野内有 1 个 220×140 的零件",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "视野内没有零件",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 0
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "确认光源与极性",
+      "nodeId": "threshold",
+      "parameter": "threshold",
+      "goal": "让零件明显亮于背景且无过曝",
+      "range": "0–255",
+      "check": "观察阈值图的 foregroundRatio 与叠加层",
+      "expected": "零件完整、背景干净"
+    },
+    {
+      "step": 2,
+      "title": "设定最小面积",
+      "nodeId": "blobs",
+      "parameter": "minArea",
+      "goal": "过滤灰尘和反光点",
+      "range": "100–5000 px²",
+      "check": "统计空视野与单件视野的 blobs.count",
+      "expected": "空视野 0、单件 1"
+    },
+    {
+      "step": 3,
+      "title": "锁定数量窗口",
+      "nodeId": "range-count",
+      "parameter": "min",
+      "goal": "防止漏放与多放",
+      "range": "0–8",
+      "check": "用空图、单件图、双件图回归",
+      "expected": "仅单件通过"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "空视野也报 OK",
+      "cause": "阈值过低把背景噪声当作目标，或 minArea 太小",
+      "action": "先看阈值图 foregroundRatio；提高阈值或把 minArea 调到噪声面积以上"
+    },
+    {
+      "symptom": "零件反光导致碎成多个斑点",
+      "cause": "表面镜面反射被阈值切碎",
+      "action": "改用低角度环形光或同轴光，必要时加形态学闭运算后再计数"
+    },
+    {
+      "symptom": "零件偶尔漏检",
+      "cause": "零件位置偏移出视野或压住视野边界",
+      "action": "检查机械定位与 ROI；边界连通域会被 touchesDomainBoundary 标记，应扩视野而不是放大 minArea"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "5 分钟做出有无检测：从模板到 PLC 输出",
+    "bilibiliTitle": "5 分钟做出有无检测：从模板到 PLC 输出",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 240,
+    "audience": "装配设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "效果演示",
+        "content": "正常件与空视野各跑一次，展示 OK/NG 与叠加层"
+      },
+      {
+        "startSeconds": 40,
+        "title": "流程拆解",
+        "content": "读图 → 阈值 → 斑点计数 → 范围判定"
+      },
+      {
+        "startSeconds": 120,
+        "title": "调参向导",
+        "content": "改阈值与 minArea 的边界示例"
+      },
+      {
+        "startSeconds": 190,
+        "title": "PLC 与验收",
+        "content": "寄存器映射、握手与验收报告"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> blobs[斑点数量]\n  blobs --> count[数量=1]\n  count --> result[OK/NG]"
+}

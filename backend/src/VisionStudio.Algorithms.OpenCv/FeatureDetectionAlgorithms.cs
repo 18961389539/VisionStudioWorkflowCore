@@ -276,4 +276,11 @@ internal static class FeatureDetectionAlgorithms
         if (x < 0 || y < 0 || x >= response.Cols || y >= response.Rows) return 0;
         return response.At<float>(y, x);
     }
+
+    /// <summary>分析 ROI 的灰度均值与标准差（角点/椭圆特征节点的低对比度诊断）。</summary>
+    internal static (double Mean, double StdDev) GrayMeanStdDev(Mat analysis)
+    {
+        Cv2.MeanStdDev(analysis, out var mean, out var std);
+        return (mean.Val0, std.Val0);
+    }
 }

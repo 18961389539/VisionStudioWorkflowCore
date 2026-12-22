@@ -10,13 +10,19 @@ namespace VisionStudio.Engine.Tests;
 /// 良品/缺陷/不确定样本、配方版本、节点参数、相机曝光增益镜头、路径脱敏、
 /// 样本哈希、数据集版本、防重复保存、人工标注状态。
 /// </summary>
+[CollectionDefinition("ProcessCurrentDirectory", DisableParallelization = true)]
+public sealed class ProcessCurrentDirectoryCollection { }
+
+[Collection("ProcessCurrentDirectory")]
 public sealed class DefectDatasetUpgradeTests : IDisposable
 {
     private readonly List<IDisposable> _outputs = new();
     private readonly string _workDir;
+    private readonly string _originalDirectory;
 
     public DefectDatasetUpgradeTests()
     {
+        _originalDirectory = Directory.GetCurrentDirectory();
         _workDir = Path.Combine(Path.GetTempPath(), "defect-dataset-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_workDir);
         Directory.SetCurrentDirectory(_workDir);
@@ -25,7 +31,7 @@ public sealed class DefectDatasetUpgradeTests : IDisposable
     public void Dispose()
     {
         foreach (var output in _outputs) output.Dispose();
-        try { Directory.SetCurrentDirectory(Path.GetTempPath()); Directory.Delete(_workDir, true); } catch { /* best effort */ }
+        try { Directory.SetCurrentDirectory(_originalDirectory); Directory.Delete(_workDir, true); } catch { /* best effort */ }
     }
 
     private async Task<NodeExecutorResult> Run(

@@ -15,6 +15,12 @@ import { useTuningData } from '../hooks/useTuningData';
 import { useTuningPreview } from '../hooks/useTuningPreview';
 import { useTuningCandidates } from '../hooks/useTuningCandidates';
 import type { PrepareWorkflowChange, PreparedWorkflowChange } from '../hooks/useWorkflowChanges';
+import {
+  PREVIEW_LATENCY_BUDGET_MS, appendPreviewHistory, createPreviewHistoryEntry, extractPreviewMetrics,
+  formatMetricValue, formatQualityScore, restoreHistoryParameters, type PreviewHistoryEntry
+} from '../domain/tuningPreviewInsights';
+import { diffWorkflowPayloads } from '../domain/workflowDiff';
+import { WorkflowVersionDiffPanel } from './WorkflowVersionDiffPanel';
 
 type Props = {
   open: boolean;
@@ -49,6 +55,11 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
   const [autoPreview, setAutoPreview] = useState(true);
   const [revision, setRevision] = useState(0);
   const [comparison, setComparison] = useState<{ datasetId?: string; baseline?: string; candidate?: string }>({});
+  const [history, setHistory] = useState<PreviewHistoryEntry[]>([]);
+  const historyRef = useRef<PreviewHistoryEntry[]>([]);
+  const lastRecordedPreview = useRef<string | undefined>(undefined);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const workflowDiff = useMemo(() => diffWorkflowPayloads(currentWorkflow, workflow), [currentWorkflow, workflow]);
   const [messageApi, holder] = message.useMessage();
   const sourceChange = useRef<PreparedWorkflowChange | undefined>(undefined);
   const data = useTuningData(open);
@@ -109,6 +120,8 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
       const meta = catalog.find((x) => x.type === n.type); return Boolean(meta?.parameters.length || meta?.capabilities?.supportsRoi);
     })?.id ?? fresh.nodes[0]?.id);
     setRevision((value) => value + 1);
+    historyRef.current = []; lastRecordedPreview.current = undefined;
+    setHistory([]);
   });
   useEffect(() => {
     if (!open) return;
@@ -131,11 +144,41 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
   };
 
   const nodeReport = preview?.selectedNodeReport;
+  const previewMetrics = extractPreviewMetrics(nodeReport);
   const progressRun = runs.find((x) => x.status === 'Running');
+
+  // 每次完成的预览都进入参数历史：保留当时的节点参数、改动差异、质量/耗时，可一键恢复。
+  useEffect(() => {
+    if (!preview || !nodeId || !selectedNode) return;
+    const recordId = `${preview.replay.runId}:${nodeId}`;
+    if (lastRecordedPreview.current === recordId) return;
+    lastRecordedPreview.current = recordId;
+    const parameters = clone((selectedNode.parameters ?? {}) as ParamMap);
+    const previous = historyRef.current.find((entry) => entry.nodeId === nodeId)?.parameters
+      ?? (currentWorkflow.nodes.find((node) => node.id === nodeId)?.parameters as ParamMap | undefined);
+    const entry = createPreviewHistoryEntry({
+      runId: preview.replay.runId, at: Date.now(), nodeId, nodeLabel: selectedNode.name ?? selectedNode.id,
+      parameters, previousParameters: previous, preview, roundTripMs: previewControl.roundTripMs
+    });
+    setHistory((current) => {
+      const next = appendPreviewHistory(current, entry);
+      historyRef.current = next;
+      return next;
+    });
+  }, [preview, nodeId, selectedNode, currentWorkflow.nodes, previewControl.roundTripMs]);
+
+  const restoreHistory = (entry: PreviewHistoryEntry) => {
+    const nodes = restoreHistoryParameters(workflow.nodes, entry);
+    if (!nodes) return;
+    setWorkflow((current) => ({ ...current, nodes: nodes as WorkflowPayload['nodes'] }));
+    setNodeId(entry.nodeId);
+    setRevision((value) => value + 1);
+  };
 
   // 非模态（2026-10-25）：调参天生要"边看画布边改"。撤掉遮罩后画布仍可平移/缩放/选中，
   // 但弹窗宽度保持原值——面板内部是像素下限栅格，压窄会直接破版。
-  return <Modal open={open} width="min(1680px, calc(100vw - 32px))" mask={false} title={text('参数调优工作区', 'Parameter tuning workspace')} footer={null} onCancel={onClose} destroyOnHidden>
+  return <>
+    <Modal open={open} width="min(1680px, calc(100vw - 32px))" mask={false} title={text('参数调优工作区', 'Parameter tuning workspace')} footer={null} onCancel={onClose} destroyOnHidden>
     {holder}
     <Alert type="info" showIcon style={{ marginBottom: 10 }} title={text('快速参数 / ROI 预览为临时运行，不会写入运行追踪历史。使用“验证数据集”可生成可持久保存的回归证据和 A/B 指标。', 'Quick parameter / ROI previews are temporary runs and do not enter run trace history. Use “Validate dataset” to produce persistent regression evidence and A/B metrics.')} />
     {Object.entries(data.errors).map(([resource, content]) => <Alert key={resource} type="warning" showIcon style={{ marginBottom: 8 }}
@@ -187,7 +230,7 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
       </Col>
 
       <Col span={12}>
-        <Card size="small" title={text('3 · 实时离线预览', '3 · Live offline preview')} extra={<Space><span>{text('自动预览', 'Auto preview')}</span><Switch aria-label={text('自动预览', 'Auto preview')} size="small" checked={autoPreview} onChange={setAutoPreview} /><Button size="small" disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && !previewControl.fullWorkflow} onClick={() => void previewControl.run(false)}>{text('运行当前节点', 'Run current node')}</Button><Button size="small" type="primary" ghost disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && Boolean(previewControl.fullWorkflow)} onClick={() => void previewControl.run(true)}>{text('运行完整工作流', 'Run full workflow')}</Button></Space>}>
+        <Card size="small" title={<Space size={6}><span>{text('3 · 实时离线预览', '3 · Live offline preview')}</span><Tag>{text('目标 ≤100ms · 80ms 合并', 'target ≤100ms · 80ms merge')}</Tag></Space>} extra={<Space><span>{text('自动预览', 'Auto preview')}</span><Switch aria-label={text('自动预览', 'Auto preview')} size="small" checked={autoPreview} onChange={setAutoPreview} />{previewBusy && <Button size="small" danger onClick={previewControl.cancel}>{text('取消', 'Cancel')}</Button>}<Button size="small" disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && !previewControl.fullWorkflow} onClick={() => void previewControl.run(false)}>{text('运行当前节点', 'Run current node')}</Button><Button size="small" type="primary" ghost disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && Boolean(previewControl.fullWorkflow)} onClick={() => void previewControl.run(true)}>{text('运行完整工作流', 'Run full workflow')}</Button></Space>}>
           {previewControl.backgroundStale && <Alert type="info" showIcon title={text('背景为上次预览，当前参数的结果尚未更新', 'The background shows the last preview; results for the current parameters are not updated yet')} style={{ marginBottom: 8 }} />}
           <div style={{ height: 510 }}>
             <ImageViewer previewUrl={previewUrl} imageWidth={previewControl.imageWidth} imageHeight={previewControl.imageHeight} overlays={preview?.replay.overlays ?? []} roi={roi} roiEnabled={roiEnabled && data.ready} roiTargetLabel={selectedNode?.name ?? selectedNode?.id} loading={previewBusy} onRoiChange={updateRoi} />
@@ -195,7 +238,14 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
           <Space wrap style={{ marginTop: 8 }}>
             {preview && <Tag>{preview.fullWorkflow ? text('完整流程离线预览', 'Full workflow offline preview') : text('当前节点离线预览', 'Current node offline preview')}</Tag>}
             {preview && <Tag color={preview.replay.success ? 'green' : 'red'}>{preview.replay.success ? text('成功', 'Success') : text('失败', 'Failed')}</Tag>}
-            {preview && <Tag>{text(`${preview.replay.totalDurationMs.toFixed(2)} 毫秒`, `${preview.replay.totalDurationMs.toFixed(2)} ms`)}</Tag>}
+            {previewControl.roundTripMs !== undefined && <Tag color={previewControl.roundTripMs <= PREVIEW_LATENCY_BUDGET_MS ? 'green' : 'gold'}>
+              {text(`响应 ${previewControl.roundTripMs} 毫秒 · ${previewControl.roundTripMs <= PREVIEW_LATENCY_BUDGET_MS ? '达标' : `超出 ${PREVIEW_LATENCY_BUDGET_MS}ms 目标`}`, `Response ${previewControl.roundTripMs} ms · ${previewControl.roundTripMs <= PREVIEW_LATENCY_BUDGET_MS ? 'within budget' : `over ${PREVIEW_LATENCY_BUDGET_MS}ms target`}`)}
+            </Tag>}
+            {preview && <Tag>{text(`流程 ${preview.replay.totalDurationMs.toFixed(2)} 毫秒`, `Flow ${preview.replay.totalDurationMs.toFixed(2)} ms`)}</Tag>}
+            {nodeReport && <Tag>{text(`节点 ${nodeReport.durationMs.toFixed(2)} 毫秒`, `Node ${nodeReport.durationMs.toFixed(2)} ms`)}</Tag>}
+            {previewMetrics.qualityScore !== undefined && <Tag color="blue">{text(`质量评分 ${formatQualityScore(previewMetrics.qualityScore)}`, `Quality ${formatQualityScore(previewMetrics.qualityScore)}`)}</Tag>}
+            {previewMetrics.qualityText && <Tag color="blue">{previewMetrics.qualityText}</Tag>}
+            {previewMetrics.keyMetrics.map((metric) => <Tag key={metric.key} title={metric.key}>{`${metric.key}: ${metric.value}`}</Tag>)}
             {preview?.classification && <Tag color={classificationColor[preview.classification] ?? 'default'}>{preview.expectedDisposition === 'OK' ? text('合格', 'OK') : text('不合格', 'NG')} → {preview.actualDisposition === 'OK' ? text('合格', 'OK') : text('不合格', 'NG')} · {text({ TRUE_OK: '正确判定为合格', TRUE_NG: '正确判定为不合格', FALSE_OK: '误判为合格', FALSE_NG: '误判为不合格', ERROR: '错误' }[preview.classification] ?? preview.classification, { TRUE_OK: 'True OK', TRUE_NG: 'True NG', FALSE_OK: 'False OK', FALSE_NG: 'False NG', ERROR: 'Error' }[preview.classification] ?? preview.classification)}</Tag>}
             {preview?.replay.error && <Tag color="red">{preview.replay.error}</Tag>}
           </Space>
@@ -224,8 +274,28 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
               if (change) void change.apply(clone(workflow)).then((applied) => { if (applied && sourceChange.current === change) onApplied(); });
             }}>{text('应用到设计器', 'Apply to designer')}</Button>
             <Button type="primary" ghost loading={validationBusy} disabled={!dataset || Boolean(data.errors.detail) || Boolean(data.loading.detail) || !dataset.items.length || actions.validatingCurrent || actions.uncertain} onClick={() => void actions.startValidation()}>{text('验证数据集', 'Validate dataset')}</Button>
+            <Button onClick={() => setDiffOpen(true)}>{text('版本差异对比', 'Version diff')}</Button>
           </Space>
           {progressRun && <div style={{ marginTop: 10 }}><Typography.Text>{text(`验证进度 ${progressRun.completedCount}/${progressRun.requestedCount}`, `Validation progress ${progressRun.completedCount}/${progressRun.requestedCount}`)}</Typography.Text><Progress percent={progressRun.requestedCount ? Math.round(progressRun.completedCount / progressRun.requestedCount * 100) : 0} /></div>}
+        </Card>
+        <Card size="small" title={text('参数历史（查看每次修改效果）', 'Parameter history (effect of each edit)')} style={{ marginTop: 10, maxHeight: 300, overflow: 'auto' }}>
+          {history.length === 0 ? <Typography.Text type="secondary">{text('每次预览完成后记录参数、改动、质量评分与耗时，可恢复历史参数。', 'Each completed preview records parameters, edits, quality score and latency; restore any saved parameters.')}</Typography.Text>
+            : history.map((entry) => <div key={entry.id} data-testid="tuning-history-item" style={{ padding: '6px 0', borderBottom: '1px solid var(--vs-border-subtle)' }}>
+              <Space wrap size={4}>
+                <Typography.Text strong>{entry.nodeLabel ?? entry.nodeId}</Typography.Text>
+                <Typography.Text type="secondary">{new Date(entry.at).toLocaleTimeString()}</Typography.Text>
+                <Tag color={entry.success ? 'green' : 'red'}>{entry.success ? text('成功', 'OK') : text('失败', 'Failed')}</Tag>
+                {entry.roundTripMs !== undefined && <Tag color={entry.budgetMet ? 'green' : 'gold'}>{entry.roundTripMs} ms</Tag>}
+                {entry.durationMs !== undefined && <Tag>{entry.durationMs.toFixed(2)} ms</Tag>}
+                {entry.qualityScore !== undefined && <Tag color="blue">{text('质量 ', 'Quality ')}{formatQualityScore(entry.qualityScore)}</Tag>}
+                {entry.edgePointCount !== undefined && <Tag>{text('点 ', 'points ')}{entry.edgePointCount}</Tag>}
+                <Button size="small" type="link" disabled={!workflow.nodes.some((node) => node.id === entry.nodeId)} onClick={() => restoreHistory(entry)}>{text('恢复', 'Restore')}</Button>
+              </Space>
+              <div><Typography.Text type="secondary">
+                {entry.changes.length === 0 ? text('与设计器参数相同', 'Same as designer parameters')
+                  : entry.changes.slice(0, 3).map((change) => `${change.key}: ${formatMetricValue(change.before)} → ${formatMetricValue(change.after)}`).join(text('；', '; '))}
+              </Typography.Text></div>
+            </div>)}
         </Card>
         <Card size="small" title={text('已保存的验证候选项', 'Saved validation candidates')} style={{ marginTop: 10 }}>
           <Table size="small" pagination={{ pageSize: 6 }} rowKey="runId" dataSource={runs} columns={[
@@ -252,5 +322,9 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
         </Card>
       </Col>
     </Row>
-  </Modal>;
+    </Modal>
+    <Modal open={open && diffOpen} width="min(1040px, calc(100vw - 32px))" title={text('候选参数 vs 设计器版本差异', 'Candidate parameters vs designer version')} footer={null} onCancel={() => setDiffOpen(false)} destroyOnHidden>
+      <WorkflowVersionDiffPanel diff={workflowDiff} title={text('参数与连接变化（高亮修改前 → 修改后）', 'Parameter and edge changes (before → after highlighted)')} />
+    </Modal>
+  </>;
 }

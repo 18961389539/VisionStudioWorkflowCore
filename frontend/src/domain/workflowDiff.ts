@@ -171,6 +171,29 @@ const diffEdges = (before: readonly DiffEdge[], after: readonly DiffEdge[]): Edg
   return edges;
 };
 
+export interface PayloadEdgeLike {
+  id?: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  sourcePort?: string;
+  targetPort?: string;
+}
+
+/** 把后端 WorkflowPayload（边使用 sourceNodeId/targetNodeId）适配为差异引擎快照。 */
+export function diffWorkflowPayloads(
+  before: { nodes: readonly unknown[]; edges: readonly PayloadEdgeLike[] },
+  after: { nodes: readonly unknown[]; edges: readonly PayloadEdgeLike[] },
+): WorkflowDiff {
+  const adapt = (value: { nodes: readonly unknown[]; edges: readonly PayloadEdgeLike[] }): WorkflowSnapshotLike => ({
+    nodes: value.nodes as DiffNode[],
+    edges: value.edges.map((edge) => ({
+      id: edge.id, source: edge.sourceNodeId, sourcePort: edge.sourcePort,
+      target: edge.targetNodeId, targetPort: edge.targetPort,
+    })),
+  });
+  return diffWorkflows(adapt(before), adapt(after));
+}
+
 export function diffWorkflows(before: WorkflowSnapshotLike, after: WorkflowSnapshotLike): WorkflowDiff {
   const beforeNodes = new Map(before.nodes.map((node) => [node.id, node] as const));
   const afterNodes = new Map(after.nodes.map((node) => [node.id, node] as const));

@@ -197,19 +197,7 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
             if (maskImg.Mat.Rows != reference.Rows || maskImg.Mat.Cols != reference.Cols)
                 throw new InvalidOperationException(
                     $"image.fuse mask size ({maskImg.Mat.Cols}x{maskImg.Mat.Rows}) must match input size ({reference.Cols}x{reference.Rows}).");
-            using var grayMask = new Mat();
-            if (maskImg.Mat.Channels() == 1)
-                maskImg.Mat.CopyTo(grayMask);
-            else
-                Cv2.CvtColor(maskImg.Mat, grayMask, maskImg.Mat.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
-            maskMat = new Mat();
-            Cv2.Threshold(grayMask, maskMat, 0, 255, ThresholdTypes.Binary);
-            if (maskMat.Depth() != MatType.CV_8U)
-            {
-                using var m8 = new Mat();
-                maskMat.ConvertTo(m8, MatType.CV_8U);
-                m8.CopyTo(maskMat);
-            }
+            maskMat = ImageFuseNodeAlgorithms.PrepareBinaryMask(maskImg.Mat);
             validMaskImage = VisionImage.Own(maskMat.Clone());
         }
 
@@ -252,7 +240,9 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
 
             cancellationToken.ThrowIfCancellationRequested();
             using var ctx = PreprocessContract.PrepareFromImage(context, node, Type, adaptedImages[0],
-                new PreprocessOptions(AllowRoi: false, DefaultBackend: "opencv"),
+                new PreprocessOptions(
+                    AllowedDepths: [MatType.CV_8U, MatType.CV_16U, MatType.CV_32S, MatType.CV_32F, MatType.CV_64F],
+                    AllowRoi: false, DefaultBackend: "opencv"),
                 cancellationToken: cancellationToken);
 
             var targetDepth = ctx.OutputBitDepthSetting switch
@@ -385,51 +375,7 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
 
     private static VisionImage ConvertToCommonFormat(VisionImage src, int targetDepth, int targetChannels, string targetColorSpace)
     {
-        using var colorAdjusted = new Mat();
-        var srcCh = src.Mat.Channels();
-        var srcCs = GetColorSpace(src);
-        if (srcCh == targetChannels)
-        {
-            if (srcCh == 3 && string.Equals(srcCs, "rgb", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(targetColorSpace, "bgr", StringComparison.OrdinalIgnoreCase))
-                Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.RGB2BGR);
-            else if (srcCh == 3 && string.Equals(srcCs, "bgr", StringComparison.OrdinalIgnoreCase) &&
-                     string.Equals(targetColorSpace, "rgb", StringComparison.OrdinalIgnoreCase))
-                Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.BGR2RGB);
-            else
-                src.Mat.CopyTo(colorAdjusted);
-        }
-        else if (srcCh == 1 && targetChannels == 3)
-        {
-            Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.GRAY2BGR);
-        }
-        else if (srcCh == 1 && targetChannels == 4)
-        {
-            Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.GRAY2BGRA);
-        }
-        else if (srcCh == 3 && targetChannels == 4)
-        {
-            Cv2.CvtColor(src.Mat, colorAdjusted, ColorConversionCodes.BGR2BGRA);
-        }
-        else
-        {
-            src.Mat.CopyTo(colorAdjusted);
-        }
-
-        var srcDepth = colorAdjusted.Depth();
-        var outMat = new Mat();
-        if (srcDepth == targetDepth)
-        {
-            colorAdjusted.CopyTo(outMat);
-        }
-        else
-        {
-            double alpha = 1.0;
-            if (srcDepth == MatType.CV_8U && targetDepth == MatType.CV_16U) alpha = 257.0;
-            else if (srcDepth == MatType.CV_8U && (targetDepth == MatType.CV_32F || targetDepth == MatType.CV_64F)) alpha = 1.0 / 255.0;
-            else if (srcDepth == MatType.CV_16U && (targetDepth == MatType.CV_32F || targetDepth == MatType.CV_64F)) alpha = 1.0 / 65535.0;
-            colorAdjusted.ConvertTo(outMat, targetDepth, alpha);
-        }
+        var outMat = ImageFuseNodeAlgorithms.ConvertToCommonFormat(src.Mat, targetDepth, targetChannels, GetColorSpace(src), targetColorSpace);
 
         var result = VisionImage.Own(outMat);
         result.InheritMetadataFrom(src);

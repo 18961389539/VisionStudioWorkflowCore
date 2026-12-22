@@ -10,10 +10,18 @@ namespace VisionStudio.Imaging;
 /// </summary>
 public sealed class VisionImage : IVisionImage, IDisposable
 {
+    private static long _cloneOwnedCount;
+    [ThreadStatic] private static long _cloneOwnedCountCurrentThread;
     private IDisposable? _owner;
     private readonly bool _ownsMat;
     private Mat? _mat;
     private readonly Dictionary<string, string> _metadata = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>进程内 VisionImage.CloneOwned() 调用次数（性能基准确认图像复制次数的轻量计数）。</summary>
+    public static long CloneOwnedCount => Interlocked.Read(ref _cloneOwnedCount);
+
+    /// <summary>当前线程 VisionImage.CloneOwned() 调用次数，并发基准按工位线程隔离统计。</summary>
+    public static long CloneOwnedCountForCurrentThread => _cloneOwnedCountCurrentThread;
     internal string CoordinateFrame { get; private set; }
 
     private VisionImage(Mat mat, bool ownsMat, IDisposable? owner, string coordinateFrame = "CurrentImage")
@@ -58,6 +66,8 @@ public sealed class VisionImage : IVisionImage, IDisposable
     public static VisionImage FromLease(Mat image, IDisposable owner) => new(image, ownsMat: false, owner);
     public VisionImage CloneOwned()
     {
+        Interlocked.Increment(ref _cloneOwnedCount);
+        _cloneOwnedCountCurrentThread++;
         var clone = new VisionImage(Mat.Clone(), ownsMat: true, owner: null, CoordinateFrame);
         foreach (var (key, value) in _metadata) clone._metadata[key] = value;
         return clone;

@@ -31,7 +31,7 @@ internal static class SurfaceCatalog
                 new("next", VisionDataType.Control)
             ],
             [
-                new("mode", "Merge mode", "select", "repair",
+                new("mode", "Merge mode", "select", "repair", Group: "Merge",
                     Options:
                     [
                         new("Bridge broken ends (distance)", "repair"),
@@ -41,16 +41,16 @@ internal static class SurfaceCatalog
                         new("Merge cocircular arcs", "circular")
                     ],
                     Description: "How contours are joined: distance-only repair, endpoint tangent direction, curvature continuity, collinear lines, or cocircular arcs."),
-                new("gap", "Maximum gap", "number", 5, 0, 500, 0.1, Description: "Maximum endpoint separation in pixels."),
-                new("maxEndpointAngleDeg", "Endpoint angle tolerance", "number", 25, 0, 180, 0.5, Unit: "°",
+                new("gap", "Maximum gap", "number", 5, 0, 500, 0.1, Group: "Merge", Description: "Maximum endpoint separation in pixels."),
+                new("maxEndpointAngleDeg", "Endpoint angle tolerance", "number", 25, 0, 180, 0.5, Unit: "°", Group: "Merge",
                     Description: "Maximum tangent angle difference (degrees) between joined endpoints.", VisibleWhen: new("mode", ["directional", "curvature"])),
-                new("curvatureTolerance", "Curvature tolerance", "number", 0.05, 0, 10, 0.005,
+                new("curvatureTolerance", "Curvature tolerance", "number", 0.05, 0, 10, 0.005, Group: "Merge",
                     Description: "Maximum discrete curvature difference at the join.", VisibleWhen: new("mode", ["curvature"])),
-                new("angle", "Angle tolerance", "number", 5, 0, 45, 0.1, Description: "Maximum direction difference in degrees.", VisibleWhen: new("mode", ["linear"])),
-                new("shift", "Line offset", "number", 2, 0, 100, 0.1, Description: "Maximum transverse offset in pixels.", VisibleWhen: new("mode", ["linear"])),
-                new("radiusTolerance", "Radius tolerance", "number", 2, 0.1, 500, 0.1, Description: "Maximum radius difference in pixels.", VisibleWhen: new("mode", ["circular"])),
-                new("centerTolerance", "Center tolerance", "number", 3, 0.1, 500, 0.1, Description: "Maximum center separation in pixels.", VisibleWhen: new("mode", ["circular"])),
-                new("rejectSelfIntersection", "Reject Self-Intersection", "boolean", true, Description: "Skip candidate merges that would create a self-intersecting contour."),
+                new("angle", "Angle tolerance", "number", 5, 0, 45, 0.1, Group: "Merge", Description: "Maximum direction difference in degrees.", VisibleWhen: new("mode", ["linear"])),
+                new("shift", "Line offset", "number", 2, 0, 100, 0.1, Group: "Merge", Description: "Maximum transverse offset in pixels.", VisibleWhen: new("mode", ["linear"])),
+                new("radiusTolerance", "Radius tolerance", "number", 2, 0.1, 500, 0.1, Group: "Merge", Description: "Maximum radius difference in pixels.", VisibleWhen: new("mode", ["circular"])),
+                new("centerTolerance", "Center tolerance", "number", 3, 0.1, 500, 0.1, Group: "Merge", Description: "Maximum center separation in pixels.", VisibleWhen: new("mode", ["circular"])),
+                new("rejectSelfIntersection", "Reject Self-Intersection", "boolean", true, Group: "Validation", Description: "Skip candidate merges that would create a self-intersecting contour."),
             ], "Join nearby open contours by distance, endpoint tangent direction, curvature continuity, collinear lines, or cocircular arcs, while checking self-intersection and hole relationships.", "builtin"),
         new("image.inpaint", "Masked Image Repair", "Preprocess",
             [new("exec", VisionDataType.Control), new("image", VisionDataType.Image), new("mask", VisionDataType.Image)],

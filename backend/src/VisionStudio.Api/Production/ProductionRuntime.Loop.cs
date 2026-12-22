@@ -252,6 +252,8 @@ internal sealed partial class ProductionStationRuntime
             cycleActivity?.SetTag("production.disposition", disposition);
             cycleActivity?.SetTag("production.success", result.Success);
             cycleActivity?.SetTag("production.duration_ms", result.TotalDurationMs);
+            long cycleSequence;
+            string? sessionId;
             lock (_stateSync)
             {
                 _currentRunId = result.RunId;
@@ -260,20 +262,64 @@ internal sealed partial class ProductionStationRuntime
                 _lastDisposition = disposition;
                 _lastError = result.Error;
                 _cycleCount++;
+                cycleSequence = _cycleCount;
+                sessionId = _sessionId;
             }
-            NotifyCycleCompleted(locked, result, disposition);
+            // 统一周期身份：工位 + 会话 + 周期序号；采集编号与周期绑定，供快照与追溯对账。
+            var cycleId = $"{_stationId}:{sessionId}:{cycleSequence}";
+            var captureId = $"{cycleId}:capture";
+            var productSn = ProductionResultFacts.ProductSn(result);
+            NotifyCycleCompleted(locked, result, disposition, sessionId, cycleId, captureId, productSn);
 
             if (result.Success)
             {
+                ProductionStreakUpdate streakUpdate;
+                long consecutiveNg = 0;
+                string? stopReason = null;
+                ProductionNgRecoveryRecord? recovery = null;
+                var completedAt = DateTimeOffset.UtcNow;
+                var isNg = string.Equals(disposition, "NG", StringComparison.OrdinalIgnoreCase);
                 lock (_stateSync)
                 {
                     _consecutiveFailures = 0;
                     _recoveryAttempts = 0; // 故障事件结束：恢复预算随成功运行重置
-                    if (string.Equals(disposition, "NG", StringComparison.OrdinalIgnoreCase)) _ngCount++;
+                    if (isNg) _ngCount++;
                     else _okCount++;
+                    streakUpdate = _streak.OnSuccess(disposition, result.RunId, completedAt,
+                        isNg ? ProductionResultFacts.DefectTypes(result) : null, config);
+                    consecutiveNg = _streak.ConsecutiveNg;
+                    stopReason = _streak.ConsecutiveNgStopReason;
+                    recovery = _streak.LastNgRecovery;
+                    if (streakUpdate.NgStopRequested)
+                    {
+                        _state = ProductionRuntimeState.Faulted;
+                        _lastError = stopReason;
+                    }
                 }
                 await _alarms.RecoverAsync("PROD-RUN-FAILURE", _alarmSource, CancellationToken.None);
                 await _alarms.RecoverAsync("PROD-WATCHDOG", _alarmSource, CancellationToken.None);
+                if (streakUpdate.NgWarningRaised)
+                    await _alarms.RaiseAsync("PROD-CONSECUTIVE-NG", AlarmSeverity.Warning, _alarmSource,
+                        $"Consecutive NG count reached {config.ConsecutiveNgWarningThreshold} (current {consecutiveNg}); inspect the process before continuing.",
+                        result.RunId, CancellationToken.None);
+                if (streakUpdate.NgWarningCleared)
+                    await _alarms.RecoverAsync("PROD-CONSECUTIVE-NG", _alarmSource, CancellationToken.None);
+                if (streakUpdate.ErrorWarningCleared)
+                    await _alarms.RecoverAsync("PROD-CONSECUTIVE-ERROR", _alarmSource, CancellationToken.None);
+                if (streakUpdate.NgRecovered && recovery is not null)
+                    _logger.LogInformation("Consecutive NG streak recovered after {Count} NG part(s) by run {RunId} ({Disposition}).",
+                        recovery.PreviousConsecutiveNg, result.RunId, recovery.RecoveredByDisposition);
+                if (streakUpdate.NgStopRequested)
+                {
+                    // 连续 NG 停机请求：沿用运行时既有的安全停止路径（锁定 Faulted、等待人工核对后 Recover），
+                    // 与设备/同步守卫的停机语义保持一致，避免在循环内部直接再入 StopAsync 造成死锁。
+                    var reason = stopReason ?? "Consecutive NG stop request.";
+                    await _alarms.RaiseAsync("PROD-CONSECUTIVE-NG-STOP", AlarmSeverity.Critical, _alarmSource,
+                        reason + " Stop requested through the production interlock; verify the quality issue before recovery.",
+                        result.RunId, CancellationToken.None);
+                    await _alarms.RaiseAsync("PROD-FAULTED", AlarmSeverity.Critical, _alarmSource, reason, result.RunId, CancellationToken.None);
+                    return;
+                }
             }
             else if (!await HandleCycleFailureAsync(config, result, ct))
             {
@@ -305,7 +351,9 @@ internal sealed partial class ProductionStationRuntime
     /// 通知周期观察者。观察者是被外部注册的回调，抛异常不能反过来终止生产循环——
     /// 一个 UI 面板的 bug 不该让产线停机，更不能让状态机停在"执行中"。
     /// </summary>
-    private void NotifyCycleCompleted(PublishedJobSnapshot locked, WorkflowRunResult result, string disposition)
+    private void NotifyCycleCompleted(
+        PublishedJobSnapshot locked, WorkflowRunResult result, string disposition,
+        string? sessionId, string cycleId, string captureId, string? productSn)
     {
         var observer = _onCycleCompleted;
         if (observer is null) return;
@@ -320,7 +368,11 @@ internal sealed partial class ProductionStationRuntime
                 disposition,
                 result.TotalDurationMs,
                 DateTimeOffset.UtcNow,
-                result.Error));
+                result.Error,
+                SessionId: sessionId,
+                CycleId: cycleId,
+                CaptureId: captureId,
+                ProductSn: productSn));
         }
         catch (Exception ex)
         {
@@ -339,6 +391,9 @@ internal sealed partial class ProductionStationRuntime
         var watchdog = result.ErrorCode == VisionRunErrorCodes.Timeout;
         int failures;
         bool hasDeviceSideEffects;
+        ProductionStreakUpdate streakUpdate;
+        long consecutiveErrors;
+        var failedAt = DateTimeOffset.UtcNow;
         lock (_stateSync)
         {
             _errorCount++;
@@ -346,7 +401,16 @@ internal sealed partial class ProductionStationRuntime
             failures = _consecutiveFailures;
             hasDeviceSideEffects = _hasDeviceSideEffects;
             if (watchdog) _watchdogTrips++;
+            streakUpdate = _streak.OnError(failedAt, config);
+            consecutiveErrors = _streak.ConsecutiveErrorCount;
         }
+
+        if (streakUpdate.NgWarningCleared)
+            await _alarms.RecoverAsync("PROD-CONSECUTIVE-NG", _alarmSource, CancellationToken.None);
+        if (streakUpdate.ErrorWarningRaised)
+            await _alarms.RaiseAsync("PROD-CONSECUTIVE-ERROR", AlarmSeverity.Warning, _alarmSource,
+                $"Consecutive error count reached {config.ConsecutiveErrorWarningThreshold} (current {consecutiveErrors}); production cycle failures are accumulating.",
+                result.RunId, CancellationToken.None);
 
         if (watchdog)
             await _alarms.RaiseAsync("PROD-WATCHDOG", AlarmSeverity.Error, _alarmSource, result.Error ?? "Production cycle watchdog timeout.", result.RunId, CancellationToken.None);

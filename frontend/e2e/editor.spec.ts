@@ -27,7 +27,7 @@ test.describe('编辑器画布（真实浏览器）', () => {
     });
     await page.goto('/');
     const heading = page.locator('[data-id="drag-note"] .canvas-note-heading');
-    await expect(heading).toBeVisible();
+    await expect(heading).toBeVisible({ timeout: 15_000 });
     const writes = await page.evaluateHandle(() => {
       const keys: string[] = [];
       const original = Storage.prototype.setItem;
@@ -315,6 +315,13 @@ test.describe('编辑器画布（真实浏览器）', () => {
     await page.goto('/');
 
     await page.getByRole('button', { name: /^运\s*行$/ }).click();
+    // 本地预检发现阻断项时允许明确选择“仍然运行”，后端再作最终裁决。
+    const preflight = page.getByRole('dialog', { name: /运行前发现/ });
+    const runAnyway = preflight.getByRole('button', { name: '仍然运行' });
+    if (await preflight.waitFor({ state: 'visible', timeout: 2_000 }).then(() => true).catch(() => false)) {
+      await runAnyway.click();
+      await expect(preflight).toBeHidden();
+    }
     await expect(page.getByText(/共 200 条报告/)).toBeVisible({ timeout: 15_000 });
     const rows = await page.locator('.bottom-panel tbody tr.ant-table-row').count();
     expect(rows).toBeGreaterThan(0);

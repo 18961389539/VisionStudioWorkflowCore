@@ -32,7 +32,15 @@ public sealed record ProductionStationResultSnapshot(
     string Disposition,
     double DurationMs,
     DateTimeOffset CompletedAt,
-    string? Error = null);
+    string? Error = null,
+    /// <summary>本次生产会话标识（每次 Start 重新生成，用于隔离重复启动前的旧结果）。</summary>
+    string? SessionId = null,
+    /// <summary>检测周期编号（工位 + 会话 + 周期序号）。</summary>
+    string? CycleId = null,
+    /// <summary>图像采集编号，与周期/图片一一绑定。</summary>
+    string? CaptureId = null,
+    /// <summary>从节点摘要提取到的产品条码（可选）。</summary>
+    string? ProductSn = null);
 
 public sealed record ProductionRuntimeConfig(
     string? JobId = null,
@@ -67,7 +75,13 @@ public sealed record ProductionRuntimeConfig(
     /// <summary>同一故障事件内允许的自动恢复总次数：耗尽后锁定 Faulted，需人工核对与恢复。</summary>
     int MaxRecoveryAttempts = 3,
     ProductionTriggerMode TriggerMode = ProductionTriggerMode.Continuous,
-    int TriggerTimeoutMs = 30000)
+    int TriggerTimeoutMs = 30000,
+    /// <summary>连续 NG 预警阈值（0 = 关闭预警）。达到后产生 PROD-CONSECUTIVE-NG 报警。</summary>
+    int ConsecutiveNgWarningThreshold = 5,
+    /// <summary>连续 NG 停机阈值（0 = 关闭自动停机请求，由现场工程师显式配置）。达到后请求停机并锁定 Faulted。</summary>
+    int ConsecutiveNgStopThreshold = 0,
+    /// <summary>连续异常（ERROR）执行预警阈值（0 = 关闭预警）。达到后产生 PROD-CONSECUTIVE-ERROR 报警。</summary>
+    int ConsecutiveErrorWarningThreshold = 3)
 {
     /// <summary>周期级实时与资源边界。为空时使用宿主 <c>Production:Realtime</c>。</summary>
     public RealtimeResourcePolicy? Realtime { get; init; }
@@ -101,7 +115,18 @@ public sealed record ProductionRuntimeStatus(
     /// <summary>锁定快照的工作流是否引用设备（PLC）/机器人：含设备副作用的失败不允许自动重跑。</summary>
     bool HasDeviceSideEffects = false,
     string? StatusEpoch = null,
-    long StatusVersion = 0);
+    long StatusVersion = 0,
+    long ConsecutiveNgCount = 0,
+    long MaxConsecutiveNgCount = 0,
+    long ConsecutiveErrorCount = 0,
+    DateTimeOffset? LastOkAt = null,
+    DateTimeOffset? LastNgAt = null,
+    bool ConsecutiveNgWarning = false,
+    bool ConsecutiveNgStopRequested = false,
+    string? ConsecutiveNgStopReason = null,
+    IReadOnlyList<ProductionConsecutiveDefect>? ConsecutiveDefects = null,
+    ProductionNgRecoveryRecord? LastNgRecovery = null,
+    string? SessionId = null);
 
 public sealed record ProductionStationRuntimeStatus(
     string StationId,
@@ -130,7 +155,18 @@ public sealed record ProductionStationRuntimeStatus(
     int RecoveryAttempts = 0,
     bool HasDeviceSideEffects = false,
     string? StatusEpoch = null,
-    long StatusVersion = 0)
+    long StatusVersion = 0,
+    long ConsecutiveNgCount = 0,
+    long MaxConsecutiveNgCount = 0,
+    long ConsecutiveErrorCount = 0,
+    DateTimeOffset? LastOkAt = null,
+    DateTimeOffset? LastNgAt = null,
+    bool ConsecutiveNgWarning = false,
+    bool ConsecutiveNgStopRequested = false,
+    string? ConsecutiveNgStopReason = null,
+    IReadOnlyList<ProductionConsecutiveDefect>? ConsecutiveDefects = null,
+    ProductionNgRecoveryRecord? LastNgRecovery = null,
+    string? SessionId = null)
 {
     public static ProductionStationRuntimeStatus From(string stationId, ProductionRuntimeStatus status) => new(
         stationId,
@@ -159,7 +195,18 @@ public sealed record ProductionStationRuntimeStatus(
         status.RecoveryAttempts,
         status.HasDeviceSideEffects,
         status.StatusEpoch,
-        status.StatusVersion);
+        status.StatusVersion,
+        status.ConsecutiveNgCount,
+        status.MaxConsecutiveNgCount,
+        status.ConsecutiveErrorCount,
+        status.LastOkAt,
+        status.LastNgAt,
+        status.ConsecutiveNgWarning,
+        status.ConsecutiveNgStopRequested,
+        status.ConsecutiveNgStopReason,
+        status.ConsecutiveDefects,
+        status.LastNgRecovery,
+        status.SessionId);
 }
 
 public static class ProductionRuntimeStationIds
@@ -412,6 +459,9 @@ public sealed class ProductionRuntimeConfigStore
         if (config.SynchronizationGuardUnhealthyChecksToFault < 1 || config.SynchronizationGuardUnhealthyChecksToFault > 100) throw new ApiValidationException("SynchronizationGuardUnhealthyChecksToFault must be 1..100.");
         if (config.SynchronizationGuardHealthyChecksToRecover < 1 || config.SynchronizationGuardHealthyChecksToRecover > 100) throw new ApiValidationException("SynchronizationGuardHealthyChecksToRecover must be 1..100.");
         if (config.SynchronizationGuardRecoveryTimeoutMs < 1000 || config.SynchronizationGuardRecoveryTimeoutMs > 600000) throw new ApiValidationException("SynchronizationGuardRecoveryTimeoutMs must be 1000..600000.");
+        if (config.ConsecutiveNgWarningThreshold is < 0 or > 1_000_000) throw new ApiValidationException("ConsecutiveNgWarningThreshold must be 0..1000000 (0 disables the warning).");
+        if (config.ConsecutiveNgStopThreshold is < 0 or > 1_000_000) throw new ApiValidationException("ConsecutiveNgStopThreshold must be 0..1000000 (0 disables the stop request).");
+        if (config.ConsecutiveErrorWarningThreshold is < 0 or > 1_000_000) throw new ApiValidationException("ConsecutiveErrorWarningThreshold must be 0..1000000 (0 disables the warning).");
     }
 }
 

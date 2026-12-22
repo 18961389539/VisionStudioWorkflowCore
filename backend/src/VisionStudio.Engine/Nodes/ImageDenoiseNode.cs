@@ -122,7 +122,8 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
                 }
                 else if (sourceMat.Depth() == MatType.CV_16U)
                 {
-                    filteredResult = Denoise16BitResidual(sourceMat, ctx.ExplicitInputBitDepth, useColor, h, hColor,
+                    filteredResult = PreprocessEnhancementAlgorithms.NonLocalMeans16BitResidual(
+                        sourceMat, ctx.ExplicitInputBitDepth, useColor, h, hColor,
                         templateWindowSize, searchWindowSize, filterRegion, effectiveToken);
                 }
                 else
@@ -149,8 +150,7 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
             else
             {
                 // ROI 语义：只替换选区内的像素，选区外保持原图，避免把"降噪范围"误解成"裁剪范围"。
-                using var inverse = new Mat();
-                Cv2.BitwiseNot(mask, inverse);
+                using var inverse = PreprocessEnhancementAlgorithms.InvertMask(mask);
                 output = filteredResult;
                 filteredResult = null;
                 sourceMat.CopyTo(output, inverse);
@@ -267,39 +267,6 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
             filteredResult?.Dispose();
             output?.Dispose();
         }
-    }
-
-    private static Mat Denoise16BitResidual(
-        Mat source16, int? explicitBits, bool useColor, double h, double hColor,
-        int templateWindowSize, int searchWindowSize, Rect? filterRegion, CancellationToken cancellationToken)
-    {
-        var scale = PreprocessImageHelpers.ByteScale(explicitBits);
-        using var src8 = new Mat();
-        source16.ConvertTo(src8, MatType.CV_8U, scale);
-        using var den8 = PreprocessEnhancementAlgorithms.NonLocalMeans(
-            src8, useColor, h, hColor, templateWindowSize, searchWindowSize, filterRegion, cancellationToken);
-
-        using var src8f = new Mat();
-        using var den8f = new Mat();
-        src8.ConvertTo(src8f, MatType.CV_32F);
-        den8.ConvertTo(den8f, MatType.CV_32F);
-        using var delta8f = new Mat();
-        Cv2.Subtract(den8f, src8f, delta8f);
-
-        using var src16f = new Mat();
-        source16.ConvertTo(src16f, MatType.CV_32F);
-        using var delta16f = new Mat();
-        delta8f.ConvertTo(delta16f, MatType.CV_32F, 1d / scale);
-        using var out16f = new Mat();
-        Cv2.Add(src16f, delta16f, out16f);
-
-        var out16 = new Mat();
-        try
-        {
-            out16f.ConvertTo(out16, MatType.CV_16U);
-            return out16;
-        }
-        catch { out16.Dispose(); throw; }
     }
 
     private static VisionRoi? ReadRoi(NodeExecutionContext context, NodeDefinition node) =>

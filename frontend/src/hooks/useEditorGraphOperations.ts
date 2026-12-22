@@ -8,6 +8,7 @@ import { addEdge, reconnectEdge, type Connection, type Edge, type FitViewOptions
 import { message } from 'antd';
 import { catalogNodeData, makeDefaultParameters } from '../domain/catalog';
 import { planNodeReplacement } from '../editor/nodeScale';
+import { useI18n } from '../i18n/provider';
 import { replaceHistoryLabel, replaceSuccess } from '../i18n/labels/editorScaleCopy';
 import { graphConnectionVerdict } from '../domain/validation';
 import { computeAutoLayoutPositions } from '../editor/graphLayout';
@@ -60,6 +61,8 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     messageApi, pushHistory, onNodesChange, onEdgesChange,
     screenToFlowPosition, setCenter
   } = options;
+  const { lang } = useI18n();
+  const text = useCallback((zh: string, en: string) => (lang === 'en' ? en : zh), [lang]);
   const refsRef = useRef(options);
   refsRef.current = options;
   const committedSelection = useRef({ nodes, selectedNodeIds: options.selectedNodeIds });
@@ -76,7 +79,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     const sourcePort = getPorts(sourceNode, 'outputs').find((p) => p.name === connection.sourceHandle);
     const verdict = graphConnectionVerdict(connection, getNode, edgesRef.current);
     if (!verdict.allowed) {
-      messageApi.error(verdict.reason ?? '不允许的连接');
+      messageApi.error(verdict.reason ?? text('不允许的连接', 'Connection not allowed'));
       return;
     }
 
@@ -88,13 +91,13 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
         return;
       }
     }
-    pushHistory('连线');
+    pushHistory(text('连线', 'Connect'));
     setEdges((eds) => addEdge({
       ...connection,
       id: crypto.randomUUID(),
       ...edgePresentation(kind)
     }, eds));
-  }, [messageApi, pushHistory, setEdges]);
+  }, [messageApi, pushHistory, setEdges, text]);
   const onReconnect = useCallback<OnReconnect<Edge>>((oldEdge, connection) => {
     if (refsRef.current.canvasLockedRef?.current) return;
     reconnectingEdgeIdRef.current = undefined;
@@ -103,7 +106,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     const remainingEdges = edgesRef.current.filter((edge) => edge.id !== oldEdge.id);
     const verdict = graphConnectionVerdict(connection, getNode, remainingEdges);
     if (!verdict.allowed) {
-      messageApi.error(verdict.reason ?? '不允许的连接');
+      messageApi.error(verdict.reason ?? text('不允许的连接', 'Connection not allowed'));
       return;
     }
 
@@ -116,10 +119,10 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
         return;
       }
     }
-    pushHistory('重连');
+    pushHistory(text('重连', 'Reconnect'));
     setEdges((current) => reconnectEdge(oldEdge, connection, current, { shouldReplaceId: false })
       .map((edge) => edge.id === oldEdge.id ? { ...edge, ...edgePresentation(kind) } : edge));
-  }, [messageApi, pushHistory, setEdges]);
+  }, [messageApi, pushHistory, setEdges, text]);
   const onReconnectStart = useCallback((_event: ReactMouseEvent<Element> | ReactTouchEvent<Element>, edge: Edge) => {
     reconnectingEdgeIdRef.current = edge.id;
   }, []);
@@ -130,16 +133,16 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     const locked = refsRef.current.canvasLockedRef?.current;
     const next = locked ? changes.filter((change) => change.type === 'select' || change.type === 'dimensions') : changes;
     if (next.length === 0) return;
-    if (next.some((change) => change.type === 'remove')) pushHistory('删除节点');
+    if (next.some((change) => change.type === 'remove')) pushHistory(text('删除节点', 'Delete node'));
     onNodesChange(next);
-  }, [onNodesChange, pushHistory]);
+  }, [onNodesChange, pushHistory, text]);
   const handleEdgesChange = useCallback<OnEdgesChange>((changes) => {
     const locked = refsRef.current.canvasLockedRef?.current;
     const next = locked ? changes.filter((change) => change.type !== 'remove') : changes;
     if (next.length === 0) return;
-    if (next.some((change) => change.type === 'remove')) pushHistory('删除连线');
+    if (next.some((change) => change.type === 'remove')) pushHistory(text('删除连线', 'Delete edge'));
     onEdgesChange(next);
-  }, [onEdgesChange, pushHistory]);
+  }, [onEdgesChange, pushHistory, text]);
   const isValidConnection = useCallback((connection: Edge | Connection) => {
     if (!connection.source || !connection.target) return false;
     const { nodesRef, edgesRef } = refsRef.current;
@@ -215,12 +218,12 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       const side = attachment.direction === 'source' ? 'outputs' : 'inputs';
       const port = getPorts(existing, side).find((port) => port.name === attachment.portName);
       if (!existing || port?.dataType !== attachment.dataType || !compatiblePorts(nodeItem, attachment).some((port) => port.name === attachment.newPort)) {
-        messageApi.warning('原节点或端口已变化，请重新连接');
+        messageApi.warning(text('原节点或端口已变化，请重新连接', 'The original node or port changed; reconnect it'));
         setConnectionPicker(undefined);
         return;
       }
       if (attachment.direction === 'target' && edgesRef.current.some((edge) => edge.target === attachment.nodeId && edge.targetHandle === attachment.portName && edge.data?.kind === 'data')) {
-        messageApi.warning('该输入端口已有数据源，请先删除原连线');
+        messageApi.warning(text('该输入端口已有数据源，请先删除原连线', 'This input port already has a data source; delete the original edge first'));
         return;
       }
     }
@@ -240,7 +243,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
         breakpoint: false
       }
     };
-    pushHistory(attachment ? '添加并连接节点' : '添加节点');
+    pushHistory(attachment ? text('添加并连接节点', 'Add and connect node') : text('添加节点', 'Add node'));
     setNodes((current) => [
       ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
       { ...newNode, selected: true }
@@ -259,8 +262,10 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       }, current));
       setConnectionPicker(undefined);
     }
-    void messageApi.success(`已添加「${item.displayName}」${attachment ? '并连接' : ''}`, 1.5);
-  }, [catalog, freeNodeSpot, messageApi, pushHistory, rememberRecentNode, setConnectionPicker, setEdges, setNodes, setSelectedId]);
+    void messageApi.success(attachment
+      ? text(`已添加「${item.displayName}」并连接`, `Added "${item.displayName}" and connected`)
+      : text(`已添加「${item.displayName}」`, `Added "${item.displayName}"`), 1.5);
+  }, [catalog, freeNodeSpot, messageApi, pushHistory, rememberRecentNode, setConnectionPicker, setEdges, setNodes, setSelectedId, text]);
   const insertNodeOnEdge = useCallback((typeKey: string, edgeId: string, position: { x: number; y: number}) => {
     if (refsRef.current.canvasLockedRef?.current) return false;
     const { nodesRef, edgesRef } = refsRef.current;
@@ -309,15 +314,15 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     }
     if (compatibleRoutes.length !== 1) {
       messageApi.warning(compatibleRoutes.length === 0
-        ? '此节点没有兼容的输入/输出端口，无法插入连线'
-        : '此节点有多个兼容端口组合，请先添加节点后手动连线');
+        ? text('此节点没有兼容的输入/输出端口，无法插入连线', 'This node has no compatible input/output port pair, so it cannot be inserted into an edge')
+        : text('此节点有多个兼容端口组合，请先添加节点后手动连线', 'This node has multiple compatible port combinations; add it first and connect the edges manually'));
       return false;
     }
 
     const route = compatibleRoutes[0];
     if (!route) return false;
     const sourceKind = sourcePort?.dataType === 'Control' ? 'control' : 'data';
-    pushHistory('插入节点并重连');
+    pushHistory(text('插入节点并重连', 'Insert node and reconnect'));
     setNodes((current) => [
       ...current.map((node) => node.selected ? { ...node, selected: false } : node),
       { ...newNode, selected: true }
@@ -335,9 +340,9 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     ]);
     setSelectedId(newNode.id);
     rememberRecentNode(typeKey);
-    void messageApi.success(`已将「${item.displayName}」插入连线`, 1.5);
+    void messageApi.success(text(`已将「${item.displayName}」插入连线`, `Inserted "${item.displayName}" into the edge`), 1.5);
     return true;
-  }, [catalog, messageApi, pushHistory, rememberRecentNode, setEdges, setNodes, setSelectedId]);
+  }, [catalog, messageApi, pushHistory, rememberRecentNode, setEdges, setNodes, setSelectedId, text]);
   const onConnectEnd = useCallback<OnConnectEnd>((event, state) => {
     if (state.isValid || state.toNode || !state.fromNode || !state.fromHandle) return;
     if (!(event.target as Element)?.closest('.react-flow__pane')) return;
@@ -387,7 +392,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     const right = Math.max(...targets.map((node) => node.position.x + sizeOf(node).width));
     const top = Math.min(...targets.map((node) => node.position.y));
     const bottom = Math.max(...targets.map((node) => node.position.y + sizeOf(node).height));
-    pushHistory('对齐节点');
+    pushHistory(text('对齐节点', 'Align nodes'));
     setNodes((current) => current.map((node) => {
       if (!ids.has(node.id)) return node;
       const { width, height } = sizeOf(node);
@@ -400,48 +405,48 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       else if (mode === 'bottom') position.y = bottom - height;
       return { ...node, position };
     }));
-  }, [pushHistory, setNodes]);
+  }, [pushHistory, setNodes, text]);
   // 走 refsRef 而不是闭包捕获 selectedId/messageApi：这两个函数此前是普通箭头函数，
   // 每次渲染都换引用，导致整个 hook 的返回值无法 memo（上游 EditorShell 的菜单/面板全部跟着重建）。
   const toggleBreakpoint = useCallback(() => {
     const { selectedId, messageApi, setNodes } = refsRef.current;
-    if (!selectedId) return messageApi.warning('先选择一个节点');
+    if (!selectedId) return messageApi.warning(text('先选择一个节点', 'Select a node first'));
     setNodes((current) => current.map((node) =>
       node.id === selectedId
         ? { ...node, data: { ...node.data, breakpoint: !node.data.breakpoint } }
         : node
     ));
-  }, []);
+  }, [text]);
   const updateNodeParameter = useCallback((nodeId: string, key: string, value: unknown) => {
     if (refsRef.current.canvasLockedRef?.current) return;
     const node = refsRef.current.nodesRef.current.find((item) => item.id === nodeId);
     if (!node || isCanvasAnnotation(node) || Object.is((node.data.parameters as Record<string, unknown> | undefined)?.[key], value)) return;
-    pushHistory('调整节点参数', `parameter:${nodeId}:${key}`);
+    pushHistory(text('调整节点参数', 'Adjust node parameter'), `parameter:${nodeId}:${key}`);
     setNodes((current) => current.map((item) => item.id === nodeId
       ? { ...item, data: { ...item.data, parameters: { ...((item.data.parameters ?? {}) as Record<string, unknown>), [key]: value } } }
       : item));
-  }, [pushHistory, setNodes]);
+  }, [pushHistory, setNodes, text]);
   const updateNodeParameters = useCallback((nodeId: string, patch: Record<string, unknown>) => {
     if (refsRef.current.canvasLockedRef?.current) return;
     const node = refsRef.current.nodesRef.current.find((item) => item.id === nodeId);
     if (!node || isCanvasAnnotation(node)) return;
     const current = (node.data.parameters ?? {}) as Record<string, unknown>;
     if (Object.entries(patch).every(([key, value]) => Object.is(current[key], value))) return;
-    pushHistory('套用场景预设', `preset:${nodeId}`);
+    pushHistory(text('套用场景预设', 'Apply scene preset'), `preset:${nodeId}`);
     setNodes((currentNodes) => currentNodes.map((item) => item.id === nodeId
       ? { ...item, data: { ...item.data, parameters: { ...((item.data.parameters ?? {}) as Record<string, unknown>), ...patch } } }
       : item));
-  }, [pushHistory, setNodes]);
+  }, [pushHistory, setNodes, text]);
   const updateCanvasAnnotation = useCallback((nodeId: string, patch: Record<string, unknown>) => {
     if (refsRef.current.canvasLockedRef?.current) return;
     const node = refsRef.current.nodesRef.current.find((item) => item.id === nodeId);
     if (!node || !isCanvasAnnotation(node)) return;
     const key = `annotation:${nodeId}:${Object.keys(patch).sort().join(',')}`;
-    pushHistory('编辑画布说明', key);
+    pushHistory(text('编辑画布说明', 'Edit canvas note'), key);
     setNodes((current) => current.map((item) => item.id === nodeId
       ? { ...item, data: { ...item.data, ...patch } }
       : item));
-  }, [pushHistory, setNodes]);
+  }, [pushHistory, setNodes, text]);
   const addCanvasNote = useCallback(() => {
     if (refsRef.current.canvasLockedRef?.current) return;
     const { flowAreaRef, screenToFlowPosition } = refsRef.current;
@@ -450,22 +455,22 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       ? screenToFlowPosition({ x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 })
       : { x: 120, y: 120 };
     const note = createCanvasNote(position);
-    pushHistory('添加画布便签');
+    pushHistory(text('添加画布便签', 'Add canvas note'));
     setNodes((current) => [...current.map((node) => ({ ...node, selected: false })), note]);
     setSelectedId(note.id);
-  }, [pushHistory, setNodes, setSelectedId]);
+  }, [pushHistory, setNodes, setSelectedId, text]);
   const createGroup = useCallback(() => {
     if (refsRef.current.canvasLockedRef?.current) return;
     const { nodes: committedNodes, selectedNodeIds } = committedSelection.current;
     const result = createCanvasGroup(committedNodes, selectedNodeIds);
     if (!result.groupId) {
-      messageApi.warning('先选择至少一个未分组的流程节点');
+      messageApi.warning(text('先选择至少一个未分组的流程节点', 'Select at least one ungrouped workflow node first'));
       return;
     }
-    pushHistory('创建画布分组');
+    pushHistory(text('创建画布分组', 'Create canvas group'));
     setNodes(result.nodes);
     setSelectedId(result.groupId);
-  }, [messageApi, pushHistory, setNodes, setSelectedId]);
+  }, [messageApi, pushHistory, setNodes, setSelectedId, text]);
   const copySelection = useCallback(() => {
     const { nodesRef, edgesRef, selectedRef, clipboardRef, pasteIndexRef } = refsRef.current;
     const ids = new Set(nodesRef.current.filter((node) => node.selected).map((node) => node.id));
@@ -487,9 +492,9 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       edges: edgesRef.current.filter((edge) => ids.has(edge.source) && ids.has(edge.target)).map((edge) => ({ ...edge }))
     };
     pasteIndexRef.current = 0;
-    void messageApi.success(`已复制 ${ids.size} 个节点`);
+    void messageApi.success(text(`已复制 ${ids.size} 个节点`, `Copied ${ids.size} node(s)`));
     return true;
-  }, [messageApi]);
+  }, [messageApi, text]);
   const selectAllNodes = useCallback(() => {
     const currentNodes = refsRef.current.nodesRef.current;
     if (currentNodes.length === 0) return false;
@@ -537,13 +542,13 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
         source: idMap.get(edge.source) ?? edge.source,
         target: idMap.get(edge.target) ?? edge.target
       }));
-    pushHistory('创建节点副本');
+    pushHistory(text('创建节点副本', 'Create node copies'));
     setNodes((current) => [...current.map((node) => (node.selected ? { ...node, selected: false } : node)), ...duplicatedNodes]);
     setEdges((current) => [...current, ...duplicatedEdges]);
     setSelectedId(duplicatedNodes[0].id);
-    void messageApi.success(`已复制 ${duplicatedNodes.length} 个节点`);
+    void messageApi.success(text(`已复制 ${duplicatedNodes.length} 个节点`, `Copied ${duplicatedNodes.length} node(s)`));
     return true;
-  }, [messageApi, pushHistory, setEdges, setNodes, setSelectedId]);
+  }, [messageApi, pushHistory, setEdges, setNodes, setSelectedId, text]);
   const autoLayout = useCallback(() => {
     if (refsRef.current.canvasLockedRef?.current) return;
     const { nodesRef, edgesRef, fitView: fitCanvas } = refsRef.current;
@@ -552,7 +557,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     const layoutNodeIds = new Set(layoutNodes.map((node) => node.id));
     const layoutEdges = edgesRef.current.filter((edge) => layoutNodeIds.has(edge.source) && layoutNodeIds.has(edge.target));
     const nextPositions = computeAutoLayoutPositions(layoutNodes, layoutEdges);
-    pushHistory('自动整理布局');
+    pushHistory(text('自动整理布局', 'Auto layout'));
     setNodes((current) => current.map((node) => {
       const position = nextPositions.get(node.id);
       return position ? { ...node, position } : node;
@@ -560,8 +565,8 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     if (fitCanvas) {
       window.setTimeout(() => { void fitCanvas({ padding: 0.16, duration: 200 }); }, 0);
     }
-    void messageApi.success('已自动整理画布布局');
-  }, [messageApi, pushHistory, setNodes]);
+    void messageApi.success(text('已自动整理画布布局', 'Canvas layout arranged automatically'));
+  }, [messageApi, pushHistory, setNodes, text]);
   const deleteElements = useCallback((nodeIds: string[], edgeIds: string[], bridge = false) => {
     if (refsRef.current.canvasLockedRef?.current) return;
     if (nodeIds.length === 0 && edgeIds.length === 0) return;
@@ -573,7 +578,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       const incoming = edgesRef.current.filter((edge) => edge.target === nodeId);
       const outgoing = edgesRef.current.filter((edge) => edge.source === nodeId);
       if (incoming.length !== 1 || outgoing.length !== 1) {
-        messageApi.warning('只能桥接恰有一条输入和一条输出连线的中间节点');
+        messageApi.warning(text('只能桥接恰有一条输入和一条输出连线的中间节点', 'Only middle nodes with exactly one incoming and one outgoing edge can be bridged'));
         return;
       }
       const upstream = incoming[0];
@@ -586,23 +591,23 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
       const verdict = graphConnectionVerdict(connection,
         (id) => nodesRef.current.find((node) => node.id === id), remainingEdges);
       if (!verdict.allowed) {
-        messageApi.warning(`无法安全桥接：${verdict.reason ?? '端口不兼容'}`);
+        messageApi.warning(text(`无法安全桥接：${verdict.reason ?? '端口不兼容'}`, `Cannot bridge safely: ${verdict.reason ?? 'incompatible ports'}`));
         return;
       }
       const sourcePort = getPorts(nodesRef.current.find((node) => node.id === connection.source), 'outputs')
         .find((port) => port.name === connection.sourceHandle);
       const kind = sourcePort?.dataType === 'Control' ? 'control' : 'data';
-      pushHistory('删除并桥接节点');
+      pushHistory(text('删除并桥接节点', 'Delete and bridge node'));
       setNodes((current) => current.filter((node) => node.id !== nodeId));
       setEdges((current) => [
         ...current.filter((edge) => edge.id !== upstream.id && edge.id !== downstream.id),
         { ...connection, id: crypto.randomUUID(), ...edgePresentation(kind) }
       ]);
       setSelectedId((current) => current === nodeId ? '' : current);
-      void messageApi.success('已删除节点并桥接前后连线');
+      void messageApi.success(text('已删除节点并桥接前后连线', 'Deleted the node and bridged its neighboring edges'));
       return;
     }
-    pushHistory(nodeIds.length > 0 && edgeIds.length > 0 ? '删除节点和连线' : nodeIds.length > 0 ? '删除节点' : '删除连线');
+    pushHistory(nodeIds.length > 0 && edgeIds.length > 0 ? text('删除节点和连线', 'Delete nodes and edges') : nodeIds.length > 0 ? text('删除节点', 'Delete nodes') : text('删除连线', 'Delete edges'));
     if (nodeIdSet.size > 0) {
       const currentNodes = refsRef.current.nodesRef.current;
       const deletingGroupIds = new Set(currentNodes.filter((node) => nodeIdSet.has(node.id) && isCanvasGroup(node)).map((node) => node.id));
@@ -623,11 +628,11 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     ));
     setSelectedId((current) => (current && nodeIdSet.has(current) ? '' : current));
     const deleted = [
-      nodeIds.length > 0 ? `${nodeIds.length} 个节点` : '',
-      edgeIds.length > 0 ? `${edgeIds.length} 条连线` : ''
-    ].filter(Boolean).join('和');
-    void messageApi.success(`已删除 ${deleted}`);
-  }, [messageApi, pushHistory, setEdges, setNodes, setSelectedId]);
+      nodeIds.length > 0 ? text(`${nodeIds.length} 个节点`, `${nodeIds.length} node(s)`) : '',
+      edgeIds.length > 0 ? text(`${edgeIds.length} 条连线`, `${edgeIds.length} edge(s)`) : ''
+    ].filter(Boolean).join(text('和', ' and '));
+    void messageApi.success(text(`已删除 ${deleted}`, `Deleted ${deleted}`));
+  }, [messageApi, pushHistory, setEdges, setNodes, setSelectedId, text]);
 
 
   const applyCalibrationParameters = useCallback((parameters: Record<string, unknown>) => {
@@ -635,7 +640,7 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
     const typeKey = String(selectedNode?.data.typeKey ?? '');
     const supported = ['calibration.planar', 'calibration.cameraIntrinsics', 'image.undistort', 'calibration.handEye2D', 'calibration.handEye3D'];
     if (!selectedId || !supported.includes(typeKey)) {
-      messageApi.warning('请先选择受支持的标定节点');
+      messageApi.warning(text('请先选择受支持的标定节点', 'Select a supported calibration node first'));
       return;
     }
     setNodes((current) => current.map((node) =>
@@ -643,8 +648,8 @@ export function useEditorGraphOperations(options: EditorGraphOptions) {
         ? { ...node, data: { ...node.data, parameters: { ...((node.data.parameters ?? {}) as Record<string, unknown>), ...parameters } } }
         : node
     ));
-    messageApi.success(`标定参数已写入节点（${typeKey}）`);
-  }, []);
+    messageApi.success(text(`标定参数已写入节点（${typeKey}）`, `Calibration parameters written to node (${typeKey})`));
+  }, [text]);
   const replaceNodes = useCallback((nodeIds: string[], targetType: string) => {
     if (refsRef.current.canvasLockedRef?.current) return false;
     const target = catalog.find((item) => item.type === targetType);

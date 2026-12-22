@@ -318,4 +318,27 @@ internal static class FrequencyFilterAlgorithms
         q0.CopyTo(tmp); q3.CopyTo(q0); tmp.CopyTo(q3);
         q1.CopyTo(tmp); q2.CopyTo(q1); tmp.CopyTo(q2);
     }
+
+    /// <summary>逐通道均值（频域滤波输出诊断）。</summary>
+    internal static double[] ChannelMeans(Mat source)
+    {
+        var means = new double[source.Channels()];
+        for (var index = 0; index < means.Length; index++)
+        {
+            using var channel = new Mat();
+            Cv2.ExtractChannel(source, channel, index);
+            means[index] = Cv2.Mean(channel).Val0;
+        }
+        return means;
+    }
+
+    /// <summary>16 位输出的 0 / 65535 饱和像素数（<=0 与 >=65535 判定）。</summary>
+    internal static (long Low, long High) CountUInt16Saturation(Mat image)
+    {
+        using var low = new Mat();
+        using var high = new Mat();
+        Cv2.Compare(image, Scalar.All(0), low, CmpTypes.LE);
+        Cv2.Compare(image, Scalar.All(65535), high, CmpTypes.GE);
+        return (Cv2.CountNonZero(low), Cv2.CountNonZero(high));
+    }
 }

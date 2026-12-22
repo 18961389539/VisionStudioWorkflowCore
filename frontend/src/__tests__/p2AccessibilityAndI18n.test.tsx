@@ -41,7 +41,7 @@ vi.mock('../editor/editorContexts', () => ({
     onConnectEnd: vi.fn(),
     setDragging: vi.fn(),
     pushHistory: vi.fn(),
-    history: { canUndo: false, canRedo: false },
+    history: { canUndo: false, canRedo: false, undoEntries: () => [], redoEntries: () => [] },
     undo: vi.fn(),
     redo: vi.fn(),
     addNode: vi.fn(),

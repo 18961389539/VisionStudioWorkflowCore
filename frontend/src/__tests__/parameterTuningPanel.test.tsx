@@ -115,6 +115,20 @@ describe('参数调优工作区', () => {
     expect(screen.getByText('验证启动未完成或结果未确认')).toBeInTheDocument();
   });
 
+  it('records each preview in parameter history and restores a previous parameter snapshot', async () => {
+    mount(); await flush();
+    fireEvent.click(runNode()); await flush();
+    expect(screen.getAllByTestId('tuning-history-item')).toHaveLength(1);
+    await editWidth(640);
+    fireEvent.click(runNode()); await flush();
+    const items = screen.getAllByTestId('tuning-history-item');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('width: 320 → 640');
+    const restore = screen.getAllByRole('button', { name: '恢复' });
+    fireEvent.click(restore[1]); await flush();
+    expect(width()).toHaveValue('320');
+  });
+
   it('参数或 ROI 编辑清除旧指标，并明确标出继续编辑用的旧图像背景', async () => {
     const { fetchMock } = mount(); await flush();
     fireEvent.click(runNode()); await flush();

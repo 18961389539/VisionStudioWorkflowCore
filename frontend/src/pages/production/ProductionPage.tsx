@@ -7,8 +7,10 @@ import { useI18n } from '../../i18n/provider';
 import { useProductionConsole } from './useProductionConsole';
 import {
   buildEquipmentRows,
+  isSnapshotStale,
   outcomeFromDisposition,
   overallEquipmentLevel,
+  traceForCurrentCycle,
   yieldPercent,
   type OperatorTraceSummary,
 } from './productionConsole';
@@ -51,7 +53,7 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   const { lang, dateLocale, localizeStatus } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
-  const { snapshot, error, lastUpdatedAt, refresh } = useProductionConsole(stationId);
+  const { snapshot, error, stale: networkStale, lastUpdatedAt, refresh } = useProductionConsole(stationId);
   const { busy, error: actionError, call } = useProductionActions(true, messageApi, refresh);
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -153,10 +155,14 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   }
 
   const state = status?.state ?? 'Stopped';
-  const currentOutcome = outcomeFromDisposition(status?.lastDisposition ?? snapshot.latestTrace?.disposition);
+  const cycle = snapshot.currentCycle ?? null;
+  const cycleTrace = traceForCurrentCycle(snapshot);
+  const currentDisposition = cycle?.disposition ?? status?.lastDisposition ?? snapshot.latestTrace?.disposition;
+  const currentOutcome = outcomeFromDisposition(currentDisposition);
   const yieldValue = status ? yieldPercent(status) : null;
+  const isStale = networkStale || isSnapshotStale(snapshot.capturedAt);
 
-  return <div className={'production-page' + (kiosk ? ' is-kiosk' : '')}>
+  return <div className={'production-page' + (kiosk ? ' is-kiosk' : '')} data-stale={isStale ? 'true' : undefined}>
     {contextHolder}
     <header className="production-topbar">
       <div className="production-topbar-title">
@@ -191,6 +197,12 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
           <Tag color={stateColor[state] ?? 'default'}>{localizeStatus(state) ?? state}</Tag>
         </div>
         <div className="production-status-item">
+          <span>{text('数据状态', 'Data')}</span>
+          <strong data-level={isStale ? 'Faulted' : 'Healthy'}>
+            {isStale ? text('已过期', 'Stale') : text('实时', 'Live')}
+          </strong>
+        </div>
+        <div className="production-status-item">
           <span>{text('最后更新', 'Updated')}</span>
           <strong>{lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '—'}</strong>
         </div>
@@ -217,9 +229,9 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
       </div>
     </header>
 
-    {error && <Alert type="warning" showIcon title={text('数据可能已过期', 'Data may be stale')}
-      description={text(`最后一次成功读取：${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '未知'}。${error}`,
-        `Last successful read: ${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? 'unknown'}. ${error}`)}
+    {isStale && <Alert type="error" showIcon title={text('数据已过期（网络中断或读取失败）', 'Data is stale (network interrupted or read failed)')}
+      description={text(`最后一次成功读取：${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '未知'}。${error ?? '快照可能已超过刷新时限。'}`,
+        `Last successful read: ${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? 'unknown'}. ${error ?? 'The snapshot may be older than the refresh window.'}`)}
       action={<Button size="small" onClick={() => void refresh()}>{text('刷新', 'Refresh')}</Button>} />}
     {actionError && <Alert type="error" showIcon title={text('操作未确认', 'Operation not confirmed')}
       description={actionError} />}
@@ -233,10 +245,10 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
 
     <main className="production-layout">
       <section className="production-column-main">
-        <InspectionImagePanel trace={snapshot.latestTrace} />
+        <InspectionImagePanel trace={cycleTrace} cycle={cycle} />
         <div className="production-split">
-          <InspectionResultPanel snapshot={snapshot} />
-          <MeasurementResultPanel trace={snapshot.latestTrace} />
+          <InspectionResultPanel snapshot={snapshot} cycle={cycle} />
+          <MeasurementResultPanel trace={cycleTrace} cycle={cycle} />
         </div>
       </section>
       <aside className="production-column-side">
@@ -249,7 +261,7 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
     <footer className="production-foot">
       <span>{text('本班次累计', 'Session total')} {status?.cycleCount.toLocaleString(dateLocale)} ·
         {text('良率', 'Yield')} {yieldValue === null ? '—' : `${yieldValue.toFixed(1)}%`} ·
-        {text('当前判定', 'Current result')} {localizeStatus(status?.lastDisposition) ?? '—'}</span>
+        {text('当前判定', 'Current result')} {localizeStatus(currentDisposition) ?? '—'}</span>
       <span>{text('生产任务由后端持续运行，关闭或刷新本页面不会停止生产。',
         'Production keeps running on the backend; closing or refreshing this page does not stop it.')}</span>
     </footer>

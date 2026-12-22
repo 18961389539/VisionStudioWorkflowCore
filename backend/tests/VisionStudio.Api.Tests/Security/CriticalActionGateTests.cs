@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using VisionStudio.Api.Security;
 
 namespace VisionStudio.Api.Tests.Security;
 
@@ -33,11 +35,12 @@ public sealed class CriticalActionGateTests
     [Fact]
     public async Task ConfirmGate_BlocksUntilExactPhraseIsEchoed()
     {
-        using var factory = new SecureVisionStudioApiFactory();
+        using var factory = new SecureVisionStudioApiFactory(enforceCriticalActions: true);
         using var admin = factory.CreateFreshClient();
         await BootstrapAdminAsync(admin);
-        await CreateUserAsync(admin, "vision1", "VisionEngineer");
-        using var vision = await LoginAsync(factory, "vision1", "Pass!23456x");
+        // 相机参数修改属设备配置域：细粒度权限模型下由 DeviceEngineer 持有 device-edit。
+        await CreateUserAsync(factory, "device1", "DeviceEngineer");
+        using var vision = await LoginAsync(factory, "device1", "Pass!23456x");
 
         const string body = """{"exposureUs":1000}""";
         using var noConfirm = new HttpRequestMessage(HttpMethod.Put, "/api/cameras/cam-1/settings")
@@ -70,11 +73,11 @@ public sealed class CriticalActionGateTests
     [Fact]
     public async Task ApproveGate_EnforcesTwoPersonRuleAndSingleUse()
     {
-        using var factory = new SecureVisionStudioApiFactory();
+        using var factory = new SecureVisionStudioApiFactory(enforceCriticalActions: true);
         using var admin = factory.CreateFreshClient();
         await BootstrapAdminAsync(admin);
-        await CreateUserAsync(admin, "process1", "ProcessEngineer");
-        await CreateUserAsync(admin, "approver1", "Administrator");
+        await CreateUserAsync(factory, "process1", "ProcessEngineer");
+        await CreateUserAsync(factory, "approver1", "Administrator");
         using var requester = await LoginAsync(factory, "process1", "Pass!23456x");
         using var approver = await LoginAsync(factory, "approver1", "Pass!23456x");
 
@@ -94,7 +97,11 @@ public sealed class CriticalActionGateTests
 
         // 另一名持能力者批准。
         var approve = await approver.PostAsJsonAsync($"/api/critical-actions/approvals/{approvalId}/approve", new { note = "checked" });
+        var approveBody = await approve.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, approve.StatusCode);
+        var decided = await approver.GetFromJsonAsync<JsonElement>($"/api/critical-actions/approvals/{approvalId}");
+        Assert.True(decided.GetProperty("status").GetString() == "Approved",
+            $"approveBody={approveBody}; get={decided.GetRawText()}");
 
         // 首次消费：闸门放行（响应由参数端点决定——幽灵工单通常 404，
         // 只要不再出现闸门的 202/409 即证明批准单被消费并放行）。
@@ -121,10 +128,10 @@ public sealed class CriticalActionGateTests
     [Fact]
     public async Task ApproveGate_BindsApprovalToExactPayload()
     {
-        using var factory = new SecureVisionStudioApiFactory();
+        using var factory = new SecureVisionStudioApiFactory(enforceCriticalActions: true);
         using var admin = factory.CreateFreshClient();
         await BootstrapAdminAsync(admin);
-        await CreateUserAsync(admin, "process2", "ProcessEngineer");
+        await CreateUserAsync(factory, "process2", "ProcessEngineer");
         using var requester = await LoginAsync(factory, "process2", "Pass!23456x");
 
         const string payload = """{"values":{"threshold":42}}""";
@@ -153,10 +160,10 @@ public sealed class CriticalActionGateTests
     [Fact]
     public async Task Auditor_ReadsAuditTrailButCannotMutate()
     {
-        using var factory = new SecureVisionStudioApiFactory();
+        using var factory = new SecureVisionStudioApiFactory(enforceCriticalActions: true);
         using var admin = factory.CreateFreshClient();
         await BootstrapAdminAsync(admin);
-        await CreateUserAsync(admin, "auditor1", "Auditor");
+        await CreateUserAsync(factory, "auditor1", "Auditor");
         using var auditor = await LoginAsync(factory, "auditor1", "Pass!23456x");
 
         Assert.Equal(HttpStatusCode.OK, (await auditor.GetAsync("/api/audit")).StatusCode);
@@ -174,10 +181,10 @@ public sealed class CriticalActionGateTests
     [Fact]
     public async Task Operator_CannotModifyCalibrationOrCameraSettings()
     {
-        using var factory = new SecureVisionStudioApiFactory();
+        using var factory = new SecureVisionStudioApiFactory(enforceCriticalActions: true);
         using var admin = factory.CreateFreshClient();
         await BootstrapAdminAsync(admin);
-        await CreateUserAsync(admin, "operator1", "Operator");
+        await CreateUserAsync(factory, "operator1", "Operator");
         using var op = await LoginAsync(factory, "operator1", "Pass!23456x");
 
         Assert.Equal(HttpStatusCode.Forbidden,
@@ -198,12 +205,13 @@ public sealed class CriticalActionGateTests
             (await client.PostAsJsonAsync("/api/auth/login", new { username = "admin", password = "AdminPass!234" })).StatusCode);
     }
 
-    private static async Task CreateUserAsync(HttpClient admin, string username, string role)
+    // 闸门开启时创建账号本身也受 security.config 二人审批保护，测试夹具直接通过存储创建；
+    // 这里只在准备操作者身份，审批流程本身由 ApproveGate_* 用例覆盖。
+    private static async Task CreateUserAsync(SecureVisionStudioApiFactory factory, string username, string role)
     {
-        var response = await admin.PostAsJsonAsync("/api/security/users",
-            new { username, displayName = username, role, password = "Pass!23456x" });
-        Assert.True(HttpStatusCode.OK == response.StatusCode,
-            $"创建用户 {username}({role}) 失败：{(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+        var store = factory.Services.GetRequiredService<SecurityStore>();
+        var user = await store.CreateUserAsync(new CreateSecurityUserRequest(username, username, role, "Pass!23456x"));
+        Assert.Equal(username, user.Username);
     }
 
     private static async Task<HttpClient> LoginAsync(SecureVisionStudioApiFactory factory, string username, string password)

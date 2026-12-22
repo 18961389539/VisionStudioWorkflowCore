@@ -126,6 +126,37 @@
   margin-top: 16px;
 }
 
+.metrology-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.metrology-chart-card {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--vs-bg-container, #fff);
+  border: 1px solid var(--vs-border, #e5e7eb);
+  border-radius: 8px;
+}
+
+.metrology-chart-card figcaption {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.metrology-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.metrology-chart-card small {
+  display: block;
+  margin-top: 4px;
+}
+
 @media (max-width: 760px) {
   .metrology-page { padding: 10px; }
   .metrology-header { flex-direction: column; }

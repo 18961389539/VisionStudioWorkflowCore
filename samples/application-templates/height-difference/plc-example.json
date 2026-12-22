@@ -1,0 +1,88 @@
+{
+  "templateId": "height-difference",
+  "title": "高度差测量 · PLC 通信示例",
+  "protocol": "Modbus TCP（示例；S7 / MC / EtherNet-IP 按现场设备模板替换）",
+  "plcModelExample": "西门子 S7-1200 或三菱 FX5U（示意，现场以实际 PLC 地址表为准）",
+  "triggerMode": "PLC 上升沿触发拍照 → 视觉运行模板 → 写回 ResultCode / 测量值 / 心跳",
+  "registerMap": [
+    {
+      "name": "Trigger",
+      "address": "40001 (HR0)",
+      "type": "uint16",
+      "direction": "PLC→Vision",
+      "description": "1=请求单次检测，视觉取图后由 PLC 清 0"
+    },
+    {
+      "name": "RecipeId",
+      "address": "40002 (HR1)",
+      "type": "uint16",
+      "direction": "PLC→Vision",
+      "description": "配方/工位号（多规格产线使用）"
+    },
+    {
+      "name": "Heartbeat",
+      "address": "40003 (HR2)",
+      "type": "uint16",
+      "direction": "Vision→PLC",
+      "description": "每次完成取反，PLC 超时未变化则报警"
+    },
+    {
+      "name": "ResultCode",
+      "address": "40010 (HR9)",
+      "type": "uint16",
+      "direction": "Vision→PLC",
+      "description": "0=NG, 1=OK"
+    },
+    {
+      "name": "MeasureValue1",
+      "address": "HR19",
+      "type": "float32",
+      "direction": "Vision→PLC",
+      "description": "上下表面投影高度差（像素）；3D 现场替换为毫米高度值。",
+      "unit": "px"
+    },
+    {
+      "name": "ErrorCode",
+      "address": "40030 (HR29)",
+      "type": "uint16",
+      "direction": "Vision→PLC",
+      "description": "0=无错误，1=取图超时，2=流程异常，3=通信异常"
+    }
+  ],
+  "handshake": [
+    "1. PLC 置 Trigger=1，并确认 Heartbeat 与上次记录不同（视觉在线）。",
+    "2. 视觉读取 Trigger 上升沿，执行 image.acquire 或离线 image.load 回放。",
+    "3. 视觉运行模板工作流，得到 result.disposition 与测量值。",
+    "4. 视觉写 ResultCode（1=OK，0=NG）与 MeasureValue1，再翻转 Heartbeat，最后清 Trigger。",
+    "5. PLC 收到 Heartbeat 变化后读取 ResultCode；NG 时执行剔除/报警联锁，禁止流入下工位。",
+    "6. 超过 500 ms 未收到 Heartbeat 变化，PLC 置通信超时报警并停止节拍。"
+  ],
+  "sampleCode": "// PLC 侧（结构化文本 ST 示意，寄存器地址按现场调整）\nCASE Step OF\n  0: IF Trigger = 1 AND Heartbeat <> LastHeartbeat THEN\n       Step := 1;\n     END_IF;\n  1: IF Heartbeat <> LastHeartbeat THEN\n       LastHeartbeat := Heartbeat;\n       IF ResultCode = 1 THEN OkCount := OkCount + 1; ELSE NgCount := NgCount + 1; Reject := TRUE; END_IF;\n       MeasureValue := MeasureValue1;\n       Trigger := 0;\n       Step := 0;\n     ELSIF CommTimeout THEN\n       ErrorCode := 3; Step := 99;\n     END_IF;\nEND_CASE;\n\n// 视觉侧（VisionStudio 工作流接线示意）\n// device.readTag(Trigger) → flow.if(rising edge) → 运行 height-difference 模板 → device.writeTag(ResultCode/MeasureValue1/Heartbeat)",
+  "visionWorkflowNodes": [
+    {
+      "type": "device.readTag",
+      "purpose": "读取 Trigger、RecipeId"
+    },
+    {
+      "type": "flow.if",
+      "purpose": "判断上升沿与配方切换"
+    },
+    {
+      "type": "image.acquire",
+      "purpose": "触发相机采集（离线验收时改为 image.load）"
+    },
+    {
+      "type": "模板工作流",
+      "purpose": "运行 height-difference 检测流程"
+    },
+    {
+      "type": "device.writeTag",
+      "purpose": "回写 ResultCode、MeasureValue1、Heartbeat"
+    }
+  ],
+  "safetyNotes": [
+    "示例地址为 Modbus 保持寄存器示意，落地前必须与 PLC 工程师核对字节序、浮点字序与地址偏移。",
+    "NG 联锁必须由 PLC 侧执行硬件剔除；视觉软件只负责给出判定，不直接控制气阀或机械手。",
+    "通信超时与连续 NG 停机阈值需在现场配置，并纳入首件确认与点检表。"
+  ]
+}

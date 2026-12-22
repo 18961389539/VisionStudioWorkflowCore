@@ -1,0 +1,206 @@
+{
+  "id": "hole-diameter",
+  "title": "孔径测量",
+  "priority": "P0",
+  "targetCustomer": "机加工检测设备厂家",
+  "industry": "机加工 / 零件检测",
+  "summary": "背光下提取圆形特征并测量外接宽高，用像素当量换算成孔径；正常件 80 px，异常件 96 px 超出公差窗口。",
+  "workflow": "hole-diameter-workflow.json",
+  "pixelScaleMm": 0.05,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "灰度阈值 80：背景 24，圆形目标 230。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "mode",
+      "value": "largest",
+      "unit": "",
+      "note": "largest 只取面积最大的目标。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "value": 1000,
+      "unit": "px²",
+      "note": "最小面积 1000 px，排除噪声。"
+    },
+    {
+      "nodeId": "range-width",
+      "name": "min",
+      "value": 75,
+      "unit": "px",
+      "note": "直径宽度下限 75 px（示例公差 ±6 px）。"
+    },
+    {
+      "nodeId": "range-width",
+      "name": "max",
+      "value": 87,
+      "unit": "px",
+      "note": "直径宽度上限 87 px。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "min",
+      "value": 75,
+      "unit": "px",
+      "note": "直径高度下限 75 px。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "max",
+      "value": 87,
+      "unit": "px",
+      "note": "直径高度上限 87 px。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "圆形目标直径约 80 px",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-width",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "range-height",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "圆形目标直径约 96 px，超出上限",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-width",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "稳定分割圆形",
+      "nodeId": "threshold",
+      "parameter": "threshold",
+      "goal": "让圆边缘不缺失、不粘连",
+      "range": "0–255",
+      "check": "观察阈值图圆形完整性",
+      "expected": "圆形边界连续"
+    },
+    {
+      "step": 2,
+      "title": "设定最小面积",
+      "nodeId": "blobs",
+      "parameter": "minArea",
+      "goal": "只保留待测孔",
+      "range": "100–10000 px²",
+      "check": "空图与单孔图对比 count",
+      "expected": "空图 0、单孔 1"
+    },
+    {
+      "step": 3,
+      "title": "标定像素当量",
+      "nodeId": "range-width",
+      "parameter": "min",
+      "goal": "把图纸公差换算成像素",
+      "range": "像素范围",
+      "check": "用标准件或量块复校 mm/px",
+      "expected": "标准件测量值落在窗口中心"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "孔径整体偏大/偏小",
+      "cause": "像素当量未按实际镜头工作距离标定",
+      "action": "用标准量块或已知孔径标准件重新标定 mm/px，再更新公差窗口"
+    },
+    {
+      "symptom": "圆边缘缺边导致宽度变小",
+      "cause": "阈值过高或打光不均",
+      "action": "降低阈值并检查光源均匀性；生产环境建议改用 measure.caliperCircle 做亚像素拟合"
+    },
+    {
+      "symptom": "污渍被当孔",
+      "cause": "minArea 太小或表面脏污反光",
+      "action": "清洁工件/吹气，并提高 minArea 或将 blobs.mode 设为 largest"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "孔径测量入门：阈值、斑点外接尺寸与像素当量",
+    "bilibiliTitle": "孔径测量入门：阈值、斑点外接尺寸与像素当量",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 300,
+    "audience": "机加工检测设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "目标",
+        "content": "展示 80 px 合格孔与 96 px 超差孔"
+      },
+      {
+        "startSeconds": 45,
+        "title": "流程",
+        "content": "读图 → 阈值 → 最大斑点 → 宽高窗口"
+      },
+      {
+        "startSeconds": 130,
+        "title": "像素当量",
+        "content": "用 0.05 mm/px 把像素换算成毫米"
+      },
+      {
+        "startSeconds": 220,
+        "title": "现场升级",
+        "content": "换用卡尺圆/圆拟合做亚像素测量"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> blobs[最大斑点]\n  blobs --> width[宽度窗口]\n  blobs --> height[高度窗口]\n  width --> judge[与]\n  height --> judge\n  judge --> result[OK/NG]"
+}

@@ -118,4 +118,83 @@ public sealed class DiagnosticNarrator(AiProviderRegistry providers)
         builder.AppendLine("> 本报告由本地规则引擎生成；AI 只负责解释，建议数值不随模型变化。");
         return builder.ToString().TrimEnd();
     }
+
+    /// <summary>通用节点诊断叙述：与圆拟合诊断共用同一模型边界（只解释结构化结果，不修改数值）。</summary>
+    public async Task<NodeDiagnosisNarrative> ComposeNodeAsync(
+        NodeDiagnosisResult result,
+        NodeDiagnosisContext context,
+        bool useAiNarrative,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(context);
+        var local = BuildLocalNodeNarrative(result);
+        var client = useAiNarrative ? _providers.NarrativeClient : null;
+        if (client is null)
+            return new NodeDiagnosisNarrative(local, "local-rules", AiUsed: false);
+
+        using var healthTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        healthTimeout.CancelAfter(TimeSpan.FromSeconds(2));
+        var health = await client.CheckHealthAsync(healthTimeout.Token).ConfigureAwait(false);
+        if (!health.Online)
+            return new NodeDiagnosisNarrative(local, "local-rules", AiUsed: false, health.Detail);
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            result.NodeId,
+            result.NodeType,
+            result.AdvisorId,
+            result.Family,
+            result.Severity,
+            result.Summary,
+            result.Findings,
+            result.Recommendations,
+            result.Evidence,
+            Metrics = context.Metrics,
+            Facts = context.Facts
+        }, JsonOptions);
+        var request = new AiCompletionRequest(
+            Purpose: "node-diagnostic-narrative",
+            SystemPrompt: SystemPrompt,
+            UserPrompt: "请根据以下节点诊断 JSON 生成简体中文诊断报告：问题原因、建议调整、回归验证三部分。"
+                + "禁止修改任何建议数值，禁止编造未提供的测量值。\n" + payload,
+            ContainsCustomerImage: false,
+            MaxOutputChars: 4000);
+        var completion = await client.CompleteAsync(request, cancellationToken).ConfigureAwait(false);
+        if (completion.Success && !string.IsNullOrWhiteSpace(completion.Text))
+            return new NodeDiagnosisNarrative(completion.Text.Trim(), client.Descriptor.Id, AiUsed: true);
+        return new NodeDiagnosisNarrative(local, "local-rules", AiUsed: false, completion.Error);
+    }
+
+    private static string BuildLocalNodeNarrative(NodeDiagnosisResult result)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine("## 诊断结论");
+        builder.AppendLine($"{result.Summary}（advisor={result.AdvisorId}, severity={result.Severity}）");
+        builder.AppendLine();
+        builder.AppendLine("## 主要原因");
+        foreach (var finding in result.Findings)
+            builder.AppendLine($"- [{finding.Severity}] {finding.Message}");
+        builder.AppendLine();
+        if (result.Recommendations.Count > 0)
+        {
+            builder.AppendLine("## 建议调整");
+            builder.AppendLine("| 参数 | 当前值 | 建议值 | 风险 | 说明 |");
+            builder.AppendLine("|---|---|---|---|---|");
+            foreach (var recommendation in result.Recommendations)
+                builder.AppendFormat("| {0} | {1} | {2} | {3} | {4} |\n",
+                    recommendation.Parameter, recommendation.CurrentValue, recommendation.RecommendedValue,
+                    recommendation.Risk, recommendation.Reason);
+            builder.AppendLine();
+        }
+        if (result.Evidence.Count > 0)
+        {
+            builder.AppendLine("## 观测证据");
+            foreach (var evidence in result.Evidence)
+                builder.AppendLine($"- {evidence}");
+            builder.AppendLine();
+        }
+        builder.AppendLine("> 本报告由本地规则引擎生成；AI 只负责解释，建议数值不随模型变化。");
+        return builder.ToString().TrimEnd();
+    }
 }

@@ -186,15 +186,15 @@ public sealed class HttpRequestNode(HttpClient? httpClient = null) : IVisionNode
                     var delay = Math.Max(retryDelayMs * (attempt + 1), retryAfterMs);
                     if (totalTimeoutMs > 0)
                     {
-                        var left = totalTimeoutMs - (int)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                        if (left <= 0)
+                        var left = totalTimeoutMs - System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        if (left <= 0 || delay >= left)
                         {
                             deadlineExceeded = true;
                             lastError = new TaskCanceledException(
                                 $"HTTP total deadline of {totalTimeoutMs} ms elapsed after attempt {attempts}; no new attempt was started.");
                             break;
                         }
-                        delay = Math.Min(delay, left);
+                        delay = Math.Min(delay, (int)left);
                     }
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
                 }

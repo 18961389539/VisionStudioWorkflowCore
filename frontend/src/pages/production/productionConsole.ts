@@ -36,6 +36,15 @@ export interface ProductionStationStatus {
   lastError?: string | null;
   productionLocked: boolean;
   recoveryAttempts?: number;
+  /** 运行状态里独立维护的连续计数（不受最近 50 条追溯窗口限制）。 */
+  consecutiveNgCount?: number;
+  maxConsecutiveNgCount?: number;
+  consecutiveErrorCount?: number;
+  lastOkAt?: string | null;
+  lastNgAt?: string | null;
+  consecutiveNgWarning?: boolean;
+  consecutiveNgStopRequested?: boolean;
+  consecutiveNgStopReason?: string | null;
 }
 
 export interface ProductionJobSummary {
@@ -101,6 +110,39 @@ export interface InferenceStatus {
   detail: string;
 }
 
+/** 统一检测周期快照：判定/测量/图像/追溯必须绑定同一 RunId 与 JobVersion。 */
+export interface OperatorCycleSnapshot {
+  runId: string;
+  cycleId: string;
+  productSn?: string | null;
+  stationId: string;
+  jobId?: string | null;
+  jobVersion?: number | null;
+  captureId?: string | null;
+  disposition: string;
+  executionStatus: string;
+  imageReference?: string | null;
+  imageReady: boolean;
+  imagePending: boolean;
+  timestamp: string;
+  measurementCount: number;
+  defectTypes: string[];
+  sessionId?: string | null;
+}
+
+export interface ConsecutiveDefectCount {
+  defectType: string;
+  count: number;
+}
+
+export interface NgRecoveryRecord {
+  previousConsecutiveNg: number;
+  lastNgRunId?: string | null;
+  recoveredByRunId?: string | null;
+  recoveredByDisposition?: string | null;
+  recoveredAt: string;
+}
+
 export interface OperatorConsoleSnapshot {
   status: ProductionStationStatus;
   job?: ProductionJobSummary | null;
@@ -113,6 +155,16 @@ export interface OperatorConsoleSnapshot {
   inference: InferenceStatus;
   consecutiveNg: number;
   capturedAt: string;
+  currentCycle?: OperatorCycleSnapshot | null;
+  maxConsecutiveNg?: number;
+  consecutiveError?: number;
+  lastOkAt?: string | null;
+  lastNgAt?: string | null;
+  consecutiveNgWarning?: boolean;
+  consecutiveNgStopRequested?: boolean;
+  consecutiveNgStopReason?: string | null;
+  consecutiveDefects?: ConsecutiveDefectCount[] | null;
+  lastNgRecovery?: NgRecoveryRecord | null;
 }
 
 export type InspectionOutcome = 'Pass' | 'Fail' | 'Uncertain' | 'Error' | 'Unknown';
@@ -148,6 +200,19 @@ export interface MeasurementRow {
   sampleCount: number | null;
   calibrationStatus: string | null;
   uncertainty: number | null;
+  /** 第 9 项统一测量可信度体系（measurement-trust-v1）；旧追溯记录可能没有这些字段。 */
+  decision: string | null;
+  isReliable: boolean | null;
+  conditionsMet: boolean | null;
+  requiresManualReview: boolean | null;
+  failureReason: string | null;
+  fitResidual: number | null;
+  inlierRatio: number | null;
+  edgeStrength: number | null;
+  coverage: number | null;
+  calibrationId: string | null;
+  calibrationVersion: string | null;
+  uncertaintyKind: string | null;
 }
 
 export type EquipmentCategory = 'Camera' | 'Plc' | 'Light' | 'Inference';
@@ -191,7 +256,34 @@ export function isOperatorConsoleSnapshot(value: unknown): value is OperatorCons
   if (!isObject(value.alarmSummary) || !isObject(value.inference)) return false;
   if (typeof value.inference.available !== 'boolean') return false;
   if (value.latestTrace != null && !isObject(value.latestTrace)) return false;
+  if (value.currentCycle != null) {
+    if (!isObject(value.currentCycle)) return false;
+    const cycle = value.currentCycle;
+    if (typeof cycle.runId !== 'string' || typeof cycle.stationId !== 'string'
+      || typeof cycle.disposition !== 'string' || typeof cycle.imagePending !== 'boolean') return false;
+  }
   return isFiniteNumber(value.consecutiveNg);
+}
+
+/**
+ * 只在追溯记录与当前周期 RunId 真正一致时才返回 trace。
+ * 新周期图片/追溯尚未准备好时返回 null（界面显示“当前图片加载中”），绝不拿上一条记录顶替。
+ */
+export function traceForCurrentCycle(
+  snapshot: Pick<OperatorConsoleSnapshot, 'currentCycle' | 'latestTrace'>,
+): OperatorTrace | null {
+  const cycle = snapshot.currentCycle;
+  if (cycle) {
+    return snapshot.latestTrace && snapshot.latestTrace.runId === cycle.runId ? snapshot.latestTrace : null;
+  }
+  return snapshot.latestTrace ?? null;
+}
+
+/** 快照是否过期（用于网络中断/长时间未刷新的显式过期状态）。 */
+export function isSnapshotStale(capturedAt: string | null | undefined, nowMs: number = Date.now(), maxAgeMs = 60_000): boolean {
+  if (!capturedAt) return true;
+  const parsed = Date.parse(capturedAt);
+  return !Number.isFinite(parsed) || nowMs - parsed > maxAgeMs;
 }
 
 /** OK/NG/REVIEW/ERROR 与操作员语义的稳定映射。 */
@@ -285,6 +377,8 @@ export function extractMeasurements(reports: readonly NodeRunReport[], limit = 1
       ?? (nominal !== null && tolerance !== null ? nominal + tolerance : null);
     const deviation = summaryNumber(summary, 'deviation')
       ?? (value !== null && nominal !== null ? value - nominal : null);
+    const residualRms = summaryNumber(summary, 'residualRms');
+    const coverageRatio = summaryNumber(summary, 'coverageRatio');
     rows.push({
       nodeId: report.nodeId,
       nodeType: report.nodeType,
@@ -299,13 +393,25 @@ export function extractMeasurements(reports: readonly NodeRunReport[], limit = 1
       found: summaryBoolean(summary, 'found'),
       qualityGrade: summaryText(summary, 'qualityGrade') || null,
       reasonCode: summaryText(summary, 'reasonCode') || null,
-      residualRms: summaryNumber(summary, 'residualRms'),
-      coverageRatio: summaryNumber(summary, 'coverageRatio'),
+      residualRms,
+      coverageRatio,
       qualityScore: summaryNumber(summary, 'qualityScore'),
       inlierCount: summaryNumber(summary, 'inlierCount'),
       sampleCount: summaryNumber(summary, 'sampleCount'),
       calibrationStatus: summaryText(summary, 'calibrationStatus') || null,
       uncertainty: summaryNumber(summary, 'uncertainty'),
+      decision: summaryText(summary, 'decision') || null,
+      isReliable: summaryBoolean(summary, 'isReliable'),
+      conditionsMet: summaryBoolean(summary, 'conditionsMet'),
+      requiresManualReview: summaryBoolean(summary, 'requiresManualReview'),
+      failureReason: summaryText(summary, 'failureReason') || null,
+      fitResidual: summaryNumber(summary, 'fitResidual') ?? residualRms,
+      inlierRatio: summaryNumber(summary, 'inlierRatio'),
+      edgeStrength: summaryNumber(summary, 'edgeStrength'),
+      coverage: summaryNumber(summary, 'coverage') ?? coverageRatio,
+      calibrationId: summaryText(summary, 'calibrationId') || null,
+      calibrationVersion: summaryText(summary, 'calibrationVersion') || null,
+      uncertaintyKind: summaryText(summary, 'uncertaintyKind') || null,
     });
     if (rows.length >= limit) break;
   }

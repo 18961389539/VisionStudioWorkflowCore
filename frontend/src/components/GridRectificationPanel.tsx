@@ -9,16 +9,6 @@ type Props = {
   onShowOutput?: () => void;
 };
 
-const ORDER_HINTS: Record<string, [string, string]> = {
-  ok: ['点序是行优先：每行从左到右，逐行向下。编号从 0 开始。', 'Order is row-major: left to right on each row, then downward. Indices start at 0.'],
-  'row-column-swapped': ['行列颠倒：把行数和列数对调后，点序才是从左到右、从上到下。不会自动对调。', 'Rows and columns look swapped. The list is left-to-right only after exchanging the counts. It is not reordered automatically.'],
-  'column-major': ['行列颠倒：点列更像列优先。请改成每行从左到右、逐行向下。', 'The list looks column-major. Enter it left to right on each row, then downward.'],
-  'row-reversed': ['行方向反了：每行应从左到右。', 'Each row runs backwards. Points in a row should go left to right.'],
-  'column-reversed': ['列方向反了：应从上到下逐行排列。', 'The row order runs bottom to top. Rows should go downward.'],
-  'both-axes-reversed': ['行和列的方向都反了。', 'Both the row direction and the column direction are reversed.'],
-  'not-monotonic': ['点序不是递增的行优先。请按原图上的编号核对。', 'The points are not in increasing row-major order. Check the indices on the source image.']
-};
-
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
@@ -34,9 +24,18 @@ function formatPx(value: number): string {
 export default function GridRectificationPanel({ parameters, summary, stale, onShowSource, onShowOutput }: Props) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const orderHints: Record<string, string> = {
+    ok: text('点序是行优先：每行从左到右，逐行向下。编号从 0 开始。', 'Order is row-major: left to right on each row, then downward. Indices start at 0.'),
+    'row-column-swapped': text('行列颠倒：把行数和列数对调后，点序才是从左到右、从上到下。不会自动对调。', 'Rows and columns look swapped. The list is left-to-right only after exchanging the counts. It is not reordered automatically.'),
+    'column-major': text('行列颠倒：点列更像列优先。请改成每行从左到右、逐行向下。', 'The list looks column-major. Enter it left to right on each row, then downward.'),
+    'row-reversed': text('行方向反了：每行应从左到右。', 'Each row runs backwards. Points in a row should go left to right.'),
+    'column-reversed': text('列方向反了：应从上到下逐行排列。', 'The row order runs bottom to top. Rows should go downward.'),
+    'both-axes-reversed': text('行和列的方向都反了。', 'Both the row direction and the column direction are reversed.'),
+    'not-monotonic': text('点序不是递增的行优先。请按原图上的编号核对。', 'The points are not in increasing row-major order. Check the indices on the source image.')
+  };
   const columns = finiteNumber(summary?.gridColumns) ?? finiteNumber(parameters.columns) ?? 4;
   const orderHint = typeof summary?.orderHint === 'string' ? summary.orderHint : undefined;
-  const hint = orderHint ? ORDER_HINTS[orderHint] : undefined;
+  const hint = orderHint ? orderHints[orderHint] : undefined;
   const spacing = finiteNumber(summary?.targetSpacing) ?? finiteNumber(parameters.spacing);
   const maxError = finiteNumber(summary?.maxPointError);
   const rmsError = finiteNumber(summary?.rmsPointError);
@@ -70,7 +69,7 @@ export default function GridRectificationPanel({ parameters, summary, stale, onS
     {hint && <Alert type={orderHint === 'ok' ? 'success' : 'warning'} showIcon style={{ marginBlock: 8 }}
       data-testid="grid-order-hint"
       title={text(orderHint === 'ok' ? '行优先顺序' : '行列顺序需要核对', orderHint === 'ok' ? 'Row-major order' : 'Check the row and column order')}
-      description={text(hint[0], hint[1])} />}
+      description={hint} />}
     {(duplicateCount > 0 || flippedCount > 0 || unevenCount > 0) && <Alert
       type={duplicateCount > 0 || flippedCount > 0 ? 'error' : 'warning'} showIcon style={{ marginBlock: 8 }}
       data-testid="grid-presolve-marks"

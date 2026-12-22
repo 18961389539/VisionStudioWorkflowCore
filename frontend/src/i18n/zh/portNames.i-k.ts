@@ -1,6 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesIK: Record<string, string> = {
   internalHoleCount: '内部孔洞数',
+  isReliable: '结果可信',
   keypointCount: '关键点总数',
   keypointsJson: '关键点 JSON',
  ignoredReplies: '忽略的应答数',

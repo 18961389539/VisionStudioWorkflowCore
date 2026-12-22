@@ -6,19 +6,12 @@ using VisionStudio.Engine.Nodes;
 
 namespace VisionStudio.Engine.Runtime;
 
-public enum VisionNodeRuntimeOutcome
-{
-    Executed,
-    Skipped,
-    HaltedBefore
-}
-
 /// <summary>
 /// Executes one visual node and owns the node-level semantics shared by both the
 /// Workflow Core step and the fused VisionPipelineExecutor: debug gating, reports,
 /// output/resource tracking, overlays and control-result side effects.
 /// </summary>
-public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
+public sealed partial class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
 {
     public async ValueTask<VisionNodeRuntimeOutcome> ExecuteAsync(
         VisionWorkflowData data,
@@ -135,7 +128,7 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
                 StartOffsetMs: observation.StartOffsetMs,
                 EndOffsetMs: observation.StartOffsetMs + elapsedMs), Sample());
 
-            data.AfterNode(node.Id);
+            if (data.DebugMode == DebugRunMode.Breakpoints) data.HaltOnNgSummary(node.Id, reportSummary); data.AfterNode(node.Id);
             return VisionNodeRuntimeOutcome.Executed;
         }
         catch (Exception ex)
@@ -865,17 +858,5 @@ public sealed class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             maxY = Math.Max(maxY, point.Y);
         }
         return double.IsFinite(minX) ? new RoiBoundsSnapshot(minX, minY, maxX, maxY) : null;
-    }
-
-    private static object?[] SampleRoiPoints(IReadOnlyList<VisionRoiPoint> points, int maximum)
-    {
-        if (points.Count == 0) return [];
-        var count = Math.Min(points.Count, maximum);
-        return Enumerable.Range(0, count).Select(index =>
-        {
-            var pointIndex = count == points.Count ? index : (int)Math.Round(index * (points.Count - 1d) / (count - 1));
-            var point = points[pointIndex];
-            return point is null ? null : (object)new { point.X, point.Y };
-        }).ToArray();
     }
 }

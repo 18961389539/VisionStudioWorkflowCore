@@ -1,0 +1,211 @@
+{
+  "id": "surface-scratch",
+  "title": "表面划痕检测",
+  "priority": "P1",
+  "targetCustomer": "金属加工厂家",
+  "industry": "金属加工 / 五金",
+  "summary": "先确认板材存在，再反相分割暗划痕；正常件 0 个暗缺陷，异常件检出 1 条划痕即 NG。",
+  "workflow": "surface-scratch-workflow.json",
+  "pixelScaleMm": 0.02,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "plate-threshold",
+      "name": "threshold",
+      "value": 150,
+      "unit": "gray",
+      "note": "板材阈值 150：背景约 120，板材约 200。"
+    },
+    {
+      "nodeId": "plate-blobs",
+      "name": "minArea",
+      "value": 1000,
+      "unit": "px²",
+      "note": "板材最小面积 1000 px。"
+    },
+    {
+      "nodeId": "defect-threshold",
+      "name": "threshold",
+      "value": 90,
+      "unit": "gray",
+      "note": "缺陷阈值 90；invert=true 只保留低于 90 的暗划痕。"
+    },
+    {
+      "nodeId": "defect-blobs",
+      "name": "minArea",
+      "value": 20,
+      "unit": "px²",
+      "note": "划痕最小面积 20 px，过滤单像素噪声。"
+    },
+    {
+      "nodeId": "range-plate",
+      "name": "min",
+      "value": 1,
+      "unit": "个",
+      "note": "板材数量下限 1。"
+    },
+    {
+      "nodeId": "range-defect",
+      "name": "min",
+      "value": 0,
+      "unit": "个",
+      "note": "缺陷数量下限 0。"
+    },
+    {
+      "nodeId": "range-defect",
+      "name": "max",
+      "value": 0,
+      "unit": "个",
+      "note": "缺陷数量上限 0，有任意暗缺陷即 NG。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "板材干净，无暗划痕",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "plate-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "defect-blobs",
+          "field": "count",
+          "equals": 0
+        },
+        {
+          "nodeId": "range-defect",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "板材上有 90×6 px 暗划痕",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "plate-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "defect-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-defect",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "确认板材分割",
+      "nodeId": "plate-threshold",
+      "parameter": "threshold",
+      "goal": "把板材与背景分开",
+      "range": "0–255",
+      "check": "观察 plate-blobs.count 与面积",
+      "expected": "正常板材 count=1"
+    },
+    {
+      "step": 2,
+      "title": "设置暗缺陷极性",
+      "nodeId": "defect-threshold",
+      "parameter": "threshold",
+      "goal": "只让划痕、凹坑等暗缺陷进入前景",
+      "range": "0–255",
+      "check": "观察缺陷图是否干净",
+      "expected": "干净件 defect-blobs.count=0"
+    },
+    {
+      "step": 3,
+      "title": "设定缺陷面积下限",
+      "nodeId": "defect-blobs",
+      "parameter": "minArea",
+      "goal": "过滤灰尘与噪点",
+      "range": "5–200 px²",
+      "check": "用脏污样件与真缺陷对比",
+      "expected": "脏污 0、划痕 >=1"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "整张图都被判缺陷",
+      "cause": "背景灰度低于 defect-threshold 且未用 ROI 限制",
+      "action": "确认背景灰度高于缺陷阈值，或给 defect-threshold 加板材内部 ROI"
+    },
+    {
+      "symptom": "细小划痕漏检",
+      "cause": "defect-threshold 过低或划痕对比度不足",
+      "action": "调整打光使划痕变暗；降低阈值并减小 minArea，但需用脏污样件确认不误报"
+    },
+    {
+      "symptom": "反光亮点被判缺陷",
+      "cause": "反相阈值只抓暗缺陷，亮点一般不会进入；若误报说明光源变化或阈值过高",
+      "action": "锁定光源亮度并定期用标准件点检"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "表面划痕检测：亮场反相分割与误报控制",
+    "bilibiliTitle": "表面划痕检测：亮场反相分割与误报控制",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 320,
+    "audience": "金属加工厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "效果",
+        "content": "干净件与划痕件对比"
+      },
+      {
+        "startSeconds": 45,
+        "title": "流程",
+        "content": "板材存在确认 + 反相暗缺陷分割"
+      },
+      {
+        "startSeconds": 170,
+        "title": "调参",
+        "content": "阈值、minArea 与脏污误报"
+      },
+      {
+        "startSeconds": 260,
+        "title": "现场",
+        "content": "光源一致性与点检"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> plateThr[板材阈值]\n  plateThr --> plate[板材数量=1]\n  load --> defectThr[缺陷反相阈值]\n  defectThr --> defect[缺陷数量=0]\n  plate --> judge[与]\n  defect --> judge\n  judge --> result[OK/NG]"
+}

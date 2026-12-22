@@ -1,0 +1,201 @@
+{
+  "id": "ocr-text",
+  "title": "OCR字符识别",
+  "priority": "P0",
+  "targetCustomer": "包装、追溯设备厂家",
+  "industry": "包装 / 追溯",
+  "summary": "识别标签字符并把结果写入日志；OCR 放在 flow.try 保护分支中，语言包未配置时走告警路径不停线，标签缺失时由前级判定 NG。",
+  "workflow": "ocr-text-workflow.json",
+  "pixelScaleMm": 0.04,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 100,
+      "unit": "gray",
+      "note": "标签块阈值 100。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "value": 5000,
+      "unit": "px²",
+      "note": "标签块最小面积 5000 px，忽略文字空洞。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min",
+      "value": 1,
+      "unit": "个",
+      "note": "标签数量下限 1。"
+    },
+    {
+      "nodeId": "ocr",
+      "name": "language",
+      "value": "eng",
+      "unit": "",
+      "note": "Tesseract 语言包，默认 eng；中文标签改 chi_sim+eng。"
+    },
+    {
+      "nodeId": "ocr",
+      "name": "psm",
+      "value": "singleline",
+      "unit": "",
+      "note": "singleline：单行批号；整版标签改 auto。"
+    },
+    {
+      "nodeId": "ocr",
+      "name": "minConfidence",
+      "value": 0,
+      "unit": "",
+      "note": "最低置信度过滤 0（关闭过滤，仅记录日志）。"
+    },
+    {
+      "nodeId": "guard",
+      "name": "failurePolicy",
+      "value": "route",
+      "unit": "",
+      "note": "route：OCR 失败进入错误分支记录日志，不中断产线。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "标签块存在，OCR 可识别或安全降级",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "视野内没有标签",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 0
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "分割标签区域",
+      "nodeId": "threshold",
+      "parameter": "threshold",
+      "goal": "让标签完整出现在阈值图",
+      "range": "0–255",
+      "check": "观察 blobs.count 与面积",
+      "expected": "正常标签 count=1"
+    },
+    {
+      "step": 2,
+      "title": "配置 OCR 语言包",
+      "nodeId": "ocr",
+      "parameter": "language",
+      "goal": "匹配现场字符集",
+      "range": "eng/chi_sim+eng",
+      "check": "配置 VISIONSTUDIO_TESSDATA 后运行",
+      "expected": "log-ok 输出识别文本"
+    },
+    {
+      "step": 3,
+      "title": "调整版面模式",
+      "nodeId": "ocr",
+      "parameter": "psm",
+      "goal": "单行批号与整版标签使用不同 psm",
+      "range": "singleline/auto/singleblock",
+      "check": "对比识别文本与置信度",
+      "expected": "关键字段稳定识别"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "OCR 日志提示未就绪",
+      "cause": "未设置 VISIONSTUDIO_TESSDATA 或节点 dataPath 为空",
+      "action": "安装 Tesseract 语言包并设置环境变量/节点 dataPath；模板默认走 flow.try 降级路径"
+    },
+    {
+      "symptom": "字符识别错位",
+      "cause": "字符太小、倾斜或对比度不足",
+      "action": "提高分辨率与对比度，调整 psm 与 whitelist，必要时改用 PP-OCR 插件"
+    },
+    {
+      "symptom": "标签存在仍判 NG",
+      "cause": "标签块被文字空洞切碎，blobs 数量不是 1",
+      "action": "降低 threshold 或适当增大 minArea；确认文字没有与标签边缘连通"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "OCR 字符识别落地：语言包、try 保护与日志追溯",
+    "bilibiliTitle": "OCR 字符识别落地：语言包、try 保护与日志追溯",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 360,
+    "audience": "包装、追溯设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "效果",
+        "content": "标签存在识别与缺失拦截"
+      },
+      {
+        "startSeconds": 50,
+        "title": "流程",
+        "content": "标签检测 + flow.try OCR 保护"
+      },
+      {
+        "startSeconds": 160,
+        "title": "语言包",
+        "content": "TESSDATA 配置与 psm 选择"
+      },
+      {
+        "startSeconds": 280,
+        "title": "排障",
+        "content": "常见误识别与降级策略"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> blobs[标签块]\n  blobs --> count[数量=1]\n  count --> guard[Try]\n  guard --> ocr[OCR]\n  guard --> logOk[记录文本]\n  guard --> logErr[记录降级]\n  ocr --> merge[汇合]\n  logOk --> merge\n  logErr --> merge\n  merge --> result[OK/NG]\n  count --> result"
+}

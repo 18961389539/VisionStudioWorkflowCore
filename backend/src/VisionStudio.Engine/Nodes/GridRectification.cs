@@ -425,6 +425,7 @@ internal sealed partial class InspectionRun
             }
             catch (JlOperatorException)
             {
+                // JLVision 原生网格求解不可用或失败时回退到下方双线性插值实现，保留可观测输出。
             }
         }
 

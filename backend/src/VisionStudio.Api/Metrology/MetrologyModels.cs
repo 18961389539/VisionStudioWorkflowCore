@@ -1,3 +1,5 @@
+using VisionStudio.Engine.Measurements;
+
 namespace VisionStudio.Api.Metrology;
 
 /// <summary>计量试验类型：覆盖需求 3.3 的一键测量能力验证清单。</summary>
@@ -67,7 +69,13 @@ public sealed record MetrologyEquipmentContext(
     string? AlgorithmVersion = null,
     string? SoftwareVersion = null);
 
-/// <summary>创建计量试验的请求。精度指标必须由客户公差/精度要求约定，服务端不设统一的 0.01 mm 承诺。</summary>
+/// <summary>
+/// 创建计量试验的请求。精度指标必须由客户公差/精度要求约定，服务端不设统一的 0.01 mm 承诺。
+/// <para>
+/// <see cref="Unit"/> 为可选测量单位（如 mm / µm / px），写入统计与报告；未提供时报告明确标注“未指定”。
+/// <see cref="PeriodOrder"/> 为稳定性/装夹分组的显式顺序（当样本没有 MeasuredAt 且分组键不是数值时的兜底）。
+/// </para>
+/// </summary>
 public sealed record MetrologyStudyRequest(
     string Name,
     MetrologyStudyType StudyType,
@@ -79,7 +87,9 @@ public sealed record MetrologyStudyRequest(
     double? UpperLimit = null,
     double? AccuracyRequirement = null,
     MetrologyEquipmentContext? Equipment = null,
-    string? Notes = null);
+    string? Notes = null,
+    string? Unit = null,
+    IReadOnlyList<string>? PeriodOrder = null);
 
 /// <summary>采集证据评估。Status：Proven / FixedImageOnly / Missing / Insufficient / Conflicted。</summary>
 public sealed record MetrologyEvidence(
@@ -89,7 +99,16 @@ public sealed record MetrologyEvidence(
     string Status,
     string Message);
 
-/// <summary>统计结果。所有字段命名保持英文 PascalCase，便于报表与 MES 直接映射。</summary>
+/// <summary>
+/// 统计结果。所有字段命名保持英文 PascalCase，便于报表与 MES 直接映射。
+/// <para>
+/// GR&amp;R 口径区分：<see cref="Grr"/>/<see cref="Reproducibility"/> 为 6σ 研究变差；
+/// <see cref="GrrStandardDeviation"/>/<see cref="RepeatabilityStdDev"/>/<see cref="ReproducibilityStdDev"/> 为 1σ 标准差；
+/// <see cref="ExpandedUncertainty"/> = <see cref="CoverageFactor"/> × 标准不确定度；
+/// <see cref="PercentGrr"/> 为研究变差占比（%Study Variation），<see cref="PercentTolerance"/> 为公差占比（6σ / Tolerance × 100）。
+/// <see cref="DistinctCategories"/> 为 ndc 分辨类别数，<see cref="MeasurementResolution"/>/<see cref="ResolutionVerdict"/> 为 10% 分辨率法则检查。
+/// </para>
+/// </summary>
 public sealed record MetrologyStatistics(
     int SampleCount,
     double Mean,
@@ -110,7 +129,64 @@ public sealed record MetrologyStatistics(
     double? Slope = null,
     double? RSquared = null,
     int? OutOfControlSubgroups = null,
-    string? Detail = null);
+    string? Detail = null,
+    string? Unit = null,
+    double? CoverageFactor = null,
+    double? GrrStandardDeviation = null,
+    double? ReproducibilityStdDev = null,
+    double? PercentEv = null,
+    double? PercentAv = null,
+    double? PercentPv = null,
+    double? MeasurementResolution = null,
+    bool? ResolutionAdequate = null,
+    string? ResolutionVerdict = null,
+    double? Intercept = null,
+    double? SlopeCiLow = null,
+    double? SlopeCiHigh = null,
+    double? SlopeStandardError = null,
+    double? ResidualStandardDeviation = null,
+    double? MaxAbsResidual = null,
+    double? MeanBias = null,
+    double? ReferenceRange = null,
+    int? DistinctReferences = null,
+    int? MissingReferenceSamples = null,
+    int? MinReplicatesPerReference = null,
+    IReadOnlyList<LinearityReferenceSummary>? LinearityReferences = null,
+    string? OrderingBasis = null,
+    IReadOnlyList<string>? PeriodOrder = null,
+    IReadOnlyList<MetrologyChart>? Charts = null);
+
+/// <summary>图表数据点。X 为数值轴（柱状图/直方图用序号或区间中心），Label 为分类/时间标签。</summary>
+public sealed record MetrologyChartPoint(
+    double X,
+    double Y,
+    string? Label = null,
+    double? Y2 = null,
+    double? Lower = null,
+    double? Upper = null);
+
+/// <summary>图表数据系列。Style：line=折线，points=散点，null=按图表类型默认。</summary>
+public sealed record MetrologyChartSeries(
+    string Name,
+    IReadOnlyList<MetrologyChartPoint> Points,
+    string? Style = null);
+
+/// <summary>图表参考线（控制限/中心线/零偏倚/阈值等）。Axis 默认 y。</summary>
+public sealed record MetrologyChartReferenceLine(string Name, double Value, string Axis = "y");
+
+/// <summary>
+/// 可视化分析图表（由后端根据原始样本与统计结果统一生成，界面、Excel、PDF 共用，避免三处口径不一致）。
+/// Kind：histogram（直方图）/ bar（柱状图，可带 Lower/Upper 误差条）/ line（折线/控制图）/ scatter（散点+拟合线）。
+/// </summary>
+public sealed record MetrologyChart(
+    string Key,
+    string Title,
+    string Kind,
+    string? XLabel = null,
+    string? YLabel = null,
+    IReadOnlyList<MetrologyChartSeries>? Series = null,
+    IReadOnlyList<MetrologyChartReferenceLine>? ReferenceLines = null,
+    string? Summary = null);
 
 /// <summary>一次计量试验的完整记录（含样本与上下文，可直接重算与审计）。</summary>
 public sealed record MetrologyStudy(

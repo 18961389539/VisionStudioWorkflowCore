@@ -422,12 +422,14 @@ public static class VisionStudioServiceRegistration
         services.AddSingleton<DeviceManager>();
         services.AddSingleton<FileDeviceResultSequenceStore>();
         services.AddSingleton<IDeviceResultSequenceStore>(sp => sp.GetRequiredService<FileDeviceResultSequenceStore>());
+        services.AddSingleton<StationHandshakeService>();
 
         services.AddSingleton<IAssetHealthProvider, CameraAssetHealthProvider>();
         services.AddSingleton<IAssetHealthProvider, DeviceAssetHealthProvider>();
         services.AddSingleton<IAssetHealthProvider, RobotAssetHealthProvider>();
         services.AddSingleton<DiagnosticsCenterService>();
         services.AddSingleton<DiagnosticBundleService>();
+        services.AddSingleton<FieldDiagnosticPackageService>();
         services.AddSingleton(_ => new DeviceProfileStore(Path.Combine(dataRoot, "devices")));
 
         var tcpSimulatorPort = configuration.GetValue("RobotTcpSimulator:Port", 40501);
@@ -654,8 +656,13 @@ public static class VisionStudioServiceRegistration
         services.AddSingleton(_ => new AiSuggestionStore(
             Path.Combine(dataRoot, "ai", "suggestions.json"), maxRecords));
         services.AddSingleton<DiagnosticNarrator>();
+        services.AddSingleton(_ => new NodeTuningAdvisorRegistry());
         services.AddSingleton<NaturalLanguageWorkflowBuilder>();
         services.AddSingleton<VisionStudio.Api.AI.AiAssistantService>();
+        services.AddSingleton(_ => new VisionStudio.Optimization.OptimizationHistoryStore(
+            Path.Combine(dataRoot, "optimization"),
+            configuration.GetValue("Ai:Optimization:MaxSessionRecords", 200)));
+        services.AddSingleton<OptimizationSessionService>();
         return services;
     }
 

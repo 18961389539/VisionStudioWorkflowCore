@@ -4,6 +4,7 @@ export const portNamesQR: Record<string, string> = {
   roiCoordinateSystem: 'ROI 坐标系',
 
   regionObjectCount: '区域对象数',
+  requiresManualReview: '需人工复核',
   ruleVersion: '过滤规则版本',
   ruleResultsJson: '筛选规则结果 JSON',
   qualitiesJson: '逐区域质量 JSON',

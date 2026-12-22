@@ -60,6 +60,8 @@ function HostView({ view, stationId, kiosk }: { view: string | null; stationId?:
 }
 
 export default function App() {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const query = new URLSearchParams(window.location.search);
   const view = query.get('view');
   if (view === 'production') return <ErrorBoundary variant="panel" scope="Production">
@@ -68,10 +70,10 @@ export default function App() {
         kiosk={['1', 'true'].includes(query.get('kiosk') ?? '')} />
     </Suspense>
   </ErrorBoundary>;
-  if (view === 'spc') return <ErrorBoundary variant="panel" scope="SPC 看板">
+  if (view === 'spc') return <ErrorBoundary variant="panel" scope={text('SPC 看板', 'SPC dashboard')}>
     <Suspense fallback={<LoadingView />}><SpcDashboard open onClose={() => undefined} embedded /></Suspense>
   </ErrorBoundary>;
-  if (view === 'metrology') return <ErrorBoundary variant="panel" scope="计量中心">
+  if (view === 'metrology') return <ErrorBoundary variant="panel" scope={text('计量中心', 'Metrology')}>
     <Suspense fallback={<LoadingView />}><MetrologyPage /></Suspense>
   </ErrorBoundary>;
   return <HostView view={view} stationId={view === 'operator' ? query.get('stationId') ?? undefined : undefined}

@@ -220,8 +220,7 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
             EnsurePixelBudget(frame.Cols, frame.Rows, maxPixels, fullPath);
             if (colorModeText == "gray")
             {
-                mat = new Mat();
-                Cv2.CvtColor(frame, mat, ColorConversionCodes.BGR2GRAY);
+                mat = ImageIoNodeAlgorithms.GrayFromBgr(frame);
             }
             else
             {
@@ -260,8 +259,7 @@ public sealed class ImageLoadNode(IReplayInputResolver? replayInput = null) : IV
                 : Cv2.ImDecode(bytes, decodeMode);
             if (extension == ".dng" && !mat.Empty() && colorModeText == "gray")
             {
-                var gray = new Mat();
-                Cv2.CvtColor(mat, gray, ColorConversionCodes.BGR2GRAY);
+                var gray = ImageIoNodeAlgorithms.GrayFromBgr(mat);
                 mat.Dispose();
                 mat = gray;
             }

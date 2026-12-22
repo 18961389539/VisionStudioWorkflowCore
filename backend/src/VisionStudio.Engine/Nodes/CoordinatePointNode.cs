@@ -27,7 +27,9 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
     private ValueTask<NodeExecutorResult> ExecuteCore(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var sourceMode = node.GetString("sourceMode", "manual").Trim().ToLowerInvariant() switch
+        // 所有参数经统一解析器读取：显式值优先，缺省值只来自目录 schema（不再在节点执行器里写字面量 fallback）。
+        var parameters = NodeParameterResolver.For(Type, node);
+        var sourceMode = parameters.String("sourceMode").Trim().ToLowerInvariant() switch
         {
             "manual" => "manual",
             "detection" => "detection",
@@ -36,29 +38,29 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
             "points" => "points",
             _ => throw new InvalidOperationException("coordinate.point sourceMode must be manual, detection, contour, region or points.")
         };
-        var spaceParam = node.GetString("coordinateSpace", "auto").Trim().ToLowerInvariant();
+        var spaceParam = parameters.String("coordinateSpace").Trim().ToLowerInvariant();
         if (spaceParam is not ("auto" or "pixel" or "physical"))
             throw new InvalidOperationException("coordinate.point coordinateSpace must be auto, pixel or physical.");
-        var explicitValid = ReadExplicitValid(context, node);
-        var explicitConfidence = ReadConfidence(context, node);
+        var explicitValid = ReadExplicitValid(context, parameters);
+        var explicitConfidence = ReadConfidence(context, parameters);
         var explicitLabel = context.TryGetValue("label", out var labelValue)
             ? labelValue.Require<string>("label").Trim()
-            : node.GetString("label", "").Trim();
-        var minX = CoordinateValidation.RequireFinite(node.GetDouble("minX", -1e9), "minX");
-        var maxX = CoordinateValidation.RequireFinite(node.GetDouble("maxX", 1e9), "maxX");
-        var minY = CoordinateValidation.RequireFinite(node.GetDouble("minY", -1e9), "minY");
-        var maxY = CoordinateValidation.RequireFinite(node.GetDouble("maxY", 1e9), "maxY");
+            : parameters.String("label").Trim();
+        var minX = CoordinateValidation.RequireFinite(parameters.Double("minX"), "minX");
+        var maxX = CoordinateValidation.RequireFinite(parameters.Double("maxX"), "maxX");
+        var minY = CoordinateValidation.RequireFinite(parameters.Double("minY"), "minY");
+        var maxY = CoordinateValidation.RequireFinite(parameters.Double("maxY"), "maxY");
         if (minX > maxX || minY > maxY)
             throw new InvalidOperationException("coordinate.point minX/minY must be <= maxX/maxY (range must be ordered).");
 
         if (sourceMode == "points")
-            return ValueTask.FromResult(ExecuteBatchPoints(context, node, spaceParam, explicitValid, explicitConfidence, explicitLabel, minX, maxX, minY, maxY, cancellationToken));
+            return ValueTask.FromResult(ExecuteBatchPoints(context, node, parameters, spaceParam, explicitValid, explicitConfidence, explicitLabel, minX, maxX, minY, maxY, cancellationToken));
 
         ResolvedPoint resolved;
         if (sourceMode == "manual")
         {
             RejectExtraInputs(context, "manual", "points", "detections", "contour", "region", "labels");
-            var literal = CoordinateLiteral.Point(context, node, 20, 10, "Workpiece", allowPixel: true);
+            var literal = CoordinateLiteral.Point(context, node, allowPixel: true);
             var space = ResolveManualSpace(spaceParam, literal.Unit);
             resolved = new ResolvedPoint(literal.X, literal.Y, literal.Frame, literal.Unit, explicitValid ?? true, explicitConfidence,
                 explicitLabel, space, "manual");
@@ -66,23 +68,23 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         else if (sourceMode == "detection")
         {
             RejectExtraInputs(context, "detection", "x", "y", "points", "contour", "region", "labels");
-            resolved = ResolveDetection(context, node, spaceParam, explicitValid, explicitConfidence, explicitLabel);
+            resolved = ResolveDetection(context, parameters, spaceParam, explicitValid, explicitConfidence, explicitLabel);
         }
         else if (sourceMode == "contour")
         {
             RejectExtraInputs(context, "contour", "x", "y", "points", "detections", "region", "labels");
-            resolved = ResolveContour(context, node, spaceParam, explicitValid, explicitConfidence, explicitLabel);
+            resolved = ResolveContour(context, parameters, spaceParam, explicitValid, explicitConfidence, explicitLabel);
         }
         else
         {
             RejectExtraInputs(context, "region", "x", "y", "points", "detections", "contour", "labels");
-            resolved = ResolveRegion(context, node, spaceParam, explicitValid, explicitConfidence, explicitLabel);
+            resolved = ResolveRegion(context, parameters, spaceParam, explicitValid, explicitConfidence, explicitLabel);
         }
 
         CheckRange(resolved.X, resolved.Y, sourceMode, minX, maxX, minY, maxY);
         EnsureOriginConfirmed(resolved.X, resolved.Y, sourceMode, explicitValid is not null);
         var frameValidation = CoordinateLiteral.FrameValidationState(context, resolved.Frame);
-        if (frameValidation == "unverified" && node.GetBool("requireVerifiedFrame", false))
+        if (frameValidation == "unverified" && parameters.Bool("requireVerifiedFrame"))
             throw new InvalidOperationException(
                 $"coordinate.point frame '{resolved.Frame}' is unverified because no frame tree is connected; connect a tree or disable requireVerifiedFrame.");
         var metadata = CoordinateLiteral.ReadMetadata(node, resolved.Frame, resolved.Unit, Type, resolved.Valid, resolved.Confidence);
@@ -133,7 +135,7 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         return ValueTask.FromResult(CoordinateNodeDiagnostics.Finish(Type, new NodeExecutorResult(outputs, summary), envelope));
     }
 
-    private NodeExecutorResult ExecuteBatchPoints(NodeExecutionContext context, NodeDefinition node, string spaceParam,
+    private NodeExecutorResult ExecuteBatchPoints(NodeExecutionContext context, NodeDefinition node, NodeParameterReader parameters, string spaceParam,
         bool? explicitValid, double? explicitConfidence, string label, double minX, double maxX, double minY, double maxY, CancellationToken cancellationToken)
     {
         RejectExtraInputs(context, "points", "x", "y", "detections", "contour", "region");
@@ -144,16 +146,16 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         string frame, unit;
         if (spaceParam == "pixel")
         {
-            if (HasExplicitParameter(node, "unit") && !node.GetString("unit", "").Trim().Equals("px", StringComparison.OrdinalIgnoreCase))
-                throw SpaceMismatch($"sourceMode=points with coordinateSpace=pixel requires unit='px', but unit parameter is '{node.GetString("unit", "")}'.");
-            frame = CoordinateValidation.RequireFrame(node.GetString("frame", "ImagePixel"), "frame");
-            RejectPhysicalFrameForPixels(frame);
+            var explicitUnit = parameters.ExplicitString("unit");
+            if (explicitUnit is not null && !explicitUnit.Trim().Equals("px", StringComparison.OrdinalIgnoreCase))
+                throw SpaceMismatch($"sourceMode=points with coordinateSpace=pixel requires unit='px', but unit parameter is '{explicitUnit}'.");
+            frame = ResolvePixelFrame(parameters, null);
             unit = "px";
         }
         else
         {
-            frame = CoordinateValidation.RequireFrame(node.GetString("frame", "Workpiece"), "frame");
-            unit = CoordinateValidation.RequireUnit(node.GetString("unit", "mm"), "unit", "mm", "cm", "m");
+            frame = CoordinateValidation.RequireFrame(parameters.String("frame"), "frame");
+            unit = CoordinateValidation.RequireUnit(parameters.Unit(), "unit", "mm", "cm", "m");
         }
         CoordinateValidation.RequireFrameAndUnitConsistent(frame, unit, Type);
         CoordinateLiteral.ValidateFrameInTree(context, frame, Type);
@@ -165,7 +167,7 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
             throw new InvalidOperationException($"coordinate.point labelCountMismatch: labels count {labels.Count} differs from points count {points.Count}.");
         var metadata = CoordinateLiteral.ReadMetadata(node, frame, unit, Type, validOverride: true, explicitConfidence);
         var frameValidation = CoordinateLiteral.FrameValidationState(context, frame);
-        if (frameValidation == "unverified" && node.GetBool("requireVerifiedFrame", false))
+        if (frameValidation == "unverified" && parameters.Bool("requireVerifiedFrame"))
             throw new InvalidOperationException(
                 $"coordinate.point frame '{frame}' is unverified because no frame tree is connected; connect a tree or disable requireVerifiedFrame.");
         var sigmas = metadata.Uncertainty;
@@ -231,20 +233,20 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         return CoordinateNodeDiagnostics.Finish(Type, new NodeExecutorResult(outputs, summary), envelope);
     }
 
-    private ResolvedPoint ResolveDetection(NodeExecutionContext context, NodeDefinition node, string spaceParam,
+    private ResolvedPoint ResolveDetection(NodeExecutionContext context, NodeParameterReader parameters, string spaceParam,
         bool? explicitValid, double? explicitConfidence, string label)
     {
         if (!context.TryGetValue("detections", out var detectionsValue))
             throw new InvalidOperationException("coordinate.point.missingInput: sourceMode=detection requires the detections input (DetectionList).");
-        RequirePixelSourceMode(node, spaceParam, "detection");
+        RequirePixelSourceMode(parameters, spaceParam, "detection");
         var detections = detectionsValue.Require<IReadOnlyList<VisionDetection>>("detections");
-        var index = ReadIndex(node, "detectionIndex", 0);
+        var index = ReadIndex(parameters, "detectionIndex", 0);
         if (index >= detections.Count)
             throw new InvalidOperationException($"coordinate.point.detectionIndex {index} is out of range (0..{detections.Count - 1}); detections count={detections.Count}.");
         var detection = detections[index];
         CoordinateValidation.RequireFinite(detection.X, "detections[index].x");
         CoordinateValidation.RequireFinite(detection.Y, "detections[index].y");
-        var frame = ResolvePixelFrame(node, detection.CoordinateFrame);
+        var frame = ResolvePixelFrame(parameters, detection.CoordinateFrame);
         // 像素来源恒产出 unit=px；拒绝把已知机器人/机械帧错误地配成像素坐标（如 RobotBase+px）。
         CoordinateValidation.RequireFrameAndUnitConsistent(frame, "px", Type);
         var confidence = explicitConfidence ?? (detection.Confidence is { } c && c > 0 && c <= 1 ? c : null);
@@ -253,14 +255,14 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         return new ResolvedPoint(detection.X, detection.Y, frame, "px", valid, confidence, resolvedLabel, "pixel", "detection");
     }
 
-    private ResolvedPoint ResolveContour(NodeExecutionContext context, NodeDefinition node, string spaceParam,
+    private ResolvedPoint ResolveContour(NodeExecutionContext context, NodeParameterReader parameters, string spaceParam,
         bool? explicitValid, double? explicitConfidence, string label)
     {
         if (!context.TryGetValue("contour", out var contourValue))
             throw new InvalidOperationException("coordinate.point.missingInput: sourceMode=contour requires the contour input (Contour list).");
-        RequirePixelSourceMode(node, spaceParam, "contour");
+        RequirePixelSourceMode(parameters, spaceParam, "contour");
         var contours = contourValue.Require<IReadOnlyList<VisionContour>>("contour");
-        var index = ReadIndex(node, "contourIndex", 0);
+        var index = ReadIndex(parameters, "contourIndex", 0);
         if (index >= contours.Count)
             throw new InvalidOperationException($"coordinate.point.contourIndex {index} is out of range (0..{contours.Count - 1}); contour count={contours.Count}.");
         var contour = contours[index];
@@ -270,7 +272,7 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         if (unit.Length == 0) unit = "px";
         if (unit != "px")
             throw SpaceMismatch($"sourceMode=contour produces pixel coordinates; contour unit is '{contour.Unit}' (expected 'px').");
-        var frame = ResolvePixelFrame(node, contour.CoordinateFrame);
+        var frame = ResolvePixelFrame(parameters, contour.CoordinateFrame);
         // 像素来源恒产出 unit=px；拒绝把已知机器人/机械帧错误地配成像素坐标（如 RobotBase+px）。
         CoordinateValidation.RequireFrameAndUnitConsistent(frame, "px", Type);
         var center = PolygonCentroid(contour.Points, index);
@@ -279,18 +281,18 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         return new ResolvedPoint(center.X, center.Y, frame, "px", valid, confidence, label, "pixel", "contour");
     }
 
-    private ResolvedPoint ResolveRegion(NodeExecutionContext context, NodeDefinition node, string spaceParam,
+    private ResolvedPoint ResolveRegion(NodeExecutionContext context, NodeParameterReader parameters, string spaceParam,
         bool? explicitValid, double? explicitConfidence, string label)
     {
         if (!context.TryGetValue("region", out var regionValue))
             throw new InvalidOperationException("coordinate.point.missingInput: sourceMode=region requires the region input (Region).");
-        RequirePixelSourceMode(node, spaceParam, "region");
+        RequirePixelSourceMode(parameters, spaceParam, "region");
         var region = regionValue.Require<VisionRegion>("region");
         if (!string.Equals(region.CoordinateSystem, VisionRegion.ImagePixelCenterContract, StringComparison.Ordinal))
             throw SpaceMismatch($"sourceMode=region requires region coordinate system '{VisionRegion.ImagePixelCenterContract}', got '{region.CoordinateSystem}'.");
         if (region.Components.Count == 0)
             throw new InvalidOperationException("coordinate.point.missingInput: region has no components to compute a center from.");
-        var index = ReadIndex(node, "regionIndex", -1);
+        var index = ReadIndex(parameters, "regionIndex", -1);
         if (index >= region.Components.Count)
             throw new InvalidOperationException($"coordinate.point.regionIndex {index} is out of range (-1..{region.Components.Count - 1}); component count={region.Components.Count}.");
         double area = 0, sumX = 0, sumY = 0;
@@ -310,26 +312,30 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         var cx = sumX / area; var cy = sumY / area;
         if (!double.IsFinite(cx) || !double.IsFinite(cy))
             throw new InvalidOperationException("coordinate.point region centroid is non-finite.");
-        var frame = ResolvePixelFrame(node, null);
+        var frame = ResolvePixelFrame(parameters, null);
         // 像素来源恒产出 unit=px；拒绝把已知机器人/机械帧错误地配成像素坐标（如 RobotBase+px）。
         CoordinateValidation.RequireFrameAndUnitConsistent(frame, "px", Type);
         return new ResolvedPoint(cx, cy, frame, "px", explicitValid ?? true, explicitConfidence, label, "pixel", "region");
     }
 
-    private static void RequirePixelSourceMode(NodeDefinition node, string spaceParam, string sourceMode)
+    private static void RequirePixelSourceMode(NodeParameterReader parameters, string spaceParam, string sourceMode)
     {
         if (spaceParam == "physical")
             throw SpaceMismatch($"sourceMode={sourceMode} produces image pixel coordinates; coordinateSpace=physical conflicts with it.");
-        if (HasExplicitParameter(node, "unit") && !node.GetString("unit", "").Trim().Equals("px", StringComparison.OrdinalIgnoreCase))
-            throw SpaceMismatch($"sourceMode={sourceMode} produces pixel coordinates (unit='px'); explicit unit parameter '{node.GetString("unit", "")}' conflicts with it.");
+        if (!parameters.HasExplicit("unit")) return;
+        var explicitUnit = parameters.ExplicitString("unit") ?? "";
+        if (!explicitUnit.Trim().Equals("px", StringComparison.OrdinalIgnoreCase))
+            throw SpaceMismatch($"sourceMode={sourceMode} produces pixel coordinates (unit='px'); explicit unit parameter '{explicitUnit}' conflicts with it.");
     }
 
-    private static string ResolvePixelFrame(NodeDefinition node, string? sourceFrame)
+    private static string ResolvePixelFrame(NodeParameterReader parameters, string? sourceFrame)
     {
-        var explicitFrame = HasExplicitParameter(node, "frame") ? node.GetString("frame", "").Trim() : "";
+        // 像素来源的上下文默认帧是 ImagePixel，与物理来源的目录默认帧（Workpiece）不同：
+        // 只有用户显式设置了 frame 才覆盖上下文默认值（ExplicitString 不回落 schema 默认值）。
+        var explicitFrame = parameters.ExplicitString("frame")?.Trim() ?? "";
         var frame = explicitFrame.Length > 0 ? explicitFrame
             : !string.IsNullOrWhiteSpace(sourceFrame) ? sourceFrame!.Trim()
-            : "ImagePixel";
+            : VisionCoordinateConventions.DefaultImageFrame;
         frame = CoordinateValidation.RequireFrame(frame, "frame");
         RejectPhysicalFrameForPixels(frame);
         return frame;
@@ -367,18 +373,18 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
     private static InvalidOperationException SpaceMismatch(string detail)
         => new($"coordinate.point.coordinateSpaceMismatch: {detail}");
 
-    private bool? ReadExplicitValid(NodeExecutionContext context, NodeDefinition node)
+    private bool? ReadExplicitValid(NodeExecutionContext context, NodeParameterReader parameters)
     {
         if (context.TryGetValue("valid", out var validValue)) return validValue.Require<bool>("valid");
-        if (HasExplicitParameter(node, "valid")) return node.GetBool("valid", true);
+        if (parameters.HasExplicit("valid")) return parameters.Bool("valid");
         return null;
     }
 
-    private double? ReadConfidence(NodeExecutionContext context, NodeDefinition node)
+    private double? ReadConfidence(NodeExecutionContext context, NodeParameterReader parameters)
     {
         double value;
         if (context.TryGetValue("confidence", out var confidenceValue)) value = confidenceValue.Require<double>("confidence");
-        else value = node.GetDouble("confidence", -1);
+        else value = parameters.Double("confidence");
         if (value == -1) return null;
         if (!double.IsFinite(value) || value <= 0 || value > 1)
             throw new InvalidOperationException("coordinate.point confidence must be in (0,1] when provided, or -1/absent for unknown (0 is invalid).");
@@ -392,12 +398,10 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
             throw new InvalidOperationException($"coordinate.point.conflictingInputs: sourceMode={sourceMode} does not use input(s) {string.Join(",", present)}.");
     }
 
-    private static bool HasExplicitParameter(NodeDefinition node, string name)
-        => node.Parameters is { } parameters && parameters.Keys.Any(key => key.Equals(name, StringComparison.OrdinalIgnoreCase));
-
-    private static int ReadIndex(NodeDefinition node, string name, int minimum)
+    private static int ReadIndex(NodeParameterReader parameters, string name, int minimum)
     {
-        var value = node.GetDouble(name, 0);
+        // 缺省值来自目录 schema（detectionIndex/contourIndex=0，regionIndex=-1 表示合并全部连通域）。
+        var value = parameters.Double(name);
         if (!double.IsFinite(value) || value != Math.Truncate(value) || value < minimum || value > 1_000_000)
             throw new InvalidOperationException($"coordinate.point {name} must be an integer >= {minimum}.");
         return (int)value;

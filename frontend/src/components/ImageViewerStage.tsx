@@ -11,6 +11,7 @@ import { Button } from 'antd';
 import type { CropGuide } from '../domain/cropGuide';
 import type { VisionOverlay, VisionRoi, VisionRoiBrushStroke } from '../domain/types';
 import { BrushRoiShape, CaliperDiagnosticShape, CropGuideShape, MeasurementGeometryShape, OverlayShape, RoiHandles, RoiShape } from './imageViewerUtils';
+import { splitCompareGeometry } from './imageCompareGeometry';
 import type { MeasurementGeometry } from './imageViewerUtils';
 import type { CaliperDiagnosticSelection, CircleDrawMode, Point, ToolMode, ValidMaskOverlay, ViewState } from './imageViewerTypes';
 
@@ -20,6 +21,8 @@ export function ImageViewerStage({
   size,
   view,
   image,
+  compareImage,
+  compareSplit,
   imageWidth,
   imageHeight,
   pixelated,
@@ -64,6 +67,10 @@ export function ImageViewerStage({
   size: { width: number; height: number };
   view: ViewState;
   image?: HTMLImageElement;
+  /** 分屏对比图（原图/另一来源），与主图共享视口变换；为 undefined 时关闭分屏。 */
+  compareImage?: HTMLImageElement;
+  /** 分屏线位置百分比（5..95）。 */
+  compareSplit?: number;
   imageWidth: number;
   imageHeight: number;
   pixelated: boolean;
@@ -104,6 +111,8 @@ export function ImageViewerStage({
   onDblClick: () => void;
   onMouseLeave: () => void;
 }) {
+  const split = compareImage && compareSplit !== undefined && image
+    ? splitCompareGeometry(view, size, imageWidth, imageHeight, compareSplit) : undefined;
   return (
     <div ref={hostRef} className={`viewer-stage ${loading ? 'is-loading' : ''}`} style={{ cursor: cursorStyle }}>
       {!previewUrl && !failed && <div className="image-placeholder">
@@ -131,7 +140,15 @@ export function ImageViewerStage({
           <Layer imageSmoothingEnabled={!pixelated}>
             <Group x={view.x} y={view.y} scaleX={view.scale} scaleY={view.scale}>
               {image && <KonvaImage image={image} width={imageWidth} height={imageHeight} listening={false} />}
+              {split?.crop && split.left && compareImage && image && <KonvaImage image={compareImage}
+                x={0} y={0} width={imageWidth} height={imageHeight} listening={false} />}
             </Group>
+            {split?.crop && split.left && compareImage && image && <>
+              <KonvaImage image={image} crop={split.crop} x={split.left.x} y={split.left.y}
+                width={split.left.width} height={split.left.height} listening={false} />
+              <Line points={[split.splitX, 0, split.splitX, size.height]} stroke="#ffffff" strokeWidth={2}
+                shadowColor="#000000" shadowBlur={4} listening={false} />
+            </>}
           </Layer>
           {/* 1.5 去畸变有效区：无效像素高亮层，位于底图之上、结果覆盖层之下 */}
           {validMaskOverlay?.image && <Layer listening={false}>

@@ -238,6 +238,7 @@ export const parameterLabelsImage: Record<string, string> = {
   'image.undistort.intrinsicsAssetVersion': '内参资产版本',
   'image.warpAffine.height': '输出高度（0 为输入高度）',
   'image.warpAffine.interpolation': '插值方法',
+  'image.warpAffine.roi': '感兴趣区域',
   'image.warpAffine.width': '输出宽度（0 为输入宽度）',
   'image.whiteBalance.darkThreshold': '暗部排除阈值',
   'image.whiteBalance.lockedB': '锁定增益 B',

@@ -328,28 +328,31 @@ internal static class CoordinateLiteral
         return new Metadata(timestamp, valid, uncertainty, contract);
     }
 
-    public static VisionCoordinatePoint2D Point(NodeExecutionContext context, NodeDefinition node, double defaultX, double defaultY, string defaultFrame, bool allowPixel = false)
+    public static VisionCoordinatePoint2D Point(NodeExecutionContext context, NodeDefinition node, bool allowPixel = false)
     {
-        var (x, y, frame, unit) = Read(context, node, defaultX, defaultY, defaultFrame, "coordinate.point", allowPixel);
+        var (x, y, frame, unit) = Read(context, node, "coordinate.point", allowPixel);
         return new VisionCoordinatePoint2D(x, y, frame, unit);
     }
 
-    public static VisionCoordinatePose2D Pose(NodeExecutionContext context, NodeDefinition node, double defaultX, double defaultY, double defaultTheta, string defaultFrame)
+    public static VisionCoordinatePose2D Pose(NodeExecutionContext context, NodeDefinition node)
     {
-        var (x, y, frame, unit) = Read(context, node, defaultX, defaultY, defaultFrame, "coordinate.pose");
-        var theta = Number(context, node, "thetaDeg", defaultTheta, "coordinate.pose");
+        var parameters = NodeParameterResolver.For("coordinate.pose", node);
+        var (x, y, frame, unit) = Read(context, node, "coordinate.pose");
+        var theta = Number(context, parameters, "thetaDeg", "coordinate.pose");
         return new VisionCoordinatePose2D(x, y, VisionTransform2D.NormalizeAngleDeg(theta), frame, unit);
     }
 
-    private static (double X, double Y, string Frame, string Unit) Read(NodeExecutionContext context, NodeDefinition node, double defaultX, double defaultY, string defaultFrame, string nodeType, bool allowPixel = false)
+    private static (double X, double Y, string Frame, string Unit) Read(NodeExecutionContext context, NodeDefinition node, string nodeType, bool allowPixel = false)
     {
-        var x = Number(context, node, "x", defaultX, nodeType);
-        var y = Number(context, node, "y", defaultY, nodeType);
-        var frame = node.GetString("frame", defaultFrame).Trim();
+        // x/y/frame/unit 的缺省值全部来自目录 schema（NodeParameterResolver），不再经过调用方字面量传参。
+        var parameters = NodeParameterResolver.For(nodeType, node);
+        var x = Number(context, parameters, "x", nodeType);
+        var y = Number(context, parameters, "y", nodeType);
+        var frame = parameters.String("frame").Trim();
         if (frame.Length == 0)
             throw new InvalidOperationException($"{nodeType} frame must be non-empty. Connect a frame tree to check the name against known frames.");
-        var unitText = node.GetString("unit", "mm");
-        var unit = unitText.Trim().ToLowerInvariant();
+        var unitText = parameters.Unit();
+        var unit = unitText.ToLowerInvariant();
         if (allowPixel)
         {
             if (unit is not ("mm" or "cm" or "m" or "px"))
@@ -387,7 +390,7 @@ internal static class CoordinateLiteral
     {
         var text = context.TryGetValue("poseSource", out var value)
             ? value.Require<string>("poseSource")
-            : node.GetString("poseSource", "manual");
+            : NodeParameterResolver.For(nodeType, node).String("poseSource");
         var trimmed = (text ?? string.Empty).Trim();
         if (trimmed.Length == 0)
             throw new InvalidOperationException($"{nodeType}.poseSourceRequired: poseSource must be non-empty; pass a source label such as manual, match.feature:<nodeId> or calibration:<assetId>.");
@@ -399,9 +402,9 @@ internal static class CoordinateLiteral
     public static object Sources(NodeExecutionContext context, params string[] names)
         => names.ToDictionary(name => name, name => context.TryGetValue(name, out _) ? "port" : "parameter");
 
-    private static double Number(NodeExecutionContext context, NodeDefinition node, string name, double fallback, string nodeType)
+    private static double Number(NodeExecutionContext context, NodeParameterReader parameters, string name, string nodeType)
     {
-        var value = context.TryGetValue(name, out _) ? context.RequireNumber(name) : node.GetDouble(name, fallback);
+        var value = context.TryGetValue(name, out _) ? context.RequireNumber(name) : parameters.Double(name);
         if (!double.IsFinite(value))
             throw new InvalidOperationException($"{nodeType} {name} must be a finite number.");
         return value;

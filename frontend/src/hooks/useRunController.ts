@@ -6,6 +6,7 @@ import { workflowWithNodeParameters, type NodeParameters } from '../editor/nodeC
 import { apiErrorMessage, readErrorPayload, responseErrorMessage } from '../services/apiErrors';
 import { isRunResult } from '../domain/runResult';
 import { apiFetch, readJsonResponse } from '../services/apiClient';
+import { computeNodeHeatLevels } from '../domain/nodeDurationHeatmap';
 import { debug as debugEndpoints, apiUrl } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 
@@ -35,6 +36,7 @@ export type DebugSessionView = {
   sessionId: string;
   status: 'halted' | 'completed' | 'faulted';
   haltNodeId?: string;
+  haltReason?: string;
   error?: string;
   disposition?: string;
 };
@@ -146,6 +148,7 @@ export function useRunController({
   const [debugSession, setDebugSession] = useState<DebugSessionView>();
   const [debugBusy, setDebugBusy] = useState(false);
   const [allowSideEffects, setAllowSideEffects] = useState(false);
+  const [breakOnNg, setBreakOnNg] = useState(false);
   const debugSessionRef = useRef<DebugSessionView | undefined>(undefined);
   const updateSession = (value: DebugSessionView | undefined) => {
     debugSessionRef.current = value;
@@ -192,7 +195,7 @@ export function useRunController({
   };
 
   const resetExecutionMarks = () => {
-    setNodes((current) => current.map((node) => ({ ...node, data: { ...node.data, status: 'idle' } })));
+    setNodes((current) => current.map((node) => ({ ...node, data: { ...node.data, status: 'idle', heatLevel: undefined, heatPercent: undefined } })));
     setEdges((current) => current.map((edge) => edge.data?.kind === 'control' ? { ...edge, animated: false } : edge));
   };
 
@@ -235,6 +238,7 @@ export function useRunController({
     setResultReceivedAt(new Date().toISOString());
     if (!workflowFingerprint) { setBottomTab('result'); return; }
     const byId = new Map((data.nodeReports ?? []).map((x) => [x.nodeId, x]));
+    const heat = computeNodeHeatLevels(data.nodeReports ?? []);
     setNodes((current) => current.map((node) => {
       const report = byId.get(node.id);
       const isHalt = data.haltNodeId === node.id;
@@ -251,6 +255,8 @@ export function useRunController({
           ...node.data,
           status,
           durationMs: report?.durationMs,
+          heatLevel: heat.levels[node.id] ?? 0,
+          heatPercent: heat.percents[node.id],
           summary: report?.summary,
           error: report?.error ?? undefined,
           disposition: rawDisposition === 'OK' || rawDisposition === 'NG' ? rawDisposition : undefined,
@@ -285,7 +291,7 @@ export function useRunController({
     const debugBody = body as { workflow?: unknown };
     const workflowFingerprint = JSON.stringify(debugBody?.workflow ?? body);
     setNodes((current) => current.map((node) => ({ ...node, data: {
-      ...node.data, status: 'pending', durationMs: undefined, summary: undefined,
+      ...node.data, status: 'pending', durationMs: undefined, heatLevel: undefined, heatPercent: undefined, summary: undefined,
       error: undefined, disposition: undefined, stale: false,
     } })));
     setEdges((current) => current.map((edge) => {
@@ -399,9 +405,9 @@ export function useRunController({
     if (!operation) return;
     detachedSessionRef.current = false;
     const sessionFingerprint = JSON.stringify(workflowPayload);
-    const options = { mode: 'Breakpoints', breakpoints, allowSideEffects };
+    const options = { mode: 'Breakpoints', breakpoints, allowSideEffects, breakOnNg };
     setNodes((current) => current.map((node) => ({ ...node, data: {
-      ...node.data, status: 'pending', durationMs: undefined, summary: undefined,
+      ...node.data, status: 'pending', durationMs: undefined, heatLevel: undefined, heatPercent: undefined, summary: undefined,
       error: undefined, disposition: undefined, stale: false,
     } })));
     let resultApplied = false;
@@ -420,7 +426,7 @@ export function useRunController({
         debugSessionWorkflowRef.current = sessionFingerprint;
         updateSession({
           sessionId, status: !response.ok || !isRunResult(data) || !data.success ? 'faulted' : data.debugState === 'Breakpoint' ? 'halted' : 'completed',
-          haltNodeId: data.haltNodeId ?? undefined, error: data.error ?? undefined,
+          haltNodeId: data.haltNodeId ?? undefined, haltReason: data.haltReason ?? undefined, error: data.error ?? undefined,
           disposition: data.qualityDisposition ?? undefined,
         });
       }
@@ -453,14 +459,14 @@ export function useRunController({
       if (!isCurrent(operation)) return false;
       if (response.status === 404) { forgetSession(sessionId); return true; }
       if (!response.ok) return false;
-      const snapshot = await readJsonResponse<{ sessionId?: string; state: string; haltNodeId?: string; error?: string; qualityDisposition?: string }>(
+      const snapshot = await readJsonResponse<{ sessionId?: string; state: string; haltNodeId?: string; haltReason?: string; error?: string; qualityDisposition?: string }>(
         response, { errorLabel: text('调试会话刷新失败', 'Failed to refresh the debug session') }
       );
       if (!isCurrent(operation) || debugSessionRef.current?.sessionId !== sessionId) return false;
       if (!snapshot || snapshot.sessionId !== sessionId || !['Halted', 'Faulted', 'Completed'].includes(snapshot.state)) return false;
       updateSession({
         sessionId, status: snapshot.state === 'Halted' ? 'halted' : snapshot.state === 'Faulted' ? 'faulted' : 'completed',
-        haltNodeId: snapshot.haltNodeId ?? undefined, error: snapshot.error ?? undefined,
+        haltNodeId: snapshot.haltNodeId ?? undefined, haltReason: snapshot.haltReason ?? undefined, error: snapshot.error ?? undefined,
         disposition: snapshot.qualityDisposition ?? undefined,
       });
       return true;
@@ -490,7 +496,7 @@ export function useRunController({
       if (!isRunResult(data)) throw new Error(text('继续执行未返回有效运行结果。', 'Continuing did not return a valid run result.'));
       updateSession({
         sessionId: session.sessionId, status: data.debugState === 'Breakpoint' ? 'halted' : 'completed',
-        haltNodeId: data.haltNodeId ?? undefined, disposition: data.qualityDisposition ?? undefined,
+        haltNodeId: data.haltNodeId ?? undefined, haltReason: data.haltReason ?? undefined, disposition: data.qualityDisposition ?? undefined,
       });
       applyResult(data, fingerprint);
       messageApi.success(data.debugState === 'Breakpoint'
@@ -579,7 +585,7 @@ export function useRunController({
     : !debugSession
       ? { color: 'default', text: text('未开始调试', 'Not started') }
       : debugSession.status === 'halted'
-        ? { color: 'gold', text: text(`断点暂停${debugSession.haltNodeId ? ` · ${nodeLabels[debugSession.haltNodeId] ?? debugSession.haltNodeId}` : ''}`, `Paused at breakpoint${debugSession.haltNodeId ? ` · ${nodeLabels[debugSession.haltNodeId] ?? debugSession.haltNodeId}` : ''}`) }
+        ? { color: 'gold', text: text(`断点暂停${debugSession.haltReason?.includes('NG breakpoint') ? '（NG 断点）' : ''}${debugSession.haltNodeId ? ` · ${nodeLabels[debugSession.haltNodeId] ?? debugSession.haltNodeId}` : ''}`, `Paused at breakpoint${debugSession.haltReason?.includes('NG breakpoint') ? ' (NG)' : ''}${debugSession.haltNodeId ? ` · ${nodeLabels[debugSession.haltNodeId] ?? debugSession.haltNodeId}` : ''}`) }
         : debugSession.status === 'completed'
           ? { color: 'success', text: text(`完成${debugSession.disposition ? ` · ${debugSession.disposition}` : ''}`, `Done${debugSession.disposition ? ` · ${debugSession.disposition}` : ''}`) }
           : { color: 'error', text: text('已中断', 'Interrupted') };
@@ -621,6 +627,8 @@ export function useRunController({
     debugBusy,
     allowSideEffects,
     setAllowSideEffects,
+    breakOnNg,
+    setBreakOnNg,
     anyBusy,
     hasSideEffectNodes,
     hasModuleCalls,

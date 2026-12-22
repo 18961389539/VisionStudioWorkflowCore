@@ -6,22 +6,22 @@
   "defaultMaxLines": 800,
   "targetMaxLines": 800,
   "budgets": {
-    "backend/src/VisionStudio.Api/RuntimeDependencies.cs": 253,
-    "frontend/src/domain/types.ts": 973,
+    "backend/src/VisionStudio.Api/RuntimeDependencies.cs": 141,
+    "frontend/src/domain/types.ts": 965,
     "backend/src/VisionStudio.Api/Storage/Migrations/SchemaMigrations.cs": 224,
     "backend/src/VisionStudio.Api/Storage/Migrations/SchemaMigrations.Sql.cs": 399,
     "backend/src/VisionStudio.Scripting/CSharpScriptRunner.cs": 686,
     "backend/src/VisionStudio.Scripting/CSharpScriptRunner.Authoring.cs": 402,
-    "backend/src/VisionStudio.Api/Trace/TraceabilityStore.cs": 548,
+    "backend/src/VisionStudio.Api/Trace/TraceabilityStore.cs": 544,
     "backend/src/VisionStudio.Api/Trace/TraceabilityStore.Artifacts.cs": 199,
     "backend/src/VisionStudio.Api/Storage/StorageMaintenance.cs": 666,
     "backend/src/VisionStudio.Api/Storage/StorageBackupService.cs": 262,
     "backend/src/VisionStudio.Api/Storage/StorageBackupService.Restore.cs": 499,
-    "frontend/src/components/CameraPanel.tsx": 601,
+    "frontend/src/components/CameraPanel.tsx": 589,
     "frontend/src/components/ImageViewer.tsx": 260,
-    "backend/src/VisionStudio.Engine/Runtime/VisionNodeRuntime.cs": 870,
-    "frontend/src/components/ProductionPanel.tsx": 841,
-    "frontend/src/editor/EditorShell.tsx": 1045,
-    "frontend/src/styles/styles.css": 1441
+    "backend/src/VisionStudio.Engine/Runtime/VisionNodeRuntime.cs": 862,
+    "frontend/src/components/ProductionPanel.tsx": 774,
+    "frontend/src/editor/EditorShell.tsx": 1013,
+    "frontend/src/styles/styles.css": 1421
   }
 }

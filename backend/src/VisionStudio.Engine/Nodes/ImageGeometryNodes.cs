@@ -185,7 +185,10 @@ public sealed class ImageFlipNode : IVisionNodeExecutor
                     meta["calibrationJson"] = System.Text.Json.JsonSerializer.Serialize(cal with { CameraMatrix = updatedMat });
                 }
             }
-            catch (System.Text.Json.JsonException) { }
+            catch (System.Text.Json.JsonException)
+            {
+                // 标定元数据 JSON 结构不兼容时保持原值，避免翻转/平移操作破坏来源记录。
+            }
         }
         image.SetMetadata(meta);
 
@@ -511,7 +514,7 @@ public sealed class ImageDistanceTransformNode : IVisionNodeExecutor
         var foregroundCount = distance.ForegroundCount;
         var meanDistance = distance.Mean;
 
-        Cv2.MinMaxLoc(distance.Image, out _, out _, out _, out var maxLoc);
+        var maxLoc = distance.MaxLocation;
         var maxDistancePoint = new VisionPoint2D(maxLoc.X, maxLoc.Y);
 
         var (stdDistance, medianDistance, p95Distance) = MeasureDistanceStats(distance.Image);

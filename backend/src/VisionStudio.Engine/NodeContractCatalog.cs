@@ -662,7 +662,7 @@ public static class NodeContractCatalog
                 PlatformVariance: JlVisionFallbackVariance));
         }
 
-        foreach (var genNode in new[] { "jlvision.imageGen", "jlvision.regionGen", "jlvision.contourGen" })
+        foreach (var genNode in new[] { "jlvision.regionGen", "jlvision.contourGen" })
         {
             Add(new NodeContractMetadata(
                 NodeType: genNode,
@@ -678,6 +678,29 @@ public static class NodeContractCatalog
                 ],
                 PlatformVariance: JlVisionFallbackVariance));
         }
+
+        // jlvision.imageGen v2→v3 (2026-12-22 参数契约收口)：执行器一直读取但目录未声明的三个参数
+        // （outputBitDepth / outputColorSpace / pixelBudget）补入目录声明。默认值与旧执行器硬编码 fallback
+        // 完全一致，旧文档迁移时由 NodeParameterMigration 显式回填，保证历史工作流语义不变。
+        Add(new NodeContractMetadata(
+            NodeType: "jlvision.imageGen",
+            SchemaVersion: 3,
+            InputPortVersion: 2,
+            OutputPortVersion: 2,
+            MinRuntimeVersion: CurrentRuntimeVersion,
+            AlgorithmBackend: "jlvision",
+            ParameterMigration: "jlvision.imageGen.v2-to-v3",
+            ParameterDefaultChanges:
+            [
+                new("outputBitDepth", null, "auto", "Declared in the catalog with the legacy executor fallback 'auto' (no depth conversion)."),
+                new("outputColorSpace", null, "auto", "Declared in the catalog with the legacy executor fallback 'auto' (keep generator channel layout)."),
+                new("pixelBudget", null, "64000000", "Declared in the catalog with the legacy executor fallback 64000000; combined with maxOutputPixels via the smaller limit.")
+            ],
+            CoordinateSystemChanges:
+            [
+                new("generator inputs", "mega-node image/region/contour inputs", "zero-input generator", "Split from mega-nodes; pruned legacy unused data input edges and imageGen.transform output.")
+            ],
+            PlatformVariance: JlVisionFallbackVariance));
 
         foreach (var calNode in new[] { "calibration.planar", "calibration.handEye2D", "calibration.handEye3D" })
         {

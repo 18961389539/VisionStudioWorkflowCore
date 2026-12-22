@@ -20,7 +20,7 @@ public static class CriticalActionEndpoints
             var seeAll = SecurityCapabilities.Satisfies(role, SecurityCapabilities.AuditRead);
             var rows = await store.ListAsync(status, user.Identity?.Name, seeAll, ct);
             return Results.Ok(rows);
-        }).RequireAuthorization(SecurityPolicies.Operator).Produces<IReadOnlyList<CriticalActionApprovalDto>>();
+        }).RequireAuthorization().Produces<IReadOnlyList<CriticalActionApprovalDto>>();
 
         app.MapGet("/api/critical-actions/approvals/{id}", async (string id, ClaimsPrincipal user,
             CriticalActionApprovalStore store, CancellationToken ct) =>
@@ -31,7 +31,7 @@ public static class CriticalActionEndpoints
                 !string.Equals(row.RequestedBy, user.Identity?.Name, StringComparison.OrdinalIgnoreCase))
                 throw new ApiNotFoundException("The critical action approval was not found.");
             return Results.Ok(row);
-        }).RequireAuthorization(SecurityPolicies.Operator).Produces<CriticalActionApprovalDto>();
+        }).RequireAuthorization().Produces<CriticalActionApprovalDto>();
 
         app.MapPost("/api/critical-actions/approvals/{id}/approve", async (string id, ApproveCriticalActionRequest? request,
             ClaimsPrincipal user, HttpContext http, CriticalActionApprovalStore store, CancellationToken ct) =>

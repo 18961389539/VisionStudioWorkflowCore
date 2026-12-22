@@ -1,0 +1,204 @@
+{
+  "id": "hole-spacing",
+  "title": "孔距测量",
+  "priority": "P0",
+  "targetCustomer": "精密装配设备厂家",
+  "industry": "精密装配 / 机加",
+  "summary": "在两个 ROI 内分别定位左右孔的圆心 X，相减得到孔距（正常 220 px，异常 260 px），用于判断孔位偏移。",
+  "workflow": "hole-spacing-workflow.json",
+  "pixelScaleMm": 0.05,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "灰度阈值 80。"
+    },
+    {
+      "nodeId": "left-blobs",
+      "name": "minArea",
+      "value": 500,
+      "unit": "px²",
+      "note": "左孔 ROI 最小面积 500 px。"
+    },
+    {
+      "nodeId": "right-blobs",
+      "name": "minArea",
+      "value": 500,
+      "unit": "px²",
+      "note": "右孔 ROI 最小面积 500 px。"
+    },
+    {
+      "nodeId": "distance",
+      "name": "op",
+      "value": "subtract",
+      "unit": "",
+      "note": "arithmetic 使用 subtract：右孔 X - 左孔 X。"
+    },
+    {
+      "nodeId": "range-distance",
+      "name": "min",
+      "value": 205,
+      "unit": "px",
+      "note": "孔距下限 205 px（名义 220 px ± 15 px）。"
+    },
+    {
+      "nodeId": "range-distance",
+      "name": "max",
+      "value": 235,
+      "unit": "px",
+      "note": "孔距上限 235 px。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "两孔中心 X=190 与 X=410，孔距 220 px",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "left-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "right-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-distance",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "右孔中心 X=450，孔距约 260 px",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "left-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "right-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-distance",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "确认左右 ROI 完整包住孔",
+      "nodeId": "left-blobs",
+      "parameter": "roi",
+      "goal": "避免孔被裁切导致圆心偏移",
+      "range": "矩形 ROI",
+      "check": "分别只保留一个连通域",
+      "expected": "left/right count 均为 1"
+    },
+    {
+      "step": 2,
+      "title": "检查圆心稳定性",
+      "nodeId": "right-blobs",
+      "parameter": "minArea",
+      "goal": "避免反光碎点抢最大面积",
+      "range": "100–5000 px²",
+      "check": "连续运行 10 次观察 x 波动",
+      "expected": "波动小于公差 1/5"
+    },
+    {
+      "step": 3,
+      "title": "标定孔距窗口",
+      "nodeId": "range-distance",
+      "parameter": "min",
+      "goal": "把孔距公差换算为像素窗口",
+      "range": "像素范围",
+      "check": "用标准件验证中心值",
+      "expected": "标准件测得 220±0.5 px"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "左右斑点串到同一 ROI",
+      "cause": "ROI 重叠或间距设置错误",
+      "action": "检查两个 ROI 的 x/width，确保互不包含对方孔"
+    },
+    {
+      "symptom": "孔距波动大",
+      "cause": "圆心取的是外接圆近似中心，边缘反光导致抖动",
+      "action": "改善打光；生产环境改用 measure.caliperCircle 或 feature.circle 输出亚像素圆心"
+    },
+    {
+      "symptom": "一个孔偶尔缺失",
+      "cause": "孔位偏移出 ROI 或孔被遮挡",
+      "action": "扩大 ROI 但不要包含其他孔，并增加 range-count 检查单孔存在"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "孔距测量：双 ROI 圆心差与公差换算",
+    "bilibiliTitle": "孔距测量：双 ROI 圆心差与公差换算",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 330,
+    "audience": "精密装配设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "案例",
+        "content": "展示孔位偏移导致装配干涉"
+      },
+      {
+        "startSeconds": 40,
+        "title": "双 ROI",
+        "content": "左右孔各自测量，算术节点相减"
+      },
+      {
+        "startSeconds": 150,
+        "title": "标定与容差",
+        "content": "如何设置 205–235 px 窗口"
+      },
+      {
+        "startSeconds": 250,
+        "title": "稳定性",
+        "content": "重复性与亚像素圆心升级"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> left[左孔 X]\n  threshold --> right[右孔 X]\n  right --> diff[右X-左X]\n  left --> diff\n  diff --> range[孔距窗口]\n  range --> result[OK/NG]"
+}

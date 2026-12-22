@@ -398,7 +398,8 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
       "high": "选项：High aligned (left shifted)",
     },
     "qualityPolicy": {
-      "report": "只记录，不中断",
+      "pass": "始终通过并输出状态",
+      "warn": "仅记录告警",
       "fail": "失败并中断",
     },
   },

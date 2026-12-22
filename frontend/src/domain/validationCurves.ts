@@ -3,6 +3,9 @@
  * 与后端 DetectionValidationAnalyzer 的 RocPoint/PrPoint/Auc/ValidationMetrics 对齐，
  * 负责把曲线点映射到 SVG 坐标、生成混淆矩阵行与导出摘要。
  */
+import { getInitialLang, type Lang } from '../i18n';
+
+const text = (lang: Lang, zh: string, en: string) => (lang === 'en' ? en : zh);
 
 export interface RocPointView {
   threshold: number;
@@ -87,10 +90,10 @@ export function buildCurvePath(
 }
 
 /** 混淆矩阵（2×2）行：实际 NG/OK × 预测 NG/OK。 */
-export function confusionMatrixRows(metrics: ValidationMetricsView): ConfusionMatrixRow[] {
+export function confusionMatrixRows(metrics: ValidationMetricsView, lang: Lang = getInitialLang()): ConfusionMatrixRow[] {
   return [
-    { label: '实际 NG', predictedNg: metrics.truePositive, predictedOk: metrics.falseNegative },
-    { label: '实际 OK', predictedNg: metrics.falsePositive, predictedOk: metrics.trueNegative },
+    { label: text(lang, '实际 NG', 'Actual NG'), predictedNg: metrics.truePositive, predictedOk: metrics.falseNegative },
+    { label: text(lang, '实际 OK', 'Actual OK'), predictedNg: metrics.falsePositive, predictedOk: metrics.trueNegative },
   ];
 }
 
@@ -101,22 +104,30 @@ export function formatPercent(value: number, defined = true): string {
 }
 
 /** 无后端报告时的前端导出摘要（fallback）。 */
-export function buildAcceptanceSummary(data: ValidationCurveData, title = '检测验收报告'): string {
+export function buildAcceptanceSummary(
+  data: ValidationCurveData,
+  title = text(getInitialLang(), '检测验收报告', 'Detection acceptance report'),
+  lang: Lang = getInitialLang(),
+): string {
   const m = data.metrics;
   const lines = [
     `# ${title}`,
     '',
-    `- 图片总数: ${m.total + (m.invalid ?? 0)}（有效 ${m.total}，数据无效 ${m.invalid ?? 0}）`,
-    `- 准确率: ${(m.accuracy * 100).toFixed(2)}%`,
-    `- 漏检率: ${formatPercent(m.missRate, m.missRateDefined !== false)}（漏检 ${m.falseNegative}）`,
-    `- 误检率: ${formatPercent(m.falseAlarmRate, m.falseAlarmRateDefined !== false)}（误检 ${m.falsePositive}）`,
-    `- 精确率: ${(m.precision * 100).toFixed(2)}%  召回率: ${(m.recall * 100).toFixed(2)}%  F1: ${(m.f1 * 100).toFixed(2)}%`,
+    text(lang, `- 图片总数: ${m.total + (m.invalid ?? 0)}（有效 ${m.total}，数据无效 ${m.invalid ?? 0}）`,
+      `- Total images: ${m.total + (m.invalid ?? 0)} (valid ${m.total}, invalid ${m.invalid ?? 0})`),
+    text(lang, `- 准确率: ${(m.accuracy * 100).toFixed(2)}%`, `- Accuracy: ${(m.accuracy * 100).toFixed(2)}%`),
+    text(lang, `- 漏检率: ${formatPercent(m.missRate, m.missRateDefined !== false)}（漏检 ${m.falseNegative}）`,
+      `- Miss rate: ${formatPercent(m.missRate, m.missRateDefined !== false)} (missed ${m.falseNegative})`),
+    text(lang, `- 误检率: ${formatPercent(m.falseAlarmRate, m.falseAlarmRateDefined !== false)}（误检 ${m.falsePositive}）`,
+      `- False alarm rate: ${formatPercent(m.falseAlarmRate, m.falseAlarmRateDefined !== false)} (false alarms ${m.falsePositive})`),
+    text(lang, `- 精确率: ${(m.precision * 100).toFixed(2)}%  召回率: ${(m.recall * 100).toFixed(2)}%  F1: ${(m.f1 * 100).toFixed(2)}%`,
+      `- Precision: ${(m.precision * 100).toFixed(2)}%  Recall: ${(m.recall * 100).toFixed(2)}%  F1: ${(m.f1 * 100).toFixed(2)}%`),
     `- ROC AUC: ${data.rocAuc == null ? 'N/A' : data.rocAuc.toFixed(4)}`,
     '',
-    '## 混淆矩阵',
-    '| 实际\\预测 | 预测 NG | 预测 OK |',
+    text(lang, '## 混淆矩阵', '## Confusion matrix'),
+    text(lang, '| 实际\\预测 | 预测 NG | 预测 OK |', '| Actual \\ Predicted | Predicted NG | Predicted OK |'),
     '|---|---|---|',
-    ...confusionMatrixRows(m).map((row) => `| ${row.label} | ${row.predictedNg} | ${row.predictedOk} |`),
+    ...confusionMatrixRows(m, lang).map((row) => `| ${row.label} | ${row.predictedNg} | ${row.predictedOk} |`),
   ];
   return lines.join('\n');
 }

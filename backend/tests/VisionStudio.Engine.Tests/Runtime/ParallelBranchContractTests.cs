@@ -17,13 +17,14 @@ public sealed class ParallelBranchContractTests
     {
         ProbeExecutor.Reset();
         BarrierExecutor.Reset();
+        SlowExecutor.ResetStarted();
         var workflow = new WorkflowDefinition(
             "par-sibling-cancel",
             "Parallel Sibling Cancel",
             [
                 Node("p", "flow.parallel"),
                 Node("r1", BarrierExecutor.NodeType),
-                Node("f1", FailExecutor.NodeType),
+                Node("f1", FailExecutor.NodeType, new Dictionary<string, JsonElement> { ["waitForSlowStarted"] = JsonSerializer.SerializeToElement(true) }),
                 Node("r2", BarrierExecutor.NodeType),
                 Node("s2", SlowExecutor.NodeType, Slow(2000)),
                 Node("probe", ProbeExecutor.NodeType),
@@ -387,8 +388,15 @@ public sealed class ParallelBranchContractTests
             PluginId: "test",
             Capabilities: new VisionToolCapabilities(ExecutionMode: VisionExecutionMode.Pipeline));
 
+        private static TaskCompletionSource _started = NewStarted();
+        private static TaskCompletionSource NewStarted() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public static void ResetStarted() => _started = NewStarted();
+        public static Task WaitStartedAsync(CancellationToken cancellationToken)
+            => _started.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+
         public async ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
         {
+            _started.TrySetResult();
             await Task.Delay(node.GetInt("delayMs", 100), cancellationToken);
             return new NodeExecutorResult(new Dictionary<string, VisionValue>(), new Dictionary<string, object?>());
         }
@@ -405,8 +413,12 @@ public sealed class ParallelBranchContractTests
             [], PluginId: "test",
             Capabilities: new VisionToolCapabilities(ExecutionMode: VisionExecutionMode.Pipeline));
 
-        public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
-            => throw new InvalidOperationException("branch1 died");
+        public async ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+        {
+            if (node.GetBool("waitForSlowStarted", false))
+                await SlowExecutor.WaitStartedAsync(cancellationToken);
+            throw new InvalidOperationException("branch1 died");
+        }
     }
 
     /// <summary>让两条分支都进入各自的第一个节点后再放行，消除"谁先跑到"的调度抖动。</summary>

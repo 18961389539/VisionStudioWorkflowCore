@@ -1,0 +1,525 @@
+{
+  "schemaVersion": 1,
+  "datasetVersion": "node-bench-v1",
+  "datasetFingerprint": "2f68ed27daa8f179489681a0307b7daa9cb3b03a1edae2f5c3c662e7ee156bd7",
+  "machine": "DESKTOP-BLRGGS8",
+  "hardware": {
+    "machine": "DESKTOP-BLRGGS8",
+    "processorName": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "logicalProcessors": 28,
+    "totalPhysicalMemoryBytes": 34031325184,
+    "osVersion": "Microsoft Windows 10.0.26300",
+    "runtimeVersion": ".NET 10.0.11"
+  },
+  "recordedAt": "2026-12-22T10:56:17.0360375+00:00",
+  "profile": "standard",
+  "samples": 5,
+  "warmup": 2,
+  "p95TolerancePercent": 10,
+  "cases": {
+    "image.blur.gaussian.640x480.gray8.full": {
+      "avgMs": 0.8722799999999999,
+      "p50Ms": 0.8195,
+      "p95Ms": 1.0385,
+      "p99Ms": 1.0385,
+      "managedAllocatedBytesPerRun": 316392,
+      "nativeMemoryBytes": 1191936
+    },
+    "image.threshold.640x480.gray8.full": {
+      "avgMs": 0.649,
+      "p50Ms": 0.6013,
+      "p95Ms": 0.9142,
+      "p99Ms": 0.9142,
+      "managedAllocatedBytesPerRun": 338134.4,
+      "nativeMemoryBytes": 1486848
+    },
+    "measure.caliperWidth.640x480.gray8.full": {
+      "avgMs": 5.09306,
+      "p50Ms": 0.7492,
+      "p95Ms": 22.3819,
+      "p99Ms": 22.3819,
+      "managedAllocatedBytesPerRun": 98520,
+      "nativeMemoryBytes": 163840
+    },
+    "image.blur.gaussian.640x480.gray16.full": {
+      "avgMs": 1.27728,
+      "p50Ms": 1.0566,
+      "p95Ms": 1.8503,
+      "p99Ms": 1.8503,
+      "managedAllocatedBytesPerRun": 623616,
+      "nativeMemoryBytes": 2342912
+    },
+    "image.threshold.640x480.gray16.full": {
+      "avgMs": 0.4406,
+      "p50Ms": 0.4256,
+      "p95Ms": 0.5049,
+      "p99Ms": 0.5049,
+      "managedAllocatedBytesPerRun": 338324.8,
+      "nativeMemoryBytes": 1490944
+    },
+    "measure.caliperWidth.640x480.gray16.full": {
+      "avgMs": 0.7200199999999999,
+      "p50Ms": 0.6829,
+      "p95Ms": 0.8202,
+      "p99Ms": 0.8202,
+      "managedAllocatedBytesPerRun": 98520,
+      "nativeMemoryBytes": 0
+    },
+    "image.blur.gaussian.640x480.bgr8.full": {
+      "avgMs": 4.30908,
+      "p50Ms": 4.2081,
+      "p95Ms": 6.7242,
+      "p99Ms": 6.7242,
+      "managedAllocatedBytesPerRun": 1852688,
+      "nativeMemoryBytes": 1765376
+    },
+    "image.threshold.640x480.bgr8.full": {
+      "avgMs": 1.39952,
+      "p50Ms": 1.285,
+      "p95Ms": 1.9572,
+      "p99Ms": 1.9572,
+      "managedAllocatedBytesPerRun": 646376,
+      "nativeMemoryBytes": 3067904
+    },
+    "measure.caliperWidth.640x480.bgr8.full": {
+      "avgMs": 1.9697000000000002,
+      "p50Ms": 1.6157,
+      "p95Ms": 3.2513,
+      "p99Ms": 3.2513,
+      "managedAllocatedBytesPerRun": 406768,
+      "nativeMemoryBytes": 1740800
+    },
+    "image.blur.gaussian.1920x1080.gray8.full": {
+      "avgMs": 5.16546,
+      "p50Ms": 4.8645,
+      "p95Ms": 6.1824,
+      "p99Ms": 6.1824,
+      "managedAllocatedBytesPerRun": 2082800,
+      "nativeMemoryBytes": 4014080
+    },
+    "image.threshold.1920x1080.gray8.full": {
+      "avgMs": 5.0490200000000005,
+      "p50Ms": 5.358,
+      "p95Ms": 6.9036,
+      "p99Ms": 6.9036,
+      "managedAllocatedBytesPerRun": 2104568,
+      "nativeMemoryBytes": 6729728
+    },
+    "measure.caliperWidth.1920x1080.gray8.full": {
+      "avgMs": 3.55308,
+      "p50Ms": 2.9181,
+      "p95Ms": 5.8252,
+      "p99Ms": 5.8252,
+      "managedAllocatedBytesPerRun": 252992,
+      "nativeMemoryBytes": 520192
+    },
+    "image.blur.gaussian.1920x1080.gray16.full": {
+      "avgMs": 7.5944400000000005,
+      "p50Ms": 7.2108,
+      "p95Ms": 10.0397,
+      "p99Ms": 10.0397,
+      "managedAllocatedBytesPerRun": 4156416,
+      "nativeMemoryBytes": 11845632
+    },
+    "image.threshold.1920x1080.gray16.full": {
+      "avgMs": 6.53084,
+      "p50Ms": 4.3898,
+      "p95Ms": 12.0662,
+      "p99Ms": 12.0662,
+      "managedAllocatedBytesPerRun": 2104752,
+      "nativeMemoryBytes": 4624384
+    },
+    "measure.caliperWidth.1920x1080.gray16.full": {
+      "avgMs": 4.01334,
+      "p50Ms": 3.4453,
+      "p95Ms": 6.0597,
+      "p99Ms": 6.0597,
+      "managedAllocatedBytesPerRun": 252992,
+      "nativeMemoryBytes": 765952
+    },
+    "image.blur.gaussian.1920x1080.bgr8.full": {
+      "avgMs": 17.12232,
+      "p50Ms": 16.6439,
+      "p95Ms": 18.7877,
+      "p99Ms": 18.7877,
+      "managedAllocatedBytesPerRun": 12451096,
+      "nativeMemoryBytes": 54837248
+    },
+    "image.threshold.1920x1080.bgr8.full": {
+      "avgMs": 9.76782,
+      "p50Ms": 8.8303,
+      "p95Ms": 11.9108,
+      "p99Ms": 11.9108,
+      "managedAllocatedBytesPerRun": 4179198.4,
+      "nativeMemoryBytes": 2662400
+    },
+    "measure.caliperWidth.1920x1080.bgr8.full": {
+      "avgMs": 10.3868,
+      "p50Ms": 10.4787,
+      "p95Ms": 11.3906,
+      "p99Ms": 11.3906,
+      "managedAllocatedBytesPerRun": 2327640,
+      "nativeMemoryBytes": 3624960
+    },
+    "image.blur.gaussian.2448x2048.gray8.full": {
+      "avgMs": 14.33768,
+      "p50Ms": 13.1257,
+      "p95Ms": 16.891,
+      "p99Ms": 16.891,
+      "managedAllocatedBytesPerRun": 5022704,
+      "nativeMemoryBytes": 15060992
+    },
+    "image.threshold.2448x2048.gray8.full": {
+      "avgMs": 11.91732,
+      "p50Ms": 12.5955,
+      "p95Ms": 15.6162,
+      "p99Ms": 15.6162,
+      "managedAllocatedBytesPerRun": 5044472,
+      "nativeMemoryBytes": 11120640
+    },
+    "measure.caliperWidth.2448x2048.gray8.full": {
+      "avgMs": 9.9568,
+      "p50Ms": 9.745,
+      "p95Ms": 13.4931,
+      "p99Ms": 13.4931,
+      "managedAllocatedBytesPerRun": 296408,
+      "nativeMemoryBytes": 712704
+    },
+    "image.blur.gaussian.2448x2048.gray16.full": {
+      "avgMs": 33.1554,
+      "p50Ms": 35.2005,
+      "p95Ms": 39.7503,
+      "p99Ms": 39.7503,
+      "managedAllocatedBytesPerRun": 10036232,
+      "nativeMemoryBytes": 38883328
+    },
+    "image.threshold.2448x2048.gray16.full": {
+      "avgMs": 15.906119999999998,
+      "p50Ms": 15.5557,
+      "p95Ms": 18.198,
+      "p99Ms": 18.198,
+      "managedAllocatedBytesPerRun": 5044752,
+      "nativeMemoryBytes": 15921152
+    },
+    "measure.caliperWidth.2448x2048.gray16.full": {
+      "avgMs": 8.75584,
+      "p50Ms": 8.5725,
+      "p95Ms": 10.1642,
+      "p99Ms": 10.1642,
+      "managedAllocatedBytesPerRun": 296680,
+      "nativeMemoryBytes": 1302528
+    },
+    "image.blur.gaussian.2448x2048.bgr8.full": {
+      "avgMs": 49.86124,
+      "p50Ms": 49.2051,
+      "p95Ms": 53.9433,
+      "p99Ms": 53.9433,
+      "managedAllocatedBytesPerRun": 30090542.4,
+      "nativeMemoryBytes": 14356480
+    },
+    "image.threshold.2448x2048.bgr8.full": {
+      "avgMs": 24.23802,
+      "p50Ms": 25.0075,
+      "p95Ms": 27.0531,
+      "p99Ms": 27.0531,
+      "managedAllocatedBytesPerRun": 10058702.4,
+      "nativeMemoryBytes": 0
+    },
+    "measure.caliperWidth.2448x2048.bgr8.full": {
+      "avgMs": 28.76966,
+      "p50Ms": 28.5449,
+      "p95Ms": 32.3603,
+      "p99Ms": 32.3603,
+      "managedAllocatedBytesPerRun": 5310910.4,
+      "nativeMemoryBytes": 24596480
+    },
+    "image.blur.gaussian.4096x3000.gray8.full": {
+      "avgMs": 55.162560000000006,
+      "p50Ms": 55.59,
+      "p95Ms": 58.1146,
+      "p99Ms": 58.1146,
+      "managedAllocatedBytesPerRun": 12297064,
+      "nativeMemoryBytes": 24571904
+    },
+    "image.threshold.4096x3000.gray8.full": {
+      "avgMs": 48.49244,
+      "p50Ms": 51.5793,
+      "p95Ms": 55.3,
+      "p99Ms": 55.3,
+      "managedAllocatedBytesPerRun": 12318696,
+      "nativeMemoryBytes": 13709312
+    },
+    "measure.caliperWidth.4096x3000.gray8.full": {
+      "avgMs": 20.92194,
+      "p50Ms": 18.9311,
+      "p95Ms": 30.6322,
+      "p99Ms": 30.6322,
+      "managedAllocatedBytesPerRun": 497456,
+      "nativeMemoryBytes": 1093632
+    },
+    "image.blur.gaussian.4096x3000.gray16.full": {
+      "avgMs": 86.28788,
+      "p50Ms": 87.6694,
+      "p95Ms": 93.9236,
+      "p99Ms": 93.9236,
+      "managedAllocatedBytesPerRun": 24585088,
+      "nativeMemoryBytes": 95940608
+    },
+    "image.threshold.4096x3000.gray16.full": {
+      "avgMs": 45.71706,
+      "p50Ms": 47.3822,
+      "p95Ms": 56.9043,
+      "p99Ms": 56.9043,
+      "managedAllocatedBytesPerRun": 12318880,
+      "nativeMemoryBytes": 0
+    },
+    "measure.caliperWidth.4096x3000.gray16.full": {
+      "avgMs": 17.45958,
+      "p50Ms": 17.7,
+      "p95Ms": 19.2926,
+      "p99Ms": 19.2926,
+      "managedAllocatedBytesPerRun": 497464,
+      "nativeMemoryBytes": 999424
+    },
+    "image.blur.gaussian.4096x3000.bgr8.full": {
+      "avgMs": 139.89342000000002,
+      "p50Ms": 138.6883,
+      "p95Ms": 156.0161,
+      "p99Ms": 156.0161,
+      "managedAllocatedBytesPerRun": 73737360,
+      "nativeMemoryBytes": 93900800
+    },
+    "image.threshold.4096x3000.bgr8.full": {
+      "avgMs": 84.83816,
+      "p50Ms": 85.1817,
+      "p95Ms": 92.5195,
+      "p99Ms": 92.5195,
+      "managedAllocatedBytesPerRun": 24607672,
+      "nativeMemoryBytes": 27295744
+    },
+    "measure.caliperWidth.4096x3000.bgr8.full": {
+      "avgMs": 61.99374,
+      "p50Ms": 63.4705,
+      "p95Ms": 66.1188,
+      "p99Ms": 66.1188,
+      "managedAllocatedBytesPerRun": 12786438.4,
+      "nativeMemoryBytes": 36134912
+    },
+    "image.blur.gaussian.5472x3648.gray8.full": {
+      "avgMs": 75.42164,
+      "p50Ms": 79.6027,
+      "p95Ms": 82.6676,
+      "p99Ms": 82.6676,
+      "managedAllocatedBytesPerRun": 19970904,
+      "nativeMemoryBytes": 99872768
+    },
+    "image.threshold.5472x3648.gray8.full": {
+      "avgMs": 76.74358,
+      "p50Ms": 72.9852,
+      "p95Ms": 96.9134,
+      "p99Ms": 96.9134,
+      "managedAllocatedBytesPerRun": 19992520,
+      "nativeMemoryBytes": 21229568
+    },
+    "measure.caliperWidth.5472x3648.gray8.full": {
+      "avgMs": 24.2943,
+      "p50Ms": 25.4361,
+      "p95Ms": 28.2214,
+      "p99Ms": 28.2214,
+      "managedAllocatedBytesPerRun": 610552,
+      "nativeMemoryBytes": 1183744
+    },
+    "image.blur.gaussian.5472x3648.gray16.full": {
+      "avgMs": 150.27894,
+      "p50Ms": 147.2118,
+      "p95Ms": 173.8983,
+      "p99Ms": 173.8983,
+      "managedAllocatedBytesPerRun": 39932760,
+      "nativeMemoryBytes": 237211648
+    },
+    "image.threshold.5472x3648.gray16.full": {
+      "avgMs": 78.93010000000001,
+      "p50Ms": 76.3086,
+      "p95Ms": 90.5961,
+      "p99Ms": 90.5961,
+      "managedAllocatedBytesPerRun": 19992704,
+      "nativeMemoryBytes": 0
+    },
+    "measure.caliperWidth.5472x3648.gray16.full": {
+      "avgMs": 33.381719999999994,
+      "p50Ms": 29.8276,
+      "p95Ms": 42.0759,
+      "p99Ms": 42.0759,
+      "managedAllocatedBytesPerRun": 610560,
+      "nativeMemoryBytes": 1282048
+    },
+    "image.blur.gaussian.5472x3648.bgr8.full": {
+      "avgMs": 237.63431999999997,
+      "p50Ms": 229.9782,
+      "p95Ms": 270.9287,
+      "p99Ms": 270.9287,
+      "managedAllocatedBytesPerRun": 119780456,
+      "nativeMemoryBytes": 270303232
+    },
+    "image.threshold.5472x3648.bgr8.full": {
+      "avgMs": 130.88362,
+      "p50Ms": 129.1512,
+      "p95Ms": 141.4028,
+      "p99Ms": 141.4028,
+      "managedAllocatedBytesPerRun": 39955350.4,
+      "nativeMemoryBytes": 0
+    },
+    "measure.caliperWidth.5472x3648.bgr8.full": {
+      "avgMs": 94.70320000000001,
+      "p50Ms": 87.8318,
+      "p95Ms": 120.3078,
+      "p99Ms": 120.3078,
+      "managedAllocatedBytesPerRun": 20573392,
+      "nativeMemoryBytes": 0
+    },
+    "image.blur.gaussian.7680x4320.gray8.full": {
+      "avgMs": 128.73042,
+      "p50Ms": 127.9456,
+      "p95Ms": 136.933,
+      "p99Ms": 136.933,
+      "managedAllocatedBytesPerRun": 33186624,
+      "nativeMemoryBytes": 178253824
+    },
+    "image.threshold.7680x4320.gray8.full": {
+      "avgMs": 128.59228,
+      "p50Ms": 134.0923,
+      "p95Ms": 139.0306,
+      "p99Ms": 139.0306,
+      "managedAllocatedBytesPerRun": 33208264,
+      "nativeMemoryBytes": 34009088
+    },
+    "measure.caliperWidth.7680x4320.gray8.full": {
+      "avgMs": 40.379900000000006,
+      "p50Ms": 41.8194,
+      "p95Ms": 48.8178,
+      "p99Ms": 48.8178,
+      "managedAllocatedBytesPerRun": 923032,
+      "nativeMemoryBytes": 1691648
+    },
+    "image.blur.gaussian.7680x4320.gray16.full": {
+      "avgMs": 234.32616,
+      "p50Ms": 228.3228,
+      "p95Ms": 274.8695,
+      "p99Ms": 274.8695,
+      "managedAllocatedBytesPerRun": 66364244.8,
+      "nativeMemoryBytes": 261681152
+    },
+    "image.threshold.7680x4320.gray16.full": {
+      "avgMs": 131.17112,
+      "p50Ms": 135.1835,
+      "p95Ms": 152.3632,
+      "p99Ms": 152.3632,
+      "managedAllocatedBytesPerRun": 33208448,
+      "nativeMemoryBytes": 0
+    },
+    "measure.caliperWidth.7680x4320.gray16.full": {
+      "avgMs": 46.5582,
+      "p50Ms": 45.5508,
+      "p95Ms": 50.8722,
+      "p99Ms": 50.8722,
+      "managedAllocatedBytesPerRun": 923040,
+      "nativeMemoryBytes": 1712128
+    },
+    "image.blur.gaussian.7680x4320.bgr8.full": {
+      "avgMs": 413.29562000000004,
+      "p50Ms": 404.2449,
+      "p95Ms": 440.7727,
+      "p99Ms": 440.7727,
+      "managedAllocatedBytesPerRun": 199074920,
+      "nativeMemoryBytes": 477151232
+    },
+    "image.threshold.7680x4320.bgr8.full": {
+      "avgMs": 224.6714,
+      "p50Ms": 229.8672,
+      "p95Ms": 244.328,
+      "p99Ms": 244.328,
+      "managedAllocatedBytesPerRun": 66386840,
+      "nativeMemoryBytes": 0
+    },
+    "measure.caliperWidth.7680x4320.bgr8.full": {
+      "avgMs": 141.72352,
+      "p50Ms": 138.8368,
+      "p95Ms": 149.7937,
+      "p99Ms": 149.7937,
+      "managedAllocatedBytesPerRun": 34101624,
+      "nativeMemoryBytes": 33026048
+    },
+    "measure.regionIntensity.4096x3000.gray8.largeRoi": {
+      "avgMs": 130.82748,
+      "p50Ms": 132.9494,
+      "p95Ms": 148.8453,
+      "p99Ms": 148.8453,
+      "managedAllocatedBytesPerRun": 148334880,
+      "nativeMemoryBytes": 0
+    },
+    "measure.regionIntensity.4096x3000.gray8.multiRoi": {
+      "avgMs": 116.84502,
+      "p50Ms": 109.8515,
+      "p95Ms": 142.7472,
+      "p99Ms": 142.7472,
+      "managedAllocatedBytesPerRun": 151145044.8,
+      "nativeMemoryBytes": 11534336
+    },
+    "measure.regionIntensity.4096x3000.gray16.largeRoi": {
+      "avgMs": 132.74328,
+      "p50Ms": 134.0743,
+      "p95Ms": 143.3484,
+      "p99Ms": 143.3484,
+      "managedAllocatedBytesPerRun": 160622904,
+      "nativeMemoryBytes": 28065792
+    },
+    "measure.regionIntensity.4096x3000.gray16.multiRoi": {
+      "avgMs": 135.90722,
+      "p50Ms": 124.8125,
+      "p95Ms": 158.1557,
+      "p99Ms": 158.1557,
+      "managedAllocatedBytesPerRun": 163433068.8,
+      "nativeMemoryBytes": 19968000
+    },
+    "measure.regionIntensity.4096x3000.bgr8.largeRoi": {
+      "avgMs": 192.61870000000002,
+      "p50Ms": 196.9211,
+      "p95Ms": 226.2567,
+      "p99Ms": 226.2567,
+      "managedAllocatedBytesPerRun": 148334952,
+      "nativeMemoryBytes": 0
+    },
+    "measure.regionIntensity.4096x3000.bgr8.multiRoi": {
+      "avgMs": 166.77834,
+      "p50Ms": 161.5911,
+      "p95Ms": 199.5863,
+      "p99Ms": 199.5863,
+      "managedAllocatedBytesPerRun": 151146739.2,
+      "nativeMemoryBytes": 32649216
+    },
+    "image.blur.gaussian.1920x1080.gray8.concurrent4": {
+      "avgMs": 11.56237,
+      "p50Ms": 11.9444,
+      "p95Ms": 19.3419,
+      "p99Ms": 20.6546,
+      "managedAllocatedBytesPerRun": 2085764.8,
+      "nativeMemoryBytes": 0
+    },
+    "image.threshold.1920x1080.gray8.concurrent4": {
+      "avgMs": 10.3422,
+      "p50Ms": 10.3252,
+      "p95Ms": 15.3572,
+      "p99Ms": 15.4092,
+      "managedAllocatedBytesPerRun": 2106140.4,
+      "nativeMemoryBytes": 0
+    },
+    "measure.caliperWidth.1920x1080.gray8.concurrent4": {
+      "avgMs": 4.809189999999999,
+      "p50Ms": 4.4234,
+      "p95Ms": 7.335,
+      "p99Ms": 7.7847,
+      "managedAllocatedBytesPerRun": 252888,
+      "nativeMemoryBytes": 0
+    }
+  }
+}

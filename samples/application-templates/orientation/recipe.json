@@ -1,0 +1,210 @@
+{
+  "id": "orientation",
+  "title": "正反检测",
+  "priority": "P0",
+  "targetCustomer": "自动上料设备厂家",
+  "industry": "自动上料 / 装配",
+  "summary": "工件主体尺寸一致但方向相反；通过右侧 ROI 内的方向标记数量区分正面与反面，避免反料流入下道工序。",
+  "workflow": "orientation-workflow.json",
+  "pixelScaleMm": 0.05,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "灰度阈值 80：背景约 24，工件约 230。"
+    },
+    {
+      "nodeId": "body-blobs",
+      "name": "minArea",
+      "value": 5000,
+      "unit": "px²",
+      "note": "本体最小面积 5000 px，只保留工件主体。"
+    },
+    {
+      "nodeId": "key-blobs",
+      "name": "minArea",
+      "value": 800,
+      "unit": "px²",
+      "note": "方向标记最小面积 800 px。"
+    },
+    {
+      "nodeId": "key-blobs",
+      "name": "roi",
+      "value": {
+        "type": "Rectangle",
+        "x": 380,
+        "y": 160,
+        "width": 100,
+        "height": 100
+      },
+      "unit": "px",
+      "note": "只检查右侧方向标记区域 (380,160,100,100)。"
+    },
+    {
+      "nodeId": "range-body",
+      "name": "min",
+      "value": 1,
+      "unit": "个",
+      "note": "本体数量下限 1。"
+    },
+    {
+      "nodeId": "range-key",
+      "name": "min",
+      "value": 1,
+      "unit": "个",
+      "note": "右侧方向标记数量下限 1。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "工件主体 + 右上角方向标记",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "body-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "key-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-key",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "方向标记在左侧，判定为反面/反料",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "body-blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "key-blobs",
+          "field": "count",
+          "equals": 0
+        },
+        {
+          "nodeId": "range-key",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "确认主体稳定检出",
+      "nodeId": "body-blobs",
+      "parameter": "minArea",
+      "goal": "排除背景噪声并保留主体",
+      "range": "1000–30000 px²",
+      "check": "观察 body-blobs.count 与面积",
+      "expected": "正反面均为 1"
+    },
+    {
+      "step": 2,
+      "title": "框定方向标记 ROI",
+      "nodeId": "key-blobs",
+      "parameter": "roi",
+      "goal": "只覆盖正面时标记应出现的位置",
+      "range": "矩形 ROI",
+      "check": "用正面样件确认 ROI 内 count=1",
+      "expected": "ROI 不包含本体与其他特征"
+    },
+    {
+      "step": 3,
+      "title": "验证反面拒收",
+      "nodeId": "range-key",
+      "parameter": "min",
+      "goal": "保证反面件一定被拦截",
+      "range": "1–1",
+      "check": "把反面样件放进视野运行",
+      "expected": "key-blobs.count=0 且 result=NG"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "正反面都判 NG",
+      "cause": "方向标记 ROI 画偏或工件旋转角度超出定位范围",
+      "action": "先在画面上显示 ROI 与阈值叠加层，确认正面标记完全落入 ROI；必要时增加旋转定位节点"
+    },
+    {
+      "symptom": "正反面都判 OK",
+      "cause": "ROI 框得太大，把本体边缘或其他亮斑也算进方向标记",
+      "action": "缩小 ROI 或提高 key-blobs.minArea 至接近标记面积"
+    },
+    {
+      "symptom": "反光造成标记分裂",
+      "cause": "标记表面镜面反射导致面积变小",
+      "action": "改用漫射光并复测 key-blobs.count；不要用形态学过度膨胀把相邻本体粘连"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "正反检测怎么做：ROI + 方向标记，不靠玄学调参",
+    "bilibiliTitle": "正反检测怎么做：ROI + 方向标记，不靠玄学调参",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 260,
+    "audience": "自动上料设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "反料问题",
+        "content": "展示反面件流入装配线的后果"
+      },
+      {
+        "startSeconds": 35,
+        "title": "方案",
+        "content": "主体检查 + 局部 ROI 方向标记"
+      },
+      {
+        "startSeconds": 110,
+        "title": "ROI 演示",
+        "content": "拖动 ROI 验证正反件差异"
+      },
+      {
+        "startSeconds": 200,
+        "title": "PLC 联锁",
+        "content": "NG 时禁止吸嘴放料"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> body[本体数量]\n  threshold --> key[右侧标记数量]\n  body --> judge[与]\n  key --> judge\n  judge --> result[OK/NG]"
+}

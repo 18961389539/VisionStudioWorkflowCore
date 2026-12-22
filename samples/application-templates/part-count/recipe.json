@@ -1,0 +1,194 @@
+{
+  "id": "part-count",
+  "title": "零件计数",
+  "priority": "P1",
+  "targetCustomer": "包装设备厂家",
+  "industry": "包装 / 计数",
+  "summary": "视野内平铺小零件的数量统计：正常 5 件、异常 4 件；统计面积大于阈值的连通域数量，适用于包装缺件检测。",
+  "workflow": "part-count-workflow.json",
+  "pixelScaleMm": 0.05,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "零件阈值 80。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "value": 300,
+      "unit": "px²",
+      "note": "单个零件最小面积 300 px。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "maxArea",
+      "value": 20000,
+      "unit": "px²",
+      "note": "单个零件最大面积 20000 px，用于拒绝粘连件。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "maxCount",
+      "value": 32,
+      "unit": "个",
+      "note": "最多输出 32 个斑点。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min",
+      "value": 5,
+      "unit": "个",
+      "note": "零件数量下限 5。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "max",
+      "value": 5,
+      "unit": "个",
+      "note": "零件数量上限 5。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "视野内 5 个零件",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 5
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "视野内 4 个零件，缺 1 件",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 4
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "滤除噪声",
+      "nodeId": "blobs",
+      "parameter": "minArea",
+      "goal": "只统计真实零件",
+      "range": "100–2000 px²",
+      "check": "空视野 count=0",
+      "expected": "空视野无计数"
+    },
+    {
+      "step": 2,
+      "title": "防止粘连",
+      "nodeId": "blobs",
+      "parameter": "maxArea",
+      "goal": "粘连件面积异常可设上限",
+      "range": "px²",
+      "check": "观察粘连件面积",
+      "expected": "粘连件被拒或报警"
+    },
+    {
+      "step": 3,
+      "title": "锁定数量窗口",
+      "nodeId": "range-count",
+      "parameter": "min",
+      "goal": "设定包装规格数量",
+      "range": "个",
+      "check": "用少件/多件样件回归",
+      "expected": "只有目标数量通过"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "零件粘连少计",
+      "cause": "两颗零件接触形成连通域",
+      "action": "增加振动/分散机构；使用 maxArea 标记异常，必要时用分水岭/轮廓分割"
+    },
+    {
+      "symptom": "反光小点被计数",
+      "cause": "minArea 太小",
+      "action": "提高 minArea 或使用更均匀的光源"
+    },
+    {
+      "symptom": "计数少 1",
+      "cause": "零件压住视野边界",
+      "action": "扩大视野/ROI 或调整料盘位置"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "零件计数：从连通域数量到包装缺件检测",
+    "bilibiliTitle": "零件计数：从连通域数量到包装缺件检测",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 230,
+    "audience": "包装设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "案例",
+        "content": "5 件合格与 4 件缺件"
+      },
+      {
+        "startSeconds": 35,
+        "title": "流程",
+        "content": "阈值 → 斑点 → 数量窗口"
+      },
+      {
+        "startSeconds": 120,
+        "title": "干扰",
+        "content": "粘连、反光与边界"
+      },
+      {
+        "startSeconds": 190,
+        "title": "PLC",
+        "content": "数量写入寄存器与剔除"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> blobs[斑点计数]\n  blobs --> count[数量=5]\n  count --> result[OK/NG]"
+}

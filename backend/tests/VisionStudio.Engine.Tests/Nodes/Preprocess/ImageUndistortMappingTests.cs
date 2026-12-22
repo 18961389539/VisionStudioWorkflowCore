@@ -12,6 +12,10 @@ namespace VisionStudio.Engine.Tests;
 /// interpolation-aware valid mask, valid-only intensity statistics, corrected output intrinsics and
 /// model-based point mapping.
 /// </summary>
+[CollectionDefinition("NativeImageUndistortIsolation", DisableParallelization = true)]
+public sealed class NativeImageUndistortIsolationCollection { }
+
+[Collection("NativeImageUndistortIsolation")]
 public sealed class ImageUndistortMappingTests
 {
     private static NodeDefinition Def(string json) => new("n", "image.undistort", null, null,

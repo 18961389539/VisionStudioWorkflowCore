@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using VisionStudio.Api;
+using VisionStudio.Api.Diagnostics;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Provenance;
 using VisionStudio.Engine;
@@ -726,6 +728,282 @@ public sealed class ProductionRuntimeTests
         var matched = dependencies.VerifyLockedDevices(["virtual-modbus-1"], [],
             new Dictionary<string, string> { ["virtual-modbus-1"] = actual! }, TimeSpan.FromMinutes(5));
         Assert.True(matched.Ok, matched.Summary);
+    }
+
+    [Fact]
+    public async Task ConsecutiveNg_CountsBeyondRecentTraceWindow_ExposesBoundCycle_AndRecordsRecovery()
+    {
+        using var env = new TempWebHostEnvironment();
+        var jobs = new JobStore(env);
+        var workflow = Workflow("NG Streak", 1);
+        await jobs.CreateAsync(new CreateJobRequest("prod-ng", "NG Streak", null, workflow, "initial"), default);
+        var dependencies = Dependencies(env);
+        await PublishAsync(jobs, dependencies, "prod-ng", 1, workflow);
+
+        var alarms = new AlarmStore(env);
+        var runner = new SequenceDispositionRunner(ngCycles: 55, pauseOnNextCycle: true);
+        var service = Service(env, jobs, runner, dependencies, alarms);
+        var console = ConsoleService(env, service, jobs, alarms, dependencies);
+        await service.UpdateConfigAsync(new ProductionRuntimeConfig("prod-ng", false, 0, 1000, 10, false, 1)
+        {
+            ConsecutiveNgWarningThreshold = 10,
+            ConsecutiveNgStopThreshold = 0,
+        }, default);
+
+        await service.StartAsync(null, default);
+        await WaitUntilAsync(() => service.Status.CycleCount >= 55, TimeSpan.FromSeconds(30));
+
+        var status = service.Status;
+        Assert.Equal(55, status.NgCount);
+        Assert.Equal(55, status.ConsecutiveNgCount);
+        Assert.Equal(55, status.MaxConsecutiveNgCount);
+        Assert.True(status.ConsecutiveNgWarning);
+        Assert.NotNull(status.LastNgAt);
+        Assert.Null(status.LastOkAt);
+        Assert.Equal("scratch", Assert.Single(status.ConsecutiveDefects!).DefectType);
+        Assert.Equal(55, status.ConsecutiveDefects![0].Count);
+
+        var duringStreak = await console.GetSnapshotAsync(null, default);
+        Assert.Equal(55, duringStreak.ConsecutiveNg); // 独立计数器，不受最近 50 条追溯限制
+        Assert.Equal(50, duringStreak.RecentTraces.Count);
+        Assert.Equal(55, duringStreak.MaxConsecutiveNg);
+        Assert.NotNull(duringStreak.CurrentCycle);
+        Assert.Equal("prod-ng", duringStreak.CurrentCycle!.JobId);
+        Assert.Equal(1, duringStreak.CurrentCycle.JobVersion);
+        Assert.Equal("default", duringStreak.CurrentCycle.StationId);
+        Assert.Equal(0, duringStreak.CurrentCycle.MeasurementCount); // 无测量节点输出
+        Assert.NotNull(duringStreak.LatestTrace);
+        Assert.Equal(duringStreak.LatestTrace!.RunId, duringStreak.CurrentCycle.RunId);
+        Assert.False(duringStreak.CurrentCycle.ImagePending);
+        Assert.True(duringStreak.CurrentCycle.ImageReady);
+        Assert.Equal($"/api/traces/{duringStreak.CurrentCycle.RunId}/preview", duringStreak.CurrentCycle.ImageReference);
+        Assert.Contains(duringStreak.ActiveAlarms, alarm => alarm.Code == "PROD-CONSECUTIVE-NG");
+        Assert.Equal(55, duringStreak.ConsecutiveDefects!.Single().Count);
+
+        // 放行下一周期（OK）：连续计数清零并产生恢复记录，预警报警恢复正常。
+        runner.ReleasePausedCycle();
+        await WaitUntilAsync(() => service.Status.OkCount >= 1, TimeSpan.FromSeconds(15));
+
+        var recovered = service.Status;
+        Assert.Equal(0, recovered.ConsecutiveNgCount);
+        Assert.Equal(55, recovered.MaxConsecutiveNgCount);
+        Assert.NotNull(recovered.LastOkAt);
+        Assert.NotNull(recovered.LastNgRecovery);
+        Assert.Equal(55, recovered.LastNgRecovery!.PreviousConsecutiveNg);
+        Assert.Equal("OK", recovered.LastNgRecovery.RecoveredByDisposition);
+        Assert.Empty(recovered.ConsecutiveDefects!);
+        var afterRecovery = await console.GetSnapshotAsync(null, default);
+        Assert.Equal(0, afterRecovery.ConsecutiveNg);
+        Assert.Equal(55, afterRecovery.LastNgRecovery!.PreviousConsecutiveNg);
+        var activeAfterRecovery = await alarms.ListAsync(true, 0, AlarmStore.DefaultPageSize, default);
+        Assert.DoesNotContain(activeAfterRecovery.Items, alarm => alarm.Code == "PROD-CONSECUTIVE-NG");
+
+        await service.StopAsync(default);
+    }
+
+    [Fact]
+    public async Task ConsecutiveNgStopThreshold_FaultsRuntime_AndRaisesInterlockAlarms()
+    {
+        using var env = new TempWebHostEnvironment();
+        var jobs = new JobStore(env);
+        var workflow = Workflow("NG Stop", 1);
+        await jobs.CreateAsync(new CreateJobRequest("prod-ng-stop", "NG Stop", null, workflow, "initial"), default);
+        var dependencies = Dependencies(env);
+        await PublishAsync(jobs, dependencies, "prod-ng-stop", 1, workflow);
+
+        var alarms = new AlarmStore(env);
+        var runner = new SequenceDispositionRunner(ngCycles: 100);
+        var service = Service(env, jobs, runner, dependencies, alarms);
+        await service.UpdateConfigAsync(new ProductionRuntimeConfig("prod-ng-stop", false, 0, 1000, 10, false, 1)
+        {
+            ConsecutiveNgWarningThreshold = 2,
+            ConsecutiveNgStopThreshold = 3,
+        }, default);
+
+        await service.StartAsync(null, default);
+        await WaitUntilAsync(() => service.Status.State == ProductionRuntimeState.Faulted, TimeSpan.FromSeconds(15));
+
+        var status = service.Status;
+        Assert.Equal(3, status.NgCount);
+        Assert.Equal(3, status.ConsecutiveNgCount);
+        Assert.True(status.ConsecutiveNgWarning);
+        Assert.True(status.ConsecutiveNgStopRequested);
+        Assert.Contains("threshold 3", status.ConsecutiveNgStopReason!, StringComparison.Ordinal);
+        Assert.Contains("Consecutive NG", status.LastError!, StringComparison.Ordinal);
+
+        var active = await alarms.ListAsync(true, 0, AlarmStore.DefaultPageSize, default);
+        Assert.Contains(active.Items, alarm => alarm.Code == "PROD-CONSECUTIVE-NG");
+        Assert.Contains(active.Items, alarm => alarm.Code == "PROD-CONSECUTIVE-NG-STOP" && alarm.Severity == AlarmSeverity.Critical);
+        Assert.Contains(active.Items, alarm => alarm.Code == "PROD-FAULTED");
+
+        // 请求停机后循环不再继续产生周期。
+        await AssertStableAsync(() => service.Status.CycleCount, TimeSpan.FromMilliseconds(200), "consecutive NG stop must halt the loop");
+        await service.StopAsync(default);
+        Assert.Equal(ProductionRuntimeState.Stopped, service.Status.State);
+    }
+
+    [Fact]
+    public async Task ConsecutiveErrorWarning_RaisesAlarmAtConfiguredThreshold()
+    {
+        using var env = new TempWebHostEnvironment();
+        var jobs = new JobStore(env);
+        var workflow = Workflow("Error Streak", 1);
+        await jobs.CreateAsync(new CreateJobRequest("prod-err", "Error Streak", null, workflow, "initial"), default);
+        var dependencies = Dependencies(env);
+        await PublishAsync(jobs, dependencies, "prod-err", 1, workflow);
+
+        var alarms = new AlarmStore(env);
+        var runner = new RecordingRunner(alwaysFail: true, failureCode: VisionRunErrorCodes.NodeFailure, failureMessage: "camera trigger failed");
+        var service = Service(env, jobs, runner, dependencies, alarms);
+        await service.UpdateConfigAsync(new ProductionRuntimeConfig("prod-err", false, 0, 1000, 4, false, 1)
+        {
+            ConsecutiveErrorWarningThreshold = 2,
+        }, default);
+
+        await service.StartAsync(null, default);
+        await WaitUntilAsync(() => service.Status.ErrorCount >= 2, TimeSpan.FromSeconds(10));
+
+        Assert.True(service.Status.ConsecutiveErrorCount >= 2);
+        var active = await alarms.ListAsync(true, 0, AlarmStore.DefaultPageSize, default);
+        Assert.Contains(active.Items, alarm => alarm.Code == "PROD-CONSECUTIVE-ERROR" && alarm.Severity == AlarmSeverity.Warning);
+        await service.StopAsync(default);
+    }
+
+    [Fact]
+    public async Task ConsoleSnapshot_KeepsMultipleStationsResultsCompletelyIsolated()
+    {
+        using var env = new TempWebHostEnvironment();
+        var jobs = new JobStore(env);
+        var workflowA = Workflow("Station A", 1);
+        var workflowB = Workflow("Station B", 2);
+        await jobs.CreateAsync(new CreateJobRequest("job-ms-a", "Station A Job", null, workflowA, "a"), default);
+        await jobs.CreateAsync(new CreateJobRequest("job-ms-b", "Station B Job", null, workflowB, "b"), default);
+        var dependencies = Dependencies(env);
+        await PublishAsync(jobs, dependencies, "job-ms-a", 1, workflowA);
+        await PublishAsync(jobs, dependencies, "job-ms-b", 1, workflowB);
+
+        var alarms = new AlarmStore(env);
+        var service = Service(env, jobs, new RecordingRunner(), dependencies, alarms);
+        var console = ConsoleService(env, service, jobs, alarms, dependencies);
+        await service.UpdateConfigAsync("station-a", new ProductionRuntimeConfig("job-ms-a", false, 0, 1000, 10, true, 1), default);
+        await service.UpdateConfigAsync("station-b", new ProductionRuntimeConfig("job-ms-b", false, 0, 1000, 10, true, 1), default);
+        await service.StartAsync("station-a", null, default);
+        await service.StartAsync("station-b", null, default);
+        await WaitUntilAsync(() => service.GetStatus("station-a").CycleCount >= 1 && service.GetStatus("station-b").CycleCount >= 1, TimeSpan.FromSeconds(10));
+        await service.StopAsync("station-a", default);
+        await service.StopAsync("station-b", default);
+
+        // 停机后仍可从各自最后会话读取结果，但两个工位的周期身份/Job/追溯必须互不串用。
+        var snapshotA = await console.GetSnapshotAsync("station-a", default);
+        var snapshotB = await console.GetSnapshotAsync("station-b", default);
+        Assert.NotNull(snapshotA.CurrentCycle);
+        Assert.NotNull(snapshotB.CurrentCycle);
+        Assert.Equal("station-a", snapshotA.CurrentCycle!.StationId);
+        Assert.Equal("station-b", snapshotB.CurrentCycle!.StationId);
+        Assert.Equal("job-ms-a", snapshotA.CurrentCycle.JobId);
+        Assert.Equal("job-ms-b", snapshotB.CurrentCycle.JobId);
+        Assert.NotEqual(snapshotA.CurrentCycle.RunId, snapshotB.CurrentCycle.RunId);
+        Assert.Equal(snapshotA.CurrentCycle.RunId, snapshotA.LatestTrace!.RunId);
+        Assert.Equal(snapshotB.CurrentCycle.RunId, snapshotB.LatestTrace!.RunId);
+        Assert.StartsWith("station-a:", snapshotA.CurrentCycle.CycleId, StringComparison.Ordinal);
+        Assert.StartsWith("station-b:", snapshotB.CurrentCycle.CycleId, StringComparison.Ordinal);
+        Assert.All(snapshotA.RecentTraces, trace => Assert.NotEqual(snapshotB.CurrentCycle.RunId, trace.RunId));
+        Assert.All(snapshotB.RecentTraces, trace => Assert.NotEqual(snapshotA.CurrentCycle.RunId, trace.RunId));
+    }
+
+    [Fact]
+    public async Task ConsoleSnapshot_AfterPublishingNewVersion_HidesOldVersionResults()
+    {
+        using var env = new TempWebHostEnvironment();
+        var jobs = new JobStore(env);
+        var v1Workflow = Workflow("Version One", 1);
+        await jobs.CreateAsync(new CreateJobRequest("prod-version", "Versioned", null, v1Workflow, "initial"), default);
+        var dependencies = Dependencies(env);
+        await PublishAsync(jobs, dependencies, "prod-version", 1, v1Workflow);
+
+        var runner = new RecordingRunner();
+        var alarms = new AlarmStore(env);
+        var service = Service(env, jobs, runner, dependencies, alarms);
+        var console = ConsoleService(env, service, jobs, alarms, dependencies);
+        await service.UpdateConfigAsync(new ProductionRuntimeConfig("prod-version", false, 0, 1000, 10, true, 1), default);
+        await service.StartAsync(null, default);
+        await WaitUntilAsync(() => service.Status.CycleCount >= 1, TimeSpan.FromSeconds(10));
+        await service.StopAsync(default);
+
+        var beforePublish = await console.GetSnapshotAsync(null, default);
+        Assert.NotNull(beforePublish.CurrentCycle);
+        Assert.Equal(1, beforePublish.CurrentCycle!.JobVersion);
+        Assert.NotNull(beforePublish.LatestTrace);
+        Assert.Equal(beforePublish.CurrentCycle.RunId, beforePublish.LatestTrace!.RunId);
+
+        // 同一 JobId 发布新版本（换型到 V2）后，旧版本结果不得再显示。
+        var v2Workflow = Workflow("Version Two", 2);
+        await jobs.AddVersionAsync("prod-version", new SaveJobVersionRequest(v2Workflow, "v2"), default);
+        await PublishAsync(jobs, dependencies, "prod-version", 2, v2Workflow);
+
+        var afterPublish = await console.GetSnapshotAsync(null, default);
+        Assert.Null(afterPublish.CurrentCycle);
+        Assert.Null(afterPublish.LatestTrace);
+        Assert.DoesNotContain(afterPublish.RecentTraces, trace => trace.Disposition == "OK" && trace.RunId == beforePublish.CurrentCycle.RunId);
+
+        // 重新启动后最新周期必须绑定 V2。
+        await service.StartAsync(null, default);
+        await WaitUntilAsync(() => service.Status.CycleCount >= 1 && service.Status.LockedJobVersion == 2, TimeSpan.FromSeconds(10));
+        var afterRestart = await console.GetSnapshotAsync(null, default);
+        Assert.NotNull(afterRestart.CurrentCycle);
+        Assert.Equal(2, afterRestart.CurrentCycle!.JobVersion);
+        Assert.NotNull(afterRestart.LatestTrace);
+        Assert.Equal(afterRestart.CurrentCycle.RunId, afterRestart.LatestTrace!.RunId);
+        await service.StopAsync(default);
+    }
+
+    private ProductionOperatorConsoleService ConsoleService(
+        TempWebHostEnvironment env,
+        ProductionRuntimeService service,
+        JobStore jobs,
+        AlarmStore alarms,
+        RuntimeDependencyManifestService dependencies)
+    {
+        // DiagnosticsCenterService.Assets() 不访问 hub；控制台测试只需空资产列表。
+        var diagnostics = new DiagnosticsCenterService([], null!, NullLogger<DiagnosticsCenterService>.Instance,
+            new ConfigurationBuilder().Build());
+        return new ProductionOperatorConsoleService(
+            service, jobs, new TraceabilityStore(env), new RunStore(), alarms, diagnostics, dependencies);
+    }
+
+    private sealed class SequenceDispositionRunner(int ngCycles, bool pauseOnNextCycle = false, string defectType = "scratch") : IVisionWorkflowRunner
+    {
+        private int _calls;
+        private readonly TaskCompletionSource _continue = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleasePausedCycle() => _continue.TrySetResult();
+
+        public async Task<WorkflowRunResult> RunAsync(WorkflowDefinition workflow, VisionRunOptions? options = null, string? runId = null, CancellationToken cancellationToken = default)
+        {
+            var call = Interlocked.Increment(ref _calls);
+            if (call > ngCycles && pauseOnNextCycle && call == ngCycles + 1)
+                await _continue.Task.WaitAsync(cancellationToken);
+
+            var effectiveRunId = runId ?? Guid.NewGuid().ToString("N");
+            var isNg = call <= ngCycles;
+            IReadOnlyList<NodeRunReport> reports = isNg
+                ? [new NodeRunReport("defect-1", "defect.scratch", true, 1, new Dictionary<string, object?> { ["defectType"] = defectType })]
+                : [];
+            return new WorkflowRunResult(
+                effectiveRunId,
+                true,
+                1.5,
+                true,
+                64,
+                48,
+                reports,
+                [],
+                [0xFF, 0xD8, 0xFF, 0xD9],
+                QualityDisposition: isNg ? "NG" : "OK")
+            {
+                StartedAt = DateTimeOffset.UtcNow,
+            };
+        }
     }
 
     private static WorkflowDefinition DeviceWorkflow()

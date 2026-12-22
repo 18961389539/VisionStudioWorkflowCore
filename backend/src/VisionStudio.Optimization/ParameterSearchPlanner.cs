@@ -105,9 +105,11 @@ public static class ParameterSearchPlanner
             }
         }
 
-        // 显式把当前参数纳入候选（替换最后一个，确保现场基线一定被验证）。
+        // 显式把当前参数纳入候选，确保现场基线一定被验证；若基线已在网格中则不替换，
+        // 避免“替换最后一个”恰好产生重复候选（当前值在网格上时很常见）。
         var baseline = parameters.Select(parameter => Nearest(parameter, parameter.Current)).ToArray();
-        selected[^1] = baseline;
+        if (!selected.Any(values => ValuesEqual(values, baseline)))
+            selected[^1] = baseline;
 
         return selected.Select((values, index) => new OptimizationCandidate(
             $"c{index + 1:000}",
@@ -126,6 +128,14 @@ public static class ParameterSearchPlanner
             if (values.Count < MaxDimensionValues) values.Add(max);
         }
         return values;
+    }
+
+    private static bool ValuesEqual(double[] left, double[] right)
+    {
+        if (left.Length != right.Length) return false;
+        for (var index = 0; index < left.Length; index++)
+            if (Math.Abs(left[index] - right[index]) > 1e-9) return false;
+        return true;
     }
 
     private static double Nearest(ParameterRange range, double value)

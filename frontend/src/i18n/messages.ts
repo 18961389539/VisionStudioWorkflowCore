@@ -901,7 +901,17 @@ export const messages = {
   'metrology.parse.partial': {
     zh: '已解析 {parsed}/{total} 行，请修正错误行后重试。',
     en: 'Parsed {parsed}/{total} lines; fix the invalid lines and retry.'
-  }
+  },
+  'metrology.chart.histogram': { zh: '重复性直方图（测量值分布）', en: 'Repeatability histogram (value distribution)' },
+  'metrology.chart.timeDrift': { zh: '时间漂移曲线', en: 'Time drift curve' },
+  'metrology.chart.xbar': { zh: 'Xbar 图（子组均值）', en: 'Xbar chart (subgroup means)' },
+  'metrology.chart.range': { zh: 'R 图（子组极差）', en: 'R chart (subgroup ranges)' },
+  'metrology.chart.biasTrend': { zh: '偏倚趋势图（累计平均偏倚）', en: 'Bias trend (running mean bias)' },
+  'metrology.chart.linearityRegression': { zh: '线性回归图（参考值 vs 偏倚）', en: 'Linearity regression (reference vs bias)' },
+  'metrology.chart.linearityBias': { zh: '偏倚分布图（各参考值）', en: 'Bias distribution by reference' },
+  'metrology.chart.operatorComparison': { zh: '操作员对比图（各工件均值）', en: 'Operator comparison (part means)' },
+  'metrology.chart.grrContribution': { zh: 'GR&R 贡献率图（%Study Variation）', en: 'GR&R contribution (%Study Variation)' },
+  'metrology.chart.loadingError': { zh: '装夹误差分布', en: 'Loading error distribution' }
 } as const;
 
 export type MessageKey = keyof typeof messages;

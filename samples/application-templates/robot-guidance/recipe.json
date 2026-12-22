@@ -1,0 +1,206 @@
+{
+  "id": "robot-guidance",
+  "title": "机器人视觉引导",
+  "priority": "P0",
+  "targetCustomer": "机器人集成商",
+  "industry": "机器人集成 / 装配",
+  "summary": "离线教学模板：提取目标中心 X/Y 并做可达范围检查，输出给机器人做 XY 偏移补偿；异常件（目标偏出窗口）判 NG。",
+  "workflow": "robot-guidance-workflow.json",
+  "pixelScaleMm": 0.05,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "目标阈值 80。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "mode",
+      "value": "largest",
+      "unit": "",
+      "note": "largest：只引导面积最大的目标。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "value": 2000,
+      "unit": "px²",
+      "note": "最小目标面积 2000 px。"
+    },
+    {
+      "nodeId": "range-x",
+      "name": "min",
+      "value": 280,
+      "unit": "px",
+      "note": "目标中心 X 下限 280 px。"
+    },
+    {
+      "nodeId": "range-x",
+      "name": "max",
+      "value": 360,
+      "unit": "px",
+      "note": "目标中心 X 上限 360 px。"
+    },
+    {
+      "nodeId": "range-y",
+      "name": "min",
+      "value": 200,
+      "unit": "px",
+      "note": "目标中心 Y 下限 200 px。"
+    },
+    {
+      "nodeId": "range-y",
+      "name": "max",
+      "value": 280,
+      "unit": "px",
+      "note": "目标中心 Y 上限 280 px。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "目标中心位于 (320,240) 附近",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-x",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "range-y",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "目标中心位于 (520,240)，超出机器人可补偿窗口",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "range-x",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "确认引导特征",
+      "nodeId": "blobs",
+      "parameter": "minArea",
+      "goal": "排除反光与背景干扰，只保留引导目标",
+      "range": "px²",
+      "check": "观察 blobs.count 与中心 X/Y",
+      "expected": "单目标 count=1"
+    },
+    {
+      "step": 2,
+      "title": "标定像素到机器人坐标",
+      "nodeId": "range-x",
+      "parameter": "min",
+      "goal": "把机械补偿范围换算为像素窗口",
+      "range": "像素范围",
+      "check": "手眼标定后走 9 点验证",
+      "expected": "九个点误差在客户公差内"
+    },
+    {
+      "step": 3,
+      "title": "限制可补偿范围",
+      "nodeId": "range-x",
+      "parameter": "max",
+      "goal": "超窗口目标禁止强行抓取",
+      "range": "像素范围",
+      "check": "放置超限目标验证 NG",
+      "expected": "超限目标 result=NG"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "机器人抓偏",
+      "cause": "像素坐标未做手眼标定或相机安装松动",
+      "action": "重新执行手眼标定并复测 9 点；检查相机支架刚度"
+    },
+    {
+      "symptom": "引导目标跳变",
+      "cause": "视野内出现多个反光斑，largest 选错目标",
+      "action": "提高 minArea 或增加模板匹配定位；机器人侧校验坐标跳变阈值"
+    },
+    {
+      "symptom": "目标超窗口仍下发",
+      "cause": "PLC 未检查 ResultCode 或机器人未联锁",
+      "action": "机器人只在 ResultCode=OK 时执行抓取；超窗口走报警/人工确认"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "机器人视觉引导入门：从像素中心到抓取坐标",
+    "bilibiliTitle": "机器人视觉引导入门：从像素中心到抓取坐标",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 420,
+    "audience": "机器人集成商",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "效果",
+        "content": "目标在窗口内 OK、超窗口 NG"
+      },
+      {
+        "startSeconds": 50,
+        "title": "流程",
+        "content": "阈值 → 最大目标 → X/Y 窗口"
+      },
+      {
+        "startSeconds": 160,
+        "title": "标定",
+        "content": "手眼标定与 9 点验证"
+      },
+      {
+        "startSeconds": 300,
+        "title": "安全联锁",
+        "content": "ResultCode 与机器人握手"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> blobs[最大目标]\n  blobs --> count[数量=1]\n  blobs --> x[X 窗口]\n  blobs --> y[Y 窗口]\n  count --> judge[与]\n  x --> judge\n  y --> judge\n  judge --> result[OK/NG]"
+}

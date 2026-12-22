@@ -48,6 +48,46 @@ export interface MetrologyEquipmentContext {
   softwareVersion?: string | null;
 }
 
+export interface MetrologyChartPoint {
+  x: number;
+  y: number;
+  label?: string | null;
+  y2?: number | null;
+  lower?: number | null;
+  upper?: number | null;
+}
+
+export interface MetrologyChartSeries {
+  name: string;
+  points: MetrologyChartPoint[];
+  style?: string | null;
+}
+
+export interface MetrologyChartReferenceLine {
+  name: string;
+  value: number;
+  axis?: string | null;
+}
+
+export interface MetrologyChart {
+  key: string;
+  title: string;
+  kind: string;
+  xLabel?: string | null;
+  yLabel?: string | null;
+  series?: MetrologyChartSeries[] | null;
+  referenceLines?: MetrologyChartReferenceLine[] | null;
+  summary?: string | null;
+}
+
+export interface MetrologyLinearityReferenceSummary {
+  reference: number;
+  replicates: number;
+  meanMeasured: number;
+  meanBias: number;
+  stdDev: number;
+}
+
 export interface MetrologyStatistics {
   sampleCount: number;
   mean: number;
@@ -69,6 +109,31 @@ export interface MetrologyStatistics {
   rSquared?: number | null;
   outOfControlSubgroups?: number | null;
   detail?: string | null;
+  unit?: string | null;
+  coverageFactor?: number | null;
+  grrStandardDeviation?: number | null;
+  reproducibilityStdDev?: number | null;
+  percentEv?: number | null;
+  percentAv?: number | null;
+  percentPv?: number | null;
+  measurementResolution?: number | null;
+  resolutionAdequate?: boolean | null;
+  resolutionVerdict?: string | null;
+  intercept?: number | null;
+  slopeCiLow?: number | null;
+  slopeCiHigh?: number | null;
+  slopeStandardError?: number | null;
+  residualStandardDeviation?: number | null;
+  maxAbsResidual?: number | null;
+  meanBias?: number | null;
+  referenceRange?: number | null;
+  distinctReferences?: number | null;
+  missingReferenceSamples?: number | null;
+  minReplicatesPerReference?: number | null;
+  linearityReferences?: MetrologyLinearityReferenceSummary[] | null;
+  orderingBasis?: string | null;
+  periodOrder?: string[] | null;
+  charts?: MetrologyChart[] | null;
 }
 
 export interface MetrologyEvidence {
@@ -121,6 +186,25 @@ export interface MetrologyStudyRequest {
   accuracyRequirement?: number | null;
   equipment?: MetrologyEquipmentContext;
   notes?: string | null;
+  unit?: string | null;
+  periodOrder?: string[] | null;
+}
+
+const chartTitleKeys: Record<string, MessageKey> = {
+  histogram: 'metrology.chart.histogram',
+  timeDrift: 'metrology.chart.timeDrift',
+  xbar: 'metrology.chart.xbar',
+  range: 'metrology.chart.range',
+  biasTrend: 'metrology.chart.biasTrend',
+  linearityRegression: 'metrology.chart.linearityRegression',
+  linearityBias: 'metrology.chart.linearityBias',
+  operatorComparison: 'metrology.chart.operatorComparison',
+  grrContribution: 'metrology.chart.grrContribution',
+  loadingError: 'metrology.chart.loadingError',
+};
+
+export function chartTitleKey(key: string): MessageKey | null {
+  return chartTitleKeys[key] ?? null;
 }
 
 export const studyTypes: readonly MetrologyStudyType[] = [
@@ -242,6 +326,8 @@ export function formatMeasure(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   const abs = Math.abs(value);
   if (abs > 0 && abs < 0.001) return value.toExponential(2);
+  // 小量（如 σ_GRR、斜率标准误）保留 4 位有效数字，避免被 3 位小数截成 0.002 与报告/Excel 不一致。
+  if (abs > 0 && abs < 0.01) return Number(value.toPrecision(4)).toString();
   return value.toFixed(3);
 }
 

@@ -1,0 +1,199 @@
+{
+  "id": "glue-bead",
+  "title": "胶路检测",
+  "priority": "P1",
+  "targetCustomer": "点胶设备厂家",
+  "industry": "点胶 / 3C 装配",
+  "summary": "检测连续胶路：正常胶路为 1 条且外接高度（胶宽）18 px；断胶变成 2 段或胶宽超差都会判 NG。",
+  "workflow": "glue-bead-workflow.json",
+  "pixelScaleMm": 0.02,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "胶路阈值 80：背景 24，胶路 230。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "value": 80,
+      "unit": "px²",
+      "note": "胶段最小面积 80 px，断胶后每段仍需保留。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min",
+      "value": 1,
+      "unit": "段",
+      "note": "胶段数量下限 1。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "max",
+      "value": 1,
+      "unit": "段",
+      "note": "胶段数量上限 1，>=2 段视为断胶。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "min",
+      "value": 16,
+      "unit": "px",
+      "note": "胶宽下限 16 px（外接高度）。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "max",
+      "value": 20,
+      "unit": "px",
+      "note": "胶宽上限 20 px。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "连续胶路 360×18 px，1 段、胶宽 18 px",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 18
+        },
+        {
+          "nodeId": "range-height",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "胶路在中间断开，变成 2 段",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 2
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "稳定分割胶路",
+      "nodeId": "threshold",
+      "parameter": "threshold",
+      "goal": "胶路与基材对比明显",
+      "range": "0–255",
+      "check": "观察阈值图 foregroundRatio",
+      "expected": "胶路连续、无背景噪声"
+    },
+    {
+      "step": 2,
+      "title": "设定胶段面积",
+      "nodeId": "blobs",
+      "parameter": "minArea",
+      "goal": "细小断胶段仍能保留",
+      "range": "20–500 px²",
+      "check": "用断胶样件观察 count",
+      "expected": "断胶 count>=2"
+    },
+    {
+      "step": 3,
+      "title": "设定胶宽窗口",
+      "nodeId": "range-height",
+      "parameter": "min",
+      "goal": "控制胶宽上下限",
+      "range": "像素范围",
+      "check": "用细胶/粗胶样件回归",
+      "expected": "细/粗胶均判 NG"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "正常胶路被判断胶",
+      "cause": "胶路表面反光导致阈值中断",
+      "action": "改用漫射光或提高曝光；适当降低阈值并用闭合形态学连接小间隙"
+    },
+    {
+      "symptom": "断胶漏判",
+      "cause": "minArea 设得过大，短胶段被过滤",
+      "action": "降低 minArea，并确认断胶处面积仍大于阈值"
+    },
+    {
+      "symptom": "胶宽波动",
+      "cause": "胶路倾斜使外接高度包含倾角",
+      "action": "先做定位纠偏，生产环境改用卡尺/轮廓宽度测量真实胶宽"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "胶路检测：连续性与胶宽一网打尽",
+    "bilibiliTitle": "胶路检测：连续性与胶宽一网打尽",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 270,
+    "audience": "点胶设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "案例",
+        "content": "断胶与细胶样件"
+      },
+      {
+        "startSeconds": 40,
+        "title": "流程",
+        "content": "阈值 → 胶段计数 → 胶宽窗口"
+      },
+      {
+        "startSeconds": 140,
+        "title": "调参",
+        "content": "反光断胶与 minArea"
+      },
+      {
+        "startSeconds": 220,
+        "title": "升级",
+        "content": "轮廓/卡尺测真实胶宽"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> blobs[胶段斑点]\n  blobs --> count[段数=1]\n  blobs --> width[胶宽窗口]\n  count --> judge[与]\n  width --> judge\n  judge --> result[OK/NG]"
+}

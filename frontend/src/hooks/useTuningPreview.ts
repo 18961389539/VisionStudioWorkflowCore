@@ -8,7 +8,9 @@ import { apiUrl, runs } from '../services/endpoints';
 type Params = { open: boolean; workflow: WorkflowPayload; nodeId?: string; sample?: ValidationDatasetItem; ready: boolean; autoPreview: boolean; revision: number };
 type Operation = { controller: AbortController; key: string; fullWorkflow: boolean; automatic: boolean };
 
-/** 编辑立即使旧预览失效；550 毫秒只用于延后下一次自动请求。 */
+/** 连续拖动/输入时的合并窗口：轻量节点端到端预览目标 <=100ms，自动请求只保留最后一次修改。 */
+export const AUTO_PREVIEW_DEBOUNCE_MS = 80;
+
 export function useTuningPreview(params: Params) {
   const snapshot = JSON.stringify(params.workflow);
   const { sample } = params;
@@ -19,7 +21,7 @@ export function useTuningPreview(params: Params) {
   const active = useRef(false);
   const operation = useRef<Operation | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [state, setState] = useState<{ key: string; preview?: ParameterTuningPreviewResult; busy?: boolean; error?: string; automatic?: boolean; fullWorkflow?: boolean }>();
+  const [state, setState] = useState<{ key: string; preview?: ParameterTuningPreviewResult; busy?: boolean; error?: string; automatic?: boolean; fullWorkflow?: boolean; roundTripMs?: number }>();
   const [background, setBackground] = useState<{ key: string; url: string; width?: number; height?: number }>();
   const invalidate = useCallback(() => {
     clearTimeout(timer.current); timer.current = undefined;
@@ -44,6 +46,7 @@ export function useTuningPreview(params: Params) {
     operation.current = value;
     setState({ key: context.key, busy: true, automatic, fullWorkflow });
     const owns = () => active.current && operation.current === value && latest.current.key === value.key;
+    const startedAt = Date.now();
     try {
       const data: unknown = await withRequestTimeout(controller, 60_000, () =>
         apiJson<unknown>(apiUrl('tuning/preview'), {
@@ -59,7 +62,7 @@ export function useTuningPreview(params: Params) {
         || (data.selectedNodeReport && data.selectedNodeReport.nodeType !== context.workflow.nodes.find((node) => node.id === context.nodeId)?.type)) {
         throw new Error('预览响应与当前样本、节点或运行模式不匹配');
       }
-      setState({ key: context.key, preview: data });
+      setState({ key: context.key, preview: data, roundTripMs: Math.max(0, Date.now() - startedAt) });
       setBackground(data.replay.previewAvailable ? { key: context.imageKey, url: runs.preview(data.replay.runId),
         width: data.replay.previewWidth, height: data.replay.previewHeight } : undefined);
       return true;
@@ -75,9 +78,18 @@ export function useTuningPreview(params: Params) {
     }
   }, [invalidate]);
 
+  const cancel = useCallback(() => {
+    clearTimeout(timer.current); timer.current = undefined;
+    const pending = operation.current;
+    if (!pending) return;
+    operation.current = undefined;
+    pending.controller.abort();
+    if (active.current) setState((previous) => previous?.key === latest.current.key ? { ...previous, busy: false } : previous);
+  }, []);
+
   useEffect(() => {
     if (!params.open || !params.autoPreview || !params.ready || !sample?.replayReady || !params.nodeId) return;
-    timer.current = setTimeout(() => { timer.current = undefined; void run(false, true); }, 550);
+    timer.current = setTimeout(() => { timer.current = undefined; void run(false, true); }, AUTO_PREVIEW_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer.current); timer.current = undefined;
       if (operation.current?.automatic) {
@@ -90,7 +102,8 @@ export function useTuningPreview(params: Params) {
   const current = params.open && state?.key === key ? state : undefined;
   const preview = current?.preview;
   const image = params.open && background?.key === imageKey ? background : undefined;
-  return { preview, busy: Boolean(current?.busy), error: current?.error, run,
+  return { preview, busy: Boolean(current?.busy), error: current?.error, run, cancel,
     automatic: Boolean(current?.automatic), fullWorkflow: preview?.fullWorkflow ?? current?.fullWorkflow,
+    roundTripMs: preview ? current?.roundTripMs : undefined,
     previewUrl: image?.url, imageWidth: image?.width, imageHeight: image?.height, backgroundStale: Boolean(image && !preview) };
 }

@@ -74,7 +74,7 @@ public sealed class CharucoBoardNode : IVisionNodeExecutor
             throw new InvalidOperationException("calibration.charuco minCoverage must be within 0..1 (0 disables).");
         var rejectWeak = node.GetBool("rejectWeakViews", false);
 
-        using var dictionary = Cv2.Aruco.GetPredefinedDictionary(dictionaryType);
+        using var dictionary = ArucoMarkerAlgorithms.PredefinedDictionary(dictionaryType);
         using var board = new CharucoBoard(squaresX, squaresY, (float)squareLength, (float)markerLength, dictionary, null);
         board.LegacyPattern = legacyPattern;
         var boardCorners = board.GetChessboardCorners();

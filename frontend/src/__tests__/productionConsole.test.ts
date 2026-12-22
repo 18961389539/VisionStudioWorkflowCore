@@ -115,6 +115,9 @@ describe('productionConsole measurement extraction', () => {
         qualityGrade: 'Uncertain', reasonCode: 'rmsExceeded', residualRms: 0.42,
         coverageRatio: 0.962, qualityScore: 0.93, inlierCount: 186, sampleCount: 200,
         calibrationStatus: 'Valid', uncertainty: 0.003, passed: false, found: true,
+        decision: 'Review', isReliable: false, conditionsMet: false, requiresManualReview: true,
+        failureReason: 'rmsExceeded', fitResidual: 0.42, inlierRatio: 0.93, edgeStrength: 0.75,
+        coverage: 0.962, calibrationId: 'cal-1', calibrationVersion: '3', uncertaintyKind: 'AlgorithmEstimate',
       }),
     ]);
     expect(rows[0].qualityGrade).toBe('Uncertain');
@@ -125,6 +128,31 @@ describe('productionConsole measurement extraction', () => {
     expect(rows[0].sampleCount).toBe(200);
     expect(rows[0].calibrationStatus).toBe('Valid');
     expect(rows[0].uncertainty).toBe(0.003);
+    expect(rows[0].decision).toBe('Review');
+    expect(rows[0].isReliable).toBe(false);
+    expect(rows[0].conditionsMet).toBe(false);
+    expect(rows[0].requiresManualReview).toBe(true);
+    expect(rows[0].failureReason).toBe('rmsExceeded');
+    expect(rows[0].fitResidual).toBe(0.42);
+    expect(rows[0].inlierRatio).toBe(0.93);
+    expect(rows[0].edgeStrength).toBe(0.75);
+    expect(rows[0].coverage).toBe(0.962);
+    expect(rows[0].calibrationId).toBe('cal-1');
+    expect(rows[0].calibrationVersion).toBe('3');
+    expect(rows[0].uncertaintyKind).toBe('AlgorithmEstimate');
+  });
+
+  it('keeps trust fields null for legacy traces and falls back to residual/coverage aliases', () => {
+    const rows = extractMeasurements([
+      report('legacy', 'measure.fitCircle', {
+        value: 10.013, unit: 'mm', qualityGrade: 'Pass', residualRms: 0.42, coverageRatio: 0.9,
+      }),
+    ]);
+    expect(rows[0].decision).toBeNull();
+    expect(rows[0].isReliable).toBeNull();
+    expect(rows[0].fitResidual).toBe(0.42);
+    expect(rows[0].coverage).toBe(0.9);
+    expect(rows[0].inlierRatio).toBeNull();
   });
 
   it('honours explicit limits and numeric strings from older traces', () => {

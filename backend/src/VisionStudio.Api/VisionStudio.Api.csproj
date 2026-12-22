@@ -43,6 +43,11 @@
          运行数据必须保持外置；排除内容项不删除源码目录中的既有数据。 -->
     <Content Remove="data\**" />
     <None Remove="data\**" />
+    <!-- 标准视觉应用模板库随宿主输出分发（samples/application-templates 为唯一来源），
+         ApplicationTemplateCatalog 从输出目录读取 catalog/工作流/样本图/文档。 -->
+    <Content Include="..\..\..\samples\application-templates\**\*.json" Link="samples\application-templates\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\samples\application-templates\**\*.png" Link="samples\application-templates\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\samples\application-templates\**\*.md" Link="samples\application-templates\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="McMaster.NETCore.Plugins" />

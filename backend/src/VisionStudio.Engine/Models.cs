@@ -65,7 +65,8 @@ public sealed record VisionRunOptions(
     bool AllowSideEffects = false,
     bool CaptureNodeImages = false,
     [property: System.Text.Json.Serialization.JsonIgnore] IModelAssetSource? ModelAssets = null,
-    [property: System.Text.Json.Serialization.JsonIgnore] Action<NodeRunProgressEvent>? ProgressObserver = null)
+    [property: System.Text.Json.Serialization.JsonIgnore] Action<NodeRunProgressEvent>? ProgressObserver = null,
+    bool BreakOnNg = false)
 {
     /// <summary>
     /// Whether an inline run encodes the full-resolution PNG replay input. Preview-only runs

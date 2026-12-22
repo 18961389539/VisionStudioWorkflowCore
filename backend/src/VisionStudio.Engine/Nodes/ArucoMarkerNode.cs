@@ -42,20 +42,11 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
         var parameters = BuildDetectorParameters(node);
         var calibration = ReadCalibration(context, node, source.Width, source.Height);
 
-        Point2f[][] corners;
-        int[] ids;
-        float[] confidences;
-        Point2f[][] rejected;
-        using (var dictionary = Cv2.Aruco.GetPredefinedDictionary(dictionaryType))
-        using (var detector = new ArucoDetector(dictionary, parameters, new RefineParameters(10f, 3f, true)))
-        {
-            detector.DetectMarkersWithConfidence(gray, out corners, out ids, out confidences, out rejected);
-            cancellationToken.ThrowIfCancellationRequested();
-        }
-
-        corners ??= [];
-        ids ??= [];
-        confidences ??= [];
+        var detected = ArucoMarkerAlgorithms.DetectMarkers(gray, dictionaryType, parameters, cancellationToken);
+        var corners = detected.Corners;
+        var ids = detected.Ids;
+        var confidences = detected.Confidences;
+        var rejected = detected.Rejected;
         if (ids.Length > maxMarkers)
             throw new InvalidOperationException(
                 $"recognition.aruco found {ids.Length} markers above maxMarkers={maxMarkers}; raise the limit instead of silently dropping markers.");
@@ -305,15 +296,11 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
         for (var index = 0; index < calibration.DistCoeffs.Length; index++)
             distMat.Set(0, index, calibration.DistCoeffs[index]);
 
-        using var rvecMat = new Mat();
-        using var tvecMat = new Mat();
-        Cv2.SolvePnP(objectMat, imageMat, cameraMat, distMat, rvecMat, tvecMat, false, SolvePnPMethod.Iterative);
-        if (rvecMat.Empty() || tvecMat.Empty()) { failureReason = "solver-no-solution"; return false; }
-        rvecMat.GetArray(out double[] rvec);
-        tvecMat.GetArray(out double[] tvec);
+        if (!ArucoMarkerAlgorithms.TrySolvePnP(objectMat, imageMat, cameraMat, distMat,
+                out double[] rvec, out double[] tvec, out var rotation))
+        { failureReason = "solver-no-solution"; return false; }
         if (rvec.Length != 3 || tvec.Length != 3 || rvec.Any(value => !double.IsFinite(value)) || tvec.Any(value => !double.IsFinite(value)))
         { failureReason = "solver-non-finite"; return false; }
-        Cv2.Rodrigues(rvec, out var rotation, out _);
         var matrix = new double[16];
         matrix[0] = rotation[0, 0]; matrix[1] = rotation[0, 1]; matrix[2] = rotation[0, 2]; matrix[3] = tvec[0];
         matrix[4] = rotation[1, 0]; matrix[5] = rotation[1, 1]; matrix[6] = rotation[1, 2]; matrix[7] = tvec[1];
@@ -339,7 +326,7 @@ public sealed class ArucoMarkerNode : IVisionNodeExecutor
             new Point3f((float)-half, (float)half, 0), new Point3f((float)half, (float)half, 0),
             new Point3f((float)half, (float)-half, 0), new Point3f((float)-half, (float)-half, 0)
         };
-        Cv2.ProjectPoints(projectable, rvec, tvec, cameraArray, calibration.DistCoeffs, out Point2f[] reprojected, out _, 0);
+        var reprojected = ArucoMarkerAlgorithms.ProjectPoints(projectable, rvec, tvec, cameraArray, calibration.DistCoeffs);
         double reprojectionSum = 0;
         for (var index = 0; index < 4; index++)
         {

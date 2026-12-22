@@ -106,6 +106,9 @@ describe('production panels', () => {
           passed: false, found: true, qualityGrade: 'Uncertain', reasonCode: 'rmsExceeded',
           residualRms: 0.42, coverageRatio: 0.962, inlierCount: 186, sampleCount: 200,
           calibrationStatus: 'Valid',
+          decision: 'Review', isReliable: false, conditionsMet: false, requiresManualReview: true,
+          failureReason: 'rmsExceeded', fitResidual: 0.42, inlierRatio: 0.93, edgeStrength: 0.75,
+          coverage: 0.962, calibrationId: 'cal-1', calibrationVersion: '3', uncertaintyKind: 'AlgorithmEstimate',
         },
       } as unknown as NodeRunReport],
     };
@@ -115,6 +118,9 @@ describe('production panels', () => {
     expect(screen.getByText('96.2%')).toBeTruthy();
     expect(screen.getByText('需复检')).toBeTruthy();
     expect(screen.getByText('rmsExceeded')).toBeTruthy();
+    // 第 9 项：可信判定列展示 Review（需人工复核），与质量等级“需复检”分开呈现。
+    expect(screen.getAllByText('需人工复核').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('可信判定').length).toBeGreaterThan(0);
   });
 
   it('marks unconfigured equipment categories instead of hiding them', () => {

@@ -1,6 +1,7 @@
 // 从 common.ts 按首字母区间拆分（纯移动）。
 export const portNamesUV: Record<string, string> = {
   underSegmentationRisk: '欠分割风险',
+  uncertaintyKind: '不确定度类型',
   unfilledHoleCount: '未填孔洞数',
   validEdgePointRatio: '有效边缘点比例',
   validPointRatio: '有效点比例',

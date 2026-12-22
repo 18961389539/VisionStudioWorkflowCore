@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildWorkflowDiffView } from '../domain/workflowDiffView';
-import { diffWorkflows } from '../domain/workflowDiff';
+import { diffWorkflowPayloads, diffWorkflows } from '../domain/workflowDiff';
 
 function makeDiff() {
   return diffWorkflows(
@@ -32,5 +32,22 @@ describe('workflowDiffView', () => {
     const edge = view.edges.find((row) => row.key === 'id:e');
     expect(edge?.change).toBe('changed');
     expect(edge?.fields).toEqual(['targetPort']);
+    expect(edge?.fieldChanges).toEqual([{ field: 'targetPort', before: 'image', after: 'found' }]);
+    expect(cam?.parameterChanges).toEqual([{ key: 'exposure', before: 10, after: 20 }]);
+  });
+
+  it('adapts backend WorkflowPayload node/edge field names for parameter and connection diff', () => {
+    const before = {
+      nodes: [{ id: 'cam', type: 'camera.acquire', parameters: { exposure: 10 } }, { id: 'match', type: 'match.template', parameters: { score: 0.8 } }],
+      edges: [{ id: 'e', sourceNodeId: 'cam', sourcePort: 'image', targetNodeId: 'match', targetPort: 'image' }],
+    };
+    const after = {
+      nodes: [{ id: 'cam', type: 'camera.acquire', parameters: { exposure: 25 } }, { id: 'match', type: 'match.template', parameters: { score: 0.8 } }],
+      edges: [{ id: 'e', sourceNodeId: 'cam', sourcePort: 'image', targetNodeId: 'match', targetPort: 'found' }],
+    };
+    const diff = diffWorkflowPayloads(before, after);
+    const view = buildWorkflowDiffView(diff);
+    expect(view.nodes.find((node) => node.id === 'cam')?.parameterChanges).toEqual([{ key: 'exposure', before: 10, after: 25 }]);
+    expect(view.edges[0]?.fieldChanges).toEqual([{ field: 'targetPort', before: 'image', after: 'found' }]);
   });
 });

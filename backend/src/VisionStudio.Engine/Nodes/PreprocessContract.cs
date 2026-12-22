@@ -512,7 +512,10 @@ internal static class PreprocessContract
             {
                 if (JsonNode.Parse(rawJson) is JsonObject obj) return obj;
             }
-            catch (JsonException) { }
+            catch (JsonException)
+            {
+                // 诊断对象不是合法 JSON 时退回最小诊断结构，不阻断主流程。
+            }
         }
         return new JsonObject { ["node"] = nodeType, ["valid"] = true };
     }

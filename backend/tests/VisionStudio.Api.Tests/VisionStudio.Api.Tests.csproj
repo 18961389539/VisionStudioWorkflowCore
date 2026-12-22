@@ -36,6 +36,9 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../../samples/camera_frames/*.png" Link="samples/camera_frames/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../samples/application-templates/**/*.json" Link="samples/application-templates/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../samples/application-templates/**/*.png" Link="samples/application-templates/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../samples/application-templates/**/*.md" Link="samples/application-templates/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../samples/region-processing-workflow.json" Link="samples/region-processing-workflow.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../samples/defect-detection-workflow.json" Link="samples/defect-detection-workflow.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../samples/alignment-region-workflow.json" Link="samples/alignment-region-workflow.json" CopyToOutputDirectory="PreserveNewest" />

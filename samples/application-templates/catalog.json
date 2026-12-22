@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "id": "presence",
+      "title": "有无检测",
+      "priority": "P0",
+      "targetCustomer": "装配设备厂家",
+      "industry": "装配 / 自动上料",
+      "summary": "判断视野内是否存在目标零件：二值化后统计合格面积的连通域数量，数量为 1 判 OK、0 判 NG。",
+      "directory": "presence",
+      "workflow": "presence/presence-workflow.json",
+      "recipe": "presence/recipe.json",
+      "plcExample": "presence/plc-example.json",
+      "acceptanceReport": "presence/acceptance-report.json",
+      "troubleshooting": "presence/troubleshooting.md",
+      "teachingVideo": "presence/teaching-video.md",
+      "readme": "presence/README.md",
+      "images": {
+        "normal": "presence/images/ok.png",
+        "abnormal": "presence/images/ng.png"
+      }
+    },
+    {
+      "id": "orientation",
+      "title": "正反检测",
+      "priority": "P0",
+      "targetCustomer": "自动上料设备厂家",
+      "industry": "自动上料 / 装配",
+      "summary": "工件主体尺寸一致但方向相反；通过右侧 ROI 内的方向标记数量区分正面与反面，避免反料流入下道工序。",
+      "directory": "orientation",
+      "workflow": "orientation/orientation-workflow.json",
+      "recipe": "orientation/recipe.json",
+      "plcExample": "orientation/plc-example.json",
+      "acceptanceReport": "orientation/acceptance-report.json",
+      "troubleshooting": "orientation/troubleshooting.md",
+      "teachingVideo": "orientation/teaching-video.md",
+      "readme": "orientation/README.md",
+      "images": {
+        "normal": "orientation/images/ok.png",
+        "abnormal": "orientation/images/ng.png"
+      }
+    },
+    {
+      "id": "hole-diameter",
+      "title": "孔径测量",
+      "priority": "P0",
+      "targetCustomer": "机加工检测设备厂家",
+      "industry": "机加工 / 零件检测",
+      "summary": "背光下提取圆形特征并测量外接宽高，用像素当量换算成孔径；正常件 80 px，异常件 96 px 超出公差窗口。",
+      "directory": "hole-diameter",
+      "workflow": "hole-diameter/hole-diameter-workflow.json",
+      "recipe": "hole-diameter/recipe.json",
+      "plcExample": "hole-diameter/plc-example.json",
+      "acceptanceReport": "hole-diameter/acceptance-report.json",
+      "troubleshooting": "hole-diameter/troubleshooting.md",
+      "teachingVideo": "hole-diameter/teaching-video.md",
+      "readme": "hole-diameter/README.md",
+      "images": {
+        "normal": "hole-diameter/images/ok.png",
+        "abnormal": "hole-diameter/images/ng.png"
+      }
+    },
+    {
+      "id": "hole-spacing",
+      "title": "孔距测量",
+      "priority": "P0",
+      "targetCustomer": "精密装配设备厂家",
+      "industry": "精密装配 / 机加",
+      "summary": "在两个 ROI 内分别定位左右孔的圆心 X，相减得到孔距（正常 220 px，异常 260 px），用于判断孔位偏移。",
+      "directory": "hole-spacing",
+      "workflow": "hole-spacing/hole-spacing-workflow.json",
+      "recipe": "hole-spacing/recipe.json",
+      "plcExample": "hole-spacing/plc-example.json",
+      "acceptanceReport": "hole-spacing/acceptance-report.json",
+      "troubleshooting": "hole-spacing/troubleshooting.md",
+      "teachingVideo": "hole-spacing/teaching-video.md",
+      "readme": "hole-spacing/README.md",
+      "images": {
+        "normal": "hole-spacing/images/ok.png",
+        "abnormal": "hole-spacing/images/ng.png"
+      }
+    },
+    {
+      "id": "gap-measurement",
+      "title": "间隙测量",
+      "priority": "P0",
+      "targetCustomer": "汽车零部件厂家",
+      "industry": "汽车零部件",
+      "summary": "用水平卡尺在两条亮边之间测量暗间隙宽度：正常间隙 80 px，异常件 60 px 低于下限；适用于饰板/壳体装配缝隙检测。",
+      "directory": "gap-measurement",
+      "workflow": "gap-measurement/gap-measurement-workflow.json",
+      "recipe": "gap-measurement/recipe.json",
+      "plcExample": "gap-measurement/plc-example.json",
+      "acceptanceReport": "gap-measurement/acceptance-report.json",
+      "troubleshooting": "gap-measurement/troubleshooting.md",
+      "teachingVideo": "gap-measurement/teaching-video.md",
+      "readme": "gap-measurement/README.md",
+      "images": {
+        "normal": "gap-measurement/images/ok.png",
+        "abnormal": "gap-measurement/images/ng.png"
+      }
+    },
+    {
+      "id": "height-difference",
+      "title": "高度差测量",
+      "priority": "P1",
+      "targetCustomer": "3D检测设备厂家",
+      "industry": "3D 检测 / 汽车零部件",
+      "summary": "离线 2D 教学版：在上下两个 ROI 内分别测出投影高度，再做高度差；正常差 40 px，异常差 20 px。现场可替换为 3D 轮廓/点云高度节点。",
+      "directory": "height-difference",
+      "workflow": "height-difference/height-difference-workflow.json",
+      "recipe": "height-difference/recipe.json",
+      "plcExample": "height-difference/plc-example.json",
+      "acceptanceReport": "height-difference/acceptance-report.json",
+      "troubleshooting": "height-difference/troubleshooting.md",
+      "teachingVideo": "height-difference/teaching-video.md",
+      "readme": "height-difference/README.md",
+      "images": {
+        "normal": "height-difference/images/ok.png",
+        "abnormal": "height-difference/images/ng.png"
+      }
+    },
+    {
+      "id": "ocr-text",
+      "title": "OCR字符识别",
+      "priority": "P0",
+      "targetCustomer": "包装、追溯设备厂家",
+      "industry": "包装 / 追溯",
+      "summary": "识别标签字符并把结果写入日志；OCR 放在 flow.try 保护分支中，语言包未配置时走告警路径不停线，标签缺失时由前级判定 NG。",
+      "directory": "ocr-text",
+      "workflow": "ocr-text/ocr-text-workflow.json",
+      "recipe": "ocr-text/recipe.json",
+      "plcExample": "ocr-text/plc-example.json",
+      "acceptanceReport": "ocr-text/acceptance-report.json",
+      "troubleshooting": "ocr-text/troubleshooting.md",
+      "teachingVideo": "ocr-text/teaching-video.md",
+      "readme": "ocr-text/README.md",
+      "images": {
+        "normal": "ocr-text/images/ok.png",
+        "abnormal": "ocr-text/images/ng.png"
+      }
+    },
+    {
+      "id": "barcode-poka-yoke",
+      "title": "条码防错",
+      "priority": "P0",
+      "targetCustomer": "自动化产线",
+      "industry": "自动化产线 / 追溯",
+      "summary": "解码 Code 128 批号并与配方期望值严格比对：批号一致才放行，错批号或漏码立即 NG，防止混料。",
+      "directory": "barcode-poka-yoke",
+      "workflow": "barcode-poka-yoke/barcode-poka-yoke-workflow.json",
+      "recipe": "barcode-poka-yoke/recipe.json",
+      "plcExample": "barcode-poka-yoke/plc-example.json",
+      "acceptanceReport": "barcode-poka-yoke/acceptance-report.json",
+      "troubleshooting": "barcode-poka-yoke/troubleshooting.md",
+      "teachingVideo": "barcode-poka-yoke/teaching-video.md",
+      "readme": "barcode-poka-yoke/README.md",
+      "images": {
+        "normal": "barcode-poka-yoke/images/ok.png",
+        "abnormal": "barcode-poka-yoke/images/ng.png"
+      }
+    },
+    {
+      "id": "robot-guidance",
+      "title": "机器人视觉引导",
+      "priority": "P0",
+      "targetCustomer": "机器人集成商",
+      "industry": "机器人集成 / 装配",
+      "summary": "离线教学模板：提取目标中心 X/Y 并做可达范围检查，输出给机器人做 XY 偏移补偿；异常件（目标偏出窗口）判 NG。",
+      "directory": "robot-guidance",
+      "workflow": "robot-guidance/robot-guidance-workflow.json",
+      "recipe": "robot-guidance/recipe.json",
+      "plcExample": "robot-guidance/plc-example.json",
+      "acceptanceReport": "robot-guidance/acceptance-report.json",
+      "troubleshooting": "robot-guidance/troubleshooting.md",
+      "teachingVideo": "robot-guidance/teaching-video.md",
+      "readme": "robot-guidance/README.md",
+      "images": {
+        "normal": "robot-guidance/images/ok.png",
+        "abnormal": "robot-guidance/images/ng.png"
+      }
+    },
+    {
+      "id": "surface-scratch",
+      "title": "表面划痕检测",
+      "priority": "P1",
+      "targetCustomer": "金属加工厂家",
+      "industry": "金属加工 / 五金",
+      "summary": "先确认板材存在，再反相分割暗划痕；正常件 0 个暗缺陷，异常件检出 1 条划痕即 NG。",
+      "directory": "surface-scratch",
+      "workflow": "surface-scratch/surface-scratch-workflow.json",
+      "recipe": "surface-scratch/recipe.json",
+      "plcExample": "surface-scratch/plc-example.json",
+      "acceptanceReport": "surface-scratch/acceptance-report.json",
+      "troubleshooting": "surface-scratch/troubleshooting.md",
+      "teachingVideo": "surface-scratch/teaching-video.md",
+      "readme": "surface-scratch/README.md",
+      "images": {
+        "normal": "surface-scratch/images/ok.png",
+        "abnormal": "surface-scratch/images/ng.png"
+      }
+    },
+    {
+      "id": "glue-bead",
+      "title": "胶路检测",
+      "priority": "P1",
+      "targetCustomer": "点胶设备厂家",
+      "industry": "点胶 / 3C 装配",
+      "summary": "检测连续胶路：正常胶路为 1 条且外接高度（胶宽）18 px；断胶变成 2 段或胶宽超差都会判 NG。",
+      "directory": "glue-bead",
+      "workflow": "glue-bead/glue-bead-workflow.json",
+      "recipe": "glue-bead/recipe.json",
+      "plcExample": "glue-bead/plc-example.json",
+      "acceptanceReport": "glue-bead/acceptance-report.json",
+      "troubleshooting": "glue-bead/troubleshooting.md",
+      "teachingVideo": "glue-bead/teaching-video.md",
+      "readme": "glue-bead/README.md",
+      "images": {
+        "normal": "glue-bead/images/ok.png",
+        "abnormal": "glue-bead/images/ng.png"
+      }
+    },
+    {
+      "id": "weld-seam",
+      "title": "焊缝检测",
+      "priority": "P1",
+      "targetCustomer": "焊接设备厂家",
+      "industry": "焊接 / 金属加工",
+      "summary": "检测焊缝连续性与成形宽度：正常焊缝 1 段、宽度 16 px；异常件焊缝中断为 2 段，直接判 NG。",
+      "directory": "weld-seam",
+      "workflow": "weld-seam/weld-seam-workflow.json",
+      "recipe": "weld-seam/recipe.json",
+      "plcExample": "weld-seam/plc-example.json",
+      "acceptanceReport": "weld-seam/acceptance-report.json",
+      "troubleshooting": "weld-seam/troubleshooting.md",
+      "teachingVideo": "weld-seam/teaching-video.md",
+      "readme": "weld-seam/README.md",
+      "images": {
+        "normal": "weld-seam/images/ok.png",
+        "abnormal": "weld-seam/images/ng.png"
+      }
+    },
+    {
+      "id": "part-count",
+      "title": "零件计数",
+      "priority": "P1",
+      "targetCustomer": "包装设备厂家",
+      "industry": "包装 / 计数",
+      "summary": "视野内平铺小零件的数量统计：正常 5 件、异常 4 件；统计面积大于阈值的连通域数量，适用于包装缺件检测。",
+      "directory": "part-count",
+      "workflow": "part-count/part-count-workflow.json",
+      "recipe": "part-count/recipe.json",
+      "plcExample": "part-count/plc-example.json",
+      "acceptanceReport": "part-count/acceptance-report.json",
+      "troubleshooting": "part-count/troubleshooting.md",
+      "teachingVideo": "part-count/teaching-video.md",
+      "readme": "part-count/README.md",
+      "images": {
+        "normal": "part-count/images/ok.png",
+        "abnormal": "part-count/images/ng.png"
+      }
+    },
+    {
+      "id": "assembly-completeness",
+      "title": "装配完整性检测",
+      "priority": "P0",
+      "targetCustomer": "3C装配厂家",
+      "industry": "3C 装配",
+      "summary": "检查装配后 4 个零件/卡扣是否齐全：正常 4 个全部检出，缺 1 个则数量为 3 判 NG；可按工位扩展为多区域模板。",
+      "directory": "assembly-completeness",
+      "workflow": "assembly-completeness/assembly-completeness-workflow.json",
+      "recipe": "assembly-completeness/recipe.json",
+      "plcExample": "assembly-completeness/plc-example.json",
+      "acceptanceReport": "assembly-completeness/acceptance-report.json",
+      "troubleshooting": "assembly-completeness/troubleshooting.md",
+      "teachingVideo": "assembly-completeness/teaching-video.md",
+      "readme": "assembly-completeness/README.md",
+      "images": {
+        "normal": "assembly-completeness/images/ok.png",
+        "abnormal": "assembly-completeness/images/ng.png"
+      }
+    },
+    {
+      "id": "connector-pins",
+      "title": "连接器 PIN 针检测",
+      "priority": "P1",
+      "targetCustomer": "连接器设备厂家",
+      "industry": "连接器",
+      "summary": "统计针脚数量并检查最小针高：正常 8 根、高 48 px；缺针或短针被 minHeight 滤掉后数量不足，判 NG。",
+      "directory": "connector-pins",
+      "workflow": "connector-pins/connector-pins-workflow.json",
+      "recipe": "connector-pins/recipe.json",
+      "plcExample": "connector-pins/plc-example.json",
+      "acceptanceReport": "connector-pins/acceptance-report.json",
+      "troubleshooting": "connector-pins/troubleshooting.md",
+      "teachingVideo": "connector-pins/teaching-video.md",
+      "readme": "connector-pins/README.md",
+      "images": {
+        "normal": "connector-pins/images/ok.png",
+        "abnormal": "connector-pins/images/ng.png"
+      }
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles/styles.css';
+import './styles/workflow-spc.css';
+import './styles/debugging.css';
 import App from './App';
 import SecurityGate from './services/security';
 import { ThemeProvider } from './editor/theme';

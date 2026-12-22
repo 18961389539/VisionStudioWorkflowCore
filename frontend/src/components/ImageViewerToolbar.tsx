@@ -51,7 +51,12 @@ export function ImageViewerToolbar({
   comparisonLabel,
   comparing,
   onCompareStart,
-  onCompareEnd
+  onCompareEnd,
+  splitAvailable,
+  splitActive,
+  splitPercent,
+  onToggleSplit,
+  onSplitPercentChange
 }: {
   showRoiTools: boolean;
   roiEnabled: boolean;
@@ -95,6 +100,11 @@ export function ImageViewerToolbar({
   comparing: boolean;
   onCompareStart: () => void;
   onCompareEnd: () => void;
+  splitAvailable: boolean;
+  splitActive: boolean;
+  splitPercent: number;
+  onToggleSplit: () => void;
+  onSplitPercentChange: (value: number) => void;
 }) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => lang === 'en' ? en : zh;
@@ -180,6 +190,14 @@ export function ImageViewerToolbar({
           }} onBlur={onCompareEnd}>
           {comparing ? '松开恢复' : `按住对比${comparisonLabel ? ` · ${comparisonLabel}` : ''}`}
         </Button>}
+        {splitAvailable && <Button size="small" type={splitActive ? 'primary' : 'default'} aria-pressed={splitActive}
+          title={text('左右分屏对比：拖动分屏线查看两侧，缩放与平移同步联动', 'Split compare: drag the divider; zoom and pan stay linked')}
+          onClick={onToggleSplit}>{splitActive ? text('退出分屏', 'Exit split') : text('左右分屏', 'Split')}</Button>}
+        {splitAvailable && splitActive && <span className="viewer-split-control" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <input type="range" aria-label={text('对比分屏位置', 'Compare split position')} min={5} max={95} value={splitPercent}
+            onChange={(event) => onSplitPercentChange(Number(event.target.value))} style={{ width: 90 }} />
+          <span>{splitPercent}%</span>
+        </span>}
         <span className="viewer-toolbar-divider" />
         <span className="viewer-toggle" title="像素化（默认）：放大时按真实像素方块显示，便于逐像素核对；关闭则使用平滑插值（缩小总览更顺眼）">像素化 <Switch size="small" checked={pixelated} onChange={onPixelatedChange} /></span>
         <span className="viewer-toggle">显示覆盖层 <Switch size="small" checked={showOverlay} onChange={onShowOverlayChange} /></span>

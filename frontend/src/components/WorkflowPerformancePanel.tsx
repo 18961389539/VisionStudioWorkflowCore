@@ -1,5 +1,6 @@
 import { Alert, Card, Empty, Progress, Space, Statistic, Table, Tag, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
+import { useI18n } from '../i18n/provider';
 import {
   buildComparisonRows,
   buildRanking,
@@ -28,6 +29,8 @@ export interface WorkflowPerformancePanelProps {
  * 纯展示组件：接收后端 WorkflowPerformanceAnalyzer 报告与可选对比，不自行取数。
  */
 export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerformancePanelProps) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const ranking = buildRanking(report);
   const timeline = buildTimeline(report);
   const alert = cycleAlert(report);
@@ -38,7 +41,7 @@ export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerform
 
   const rankingColumns: TableColumnsType<PerformanceRankingRow> = [
     {
-      title: '节点',
+      title: text('节点', 'Node'),
       dataIndex: 'nodeId',
       render: (_: unknown, row: PerformanceRankingRow) => (
         <span>
@@ -47,11 +50,11 @@ export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerform
         </span>
       ),
     },
-    { title: '平均耗时', dataIndex: 'avgMs', width: 100, render: (value: number) => formatMs(value) },
+    { title: text('平均耗时', 'Avg time'), dataIndex: 'avgMs', width: 100, render: (value: number) => formatMs(value) },
     { title: 'P95', dataIndex: 'p95Ms', width: 90, render: (value: number) => formatMs(value) },
     { title: 'P99', dataIndex: 'p99Ms', width: 90, render: (value: number) => formatMs(value) },
     {
-      title: '耗时占比',
+      title: text('耗时占比', 'Share'),
       dataIndex: 'sharePct',
       width: 160,
       render: (value: number, row: PerformanceRankingRow) => (
@@ -62,26 +65,26 @@ export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerform
         </Space>
       ),
     },
-    { title: '热度', dataIndex: 'heatLevel', width: 70, render: (value: number) => <Tag color={value >= 3 ? 'red' : value >= 2 ? 'orange' : 'green'}>L{value}</Tag> },
+    { title: text('热度', 'Heat'), dataIndex: 'heatLevel', width: 70, render: (value: number) => <Tag color={value >= 3 ? 'red' : value >= 2 ? 'orange' : 'green'}>L{value}</Tag> },
   ];
 
   const memoryColumns: TableColumnsType<MemoryTrendView> = [
-    { title: '节点', dataIndex: 'nodeId' },
-    { title: '平均内存', dataIndex: 'avgMemoryBytes', render: (value: number) => `${(value / 1024).toFixed(1)} KB` },
-    { title: '累计内存', dataIndex: 'cumulativeMemoryBytes', render: (value: number) => `${(value / 1024).toFixed(1)} KB` },
+    { title: text('节点', 'Node'), dataIndex: 'nodeId' },
+    { title: text('平均内存', 'Avg memory'), dataIndex: 'avgMemoryBytes', render: (value: number) => `${(value / 1024).toFixed(1)} KB` },
+    { title: text('累计内存', 'Cumulative memory'), dataIndex: 'cumulativeMemoryBytes', render: (value: number) => `${(value / 1024).toFixed(1)} KB` },
   ];
 
   const comparisonRows = comparison ? buildComparisonRows(comparison) : [];
   const comparisonColumns: TableColumnsType<ComparisonRowView> = [
-    { title: '节点', dataIndex: 'nodeId' },
-    { title: '修改前', dataIndex: 'beforeAvgMs', render: (value: number) => formatMs(value) },
-    { title: '修改后', dataIndex: 'afterAvgMs', render: (value: number) => formatMs(value) },
+    { title: text('节点', 'Node'), dataIndex: 'nodeId' },
+    { title: text('修改前', 'Before'), dataIndex: 'beforeAvgMs', render: (value: number) => formatMs(value) },
+    { title: text('修改后', 'After'), dataIndex: 'afterAvgMs', render: (value: number) => formatMs(value) },
     {
-      title: '变化',
+      title: text('变化', 'Delta'),
       dataIndex: 'deltaMs',
       render: (value: number, row: ComparisonRowView) => (
         <Tag color={row.direction === 'slower' ? 'red' : row.direction === 'faster' ? 'green' : 'default'}>
-          {value > 0 ? '+' : ''}{formatMs(value)}（{row.deltaPct > 0 ? '+' : ''}{row.deltaPct.toFixed(1)}%）
+          {value > 0 ? '+' : ''}{formatMs(value)}{text('（', ' (')}{row.deltaPct > 0 ? '+' : ''}{row.deltaPct.toFixed(1)}%{text('）', ')')}
         </Tag>
       ),
     },
@@ -91,17 +94,17 @@ export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerform
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-      {alert.over && <Alert type="error" showIcon title="节拍超限" description={alert.message} />}
+      {alert.over && <Alert type="error" showIcon title={text('节拍超限', 'Cycle over target')} description={alert.message} />}
 
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-        <Statistic title="节点数" value={report.nodeCount} />
-        <Statistic title="平均节拍" value={report.totalAvgMs} precision={2} suffix="ms" />
-        <Statistic title="CPU 累计" value={report.totalCpuMs} precision={2} suffix="ms" />
-        <Statistic title="GPU 累计" value={report.totalGpuMs} precision={2} suffix="ms" />
-        <Statistic title="平均内存" value={report.totalAvgMemoryBytes / 1024} precision={1} suffix="KB" />
+        <Statistic title={text('节点数', 'Nodes')} value={report.nodeCount} />
+        <Statistic title={text('平均节拍', 'Average cycle')} value={report.totalAvgMs} precision={2} suffix="ms" />
+        <Statistic title={text('CPU 累计', 'CPU total')} value={report.totalCpuMs} precision={2} suffix="ms" />
+        <Statistic title={text('GPU 累计', 'GPU total')} value={report.totalGpuMs} precision={2} suffix="ms" />
+        <Statistic title={text('平均内存', 'Avg memory')} value={report.totalAvgMemoryBytes / 1024} precision={1} suffix="KB" />
       </div>
 
-      <Card size="small" title="节点耗时排行榜（Avg / P95 / P99 / 占比）">
+      <Card size="small" title={text('节点耗时排行榜（Avg / P95 / P99 / 占比）', 'Node duration ranking (Avg / P95 / P99 / share)')}>
         <Table
           size="small"
           rowKey="nodeId"
@@ -111,9 +114,9 @@ export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerform
         />
       </Card>
 
-      <Card size="small" title="执行时间轴">
+      <Card size="small" title={text('执行时间轴', 'Execution timeline')}>
         {timeline.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无执行样本" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('无执行样本', 'No execution samples')} />
         ) : (
           <>
             <div style={{ display: 'flex', width: '100%', height: 28, borderRadius: 4, overflow: 'hidden' }}>
@@ -123,8 +126,8 @@ export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerform
                   title={`${segment.nodeId} · ${formatMs(segment.avgMs)}`}
                   style={{
                     width: `${segment.widthPct}%`,
-                    background: '#1677ff',
-                    color: '#fff',
+                    background: 'var(--vs-accent)',
+                    color: 'var(--vs-text-on-color)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -137,17 +140,17 @@ export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerform
                 </div>
               ))}
             </div>
-            <Typography.Text type="secondary">总耗时 {formatMs(timelineTotal)}</Typography.Text>
+            <Typography.Text type="secondary">{text('总耗时', 'Total')} {formatMs(timelineTotal)}</Typography.Text>
           </>
         )}
       </Card>
 
-      <Card size="small" title="关键路径与并行分支">
+      <Card size="small" title={text('关键路径与并行分支', 'Critical path and parallel branches')}>
         <Space orientation="vertical" size="small" style={{ width: '100%' }}>
           <div>
-            <Typography.Text strong>关键路径：</Typography.Text>
+            <Typography.Text strong>{text('关键路径：', 'Critical path:')}</Typography.Text>
             {criticalPath.length === 0
-              ? <Typography.Text type="secondary">（未提供工作流结构）</Typography.Text>
+              ? <Typography.Text type="secondary">{text('（未提供工作流结构）', '(workflow structure not provided)')}</Typography.Text>
               : criticalPath.map((id, index) => (
                 <span key={id}>
                   <Tag color="volcano">{id}</Tag>
@@ -156,27 +159,27 @@ export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerform
               ))}
           </div>
           <div>
-            <Typography.Text strong>并行层级：</Typography.Text>
+            <Typography.Text strong>{text('并行层级：', 'Parallel levels:')}</Typography.Text>
             {parallelLevels.length === 0
-              ? <Typography.Text type="secondary">（未提供工作流结构）</Typography.Text>
+              ? <Typography.Text type="secondary">{text('（未提供工作流结构）', '(workflow structure not provided)')}</Typography.Text>
               : parallelLevels.map((level, index) => (
-                <Tag key={`level-${index}`} color="blue">L{index}: {level.join('、')}</Tag>
+                <Tag key={`level-${index}`} color="blue">L{index}: {level.join(text('、', ', '))}</Tag>
               ))}
           </div>
         </Space>
       </Card>
 
-      <Card size="small" title="内存增长趋势（按执行顺序累计）">
+      <Card size="small" title={text('内存增长趋势（按执行顺序累计）', 'Memory growth (cumulative in execution order)')}>
         {memoryTrend.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无内存样本" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('无内存样本', 'No memory samples')} />
         ) : (
           <Table size="small" rowKey="nodeId" pagination={false} columns={memoryColumns} dataSource={memoryTrend} />
         )}
       </Card>
 
-      <Card size="small" title="优化建议">
+      <Card size="small" title={text('优化建议', 'Optimization suggestions')}>
         {suggestions.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无优化建议" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('暂无优化建议', 'No suggestions yet')} />
         ) : (
           <Space orientation="vertical" size="small" style={{ width: '100%' }}>
             {suggestions.map((suggestion, index) => (
@@ -191,7 +194,8 @@ export function WorkflowPerformancePanel({ report, comparison }: WorkflowPerform
       </Card>
 
       {comparison && (
-        <Card size="small" title={`修改前后性能对比（总变化 ${comparison.deltaMs > 0 ? '+' : ''}${comparison.deltaMs.toFixed(2)} ms）`}>
+        <Card size="small" title={text(`修改前后性能对比（总变化 ${comparison.deltaMs > 0 ? '+' : ''}${comparison.deltaMs.toFixed(2)} ms）`,
+          `Before/after performance comparison (total delta ${comparison.deltaMs > 0 ? '+' : ''}${comparison.deltaMs.toFixed(2)} ms)`)}>
           <Table size="small" rowKey="nodeId" pagination={false} columns={comparisonColumns} dataSource={comparisonRows} />
         </Card>
       )}

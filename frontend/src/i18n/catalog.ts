@@ -21,6 +21,11 @@ export type CatalogLocaleData = {
   parameterLabels: Record<string, string>;
   optionLabels: Record<string, Record<string, Record<string, string>>>;
   variantLabels: Record<string, Record<string, Record<string, string>>>;
+  /** 按参数名复用的兜底词表（同名参数跨节点复用，未命中精确键时使用）。 */
+  sharedParameterLabels?: Record<string, string>;
+  sharedParameterDescriptions?: Record<string, string>;
+  /** 按 "参数名.选项值" 复用的选项兜底词表。 */
+  sharedOptionLabels?: Record<string, string>;
   /** 万能算子下拉里重复项的后缀模板（{0}=标准节点名），如"（推荐 {0}）"。 */
   preferredOptionSuffix: string;
 };
@@ -99,7 +104,46 @@ export function localizeCatalog(items: NodeCatalogItem[], lang: Lang = 'zh'): No
       : port) }
     : item);
   if (!data) return items;
-  const { nodeNames, categories, descriptions, parameterDescriptions, parameterGroups, parameterLabels, optionLabels, variantLabels } = data;
+  const {
+    nodeNames, categories, descriptions, parameterDescriptions, parameterGroups, parameterLabels, optionLabels, variantLabels,
+    sharedParameterLabels, sharedParameterDescriptions, sharedOptionLabels
+  } = data;
+  // 同名参数/同一英文选项文案在大量节点中重复出现（如 nonFinitePolicy、"Auto"、"8-bit"）：
+  // 精确语义键 → 参数名级兜底（先共享表，再复用任意节点已译同名参数）→ 参数名+选项值 → 英文文案。
+  const labelByParamName = new Map<string, string>();
+  for (const [key, value] of Object.entries(parameterLabels)) {
+    const name = key.slice(key.lastIndexOf('.') + 1);
+    if (!labelByParamName.has(name)) labelByParamName.set(name, value);
+  }
+  const descByParamName = new Map<string, string>();
+  for (const [key, value] of Object.entries(parameterDescriptions)) {
+    const name = key.slice(key.lastIndexOf('.') + 1);
+    if (!descByParamName.has(name)) descByParamName.set(name, value);
+  }
+  const optionByParamValue = new Map<string, string>();
+  for (const [nodeType, byParameter] of Object.entries(optionLabels)) {
+    void nodeType;
+    for (const [parameterName, byValue] of Object.entries(byParameter)) {
+      for (const [value, translated] of Object.entries(byValue)) {
+        const key = `${parameterName}.${value}`;
+        if (!optionByParamValue.has(key)) optionByParamValue.set(key, translated);
+      }
+    }
+  }
+  const resolveOptionLabel = (type: string, parameterName: string, value: string) =>
+    optionLabels[type]?.[parameterName]?.[value]
+      ?? sharedOptionLabels?.[`${parameterName}.${value}`]
+      ?? optionByParamValue.get(`${parameterName}.${value}`);
+  const optionByEnglishLabel = new Map<string, string>();
+  for (const item of items) {
+    for (const parameter of item.parameters) {
+      for (const option of parameter.options ?? []) {
+        if (optionByEnglishLabel.has(option.label)) continue;
+        const translated = resolveOptionLabel(item.type, parameter.name, option.value);
+        if (translated) optionByEnglishLabel.set(option.label, translated);
+      }
+    }
+  }
   return items.map((item) => ({
     ...item,
     displayName: nodeNames[item.type] ?? item.displayName,
@@ -129,14 +173,26 @@ export function localizeCatalog(items: NodeCatalogItem[], lang: Lang = 'zh'): No
       : port.name === 'results' && item.type.startsWith('measure.metrology') ? '结果列表' : localizePortName(port.name) })),
     parameters: item.parameters.map((parameter) => ({
       ...parameter,
-      label: parameterLabels[`${item.type}.${parameter.name}`] ?? parameter.label,
+      label: parameterLabels[`${item.type}.${parameter.name}`]
+        ?? sharedParameterLabels?.[parameter.name]
+        ?? labelByParamName.get(parameter.name)
+        ?? parameter.label,
       ...(parameter.variants ? { variants: Object.fromEntries(Object.entries(parameter.variants).map(([key, variant]) => [key, {
         ...variant, label: variant.label ? variantLabels[item.type]?.[parameter.name]?.[key] ?? variant.label : variant.label,
         suggestions: variant.suggestions?.map(option => ({ ...option, label: option.label }))
       }])) } : {}),
       ...(parameter.group ? { group: parameterGroups[parameter.group] ?? parameter.group } : {}),
-      description: parameterDescriptions[`${item.type}.${parameter.name}`] ?? parameter.description,
-      options: parameter.options?.map((option) => ({ ...option, label: withPreferredEntry(optionLabels[item.type]?.[parameter.name]?.[option.value], option.label) }))
+      description: parameterDescriptions[`${item.type}.${parameter.name}`]
+        ?? sharedParameterDescriptions?.[parameter.name]
+        ?? descByParamName.get(parameter.name)
+        ?? parameter.description,
+      options: parameter.options?.map((option) => ({
+        ...option,
+        label: withPreferredEntry(
+          resolveOptionLabel(item.type, parameter.name, option.value)
+            ?? optionByEnglishLabel.get(option.label),
+          option.label)
+      }))
     }))
   }));
 }

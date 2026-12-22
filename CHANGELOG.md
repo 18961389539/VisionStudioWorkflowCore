@@ -14,6 +14,107 @@
 
 ### 新增
 
+- **统一视觉工站握手机制（第 14 项）**：新增纯状态机 `VisionStationHandshakeSession`（
+  `backend/src/VisionStudio.Engine/Device/VisionStationHandshake.cs` + `VisionStationHandshakeModels.cs`）与 HTTP 服务
+  `StationHandshakeService` / `/api/station-handshake/{stationId}/...`（详见 `docs/station-handshake.md`）。协议以
+  `CycleId` 为唯一周期身份：`Trigger+CycleId → Busy/Ack → FrameAcquired(帧号绑定) → CompleteInspection(Done+Result+CycleId)
+  → MarkResultPublishedToPlc → ResultAck → Ready`；同一 `CycleId` 重复触发、跨周期/旧周期读取、ACK 串号、未发布先 ACK 均返回
+  稳定状态码并保持状态不变；断线/Plc 重启通过 `Disconnect/Reconnect/Resync` 保留现场与 Done/Result 重新确认；结果写入成功但
+  ResultAck 丢失时重复发布/重复 ACK 幂等；相机采集超时、周期超时、取消、异常、结果写/ACK 超时、软件重启均产生明确
+  `ERROR` 结果码或 Fault 码；生产中切换配方只影响后续周期并用 `RECIPE_MISMATCH` 拒绝旧配方触发；软件重启时未完成周期以
+  `SOFTWARE_RESTART` ERROR 结果关闭而绝不重跑同一 CycleId。握手状态按工站持久化到 `runtime/station-handshake-sessions.json`
+  （关键状态变化原子落盘、损坏 fail-closed，支持 HistoryCapacity/超时配置）；新增 10 万周期确定性仿真回归测试与 API 端点测试。
+  **升级注意**：该服务提供协议状态机/API，真实 PLC 线圈寄存器与机器人程序仍需现场适配层映射信号与状态码；软件重启后的
+  未完成周期需 PLC 走 ResultAck 关闭，重检必须使用新的 CycleId；旧 `PlcHandshakeSession` 保留兼容，不与新工站混用。
+- **视觉工程师调试体验增强（第 12 项）**：先核对 12 项调试能力覆盖，再补齐缺口（完整覆盖矩阵见
+  `docs/debugging-experience.md`）。实时参数预览（`ParameterTuningPanel` / `useTuningPreview`）将连续修改合并
+  窗口从 550ms 收紧到 80ms，保留旧请求中止/归属校验并新增“取消”按钮；显示端到端往返耗时与 ≤100ms 目标提示、
+  流程/节点耗时、质量评分（缺失时不伪造）、边缘点数与关键结果指标标签；新增参数历史（记录每次预览的节点参数快照、
+  改动前后值、质量/耗时/预算，最多 12 条，可一键恢复）和“版本差异对比”弹窗。图像查看器新增同尺寸原图/处理图的
+  左右分屏对比与可拖动分屏滑块（共享视口变换，缩放/平移联动；尺寸不一致自动降级为按住对比），主图像预览面板接入
+  输入/输出对比源。节点耗时热力图新增画布着色与图例开关：按累计耗时占最慢节点比例分 4 级并显示占比角标。
+  断点调试新增 NG 断点：`VisionRunOptions.BreakOnNg` + `VisionWorkflowData.HaltOnNgSummary` 在节点报告
+  `disposition=NG` 后暂停，调试菜单可勾选且状态栏显示 NG 断点。图像预览新增“锁定结果”，冻结当前运行批次，后续运行
+  不覆盖显示并提示新结果已到达。流程版本对比修复后端 `WorkflowPayload` 边字段适配（`diffWorkflowPayloads`），
+  差异面板展示参数/属性/连线字段的修改前 → 修改后值并接入调优工作区。节点收藏与可复用复合节点经核对已存在，未改动。
+  **升级注意**：实时预览 100ms 为轻量节点目标，超目标只提示不阻断；离线预览仍重放上游，重上游流程需后续预览会话缓存；
+  条件断点（字段表达式）与跨运行上游缓存尚未实现；参数历史仅当前调优会话内存保存；结果锁定仅在当前编辑器会话内有效。
+- **节点级性能基准与长稳门禁（第 11 项）**：`VisionStudio.Benchmark.Cli` 新增 `--node-bench`、`--node-lifecycle-check`
+  与 `--node-soak`。`--node-bench` 基于确定性合成数据集 `node-bench-v1`（640x480/1920x1080/2448x2048/4096x3000/
+  5472x3648/7680x4320 × gray8/gray16/bgr8 的高斯模糊、阈值、卡尺测宽，另含 4096x3000 大 ROI、4×4 多 ROI 与
+  4 工位并发，standard 共 63 个用例），记录 first/avg/P50/P95/P99/max、托管分配、原生内存、图像复制次数、CPU 与
+  GPU 显存（无 NVIDIA 驱动时标记 `Unavailable`，不伪造 0）；门禁基线为 `ci/node-benchmark-baseline.json`（当前在
+  `DESKTOP-BLRGGS8` 以 Release、standard、5 采样、2 预热生成），同机同数据集下核心节点 P95 退化超过 10% 标记
+  `REVIEW_REQUIRED` 并以退出码 10 失败，跨机器 `MACHINE_MISMATCH` 跳过，数据集指纹不符 `DATASET_MISMATCH` 退出码 12。
+  新增 `scripts/node-benchmark-gate.ps1` 与 `.github/workflows/node-performance-gate.yml`（每夜固定 self-hosted 机器
+  运行节点基准与生命周期检查并上传证据）。`--node-lifecycle-check` 验证取消、1ms 超时与节点异常后输出图像释放且输入
+  保持可用；`--node-soak` 周期性采样工作集/私有字节/托管堆，预热 5 秒（封顶为运行时长）后强制完整 GC 并丢弃起始
+  基线点，默认超过 64 MiB 或 10% 判 `MEMORY_GROWTH`，证据 JSON 的 `completed=true` 为进程未崩溃完成标记。
+  **修复**：浸泡暴露出 `DefectNodeHelpers.Gray(real:true)` 依赖的 JLVision `ConvertImageType("real")` 每次调用保留
+  原生图像内存，已改为经 OpenCV `ConvertTo(CV_32FC1)` 后 `FromMat` 重建 JLVision 图像；受影响节点（`measure.regionIntensity`、
+  `image.dynamicThreshold`、`image.difference`、参考比较与平场校正等 real 灰度缺陷/ROI 节点）长时间运行不再持续增长内存，
+  端口、数值与判定行为不变。
+  **升级注意**：24h（`--node-soak --duration-minutes 1440`）无持续内存增长与 72h（`--duration-minutes 4320`）无未处理
+  异常/崩溃为建议验收目标，尚未在专用生产硬件上验证，需在浸泡机执行并归档证据；绝对耗时基线绑定机器指纹，换基准机后
+  必须重新 `--update-baseline` 并提交基线；GPU 显存仅在存在 NVIDIA 驱动时记录。
+- **算法层与节点执行层进一步分离（第 10 项）**：清理节点层全部历史 OpenCV 直调，静态审计
+  `OpenCV node direct-call guard` 从「68 个例外 / 24 个文件」降为「0/0」（`NODE_LAYER_CV_CALL_BUDGET = 0`，
+  节点层仅保留 `ImRead/ImDecode/ImEncode/ImWrite` 与叠加层绘制原语等允许项；扫描剩余 46 处均为绘制/IO 原语）。
+  迁移内容：`ColorEnhancementNodeAlgorithms` 接管 `image.colorDifference` 参考帧 `WarpPerspective` 与
+  `image.illuminationNormalize` 的背景下限/归一化/low-pass 不均匀度；`PreprocessGapNodeAlgorithms` 接管
+  `image.clahe` 掩膜合并与亮度饱和裁剪统计；新增 `MaskToVisionAlgorithms` 承接 `region.fromMask` /
+  `contour.fromMask` 的连通域、InRange、阈值、取反与轮廓面积；新增 `BlobAnalysisAlgorithms` 承接
+  `measure.blobs` 的二值判定与阈值；`FrequencyFilterAlgorithms` 接管 `image.fftFilter` 的通道均值与 16 位饱和统计；
+  `FeatureDetectionAlgorithms` 接管角点/椭圆分析区均值方差；`JlVisionSurfaceNodeAlgorithms` 接管
+  `jlvision.worldPlane*` 有效像素掩膜与表面高度极值；新增 `ArucoMarkerAlgorithms` 承接 `recognition.aruco` /
+  `calibration.charuco` 的字典构造、检测、PnP、Rodrigues 与重投影；新增 `RecognitionImageAlgorithms` 接管识别灰度归一化；
+  `image.denoise` 掩膜取反、`recognition.barcodeQuality` / `measure.rotatedRect` 等零散计数改走算法层辅助；
+  `MorphologyNode` 阈值统一走 `ContourNodeAlgorithms.ThresholdBinary`。同时删除 24 条已失效的旧 allowlist 登记。
+  **升级注意**：全部为节点内部实现迁移，端口、参数、判定与数值行为保持不变；后续任何新节点/新功能若在节点执行器
+  文件直接调用非白名单 `Cv2.*`，静态审计将直接失败，必须把像素/几何/拟合/质量分析实现放入
+  `VisionStudio.Algorithms.*` 并从算法层调用。
+- **统一测量可信度体系（第 9 项）**：在 `MeasurementResultContract`（`measurement-result-v1`）之上新增
+  `measurement-trust-v1` 信任模型，所有内置测量节点（`measure.*` / `tolerance.*` / `jlvision.measure1d`，共 48 个）
+  统一声明并输出：`decision`（`OK`=可信且满足公差 / `NG`=可信但超出公差 / `Review`=可信度不足需复核 /
+  `Error`=算法或设备异常）、`isReliable`、`conditionsMet`、`requiresManualReview`、`failureReason`（`none` 或稳定原因码）、
+  `fitResidual`、`inlierRatio`、`edgeStrength`、`coverage`、`calibrationId`、`calibrationVersion`、`uncertaintyKind`
+  （`Validated` / `AlgorithmEstimate` / `NotAvailable`）。核心判定字段在调度器 `Enrich` 中权威覆盖并写入摘要与
+  `diagnosticsJson`（另含 `measurementTrustSchema`、`unmetConditions`、`uncertaintySource`、`trustSemantics`）；
+  证据字段仅在有节点证据时输出，不伪造 0。判定规则：仅当测量条件全部满足（找到目标、标定有效或无需标定、基准有效、
+  质量门通过）且质量等级为 Pass/Fail 时才判 `OK`/`NG`；若公差数值超限但同时质量门失败，降为 `Review` 而不是 `NG`；
+  固定图像/标定异常等进入 `Error` 并标记需人工复核。**口径约束**：`qualityScore`/`fitResidual`/`inlierRatio`/
+  `edgeStrength`/`coverage` 只是算法拟合质量证据，绝不等于经过验证的设备测量精度；节点提供的 `uncertainty` 默认归类
+  `AlgorithmEstimate`，只有节点显式输出 `uncertaintyValidated=true`（或 `uncertaintyKind=Validated`）才标记
+  `Validated`，无不确定度值时 `uncertaintyKind=NotAvailable`。同时补齐证据映射：`measure.caliperCircle/Line` 的覆盖率与
+  `fitError/robustRms`、`measure.caliber` 的 `fitError`、`tolerance.profile` 的 `rmsDeviation/nominalExtentCoveredRatio`、
+  `measure.arcFit` 的 `inlierRatio` 质量分。生产测量结果面板新增「可信判定」列，明细展示可信度、条件满足、人工复核、
+  失败原因、算法质量评分、拟合残差、有效点比例、边缘强度、几何覆盖率、标定编号/版本与不确定度类型（并注明算法质量≠
+  计量精度）；`productionConsole.extractMeasurements` 同步提取新字段（旧追溯记录保持 null 并兼容回退）。
+  **升级注意**：所有测量节点的输出端口与 `summary` 新增字段（旧消费者忽略即可）；`summary` 中 `fitResidual/coverage`
+  为新增可选别名，原 `residualRms/coverageRatio` 保留；依赖 `uncertainty` 字段的下游应同时检查 `uncertaintyKind`，
+  不要把 `AlgorithmEstimate` 当作已验证计量不确定度；`catalog.generated.json` 已重新生成。
+- **计量中心 MSA 模块增强（第 8 项）**：`/api/metrology/*` 与计量页面补齐统计口径与可视化。
+  8.1 稳定性周期排序不再使用 `StringComparer.Ordinal`，按「各组最早 `MeasuredAt`（实际采集时间）→ 数值型周期编号 →
+  显式 `PeriodOrder` → 输入顺序」排序，12 个及以上数字周期（1,2,…,12）按正确时间顺序分析，结果通过
+  `statistics.orderingBasis`/`periodOrder` 与报告 `OrderingBasis`/`PeriodOrder` 明示。
+  8.2 线性分析新增输入检查与拟合诊断：参考值全相同时明确拒绝为 `Invalid/referenceDegenerate`；统计缺失参考值样本数、
+  不同参考值个数、参考量程、每个参考值重复次数；每个参考值仅 1 次重复或参考量程小于客户公差时降级为 `Uncertain`
+  （`linearityReplicatesInsufficient`/`referenceCoverageInsufficient`）；新增 `Intercept`、`SlopeStandardError`、
+  `SlopeCiLow/High`（t 分布 95% CI）、`ResidualStandardDeviation`、`MaxAbsResidual`、`MeanBias`、`LinearityReferences`。
+  8.3 复核并拆清 GR&R 统计定义：`GrrResult` 新增 `GrrStandardDeviation`/`RepeatabilityStdDev`/`ReproducibilityStdDev`/
+  `ExpandedUncertainty`/`CoverageFactor`；`Grr`/`Repeatability`/`Reproducibility` 保持 6σ 研究变差口径，`PercentGrr` 为
+  %Study Variation，`PercentTolerance = 6σ_GRR / Tolerance × 100`，`ExpandedUncertainty = k·σ_GRR`（k=2，约 95%）；
+  修复计量中心把 6σ 研究变差当扩展不确定度/重复性标准差输出的问题；新增测量系统分辨能力输出 `MeasurementResolution`、
+  `ResolutionAdequate`、`ResolutionVerdict`（10% 法则）与 `ndc≥5` 判定，零 GR&R 且有零件变差时 ndc 记为 999999；
+  装夹重复性扩展不确定度改为 `k=3` 的 `3·s_total`，并新增 `Unit`、`CoverageFactor`。
+  8.4 新增后端统一生成的 `statistics.charts` 图表数据（直方图、Xbar/R 图、偏倚趋势、线性回归与偏倚分布、操作员对比、
+  GR&R 贡献率、装夹误差分布、时间漂移曲线），计量页面以轻量 SVG 渲染；Excel 新增 Charts 工作表；HTML/PDF 报告内联
+  SVG 并列出可视化数据。报告新增「计算方法与判定条件」「样本来源与采集证据」章节，明确单位（未提供时标注未指定）、
+  公式、判定阈值与原始样本来源；固定图像重复模式一律 `AccuracyClaim=NotAssessed` 且永不判 `Pass`，报告显著提示
+  不能作为完整设备精度验收。**升级注意**：`statistics` JSON 新增可选字段（旧记录读取兼容，但历史已保存的 GR&R/装夹
+  记录不会自动重算，需重新创建以获得新口径）；GR&R 与重新装夹的 `ExpandedUncertainty` 语义由「6σ 研究变差/总 SD」
+  改为真正的扩展不确定度（k=2/k=3），依赖该字段的 MES 映射需复核；`MetrologyStudyRequest` 新增可选 `unit`、
+  `periodOrder`，旧请求保持兼容。
 - **AI 视觉调试助手（第 6 项）**：新增 `VisionStudio.AI.Abstractions / AI.Providers / AI.Diagnostics / AI.Workflow / AI.Knowledge`
   与 `VisionStudio.Optimization` 六个模块及 `/api/ai/*` 端点。第一阶段提供圆拟合参数诊断：输入有效卡尺数、
   边缘对比度、拟合残差、角度覆盖、过曝比例与历史样本摘要，由确定性规则引擎输出问题清单与

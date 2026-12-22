@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
-import { Alert, Button, Modal, Segmented, Space, Statistic, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Checkbox, Input, InputNumber, Modal, Segmented, Space, Statistic, Table, Tag, Typography } from 'antd';
 import type { AssetEventEnvelope, AssetHealthLevel, AssetHealthSnapshot, AssetKind, DiagnosticsSummary, NodeSpanRecord, NodeSpanSnapshot, RunCounterPersistenceStatus } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { apiFetch, NO_TIMEOUT } from '../services/apiClient';
@@ -50,6 +50,12 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
   const [live, setLive] = useState<'connecting' | 'connected' | 'reconnecting' | 'offline'>('offline');
   const [bundleBusy, setBundleBusy] = useState(false);
   const [bundleError, setBundleError] = useState<string>();
+  const [fieldOpen, setFieldOpen] = useState(false);
+  const [fieldBusy, setFieldBusy] = useState(false);
+  const [fieldWindow, setFieldWindow] = useState(60);
+  const [fieldImages, setFieldImages] = useState(false);
+  const [fieldRedact, setFieldRedact] = useState(true);
+  const [fieldNote, setFieldNote] = useState('');
   const [error, setError] = useState<string>();
 
   const refresh = useCallback(async () => {
@@ -104,6 +110,22 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
   const filteredAssets = useMemo(() => assets.filter(x => filter === 'All' || x.kind === filter), [assets, filter]);
   const filteredEvents = useMemo(() => events.filter(x => filter === 'All' || x.kind === filter), [events, filter]);
 
+  const saveZip = async (response: Response, fallback: string) => {
+    // blob 与文件名都只在响应成功时读取；Content-Disposition 由后端给出，前端不猜文件内容。
+    const blob = await response.blob();
+    const disposition = response.headers.get('Content-Disposition') ?? '';
+    const matched = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+    const filename = matched?.[1] ?? fallback;
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const downloadBundle = async () => {
     setBundleBusy(true);
     setBundleError(undefined);
@@ -111,22 +133,36 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
       // 诊断包要打包全部日志与快照，时长由数据量决定。
       const response = await apiFetch(diagnostics.bundle, { timeoutMs: NO_TIMEOUT });
       if (!response.ok) throw new Error(await responseErrorMessage(response, `诊断包导出失败（HTTP ${response.status}）`));
-      const blob = await response.blob();
-      const disposition = response.headers.get('Content-Disposition') ?? '';
-      const matched = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
-      const filename = matched?.[1] ?? `visionstudio-diagnostics-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      await saveZip(response, `visionstudio-diagnostics-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`);
     } catch (ex) {
       setBundleError(ex instanceof Error ? ex.message : '诊断包导出失败');
     } finally {
       setBundleBusy(false);
+    }
+  };
+
+  const downloadFieldPackage = async () => {
+    setFieldBusy(true);
+    setBundleError(undefined);
+    try {
+      const response = await apiFetch(diagnostics.fieldPackage, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          windowMinutes: fieldWindow,
+          includeImages: fieldImages,
+          redact: fieldRedact,
+          note: fieldNote.trim() || undefined
+        }),
+        timeoutMs: NO_TIMEOUT
+      });
+      if (!response.ok) throw new Error(await responseErrorMessage(response, `现场诊断包导出失败（HTTP ${response.status}）`));
+      await saveZip(response, 'VisionStudio-Diagnostic.zip');
+      setFieldOpen(false);
+    } catch (ex) {
+      setBundleError(ex instanceof Error ? ex.message : '现场诊断包导出失败');
+    } finally {
+      setFieldBusy(false);
     }
   };
 
@@ -137,6 +173,7 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
         实时连接 {live === 'connected' ? '已连接' : live === 'reconnecting' ? '正在重连' : live === 'connecting' ? '连接中' : '已断开'}
       </Tag>
       <Button onClick={() => void refresh()}>刷新状态</Button>
+      {canDownloadBundle && <Button ghost onClick={() => setFieldOpen(true)}>一键现场诊断包…</Button>}
       {canDownloadBundle && <Button type="primary" ghost loading={bundleBusy} onClick={() => void downloadBundle()}>下载诊断包</Button>}
       <Typography.Text type="secondary">仅当状态、健康度或错误发生变化时才会发送事件，不会在每次轮询时重复发送。</Typography.Text>
     </Space>
@@ -226,5 +263,40 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
           ]} />
       </section>
     )}
+
+    {/* 一键现场诊断包：导出前先让工程师明确图片与脱敏取舍，避免把客户产品外观或条码直接带出。 */}
+    <Modal
+      open={fieldOpen}
+      onCancel={() => setFieldOpen(false)}
+      title="一键现场诊断包"
+      width={560}
+      destroyOnHidden
+      footer={[
+        <Button key="cancel" onClick={() => setFieldOpen(false)}>取消</Button>,
+        <Button key="export" type="primary" loading={fieldBusy} onClick={() => void downloadFieldPackage()}>导出 VisionStudio-Diagnostic.zip</Button>
+      ]}
+    >
+      <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Typography.Text type="secondary">
+          打包工作流、配方清单、追溯、测量、报警、性能、日志与自动故障分析；Report.html 给出离线复现步骤。
+          单个数据源读取失败只会在报告里标注，不会阻断整包导出。
+        </Typography.Text>
+        <div>
+          <Typography.Text>回溯窗口（分钟，0 表示全部）</Typography.Text>
+          <InputNumber min={0} max={43200} value={fieldWindow} onChange={value => setFieldWindow(value ?? 60)} style={{ width: 160, marginLeft: 12 }} />
+        </div>
+        <Checkbox checked={fieldImages} onChange={event => setFieldImages(event.target.checked)}>
+          包含 NG 留证图（最多 12 张，可能含客户产品外观）
+        </Checkbox>
+        <Checkbox checked={fieldRedact} onChange={event => setFieldRedact(event.target.checked)}>
+          脱敏设备标识、人员与路径（强烈建议开启）
+        </Checkbox>
+        {!fieldRedact && (
+          <Alert type="warning" showIcon title="已关闭脱敏：包内含机器名、路径与设备标识，请仅通过内部渠道转发给开发人员。" />
+        )}
+        <Input.TextArea rows={3} value={fieldNote} maxLength={500} showCount
+          onChange={event => setFieldNote(event.target.value)} placeholder="现场现象（可选），例如：换型后连续 NG，PLC 未收到结果" />
+      </Space>
+    </Modal>
   </Modal>;
 }

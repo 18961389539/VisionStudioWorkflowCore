@@ -221,6 +221,29 @@ internal static partial class JLVisionOperators
             items = outer.Where((item, index) => !outer.Where((_, other) => other != index)
                 .Any(parent => ContourArea(parent.Points) > ContourArea(item.Points) && Contains(parent.Points, item.Points[0]))).ToList();
         }
+        else if (items.Count > 1)
+        {
+            // 多个前景连通域嵌套时（例如外环内的孤岛），把被孔洞轮廓包含的外轮廓挂到最内层包含轮廓下。
+            var areas = items.Select(item => ContourArea(item.Points)).ToArray();
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (items[i].Parent != -1) continue;
+                var best = -1;
+                var bestArea = double.PositiveInfinity;
+                for (var j = 0; j < items.Count; j++)
+                {
+                    if (j == i || j == items[i].Parent) continue;
+                    if (areas[j] <= areas[i] + 1e-6 || areas[j] >= bestArea) continue;
+                    if (Contains(items[j].Points, items[i].Points[0]))
+                    {
+                        best = j;
+                        bestArea = areas[j];
+                    }
+                }
+                if (best >= 0)
+                    items[i] = (items[i].Points, best, items[i].PixelArea, items[i].Holes, items[i].Region);
+            }
+        }
         contours = items.Select(x => x.Points).ToArray();
         pixelAreas = items.Select(x => x.PixelArea).ToArray();
         holeCounts = holesInBudget ? items.Select(x => x.Holes).ToArray() : [];

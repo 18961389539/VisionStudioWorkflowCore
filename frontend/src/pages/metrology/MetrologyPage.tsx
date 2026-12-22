@@ -13,6 +13,7 @@ import {
   type MetrologyAcquisitionMode, type MetrologyEquipmentContext, type MetrologyParseError,
   type MetrologyStudy, type MetrologyStudyRequest, type MetrologyStudySummary, type MetrologyStudyType,
 } from './metrologyConsole';
+import MetrologyCharts from './MetrologyCharts';
 import './metrology.css';
 
 interface StatisticRow {
@@ -34,15 +35,36 @@ function statisticsRows(study: MetrologyStudy): StatisticRow[] {
     { key: 'biasPercent', label: 'BiasPercent', value: formatMeasure(stats.biasPercent) },
     { key: 'repeatability', label: 'RepeatabilityStdDev', value: formatMeasure(stats.repeatabilityStdDev) },
     { key: 'expanded', label: 'ExpandedUncertainty', value: formatMeasure(stats.expandedUncertainty) },
+    { key: 'coverageFactor', label: 'CoverageFactor', value: formatMeasure(stats.coverageFactor) },
     { key: 'totalError', label: 'TotalError', value: formatMeasure(stats.totalError) },
     { key: 'percentTolerance', label: 'PercentTolerance', value: formatMeasure(stats.percentTolerance) },
     { key: 'grr', label: 'Grr', value: formatMeasure(stats.grr) },
+    { key: 'grrStdDev', label: 'GrrStandardDeviation', value: formatMeasure(stats.grrStandardDeviation) },
     { key: 'percentGrr', label: 'PercentGrr', value: formatMeasure(stats.percentGrr) },
     { key: 'reproducibility', label: 'Reproducibility', value: formatMeasure(stats.reproducibility) },
+    { key: 'reproducibilityStdDev', label: 'ReproducibilityStdDev', value: formatMeasure(stats.reproducibilityStdDev) },
+    { key: 'percentEv', label: 'PercentEv', value: formatMeasure(stats.percentEv) },
+    { key: 'percentAv', label: 'PercentAv', value: formatMeasure(stats.percentAv) },
+    { key: 'percentPv', label: 'PercentPv', value: formatMeasure(stats.percentPv) },
     { key: 'ndc', label: 'DistinctCategories', value: formatMeasure(stats.distinctCategories) },
+    { key: 'resolution', label: 'MeasurementResolution', value: formatMeasure(stats.measurementResolution) },
+    { key: 'resolutionVerdict', label: 'ResolutionVerdict', value: stats.resolutionVerdict ?? '—' },
     { key: 'slope', label: 'Slope', value: formatMeasure(stats.slope) },
+    { key: 'intercept', label: 'Intercept', value: formatMeasure(stats.intercept) },
     { key: 'rsquared', label: 'RSquared', value: formatMeasure(stats.rSquared) },
+    { key: 'slopeStdError', label: 'SlopeStandardError', value: formatMeasure(stats.slopeStandardError) },
+    { key: 'slopeCiLow', label: 'SlopeCiLow', value: formatMeasure(stats.slopeCiLow) },
+    { key: 'slopeCiHigh', label: 'SlopeCiHigh', value: formatMeasure(stats.slopeCiHigh) },
+    { key: 'residualSd', label: 'ResidualStandardDeviation', value: formatMeasure(stats.residualStandardDeviation) },
+    { key: 'maxResidual', label: 'MaxAbsResidual', value: formatMeasure(stats.maxAbsResidual) },
+    { key: 'meanBias', label: 'MeanBias', value: formatMeasure(stats.meanBias) },
+    { key: 'referenceRange', label: 'ReferenceRange', value: formatMeasure(stats.referenceRange) },
+    { key: 'distinctReferences', label: 'DistinctReferences', value: formatMeasure(stats.distinctReferences) },
+    { key: 'missingReferences', label: 'MissingReferenceSamples', value: formatMeasure(stats.missingReferenceSamples) },
+    { key: 'minReplicates', label: 'MinReplicatesPerReference', value: formatMeasure(stats.minReplicatesPerReference) },
     { key: 'outOfControl', label: 'OutOfControlSubgroups', value: formatMeasure(stats.outOfControlSubgroups) },
+    { key: 'orderingBasis', label: 'OrderingBasis', value: stats.orderingBasis ?? '—' },
+    { key: 'periodOrder', label: 'PeriodOrder', value: stats.periodOrder?.length ? stats.periodOrder.join(' → ') : '—' },
   ];
   return rows.filter((row) => row.value !== '—');
 }
@@ -215,6 +237,7 @@ function CreateStudyModal({ open, onClose, onCreated }: {
   const [referenceValue, setReferenceValue] = useState<number | null>(null);
   const [tolerance, setTolerance] = useState<number | null>(null);
   const [accuracyRequirement, setAccuracyRequirement] = useState<number | null>(null);
+  const [unit, setUnit] = useState('');
   // 不预置 calibrationStatus=Valid：未核对标定资产时必须显示“未提供”，
   // 否则报告会伪造一个现场并未验证的标定状态。
   const [equipment, setEquipment] = useState<MetrologyEquipmentContext>({});
@@ -229,6 +252,7 @@ function CreateStudyModal({ open, onClose, onCreated }: {
     const request: MetrologyStudyRequest = {
       name: name.trim(), studyType, acquisitionMode, samples: parsed.samples,
       referenceValue, tolerance, accuracyRequirement,
+      unit: unit.trim() || undefined,
       equipment: {
         ...equipment,
         stationId: equipment.stationId || undefined,
@@ -256,6 +280,7 @@ function CreateStudyModal({ open, onClose, onCreated }: {
       onCreated(created);
       setSamplesText('');
       setName('');
+      setUnit('');
     } catch (reason) {
       messageApi.error(reason instanceof Error ? reason.message : t('metrology.error.create'));
     } finally {
@@ -284,6 +309,10 @@ function CreateStudyModal({ open, onClose, onCreated }: {
             value: mode, label: `${t(acquisitionModeKeys[mode].label)} · ${mode}`,
           }))} />
         <small>{t(acquisitionModeKeys[acquisitionMode].hint)}</small>
+      </label>
+      <label>{text('测量单位 / Unit', 'Measurement unit')}
+        <Input value={unit} onChange={(event) => setUnit(event.target.value)} maxLength={24}
+          placeholder={text('例如 mm；未填写时报告标注未指定', 'e.g. mm; reported as unspecified when empty')} />
       </label>
       <label>{text('标准值 / Reference', 'Reference')}
         <InputNumber value={referenceValue} onChange={setReferenceValue} style={{ width: '100%' }}
@@ -369,6 +398,7 @@ function StudyDetail({ study }: { study: MetrologyStudy }) {
       { key: 'status', label: 'EvidenceStatus', children: study.evidence.status },
       { key: 'captures', label: 'DistinctCaptureIds', children: `${study.evidence.distinctCaptureIds} / ${study.sampleCount}` },
       { key: 'hashes', label: 'DistinctImageHashes', children: String(study.evidence.distinctImageHashes) },
+      { key: 'unit', label: 'Unit', children: study.statistics.unit ?? text('未指定', 'Unspecified') },
       { key: 'message', label: text('说明', 'Message'), span: 3, children: study.evidence.message },
     ]} />
 
@@ -376,6 +406,11 @@ function StudyDetail({ study }: { study: MetrologyStudy }) {
     <Table<StatisticRow> size="small" rowKey="key" pagination={false} columns={statisticColumns}
       dataSource={statisticsRows(study)} />
     {study.statistics.detail && <p className="metrology-muted">{study.statistics.detail}</p>}
+
+    {study.statistics.charts && study.statistics.charts.length > 0 && <>
+      <h3>{text('可视化分析', 'Visual analysis')}</h3>
+      <MetrologyCharts charts={study.statistics.charts} />
+    </>}
 
     <h3>{text('设备与配方上下文', 'Equipment and recipe context')}</h3>
     <Descriptions size="small" bordered column={3} items={[

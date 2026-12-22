@@ -3,6 +3,24 @@
 import './i18n/catalog.zh';
 import { configure } from '@testing-library/react';
 
+// jsdom 未实现 matchMedia；antd 的响应式观察器（Table/Grid 等）在挂载时会调用。
+// 统一提供空实现，避免各测试文件重复桩或直接抛 "window.matchMedia is not a function"。
+if (typeof window.matchMedia !== 'function') {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string): MediaQueryList => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+}
+
 // 覆盖率插桩 + 4 worker 满载时，测试库默认 1s 的异步等待会偶发超时（securityGate、jobPanel 等）。
 // 统一放宽到 5s：断言口径不变，只是给满载调度留余量。
 configure({ asyncUtilTimeout: 5000 });

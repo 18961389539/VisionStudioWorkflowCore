@@ -461,10 +461,16 @@ export const modelAssets = {
 export const ai = {
   status: apiUrl('ai/status'),
   circleDiagnosis: apiUrl('ai/diagnostics/circle'),
+  diagnosisAdvisors: apiUrl('ai/diagnostics/advisors'),
+  nodeDiagnosis: apiUrl('ai/diagnostics/node'),
   workflowDraft: apiUrl('ai/workflows/draft'),
   workflowValidate: apiUrl('ai/workflows/validate'),
   optimizationPlan: apiUrl('ai/optimization/plan'),
   optimizationRank: apiUrl('ai/optimization/rank'),
+  optimizationSessions: apiUrl('ai/optimization/sessions'),
+  optimizationSession: (id: string) => apiUrl(`ai/optimization/sessions/${encodeURIComponent(id)}`),
+  optimizationSessionAdopt: (id: string) => apiUrl(`ai/optimization/sessions/${encodeURIComponent(id)}/adopt`),
+  optimizationSessionReject: (id: string) => apiUrl(`ai/optimization/sessions/${encodeURIComponent(id)}/reject`),
   suggestions: (take = 100) => apiUrl(`ai/suggestions?take=${take}`),
   suggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}`),
   applySuggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}/apply`),
@@ -478,7 +484,8 @@ export const diagnostics = {
   events: apiUrl('diagnostics/events?take=250'),
   assets: apiUrl('diagnostics/assets'),
   nodeDurations: apiUrl('diagnostics/node-durations'),
-  bundle: apiUrl('diagnostics/bundle')
+  bundle: apiUrl('diagnostics/bundle'),
+  fieldPackage: apiUrl('diagnostics/field-package')
 } as const;
 
 // ── security ──────────────────────────────────────────────────────────────────

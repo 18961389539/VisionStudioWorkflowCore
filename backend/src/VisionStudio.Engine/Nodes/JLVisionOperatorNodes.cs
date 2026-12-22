@@ -106,9 +106,9 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
         var hasDomain = context.TryGetValue("domain", out var domainVal);
         var domainRegion = hasDomain ? domainVal.Require<VisionRegion>("domain") : null;
         using var domainMask = source is not null
-            ? BuildCombinedDomainMask(source.Mat.Size(), ctx?.RoiMask, domainRegion)
+            ? JlVisionOperatorNodeAlgorithms.BuildCombinedDomainMask(source.Mat.Size(), ctx?.RoiMask, domainRegion)
             : null;
-        if (domainMask is not null && Cv2.CountNonZero(domainMask) <= 0)
+        if (domainMask is not null && JlVisionOperatorNodeAlgorithms.CountNonZero(domainMask) <= 0)
             throw new InvalidOperationException("jlvision.imageOp.emptyDomain: ROI/domain selects no pixels.");
 
         using var third = key is "compose3" or "rgb3ToGray" ? JLVisionImages.FromMat(context.RequireImage("image3").Mat) : null;
@@ -173,7 +173,7 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
                 throw new InvalidOperationException($"JLVision operator '{key}' returned no image.");
 
             using var rawMat = JLVisionImages.ToMat(result);
-            using var mat = ApplyDomainMask(rawMat, source?.Mat, domainMask);
+            using var mat = JlVisionOperatorNodeAlgorithms.ApplyDomainMask(rawMat, source?.Mat, domainMask);
             using var preview = JLVisionNodeSupport.Preview(mat);
 
             string? crossPlatformDiffJson = null;
@@ -182,7 +182,7 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
                 var secondaryMat = secondConnected && context.TryGetValue("image2", out var sv) && sv.Value is IVisionImage si
                     ? si.NativeImage as Mat
                     : source.Mat;
-                crossPlatformDiffJson = ComputeOpenCvComparison(key, source.Mat, secondaryMat, mat, size, mult, offset);
+                crossPlatformDiffJson = JlVisionOperatorNodeAlgorithms.ComputeOpenCvComparison(key, source.Mat, secondaryMat, mat, size, mult, offset);
             }
 
             var diagnostics = JLVisionNodeSupport.Diagnostics(
@@ -299,72 +299,4 @@ public sealed class JLVisionImageOpNode : IVisionNodeExecutor
         _ => $"JLVision '{key}' uses saturating domain-aware pixel arithmetic; OpenCV Mat arithmetic operates on full dense buffers with C++ saturation."
     };
 
-    private static Mat? BuildCombinedDomainMask(Size canvas, Mat? roiMask, VisionRegion? domain)
-    {
-        if (roiMask is null && domain is null) return null;
-        var mask = roiMask is not null
-            ? roiMask.Clone()
-            : new Mat(canvas.Height, canvas.Width, MatType.CV_8UC1, Scalar.All(255));
-        if (domain is null) return mask;
-
-        using var domMask = new Mat(canvas.Height, canvas.Width, MatType.CV_8UC1, Scalar.All(0));
-        foreach (var comp in domain.Components)
-        {
-            foreach (var run in comp.Runs)
-            {
-                if (run.Row < 0 || run.Row >= canvas.Height) continue;
-                var c0 = Math.Max(0, run.StartColumn);
-                var c1 = Math.Min(canvas.Width - 1, run.EndColumn);
-                if (c1 >= c0)
-                    Cv2.Line(domMask, new Point(c0, run.Row), new Point(c1, run.Row), Scalar.All(255), 1);
-            }
-        }
-        Cv2.BitwiseAnd(mask, domMask, mask);
-        return mask;
-    }
-
-    private static Mat ApplyDomainMask(Mat output, Mat? source, Mat? domainMask)
-    {
-        if (domainMask is null || source is null || output.Size() != source.Size() || output.Type() != source.Type())
-            return output.Clone();
-        var masked = source.Clone();
-        output.CopyTo(masked, domainMask);
-        return masked;
-    }
-
-    private static string? ComputeOpenCvComparison(string key, Mat src1, Mat? src2, Mat jlOut, double size, double mult, double offset)
-    {
-        using var ocv = new Mat();
-        switch (key)
-        {
-            case "invert":
-                Cv2.BitwiseNot(src1, ocv);
-                break;
-            case "absDiff" when src2 is not null && src2.Size() == src1.Size() && src2.Type() == src1.Type():
-                Cv2.Absdiff(src1, src2, ocv);
-                break;
-            case "min" when src2 is not null && src2.Size() == src1.Size() && src2.Type() == src1.Type():
-                Cv2.Min(src1, src2, ocv);
-                break;
-            case "max" when src2 is not null && src2.Size() == src1.Size() && src2.Type() == src1.Type():
-                Cv2.Max(src1, src2, ocv);
-                break;
-            case "gauss":
-                var k = Math.Max(3, ((int)Math.Round(size)) | 1);
-                Cv2.GaussianBlur(src1, ocv, new Size(k, k), 0);
-                break;
-            default:
-                return JsonSerializer.Serialize(new { compared = false, @operator = key, reason = "no-direct-opencv-reference" });
-        }
-
-        if (ocv.Size() != jlOut.Size() || ocv.Type() != jlOut.Type())
-            return JsonSerializer.Serialize(new { compared = false, @operator = key, reason = "output-type-mismatch" });
-
-        using var diff = new Mat();
-        Cv2.Absdiff(jlOut, ocv, diff);
-        var mean = Cv2.Mean(diff);
-        Cv2.MinMaxLoc(diff.Channels() == 1 ? diff : diff.Reshape(1), out double _, out double maxDiff);
-        var mae = diff.Channels() == 1 ? mean.Val0 : (mean.Val0 + mean.Val1 + mean.Val2) / 3.0;
-        return JsonSerializer.Serialize(new { compared = true, @operator = key, mae, maxAbsDiff = maxDiff });
-    }
 }

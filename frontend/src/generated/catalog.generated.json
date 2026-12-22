@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "edcc096cdb3186b5b65f65d101d833fbfd30c2a6057733ee120e69dc05b09394",
+  "hash": "9437c0c8e3839e568f5c65f07f3190b559d6de067f62db6089bf742760e7b0b4",
   "items": [
     {
       "type": "image.acquire",
@@ -10762,7 +10762,7 @@
           "label": "DXF File Path",
           "type": "text",
           "defaultValue": "",
-          "group": "Parameters",
+          "group": "Output",
           "description": "Must be a .dxf file; existing files are rejected unless overwrite is enabled. Export writes a temporary file and replaces atomically."
         },
         {
@@ -10780,7 +10780,7 @@
               "value": "geometryWithMeasurementAnnotations"
             }
           ],
-          "group": "Parameters",
+          "group": "Output",
           "description": "Export contours only or include measurement annotations and fitted geometry."
         },
         {
@@ -10818,7 +10818,7 @@
               "value": "inch"
             }
           ],
-          "group": "Parameters",
+          "group": "Output",
           "description": "Target DXF $INSUNITS header; source uses the validated contour unit."
         },
         {
@@ -10840,7 +10840,7 @@
               "value": "AC1027"
             }
           ],
-          "group": "Parameters",
+          "group": "Output",
           "description": "Target DXF format version."
         },
         {
@@ -10862,7 +10862,7 @@
               "value": "single"
             }
           ],
-          "group": "Parameters",
+          "group": "Style",
           "description": "How entities are assigned to DXF layers."
         },
         {
@@ -10870,7 +10870,7 @@
           "label": "Default Layer",
           "type": "text",
           "defaultValue": "CONTOURS",
-          "group": "Parameters",
+          "group": "Style",
           "description": "Layer name used when layerPolicy=single."
         },
         {
@@ -10881,7 +10881,7 @@
           "min": 1,
           "max": 255,
           "step": 1,
-          "group": "Parameters",
+          "group": "Style",
           "description": "AutoCAD Color Index (1..255) for primary contours."
         },
         {
@@ -10907,7 +10907,7 @@
               "value": "DOT"
             }
           ],
-          "group": "Parameters",
+          "group": "Style",
           "description": "DXF line type name."
         },
         {
@@ -10915,7 +10915,7 @@
           "label": "Validate Before Export",
           "type": "boolean",
           "defaultValue": true,
-          "group": "Parameters",
+          "group": "Validation",
           "description": "Reject invalid or self-intersecting closed contours before writing DXF.",
           "advanced": true
         },
@@ -10924,7 +10924,7 @@
           "label": "Extra Annotations JSON",
           "type": "text",
           "defaultValue": "",
-          "group": "Parameters",
+          "group": "Style",
           "description": "Optional JSON array of {x, y, text} measurement annotations when exportMode=geometryWithMeasurementAnnotations.",
           "advanced": true
         },
@@ -10933,7 +10933,7 @@
           "label": "Overwrite Existing File",
           "type": "boolean",
           "defaultValue": false,
-          "group": "Parameters",
+          "group": "Output",
           "description": "When disabled, existing files are rejected; export writes a temporary file and replaces atomically.",
           "advanced": true
         }
@@ -11076,7 +11076,7 @@
           "label": "DXF File Path",
           "type": "text",
           "defaultValue": "",
-          "group": "Parameters",
+          "group": "Source",
           "description": "Must be a .dxf file; imports are limited to 100 MB. File coordinates are preserved as-is, so confirm the CAD and image units and orientation first."
         },
         {
@@ -11114,7 +11114,7 @@
               "value": "inch"
             }
           ],
-          "group": "Parameters",
+          "group": "Source",
           "description": "Unit of the scaled coordinates; unspecified is reported as unknown, never assumed to be pixels."
         },
         {
@@ -11122,7 +11122,7 @@
           "label": "Auto Detect $INSUNITS",
           "type": "boolean",
           "defaultValue": false,
-          "group": "Parameters",
+          "group": "Source",
           "description": "When unit=unspecified, adopt the DXF $INSUNITS header unit if present."
         },
         {
@@ -11130,7 +11130,7 @@
           "label": "Allow Unit Mismatch",
           "type": "boolean",
           "defaultValue": false,
-          "group": "Parameters",
+          "group": "Source",
           "description": "Allow importing when declared unit differs from DXF $INSUNITS without explicit scale."
         },
         {
@@ -11138,7 +11138,7 @@
           "label": "Layer Filter",
           "type": "text",
           "defaultValue": "",
-          "group": "Parameters",
+          "group": "Source",
           "description": "Optional comma-separated DXF layer names to import; empty imports all layers."
         },
         {
@@ -11146,7 +11146,7 @@
           "label": "Expand INSERT Blocks",
           "type": "boolean",
           "defaultValue": true,
-          "group": "Parameters",
+          "group": "Source",
           "description": "Expand BLOCK/INSERT references with their translation, scale and rotation."
         },
         {
@@ -11157,7 +11157,7 @@
           "min": 4,
           "max": 256,
           "step": 1,
-          "group": "Parameters",
+          "group": "Sampling",
           "description": "B-spline evaluation density per knot span so splines are not oversimplified."
         },
         {
@@ -11168,7 +11168,7 @@
           "min": 0.5,
           "max": 45,
           "step": 0.1,
-          "group": "Parameters",
+          "group": "Sampling",
           "description": "Angular sampling step in degrees for CIRCLE, ARC and bulge segments."
         },
         {
@@ -11179,7 +11179,7 @@
           "min": 128,
           "max": 100000,
           "step": 1,
-          "group": "Parameters",
+          "group": "Sampling",
           "description": "Streaming line/entity chunk size for large DXF files.",
           "advanced": true
         },
@@ -11191,7 +11191,7 @@
           "min": 1E-09,
           "max": 1000000000,
           "step": 0.1,
-          "group": "Parameters",
+          "group": "Transform",
           "description": "Coordinates are scaled by this factor, then Y is flipped and offsets are added. For example, meters to millimeters uses 1000.",
           "advanced": true
         },
@@ -11200,7 +11200,7 @@
           "label": "Flip Y Axis",
           "type": "boolean",
           "defaultValue": false,
-          "group": "Parameters",
+          "group": "Transform",
           "description": "Enable when CAD Y points up and the target frame points down.",
           "advanced": true
         },
@@ -11212,7 +11212,7 @@
           "min": -1000000000,
           "max": 1000000000,
           "step": 0.1,
-          "group": "Parameters",
+          "group": "Transform",
           "description": "Added after scaling and flipping, in the import coordinate unit.",
           "advanced": true
         },
@@ -11224,7 +11224,7 @@
           "min": -1000000000,
           "max": 1000000000,
           "step": 0.1,
-          "group": "Parameters",
+          "group": "Transform",
           "description": "Added after scaling and flipping, in the import coordinate unit.",
           "advanced": true
         }
@@ -11389,6 +11389,7 @@
               "value": "circular"
             }
           ],
+          "group": "Merge",
           "description": "How contours are joined: distance-only repair, endpoint tangent direction, curvature continuity, collinear lines, or cocircular arcs."
         },
         {
@@ -11399,6 +11400,7 @@
           "min": 0,
           "max": 500,
           "step": 0.1,
+          "group": "Merge",
           "description": "Maximum endpoint separation in pixels."
         },
         {
@@ -11410,6 +11412,7 @@
           "max": 180,
           "step": 0.5,
           "unit": "°",
+          "group": "Merge",
           "description": "Maximum tangent angle difference (degrees) between joined endpoints.",
           "visibleWhen": {
             "parameter": "mode",
@@ -11427,6 +11430,7 @@
           "min": 0,
           "max": 10,
           "step": 0.005,
+          "group": "Merge",
           "description": "Maximum discrete curvature difference at the join.",
           "visibleWhen": {
             "parameter": "mode",
@@ -11443,6 +11447,7 @@
           "min": 0,
           "max": 45,
           "step": 0.1,
+          "group": "Merge",
           "description": "Maximum direction difference in degrees.",
           "visibleWhen": {
             "parameter": "mode",
@@ -11459,6 +11464,7 @@
           "min": 0,
           "max": 100,
           "step": 0.1,
+          "group": "Merge",
           "description": "Maximum transverse offset in pixels.",
           "visibleWhen": {
             "parameter": "mode",
@@ -11475,6 +11481,7 @@
           "min": 0.1,
           "max": 500,
           "step": 0.1,
+          "group": "Merge",
           "description": "Maximum radius difference in pixels.",
           "visibleWhen": {
             "parameter": "mode",
@@ -11491,6 +11498,7 @@
           "min": 0.1,
           "max": 500,
           "step": 0.1,
+          "group": "Merge",
           "description": "Maximum center separation in pixels.",
           "visibleWhen": {
             "parameter": "mode",
@@ -11504,6 +11512,7 @@
           "label": "Reject Self-Intersection",
           "type": "boolean",
           "defaultValue": true,
+          "group": "Validation",
           "description": "Skip candidate merges that would create a self-intersecting contour."
         }
       ],
@@ -15031,11 +15040,8 @@
           "type": "boolean",
           "defaultValue": true,
           "group": "Metadata",
-          "description": "Validity flag carried on the coordinate; invalid values are stamped, not silently repaired. A connected valid input overrides it. With invalidDepthPolicy=markInvalid an invalid depth also clears valid.",
-          "advanced": true,
-          "overriddenByPorts": [
-            "valid"
-          ]
+          "description": "Validity flag carried on the coordinate; invalid values are stamped, not silently repaired. This node has no valid input port, so only the parameter (or an explicit executor override) sets it.",
+          "advanced": true
         },
         {
           "name": "sigmaX",
@@ -15692,11 +15698,8 @@
           "type": "boolean",
           "defaultValue": true,
           "group": "Metadata",
-          "description": "Validity flag carried on the coordinate; invalid values are stamped, not silently repaired. A connected valid input overrides it. With invalidDepthPolicy=markInvalid an invalid depth also clears valid.",
-          "advanced": true,
-          "overriddenByPorts": [
-            "valid"
-          ]
+          "description": "Validity flag carried on the coordinate; invalid values are stamped, not silently repaired. This node has no valid input port, so only the parameter (or an explicit executor override) sets it.",
+          "advanced": true
         },
         {
           "name": "sigmaX",
@@ -25902,6 +25905,31 @@
           "required": true
         },
         {
+          "name": "validPixelCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "overexposureWarning",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "referenceBitDepth",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "sourceBitDepth",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "cameraId",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "gainMean",
           "dataType": "Double",
           "required": true
@@ -29442,6 +29470,11 @@
           "required": true
         },
         {
+          "name": "similarity",
+          "dataType": "Double",
+          "required": true
+        },
+        {
           "name": "totalDefectArea",
           "dataType": "Double",
           "required": true
@@ -29473,6 +29506,21 @@
         },
         {
           "name": "reason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "referenceCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "referenceValidationMode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "referenceWarnings",
           "dataType": "String",
           "required": true
         },
@@ -30812,6 +30860,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -54442,6 +54550,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -55065,6 +55233,61 @@
           "required": true
         },
         {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -55621,6 +55844,61 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -56210,6 +56488,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -56915,6 +57253,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -57689,6 +58087,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -58308,6 +58766,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -59026,6 +59544,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -59887,6 +60465,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -60574,6 +61212,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -61082,6 +61780,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -61612,6 +62370,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -62170,6 +62988,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -62733,6 +63611,66 @@
           "required": true
         },
         {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -63213,6 +64151,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -64426,6 +65424,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -65049,6 +66107,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -65374,6 +66492,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -66007,6 +67185,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -66847,6 +68085,61 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -67645,6 +68938,61 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -68383,6 +69731,61 @@
           "required": true
         },
         {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -68807,6 +70210,66 @@
           "required": true
         },
         {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -69045,6 +70508,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -69372,6 +70895,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -69850,6 +71433,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -70051,6 +71694,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -70318,6 +72021,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -70638,6 +72401,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -71014,6 +72837,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -71470,6 +73353,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -71923,6 +73866,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -72658,6 +74661,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -73100,6 +75163,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -73652,6 +75775,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -74105,6 +76288,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -74723,6 +76966,61 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -75821,6 +78119,66 @@
           "required": true
         },
         {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -76631,6 +78989,61 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -76960,6 +79373,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -77346,6 +79819,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -77738,6 +80271,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -78084,6 +80677,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -78483,6 +81136,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -78956,6 +81669,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         },
@@ -79444,6 +82217,66 @@
           "name": "calibrationStatus",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -79880,6 +82713,66 @@
         },
         {
           "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
         }
@@ -88647,6 +91540,80 @@
           "variants": {}
         },
         {
+          "name": "outputBitDepth",
+          "label": "Output Bit Depth",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto",
+              "value": "auto"
+            },
+            {
+              "label": "8-bit",
+              "value": "8"
+            },
+            {
+              "label": "16-bit",
+              "value": "16"
+            },
+            {
+              "label": "32-bit float",
+              "value": "32f"
+            }
+          ],
+          "group": "Advanced",
+          "description": "Optional output bit depth conversion applied after generation: auto keeps the generator depth, 8/16 convert to 8U/16U, 32f converts to float32.",
+          "advanced": true,
+          "variantParameter": "operator",
+          "variants": {}
+        },
+        {
+          "name": "outputColorSpace",
+          "label": "Output Color Space",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto",
+              "value": "auto"
+            },
+            {
+              "label": "Gray",
+              "value": "gray"
+            },
+            {
+              "label": "BGR",
+              "value": "bgr"
+            },
+            {
+              "label": "RGB",
+              "value": "rgb"
+            },
+            {
+              "label": "sRGB",
+              "value": "srgb"
+            },
+            {
+              "label": "Linear",
+              "value": "linear"
+            },
+            {
+              "label": "BGRA",
+              "value": "bgra"
+            },
+            {
+              "label": "RGBA",
+              "value": "rgba"
+            }
+          ],
+          "group": "Advanced",
+          "description": "Optional output color space conversion applied after generation: auto keeps the generator channel layout; gray collapses to single channel; bgr/rgb/srgb/linear convert single-channel output to 3 channels and bgra/rgba to 4 channels.",
+          "advanced": true,
+          "variantParameter": "operator",
+          "variants": {}
+        },
+        {
           "name": "maxOutputPixels",
           "label": "Max Output Pixels",
           "type": "number",
@@ -88658,6 +91625,22 @@
           "group": "Limits",
           "description": "Output allocation budget, rejected before generation so a 32768-square request cannot exhaust memory.",
           "advanced": true,
+          "variantParameter": "operator",
+          "variants": {}
+        },
+        {
+          "name": "pixelBudget",
+          "label": "Pixel Budget",
+          "type": "number",
+          "defaultValue": 64000000,
+          "min": 1000,
+          "max": 500000000,
+          "step": 1000000,
+          "unit": "px",
+          "group": "Limits",
+          "description": "Additional pixel budget checked together with maxOutputPixels; generation fails with jlvision.imageGen.pixelBudgetExceeded when width x height exceeds the smaller limit.",
+          "advanced": true,
+          "integer": true,
           "variantParameter": "operator",
           "variants": {}
         }
@@ -88681,12 +91664,29 @@
       "declaresRoiImageBindings": false,
       "contract": {
         "nodeType": "jlvision.imageGen",
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "inputPortVersion": 2,
         "outputPortVersion": 2,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "jlvision",
-        "parameterMigration": "jlvision.imageGen.v1-to-v2",
+        "parameterMigration": "jlvision.imageGen.v2-to-v3",
+        "parameterDefaultChanges": [
+          {
+            "parameter": "outputBitDepth",
+            "toDefault": "auto",
+            "reason": "Declared in the catalog with the legacy executor fallback 'auto' (no depth conversion)."
+          },
+          {
+            "parameter": "outputColorSpace",
+            "toDefault": "auto",
+            "reason": "Declared in the catalog with the legacy executor fallback 'auto' (keep generator channel layout)."
+          },
+          {
+            "parameter": "pixelBudget",
+            "toDefault": "64000000",
+            "reason": "Declared in the catalog with the legacy executor fallback 64000000; combined with maxOutputPixels via the smaller limit."
+          }
+        ],
         "coordinateSystemChanges": [
           {
             "scope": "generator inputs",

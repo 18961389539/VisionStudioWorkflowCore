@@ -541,18 +541,4 @@ public sealed partial class TraceabilityStore
             stats?.PreviewCount ?? 0, stats?.ReplayCount ?? 0, stats?.ArtifactBytes ?? 0,
             _retention, capacity, schema, SnapshotSkippedPreviews, SnapshotSkippedReplays);
     }
-
-    private RunTraceRecord ToRecord(RunTraceEntity e, bool includeReports = true)
-    {
-        var nodeReports = includeReports
-            ? JsonSerializer.Deserialize<List<NodeRunReport>>(e.NodeReportsJson, _json) ?? []
-            : (IReadOnlyList<NodeRunReport>)Array.Empty<NodeRunReport>();
-        return new RunTraceRecord(
-            e.RunId, e.StartedAt, e.Source, e.JobId, e.JobVersion, e.WorkflowId, e.WorkflowName,
-            e.WorkflowHash, e.DependencyManifestHash, e.ExecutionStatus, e.Disposition,
-            e.TotalDurationMs, e.NodeCount, e.OverlayCount, e.HasPreview, e.HasReplayInput,
-            e.ReplaySourceNodeId, e.Error, e.Note, nodeReports, e.ErrorCode);
-    }
-
-    private static string Sanitize(string id) => string.Concat(id.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_'));
 }

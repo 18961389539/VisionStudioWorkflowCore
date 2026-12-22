@@ -40,6 +40,8 @@ export default function VisionNode({ id, data, selected }: NodeProps) {
   const typeKey = String(d.typeKey ?? '');
   const status = String(d.status ?? 'idle');
   const duration = d.durationMs as number | undefined;
+  const heatLevel = typeof d.heatLevel === 'number' && d.heatLevel >= 0 && d.heatLevel <= 4 ? Math.round(d.heatLevel) : 0;
+  const heatPercent = typeof d.heatPercent === 'number' && Number.isFinite(d.heatPercent) ? Math.round(d.heatPercent) : undefined;
   const breakpoint = Boolean(d.breakpoint);
   const disposition = d.disposition === 'OK' || d.disposition === 'NG' ? (d.disposition as 'OK' | 'NG') : undefined;
   const errorText = typeof d.error === 'string' && d.error ? d.error : undefined;
@@ -59,6 +61,7 @@ export default function VisionNode({ id, data, selected }: NodeProps) {
   });
   // 语言在启动时由 localStorage 确定性决定（项目无运行时切换入口），直接读模块级值即可
   const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
 
   const connectedHandles = useMemo(() => ({
     input: new Set(inputConnections.map((c) => c.targetHandle).filter(Boolean) as string[]),
@@ -174,7 +177,10 @@ export default function VisionNode({ id, data, selected }: NodeProps) {
   const hasDetail = Boolean(errorText || summaryLine);
 
   return (
-    <div className={`vision-node ${selected ? 'selected' : ''} status-${stale ? 'stale' : status} ${typeKey.startsWith('flow.') ? 'flow-node' : ''} ${typeKey === 'module.call' ? 'module-node' : ''}${stale ? ' result-stale' : ''}${missingRequired > 0 ? ' node-missing-inputs' : ''}`} style={{ '--node-accent': nodePresentation(typeKey).color } as CSSProperties}>
+    <div className={`vision-node ${selected ? 'selected' : ''} status-${stale ? 'stale' : status} ${typeKey.startsWith('flow.') ? 'flow-node' : ''} ${typeKey === 'module.call' ? 'module-node' : ''}${stale ? ' result-stale' : ''}${missingRequired > 0 ? ' node-missing-inputs' : ''} heat-level-${heatLevel}`}
+      data-heat-level={heatLevel || undefined} data-heat-percent={heatPercent !== undefined ? heatPercent : undefined}
+      title={heatPercent !== undefined ? `${summaryLine ? `${summaryLine} · ` : ''}${duration !== undefined ? `${duration.toFixed(2)} ms` : ''} · ${text('耗时占比', 'duration share')} ${heatPercent}%` : undefined}
+      style={{ '--node-accent': nodePresentation(typeKey).color } as CSSProperties}>
       {selected && <span className="node-selection-marker" role="img" aria-label="已选中节点" title="已选中节点">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" /><circle cx="12" cy="12" r="2" /></svg>
       </span>}

@@ -1645,6 +1645,8 @@ public sealed class StorageVisionStudioApiFactory : IsolatedApiFactory
         // Q06：失败锁可达性测试需要**真实 Security 管道**（旧的端点测试一律关闭 Security，
         // 无法证明生产认证路径可用）。
         builder.UseSetting("Security:Enabled", _securityEnabled ? "true" : "false");
+        // 本测试类验证失败锁/备份恢复/登录路径，不重复覆盖关键操作审批流程（审批由 CriticalActionGateTests 在真实闸门下覆盖）。
+        builder.UseSetting("Security:TestingBypassCriticalActions", "true");
         builder.UseSetting("RobotTcpSimulator:Enabled", "false");
         builder.UseSetting("RobotTcpSimulator:Port", "0");
         builder.UseSetting("Storage:WarningFreeBytes", "1");

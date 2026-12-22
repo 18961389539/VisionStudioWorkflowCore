@@ -108,40 +108,21 @@ public abstract class SurfaceNode(string type) : IVisionNodeExecutor
             else if (resolvedMethod == "harmonic")
             {
                 // Portable iterative Laplace harmonic interpolation fallback
-                using var f = new Mat();
-                gray.ConvertTo(f, MatType.CV_32F);
-                using var invMask = new Mat();
-                Cv2.BitwiseNot(mask, invMask);
-                using var lapKernel = new Mat(3, 3, MatType.CV_32F);
-                lapKernel.SetArray(new float[] { 0, 0.25f, 0, 0.25f, 0, 0.25f, 0, 0.25f, 0 });
-                using var next = new Mat();
-                for (var iter = 0; iter < 60; iter++)
-                {
-                    token.ThrowIfCancellationRequested();
-                    Cv2.Filter2D(f, next, MatType.CV_32F, lapKernel);
-                    next.CopyTo(f, mask);
-                }
-                f.ConvertTo(repaired, MatType.CV_8UC1);
+                SurfaceDetectionAlgorithms.HarmonicInterpolationFallback(gray, mask, repaired, token);
                 backend = "opencv";
             }
             else if (resolvedMethod == "ns")
             {
-                Cv2.Inpaint(gray, mask, repaired, radius, InpaintTypes.NS);
+                SurfaceDetectionAlgorithms.InpaintNs(gray, mask, repaired, radius);
                 backend = "opencv";
             }
             else
             {
-                Cv2.Inpaint(gray, mask, repaired, radius, InpaintTypes.Telea);
+                SurfaceDetectionAlgorithms.InpaintTelea(gray, mask, repaired, radius);
                 backend = "opencv";
             }
 
-            using var boundaryKernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3));
-            var boundaryMat = new Mat();
-            Cv2.MorphologyEx(mask, boundaryMat, MorphTypes.Gradient, boundaryKernel);
-            var areaPx = (long)Cv2.CountNonZero(mask);
-            var totalPx = (long)gray.Rows * gray.Cols;
-            var areaRatio = totalPx > 0 ? (double)areaPx / totalPx : 0.0;
-            var boundaryLenPx = (long)Cv2.CountNonZero(boundaryMat);
+            var (boundaryMat, areaPx, areaRatio, boundaryLenPx) = SurfaceDetectionAlgorithms.MeasureRepairBoundary(mask);
 
             var provenanceJson = System.Text.Json.JsonSerializer.Serialize(new
             {
@@ -345,29 +326,8 @@ internal sealed partial class SurfaceRun(string type, Dictionary<string, double>
                     : [size];
 
                 using var background = new Mat(h, w, MatType.CV_32FC1, Scalar.All(0));
-                foreach (var win in bgWindows)
-                {
-                    token.ThrowIfCancellationRequested();
-                    using var mean = new Mat();
-                    Cv2.BoxFilter(gray, mean, MatType.CV_32FC1, new Size(win, win));
-                    for (int y = 0; y < h; y++)
-                    for (int x = 0; x < w; x++)
-                    {
-                        var v = mean.At<float>(y, x);
-                        // 多尺度取更平滑的背景（较大窗口优先）
-                        if (win == bgWindows[0] || v > background.At<float>(y, x))
-                            background.Set(y, x, v);
-                    }
-                }
-                // 固定照明基准：叠加全局偏移
-                if (fixedBaseline != 0)
-                    Cv2.Add(background, new Scalar(fixedBaseline), background);
-
-                // 光照不均匀度：背景的标准差 / 动态范围
-                Cv2.MeanStdDev(background, out var bgMean, out var bgStd);
-                double bgMin = 0, bgMax = 0;
-                Cv2.MinMaxLoc(background, out bgMin, out bgMax);
-                var unevenness = (bgMax - bgMin) > 1e-9 ? bgStd.Val0 / (bgMax - bgMin) : 0;
+                var (bgStdValue, unevenness) = SurfaceDetectionAlgorithms.BuildUnevenLightBackground(
+                    gray, background, bgWindows, fixedBaseline, token);
 
                 using var binary = new Mat(h, w, MatType.CV_8UC1, Scalar.All(0));
                 int anomalyPixels = 0, lightingPixels = 0, defectPixels = 0;
@@ -405,7 +365,7 @@ internal sealed partial class SurfaceRun(string type, Dictionary<string, double>
                 outputUnevenness = unevenness;
                 outputLightingAnomalyCount = lightingPixels;
                 outputDefectAnomalyCount = defectPixels;
-                outputDiscriminationBasis = $"gradientGuard={gradientGuard};threshold={contrastThreshold};bgStd={bgStd.Val0:0.###};unevenness={unevenness:0.####};lightingPixels={lightingPixels};defectPixels={defectPixels};flatFieldLinked={flatFieldLinked};backgroundMode={backgroundMode}";
+                outputDiscriminationBasis = $"gradientGuard={gradientGuard};threshold={contrastThreshold};bgStd={bgStdValue:0.###};unevenness={unevenness:0.####};lightingPixels={lightingPixels};defectPixels={defectPixels};flatFieldLinked={flatFieldLinked};backgroundMode={backgroundMode}";
             }
             else if (Native)
             {

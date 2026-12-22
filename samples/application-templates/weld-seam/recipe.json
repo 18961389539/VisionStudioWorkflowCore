@@ -1,0 +1,199 @@
+{
+  "id": "weld-seam",
+  "title": "焊缝检测",
+  "priority": "P1",
+  "targetCustomer": "焊接设备厂家",
+  "industry": "焊接 / 金属加工",
+  "summary": "检测焊缝连续性与成形宽度：正常焊缝 1 段、宽度 16 px；异常件焊缝中断为 2 段，直接判 NG。",
+  "workflow": "weld-seam-workflow.json",
+  "pixelScaleMm": 0.05,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "焊缝阈值 80。"
+    },
+    {
+      "nodeId": "blobs",
+      "name": "minArea",
+      "value": 80,
+      "unit": "px²",
+      "note": "焊缝段最小面积 80 px。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "min",
+      "value": 1,
+      "unit": "段",
+      "note": "焊缝段数下限 1。"
+    },
+    {
+      "nodeId": "range-count",
+      "name": "max",
+      "value": 1,
+      "unit": "段",
+      "note": "焊缝段数上限 1。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "min",
+      "value": 12,
+      "unit": "px",
+      "note": "焊缝宽度下限 12 px。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "max",
+      "value": 20,
+      "unit": "px",
+      "note": "焊缝宽度上限 20 px。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "连续焊缝 380×16 px",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 1
+        },
+        {
+          "nodeId": "blobs",
+          "field": "height",
+          "equals": 16
+        },
+        {
+          "nodeId": "range-height",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "焊缝中间断弧，变成 2 段",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "blobs",
+          "field": "count",
+          "equals": 2
+        },
+        {
+          "nodeId": "range-count",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "设定焊缝亮度阈值",
+      "nodeId": "threshold",
+      "parameter": "threshold",
+      "goal": "焊缝与母材/背景分离",
+      "range": "0–255",
+      "check": "观察阈值图连续性",
+      "expected": "正常焊缝连续"
+    },
+    {
+      "step": 2,
+      "title": "设定最小焊缝段面积",
+      "nodeId": "blobs",
+      "parameter": "minArea",
+      "goal": "保留微小断弧段",
+      "range": "20–500 px²",
+      "check": "断弧样件 count>1",
+      "expected": "断弧被检出"
+    },
+    {
+      "step": 3,
+      "title": "设定成形宽度窗口",
+      "nodeId": "range-height",
+      "parameter": "min",
+      "goal": "控制焊缝过窄或过宽",
+      "range": "像素范围",
+      "check": "窄焊/宽焊样件回归",
+      "expected": "窄焊宽焊均 NG"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "正常焊缝被判断开",
+      "cause": "焊缝表面氧化/反光使局部灰度低于阈值",
+      "action": "调整光源角度或降低阈值；必要时在阈值前加滤波"
+    },
+    {
+      "symptom": "宽度测量包含弧坑",
+      "cause": "焊缝余高导致外接高度变大",
+      "action": "使用卡尺/轮廓测量有效宽度；模板仅作为连续性入门方案"
+    },
+    {
+      "symptom": "飞溅被判为焊缝",
+      "cause": "飞溅斑点面积超过 minArea 且与焊缝分离",
+      "action": "提高 minArea 或加形态学开运算；区分主焊缝与飞溅"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "焊缝检测入门：连续性、宽度与飞溅干扰",
+    "bilibiliTitle": "焊缝检测入门：连续性、宽度与飞溅干扰",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 300,
+    "audience": "焊接设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "场景",
+        "content": "焊接件合格与断弧样件"
+      },
+      {
+        "startSeconds": 45,
+        "title": "流程",
+        "content": "焊缝分割 + 段数 + 宽度"
+      },
+      {
+        "startSeconds": 150,
+        "title": "干扰",
+        "content": "氧化反光与飞溅"
+      },
+      {
+        "startSeconds": 240,
+        "title": "升级",
+        "content": "轮廓/深度学习焊缝检测"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> blobs[焊缝斑点]\n  blobs --> count[段数=1]\n  blobs --> width[宽度窗口]\n  count --> judge[与]\n  width --> judge\n  judge --> result[OK/NG]"
+}

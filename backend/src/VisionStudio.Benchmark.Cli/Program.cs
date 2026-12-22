@@ -21,6 +21,14 @@ if (args.Contains("--engine-bench", StringComparer.Ordinal))
 if (args.Contains("--dataset-acceptance", StringComparer.Ordinal))
     return DatasetAcceptanceRunner.Run(args, Console.Out, Console.Error);
 
+// 节点级性能基准（第 11 项，2026-12-22）：--node-bench / --node-lifecycle-check / --node-soak。
+if (args.Contains("--node-bench", StringComparer.Ordinal))
+    return NodeBenchmark.Run(args, Console.Out, Console.Error);
+if (args.Contains("--node-lifecycle-check", StringComparer.Ordinal))
+    return NodeLifecycleBenchmark.Run(args, Console.Out, Console.Error);
+if (args.Contains("--node-soak", StringComparer.Ordinal))
+    return NodeSoakBenchmark.Run(args, Console.Out, Console.Error);
+
 try
 {
     var options = CliOptions.Parse(args);
@@ -341,7 +349,14 @@ sealed record CliOptions(
         Console.WriteLine("Engine microbenchmark (golden fixtures, nightly gate):");
         Console.WriteLine("  dotnet run --project backend/src/VisionStudio.Benchmark.Cli -- --engine-bench [--update-baseline] [--samples N]");
         Console.WriteLine();
-        Console.WriteLine("Exit codes: 0=pass, 10=regression gate fail, 11=benchmark failed/cancelled, 12=infrastructure/config error, 13=timeout.");
+        Console.WriteLine("Node-level performance benchmark (6 resolutions x 3 pixel formats, ROI/concurrency, P95 gate):");
+        Console.WriteLine("  dotnet run --project backend/src/VisionStudio.Benchmark.Cli -- --node-bench [--profile quick|standard] [--update-baseline]");
+        Console.WriteLine("Node lifecycle resource-release check (cancel / timeout / exception):");
+        Console.WriteLine("  dotnet run --project backend/src/VisionStudio.Benchmark.Cli -- --node-lifecycle-check [--iterations N]");
+        Console.WriteLine("Node soak / memory stability (24h=1440min, 72h=4320min targets):");
+        Console.WriteLine("  dotnet run --project backend/src/VisionStudio.Benchmark.Cli -- --node-soak --duration-minutes 1440 --interval-seconds 60");
+        Console.WriteLine();
+        Console.WriteLine("Exit codes: 0=pass, 10=regression/memory review fail, 11=benchmark failed/cancelled, 12=infrastructure/config error, 13=timeout.");
     }
 }
 

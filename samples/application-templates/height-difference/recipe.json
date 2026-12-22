@@ -1,0 +1,216 @@
+{
+  "id": "height-difference",
+  "title": "高度差测量",
+  "priority": "P1",
+  "targetCustomer": "3D检测设备厂家",
+  "industry": "3D 检测 / 汽车零部件",
+  "summary": "离线 2D 教学版：在上下两个 ROI 内分别测出投影高度，再做高度差；正常差 40 px，异常差 20 px。现场可替换为 3D 轮廓/点云高度节点。",
+  "workflow": "height-difference-workflow.json",
+  "pixelScaleMm": 0.05,
+  "sampleImages": {
+    "normal": "images/ok.png",
+    "abnormal": "images/ng.png"
+  },
+  "defaultParameters": [
+    {
+      "nodeId": "threshold",
+      "name": "threshold",
+      "value": 80,
+      "unit": "gray",
+      "note": "灰度阈值 80。"
+    },
+    {
+      "nodeId": "top-blobs",
+      "name": "roi",
+      "value": {
+        "type": "Rectangle",
+        "x": 240,
+        "y": 70,
+        "width": 180,
+        "height": 130
+      },
+      "unit": "px",
+      "note": "上表面 ROI (240,70,180,130)。"
+    },
+    {
+      "nodeId": "bottom-blobs",
+      "name": "roi",
+      "value": {
+        "type": "Rectangle",
+        "x": 240,
+        "y": 270,
+        "width": 180,
+        "height": 120
+      },
+      "unit": "px",
+      "note": "下表面 ROI (240,270,180,120)。"
+    },
+    {
+      "nodeId": "height-diff",
+      "name": "op",
+      "value": "subtract",
+      "unit": "",
+      "note": "arithmetic 使用 subtract：上高度 - 下高度。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "min",
+      "value": 35,
+      "unit": "px",
+      "note": "高度差下限 35 px。"
+    },
+    {
+      "nodeId": "range-height",
+      "name": "max",
+      "value": 45,
+      "unit": "px",
+      "note": "高度差上限 45 px。"
+    }
+  ],
+  "runs": [
+    {
+      "name": "normal",
+      "disposition": "OK",
+      "symptom": "上表面高 90 px，下表面高 50 px，高度差 40 px",
+      "images": {
+        "load": "images/ok.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "top-blobs",
+          "field": "height",
+          "equals": 90
+        },
+        {
+          "nodeId": "bottom-blobs",
+          "field": "height",
+          "equals": 50
+        },
+        {
+          "nodeId": "range-height",
+          "field": "pass",
+          "equals": true
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "OK"
+        }
+      ]
+    },
+    {
+      "name": "abnormal",
+      "disposition": "NG",
+      "symptom": "下表面高 70 px，高度差只有 20 px",
+      "images": {
+        "load": "images/ng.png"
+      },
+      "assertions": [
+        {
+          "nodeId": "top-blobs",
+          "field": "height",
+          "equals": 90
+        },
+        {
+          "nodeId": "bottom-blobs",
+          "field": "height",
+          "equals": 70
+        },
+        {
+          "nodeId": "range-height",
+          "field": "pass",
+          "equals": false
+        },
+        {
+          "nodeId": "result",
+          "field": "disposition",
+          "equals": "NG"
+        }
+      ]
+    }
+  ],
+  "tuningWizard": [
+    {
+      "step": 1,
+      "title": "校准上下 ROI",
+      "nodeId": "top-blobs",
+      "parameter": "roi",
+      "goal": "分别只包住一个被测表面",
+      "range": "矩形 ROI",
+      "check": "观察 top/bottom 的 height 输出",
+      "expected": "高度与标准件一致"
+    },
+    {
+      "step": 2,
+      "title": "换算高度比例",
+      "nodeId": "range-height",
+      "parameter": "min",
+      "goal": "将像素高度差换算为实际高度差",
+      "range": "像素范围",
+      "check": "用标准台阶件标定比例",
+      "expected": "标准台阶测得 40 px"
+    },
+    {
+      "step": 3,
+      "title": "确认上下顺序",
+      "nodeId": "height-diff",
+      "parameter": "op",
+      "goal": "固定 subtract 方向，避免负值",
+      "range": "subtract",
+      "check": "交换上下件验证符号",
+      "expected": "上减下始终为正"
+    }
+  ],
+  "commonFaults": [
+    {
+      "symptom": "高度差为负数",
+      "cause": "上下表面 ROI 放反，或 arithmetic 的 a/b 接反",
+      "action": "检查 height-diff 的 a 接上表面、b 接下表面"
+    },
+    {
+      "symptom": "高度差跳变",
+      "cause": "ROI 同时包含两个表面或反光边缘",
+      "action": "缩小 ROI 到单一平面；3D 场景改用深度图/点云拟合平面"
+    },
+    {
+      "symptom": "测量值与实际比例不符",
+      "cause": "镜头透视或标定系数错误",
+      "action": "使用已知高度的台阶标准件重新标定像素当量"
+    }
+  ],
+  "plcExample": "plc-example.json",
+  "acceptanceReport": "acceptance-report.json",
+  "troubleshooting": "troubleshooting.md",
+  "teachingVideo": "teaching-video.md",
+  "readme": "README.md",
+  "teachingVideoMeta": {
+    "title": "高度差测量：2D 教学版与 3D 升级路线",
+    "bilibiliTitle": "高度差测量：2D 教学版与 3D 升级路线",
+    "status": "脚本已就绪（待录制）",
+    "durationSeconds": 300,
+    "audience": "3D检测设备厂家",
+    "chapters": [
+      {
+        "startSeconds": 0,
+        "title": "案例",
+        "content": "台阶件高度差合格/不合格对比"
+      },
+      {
+        "startSeconds": 45,
+        "title": "流程",
+        "content": "双 ROI 斑点高度 + 算术相减"
+      },
+      {
+        "startSeconds": 150,
+        "title": "标定",
+        "content": "像素高度到实际高度的换算"
+      },
+      {
+        "startSeconds": 230,
+        "title": "3D 升级",
+        "content": "换用深度图/点云平面拟合"
+      }
+    ]
+  },
+  "graph": "flowchart LR\n  load[读图] --> threshold[阈值]\n  threshold --> top[上表面高度]\n  threshold --> bottom[下表面高度]\n  top --> diff[上-下]\n  bottom --> diff\n  diff --> range[高度差窗口]\n  range --> result[OK/NG]"
+}

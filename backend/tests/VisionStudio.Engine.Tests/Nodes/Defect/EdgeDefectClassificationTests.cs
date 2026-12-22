@@ -48,7 +48,7 @@ public sealed class EdgeDefectClassificationTests : IDisposable
         var reference = StraightEdge();
         var samples = StraightEdge();
         for (var i = 18; i < 22; i++)
-            samples[i] = new VisionPoint2D(samples[i].X, 54); // 向内凹 4px
+            samples[i] = new VisionPoint2D(samples[i].X, 46); // 沿行进方向左侧（法向负侧）内凹 4px
 
         var result = await Run(samples, reference,
             """{"referenceMode":"polyline","fittedShape":"polyline","maxDeviation":1,"minSegmentLength":2,"minDefectLength":1,"minDefectArea":0,"minDefectContinuity":0,"minConsecutivePoints":2,"minDefectCount":0,"maxDefectCount":0}""");
@@ -74,7 +74,7 @@ public sealed class EdgeDefectClassificationTests : IDisposable
         var reference = StraightEdge();
         var samples = StraightEdge();
         for (var i = 18; i < 21; i++)
-            samples[i] = new VisionPoint2D(samples[i].X, 46); // 向外凸 4px
+            samples[i] = new VisionPoint2D(samples[i].X, 54); // 沿法向正侧外凸 4px
 
         var result = await Run(samples, reference,
             """{"referenceMode":"polyline","fittedShape":"polyline","maxDeviation":1,"minSegmentLength":2,"minDefectLength":1,"minDefectArea":0,"minDefectContinuity":0,"minConsecutivePoints":2,"minDefectCount":0,"maxDefectCount":0}""");
@@ -121,7 +121,7 @@ public sealed class EdgeDefectClassificationTests : IDisposable
         var keep = await Run(samples, reference,
             """{"referenceMode":"polyline","fittedShape":"polyline","maxDeviation":1,"minSegmentLength":2,"minDefectLength":1,"minDefectArea":0,"minDefectContinuity":0,"minConsecutivePoints":2,"minDefectCount":0,"maxDefectCount":0,"edgeDirectionDeg":0,"edgeDirectionToleranceDeg":30}""");
         Assert.True(keep.Summary.ContainsKey("directionRejectedCount"));
-        Assert.Equal(0L, (long)(keep.Summary["directionRejectedCount"] ?? 0L));
+        Assert.Equal(0L, Convert.ToInt64(keep.Summary["directionRejectedCount"] ?? 0L));
     }
 
     [Fact]

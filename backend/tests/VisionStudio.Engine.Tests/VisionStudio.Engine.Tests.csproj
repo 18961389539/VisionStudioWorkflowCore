@@ -39,6 +39,10 @@
     <Content Include="..\..\..\samples\test_images\charuco-replay-manifest.json" Link="samples\test_images\charuco-replay-manifest.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\..\samples\commercial\**\*.json" Link="samples\commercial\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\..\samples\commercial\**\*.png" Link="samples\commercial\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 标准视觉应用模板库：供 ApplicationTemplateLibraryTests 实际编译运行全部 15 个模板。 -->
+    <Content Include="..\..\..\samples\application-templates\**\*.json" Link="samples\application-templates\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\samples\application-templates\**\*.png" Link="samples\application-templates\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\samples\application-templates\**\*.md" Link="samples\application-templates\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- 金样夹具：固定输入图，不随代码生成（见 GoldenWorkflowRegressionTests）。 -->
     <Content Include="Fixtures\*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Fixtures\inference-*.onnx" CopyToOutputDirectory="PreserveNewest" />

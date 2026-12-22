@@ -9,7 +9,7 @@ internal static class ImageGeometryAlgorithms
         int ZeroGradientPixels, double OutputScale);
 
     internal sealed record DistanceResult(Mat Image, int ForegroundCount, double Maximum, double Mean,
-        int BorderTouchingCount, double BorderAffectedRatio);
+        int BorderTouchingCount, double BorderAffectedRatio, Point MaxLocation);
 
     internal static Mat Flip(Mat source, FlipMode mode)
     {
@@ -210,10 +210,10 @@ internal static class ImageGeometryAlgorithms
         Cv2.DistanceTransform(padded, distance, metric, (DistanceTransformMasks)maskSize);
         using var cropped = new Mat(distance, new Rect(1, 1, source.Width, source.Height));
         cancellationToken.ThrowIfCancellationRequested();
-        Cv2.MinMaxLoc(cropped, out _, out var maximum, out _, out _);
+        Cv2.MinMaxLoc(cropped, out _, out var maximum, out _, out var maxLocation);
         var mean = foregroundCount > 0 ? Cv2.Mean(cropped, mask).Val0 : 0d;
         var borderAffectedRatio = foregroundCount == 0 ? 0 : (double)borderTouchingCount / foregroundCount;
-        return new DistanceResult(cropped.Clone(), foregroundCount, maximum, mean, borderTouchingCount, borderAffectedRatio);
+        return new DistanceResult(cropped.Clone(), foregroundCount, maximum, mean, borderTouchingCount, borderAffectedRatio, maxLocation);
     }
 
     private static Mat ToGrayCopy(Mat source)

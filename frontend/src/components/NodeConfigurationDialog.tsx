@@ -397,8 +397,7 @@ export default function NodeConfigurationDialog(props: Props) {
       {externalChange && <Alert type="warning" showIcon title={text('流程中的节点参数已更新，请关闭后重新打开，避免覆盖其他修改。', 'Node parameters in the workflow have changed. Close and reopen this dialog to avoid overwriting other edits.')} />}
       {catalogItem.type === 'image.load' && imageLoadPreview && <div className="image-load-preview-bar" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         <span className="node-info-muted">
-          {text(
-            `排序首条目：${imageLoadPreview.firstFile} · 排序末条目：${imageLoadPreview.lastFile} · 实际序号：${imageLoadPreview.sequence} / ${imageLoadPreview.frameCount}`,
+          {text(`排序首条目：${imageLoadPreview.firstFile} · 排序末条目：${imageLoadPreview.lastFile} · 实际序号：${imageLoadPreview.sequence} / ${imageLoadPreview.frameCount}`,
             `Sorted first: ${imageLoadPreview.firstFile} · Sorted last: ${imageLoadPreview.lastFile} · Effective sequence: ${imageLoadPreview.sequence} / ${imageLoadPreview.frameCount}`)}
           {imageLoadPreview.requestedIndex !== undefined && imageLoadPreview.requestedIndex !== imageLoadPreview.sequence
             ? text(`（请求 ${imageLoadPreview.requestedIndex}，${imageLoadPreview.indexPolicy === 'wrap' ? '按环绕解析' : '越界失败'}）`,

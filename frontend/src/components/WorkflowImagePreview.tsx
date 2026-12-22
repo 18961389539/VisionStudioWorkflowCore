@@ -6,6 +6,7 @@ import { runImagePortLabel, useRunImages } from '../hooks/useRunImages';
 import { moduleCatalogFromNode } from '../editor/appEditorShared';
 import ImageViewer from './ImageViewer';
 import PropertyPanel from './PropertyPanel';
+import { useI18n } from '../i18n/provider';
 
 type Props = {
   nodes: Node[];
@@ -26,7 +27,11 @@ const quickParameterTypes = new Set(['number', 'boolean', 'string', 'enum', 'sel
 
 export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLabels, catalog = [], result, stale, running, onClose,
   onParameterChange = () => {}, onParameterPatch, onOpenConfiguration = () => {} }: Props) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [pinnedId, setPinnedId] = useState<string>();
+  const [lockedResult, setLockedResult] = useState<{ result: RunResult; runId: string }>();
+  const activeResult = lockedResult?.result ?? result;
   // 删除固定的节点后立即跟随当前选择，避免固定入口指向不存在的节点。
   const pinned = Boolean(pinnedId && nodes.some((node) => node.id === pinnedId));
   const targetId = (pinned ? pinnedId : selectedId) ?? '';
@@ -40,10 +45,10 @@ export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLab
   useEffect(() => {
     if (pinnedId && !pinned) setPinnedId(undefined);
   }, [pinnedId, pinned]);
-  const { imageSource, setImageSource, imageViewerSource, viewerOverlays, selectedInputAvailable,
+  const { imageSource, setImageSource, imageViewerSource, comparisonImageSource, viewerOverlays, selectedInputAvailable,
     selectedOutputAvailable, imageCatalogLoading, imageCatalogError, retryImageCatalog,
     imageOutputPorts, imageOutputPortName, setImageOutputPortName } = useRunImages({
-    result, selectedId: targetId, nodes, edges, nodeLabels
+    result: activeResult, selectedId: targetId, nodes, edges, nodeLabels
   });
 
   return <aside className="workflow-image-preview" aria-label="图像预览">
@@ -52,6 +57,9 @@ export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLab
       <Button size="small" type={pinned ? 'primary' : 'default'} disabled={!targetId}
         aria-pressed={pinned} title={pinned ? '取消固定，跟随画布选择' : '固定当前节点，切换画布选择时保持查看此节点'}
         onClick={() => setPinnedId(pinned ? undefined : targetId)}>{pinned ? '取消固定' : '固定节点'}</Button>
+      {result && <Button size="small" type={lockedResult ? 'primary' : 'default'} aria-pressed={Boolean(lockedResult)}
+        title={lockedResult ? text('取消锁定，显示最新运行结果', 'Unlock to show the latest run result') : text('锁定当前运行的中间结果与图像，后续运行不覆盖本面板显示', 'Lock intermediate results and images from the current run so later runs do not replace this panel')}
+        onClick={() => setLockedResult(lockedResult ? undefined : { result, runId: result.runId })}>{lockedResult ? text('解锁结果', 'Unlock result') : text('锁定结果', 'Lock result')}</Button>}
       <Button size="small" aria-label="关闭图像预览" onClick={onClose}>收起</Button>
     </div>
     <div className="preview-context">
@@ -69,9 +77,11 @@ export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLab
       onChange={setImageOutputPortName} />}
     <div className="preview-provenance" aria-live="polite">
       <span>{imageViewerSource.label}</span>
-      {stale && <Tag color="gold">当前流程尚未验证 · 上次结果</Tag>}
-      <small title={result?.runId}>运行批次：{result?.runId ?? '尚未运行'}</small>
-      {running && <small>{result ? '正在运行，当前显示上次结果…' : '正在运行，等待首张图像…'}</small>}
+      {lockedResult && <Tag color="blue">{text(`已锁定运行 ${lockedResult.runId.slice(0, 12)}`, `Locked run ${lockedResult.runId.slice(0, 12)}`)}</Tag>}
+      {stale && !lockedResult && <Tag color="gold">当前流程尚未验证 · 上次结果</Tag>}
+      <small title={activeResult?.runId}>运行批次：{activeResult?.runId ?? '尚未运行'}</small>
+      {lockedResult && result && result.runId !== lockedResult.runId && <small>{text('新运行结果已到达，当前仍显示锁定结果', 'A new run result arrived; still showing the locked result')}</small>}
+      {running && <small>{activeResult ? '正在运行，当前显示上次结果…' : '正在运行，等待首张图像…'}</small>}
       {imageCatalogLoading && <small>正在加载节点图像…</small>}
       {imageCatalogError && <div className="preview-load-error" role="alert">
         <span>节点图像加载失败：{imageCatalogError}{imageViewerSource.url ? '，当前显示最终预览' : ''}</span>
@@ -82,10 +92,12 @@ export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLab
     </div>
     <div className="preview-viewer">
       <ImageViewer previewUrl={imageViewerSource.url} imageWidth={imageViewerSource.width}
+        comparisonUrl={comparisonImageSource?.url} comparisonWidth={comparisonImageSource?.width}
+        comparisonHeight={comparisonImageSource?.height} comparisonLabel={comparisonImageSource?.label}
         imageHeight={imageViewerSource.height} overlays={viewerOverlays} nodeLabels={nodeLabels}
         roiEnabled={false} showRoiTools={false} onRoiChange={() => {}}
         loading={imageCatalogLoading && !imageViewerSource.url}
-        emptyHint={running ? '正在运行，等待图像…' : result ? '本次运行未产生可显示的图像，请检查运行结果。' : '运行流程后可查看最终预览及捕获的节点输入、输出图像'} />
+        emptyHint={running ? '正在运行，等待图像…' : activeResult ? '本次运行未产生可显示的图像，请检查运行结果。' : '运行流程后可查看最终预览及捕获的节点输入、输出图像'} />
     </div>
     <section className="preview-quick-settings" aria-label="节点快速调参">
       <div className="preview-quick-heading">

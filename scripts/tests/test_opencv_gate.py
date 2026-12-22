@@ -19,6 +19,17 @@ class OpenCvNodeGateTests(unittest.TestCase):
             '<PackageReference Include="JLVisionLib"/><PackageReference Include="Microsoft.ML.OnnxRuntime"/>',
             encoding="utf-8",
         )
+        # 审计同时校验三条算法后端依赖被隔离在各自算法包内，测试夹具需提供最小 csproj。
+        for project, package in (
+            ("VisionStudio.Algorithms.JLVision", "JLVisionLib"),
+            ("VisionStudio.Algorithms.Onnx", "Microsoft.ML.OnnxRuntime"),
+            ("VisionStudio.Algorithms.Ocr", "TesseractOCR"),
+        ):
+            project_dir = self.root / "backend" / "src" / project
+            project_dir.mkdir(parents=True)
+            (project_dir / f"{project}.csproj").write_text(
+                f'<PackageReference Include="{package}"/>', encoding="utf-8"
+            )
         self.ctx = AuditContext(self.root)
 
     def test_direct_algorithm_call_fails_even_with_old_baseline(self) -> None:
@@ -37,7 +48,7 @@ class OpenCvNodeGateTests(unittest.TestCase):
             ["OpenCV algorithm call remains in node: ExampleNode.cs: Cv2.GaussianBlur"],
         )
 
-    def test_existing_io_drawing_and_specific_3d_exceptions_remain_allowed(self) -> None:
+    def test_existing_io_and_drawing_allowed_but_handeye_requires_algorithm_layer(self) -> None:
         (self.nodes / "ExampleNode.cs").write_text(
             "class ExampleNode : IVisionNodeExecutor { void Run() { Cv2.ImRead(); Cv2.Circle(); } }",
             encoding="utf-8",
@@ -47,7 +58,10 @@ class OpenCvNodeGateTests(unittest.TestCase):
             encoding="utf-8",
         )
         audit_opencv_node_calls(self.ctx)
-        self.assertEqual(self.ctx.errors, [])
+        self.assertEqual(
+            self.ctx.errors,
+            ["OpenCV algorithm call remains in node: HandEye3DCalibrationNode.cs: Cv2.CalibrateHandEye"],
+        )
 
     def test_node_layer_budget_is_frozen_and_only_shrinks(self) -> None:
         # 架构分离 ratchet：节点层 OpenCV 直调的“历史登记”上限被冻结，只允许随迁移下降。

@@ -21,6 +21,7 @@ const PracticeCard = lazy(() => import('./PracticeCard'));
 import WorkflowImagePreview from './WorkflowImagePreview';
 import BatchReplaceDialog from './BatchReplaceDialog';
 import { CANVAS_FIT_PADDING, nodeTypes } from '../editor/appEditorShared';
+import { DURATION_HEAT_LEGEND } from '../domain/nodeDurationHeatmap';
 
 
 function EditorCanvasArea() {
@@ -44,6 +45,9 @@ function EditorCanvasArea() {
     canvasLocked = false, editorPersona = 'engineer', batchReplaceTick = 0
   } = useEditorLayout();
   const [replaceOpen, setReplaceOpen] = useState(false);
+  const [showHeatmap, setShowHeatmap] = useState(false);
+  const toggleHeatmap = useCallback(() => setShowHeatmap((value) => !value), []);
+  const heatmapAvailable = nodes.some((node) => Number(node.data.heatLevel ?? 0) > 0);
   const seenReplaceTick = useRef(batchReplaceTick);
   useEffect(() => {
     if (batchReplaceTick !== seenReplaceTick.current) {
@@ -98,6 +102,7 @@ function EditorCanvasArea() {
           exitFocusMode={exitFocusMode} setImagePreviewOpen={setImagePreviewOpen} addCanvasNote={addCanvasNote}
           createGroup={createGroup} alignSelection={alignSelection} searchInputRef={searchInputRef} searchQuery={searchQuery}
           setSearchQuery={setSearchQuery} searchOpen={searchOpen} setSearchOpen={setSearchOpen} searchMatches={searchMatches} focusNode={focusNode}
+          heatmapAvailable={heatmapAvailable} showHeatmap={showHeatmap} onToggleHeatmap={toggleHeatmap}
           canvasLocked={canvasLocked} onReplaceNodes={() => setReplaceOpen(true)}
           undoEntries={history.undoEntries()} redoEntries={history.redoEntries()} />
         <CanvasLayoutToolbar hasNodes={nodes.length > 0} anyBusy={anyBusy} autoLayout={autoLayout} fitView={fitView} />
@@ -108,7 +113,7 @@ function EditorCanvasArea() {
       <div className={`editor-content${imagePreviewOpen && !focusMode ? ' has-preview' : ''}`}>
         {/* 触屏长按等价右键（2026-10-25）：React Flow 没有 onNodePointerDown，
             用容器上的指针事件做委托；移动超过 10px 或抬起即取消，避免与拖拽/平移打架。 */}
-        <div className={`flow-area${compactNodes ? ' compact-nodes' : ''}`} style={{ position: 'relative' }} ref={flowAreaRef}
+        <div className={`flow-area${compactNodes ? ' compact-nodes' : ''}${showHeatmap ? ' show-heatmap' : ''}`} style={{ position: 'relative' }} ref={flowAreaRef}
           onKeyDown={handleCanvasKeyDown}
           onDrop={(event) => {
             flowAreaRef.current?.querySelectorAll('.edge-drop-target').forEach((edge) => edge.classList.remove('edge-drop-target'));
@@ -164,6 +169,10 @@ function EditorCanvasArea() {
             </div>
           )}
 
+          {showHeatmap && heatmapAvailable && <div className="canvas-heat-legend" role="status" aria-label={text('节点耗时热力图图例', 'Node duration heatmap legend')}>
+            <strong>{text('节点耗时热力', 'Duration heat')}</strong>
+            {DURATION_HEAT_LEGEND.map((item) => <span key={item.level} className={`heat-swatch heat-${item.level}`}>{text({ low: '低', mid: '中', high: '较高', slowest: '最慢' }[item.label], { low: 'Low', mid: 'Mid', high: 'High', slowest: 'Slowest' }[item.label])}</span>)}
+          </div>}
           {debugSession && <div className="debug-session-toolbar" role="toolbar" aria-label={text('断点调试控制', 'Breakpoint debugging controls')}>
             <Tag color={debugSession.status === 'faulted' ? 'red' : debugSession.status === 'halted' ? 'gold' : 'green'}>
               {debugSession.status === 'halted' ? text('已暂停', 'Paused')

@@ -47,8 +47,19 @@ public sealed record ProductionOperatorConsoleSnapshot(
     AlarmSummary AlarmSummary,
     IReadOnlyList<AssetHealthSnapshot> Assets,
     ProductionInferenceStatus Inference,
-    int ConsecutiveNg,
-    DateTimeOffset CapturedAt);
+    long ConsecutiveNg,
+    DateTimeOffset CapturedAt,
+    /// <summary>统一检测周期身份：LatestTrace 仅在与 CurrentCycle.RunId 一致时返回，否则为空。</summary>
+    ProductionCycleSnapshot? CurrentCycle = null,
+    long MaxConsecutiveNg = 0,
+    long ConsecutiveError = 0,
+    DateTimeOffset? LastOkAt = null,
+    DateTimeOffset? LastNgAt = null,
+    bool ConsecutiveNgWarning = false,
+    bool ConsecutiveNgStopRequested = false,
+    string? ConsecutiveNgStopReason = null,
+    IReadOnlyList<ProductionConsecutiveDefect>? ConsecutiveDefects = null,
+    ProductionNgRecoveryRecord? LastNgRecovery = null);
 
 /// <summary>换型的依赖校验请求。</summary>
 public sealed record ProductionRecipeSwitchRequest(string JobId, string? StationId = null);
@@ -114,28 +125,84 @@ public sealed class ProductionOperatorConsoleService(
         var jobId = status.JobId ?? config.JobId;
         var job = jobId is { Length: > 0 } ? await jobs.GetStationJobAsync(jobId, ct) : null;
         var source = TraceSourceOf(stationId);
+        var normalizedStationId = ProductionRuntimeStationIds.IsDefault(stationId)
+            ? ProductionRuntimeStationIds.DefaultStationId
+            : ProductionRuntimeStationIds.Normalize(stationId);
+        // 换型隔离：运行中锁定版本优先；停机时只认当前已发布版本，
+        // 避免同一 JobId 切换到新版本后仍然展示旧版本的结果/图片。
+        var expectedVersion = status.LockedJobVersion ?? job?.PublishedVersion;
 
-        var recent = jobId is { Length: > 0 }
-            ? (await traces.PageAsync(
-                new TraceQuery(0, RecentTraceLimit, jobId, status.LockedJobVersion,
+        var recentPage = jobId is { Length: > 0 }
+            ? await traces.PageAsync(
+                // 多取 1 条抵消可能存在的在途 PENDING 记录，过滤后仍保留完整的 RecentTraceLimit 条已完成记录。
+                new TraceQuery(0, RecentTraceLimit + 1, jobId, expectedVersion,
                     Source: source, From: status.StartedAt, IncludeReports: false),
-                ct)).Items
-            : [];
+                ct)
+            : new TracePage(0, RecentTraceLimit, 0, []);
+        // 只把已完成且非 PENDING 的追溯当作“上一周期结果”：在途 PENDING 行不能冒充当前判定/图片。
+        var recent = recentPage.Items
+            .Where(item => !string.Equals(item.Disposition, "PENDING", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(item.ExecutionStatus, "Running", StringComparison.OrdinalIgnoreCase))
+            .Take(RecentTraceLimit)
+            .ToArray();
+
         var activeAlarmPage = await alarms.ListAsync(
             true, 0, ActiveAlarmLimit, ct, pendingOnly: false, source: AlarmSourceOf(stationId));
         var activeAlarms = activeAlarmPage.Items;
         var summary = await alarms.GetSummaryAsync(ct, AlarmSourceOf(stationId));
 
         var latestResult = await LatestResultOfAsync(stationId);
-        // 换型后立即刷新页面时，内存里的 latestResult 可能仍属于上一配方；
-        // 只接受与当前 Job 匹配的结果，否则回退到当前会话/当前配方的最近追溯。
-        var latestRunId = latestResult is not null
-            && (jobId is null || string.Equals(latestResult.JobId, jobId, StringComparison.OrdinalIgnoreCase))
-            ? latestResult.RunId
-            : status.CurrentRunId is { } currentRun && recent.Any(trace => trace.RunId == currentRun)
-                ? currentRun
-                : recent.FirstOrDefault()?.RunId;
-        var latestTrace = latestRunId is { Length: > 0 } ? await BuildTraceAsync(latestRunId, ct) : null;
+        var latestResultInScope = ProductionCycleCorrelator.IsLatestResultInScope(
+            latestResult, normalizedStationId, jobId, expectedVersion, status.SessionId, status.StartedAt)
+            ? latestResult
+            : null;
+
+        RunTraceRecord? latestRecord = null;
+        ProductionCycleSnapshot? currentCycle = null;
+        ProductionOperatorTrace? latestTrace = null;
+
+        if (latestResultInScope is not null)
+        {
+            // 结果快照代表最新已完成周期：按 RunId 取同一条追溯，并校验工位来源/Job/版本。
+            latestRecord = await LoadScopedTraceAsync(latestResultInScope.RunId, source, jobId, expectedVersion, ct);
+            var imagePending = latestRecord is null;
+            currentCycle = ProductionCycleCorrelator.CreateCycle(
+                normalizedStationId, jobId, expectedVersion, latestResultInScope, latestRecord, imagePending);
+            if (currentCycle is not null && latestRecord is not null
+                && !ProductionCycleCorrelator.IsCycleBound(currentCycle, latestRecord, source))
+            {
+                latestRecord = null;
+                currentCycle = ProductionCycleCorrelator.CreateCycle(
+                    normalizedStationId, jobId, expectedVersion, latestResultInScope, null, imagePending: true);
+            }
+        }
+        else
+        {
+            // 没有可用的内存结果（进程重启/仅查看历史）：回退到当前版本、当前会话范围内最新已完成追溯。
+            var fallback = status.CurrentRunId is { Length: > 0 } currentRun
+                ? recent.FirstOrDefault(trace => string.Equals(trace.RunId, currentRun, StringComparison.Ordinal))
+                : null;
+            fallback ??= recent.FirstOrDefault();
+            if (fallback is not null)
+            {
+                latestRecord = fallback;
+                currentCycle = ProductionCycleCorrelator.CreateCycle(
+                    normalizedStationId, jobId, expectedVersion, null, fallback, imagePending: false);
+            }
+        }
+
+        if (latestRecord is not null && currentCycle is not null
+            && ProductionCycleCorrelator.IsCycleBound(currentCycle, latestRecord, source))
+        {
+            latestTrace = await BuildTraceAsync(latestRecord, source, jobId, expectedVersion, ct);
+            // 追溯读取失败/不匹配时不能把旧图挂到新周期：保持 LatestTrace=null，并显式标记图片加载中。
+            if (latestTrace is null && latestResultInScope is not null)
+                currentCycle = ProductionCycleCorrelator.CreateCycle(
+                    normalizedStationId, jobId, expectedVersion, latestResultInScope, null, imagePending: true);
+        }
+        if (latestTrace is not null && currentCycle is not null
+            && !string.Equals(latestTrace.RunId, currentCycle.RunId, StringComparison.Ordinal))
+            latestTrace = null;
 
         var recentSummaries = recent
             .Select(x => new ProductionOperatorTraceSummary(x.RunId, x.StartedAt, x.Disposition, x.TotalDurationMs))
@@ -151,8 +218,30 @@ public sealed class ProductionOperatorConsoleService(
             summary,
             diagnostics.Assets(),
             InferenceStatus(),
-            ConsecutiveNg(recent),
-            DateTimeOffset.UtcNow);
+            status.ConsecutiveNgCount,
+            DateTimeOffset.UtcNow,
+            currentCycle,
+            status.MaxConsecutiveNgCount,
+            status.ConsecutiveErrorCount,
+            status.LastOkAt,
+            status.LastNgAt,
+            status.ConsecutiveNgWarning,
+            status.ConsecutiveNgStopRequested,
+            status.ConsecutiveNgStopReason,
+            status.ConsecutiveDefects ?? [],
+            status.LastNgRecovery);
+    }
+
+    private async Task<RunTraceRecord?> LoadScopedTraceAsync(
+        string runId, string source, string? jobId, int? expectedVersion, CancellationToken ct)
+    {
+        var record = await traces.GetAsync(runId, ct);
+        if (!ProductionCycleCorrelator.IsTraceScopeMatch(record, source, jobId, expectedVersion)) return null;
+        // 起始记录（PENDING/Running）不算已完成周期，图片与测量都未就绪。
+        if (string.Equals(record!.Disposition, "PENDING", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(record.ExecutionStatus, "Running", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return record;
     }
 
     /// <summary>
@@ -241,15 +330,20 @@ public sealed class ProductionOperatorConsoleService(
         return Task.FromResult(production.GetLatestResult(normalized));
     }
 
-    private async Task<ProductionOperatorTrace?> BuildTraceAsync(string runId, CancellationToken ct)
+    private async Task<ProductionOperatorTrace?> BuildTraceAsync(
+        RunTraceRecord summary, string source, string? jobId, int? expectedVersion, CancellationToken ct)
     {
-        var record = await traces.GetAsync(runId, ct);
-        if (record is null) return null;
-        var overlays = await traces.GetOverlaysAsync(runId, ct) ?? [];
+        // 列表查询不带逐节点报告，这里按 RunId 读取完整记录并重新校验范围，防止跨工位/跨版本串数据。
+        var record = await traces.GetAsync(summary.RunId, ct);
+        if (!ProductionCycleCorrelator.IsTraceScopeMatch(record, source, jobId, expectedVersion)) return null;
+        if (record!.Disposition.Equals("PENDING", StringComparison.OrdinalIgnoreCase)
+            || record.ExecutionStatus.Equals("Running", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var overlays = await traces.GetOverlaysAsync(summary.RunId, ct) ?? [];
         var previewWidth = 0;
         var previewHeight = 0;
         var hasPreview = record.HasPreview;
-        if (runs.TryGet(runId, out var artifact))
+        if (runs.TryGet(record.RunId, out var artifact))
         {
             previewWidth = artifact.Width;
             previewHeight = artifact.Height;
@@ -274,17 +368,6 @@ public sealed class ProductionOperatorConsoleService(
         return new ProductionOperatorTrace(
             record.RunId, record.StartedAt, record.Disposition, record.ExecutionStatus, record.TotalDurationMs,
             hasPreview, previewWidth, previewHeight, operatorReports, overlays);
-    }
-
-    private static int ConsecutiveNg(IReadOnlyList<RunTraceRecord> recent)
-    {
-        var count = 0;
-        foreach (var item in recent)
-        {
-            if (!string.Equals(item.Disposition, "NG", StringComparison.OrdinalIgnoreCase)) break;
-            count++;
-        }
-        return count;
     }
 
     internal static IReadOnlyList<ProductionRecipeDependencyCheck> BuildDependencyChecks(

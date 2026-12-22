@@ -24,8 +24,9 @@ public static class EndpointMapping
         app.MapCameraSynchronizationEndpoints();
         app.MapMediaEndpoints();
         app.MapHardwareProvenanceEndpoints();
-        app.MapDeviceEndpoints();
-        app.MapRobotEndpoints();
+    app.MapDeviceEndpoints();
+    app.MapStationHandshakeEndpoints();
+    app.MapRobotEndpoints();
         app.MapWorkflowExecutionEndpoints();
         app.MapDebugSessionEndpoints();
         app.MapJobEndpoints();

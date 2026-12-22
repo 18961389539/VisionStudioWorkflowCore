@@ -70,6 +70,10 @@ internal sealed partial class ProductionStationRuntime
     private int _recoveryAttempts;
     /// <summary>锁定快照的工作流是否含设备（PLC/机器人）副作用：含副作用时禁止自动恢复重跑。</summary>
     private bool _hasDeviceSideEffects;
+    /// <summary>当前 Start 会话标识：重复启动后旧会话的内存结果不再被操作台当作当前周期。</summary>
+    private string? _sessionId;
+    /// <summary>连续 NG/异常/同类型缺陷计数器（独立于最近 50 条追溯）。</summary>
+    private readonly ProductionStreakTracker _streak = new();
     private ProductionPtpGuardSnapshot _ptpGuardStatus = ProductionPtpGuardSnapshot.Disabled;
     private ProductionSynchronizationGuardSnapshot _synchronizationGuardStatus = ProductionSynchronizationGuardSnapshot.Disabled;
     private int _synchronizationGuardUnhealthyChecks;
@@ -118,6 +122,7 @@ internal sealed partial class ProductionStationRuntime
         {
             lock (_stateSync)
             {
+                var streak = _streak.Snapshot();
                 return new ProductionRuntimeStatus(
                     _state,
                     _lockedSnapshot?.JobId ?? _config.JobId,
@@ -144,7 +149,18 @@ internal sealed partial class ProductionStationRuntime
                     _recoveryAttempts,
                     _hasDeviceSideEffects,
                     _statusEpoch,
-                    ++_statusVersion);
+                    ++_statusVersion,
+                    streak.ConsecutiveNg,
+                    streak.MaxConsecutiveNg,
+                    streak.ConsecutiveErrorCount,
+                    streak.LastOkAt,
+                    streak.LastNgAt,
+                    streak.ConsecutiveNgWarning,
+                    streak.ConsecutiveNgStopRequested,
+                    streak.ConsecutiveNgStopReason,
+                    streak.ConsecutiveDefects,
+                    streak.LastNgRecovery,
+                    _sessionId);
             }
         }
     }
@@ -256,6 +272,9 @@ internal sealed partial class ProductionStationRuntime
 
             await _alarms.RecoverAsync("PROD-START", _alarmSource, ct);
             await _alarms.RecoverAsync("PROD-STOP-TIMEOUT", _alarmSource, ct);
+            await _alarms.RecoverAsync("PROD-CONSECUTIVE-NG", _alarmSource, ct);
+            await _alarms.RecoverAsync("PROD-CONSECUTIVE-NG-STOP", _alarmSource, ct);
+            await _alarms.RecoverAsync("PROD-CONSECUTIVE-ERROR", _alarmSource, ct);
             _runtimeCts?.Dispose();
             _runtimeCts = new CancellationTokenSource();
             lock (_stateSync)
@@ -280,6 +299,9 @@ internal sealed partial class ProductionStationRuntime
                 _cycleCount = _okCount = _ngCount = _errorCount = _watchdogTrips = 0;
                 _consecutiveFailures = 0;
                 _recoveryAttempts = 0;
+                // 新生产会话：连续计数与缺陷统计清零，SessionId 让重复启动前的内存结果自动失效。
+                _sessionId = Guid.NewGuid().ToString("N");
+                _streak.Reset();
                 // 设备（PLC）/机器人引用 = 副作用：含副作用的流程失败后不允许自动重跑（见 LoopCoreAsync）
                 _hasDeviceSideEffects = snapshot.Workflow.Nodes.Any(IsDeviceSideEffectNode);
                 _synchronizationGuardUnhealthyChecks = 0;

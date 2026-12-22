@@ -21,7 +21,7 @@ it('skips the real editing toolbar for position-only frames but updates labels, 
     imagePreviewOpen: false, focusMode: false, exitFocusMode: noop, setImagePreviewOpen: noop, addCanvasNote: noop,
     createGroup: noop, alignSelection: noop, searchInputRef: createRef(), searchQuery: 'node', setSearchQuery: noop,
     searchOpen: true, setSearchOpen: noop, searchMatches: [{ id: 'n', label: 'node' }],
-    focusNode: focus,
+    focusNode: focus, heatmapAvailable: false, showHeatmap: false, onToggleHeatmap: noop,
   };
   const element = (value: ComponentProps<typeof CanvasEditingToolbar>) => <CanvasEditingToolbar {...value} />;
   const view = render(element(props));

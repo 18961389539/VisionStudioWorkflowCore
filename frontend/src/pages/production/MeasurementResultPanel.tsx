@@ -1,7 +1,7 @@
 import { Descriptions, Empty, Table, Tag } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { useI18n } from '../../i18n/provider';
-import { extractMeasurements, type MeasurementRow, type OperatorTrace } from './productionConsole';
+import { extractMeasurements, type MeasurementRow, type OperatorCycleSnapshot, type OperatorTrace } from './productionConsole';
 
 function formatNumber(value: number | null): string {
   if (value === null) return '—';
@@ -25,6 +25,54 @@ function effectiveGrade(row: MeasurementRow): string {
 const gradeColors: Record<string, string> = {
   Pass: 'green', Fail: 'red', Uncertain: 'orange', Invalid: 'purple', Error: 'volcano', Skipped: 'default',
 };
+
+const trustColors: Record<string, string> = {
+  OK: 'green', NG: 'red', Review: 'orange', Error: 'volcano',
+};
+
+/** 旧追溯记录没有 decision 时按 qualityGrade 回退；新记录直接使用统一可信判定。 */
+function effectiveDecision(row: MeasurementRow): string | null {
+  if (row.decision) return row.decision;
+  if (!row.qualityGrade) return null;
+  switch (row.qualityGrade) {
+    case 'Pass': return 'OK';
+    case 'Fail': return 'NG';
+    case 'Invalid':
+    case 'Error': return 'Error';
+    default: return 'Review';
+  }
+}
+
+function trustDecisionText(decision: string | null, lang: 'zh' | 'en'): string {
+  const labels: Record<string, [string, string]> = {
+    OK: text('可信合格', 'OK'),
+    NG: text('可信超差', 'NG'),
+    Review: text('需人工复核', 'Review'),
+    Error: text('算法/设备异常', 'Error'),
+  };
+  if (!decision) return '—';
+  const entry = labels[decision] ?? [decision, decision];
+  return lang === 'en' ? entry[1] : entry[0];
+}
+
+function boolText(value: boolean | null, lang: 'zh' | 'en'): string {
+  if (value === null) return '—';
+  const yes = text('是', 'Yes');
+  const no = text('否', 'No');
+  const entry = value ? yes : no;
+  return lang === 'en' ? entry[1] : entry[0];
+}
+
+function uncertaintyKindText(kind: string | null, lang: 'zh' | 'en'): string {
+  if (!kind) return '—';
+  const labels: Record<string, [string, string]> = {
+    Validated: text('经计量验证', 'Validated (MSA/calibration)'),
+    AlgorithmEstimate: text('算法估计（未验证）', 'Algorithm estimate (not validated)'),
+    NotAvailable: text('无', 'Not available'),
+  };
+  const entry = labels[kind] ?? [kind, kind];
+  return lang === 'en' ? entry[1] : entry[0];
+}
 
 const text = (zh: string, en: string): [string, string] => [zh, en];
 
@@ -55,10 +103,12 @@ function decisionText(grade: string, lang: 'zh' | 'en'): string {
   return lang === 'en' ? entry[1] : entry[0];
 }
 
-export function MeasurementResultPanel({ trace }: { trace?: OperatorTrace | null }) {
+export function MeasurementResultPanel({ trace, cycle }: { trace?: OperatorTrace | null; cycle?: OperatorCycleSnapshot | null }) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
-  const rows = extractMeasurements(trace?.nodeReports ?? []);
+  const pendingForCycle = cycle?.imagePending === true
+    || (cycle != null && (!trace || trace.runId !== cycle.runId));
+  const rows = pendingForCycle ? [] : extractMeasurements(trace?.nodeReports ?? []);
   const columns: TableColumnsType<MeasurementRow> = [
     { title: text('测量项', 'Item'), dataIndex: 'label', ellipsis: true, width: 140 },
     {
@@ -103,6 +153,15 @@ export function MeasurementResultPanel({ trace }: { trace?: OperatorTrace | null
         : <span className="production-muted">—</span>,
     },
     {
+      title: text('可信判定', 'Trust decision'), width: 112,
+      render: (_: unknown, row: MeasurementRow) => {
+        const decision = effectiveDecision(row);
+        return decision
+          ? <Tag color={trustColors[decision] ?? 'default'}>{trustDecisionText(decision, lang)}</Tag>
+          : <span className="production-muted">—</span>;
+      },
+    },
+    {
       title: text('原因代码', 'reasonCode'), width: 132, ellipsis: true,
       render: (_: unknown, row: MeasurementRow) => row.reasonCode
         ? <code>{row.reasonCode}</code>
@@ -124,9 +183,11 @@ export function MeasurementResultPanel({ trace }: { trace?: OperatorTrace | null
     </header>
     {rows.length === 0
       ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description={text('本次运行没有测量节点输出。', 'No measurement node output in this run.')} />
+        description={pendingForCycle
+          ? text('当前周期测量结果加载中…', 'Loading measurements for the current cycle…')
+          : text('本次运行没有测量节点输出。', 'No measurement node output in this run.')} />
       : <Table<MeasurementRow> size="small" rowKey={(row) => `${row.nodeId}-${row.nodeType}`}
-        pagination={false} scroll={{ x: 1110, y: 220 }} columns={columns} dataSource={rows}
+        pagination={false} scroll={{ x: 1240, y: 220 }} columns={columns} dataSource={rows}
         expandable={{
           rowExpandable: () => true,
           expandedRowRender: (row) => <MeasurementDetail row={row} />,
@@ -154,6 +215,23 @@ function MeasurementDetail({ row }: { row: MeasurementRow }) {
       : '—' },
     { key: 'decision', label: text('判定', 'Decision'), children: <Tag color={gradeColors[grade] ?? 'default'}>{decisionText(grade, lang)}</Tag> },
     { key: 'reason', label: text('原因代码', 'reasonCode'), children: <code>{row.reasonCode ?? '—'}</code> },
+    { key: 'trustDecision', label: text('可信判定', 'Trust decision'), children: effectiveDecision(row)
+      ? <Tag color={trustColors[effectiveDecision(row)!] ?? 'default'}>{trustDecisionText(effectiveDecision(row), lang)}</Tag>
+      : '—' },
+    { key: 'reliable', label: text('结果可信', 'Reliable'), children: boolText(row.isReliable, lang) },
+    { key: 'conditions', label: text('测量条件满足', 'Conditions met'), children: boolText(row.conditionsMet, lang) },
+    { key: 'manualReview', label: text('需人工复核', 'Manual review needed'), children: boolText(row.requiresManualReview, lang) },
+    { key: 'failureReason', label: text('失败原因', 'Failure reason'), children: <code>{row.failureReason ?? '—'}</code> },
+    { key: 'qualityScore', label: text('算法质量评分', 'Algorithm quality score'), children: formatNumber(row.qualityScore) },
+    { key: 'fitResidual', label: text('拟合残差', 'Fit residual'), children: formatNumber(row.fitResidual) },
+    { key: 'inlierRatio', label: text('有效点比例', 'Inlier ratio'), children: formatPercent(row.inlierRatio) },
+    { key: 'edgeStrength', label: text('边缘强度', 'Edge strength'), children: formatNumber(row.edgeStrength) },
+    { key: 'coverage', label: text('几何覆盖率', 'Coverage'), children: formatPercent(row.coverage) },
+    { key: 'calibration', label: text('标定编号', 'Calibration ID'), children: row.calibrationId ?? '—' },
+    { key: 'calibrationVersion', label: text('标定版本', 'Calibration version'), children: row.calibrationVersion ?? '—' },
     { key: 'uncertainty', label: text('不确定度', 'Uncertainty'), children: formatNumber(row.uncertainty) },
+    { key: 'uncertaintyKind', label: text('不确定度类型', 'Uncertainty kind'), children: uncertaintyKindText(row.uncertaintyKind, lang) },
+    { key: 'trustNote', label: text('口径说明', 'Trust note'), span: 2,
+      children: text('质量评分、拟合残差、有效点比例、边缘强度与几何覆盖率只反映算法拟合质量，不等于经过验证的设备测量精度；只有“经计量验证”的不确定度才可作为计量不确定度使用。', 'Quality score, fit residual, inlier ratio, edge strength and coverage describe algorithm fit quality only, not validated equipment accuracy; only uncertainty marked validated may be used as metrology uncertainty.') },
   ]} />;
 }

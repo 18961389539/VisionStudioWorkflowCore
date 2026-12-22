@@ -1,0 +1,84 @@
+name: Node Performance Gate
+
+# Nightly node-level P95 regression gate on the fixed synthetic dataset node-bench-v1.
+# Absolute timings are only comparable on the same machine, so the committed baseline
+# stores the machine identity; on a different machine the CLI reports MACHINE_MISMATCH
+# and skips gating. The 24h/72h soak targets are run on the dedicated soak host with
+# `--node-soak --duration-minutes 1440|4320` and archived evidence JSON; they are not
+# scheduled here because a single long-running CI job is not a reliable 24h/72h soak.
+on:
+  schedule:
+    - cron: '15 19 * * *'
+  workflow_dispatch:
+    inputs:
+      update_baseline:
+        description: "Record the current run as the baseline on this runner, then commit ci/node-benchmark-baseline.json"
+        type: boolean
+        default: false
+      profile:
+        description: "Benchmark profile (quick|standard)"
+        required: false
+        default: "standard"
+      samples:
+        description: "Timed samples per case (1..51)"
+        required: false
+        default: "5"
+      tolerance_percent:
+        description: "Allowed P95 regression percent before review/failure"
+        required: false
+        default: "10"
+      only:
+        description: "Optional comma-separated case id substrings"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-performance-gate
+  cancel-in-progress: false
+
+jobs:
+  node-benchmark:
+    runs-on: self-hosted
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - name: Run node-level performance benchmark
+        shell: pwsh
+        run: |
+          $arguments = @{
+            Baseline = "ci/node-benchmark-baseline.json"
+            Output = "artifacts/node-benchmark-result.json"
+            Profile = "${{ inputs.profile || 'standard' }}"
+            Samples = [int]"${{ inputs.samples || '5' }}"
+            Warmup = 2
+            TolerancePercent = [int]"${{ inputs.tolerance_percent || '10' }}"
+          }
+          if ("${{ inputs.only }}" -ne "") { $arguments.Only = "${{ inputs.only }}" }
+          if ("${{ inputs.update_baseline }}" -eq "true") { $arguments.UpdateBaseline = $true }
+          ./scripts/node-benchmark-gate.ps1 @arguments
+      - name: Run node lifecycle resource-release check
+        shell: pwsh
+        run: |
+          dotnet run --project backend/src/VisionStudio.Benchmark.Cli/VisionStudio.Benchmark.Cli.csproj --configuration Release -- --node-lifecycle-check --output artifacts/node-lifecycle-result.json
+      - name: Upload node benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: node-performance-gate
+          path: |
+            artifacts/node-benchmark-result.json
+            artifacts/node-lifecycle-result.json
+          if-no-files-found: warn
+      - name: Upload refreshed baseline
+        if: ${{ inputs.update_baseline == true }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: node-benchmark-baseline
+          path: ci/node-benchmark-baseline.json
+          if-no-files-found: error

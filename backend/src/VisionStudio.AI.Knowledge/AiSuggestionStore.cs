@@ -119,33 +119,160 @@ public sealed class AiSuggestionStore
         }
     }
 
-    /// <summary>应用建议只改变记录状态；真正的参数/流程变更由工程师在编辑器中确认。</summary>
+    /// <summary>
+    /// 兼容旧调用：只改变记录状态，不建立参数变更事务；若记录此前有事务则一并清除
+    /// （因为这次“应用”只代表工程师手工确认了处置状态，不能在撤销时误恢复旧参数）。
+    /// </summary>
     public Task<AiSuggestionRecord> ApplyAsync(
         string suggestionId,
         string? actor,
         string? note = null,
         CancellationToken cancellationToken = default)
-        => TransitionAsync(suggestionId, "Applied", actor, note, cancellationToken);
+        => TransitionAsync(suggestionId, "Applied", actor, note, transaction: null, cancellationToken);
 
+    /// <summary>记录真实的节点参数变更事务，供后续撤销时校验、展示差异并恢复原始参数。</summary>
+    public Task<AiSuggestionRecord> ApplyTransactionAsync(
+        string suggestionId,
+        string? actor,
+        AiSuggestionChangeTransaction transaction,
+        string? note = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        if (string.IsNullOrWhiteSpace(transaction.WorkflowId))
+            throw new ArgumentException("WorkflowId is required for a suggestion transaction.", nameof(transaction));
+        if (string.IsNullOrWhiteSpace(transaction.NodeId))
+            throw new ArgumentException("NodeId is required for a suggestion transaction.", nameof(transaction));
+        if (transaction.BeforeParameters.ValueKind != JsonValueKind.Object
+            || transaction.AfterParameters.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("BeforeParameters and AfterParameters must be JSON objects.", nameof(transaction));
+        return TransitionAsync(suggestionId, "Applied", actor, note, transaction, cancellationToken);
+    }
+
+    /// <summary>
+    /// 仅修改记录状态为 Undone（“标记已撤销”）。包含参数变更事务的建议禁止走此路径，
+    /// 必须通过参数恢复流程完成撤销，避免审计记录显示已撤销而设计器参数实际未恢复。
+    /// </summary>
     public Task<AiSuggestionRecord> UndoAsync(
         string suggestionId,
         string? actor,
         string? note = null,
         CancellationToken cancellationToken = default)
-        => TransitionAsync(suggestionId, "Undone", actor, note, cancellationToken);
+        => TransitionAsync(suggestionId, "Undone", actor, note, transaction: null, cancellationToken);
 
     public Task<AiSuggestionRecord> RejectAsync(
         string suggestionId,
         string? actor,
         string? note = null,
         CancellationToken cancellationToken = default)
-        => TransitionAsync(suggestionId, "Rejected", actor, note, cancellationToken);
+        => TransitionAsync(suggestionId, "Rejected", actor, note, transaction: null, cancellationToken);
+
+    /// <summary>撤销事务成功后更新审计记录：写入已恢复状态与不可变历史。</summary>
+    public async Task<AiSuggestionRecord> CompleteUndoAsync(
+        string suggestionId,
+        string? actor,
+        string? note,
+        string? message = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(suggestionId))
+            throw new ArgumentException("SuggestionId is required.", nameof(suggestionId));
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var records = await LoadCoreAsync(cancellationToken).ConfigureAwait(false);
+            var index = records.FindIndex(item =>
+                item.SuggestionId.Equals(suggestionId.Trim(), StringComparison.Ordinal));
+            if (index < 0) throw new KeyNotFoundException($"建议 '{suggestionId}' 不存在。");
+            var current = records[index];
+            if (!current.HasChangeTransaction)
+                throw new InvalidOperationException($"建议 '{suggestionId}' 没有节点参数变更事务，只能标记已撤销。");
+            if (current.Status != "Applied")
+                throw new InvalidOperationException($"建议 '{suggestionId}' 当前状态为 {current.Status}，不能转换为 Undone。");
+
+            var now = DateTimeOffset.UtcNow;
+            var updated = current with
+            {
+                Status = "Undone",
+                UndoStatus = SuggestionUndoStatuses.Undone,
+                UndoMessage = message,
+                UndoneAt = now,
+                UndoneBy = actor,
+                History = [
+                    .. current.History ?? [],
+                    new AiSuggestionEvent("Undone", now, actor, note)
+                ]
+            };
+            records[index] = updated;
+            await SaveCoreAsync(records, cancellationToken).ConfigureAwait(false);
+            _cache = records;
+            return updated;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 撤销被检查阻止时保留 Applied 状态，但记录阻止原因（Conflict/Failed）与审计事件，
+    /// 防止工程师误以为已恢复参数，也便于后续排查。
+    /// </summary>
+    public async Task<AiSuggestionRecord> RecordUndoBlockedAsync(
+        string suggestionId,
+        string undoStatus,
+        string message,
+        string? actor,
+        string? note = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(suggestionId))
+            throw new ArgumentException("SuggestionId is required.", nameof(suggestionId));
+        if (undoStatus is not (SuggestionUndoStatuses.Conflict or SuggestionUndoStatuses.Failed))
+            throw new ArgumentException("Blocked undo status must be Conflict or Failed.", nameof(undoStatus));
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var records = await LoadCoreAsync(cancellationToken).ConfigureAwait(false);
+            var index = records.FindIndex(item =>
+                item.SuggestionId.Equals(suggestionId.Trim(), StringComparison.Ordinal));
+            if (index < 0) throw new KeyNotFoundException($"建议 '{suggestionId}' 不存在。");
+            var current = records[index];
+            if (!current.HasChangeTransaction)
+                throw new InvalidOperationException($"建议 '{suggestionId}' 没有节点参数变更事务。");
+            if (current.Status != "Applied")
+                throw new InvalidOperationException($"建议 '{suggestionId}' 当前状态为 {current.Status}，不能记录撤销阻止。");
+
+            var now = DateTimeOffset.UtcNow;
+            var detail = string.IsNullOrWhiteSpace(note) ? message : $"{note}；{message}";
+            var updated = current with
+            {
+                UndoStatus = undoStatus,
+                UndoMessage = message,
+                History = [
+                    .. current.History ?? [],
+                    new AiSuggestionEvent("UndoBlocked", now, actor, detail)
+                ]
+            };
+            records[index] = updated;
+            await SaveCoreAsync(records, cancellationToken).ConfigureAwait(false);
+            _cache = records;
+            return updated;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
     private async Task<AiSuggestionRecord> TransitionAsync(
         string suggestionId,
         string targetStatus,
         string? actor,
         string? note,
+        AiSuggestionChangeTransaction? transaction,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(suggestionId))
@@ -171,15 +298,41 @@ public sealed class AiSuggestionStore
                 throw new InvalidOperationException(
                     $"建议 '{suggestionId}' 当前状态为 {current.Status}，不能转换为 {targetStatus}。");
             }
+            if (targetStatus == "Undone" && current.HasChangeTransaction)
+            {
+                throw new InvalidOperationException(
+                    $"建议 '{suggestionId}' 记录了节点参数变更事务，必须恢复原始参数并重新编译后才能撤销，不能只修改记录状态。");
+            }
 
             var now = DateTimeOffset.UtcNow;
+            var isApply = targetStatus == "Applied";
+            var applyWithTransaction = isApply && transaction is not null;
+            var applyWithoutTransaction = isApply && transaction is null;
             var updated = current with
             {
                 Status = targetStatus,
-                AppliedAt = targetStatus == "Applied" ? now : current.AppliedAt,
-                AppliedBy = targetStatus == "Applied" ? actor : current.AppliedBy,
-                UndoneAt = targetStatus == "Undone" ? now : current.UndoneAt,
-                UndoneBy = targetStatus == "Undone" ? actor : current.UndoneBy,
+                AppliedAt = isApply ? now : current.AppliedAt,
+                AppliedBy = isApply ? actor : current.AppliedBy,
+                UndoneAt = isApply ? null : targetStatus == "Undone" ? now : current.UndoneAt,
+                UndoneBy = isApply ? null : targetStatus == "Undone" ? actor : current.UndoneBy,
+                WorkflowId = transaction?.WorkflowId ?? current.WorkflowId,
+                NodeId = transaction?.NodeId ?? current.NodeId,
+                BeforeParameters = applyWithTransaction
+                    ? transaction!.BeforeParameters
+                    : applyWithoutTransaction ? null : current.BeforeParameters,
+                AfterParameters = applyWithTransaction
+                    ? transaction!.AfterParameters
+                    : applyWithoutTransaction ? null : current.AfterParameters,
+                BeforeVersion = applyWithTransaction
+                    ? transaction!.BeforeVersion
+                    : applyWithoutTransaction ? null : current.BeforeVersion,
+                AfterVersion = applyWithTransaction
+                    ? transaction!.AfterVersion
+                    : applyWithoutTransaction ? null : current.AfterVersion,
+                UndoStatus = applyWithTransaction
+                    ? SuggestionUndoStatuses.Available
+                    : applyWithoutTransaction ? SuggestionUndoStatuses.None : current.UndoStatus,
+                UndoMessage = isApply ? null : current.UndoMessage,
                 History = [
                     .. current.History ?? [],
                     new AiSuggestionEvent(targetStatus, now, actor, note)

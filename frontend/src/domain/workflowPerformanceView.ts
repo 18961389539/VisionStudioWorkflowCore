@@ -5,6 +5,9 @@
  * 节点耗时排行（Avg/P95/P99/占比）、执行时间轴、内存趋势、节拍超限告警、修改前后对比。
  * 纯函数、无 React 依赖，便于单测；展示组件见 WorkflowPerformancePanel。
  */
+import { getInitialLang } from '../i18n';
+
+const text = (zh: string, en: string) => (getInitialLang() === 'en' ? en : zh);
 
 export interface PerfNodeView {
   nodeId: string;
@@ -140,7 +143,8 @@ export function cycleAlert(report: WorkflowPerformanceReportView): { over: boole
   const overPct = target > 0 ? ((safe(report.totalAvgMs) - target) / target) * 100 : 0;
   return {
     over: true,
-    message: `平均节拍 ${formatMs(report.totalAvgMs)} 超过目标 ${formatMs(target)}（超 ${overPct.toFixed(1)}%）`,
+    message: text(`平均节拍 ${formatMs(report.totalAvgMs)} 超过目标 ${formatMs(target)}（超 ${overPct.toFixed(1)}%）`,
+      `Average cycle ${formatMs(report.totalAvgMs)} exceeds target ${formatMs(target)} (by ${overPct.toFixed(1)}%)`),
   };
 }
 

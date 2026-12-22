@@ -6,6 +6,20 @@
   margin-bottom: 10px;
 }
 
+.ai-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--vs-text-3);
+  font-size: 12px;
+}
+
+.ai-mono {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  color: var(--vs-text-4);
+}
+
 .ai-suggestion-count {
   margin-left: auto;
   color: var(--vs-text-4);

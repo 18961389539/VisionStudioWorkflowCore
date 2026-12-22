@@ -370,12 +370,7 @@ public sealed class FftFilterNode : IVisionNodeExecutor
         });
 
         var filter = options.Filter;
-        var channelMeans = Enumerable.Range(0, channels).Select(index =>
-        {
-            using var channel = new Mat();
-            Cv2.ExtractChannel(source.Mat, channel, index);
-            return Cv2.Mean(channel).Val0;
-        }).ToArray();
+        var channelMeans = FrequencyFilterAlgorithms.ChannelMeans(source.Mat);
         var channelMeansJson = System.Text.Json.JsonSerializer.Serialize(channelMeans);
         var outputRange = PreprocessP1Diagnostics.Range(image.Mat);
         long saturatedHigh = 0;
@@ -387,10 +382,7 @@ public sealed class FftFilterNode : IVisionNodeExecutor
         }
         else if (source.Mat.Depth() == MatType.CV_16U)
         {
-            using var low = new Mat(); using var high = new Mat();
-            Cv2.Compare(image.Mat, Scalar.All(0), low, CmpTypes.LE);
-            Cv2.Compare(image.Mat, Scalar.All(65535), high, CmpTypes.GE);
-            saturatedLow = Cv2.CountNonZero(low); saturatedHigh = Cv2.CountNonZero(high);
+            (saturatedLow, saturatedHigh) = FrequencyFilterAlgorithms.CountUInt16Saturation(image.Mat);
         }
         var saturationRatio = (double)(saturatedLow + saturatedHigh) / Math.Max(1L, (long)image.Mat.Total() * channels);
         return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>

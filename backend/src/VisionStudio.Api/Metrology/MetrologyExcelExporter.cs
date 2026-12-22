@@ -16,7 +16,8 @@ public static class MetrologyExcelExporter
         ArgumentNullException.ThrowIfNull(study);
         var summary = BuildSummaryRows(study);
         var samples = BuildSampleRows(study);
-        return BuildWorkbook([("Summary", summary), ("Samples", samples)]);
+        var charts = BuildChartRows(study);
+        return BuildWorkbook([("Summary", summary), ("Samples", samples), ("Charts", charts)]);
     }
 
     private static List<object[]> BuildSummaryRows(MetrologyStudy study)
@@ -28,6 +29,7 @@ public static class MetrologyExcelExporter
             new object[] { "StudyId", study.Id },
             new object[] { "StudyType", study.StudyType.ToString() },
             new object[] { "AcquisitionMode", study.AcquisitionMode.ToString() },
+            Text("Unit", study.Statistics.Unit ?? "未指定"),
             new object[] { "Status", study.Status.ToString() },
             new object[] { "QualityGrade", study.QualityGrade },
             new object[] { "ReasonCode", study.ReasonCode },
@@ -37,6 +39,8 @@ public static class MetrologyExcelExporter
             new object[] { "EvidenceStatus", study.Evidence.Status },
             new object[] { "DistinctCaptureIds", study.Evidence.DistinctCaptureIds },
             new object[] { "EvidenceMessage", study.Evidence.Message },
+            new object[] { "Method", MetrologyReportBuilder.MethodDescription(study.StudyType) },
+            new object[] { "Criteria", MetrologyReportBuilder.CriteriaDescription(study) },
             Array.Empty<object>(),
             new object[] { "Metric", "Value" },
             Metric("Mean", study.Statistics.Mean),
@@ -48,15 +52,38 @@ public static class MetrologyExcelExporter
             Metric("BiasPercent", study.Statistics.BiasPercent),
             Metric("RepeatabilityStdDev", study.Statistics.RepeatabilityStdDev),
             Metric("ExpandedUncertainty", study.Statistics.ExpandedUncertainty),
+            Metric("CoverageFactor", study.Statistics.CoverageFactor),
             Metric("TotalError", study.Statistics.TotalError),
             Metric("PercentTolerance", study.Statistics.PercentTolerance),
             Metric("Grr", study.Statistics.Grr),
+            Metric("GrrStandardDeviation", study.Statistics.GrrStandardDeviation),
             Metric("PercentGrr", study.Statistics.PercentGrr),
             Metric("Reproducibility", study.Statistics.Reproducibility),
+            Metric("ReproducibilityStdDev", study.Statistics.ReproducibilityStdDev),
+            Metric("PercentEv", study.Statistics.PercentEv),
+            Metric("PercentAv", study.Statistics.PercentAv),
+            Metric("PercentPv", study.Statistics.PercentPv),
             Metric("DistinctCategories", study.Statistics.DistinctCategories),
+            Metric("MeasurementResolution", study.Statistics.MeasurementResolution),
+            Metric("ResolutionAdequate", study.Statistics.ResolutionAdequate),
+            Metric("ResolutionVerdict", study.Statistics.ResolutionVerdict),
             Metric("Slope", study.Statistics.Slope),
+            Metric("Intercept", study.Statistics.Intercept),
             Metric("RSquared", study.Statistics.RSquared),
+            Metric("SlopeStandardError", study.Statistics.SlopeStandardError),
+            Metric("SlopeCiLow", study.Statistics.SlopeCiLow),
+            Metric("SlopeCiHigh", study.Statistics.SlopeCiHigh),
+            Metric("ResidualStandardDeviation", study.Statistics.ResidualStandardDeviation),
+            Metric("MaxAbsResidual", study.Statistics.MaxAbsResidual),
+            Metric("MeanBias", study.Statistics.MeanBias),
+            Metric("ReferenceRange", study.Statistics.ReferenceRange),
+            Metric("DistinctReferences", study.Statistics.DistinctReferences),
+            Metric("MissingReferenceSamples", study.Statistics.MissingReferenceSamples),
+            Metric("MinReplicatesPerReference", study.Statistics.MinReplicatesPerReference),
             Metric("OutOfControlSubgroups", study.Statistics.OutOfControlSubgroups),
+            Metric("OrderingBasis", study.Statistics.OrderingBasis),
+            Metric("PeriodOrder", study.Statistics.PeriodOrder is { Count: > 0 } periods ? string.Join(" -> ", periods) : null),
+            new object[] { "Detail", study.Statistics.Detail ?? string.Empty },
             Array.Empty<object>(),
             new object[] { "EquipmentField", "Value" },
             Text("StationId", study.Equipment.StationId),
@@ -104,9 +131,44 @@ public static class MetrologyExcelExporter
         return rows;
     }
 
+    private static List<object[]> BuildChartRows(MetrologyStudy study)
+    {
+        var rows = new List<object[]>
+        {
+            new object[] { "Chart", "Title", "Series", "Label", "X", "Y", "Lower", "Upper", "ReferenceLine", "ReferenceValue", "Summary" }
+        };
+        foreach (var chart in study.Statistics.Charts ?? [])
+        {
+            foreach (var series in chart.Series ?? [])
+            foreach (var point in series.Points)
+            {
+                rows.Add(new object[]
+                {
+                    chart.Key, chart.Title, series.Name, point.Label ?? string.Empty,
+                    point.X, point.Y,
+                    point.Lower is { } lower ? lower : string.Empty,
+                    point.Upper is { } upper ? upper : string.Empty,
+                    string.Empty, string.Empty, chart.Summary ?? string.Empty
+                });
+            }
+            foreach (var line in chart.ReferenceLines ?? [])
+            {
+                rows.Add(new object[]
+                {
+                    chart.Key, chart.Title, string.Empty, string.Empty,
+                    string.Empty, string.Empty, string.Empty, string.Empty,
+                    line.Name, line.Value, chart.Summary ?? string.Empty
+                });
+            }
+        }
+        return rows;
+    }
+
     private static object[] Metric(string name, double value) => new object[] { name, value };
     private static object[] Metric(string name, double? value) => new object[] { name, value is { } number ? number : string.Empty };
     private static object[] Metric(string name, int? value) => new object[] { name, value is { } number ? number : string.Empty };
+    private static object[] Metric(string name, bool? value) => new object[] { name, value is { } flag ? flag : string.Empty };
+    private static object[] Metric(string name, string? value) => new object[] { name, value ?? string.Empty };
     private static object[] Text(string name, string? value) => new object[] { name, value ?? "未提供" };
 
     private static byte[] BuildWorkbook(IReadOnlyList<(string Name, List<object[]> Rows)> sheets)

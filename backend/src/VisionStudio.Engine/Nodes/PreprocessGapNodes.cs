@@ -46,9 +46,7 @@ public sealed class ClaheNode : IVisionNodeExecutor
             if (inputMask.Empty() || inputMask.Size() != sourceMat.Size() || inputMask.Type() != MatType.CV_8UC1)
                 throw new InvalidOperationException(
                     $"image.clahe mask must be a non-empty CV_8UC1 mask matching {sourceMat.Width}x{sourceMat.Height}.");
-            combinedMask = new Mat();
-            if (ctx.RoiMask is not null) Cv2.BitwiseAnd(ctx.RoiMask, inputMask, combinedMask);
-            else inputMask.CopyTo(combinedMask);
+            combinedMask = PreprocessGapNodeAlgorithms.CombineMasks(ctx.RoiMask, inputMask);
         }
 
         try
@@ -70,7 +68,7 @@ public sealed class ClaheNode : IVisionNodeExecutor
             var clipLimit = autoClipLimit
                 ? EstimateClipLimit(beforeSnapshot)
                 : requestedClipLimit;
-            var localContrastBefore = MeasureLocalTileContrast(sourceMat, mask, roiStats.Bounds, tilesX, tilesY);
+            var localContrastBefore = PreprocessGapNodeAlgorithms.MeasureLocalTileContrast(sourceMat, mask, roiStats.Bounds, tilesX, tilesY);
 
             Mat? output = null;
             try
@@ -82,22 +80,9 @@ public sealed class ClaheNode : IVisionNodeExecutor
                 var validMaskOut = mask is not null ? VisionImage.Own(mask.Clone()) : null;
                 return ValueTask.FromResult(NodeOutputContracts.CreateOwnedResult(image, () =>
                 {
-                    var luminanceClipRatio = 0d;
-                    if (colorMode == "luminance" && image.Mat.Channels() == 3 && image.Mat.Depth() == MatType.CV_8U)
-                    {
-                        using var lab = new Mat();
-                        Cv2.CvtColor(image.Mat, lab, ColorConversionCodes.BGR2Lab);
-                        using var luminance = new Mat();
-                        Cv2.ExtractChannel(lab, luminance, 0);
-                        using var low = new Mat();
-                        using var high = new Mat();
-                        Cv2.Compare(luminance, Scalar.All(0), low, CmpTypes.LE);
-                        Cv2.Compare(luminance, Scalar.All(255), high, CmpTypes.GE);
-                        using var clipped = new Mat();
-                        Cv2.BitwiseOr(low, high, clipped);
-                        if (mask is not null) Cv2.BitwiseAnd(clipped, mask, clipped);
-                        luminanceClipRatio = roiStats.Count == 0 ? 0 : (double)Cv2.CountNonZero(clipped) / roiStats.Count;
-                    }
+                    var luminanceClipRatio = colorMode == "luminance" && image.Mat.Channels() == 3 && image.Mat.Depth() == MatType.CV_8U
+                        ? PreprocessGapNodeAlgorithms.MeasureLuminanceClipRatio(image.Mat, mask, roiStats.Count)
+                        : 0d;
                     var afterSnapshot = PreprocessP1Diagnostics.MeasureQuality(image.Mat, mask, cancellationToken);
                     var noiseAmplification = beforeSnapshot.NoiseSigma > 1e-9
                         ? afterSnapshot.NoiseSigma / beforeSnapshot.NoiseSigma
@@ -105,7 +90,7 @@ public sealed class ClaheNode : IVisionNodeExecutor
                     var globalContrastRatio = beforeSnapshot.Contrast > 1e-9
                         ? afterSnapshot.Contrast / beforeSnapshot.Contrast
                         : 1d;
-                    var localContrastAfter = MeasureLocalTileContrast(image.Mat, mask, roiStats.Bounds, tilesX, tilesY);
+                    var localContrastAfter = PreprocessGapNodeAlgorithms.MeasureLocalTileContrast(image.Mat, mask, roiStats.Bounds, tilesX, tilesY);
                     var localContrastRatio = localContrastBefore > 1e-9
                         ? localContrastAfter / localContrastBefore
                         : 1d;
@@ -189,43 +174,6 @@ public sealed class ClaheNode : IVisionNodeExecutor
         return Math.Round(Math.Clamp(estimated, 0.5, 8.0), 3);
     }
 
-    private static double MeasureLocalTileContrast(Mat source, Mat? mask, Rect bounds, int tilesX, int tilesY)
-    {
-        var gray8 = PreprocessImageHelpers.ToGray8(source, out _, out var owned, null);
-        try
-        {
-            var tw = Math.Max(1, bounds.Width / tilesX);
-            var th = Math.Max(1, bounds.Height / tilesY);
-            double sumStd = 0;
-            int count = 0;
-            for (var ty = 0; ty < tilesY; ty++)
-            {
-                var y0 = bounds.Y + ty * th;
-                var h = ty == tilesY - 1 ? bounds.Bottom - y0 : Math.Min(th, bounds.Bottom - y0);
-                if (h <= 0) continue;
-                for (var tx = 0; tx < tilesX; tx++)
-                {
-                    var x0 = bounds.X + tx * tw;
-                    var w = tx == tilesX - 1 ? bounds.Right - x0 : Math.Min(tw, bounds.Right - x0);
-                    if (w <= 0) continue;
-                    var tileRect = new Rect(x0, y0, w, h);
-                    using var patch = new Mat(gray8, tileRect);
-                    using var maskPatch = mask is null ? null : new Mat(mask, tileRect);
-                    if (maskPatch is not null && Cv2.CountNonZero(maskPatch) == 0) continue;
-                    Scalar mean, std;
-                    if (maskPatch is null) Cv2.MeanStdDev(patch, out mean, out std);
-                    else Cv2.MeanStdDev(patch, out mean, out std, maskPatch);
-                    sumStd += std.Val0;
-                    count++;
-                }
-            }
-            return count == 0 ? 0d : sumStd / count;
-        }
-        finally
-        {
-            owned?.Dispose();
-        }
-    }
 }
 
 public sealed class PolarUnwrapNode : IVisionNodeExecutor

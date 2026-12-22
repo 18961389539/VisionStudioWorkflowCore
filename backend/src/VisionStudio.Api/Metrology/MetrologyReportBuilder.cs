@@ -22,6 +22,7 @@ public static class MetrologyReportBuilder
         builder.Append("- StudyId: ").AppendLine(study.Id);
         builder.Append("- StudyType: ").AppendLine(study.StudyType.ToString());
         builder.Append("- AcquisitionMode: ").AppendLine(study.AcquisitionMode.ToString());
+        builder.Append("- Unit: ").AppendLine(study.Statistics.Unit ?? "未指定");
         builder.Append("- Status: ").AppendLine(study.Status.ToString());
         builder.Append("- QualityGrade: ").AppendLine(study.QualityGrade);
         builder.Append("- ReasonCode: ").AppendLine(study.ReasonCode);
@@ -34,10 +35,24 @@ public static class MetrologyReportBuilder
         builder.Append("- 原因: ").AppendLine(study.ReasonCode);
         builder.Append("- 精度声明: ").AppendLine(study.AccuracyClaim == "Assessed"
             ? "已按客户约定精度要求评估。"
-            : "未提供客户精度要求，本报告不承诺绝对精度（不得对外宣称统一 0.01 mm）。");
+            : study.AcquisitionMode == MetrologyAcquisitionMode.FixedImageRepeat
+                ? "固定图像重复计算只反映算法重复性，不构成设备精度验收（AccuracyClaim=NotAssessed），不承诺绝对精度。"
+                : "未提供客户精度要求，本报告不承诺绝对精度（不得对外宣称统一 0.01 mm）。");
+        if (study.AcquisitionMode == MetrologyAcquisitionMode.FixedImageRepeat)
+            builder.AppendLine("- 采集方式限制: 固定图像重复计算只能证明算法重复性，不包含重新采集、对焦、装夹与温漂变异，不能判定为完整设备精度验收或 GR&R 验收结论。");
         builder.AppendLine();
 
-        builder.AppendLine("## 采集证据");
+        builder.AppendLine("## 计算方法与判定条件");
+        builder.Append("- 测量单位: ").AppendLine(study.Statistics.Unit ?? "未指定");
+        builder.Append("- 计算方法: ").AppendLine(MethodDescription(study.StudyType));
+        builder.Append("- 判定条件: ").AppendLine(CriteriaDescription(study));
+        builder.Append("- 判定输入: ReferenceValue=").Append(Format(study.ReferenceValue))
+            .Append("；Tolerance=").Append(Format(study.Tolerance))
+            .Append("；AccuracyRequirement=").AppendLine(Format(study.AccuracyRequirement));
+        builder.AppendLine();
+
+        builder.AppendLine("## 样本来源与采集证据");
+        builder.Append("- 样本来源: ").AppendLine(SourceSummary(study));
         builder.Append("- 模式: ").AppendLine(study.AcquisitionMode == MetrologyAcquisitionMode.LiveReacquire
             ? "真实重新采集（LiveReacquire）"
             : "固定图像重复计算（FixedImageRepeat）");
@@ -58,18 +73,43 @@ public static class MetrologyReportBuilder
         AppendMetric(builder, "BiasPercent", study.Statistics.BiasPercent);
         AppendMetric(builder, "RepeatabilityStdDev", study.Statistics.RepeatabilityStdDev);
         AppendMetric(builder, "ExpandedUncertainty", study.Statistics.ExpandedUncertainty);
+        AppendMetric(builder, "CoverageFactor", study.Statistics.CoverageFactor);
         AppendMetric(builder, "TotalError", study.Statistics.TotalError);
         AppendMetric(builder, "PercentTolerance", study.Statistics.PercentTolerance);
         AppendMetric(builder, "Grr", study.Statistics.Grr);
+        AppendMetric(builder, "GrrStandardDeviation", study.Statistics.GrrStandardDeviation);
         AppendMetric(builder, "PercentGrr", study.Statistics.PercentGrr);
         AppendMetric(builder, "Reproducibility", study.Statistics.Reproducibility);
+        AppendMetric(builder, "ReproducibilityStdDev", study.Statistics.ReproducibilityStdDev);
+        AppendMetric(builder, "PercentEv", study.Statistics.PercentEv);
+        AppendMetric(builder, "PercentAv", study.Statistics.PercentAv);
+        AppendMetric(builder, "PercentPv", study.Statistics.PercentPv);
         AppendMetric(builder, "DistinctCategories", study.Statistics.DistinctCategories);
+        AppendMetric(builder, "MeasurementResolution", study.Statistics.MeasurementResolution);
+        AppendText(builder, "ResolutionAdequate", study.Statistics.ResolutionAdequate?.ToString() ?? "—");
+        AppendText(builder, "ResolutionVerdict", study.Statistics.ResolutionVerdict);
         AppendMetric(builder, "Slope", study.Statistics.Slope);
+        AppendMetric(builder, "Intercept", study.Statistics.Intercept);
         AppendMetric(builder, "RSquared", study.Statistics.RSquared);
+        AppendMetric(builder, "SlopeStandardError", study.Statistics.SlopeStandardError);
+        AppendMetric(builder, "SlopeCiLow", study.Statistics.SlopeCiLow);
+        AppendMetric(builder, "SlopeCiHigh", study.Statistics.SlopeCiHigh);
+        AppendMetric(builder, "ResidualStandardDeviation", study.Statistics.ResidualStandardDeviation);
+        AppendMetric(builder, "MaxAbsResidual", study.Statistics.MaxAbsResidual);
+        AppendMetric(builder, "MeanBias", study.Statistics.MeanBias);
+        AppendMetric(builder, "ReferenceRange", study.Statistics.ReferenceRange);
+        AppendMetric(builder, "DistinctReferences", study.Statistics.DistinctReferences);
+        AppendMetric(builder, "MissingReferenceSamples", study.Statistics.MissingReferenceSamples);
+        AppendMetric(builder, "MinReplicatesPerReference", study.Statistics.MinReplicatesPerReference);
         AppendMetric(builder, "OutOfControlSubgroups", study.Statistics.OutOfControlSubgroups);
+        AppendText(builder, "OrderingBasis", study.Statistics.OrderingBasis);
+        if (study.Statistics.PeriodOrder is { Count: > 0 } periods)
+            builder.Append("- PeriodOrder: ").AppendLine(string.Join(" → ", periods));
         if (!string.IsNullOrWhiteSpace(study.Statistics.Detail))
             builder.Append("- Detail: ").AppendLine(study.Statistics.Detail);
         builder.AppendLine();
+
+        AppendMarkdownCharts(builder, study);
 
         builder.AppendLine("## 设备与配方上下文");
         AppendText(builder, "StationId", study.Equipment.StationId);
@@ -131,6 +171,9 @@ th{background:#f3f4f6;font-weight:600}
 td.num{text-align:right;font-variant-numeric:tabular-nums}
 .note{background:#f9fafb;border:1px solid #e5e7eb;padding:10px;margin:12px 0}
 .small{color:#6b7280;font-size:11px}
+.chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.msa-chart{width:100%;height:auto;border:1px solid #e5e7eb;border-radius:6px;margin:4px 0 8px}
+.warn{background:#fffbeb;border:1px solid #f59e0b;padding:10px;margin:12px 0;color:#92400e}
 @page{size:A4;margin:14mm}
 @media print{body{padding:0}.no-print{display:none}}
 </style>
@@ -145,14 +188,27 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
             .Append("</strong>　精度声明：<strong>").Append(H(study.AccuracyClaim)).AppendLine("</strong></p>");
         builder.Append("<div class=\"note\">").Append(H(study.AccuracyClaim == "Assessed"
                 ? "已按客户约定精度要求评估，精度指标仅对本次设备状态、镜头、标定与测量方案有效。"
-                : "未提供客户精度要求：本报告只报告统计事实，不承诺绝对精度。设备验收指标必须由客户公差、设备条件与测量方案共同约定。"))
+                : study.AcquisitionMode == MetrologyAcquisitionMode.FixedImageRepeat
+                    ? "固定图像重复计算只反映算法重复性，不构成设备精度验收（AccuracyClaim=NotAssessed），不承诺绝对精度。"
+                    : "未提供客户精度要求：本报告只报告统计事实，不承诺绝对精度。设备验收指标必须由客户公差、设备条件与测量方案共同约定。"))
             .AppendLine("</div>");
+        if (study.AcquisitionMode == MetrologyAcquisitionMode.FixedImageRepeat)
+            builder.AppendLine("<div class=\"warn\">采集方式限制：固定图像重复计算只能证明算法重复性，不包含重新采集、对焦、装夹与温漂变异，<strong>不能判定为完整设备精度验收或 GR&amp;R 验收结论</strong>。</div>");
 
-        builder.AppendLine("<h2>采集证据</h2><table><tr><th>项目</th><th>内容</th></tr>");
+        builder.AppendLine("<h2>计算方法与判定条件</h2><table><tr><th>项目</th><th>内容</th></tr>");
+        AppendHtmlRow(builder, "测量单位", study.Statistics.Unit ?? "未指定");
+        AppendHtmlRow(builder, "计算方法", MethodDescription(study.StudyType));
+        AppendHtmlRow(builder, "判定条件", CriteriaDescription(study));
+        AppendHtmlRow(builder, "判定输入", $"ReferenceValue={Format(study.ReferenceValue)}；Tolerance={Format(study.Tolerance)}；AccuracyRequirement={Format(study.AccuracyRequirement)}");
+        builder.AppendLine("</table>");
+
+        builder.AppendLine("<h2>样本来源与采集证据</h2><table><tr><th>项目</th><th>内容</th></tr>");
+        AppendHtmlRow(builder, "样本来源", SourceSummary(study));
         AppendHtmlRow(builder, "采集模式", study.AcquisitionMode == MetrologyAcquisitionMode.LiveReacquire
             ? "真实重新采集（LiveReacquire）" : "固定图像重复计算（FixedImageRepeat）");
         AppendHtmlRow(builder, "证据状态", study.Evidence.Status);
         AppendHtmlRow(builder, "唯一采集编号", $"{study.Evidence.DistinctCaptureIds} / 样本 {study.SampleCount}");
+        AppendHtmlRow(builder, "唯一图像哈希", study.Evidence.DistinctImageHashes.ToString(Invariant));
         AppendHtmlRow(builder, "说明", study.Evidence.Message);
         builder.AppendLine("</table>");
 
@@ -169,16 +225,49 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
         AppendHtmlMetric(builder, "ExpandedUncertainty", Format(study.Statistics.ExpandedUncertainty));
         AppendHtmlMetric(builder, "TotalError", Format(study.Statistics.TotalError));
         AppendHtmlMetric(builder, "PercentTolerance", Format(study.Statistics.PercentTolerance));
+        AppendHtmlMetric(builder, "CoverageFactor", Format(study.Statistics.CoverageFactor));
         AppendHtmlMetric(builder, "Grr", Format(study.Statistics.Grr));
+        AppendHtmlMetric(builder, "GrrStandardDeviation", Format(study.Statistics.GrrStandardDeviation));
         AppendHtmlMetric(builder, "PercentGrr", Format(study.Statistics.PercentGrr));
         AppendHtmlMetric(builder, "Reproducibility", Format(study.Statistics.Reproducibility));
+        AppendHtmlMetric(builder, "ReproducibilityStdDev", Format(study.Statistics.ReproducibilityStdDev));
+        AppendHtmlMetric(builder, "PercentEv", Format(study.Statistics.PercentEv));
+        AppendHtmlMetric(builder, "PercentAv", Format(study.Statistics.PercentAv));
+        AppendHtmlMetric(builder, "PercentPv", Format(study.Statistics.PercentPv));
         AppendHtmlMetric(builder, "DistinctCategories", Format(study.Statistics.DistinctCategories));
+        AppendHtmlMetric(builder, "MeasurementResolution", Format(study.Statistics.MeasurementResolution));
+        AppendHtmlMetric(builder, "ResolutionAdequate", study.Statistics.ResolutionAdequate?.ToString() ?? "—");
+        AppendHtmlMetric(builder, "ResolutionVerdict", study.Statistics.ResolutionVerdict ?? "—");
         AppendHtmlMetric(builder, "Slope", Format(study.Statistics.Slope));
+        AppendHtmlMetric(builder, "Intercept", Format(study.Statistics.Intercept));
         AppendHtmlMetric(builder, "RSquared", Format(study.Statistics.RSquared));
+        AppendHtmlMetric(builder, "SlopeStandardError", Format(study.Statistics.SlopeStandardError));
+        AppendHtmlMetric(builder, "SlopeCiLow", Format(study.Statistics.SlopeCiLow));
+        AppendHtmlMetric(builder, "SlopeCiHigh", Format(study.Statistics.SlopeCiHigh));
+        AppendHtmlMetric(builder, "ResidualStandardDeviation", Format(study.Statistics.ResidualStandardDeviation));
+        AppendHtmlMetric(builder, "MaxAbsResidual", Format(study.Statistics.MaxAbsResidual));
+        AppendHtmlMetric(builder, "MeanBias", Format(study.Statistics.MeanBias));
+        AppendHtmlMetric(builder, "ReferenceRange", Format(study.Statistics.ReferenceRange));
+        AppendHtmlMetric(builder, "DistinctReferences", Format(study.Statistics.DistinctReferences));
+        AppendHtmlMetric(builder, "MissingReferenceSamples", Format(study.Statistics.MissingReferenceSamples));
+        AppendHtmlMetric(builder, "MinReplicatesPerReference", Format(study.Statistics.MinReplicatesPerReference));
         AppendHtmlMetric(builder, "OutOfControlSubgroups", Format(study.Statistics.OutOfControlSubgroups));
+        AppendHtmlMetric(builder, "OrderingBasis", study.Statistics.OrderingBasis ?? "—");
+        AppendHtmlMetric(builder, "PeriodOrder", study.Statistics.PeriodOrder is { Count: > 0 } periods
+            ? string.Join(" → ", periods) : "—");
         if (!string.IsNullOrWhiteSpace(study.Statistics.Detail))
             AppendHtmlRow(builder, "Detail", study.Statistics.Detail);
         builder.AppendLine("</table>");
+
+        if (study.Statistics.Charts is { Count: > 0 } charts)
+        {
+            builder.AppendLine("<h2>可视化分析</h2><div class=\"chart-grid\">");
+            foreach (var chart in charts)
+            {
+                builder.Append(MetrologyReportSvg.Render(chart));
+            }
+            builder.AppendLine("</div>");
+        }
 
         builder.AppendLine("<h2>设备与配方上下文</h2><table><tr><th>项目</th><th>内容</th></tr>");
         // AppendHtmlRow 内部统一 HtmlEncode；这里传原始值，避免 & 等字符被二次编码。
@@ -216,6 +305,90 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
         builder.AppendLine("<p class=\"small\">本报告由 VisionStudio 计量中心自动生成。精度结论以客户约定为准，不构成对所有设备的统一精度承诺。</p>");
         builder.AppendLine("</body></html>");
         return builder.ToString();
+    }
+
+    internal static string MethodDescription(MetrologyStudyType studyType) => studyType switch
+    {
+        MetrologyStudyType.Repeatability =>
+            "重复性：n 次连续测量的样本均值与样本标准差 s（分母 n−1）；扩展不确定度 U=k·s（k=3，约 99.7%）；总误差=|偏倚|+U（偏倚=均值−参考值）；公差占比=6s/公差×100%。",
+        MetrologyStudyType.GageRr =>
+            "GR&R（ANOVA 方差分量法）：EV=6σ_e，AV=6σ_a，GR&R 研究变差=6σ_GRR=√(EV²+AV²)，PV=6σ_p，TV=√(GR&R²+PV²)；%GRR=6σ_GRR/TV×100（研究变差占比）；公差占比=6σ_GRR/公差×100；GR&R 标准差 σ_GRR；扩展不确定度 U=k·σ_GRR（k=2，约 95%）；分辨能力 ndc=1.41·PV/GR&R，并按 10% 分辨率法则检查最小步进/公差。",
+        MetrologyStudyType.Bias =>
+            "偏倚：偏倚=实测均值−参考值；s 为样本标准差；95% 置信区间按正态近似 偏倚±1.96·s/√n；t=偏倚/(s/√n)；扩展不确定度 U=3s（k=3）；偏倚占比=|偏倚|/允许值×100（允许值取 Tolerance，否则 AccuracyRequirement）。",
+        MetrologyStudyType.Linearity =>
+            "线性：对 (参考值, 实测值) 做普通最小二乘（OLS）回归，得斜率/截距/R²；线性=|斜率−1|×参考量程；平均偏倚=实测均值−参考值；残差 r=实测值−(截距+斜率×参考值)，残差标准差=√(Σr²/(n−2))；斜率标准误=残差标准差/√Sxx，斜率 95% 置信区间=斜率±t(0.975,n−2)·SE。",
+        MetrologyStudyType.Stability =>
+            "稳定性：按周期子组计算均值（周期排序依据见 OrderingBasis/PeriodOrder）；对子组序号做最小二乘趋势斜率；控制带=子组总均值±3σ（σ 为全部样本的样本标准差）；越限子组数=子组均值超出控制带的数量。",
+        MetrologyStudyType.LoadingRepeatability =>
+            "重复装夹：装夹内标准差 s_w=√(SSW/df_w)，装夹间标准差 s_b=√(各次装夹均值的样本方差)，总标准差 s_total=√(s_w²+s_b²)；公差占比=6·s_total/允许值×100；扩展不确定度 U=3·s_total（k=3）。",
+        _ => "未知试验类型。"
+    };
+
+    internal static string CriteriaDescription(MetrologyStudy study)
+    {
+        var criteria = study.StudyType switch
+        {
+            MetrologyStudyType.Repeatability =>
+                "存在参考值与客户精度要求且 |偏倚|+3s ≤ AccuracyRequirement → Pass；否则 Fail；未提供参考值/精度要求 → Uncertain；公差占比 6s/Tolerance>30% 直接 Fail；固定图像模式永不判 Pass（降级 Uncertain/fixedImageOnly）且 AccuracyClaim=NotAssessed。",
+            MetrologyStudyType.GageRr =>
+                "%GRR 与公差占比（6σ_GRR/Tolerance）均 ≤10% 且 ndc≥5、分辨率检查合格 → Pass；%GRR 或公差占比 >30% → Fail（toleranceConsumed/grrExceeded）；10%~30%、ndc<5 或分辨率过粗 → Uncertain；未提供 Tolerance 时 AccuracyClaim=NotAssessed。",
+            MetrologyStudyType.Bias =>
+                "|偏倚|/允许值>10% → Fail；≤10% 且偏倚统计不显著 → Pass；≤10% 但偏倚显著 → Uncertain；无允许值 → Uncertain（accuracyRequirementMissing，不判定合格）；参考值缺失 → Invalid。",
+            MetrologyStudyType.Linearity =>
+                "回归判定 acceptable（线性≤1e-6 或 R²≥0.98）→ Pass，否则 Fail；参考值全相同或有效参考点不足 2 个 → Invalid（referenceDegenerate/referenceMissing）；每个参考值重复少于 2 次 → Uncertain（linearityReplicatesInsufficient）；提供 Tolerance 且参考量程小于 Tolerance → Uncertain（referenceCoverageInsufficient）。",
+            MetrologyStudyType.Stability =>
+                "越限子组数=0 → Pass，否则 Fail（stabilityOutOfControl）；子组少于 2 个 → Invalid；精度声明固定为 NotAssessed（稳定性不直接给出精度合格声明）。",
+            MetrologyStudyType.LoadingRepeatability =>
+                "6·s_total/允许值 ≤10% → Pass；10%~30% → Uncertain；>30% → Fail；无允许值 → Uncertain；装夹少于 2 次 → Invalid。",
+            _ => "按试验类型判定。"
+        };
+        return criteria + FormattableString.Invariant(
+            $" 判定输入：ReferenceValue={Format(study.ReferenceValue)}，Tolerance={Format(study.Tolerance)}，AccuracyRequirement={Format(study.AccuracyRequirement)}，Unit={study.Statistics.Unit ?? "未指定"}。");
+    }
+
+    private static string SourceSummary(MetrologyStudy study)
+    {
+        var timed = study.Samples.Where(sample => sample.MeasuredAt is not null)
+            .Select(sample => sample.MeasuredAt!.Value).OrderBy(time => time).ToArray();
+        var timeRange = timed.Length == 0
+            ? "未提供采集时间（MeasuredAt）"
+            : $"采集时间范围 {timed[0].ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss", Invariant)} ~ {timed[^1].ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss", Invariant)} UTC（{timed.Length}/{study.SampleCount} 条带时间）";
+        var appraisers = study.Samples.Select(sample => sample.Appraiser).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct().Count();
+        var parts = study.Samples.Select(sample => sample.Part).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct().Count();
+        var loads = study.Samples.Select(sample => sample.Load).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct().Count();
+        var trials = study.Samples.Select(sample => sample.Trial).Where(value => value is not null).Distinct().Count();
+        return $"请求提交的原始样本 {study.SampleCount} 条；采集方式 {(study.AcquisitionMode == MetrologyAcquisitionMode.LiveReacquire ? "真实重新采集 LiveReacquire" : "固定图像重复计算 FixedImageRepeat")}；唯一 captureId {study.Evidence.DistinctCaptureIds} 个，唯一图像哈希 {study.Evidence.DistinctImageHashes} 个；{timeRange}；分组字段：评价人 {appraisers} 个、工件 {parts} 个、周期/装夹 {loads} 个、重复序号 {trials} 个。";
+    }
+
+    private static void AppendMarkdownCharts(StringBuilder builder, MetrologyStudy study)
+    {
+        if (study.Statistics.Charts is not { Count: > 0 } charts) return;
+        builder.AppendLine("## 可视化数据");
+        builder.AppendLine("图表与界面、Excel 的 Charts 工作表使用同一份后端计算结果；HTML/PDF 报告含内联 SVG 图。");
+        foreach (var chart in charts)
+        {
+            builder.Append("### ").AppendLine(chart.Title);
+            if (!string.IsNullOrWhiteSpace(chart.Summary))
+                builder.Append("- 说明: ").AppendLine(chart.Summary);
+            builder.AppendLine("| 系列 | 标签 | X | Y | 下限 | 上限 |");
+            builder.AppendLine("|---|---|---:|---:|---:|---:|");
+            foreach (var series in chart.Series ?? [])
+            {
+                foreach (var point in series.Points.Take(60))
+                {
+                    builder.Append("| ").Append(series.Name)
+                        .Append(" | ").Append(point.Label ?? "")
+                        .Append(" | ").Append(Format(point.X))
+                        .Append(" | ").Append(Format(point.Y))
+                        .Append(" | ").Append(Format(point.Lower))
+                        .Append(" | ").Append(Format(point.Upper))
+                        .AppendLine(" |");
+                }
+            }
+            if (chart.ReferenceLines is { Count: > 0 } lines)
+                builder.Append("- 参考线: ").AppendLine(string.Join("；", lines.Select(line => $"{line.Name}={Format(line.Value)}")));
+            builder.AppendLine();
+        }
     }
 
     private static void AppendMetric(StringBuilder builder, string name, double value)

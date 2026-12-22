@@ -3,7 +3,20 @@ namespace VisionStudio.Engine.Measurements;
 /// <summary>一次 GR&amp;R 试验记录：评价人 × 零件 × 重复(trial) 的测量值。</summary>
 public sealed record GrrMeasurement(string Appraiser, string Part, int Trial, double Value);
 
-/// <summary>GR&amp;R（量具重复性与再现性，ANOVA 法）结果。各项标准差为 6σ 研究变异口径。</summary>
+/// <summary>
+/// GR&amp;R（量具重复性与再现性，ANOVA 法）结果。
+/// <para>
+/// 口径区分（AIAG ANOVA 法）：
+/// <list type="bullet">
+/// <item><see cref="Repeatability"/>/<see cref="Reproducibility"/>/<see cref="Grr"/>/<see cref="PartVariation"/>/<see cref="TotalVariation"/>
+/// 均为 6σ 研究变差（Study Variation）；例如 <see cref="Grr"/> = 6·σ_GRR。</item>
+/// <item><see cref="GrrStandardDeviation"/>、<see cref="RepeatabilityStdDev"/>、<see cref="ReproducibilityStdDev"/> 为标准差（1σ）口径。</item>
+/// <item><see cref="ExpandedUncertainty"/> = <see cref="CoverageFactor"/> × σ_GRR（覆盖因子 k=2，约 95%）。</item>
+/// <item><see cref="PercentGrr"/> = 6σ_GRR / 6σ_Total × 100（%Study Variation）；公差占比由上层用 6σ_GRR / Tolerance × 100 计算。</item>
+/// <item><see cref="DistinctCategories"/> 为测量系统分辨类别数 ndc = 1.41·PV/GRR；零 GR&amp;R 且有零件变差时记为 999999（视为无穷）。</item>
+/// </list>
+/// </para>
+/// </summary>
 public sealed record GrrResult(
     int Appraisers,
     int Parts,
@@ -18,7 +31,12 @@ public sealed record GrrResult(
     double PercentGrr,
     double PercentPv,
     double DistinctCategories,
-    string Verdict);
+    string Verdict,
+    double GrrStandardDeviation = 0,
+    double RepeatabilityStdDev = 0,
+    double ReproducibilityStdDev = 0,
+    double ExpandedUncertainty = 0,
+    double CoverageFactor = 2);
 
 /// <summary>偏倚分析结果。</summary>
 public sealed record BiasResult(
@@ -33,14 +51,39 @@ public sealed record BiasResult(
     double CiHigh,
     bool Significant);
 
-/// <summary>线性分析结果（偏倚对参考值的一元回归）。</summary>
+/// <summary>线性分析中单个参考值分组的汇总：重复次数、均值、平均偏倚与组内标准差。</summary>
+public sealed record LinearityReferenceSummary(
+    double Reference,
+    int Replicates,
+    double MeanMeasured,
+    double MeanBias,
+    double StdDev);
+
+/// <summary>
+/// 线性分析结果（实测值对参考值的一元普通最小二乘回归）。
+/// <para>
+/// <see cref="ResidualStandardDeviation"/>、<see cref="SlopeStandardError"/>、<see cref="SlopeCiLow"/>/<see cref="SlopeCiHigh"/>
+/// 在点数 n ≤ 2 时不可估计，返回 <see cref="double.NaN"/>；n &gt; 2 时按自由度 n−2 与 t 分布 95% 双侧临界值计算。
+/// 参考值全部相同时 <see cref="Verdict"/> = "not-estimable"（退化为不可估计，不谎报 acceptable）。
+/// </para>
+/// </summary>
 public sealed record LinearityResult(
     int Points,
     double Slope,
     double Intercept,
     double RSquared,
     double Linearity,
-    string Verdict);
+    string Verdict,
+    double MeanBias = 0,
+    double ResidualStandardDeviation = double.NaN,
+    double MaxAbsResidual = 0,
+    double SlopeStandardError = double.NaN,
+    double SlopeCiLow = double.NaN,
+    double SlopeCiHigh = double.NaN,
+    double ReferenceRange = 0,
+    int DistinctReferences = 0,
+    int MinReplicates = 0,
+    IReadOnlyList<LinearityReferenceSummary>? ReferenceSummaries = null);
 
 /// <summary>稳定性分析结果（按周期子组的趋势与均值±3σ 控制带）。</summary>
 public sealed record StabilityResult(
@@ -163,13 +206,23 @@ public static class MeasurementSystemAnalysis
         var varAppr = Math.Max(0, (msAppr - msInter) / (n * r));
         var varPart = Math.Max(0, (msPart - msInter) / (a * r));
 
-        var ev = 6 * Math.Sqrt(varError);
-        var av = 6 * Math.Sqrt(varAppr + varInter);
-        var grr = Math.Sqrt(ev * ev + av * av);
-        var pv = 6 * Math.Sqrt(varPart);
+        // 标准差（1σ）口径：σ_e=√varError，σ_a=√(varAppr+varInter)，σ_GRR=√(varError+varAppr+varInter)。
+        var sigmaError = Math.Sqrt(varError);
+        var sigmaAppr = Math.Sqrt(varAppr + varInter);
+        var sigmaGrr = Math.Sqrt(varError + varAppr + varInter);
+        var sigmaPart = Math.Sqrt(varPart);
+        // 研究变差（6σ）口径：EV/AV/GRR/PV/TV 均为 6σ。
+        var ev = 6 * sigmaError;
+        var av = 6 * sigmaAppr;
+        var grr = 6 * sigmaGrr;
+        var pv = 6 * sigmaPart;
         var tv = Math.Sqrt(grr * grr + pv * pv);
         var pctGrr = tv <= 0 ? 0 : grr / tv * 100;
-        var ndc = grr <= 0 ? 0 : 1.41 * pv / grr;
+        // AIAG ndc = 1.41·PV/GRR = 1.41·σ_part/σ_GRR；零 GR&R 且存在零件变差时视为无穷（JSON 安全哨兵 999999）。
+        const double zeroGrrNdcSentinel = 999999;
+        var ndc = sigmaGrr <= 0 ? (sigmaPart <= 0 ? 0 : zeroGrrNdcSentinel) : 1.41 * sigmaPart / sigmaGrr;
+        // 扩展不确定度：标准不确定度取 σ_GRR，覆盖因子 k=2（约 95%），U = k·σ_GRR。
+        const double coverageFactor = 2;
 
         return new GrrResult(a, n, r,
             Round(ev), Round(av), Round(grr), Round(pv), Round(tv),
@@ -178,7 +231,12 @@ public static class MeasurementSystemAnalysis
             Round(pctGrr),
             Round(tv <= 0 ? 0 : pv / tv * 100),
             Round(ndc),
-            Verdict(pctGrr));
+            Verdict(pctGrr),
+            GrrStandardDeviation: Round(sigmaGrr),
+            RepeatabilityStdDev: Round(sigmaError),
+            ReproducibilityStdDev: Round(sigmaAppr),
+            ExpandedUncertainty: Round(coverageFactor * sigmaGrr),
+            CoverageFactor: coverageFactor);
     }
 
     /// <summary>偏倚分析：测量序列相对参考（真值）的系统偏差，t 统计量用正态近似给出 95% 置信区间。</summary>
@@ -221,17 +279,81 @@ public static class MeasurementSystemAnalysis
             sxy += (x - meanX) * (y - meanY);
             syy += (y - meanY) * (y - meanY);
         }
-        // 参考值全部相同（sxx=0）时斜率/线性不可估计，不能谎报 acceptable。
-        if (sxx <= 0)
-            return new LinearityResult(n, 0, Round(meanY), double.NaN, 0, "not-estimable");
+
+        // 每个参考值的重复次数、均值、平均偏倚与组内标准差；按参考值升序输出。
+        var referenceSummaries = samples
+            .GroupBy(s => s.Reference)
+            .OrderBy(g => g.Key)
+            .Select(g =>
+            {
+                var measured = g.Select(s => s.Measured).ToArray();
+                var meanMeasured = measured.Average();
+                return new LinearityReferenceSummary(
+                    Round(g.Key), measured.Length, Round(meanMeasured),
+                    Round(meanMeasured - g.Key), Round(SampleStdDev(measured)));
+            })
+            .ToArray();
+        var distinctReferences = referenceSummaries.Length;
+        var minReplicates = referenceSummaries.Min(summary => summary.Replicates);
+        var referenceRange = samples.Max(s => s.Reference) - samples.Min(s => s.Reference);
+        var meanBias = samples.Average(s => s.Measured - s.Reference);
+
+        // 参考值全部相同（sxx=0）时斜率/线性不可估计，不能谎报 acceptable；仍如实报告分组与偏倚。
+        if (sxx <= 0 || distinctReferences < 2)
+            return new LinearityResult(
+                n, 0, Round(meanY), double.NaN, double.NaN, "not-estimable",
+                Round(meanBias), double.NaN, 0, double.NaN, double.NaN, double.NaN,
+                Round(referenceRange), distinctReferences, minReplicates, referenceSummaries);
+
         var slope = sxy / sxx;
         var intercept = meanY - slope * meanX;
         var r2 = syy <= 0 ? 1 : sxy * sxy / (sxx * syy);
         // 线性 = 斜率相对参考量程的偏差幅度，越接近 0 越线性。
-        var range = samples.Max(s => s.Reference) - samples.Min(s => s.Reference);
+        var range = referenceRange;
         var linearity = Math.Abs(slope - 1) * range;
+
+        // 拟合残差与斜率区间：残差 r_i = y_i − (截距 + 斜率·x_i)。
+        double sse = 0, maxAbsResidual = 0;
+        foreach (var (x, y) in samples)
+        {
+            var residual = y - (intercept + slope * x);
+            sse += residual * residual;
+            maxAbsResidual = Math.Max(maxAbsResidual, Math.Abs(residual));
+        }
+        double residualSd = double.NaN, slopeStdError = double.NaN, ciLow = double.NaN, ciHigh = double.NaN;
+        if (n > 2)
+        {
+            residualSd = Math.Sqrt(sse / (n - 2));
+            slopeStdError = residualSd / Math.Sqrt(sxx);
+            var halfWidth = TCritical95(n - 2) * slopeStdError;
+            ciLow = slope - halfWidth;
+            ciHigh = slope + halfWidth;
+        }
+
         var verdict = linearity <= 1e-6 || r2 >= 0.98 ? "acceptable" : "review";
-        return new LinearityResult(n, Round(slope), Round(intercept), Round(r2), Round(linearity), verdict);
+        return new LinearityResult(
+            n, Round(slope), Round(intercept), Round(r2), Round(linearity), verdict,
+            Round(meanBias), Round(residualSd), Round(maxAbsResidual),
+            Round(slopeStdError), Round(ciLow), Round(ciHigh),
+            Round(referenceRange), distinctReferences, minReplicates, referenceSummaries);
+    }
+
+    /// <summary>t 分布 95% 双侧临界值 t(0.975, df)：df≤30 查表，df&gt;30 用 1.96+2.4/df 近似。</summary>
+    private static double TCritical95(int df)
+    {
+        if (df <= 0) return double.NaN;
+        if (df <= 30)
+            return df switch
+            {
+                1 => 12.706, 2 => 4.303, 3 => 3.182, 4 => 2.776, 5 => 2.571,
+                6 => 2.447, 7 => 2.365, 8 => 2.306, 9 => 2.262, 10 => 2.228,
+                11 => 2.201, 12 => 2.179, 13 => 2.160, 14 => 2.145, 15 => 2.131,
+                16 => 2.120, 17 => 2.110, 18 => 2.101, 19 => 2.093, 20 => 2.086,
+                21 => 2.080, 22 => 2.074, 23 => 2.069, 24 => 2.064, 25 => 2.060,
+                26 => 2.056, 27 => 2.052, 28 => 2.048, 29 => 2.045,
+                _ => 2.042
+            };
+        return 1.96 + 2.4 / df;
     }
 
     /// <summary>稳定性分析：按周期子组均值拟合线性趋势，并给出均值±3σ 控制带与越限子组数。</summary>
@@ -486,5 +608,5 @@ public static class MeasurementSystemAnalysis
         return sxx <= 0 ? 0 : sxy / sxx;
     }
 
-    private static double Round(double value) => double.IsFinite(value) ? Math.Round(value, 4) : value;
+    private static double Round(double value) => double.IsFinite(value) ? Math.Round(value, 6) : value;
 }

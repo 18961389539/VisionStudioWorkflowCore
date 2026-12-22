@@ -428,7 +428,7 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         return ValueTask.FromResult(new NodeExecutorResult(
             new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
             {
-                ["directory"] = VisionValue.String(DesensitizePaths(root.Replace('\\', '/'), desensitizePaths)),
+                ["directory"] = VisionValue.String(root.Replace('\\', '/')),
                 ["savedCount"] = VisionValue.Integer(saved),
                 ["skippedCount"] = VisionValue.Integer(skipped),
                 ["unexportedCount"] = VisionValue.Integer(unexportedCount),
@@ -452,7 +452,7 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                 ["unexportedCount"] = unexportedCount, ["samplingStrategy"] = sampling,
                 ["selectedDetectionIndices"] = selectedDetections.Select(d => d.Index).ToArray(),
                 ["dataset"] = dataset, ["datasetVersion"] = datasetVersion,
-                ["directory"] = DesensitizePaths(root.Replace('\\', '/'), desensitizePaths),
+                ["directory"] = root.Replace('\\', '/'),
                 ["format"] = format, ["conflictPolicy"] = conflict, ["exclusiveDirectory"] = true,
                 ["datasetSampleCount"] = existingSampleCount + saved, ["datasetBytes"] = datasetBytes,
                 ["verifyExistingChecksums"] = verifyExistingChecksums,

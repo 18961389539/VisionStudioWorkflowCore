@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTuningPreview } from '../hooks/useTuningPreview';
+import { AUTO_PREVIEW_DEBOUNCE_MS, useTuningPreview } from '../hooks/useTuningPreview';
 import { deferred, jsonResponse, tuningItem, tuningPreview, tuningWorkflow } from './fixtures/tuning';
 
 const initial = { open: true, workflow: tuningWorkflow, nodeId: 'source', sample: tuningItem(), ready: true, autoPreview: false, revision: 0 };
@@ -17,15 +17,29 @@ describe('调优预览归属与节拍', () => {
       if (++calls === 1) { oldSignal = init!.signal as AbortSignal; return old.promise; } return next.promise;
     }));
     const { result, rerender } = mount({ autoPreview: true });
-    await tick(550);
+    await tick(AUTO_PREVIEW_DEBOUNCE_MS);
     rerender({ ...initial, autoPreview: true, revision: 1 });
     expect(oldSignal.aborted).toBe(true);
     await act(async () => { old.resolve(jsonResponse(tuningPreview())); });
     expect(result.current.preview).toBeUndefined();
-    await tick(549); expect(calls).toBe(1);
+    await tick(AUTO_PREVIEW_DEBOUNCE_MS - 1); expect(calls).toBe(1);
     await tick(1); expect(calls).toBe(2);
     await act(async () => { next.resolve(jsonResponse(tuningPreview(false, tuningItem(), 'new-preview'))); });
     expect(result.current.preview?.replay.runId).toBe('new-preview');
+    expect(typeof result.current.roundTripMs).toBe('number');
+  });
+
+  it('轻量节点自动预览合并窗口不超过 100ms，取消按钮中止在途请求', async () => {
+    expect(AUTO_PREVIEW_DEBOUNCE_MS).toBeLessThanOrEqual(100);
+    const pending = deferred<Response>(); let signal!: AbortSignal;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => { signal = init!.signal as AbortSignal; return pending.promise; }));
+    const { result } = mount();
+    act(() => { void result.current.run(false); });
+    expect(result.current.busy).toBe(true);
+    act(() => { result.current.cancel(); });
+    expect(signal.aborted).toBe(true);
+    expect(result.current.busy).toBe(false);
+    expect(result.current.preview).toBeUndefined();
   });
 
   it('自动关闭时修改参数仍立即移除旧指标，保留有明确过期标记的 ROI 背景', async () => {

@@ -12,7 +12,7 @@ const installed: PluginPackageVersionInfo = {
   id: 'plugin.demo', name: 'Demo', version: '1.0.0', active: true, pending: false,
   publisherTrusted: true, packageSha256: 'a'.repeat(64), contentSha256: 'b'.repeat(64),
   signed: true, signatureValid: true, restartRequired: false,
-  vendor: 'Demo Vendor', installedAt: '2026-10-22T00:00:00Z', packageFormat: 'vspkg'
+  vendor: 'Demo Vendor', installedAt: '2026-10-22T00:00:00Z', installedBy: 'admin', packageFormat: 'vspkg'
 };
 
 function stubApi(overrides: Record<string, (init?: RequestInit) => Response | Promise<Response>> = {}) {

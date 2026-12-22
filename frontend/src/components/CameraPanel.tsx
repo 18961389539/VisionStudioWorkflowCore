@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Form, Space, Table, Tabs, Tag, message } from 'antd';
 import type { CameraAdapterDescriptor, CameraDescriptor, CameraDiscoveredDevice, CameraSettings, CameraSynchronizationGroup, CameraSynchronizationGroupStatus, CameraSynchronizationCaptureResult, CameraSynchronizationRunRecord, CameraSynchronizationStatistics, CameraSynchronizationPtpDiagnostics, CameraSynchronizationCommissioningTest, GigENetworkDiagnostics } from '../domain/types';
-import { localizeStatus, type MessageKey } from '../i18n';
+import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import { responseProblem } from '../services/apiErrors';
 import { apiFetch, apiJson, apiJsonResult, cachedGet, invalidateCache, readJsonResponse, RequestToken } from '../services/apiClient';
@@ -9,7 +9,9 @@ import { apiUrl, cameras as cameraEndpoints, cameraSync } from '../services/endp
 import { useMonitorSnapshot } from '../hooks/useMonitorStream';
 import CameraAcquisitionTab from './CameraAcquisitionTab';
 import CameraDiagnosticsTab from './CameraDiagnosticsTab';
+import CameraGuideCard from './CameraGuideCard';
 import CameraMediaTab from './CameraMediaTab';
+import CameraPreviewThumb from './CameraPreviewThumb';
 import CameraParametersTab from './CameraParametersTab';
 import CameraRegistrationTab from './CameraRegistrationTab';
 import CameraSyncTab from './CameraSyncTab';
@@ -20,7 +22,6 @@ import './CameraPanel.css';
 
 // R04：轮询超时——请求挂起时必须暴露失败，而不是让旧数据静默伪装成最新。
 const CAMERA_POLL_TIMEOUT_MS = 5000;
-const CAMERA_GUIDE_DISMISSED_KEY = 'visionstudio.camera.guide.dismissed';
 
 type Props = { open: boolean; onClose: () => void; initialTab?: 'acquisition' | 'media' };
 
@@ -31,31 +32,8 @@ async function responseError(response: Response, fallback: string) {
   return problem.whatHappened.zh;
 }
 
-/**
- * 实时预览缩略图：自己持有 500 ms tick。
- * 此前 tick 是 CameraPanel 的 state，一次 setState 就让整个面板（含媒体库表格与 6 个标签页的
- * items 数组）每 500 ms 重建一次；抽出来后只有 <img> 自己重渲染。
- */
-function CameraPreviewThumb({ cameraId }: { cameraId: string }) {
-  const { t } = useI18n();
-  // 初值取时间戳：重新开始采集时组件会重新挂载，递增序号会从 0 重来而命中浏览器缓存，
-  // 结果就是"刚启动却显示上一轮的旧帧"。
-  const [tick, setTick] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setTick((value) => value + 1), 500);
-    return () => window.clearInterval(timer);
-  }, []);
-  return <img
-    key={`${cameraId}-${tick}`}
-    src={cameraEndpoints.preview(cameraId, `maxWidth=960&quality=78&t=${tick}`)}
-    alt={t('camera.previewAlt', { id: cameraId })}
-    onError={(event) => { event.currentTarget.style.opacity = '0.25'; }}
-    onLoad={(event) => { event.currentTarget.style.opacity = '1'; }}
-  />;
-}
-
 export default function CameraPanel({ open, onClose, initialTab = 'acquisition' }: Props) {
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const monitorSnapshot = useMonitorSnapshot(open);
   const [cameras, setCameras] = useState<CameraDescriptor[]>([]);
@@ -65,9 +43,6 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
   const [selectedDiscovered, setSelectedDiscovered] = useState<CameraDiscoveredDevice>();
   const [selectedId, setSelectedId] = useState('virtual-1');
   const [activeTab, setActiveTab] = useState<string>(initialTab);
-  const [guideDismissed, setGuideDismissed] = useState(() => {
-    try { return window.localStorage.getItem(CAMERA_GUIDE_DISMISSED_KEY) === '1'; } catch { return false; }
-  });
   const [busy, setBusy] = useState<string>();
   const [form] = Form.useForm();
   const [vendorForm] = Form.useForm();
@@ -452,64 +427,13 @@ export default function CameraPanel({ open, onClose, initialTab = 'acquisition' 
     ...media.mediaItems.slice(0, 40).map((x) => ({ value: x.source, label: `${x.collection}/${x.label}/${x.name}` }))
   ];
 
-  // 接相机首日引导：每一步都用真实状态判定，不做手动勾选。
-  const guideSteps: { titleKey: MessageKey; hintKey: MessageKey; done: boolean }[] = [
-    { titleKey: 'camera.guide.step.register', hintKey: 'camera.guide.hint.register', done: cameras.length > 0 },
-    { titleKey: 'camera.guide.step.open', hintKey: 'camera.guide.hint.open', done: Boolean(selected && selected.state !== 'Closed' && selected.state !== 'Faulted') },
-    { titleKey: 'camera.guide.step.start', hintKey: 'camera.guide.hint.start', done: Boolean(selected && ['Running', 'WaitingTrigger', 'Starting'].includes(selected.acquisition.acquisitionState)) },
-    { titleKey: 'camera.guide.step.frame', hintKey: 'camera.guide.hint.frame', done: Boolean(selected && selected.acquisition.lastSequence > 0) }
-  ];
-  const guideNext = guideSteps.findIndex((step) => !step.done);
-  const guideActionLabel = guideNext === 0 ? t('camera.guide.action.register')
-    : guideNext === 1 ? t('camera.guide.action.open')
-      : guideNext === 2 ? t('camera.guide.action.start')
-        : t('camera.guide.action.preview');
-  const guideBusy = guideNext === 1 ? busy === `${selectedId}:open` : guideNext === 2 ? busy === `${selectedId}:start` : false;
-  const runGuideAction = () => {
-    if (guideNext === 0) { setActiveTab('registration'); return; }
-    if (guideNext === 1 && selected) { void command(selected.id, 'open'); return; }
-    if (guideNext === 2 && selected) { void command(selected.id, 'start'); return; }
-    setActiveTab('acquisition');
-  };
-  const dismissGuide = () => {
-    setGuideDismissed(true);
-    try { window.localStorage.setItem(CAMERA_GUIDE_DISMISSED_KEY, '1'); } catch { /* 本地存储不可用不影响操作 */ }
-  };
-  const reopenGuide = () => {
-    setGuideDismissed(false);
-    try { window.localStorage.removeItem(CAMERA_GUIDE_DISMISSED_KEY); } catch { /* 忽略 */ }
-  };
-
   return (
     <Drawer open={open} onClose={onClose} mask={false} size="min(1120px, 80vw)" title={text('相机采集运行时与媒体库', 'Camera acquisition runtime and media library')} destroyOnHidden>
       {contextHolder}
-      {guideDismissed
-        ? <Button size="small" type="link" style={{ padding: 0, marginBottom: 8 }}
-          onClick={reopenGuide}>{t('camera.guide.reopen')}</Button>
-        : <section className="camera-onboarding" aria-label={t('camera.guide.title')}>
-          <div className="camera-onboarding-head">
-            <strong>{t('camera.guide.title')}</strong>
-            <Button type="text" size="small" aria-label={t('camera.guide.dismiss')}
-              style={{ flex: 'none', width: 22, height: 22, padding: 0, color: 'var(--vs-text-5)' }} onClick={dismissGuide}>×</Button>
-          </div>
-          <ol>
-            {guideSteps.map((step, index) => <li key={step.titleKey}
-              data-done={step.done ? 'true' : 'false'} data-current={index === guideNext ? 'true' : 'false'}>
-              <span className="camera-onboarding-index" aria-hidden="true">{step.done ? '✓' : index + 1}</span>
-              <div>
-                <strong>{t(step.titleKey)}</strong>
-                <span>{t(step.hintKey)}</span>
-              </div>
-            </li>)}
-          </ol>
-          <div className="camera-onboarding-actions">
-            {guideNext >= 0
-              ? <Button size="small" type="primary" loading={guideBusy}
-                disabled={(guideNext === 1 || guideNext === 2) && !selected}
-                onClick={runGuideAction}>{guideActionLabel}</Button>
-              : <Tag color="green">{t('camera.guide.done')}</Tag>}
-          </div>
-        </section>}
+      <CameraGuideCard cameras={cameras} selected={selected} selectedId={selectedId} busy={busy}
+        onSelectTab={setActiveTab}
+        onOpen={(cameraId) => { void command(cameraId, 'open'); }}
+        onStart={(cameraId) => { void command(cameraId, 'start'); }} />
       <div className="camera-runtime-grid">
         <section className="camera-device-list">
           <Space style={{ marginBottom: 10 }} wrap>

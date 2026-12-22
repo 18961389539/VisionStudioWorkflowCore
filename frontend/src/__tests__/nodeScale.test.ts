@@ -98,7 +98,7 @@ describe('node scale discovery', () => {
     const mid = replaced.nodes.find((node) => node.id === 'mid');
     expect(mid?.data.typeKey).toBe('image.filter');
     expect(mid?.data.label).toBe('自定义名');
-    expect((mid?.data.parameters as { threshold: number }).threshold).toBe(40);
+    expect((mid?.data.parameters as { threshold: number } | undefined)?.threshold).toBe(40);
     expect(replaced.edges.map((edge) => edge.id)).toEqual(['e1']);
     expect(replaced.plans[0]?.droppedEdges[0]).toContain('类型不兼容');
   });

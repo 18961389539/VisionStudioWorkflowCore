@@ -115,7 +115,8 @@ public sealed class CriticalActionApprovalStore(IVisionStudioDbFactory dbFactory
         string id, string decidedBy, bool approve, string? note, CancellationToken ct = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.CriticalActionApprovals.FirstOrDefaultAsync(x => x.Id == id, ct)
+        // DbFactory 全局使用 NoTracking；裁决需要把状态写回，必须显式 AsTracking 才能持久化。
+        var entity = await db.CriticalActionApprovals.AsTracking().FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new ApiNotFoundException("The critical action approval was not found.");
         if (entity.Status != CriticalActionApprovalStatuses.Pending)
             throw new ApiConflictException($"Only pending approvals can be decided; current status is {entity.Status}.");

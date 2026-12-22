@@ -33,7 +33,10 @@ public sealed record CriticalActionApprovalRequired(
 public sealed class CriticalActionMiddleware(
     RequestDelegate next,
     CriticalActionApprovalStore approvals,
-    AuditEventStore audit)
+    AuditEventStore audit,
+    Microsoft.Extensions.Options.IOptions<SecurityOptions> securityOptions,
+    IHostEnvironment environment,
+    IConfiguration configuration)
 {
     public const string ConfirmHeader = "X-VS-Critical-Confirm";
     public const string ApprovalHeader = "X-VS-Approval-Id";
@@ -43,6 +46,22 @@ public sealed class CriticalActionMiddleware(
         var metadata = context.GetEndpoint()?.Metadata.GetMetadata<CriticalActionMetadata>();
         if (metadata is null || HttpMethods.IsGet(context.Request.Method) ||
             HttpMethods.IsHead(context.Request.Method) || HttpMethods.IsOptions(context.Request.Method))
+        {
+            await next(context);
+            return;
+        }
+        // Security:Enabled=false 是无认证的调试/测试姿态（每个请求都是隐式管理员，无法区分申请人与审批人，
+        // 也无法建立人类会话）。此时若继续要求回显短语或二人审批，所有写接口都会变成不可用；
+        // 该姿态的风险由启动边界 Security:AllowDisabledInProduction 显式确认，而不是逐请求闸门。
+        if (!securityOptions.Value.Enabled)
+        {
+            await next(context);
+            return;
+        }
+        // 仅非生产环境的测试宿主可显式关闭闸门：集成测试与 E2E 烟测关注具体业务端点而非
+        // 审批流程；审批流程本身由 CriticalActionGateTests 在真实闸门开启状态下覆盖。
+        if (!environment.IsProduction() &&
+            string.Equals(configuration["Security:TestingBypassCriticalActions"], "true", StringComparison.OrdinalIgnoreCase))
         {
             await next(context);
             return;

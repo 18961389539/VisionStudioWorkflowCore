@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Descriptions, Select, Space, Table, Tag, message } from 'antd';
 import type { TableColumnsType } from 'antd';
-import { apiFetch, readJsonResponse } from '../../services/apiClient';
-import { responseErrorMessage } from '../../services/apiErrors';
+import { apiFetch, apiJsonResult, readJsonResponse } from '../../services/apiClient';
 import { apiUrl, production } from '../../services/endpoints';
 import { useI18n } from '../../i18n/provider';
 import {
@@ -127,28 +126,27 @@ export function RecipeSwitchPanel({ snapshot, stationId, onSwitched }: {
     setBusy('switch');
     setError(undefined);
     try {
-      const response = await apiFetch(production.recipeSwitch, {
+      const result = await apiJsonResult<unknown>(production.recipeSwitch, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-VS-Critical-Confirm': selected,
         },
         body: JSON.stringify({ jobId: selected, stationId }),
+        errorLabel: text('换型失败', 'Recipe switch failed'),
       });
-      if (!response.ok) {
-        if (response.status === 409) {
-          const body: unknown = await response.json().catch(() => undefined);
+      if (!result.ok) {
+        if (result.status === 409) {
+          const body: unknown = result.raw;
           const candidate = typeof body === 'object' && body !== null && 'check' in body
             ? (body as { check?: unknown }).check : body;
           if (isRecipeSwitchCheck(candidate)) setCheck(candidate);
           throw new Error(text('依赖校验未通过，换型已拒绝。',
             'Dependency check failed; recipe switch rejected.'));
         }
-        throw new Error(await responseErrorMessage(response, text('换型失败', 'Recipe switch failed')));
+        throw new Error(result.message);
       }
-      const data: unknown = await readJsonResponse(response, {
-        errorLabel: text('换型失败', 'Recipe switch failed'),
-      });
+      const data: unknown = result.data;
       if (!isRecipeSwitchResult(data)) throw new Error(text('换型响应无效', 'Invalid switch response'));
       messageApi.success(text('换型完成，请确认设备后可启动生产。',
         'Recipe switched. Confirm equipment before starting.'));

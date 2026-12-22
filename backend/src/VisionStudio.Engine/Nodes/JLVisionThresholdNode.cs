@@ -93,8 +93,8 @@ public sealed class JLVisionThresholdNode : IVisionNodeExecutor
         var roi = PreprocessP1Diagnostics.ResolveRoi(context, node);
         var hasDomain = context.TryGetValue("domain", out var domainVal);
         var domainRegion = hasDomain ? domainVal.Require<VisionRegion>("domain") : null;
-        using var domainMask = BuildCombinedDomainMask(source.Mat.Size(), roi, domainRegion, cancellationToken);
-        var domainPixels = domainMask is null ? (long)source.Width * source.Height : (long)Cv2.CountNonZero(domainMask);
+        using var domainMask = JlVisionThresholdNodeAlgorithms.BuildCombinedDomainMask(source.Mat.Size(), roi, domainRegion, cancellationToken);
+        var domainPixels = domainMask is null ? (long)source.Width * source.Height : (long)JlVisionThresholdNodeAlgorithms.CountNonZero(domainMask);
         if (domainMask is not null && domainPixels <= 0)
             throw new InvalidOperationException("jlvision.threshold.emptyDomain: ROI/domain selects no pixels.");
 
@@ -107,7 +107,7 @@ public sealed class JLVisionThresholdNode : IVisionNodeExecutor
         {
             if (domainMask is not null)
             {
-                var domainVis = MaskToRegion(domainMask, cancellationToken);
+                var domainVis = JlVisionThresholdNodeAlgorithms.MaskToRegion(domainMask, cancellationToken);
                 nativeDomain = JLVisionRegions.ToNative(domainVis);
                 reducedPrimary = primaryFull.ReduceDomain(nativeDomain);
             }
@@ -135,22 +135,9 @@ public sealed class JLVisionThresholdNode : IVisionNodeExecutor
                 var max2 = CoordinateValidation.RequireFinite(node.GetDouble("max2", maxValue), "max2");
                 var min3 = CoordinateValidation.RequireFinite(node.GetDouble("min3", minValue), "min3");
                 var max3 = CoordinateValidation.RequireFinite(node.GetDouble("max3", maxValue), "max3");
-                using var bgr = new Mat();
-                var colorMat = source.Mat;
-                if (source.Mat.Channels() == 4)
-                {
-                    Cv2.CvtColor(source.Mat, bgr, ColorConversionCodes.BGRA2BGR);
-                    colorMat = bgr;
-                }
-                using var rangeMask = new Mat();
-                Cv2.InRange(colorMat, new Scalar(min1, min2, min3), new Scalar(max1, max2, max3), rangeMask);
-                if (domainMask is not null) Cv2.BitwiseAnd(rangeMask, domainMask, rangeMask);
-                if (invert)
-                {
-                    Cv2.BitwiseNot(rangeMask, rangeMask);
-                    if (domainMask is not null) Cv2.BitwiseAnd(rangeMask, domainMask, rangeMask);
-                }
-                output = MaskToRegion(rangeMask, cancellationToken);
+                using var rangeMask = JlVisionThresholdNodeAlgorithms.BuildColorRangeMask(
+                    source.Mat, min1, max1, min2, max2, min3, max3, domainMask, invert);
+                output = JlVisionThresholdNodeAlgorithms.MaskToRegion(rangeMask, cancellationToken);
             }
             else
             {
@@ -174,14 +161,9 @@ public sealed class JLVisionThresholdNode : IVisionNodeExecutor
                 output = JLVisionRegions.FromNative(region, source.Width, source.Height, cancellationToken);
                 if (invert || domainMask is not null)
                 {
-                    using var maskMat = RasterizeRegion(output, source.Width, source.Height);
-                    if (domainMask is not null) Cv2.BitwiseAnd(maskMat, domainMask, maskMat);
-                    if (invert)
-                    {
-                        Cv2.BitwiseNot(maskMat, maskMat);
-                        if (domainMask is not null) Cv2.BitwiseAnd(maskMat, domainMask, maskMat);
-                    }
-                    output = MaskToRegion(maskMat, cancellationToken);
+                    using var maskMat = JlVisionThresholdNodeAlgorithms.RasterizeRegion(output, source.Width, source.Height);
+                    JlVisionThresholdNodeAlgorithms.ApplyDomainAndInvertInPlace(maskMat, domainMask, invert);
+                    output = JlVisionThresholdNodeAlgorithms.MaskToRegion(maskMat, cancellationToken);
                 }
             }
 
@@ -191,9 +173,8 @@ public sealed class JLVisionThresholdNode : IVisionNodeExecutor
                     area += run.EndColumn - run.StartColumn + 1;
 
             var regionCount = output.Components.Count;
-            using var finalMask = RasterizeRegion(output, source.Width, source.Height);
-            using var labels = new Mat();
-            var ccTotal = area == 0 ? 1 : Cv2.ConnectedComponents(finalMask, labels, PixelConnectivity.Connectivity8);
+            using var finalMask = JlVisionThresholdNodeAlgorithms.RasterizeRegion(output, source.Width, source.Height);
+            var ccTotal = area == 0 ? 1 : JlVisionThresholdNodeAlgorithms.CountConnectedComponents8(finalMask);
             var connectedComponentCount = Math.Max(0, ccTotal - 1);
             var foregroundRatio = domainPixels > 0 ? (double)area / domainPixels : 0d;
 
@@ -204,15 +185,12 @@ public sealed class JLVisionThresholdNode : IVisionNodeExecutor
             string? crossPlatformDiffJson = null;
             if (compareWithOpenCv)
             {
-                using var ocvMask = BuildOpenCvReferenceMask(source.Mat, domainMask, key, minValue, maxValue, invert);
-                using var inter = new Mat();
-                using var uni = new Mat();
-                Cv2.BitwiseAnd(finalMask, ocvMask, inter);
-                Cv2.BitwiseOr(finalMask, ocvMask, uni);
-                var interCount = (long)Cv2.CountNonZero(inter);
-                var unionCount = (long)Cv2.CountNonZero(uni);
-                var ocvArea = (long)Cv2.CountNonZero(ocvMask);
-                var iou = unionCount == 0 ? 1.0 : (double)interCount / unionCount;
+                using var ocvMask = JlVisionThresholdNodeAlgorithms.BuildOpenCvReferenceMask(source.Mat, domainMask, key, minValue, maxValue, invert);
+                var comparison = JlVisionThresholdNodeAlgorithms.CompareMasks(finalMask, ocvMask);
+                var interCount = comparison.IntersectionPixels;
+                var unionCount = comparison.UnionPixels;
+                var ocvArea = comparison.OpenCvArea;
+                var iou = comparison.Iou;
                 crossPlatformIou = iou;
                 crossPlatformDiffJson = JsonSerializer.Serialize(new
                 {
@@ -303,94 +281,4 @@ public sealed class JLVisionThresholdNode : IVisionNodeExecutor
         }
     }
 
-    private static Mat? BuildCombinedDomainMask(Size canvas, VisionRoi? roi, VisionRegion? domain, CancellationToken cancellationToken)
-    {
-        if (roi is null && domain is null) return null;
-        Mat? mask = roi?.BuildMask(canvas, cancellationToken);
-        if (domain is null) return mask;
-        var domMask = RasterizeRegion(domain, canvas.Width, canvas.Height);
-        if (mask is null) return domMask;
-        Cv2.BitwiseAnd(mask, domMask, mask);
-        domMask.Dispose();
-        return mask;
-    }
-
-    private static Mat RasterizeRegion(VisionRegion region, int width, int height)
-    {
-        var mask = new Mat(height, width, MatType.CV_8UC1, Scalar.All(0));
-        var rows = mask.AsRows<byte>();
-        foreach (var comp in region.Components)
-            foreach (var run in comp.Runs)
-            {
-                if (run.Row < 0 || run.Row >= height) continue;
-                var c0 = Math.Max(0, run.StartColumn);
-                var c1 = Math.Min(width - 1, run.EndColumn);
-                var rowSpan = rows[run.Row];
-                for (var c = c0; c <= c1; c++) rowSpan[c] = 255;
-            }
-        return mask;
-    }
-
-    private static VisionRegion MaskToRegion(Mat mask, CancellationToken cancellationToken)
-    {
-        var components = new List<VisionRegionComponent>();
-        using var labels = new Mat();
-        var count = Cv2.ConnectedComponents(mask, labels, PixelConnectivity.Connectivity8);
-        if (count <= 1) return new VisionRegion(mask.Width, mask.Height, []);
-
-        var runsByLabel = new List<VisionRegionRun>[count];
-        for (var i = 1; i < count; i++) runsByLabel[i] = [];
-
-        var labelRows = labels.AsRows<int>();
-        for (var r = 0; r < mask.Rows; r++)
-        {
-            if ((r & 31) == 0) cancellationToken.ThrowIfCancellationRequested();
-            var row = labelRows[r];
-            var c = 0;
-            while (c < mask.Cols)
-            {
-                var lbl = row[c];
-                if (lbl <= 0) { c++; continue; }
-                var start = c;
-                while (c + 1 < mask.Cols && row[c + 1] == lbl) c++;
-                runsByLabel[lbl].Add(new VisionRegionRun(r, start, c));
-                c++;
-            }
-        }
-
-        for (var i = 1; i < count; i++)
-        {
-            var runs = runsByLabel[i];
-            if (runs.Count == 0) continue;
-            components.Add(new VisionRegionComponent(runs));
-        }
-        return new VisionRegion(mask.Width, mask.Height, components);
-    }
-
-    private static Mat BuildOpenCvReferenceMask(Mat source, Mat? domainMask, string opKey, double min, double max, bool invert)
-    {
-        using var gray = source.Channels() == 1 ? null : new Mat();
-        var g = source;
-        if (gray is not null)
-        {
-            Cv2.CvtColor(source, gray, source.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
-            g = gray;
-        }
-        var mask = new Mat();
-        if (opKey == "binThreshold")
-        {
-            Cv2.Threshold(g, mask, 0, 255, ThresholdTypes.Binary | ThresholdTypes.Otsu);
-        }
-        else
-        {
-            Cv2.InRange(g, Scalar.All(min), Scalar.All(max), mask);
-        }
-        if (domainMask is not null) Cv2.BitwiseAnd(mask, domainMask, mask);
-        if (invert)
-        {
-            Cv2.BitwiseNot(mask, mask);
-            if (domainMask is not null) Cv2.BitwiseAnd(mask, domainMask, mask);
-        }
-        return mask;
-    }
 }

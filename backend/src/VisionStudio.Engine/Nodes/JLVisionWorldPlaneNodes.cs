@@ -171,7 +171,7 @@ internal static class JLVisionWorldPlaneOperations
         outputs["image"] = AdvancedJl.Image(mapped);
         var mask = BuildValidMask(rowsMat, columnsMat, source.Width, source.Height, cancellationToken);
         outputs["validMask"] = VisionValue.Image(mask);
-        var validPixels = (long)OpenCvSharp.Cv2.CountNonZero(mask.Mat);
+        var validPixels = (long)RangeSegmentOps.CountNonZero(mask.Mat);
         var totalPixels = (long)mask.Width * mask.Height;
         var validRatio = totalPixels == 0 ? 0d : validPixels / (double)totalPixels;
         outputs["validPixelCount"] = VisionValue.Integer(validPixels);
@@ -243,7 +243,7 @@ internal static class JLVisionWorldPlaneOperations
     {
         var mask = BuildValidMask(rows, columns, sourceWidth, sourceHeight, cancellationToken);
         outputs["validMask"] = VisionValue.Image(mask);
-        var validPixels = (long)OpenCvSharp.Cv2.CountNonZero(mask.Mat);
+        var validPixels = (long)RangeSegmentOps.CountNonZero(mask.Mat);
         var totalPixels = (long)mask.Width * mask.Height;
         var validRatio = totalPixels == 0 ? 0d : validPixels / (double)totalPixels;
         outputs["validPixelCount"] = VisionValue.Integer(validPixels);
@@ -256,19 +256,9 @@ internal static class JLVisionWorldPlaneOperations
 
     private static VisionImage BuildValidMask(Mat rows, Mat columns, int sourceWidth, int sourceHeight, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        // InRange is a vectorized pass and rejects NaN (all comparisons false) and +/-Inf
-        // (outside the bounds), so a 100 MP map does not need per-pixel managed loops.
-        using var validRows = new Mat();
-        using var validColumns = new Mat();
-        OpenCvSharp.Cv2.InRange(rows, Scalar.All(0), Scalar.All(sourceHeight - 1), validRows);
-        cancellationToken.ThrowIfCancellationRequested();
-        OpenCvSharp.Cv2.InRange(columns, Scalar.All(0), Scalar.All(sourceWidth - 1), validColumns);
-        cancellationToken.ThrowIfCancellationRequested();
-        var mask = new Mat(rows.Rows, rows.Cols, MatType.CV_8UC1);
-        OpenCvSharp.Cv2.BitwiseAnd(validRows, validColumns, mask);
-        cancellationToken.ThrowIfCancellationRequested();
-        return VisionImage.Own(mask);
+        // 像素计算已迁到算法层：InRange 向量化过滤 NaN/±Inf 与越界坐标，再按位与合成掩膜。
+        return VisionImage.Own(JlVisionSurfaceNodeAlgorithms.BuildValidPlaneMask(
+            rows, columns, sourceWidth, sourceHeight, cancellationToken));
     }
 
     private static JlTuple CameraParameters(string json)

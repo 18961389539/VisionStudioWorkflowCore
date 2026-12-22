@@ -181,6 +181,50 @@ public sealed class DebugSessionsAndSideEffectTests
     }
 
     [Fact]
+    public async Task Session_BreakOnNg_HaltsAfterNgNode_AndContinueSkipsIt()
+    {
+        DecisionExecutor.Reset();
+        ProduceExecutor.Reset();
+        await using var provider = BuildProvider();
+        var sessions = provider.GetRequiredService<WorkflowDebugSessionService>();
+        var workflow = new WorkflowDefinition(
+            "ng-breakpoint",
+            "NG Breakpoint",
+            [
+                new NodeDefinition("ok", DecisionExecutor.NodeType, "ok", null, Decision("OK")),
+                new NodeDefinition("ng", DecisionExecutor.NodeType, "ng", null, Decision("NG")),
+                new NodeDefinition("tail", ProduceExecutor.NodeType, "tail", null, Param("increment", 1))
+            ],
+            [
+                new EdgeDefinition("c1", "ok", "next", "ng", "exec", "control"),
+                new EdgeDefinition("c2", "ng", "next", "tail", "exec", "control")
+            ]);
+
+        var (session, seg1) = await sessions.StartAsync(workflow,
+            new VisionRunOptions(DebugRunMode.Breakpoints, null, ["ok"], BreakOnNg: true));
+        Assert.True(seg1.Success, seg1.Error);
+        Assert.Equal("Breakpoint", seg1.DebugState);
+        Assert.Equal("ok", seg1.HaltNodeId);
+        Assert.Equal(0, DecisionExecutor.Count("ok"));
+
+        var seg2 = await sessions.ContinueAsync(session, default);
+        Assert.True(seg2.Success, seg2.Error);
+        Assert.Equal("Breakpoint", seg2.DebugState);
+        Assert.Equal("ng", seg2.HaltNodeId);
+        Assert.Contains("NG breakpoint", seg2.HaltReason);
+        Assert.Equal(1, DecisionExecutor.Count("ok"));
+        Assert.Equal(1, DecisionExecutor.Count("ng"));
+        Assert.Equal(0, ProduceExecutor.Count("tail"));
+
+        var seg3 = await sessions.ContinueAsync(session, default);
+        Assert.True(seg3.Success, seg3.Error);
+        Assert.Equal("Complete", seg3.DebugState);
+        Assert.Equal(1, DecisionExecutor.Count("ng"));
+        Assert.Equal(1, ProduceExecutor.Count("tail"));
+        session.Dispose();
+    }
+
+    [Fact]
     public async Task Session_RequiresBreakpointsMode()
     {
         await using var provider = BuildProvider();
@@ -228,6 +272,34 @@ public sealed class DebugSessionsAndSideEffectTests
         Assert.True(session.Disposed);
     }
 
+    private static Dictionary<string, System.Text.Json.JsonElement> Decision(string disposition)
+        => new() { ["disposition"] = System.Text.Json.JsonSerializer.SerializeToElement(disposition) };
+
+    private sealed class DecisionExecutor : IVisionNodeExecutor
+    {
+        public const string NodeType = "test.disposition";
+        public string Type => NodeType;
+        private static readonly ConcurrentQueue<(string Node, string Disposition)> Decisions = new();
+
+        public static void Reset() { while (Decisions.TryDequeue(out _)) { } }
+        public static int Count(string nodeId) => Decisions.Count(x => x.Node == nodeId);
+
+        public static NodeCatalogItem Catalog { get; } = new(
+            NodeType, "Disposition", "Test",
+            [new PortDescriptor("exec", VisionDataType.Control)],
+            [new PortDescriptor("next", VisionDataType.Control), new PortDescriptor("disposition", VisionDataType.String)],
+            [new ParameterDescriptor("disposition", "Disposition", "string", "OK")]);
+
+        public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+        {
+            var disposition = node.GetString("disposition", "OK");
+            Decisions.Enqueue((node.Id, disposition));
+            return ValueTask.FromResult(new NodeExecutorResult(
+                new Dictionary<string, VisionValue> { ["disposition"] = VisionValue.String(disposition) },
+                new Dictionary<string, object?> { ["disposition"] = disposition }));
+        }
+    }
+
     private static WorkflowDefinition EffectThenProduceWorkflow(string id)
     {
         var workflow = ProduceChain(id, ("compute", 5));
@@ -263,6 +335,7 @@ public sealed class DebugSessionsAndSideEffectTests
         registry.Register(ProduceExecutor.Catalog, new ProduceExecutor(), "test");
         registry.Register(EffectExecutor.Catalog, new EffectExecutor(), "test");
         registry.Register(BlockingExecutor.Catalog, new BlockingExecutor(), "test");
+        registry.Register(DecisionExecutor.Catalog, new DecisionExecutor(), "test");
         services.AddSingleton(registry);
         services.AddSingleton<WorkflowPlanCache>();
         services.AddSingleton<VisionNodeDispatcher>();

@@ -240,8 +240,7 @@ export function DualCameraExtrinsicsResults({ view }: { view: DualCameraSolveVie
       <div>
         <Typography.Title level={5}>{text('A→B 与 B→A 轴向和基线', 'A→B and B→A axes and baseline')}</Typography.Title>
         <Typography.Paragraph type="secondary">
-          {text(
-            `单位 ${view.axes.unit}。刚体基线长度在两个方向相同，轴向表示该基线在对应相机坐标系中的方向。`,
+          {text(`单位 ${view.axes.unit}。刚体基线长度在两个方向相同，轴向表示该基线在对应相机坐标系中的方向。`,
             `Unit ${view.axes.unit}. A rigid baseline has the same length in both directions; the axis is that baseline expressed in each camera frame.`)}
         </Typography.Paragraph>
         <Table
@@ -312,11 +311,9 @@ export function DualCameraExtrinsicsResults({ view }: { view: DualCameraSolveVie
 
       <div>
         <Typography.Title level={5}>{text('配对支撑', 'Pair support')}</Typography.Title>
-        {view.support.minoritySupported && <Alert type="warning" showIcon style={{ marginBottom: 8 }} title={text(
-          `当前解只由 ${view.support.supportingPairCount}/${view.support.fitPairCount} 对支撑。`,
+        {view.support.minoritySupported && <Alert type="warning" showIcon style={{ marginBottom: 8 }} title={text(`当前解只由 ${view.support.supportingPairCount}/${view.support.fitPairCount} 对支撑。`,
           `The current solution is supported by only ${view.support.supportingPairCount}/${view.support.fitPairCount} pairs.`)} />}
-        {minorityClusters.length > 0 && <Alert type="info" showIcon style={{ marginBottom: 8 }} title={text(
-          `另有 ${minorityClusters.length} 组只由少数配对支撑的解，见下方簇。`,
+        {minorityClusters.length > 0 && <Alert type="info" showIcon style={{ marginBottom: 8 }} title={text(`另有 ${minorityClusters.length} 组只由少数配对支撑的解，见下方簇。`,
           `${minorityClusters.length} additional solution cluster(s) are supported by only a few pairs.`)} />}
         <Table
           size="small"
@@ -405,8 +402,7 @@ export default function DualCameraExtrinsicsWizard({ canApplyToSelectedNode, onA
 
   return (
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-      <Alert type="info" showIcon title={text('双相机外参', 'Dual-camera extrinsics')} description={text(
-        '在配对列表核对时间差、帧号和共享板姿态。求解后同时看 A→B 与 B→A 的轴向和基线，用未参与拟合的同步板检查重投影和尺度，并对比剔除视图前后的基线与残差。',
+      <Alert type="info" showIcon title={text('双相机外参', 'Dual-camera extrinsics')} description={text('在配对列表核对时间差、帧号和共享板姿态。求解后同时看 A→B 与 B→A 的轴向和基线，用未参与拟合的同步板检查重投影和尺度，并对比剔除视图前后的基线与残差。',
         'Check time delta, frame numbers and the shared board pose in the pair list. After solving, read both A→B and B→A axes and baselines, check held-out boards, and compare baseline and residuals before and after excluding views.')} />
       <Input.TextArea rows={8} value={pairsJson} onChange={event => setPairsJson(event.target.value)} />
       <Space wrap>

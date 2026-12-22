@@ -79,13 +79,20 @@ class AuditContext:
 
     def read_engine_source(self, name: str) -> str:
         direct = self._engine_root / f"{name}.cs"
+        files: list[pathlib.Path] = []
         if direct.is_file():
-            return direct.read_text(encoding="utf-8")
-        matches = sorted(self._engine_root.rglob(f"{name}.cs"))
-        if not matches:
-            self.fail(f"Required Engine source missing: {name}.cs")
-            return ""
-        return "\n".join(p.read_text(encoding="utf-8") for p in matches)
+            files.append(direct)
+        # 同目录的 partial 拆分文件（<name>.Part*.cs）也必须参与契约扫描，避免拆文件后漏检。
+        for path in sorted(self._engine_root.rglob(f"{name}.*.cs")):
+            if path.is_file() and path not in files and not any(part in ("bin", "obj") for part in path.parts):
+                files.append(path)
+        if not files:
+            matches = sorted(self._engine_root.rglob(f"{name}.cs"))
+            if not matches:
+                self.fail(f"Required Engine source missing: {name}.cs")
+                return ""
+            files = matches
+        return "\n".join(p.read_text(encoding="utf-8") for p in files)
 
     def doc_present(self, rel: str) -> bool:
         if (self.root / rel).is_file():

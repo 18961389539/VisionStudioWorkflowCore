@@ -74,7 +74,7 @@ public sealed class FeatureCornerNode : IVisionNodeExecutor
         var source = context.RequireImage("image");
         var roi = node.GetRoi();
         using var analysis = FeatureDetectorHelpers.Prepare(source, roi, Type);
-        if (Cv2.CountNonZero(analysis) == 0 && roi is not null)
+        if (RangeSegmentOps.CountNonZero(analysis) == 0 && roi is not null)
         {
             var emptyDiag = CoordinateValidation.Diagnostics(Type, ("found", false), ("errorCode", "emptyRoi"), ("roi", roi.Type.ToString()));
             return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
@@ -84,11 +84,11 @@ public sealed class FeatureCornerNode : IVisionNodeExecutor
                 ["diagnostics"] = VisionValue.String(emptyDiag)
             }, new Dictionary<string, object?> { ["found"] = false, ["errorCode"] = "emptyRoi", ["diagnostics"] = emptyDiag }));
         }
-        Cv2.MeanStdDev(analysis, out var meanGray, out var stdGray);
-        var lowContrast = stdGray.Val0 < 1e-6;
+        var (meanGrayValue, stdGrayValue) = FeatureDetectionAlgorithms.GrayMeanStdDev(analysis);
+        var lowContrast = stdGrayValue < 1e-6;
         if (lowContrast)
         {
-            var contrastDiag = CoordinateValidation.Diagnostics(Type, ("found", false), ("errorCode", "insufficientContrast"), ("mean", meanGray.Val0), ("std", stdGray.Val0));
+            var contrastDiag = CoordinateValidation.Diagnostics(Type, ("found", false), ("errorCode", "insufficientContrast"), ("mean", meanGrayValue), ("std", stdGrayValue));
             return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
             {
                 ["image"] = VisionValue.Image(source), ["points"] = VisionValue.PointList([]), ["count"] = VisionValue.Integer(0),
@@ -200,7 +200,7 @@ public sealed class FeatureEllipseNode : IVisionNodeExecutor
         var source = context.RequireImage("image");
         var roi = node.GetRoi();
         using var analysis = FeatureDetectorHelpers.Prepare(source, roi, Type);
-        var emptyRoi = roi is not null && Cv2.CountNonZero(analysis) == 0;
+        var emptyRoi = roi is not null && RangeSegmentOps.CountNonZero(analysis) == 0;
         var detected = FeatureDetectionAlgorithms.Ellipses(analysis, cannyLow, cannyHigh, minPoints, minArea, maxArea,
             minAspect, maxAspect, minCoverage, maxRms, maxEllipses, cancellationToken);
         var ordered = detected.Ordered;

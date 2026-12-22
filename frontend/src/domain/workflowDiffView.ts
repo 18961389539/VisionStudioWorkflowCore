@@ -1,4 +1,7 @@
-import type { WorkflowDiff } from './workflowDiff';
+import { getInitialLang } from '../i18n';
+import type { DiffEdge, EdgeField, ParameterChange, WorkflowDiff } from './workflowDiff';
+
+const text = (zh: string, en: string) => (getInitialLang() === 'en' ? en : zh);
 
 /** 版本对比视图模型：把 diffWorkflows 的引擎结果转成 UI 可直接渲染的行。 */
 
@@ -8,12 +11,29 @@ export interface NodeDiffRow {
   typeChanged: boolean;
   parameterKeys: string[];
   attributeKeys: string[];
+  parameterChanges: ParameterChange[];
+  attributeChanges: ParameterChange[];
 }
 
 export interface EdgeDiffRow {
   key: string;
   change: string;
   fields: string[];
+  fieldChanges: { field: EdgeField; before: unknown; after: unknown }[];
+  before?: DiffEdge;
+  after?: DiffEdge;
+}
+
+export function formatDiffValue(value: unknown): string {
+  if (value === undefined) return '—';
+  if (typeof value === 'string') return value.length > 48 ? `${value.slice(0, 45)}…` : value;
+  if (typeof value === 'number' || typeof value === 'boolean' || value === null) return String(value);
+  try {
+    const serialized = JSON.stringify(value);
+    return serialized.length > 48 ? `${serialized.slice(0, 45)}…` : serialized;
+  } catch {
+    return String(value);
+  }
 }
 
 export interface WorkflowDiffCounts {
@@ -44,18 +64,26 @@ export function buildWorkflowDiffView(diff: WorkflowDiff): WorkflowDiffView {
       typeChanged: node.typeChanged,
       parameterKeys: (node.parameterChanges ?? []).map((change) => change.key),
       attributeKeys: (node.attributeChanges ?? []).map((change) => change.key),
+      parameterChanges: node.parameterChanges ?? [],
+      attributeChanges: node.attributeChanges ?? [],
     }));
 
   const edges: EdgeDiffRow[] = diff.edges.map((edge) => ({
     key: edge.key,
     change: edge.change,
     fields: edge.changedFields ?? [],
+    fieldChanges: (edge.changedFields ?? []).map((field) => ({
+      field, before: edge.before?.[field], after: edge.after?.[field],
+    })),
+    before: edge.before,
+    after: edge.after,
   }));
 
   const counts = diff.summary;
   const hasChanges =
     counts.added + counts.removed + counts.changed + counts.edgeAdded + counts.edgeRemoved + counts.edgeChanged > 0;
-  const summary = `节点 +${counts.added}/-${counts.removed}/~${counts.changed}，连线 +${counts.edgeAdded}/-${counts.edgeRemoved}/~${counts.edgeChanged}`;
+  const summary = text(`节点 +${counts.added}/-${counts.removed}/~${counts.changed}，连线 +${counts.edgeAdded}/-${counts.edgeRemoved}/~${counts.edgeChanged}`,
+    `Nodes +${counts.added}/-${counts.removed}/~${counts.changed}, edges +${counts.edgeAdded}/-${counts.edgeRemoved}/~${counts.edgeChanged}`);
 
   return { hasChanges, summary, nodes, edges, counts };
 }

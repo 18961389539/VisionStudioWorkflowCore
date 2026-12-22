@@ -175,8 +175,8 @@ public sealed class EdgeDefectNode : IVisionNodeExecutor
     private static Options ReadOptions(NodeDefinition node)
     {
         var mode = Normalize(node.GetString("referenceMode", "nominal"), "nominal",
-            ["nominal", "goldenimage", "fittedgeometry", "previousframe", "cad"],
-            "defect.edgeDefect referenceMode must be nominal, goldenImage, fittedGeometry, previousFrame or cad.");
+            ["nominal", "goldenimage", "fittedgeometry", "previousframe", "cad", "polyline"],
+            "defect.edgeDefect referenceMode must be nominal, polyline, goldenImage, fittedGeometry, previousFrame or cad.");
         mode = mode switch
         {
             "goldenimage" => "goldenImage",

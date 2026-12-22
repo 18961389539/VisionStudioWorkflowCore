@@ -10,7 +10,10 @@ from .context import AuditContext
 # 388 = 382 + 节点兼容性与升级前检查 6 端点（catalog/contracts*, upgrade/preflight, upgrade/reports*, workflows/migrate-contracts）。
 # 391 = 388 + 插件程序集 SHA-256 白名单 3 端点（GET/POST/DELETE /api/plugin-assembly-allowlist）。
 # 393 = 391 + 升级兼容性附加 2 端点。
-EXPECTED_ROUTE_COUNT = 393
+# 421 = 393 + AI 视觉调试助手（/api/ai/*）、计量分析（/api/metrology/*）与生产运维控制台（/api/production/*）
+#       28 个端点（e054d21 批次；Endpoints 模块内无重复路由，由下方去重断言锁定）。
+# 444 = 421 + 工位握手同步与结果发布（StationHandshakeEndpoints）等 16 个生产/工位端点。
+EXPECTED_ROUTE_COUNT = 445
 
 
 def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
@@ -155,10 +158,19 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     auth_handler = ctx.read_safe("backend/src/VisionStudio.Api/Security/VisionStudioAuthenticationHandler.cs")
     audit_source = ctx.read_safe("backend/src/VisionStudio.Api/Security/Audit.cs")
     security_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/SecurityEndpoints.cs")
+    security_capabilities = ctx.read_safe("backend/src/VisionStudio.Api/Security/SecurityCapabilities.cs")
     ctx.read_safe("frontend/src/services/security.tsx")
-    for token in ["SecurityRoles.Operator", "SecurityRoles.Engineer", "SecurityRoles.Administrator", "SetFallbackPolicy", "AddAuthentication", "AddRateLimiter", "RateLimitPartition.GetFixedWindowLimiter"]:
+    for token in ["SetFallbackPolicy", "AddAuthentication", "AddRateLimiter", "RateLimitPartition.GetFixedWindowLimiter"]:
         if token not in host_registration:
             ctx.fail(f"V0.24 security registration missing: {token}")
+    # 2026-12-18 起角色→能力映射集中在 SecurityCapabilities，注册处不再直接罗列角色名；
+    # 角色仍必须出现在唯一映射表里，且授权策略仍须在宿主注册处显式接线。
+    for token in ["SecurityRoles.Operator", "SecurityRoles.Engineer", "SecurityRoles.Administrator"]:
+        if token not in security_capabilities:
+            ctx.fail(f"V0.24 security registration missing: {token}")
+    for policy in ["SecurityPolicies.Operator", "SecurityPolicies.Engineer", "SecurityPolicies.Administrator"]:
+        if policy not in host_registration:
+            ctx.fail(f"V0.24 security registration missing: {policy}")
 
     schema_migration_source = ctx.read_family("backend/src/VisionStudio.Api/Storage/Migrations/SchemaMigrations*.cs")
     current_schema_match = re.search(r"CurrentVersion\s*=\s*(\d+)", schema_migration_source)

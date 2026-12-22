@@ -34,6 +34,9 @@ type Props = {
   setSearchOpen: (value: boolean) => void;
   searchMatches: { id: string; label: string }[];
   focusNode: (id: string) => void;
+  heatmapAvailable: boolean;
+  showHeatmap: boolean;
+  onToggleHeatmap: () => void;
   canvasLocked?: boolean;
   onReplaceNodes?: () => void;
   undoEntries?: string[];
@@ -126,6 +129,9 @@ function CanvasEditingToolbar(props: Props) {
       <Button size="small" type={props.imagePreviewOpen && !props.focusMode ? 'primary' : 'default'}
         aria-pressed={props.imagePreviewOpen && !props.focusMode}
         onClick={() => { if (props.focusMode) props.exitFocusMode(true); props.setImagePreviewOpen((open) => props.focusMode || !open); }}>{text('图像预览', 'Preview')}</Button>
+      <Button size="small" type={props.showHeatmap ? 'primary' : 'default'} aria-pressed={props.showHeatmap} disabled={!props.heatmapAvailable}
+        title={props.heatmapAvailable ? text('按本轮节点耗时占比着色，快速定位最慢节点/性能瓶颈', 'Color nodes by duration share to locate the slowest nodes') : text('先运行流程生成节点耗时数据', 'Run the workflow first to collect node duration data')}
+        onClick={props.onToggleHeatmap}>{text('耗时热力图', 'Duration heatmap')}</Button>
       <Button size="small" disabled={props.anyBusy} title={text('添加只保存在本机画布中的流程说明', 'Add a canvas-only note')} onClick={props.addCanvasNote}>{text('便签', 'Note')}</Button>
       <Button size="small" disabled={props.anyBusy || props.groupableSelectionCount === 0}
         title={text('将选中的未分组节点收纳为可移动的画布分组', 'Group selected ungrouped nodes on the canvas')}
