@@ -126,9 +126,14 @@ public sealed partial class TraceabilityStore
         // 处置态统一大写（2026-12-01）：值域是 OK/NG/REVIEW/ERROR/PENDING（展示也全大写，不影响文案），
         // 但脚本可以通过 qualityDisposition 给出任意大小写。此前库内混存大小写，查询只能对列套
         // UPPER() 比较，导致 ix_run_traces_disposition_started 完全用不上。
-        var disposition = (result.Success
-            ? (result.QualityDisposition ?? (context.Source == "Debug" ? "REVIEW" : "OK"))
-            : "ERROR").ToUpperInvariant();
+        var resolvedDisposition = context.Source == "Debug" && string.IsNullOrWhiteSpace(result.QualityDisposition) && result.Success
+            ? VisionStudio.Abstractions.QualityDisposition.Review
+            : VisionStudio.Abstractions.QualityDispositions.Resolve(
+                result.Success,
+                result.QualityDisposition,
+                result.ErrorCode,
+                string.Equals(result.DebugState, "Cancelled", StringComparison.OrdinalIgnoreCase));
+        var disposition = VisionStudio.Abstractions.QualityDispositions.ToWireString(resolvedDisposition);
         var executionStatus = result.Success
             ? "Complete"
             : result.ErrorCode == VisionRunErrorCodes.Cancelled ? "Cancelled" : "Failed";
@@ -142,7 +147,8 @@ public sealed partial class TraceabilityStore
             result.RunId, startedAt, context.Source, context.JobId, context.JobVersion,
             workflow.Id, workflow.Name, context.WorkflowHash, context.DependencyManifestHash,
             executionStatus, disposition, result.TotalDurationMs, nodeReports.Count,
-            result.Overlays.Count, false, false, null, result.Error, context.Note, nodeReports, result.ErrorCode);
+            result.Overlays.Count, false, false, null, result.Error, context.Note, nodeReports, result.ErrorCode,
+            InitialDisposition: disposition);
 
         var nodesJson = JsonSerializer.Serialize(nodeReports, _json);
         var embeddedWorkflow = string.IsNullOrWhiteSpace(record.JobId) || record.JobVersion is null
@@ -169,6 +175,7 @@ public sealed partial class TraceabilityStore
                         .SetProperty(x => x.DependencyManifestHash, record.DependencyManifestHash)
                         .SetProperty(x => x.ExecutionStatus, record.ExecutionStatus)
                         .SetProperty(x => x.Disposition, record.Disposition)
+                        .SetProperty(x => x.InitialDisposition, record.InitialDisposition ?? record.Disposition)
                         .SetProperty(x => x.TotalDurationMs, record.TotalDurationMs)
                         .SetProperty(x => x.NodeCount, record.NodeCount)
                         .SetProperty(x => x.OverlayCount, record.OverlayCount)
@@ -194,6 +201,7 @@ public sealed partial class TraceabilityStore
                     DependencyManifestHash = record.DependencyManifestHash,
                     ExecutionStatus = record.ExecutionStatus,
                     Disposition = record.Disposition,
+                    InitialDisposition = record.InitialDisposition ?? record.Disposition,
                     TotalDurationMs = record.TotalDurationMs,
                     NodeCount = record.NodeCount,
                     OverlayCount = record.OverlayCount,
@@ -421,23 +429,44 @@ public sealed partial class TraceabilityStore
         return entity is null ? null : ToRecord(entity);
     }
 
-    public async Task<RunTraceRecord> UpdateDispositionAsync(string runId, UpdateDispositionRequest request, CancellationToken ct)
+    public async Task<RunTraceRecord> UpdateDispositionAsync(
+        string runId, UpdateDispositionRequest request, CancellationToken ct, string? actor = null)
     {
-        var allowed = new HashSet<string>(["OK", "NG", "REVIEW", "ERROR"], StringComparer.OrdinalIgnoreCase);
-        if (!allowed.Contains(request.Disposition)) throw new ApiValidationException("Disposition must be OK, NG, REVIEW or ERROR.");
-        var nextDisposition = request.Disposition.ToUpperInvariant();
+        var parsed = VisionStudio.Abstractions.QualityDispositions.Parse(request.Disposition);
+        var isExplicitUnknown = string.Equals(request.Disposition?.Trim(), "UNKNOWN", StringComparison.OrdinalIgnoreCase);
+        if (parsed == VisionStudio.Abstractions.QualityDisposition.Unknown && !isExplicitUnknown)
+            throw new ApiValidationException("Disposition must be OK, NG, REVIEW, ERROR, SKIPPED, CANCELLED or UNKNOWN.");
+        var nextDisposition = VisionStudio.Abstractions.QualityDispositions.ToWireString(parsed);
+        var now = DateTimeOffset.UtcNow;
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         await using var transaction = await _dbFactory.BeginImmediateTransactionAsync(db, ct);
-        var previous = await db.RunTraces
+        var existing = await db.RunTraces
             .Where(x => x.RunId == runId)
-            .Select(x => x.Disposition)
+            .Select(x => new { x.Disposition, x.InitialDisposition, x.ReviewHistoryJson })
             .FirstOrDefaultAsync(ct);
-        if (previous is null) throw new ApiNotFoundException($"Trace '{runId}' was not found.");
+        if (existing is null) throw new ApiNotFoundException($"Trace '{runId}' was not found.");
+
+        var previous = existing.Disposition;
+        var initialDisposition = string.IsNullOrWhiteSpace(existing.InitialDisposition)
+            ? previous
+            : existing.InitialDisposition;
+        var history = string.IsNullOrWhiteSpace(existing.ReviewHistoryJson)
+            ? new List<TraceReviewEntry>()
+            : (JsonSerializer.Deserialize<List<TraceReviewEntry>>(existing.ReviewHistoryJson, _json) ?? []);
+        history.Add(new TraceReviewEntry(previous, nextDisposition, now, actor, request.Note));
+        var nextHistoryJson = JsonSerializer.Serialize(history, _json);
+
         var affected = await db.RunTraces
             .Where(x => x.RunId == runId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.Disposition, nextDisposition)
+                .SetProperty(x => x.InitialDisposition, initialDisposition)
+                .SetProperty(x => x.ReviewedDisposition, nextDisposition)
+                .SetProperty(x => x.ReviewedAt, now)
+                .SetProperty(x => x.ReviewedBy, actor)
+                .SetProperty(x => x.ReviewNote, request.Note)
+                .SetProperty(x => x.ReviewHistoryJson, nextHistoryJson)
                 .SetProperty(x => x.Note, request.Note), ct);
         if (affected == 0) throw new ApiNotFoundException($"Trace '{runId}' was not found.");
         await transaction.CommitAsync(ct);

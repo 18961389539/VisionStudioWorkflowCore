@@ -65,8 +65,10 @@ export function OverlayShape({ overlay, scale }: { overlay: VisionOverlay; scale
         <Line points={[x, y - arm, x, y + arm]} stroke={stroke} strokeWidth={strokeWidth} />
       </Group>;
     }
-    case 'Line':
-      return <Line listening={false} points={[x, y, overlay.x2 ?? x, overlay.y2 ?? y]} stroke={stroke} strokeWidth={strokeWidth} />;
+    case 'Line': {
+      const dash = overlay.id.includes('ambiguous') || overlay.label?.includes('ambiguous') ? [6 / scale, 4 / scale] : undefined;
+      return <Line listening={false} points={[x, y, overlay.x2 ?? x, overlay.y2 ?? y]} stroke={stroke} strokeWidth={strokeWidth} dash={dash} />;
+    }
     case 'Circle':
       return <Circle listening={false} x={x} y={y} radius={overlay.radius ?? 0} stroke={stroke} strokeWidth={strokeWidth} fill={overlay.fill ?? undefined} />;
     case 'Rectangle':

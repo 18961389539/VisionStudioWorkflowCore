@@ -9,6 +9,7 @@
   <Project Path="src/VisionStudio.Algorithms.Ocr/VisionStudio.Algorithms.Ocr.csproj" />
   <Project Path="src/VisionStudio.Algorithms.ThreeD/VisionStudio.Algorithms.ThreeD.csproj" />
   <Project Path="src/VisionStudio.Engine/VisionStudio.Engine.csproj" />
+  <Project Path="src/VisionStudio.AI.RootCause/VisionStudio.AI.RootCause.csproj" />
   <Project Path="src/VisionStudio.Scripting/VisionStudio.Scripting.csproj" />
   <Project Path="src/VisionStudio.Camera.Basler/VisionStudio.Camera.Basler.csproj" />
   <Project Path="src/VisionStudio.Camera.Hikrobot/VisionStudio.Camera.Hikrobot.csproj" />

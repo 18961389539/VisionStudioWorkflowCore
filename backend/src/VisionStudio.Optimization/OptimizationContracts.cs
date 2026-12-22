@@ -10,6 +10,33 @@ public enum OptimizationObjective
 }
 
 /// <summary>
+/// AI 优化评估时对 REVIEW（待人工复核）样本的处置策略，并在报告中显式说明。
+/// </summary>
+public enum ReviewDispositionPolicy
+{
+    /// <summary>将 REVIEW 视作 NG（保守防漏检策略）。</summary>
+    TreatAsNg,
+    /// <summary>将 REVIEW 视作 OK（宽松放行策略，仅在人工复核可兜底时使用）。</summary>
+    TreatAsOk,
+    /// <summary>将 REVIEW 单独统计为待复核，不计入 OK/NG 已判定混淆矩阵。</summary>
+    ExcludeFromJudged,
+    /// <summary>将 REVIEW 视作未通过（预期 NG 计漏检、预期 OK 计误检）。</summary>
+    TreatAsFailure
+}
+
+public static class ReviewDispositionPolicyExtensions
+{
+    public static string Describe(this ReviewDispositionPolicy policy) => policy switch
+    {
+        ReviewDispositionPolicy.TreatAsNg => "TreatAsNg（将 REVIEW 归为 NG 进行保守评估）",
+        ReviewDispositionPolicy.TreatAsOk => "TreatAsOk（将 REVIEW 归为 OK 进行宽松评估）",
+        ReviewDispositionPolicy.ExcludeFromJudged => "ExcludeFromJudged（将 REVIEW 单独统计为待复核，不计入 OK/NG 混淆矩阵）",
+        ReviewDispositionPolicy.TreatAsFailure => "TreatAsFailure（将 REVIEW 视为未命中，按预期标签计入漏检或误检）",
+        _ => policy.ToString()
+    };
+}
+
+/// <summary>
 /// 候选方案证据状态（2026-12-22 P0 参数优化可信度）：
 /// 只有 <see cref="Valid"/> 的候选才可以成为推荐方案；缺失/不足/无效证据必须显式降级并说明原因。
 /// </summary>
@@ -25,6 +52,55 @@ public enum EvaluationEvidenceStatus
     Valid
 }
 
+/// <summary>多标签缺陷标注：支持同一样本包含多种缺陷、严重度、区域与关键缺陷标记。</summary>
+public sealed record DefectAnnotation(
+    string DefectType,
+    string Severity = "Major",
+    string? RegionId = null,
+    bool Critical = false);
+
+/// <summary>单种缺陷类型的独立召回率统计。</summary>
+public sealed record DefectRecallMetric(
+    string DefectType,
+    int ExpectedCount,
+    int DetectedCount,
+    double Recall,
+    bool Critical,
+    double? MinRequiredRecall = null,
+    bool Passed = true);
+
+/// <summary>按尺寸/位置/角度等维度分段统计的测量误差。</summary>
+public sealed record SegmentedMeasurementError(
+    string Dimension,
+    string Bucket,
+    int SampleCount,
+    double MeanBias,
+    double Mae,
+    double Rmse,
+    double MaxAbsoluteError);
+
+/// <summary>
+/// 统一测量评估指标：
+/// 区分同一工件重复采集重复性（RepeatabilityStdDev）、测量偏差（MeanBias）、
+/// 平均绝对误差（MAE）、均方根误差（RMSE）、最大/P95 绝对误差、分段误差与单位/坐标系一致性。
+/// </summary>
+public sealed record MeasurementEvaluationSummary(
+    string? Unit,
+    string? CoordinateFrame,
+    bool UnitConsistent,
+    bool CoordinateFrameConsistent,
+    string? ConsistencyIssue,
+    double? RepeatabilityStdDev,
+    double? MeanBias,
+    double? Mae,
+    double? Rmse,
+    double? MaxAbsoluteError,
+    double? P95AbsoluteError,
+    int RepeatGroupCount,
+    int ErrorSampleCount,
+    IReadOnlyList<SegmentedMeasurementError> SizeBucketErrors,
+    IReadOnlyList<SegmentedMeasurementError> PositionBucketErrors,
+    IReadOnlyList<SegmentedMeasurementError> AngleBucketErrors);
 /// <summary>一个参数的搜索范围（含当前值，用于把现状纳入候选）。</summary>
 public sealed record ParameterRange(
     string Parameter,
@@ -78,10 +154,24 @@ public sealed record OptimizationTrial(
     int? PositiveSamples = null,
     /// <summary>显式负样本数；提供时必须等于 TrueNegatives + FalsePositives。</summary>
     int? NegativeSamples = null,
-    /// <summary>验证集样本总数；提供时必须等于正样本 + 负样本。</summary>
+    /// <summary>验证集样本总数；提供时必须等于正样本 + 负样本（ExcludeFromJudged 模式下加上未计入的 REVIEW 样本数）。</summary>
     int? ValidationSampleCount = null,
     /// <summary>执行异常（超时/节点失败等）次数；异常按期望标签保守计入漏检或误检，同时在此单独披露。</summary>
-    int ExecutionErrors = 0);
+    int ExecutionErrors = 0,
+    /// <summary>判定为 REVIEW（待人工复核）的样本数。</summary>
+    int ReviewCount = 0,
+    /// <summary>判定为 UNKNOWN（未知）的样本数。</summary>
+    int UnknownCount = 0,
+    /// <summary>判定为 SKIPPED 的样本数。</summary>
+    int SkippedCount = 0,
+    /// <summary>判定为 CANCELLED 的样本数。</summary>
+    int CancelledCount = 0,
+    /// <summary>本次评估使用的 REVIEW 处置策略。</summary>
+    ReviewDispositionPolicy ReviewPolicy = ReviewDispositionPolicy.TreatAsNg,
+    /// <summary>每种缺陷类型的独立召回率明细。</summary>
+    IReadOnlyList<DefectRecallMetric>? DefectRecalls = null,
+    /// <summary>重构后的测量统计（重复性、偏差、MAE、RMSE、分段误差与单位/坐标系一致性）。</summary>
+    MeasurementEvaluationSummary? Measurement = null);
 
 public sealed record OptimizationRankEntry(
     int Rank,

@@ -7,7 +7,9 @@ public enum OptimizationSessionStatus
     Pending,
     Running,
     AwaitingApproval,
+    Adopting,
     Adopted,
+    RecoveryRequired,
     Rejected,
     NoUsableCandidate,
     Failed
@@ -27,7 +29,23 @@ public sealed record OptimizationSessionRequest(
     /// <summary>候选参数将被写回的基线工作流 JSON 快照（不透明字符串，用于采用方案时生成新版本）。</summary>
     string? WorkflowJson = null,
     /// <summary>可选：由服务预先分配的会话 ID。</summary>
-    string? SessionId = null);
+    string? SessionId = null,
+    /// <summary>AI 优化评估时对 REVIEW 样本的处置策略，默认 TreatAsNg，并在报告中显式说明。</summary>
+    ReviewDispositionPolicy ReviewPolicy = ReviewDispositionPolicy.TreatAsNg,
+    /// <summary>优化启动时绑定的配方 ID（可选）。</summary>
+    string? BaseJobId = null,
+    /// <summary>优化启动时对应的配方版本号（可选）。</summary>
+    int? BaseJobVersion = null,
+    /// <summary>优化启动时基线工作流内容哈希。</summary>
+    string? BaseWorkflowHash = null,
+    /// <summary>数据集防泄漏分组拆分策略。</summary>
+    DatasetSplitStrategy SplitStrategy = DatasetSplitStrategy.ByProductSerialNumber,
+    /// <summary>确定性拆分随机种子。</summary>
+    string SplitSeed = "optimization-holdout-v1",
+    /// <summary>关键缺陷最低召回率要求（0..1，未配置且缺陷标记为 Critical 时默认 1.0）。</summary>
+    double? MinCriticalDefectRecall = null,
+    /// <summary>按缺陷类型配置的最低召回率要求（0..1）。</summary>
+    IReadOnlyDictionary<string, double>? MinDefectRecallByType = null);
 
 public sealed record OptimizationMetricsSnapshot(
     string? CandidateId,
@@ -47,7 +65,11 @@ public sealed record OptimizationMetricsSnapshot(
     double? ValidationAccuracy,
     int ExpectedDefectTypes,
     int CoveredDefectTypes,
-    EvaluationEvidenceStatus EvidenceStatus)
+    EvaluationEvidenceStatus EvidenceStatus,
+    int ReviewCount = 0,
+    double? PendingReviewRate = null,
+    ReviewDispositionPolicy ReviewPolicy = ReviewDispositionPolicy.TreatAsNg,
+    MeasurementEvaluationSummary? Measurement = null)
 {
     public static OptimizationMetricsSnapshot FromTrial(string? candidateId, OptimizationTrial? trial, EvaluationEvidenceStatus status)
     {
@@ -56,6 +78,7 @@ public sealed record OptimizationMetricsSnapshot(
         var positive = (long)trial.TruePositives + trial.FalseNegatives;
         var negative = (long)trial.TrueNegatives + trial.FalsePositives;
         var total = positive + negative;
+        var sampleDenominator = trial.ValidationSampleCount is > 0 ? trial.ValidationSampleCount.Value : total;
         return new OptimizationMetricsSnapshot(
             candidateId,
             SampleCount: (int)Math.Min(int.MaxValue, total),
@@ -74,7 +97,11 @@ public sealed record OptimizationMetricsSnapshot(
             ValidationAccuracy: total > 0 ? (double)(trial.TruePositives + trial.TrueNegatives) / total : null,
             ExpectedDefectTypes: trial.ExpectedDefectTypes,
             CoveredDefectTypes: trial.CoveredDefectTypes,
-            status);
+            status,
+            ReviewCount: trial.ReviewCount,
+            PendingReviewRate: sampleDenominator > 0 ? (double)trial.ReviewCount / sampleDenominator : null,
+            ReviewPolicy: trial.ReviewPolicy,
+            Measurement: trial.Measurement);
     }
 }
 
@@ -116,7 +143,12 @@ public sealed record OptimizationReport(
     IReadOnlyList<OptimizationFailedSample> BaselineFailedSamples,
     IReadOnlyList<OptimizationCandidateReport> Candidates,
     string Summary,
-    DateTimeOffset GeneratedAt);
+    DateTimeOffset GeneratedAt,
+    ReviewDispositionPolicy ReviewPolicy = ReviewDispositionPolicy.TreatAsNg,
+    string? ReviewPolicyDescription = null,
+    HoldoutValidationResult? FinalAcceptance = null,
+    DatasetSplitStrategy SplitStrategy = DatasetSplitStrategy.ByProductSerialNumber,
+    string? SplitSummary = null);
 
 public sealed record OptimizationSession(
     string SessionId,
@@ -128,7 +160,11 @@ public sealed record OptimizationSession(
     DateTimeOffset UpdatedAt,
     string? DecidedBy = null,
     DateTimeOffset? DecidedAt = null,
-    string? DecisionNote = null);
+    string? DecisionNote = null,
+    string? AdoptedCandidateId = null,
+    string? AdoptedJobId = null,
+    int? AdoptedJobVersion = null,
+    string? AdoptionIdempotencyKey = null);
 
 /// <summary>优化前后对比表构建（固定口径，UI 与报告共用）。</summary>
 public static class OptimizationBeforeAfter

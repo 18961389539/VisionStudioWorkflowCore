@@ -118,17 +118,21 @@ internal static class SubpixelEdgeCore
         double Strength,
         double FitError,
         int SampleCount,
-        string Reason)
+        string Reason,
+        string Model = "none")
     {
         public static EdgeResult NotFound(string reason) => new(false, 0, 0, 0, 0, reason);
     }
 
     public static EdgeResult FindEdge(double[] profile, double spacing, string polarity, double minContrast, string direction, string refine,
-        double sigma, CancellationToken cancellationToken = default, List<CaliperEdgeCandidate>? diagnosticCandidates = null)
+        double sigma, CancellationToken cancellationToken = default, List<CaliperEdgeCandidate>? diagnosticCandidates = null,
+        double? centerPosition = null, double? expectedPosition = null, IReadOnlyList<double>? historicalPositions = null,
+        double? continuityHint = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var edge = JLVisionEdgeMeasurement.Find(profile, spacing, polarity, minContrast, direction, refine, sigma, cancellationToken, diagnosticCandidates);
-        return new(edge.Found, edge.Position, edge.Strength, edge.Error, edge.Count, edge.Reason);
+        var edge = JLVisionEdgeMeasurement.Find(profile, spacing, polarity, minContrast, direction, refine, sigma, cancellationToken,
+            diagnosticCandidates, centerPosition, expectedPosition, historicalPositions, continuityHint);
+        return new(edge.Found, edge.Position, edge.Strength, edge.Error, edge.Count, edge.Reason, edge.Model);
     }
 
     public static double SigmaParameter(NodeDefinition node)

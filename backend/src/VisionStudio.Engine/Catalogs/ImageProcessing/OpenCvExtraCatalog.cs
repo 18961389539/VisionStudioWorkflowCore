@@ -51,17 +51,49 @@ internal static class OpenCvExtraCatalog
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: false, Deterministic: true),
             Actions: [], Frames: [new(NodeImageFramePolicy.PreserveInput)], RoiImageBindings: [new("roi", "image")]),
 
-        new("image.denoise", "Non-Local Means Denoise", "Preprocess", [Exec, Image, Roi],
+        new("image.denoise", "Non-Local Means Denoise", "Preprocess", [Exec, Image, Roi, new("frameSet", VisionDataType.FrameSet, Required: false)],
             [
                 new("image", VisionDataType.Image), new("width", VisionDataType.Integer),
                 new("height", VisionDataType.Integer), new("channels", VisionDataType.Integer),
                 new("noiseBefore", VisionDataType.Double), new("noiseAfter", VisionDataType.Double),
+                new("noiseDelta", VisionDataType.Double, Required: false),
                 new("noiseReduction", VisionDataType.Double), new("edgeRetention", VisionDataType.Double),
+                new("edgeShiftPx", VisionDataType.Double, Required: false),
+                new("maxEdgeShiftPx", VisionDataType.Double, Required: false),
                 new("detailLoss", VisionDataType.Double),
+                new("algorithm", VisionDataType.String, Required: false),
+                new("priority", VisionDataType.String, Required: false),
+                new("effectiveBitDepth", VisionDataType.Integer, Required: false),
                 new("diagnostics", VisionDataType.String), Next,
                 new("roiMask", VisionDataType.Image, Required: false),
             ],
             [
+                new("algorithm", "Algorithm", "select", "nlm", Group: "Denoising", Options:
+                [
+                    new("Native High-Bit-Depth NLM (weak defects)", "nlm"),
+                    new("8-bit Residual NLM (fast compatibility)", "residualNlm"),
+                    new("Guided Filter (edge-preserving)", "guided"),
+                    new("Bilateral Filter (smooth regions)", "bilateral"),
+                    new("Anisotropic Diffusion (low-contrast structure)", "anisotropic"),
+                    new("Wavelet SWT (high-frequency noise)", "wavelet"),
+                    new("Temporal Multi-Frame (static objects)", "temporal"),
+                    new("Depth-Aware Filter (depth maps / point clouds)", "depthAware")
+                ], Description: "Denoising algorithm. Native high-bit-depth algorithms operate in CV_32F without 8-bit quantization; residualNlm keeps the fast 8-bit residual compatibility path."),
+                new("priority", "Priority", "select", "auto", Group: "Denoising", Options:
+                [
+                    new("Auto (precision for 16-bit, speed for 8-bit)", "auto"),
+                    new("Precision Priority (native full bit-depth)", "precision"),
+                    new("Speed Priority (fast / residual mode)", "speed")
+                ], Description: "Balances full high-bit-depth precision against throughput."),
+                new("inputBitDepth", "Input Bit Depth", "select", "auto", Group: "Denoising", Options:
+                [
+                    new("Auto (16-bit full range)", "auto"),
+                    new("8-bit", "8"),
+                    new("10-bit", "10"),
+                    new("12-bit", "12"),
+                    new("14-bit", "14"),
+                    new("16-bit", "16")
+                ], Description: "Effective bit depth for 16-bit unsigned inputs (10/12/14/16-bit). Output preserves the original container bit depth."),
                 new("mode", "Denoise Mode", "select", "auto", Group: "Denoising", Options:
                 [
                     new("Automatic (by channels)", "auto"),
@@ -246,6 +278,9 @@ internal static class OpenCvExtraCatalog
                 new("image", VisionDataType.Image), new("found", VisionDataType.Boolean),
                 new("score", VisionDataType.Double), new("scoreThreshold", VisionDataType.Double, Required: false),
                 new("confidence", VisionDataType.Double, Required: false), new("ambiguity", VisionDataType.Double, Required: false),
+                new("bestScore", VisionDataType.Double, Required: false), new("secondBestScore", VisionDataType.Double, Required: false),
+                new("scoreMargin", VisionDataType.Double, Required: false), new("ambiguityScore", VisionDataType.Double, Required: false),
+                new("isUnique", VisionDataType.Boolean, Required: false),
                 new("candidateCount", VisionDataType.Integer, Required: false), new("position", VisionDataType.Point2D, Required: false),
                 new("overlap", VisionDataType.Double, Required: false), new("occlusionRatio", VisionDataType.Double, Required: false),
                 new("algorithmBackend", VisionDataType.String, Required: false), new("reason", VisionDataType.String, Required: false),

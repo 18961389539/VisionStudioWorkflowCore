@@ -245,7 +245,8 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
                 ["autoGray"] = converted && threshold > 0,
                 ["threshold"] = threshold,
                 ["foregroundValue"] = 255,
-                ["roi"] = roi?.Type.ToString() ?? "FullImage"
+                ["roi"] = roi?.Type.ToString() ?? "FullImage",
+                ["anchorFields"] = "X/Y=boundingBoxTopLeft; Circle.X/Circle.Y=enclosingCircleCenter"
             };
             if (best is not null)
             {

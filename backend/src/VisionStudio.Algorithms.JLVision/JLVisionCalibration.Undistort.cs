@@ -118,14 +118,15 @@ internal static partial class JLVisionCalibration
                 rowMap.Set(row, col, (float)(fy * yd + cy)); colMap.Set(row, col, (float)(fx * xd + cx));
             }
         }
-        using var rows = JLVisionImages.FromMat(rowMap); using var cols = JLVisionImages.FromMat(colMap);
-        using var field = JLVisionExtendedOperators.Image(1411, "real_to_vector_field", [rows, cols], new JlTuple("vector_field_absolute"));
-        using var mapped = imageSource.MapImage(field);
+        using var mapped = new Mat();
+        Cv2.Remap(source, mapped, colMap, rowMap, InterpolationFlags.Linear, BorderTypes.Constant, Scalar.All(0));
         using var whiteImage = new Mat(source.Height, source.Width, MatType.CV_8UC1, Scalar.All(255));
-        using var whiteField = JLVisionImages.FromMat(whiteImage);
-        using var mappedMask = whiteField.MapImage(field);
+        using var mappedMask = new Mat();
+        Cv2.Remap(whiteImage, mappedMask, colMap, rowMap, InterpolationFlags.Linear, BorderTypes.Constant, Scalar.All(0));
+        using var validMask = new Mat();
+        Cv2.Threshold(mappedMask, validMask, 254, 255, ThresholdTypes.Binary);
         token.ThrowIfCancellationRequested();
-        return new UndistortionOutput(JLVisionImages.ToMat(mapped), BinaryMask(mappedMask), mappedCamera);
+        return new UndistortionOutput(mapped.Clone(), validMask.Clone(), mappedCamera);
     }
 
     /// <summary>

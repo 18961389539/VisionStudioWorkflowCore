@@ -202,6 +202,8 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
             TimeoutMs = budget.TimeoutMs,
             ComputeBudgetMs = budget.ComputeBudgetMs,
             BudgetExceededReason = budget.ResolveExceededReason(),
+            MinScoreMargin = node.GetDouble("minScoreMargin", 0.05),
+            MaxAmbiguityScore = node.GetDouble("maxAmbiguityScore", 0.92),
             Parameters = new Dictionary<string, object?>
             {
                 ["engine"] = engine,
@@ -401,8 +403,9 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
             throw new InvalidOperationException(
                 "match.shape.anisotropicScaleUnsupported: the managed chamfer engine cannot evaluate independent X/Y scale tolerances; use engine=native or remove scaleToleranceXPercent/scaleToleranceYPercent.");
         var polarityMode = node.GetString("polarityMode", "auto").Trim().ToLowerInvariant();
-        if (polarityMode is not ("auto" or "positive" or "negative" or "bidirectional"))
-            throw new InvalidOperationException("polarityMode must be auto|positive|negative|bidirectional.");
+        if (polarityMode is not ("auto" or "positive" or "negative" or "bidirectional" or "local"
+            or "use_polarity" or "negative_polarity" or "ignore_global_polarity" or "ignore_local_polarity" or "ignorelocalpolarity"))
+            throw new InvalidOperationException("polarityMode must be auto|positive|negative|bidirectional|local.");
         var nmsMode = node.GetString("nmsMode", "hard").Trim().ToLowerInvariant();
         if (nmsMode is not ("hard" or "soft"))
             throw new InvalidOperationException("nmsMode must be hard or soft.");

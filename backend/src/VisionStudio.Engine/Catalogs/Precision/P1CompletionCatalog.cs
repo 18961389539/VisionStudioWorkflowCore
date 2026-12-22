@@ -163,6 +163,14 @@ internal static class P1CompletionCatalog
                 new("inputCount", VisionDataType.Integer), new("weightsJson", VisionDataType.String),
                 new("overflowPixelCount", VisionDataType.Integer), new("clippedRatio", VisionDataType.Double),
                 new("timestampSkewUs", VisionDataType.Double, Required: false),
+                new("sourceIndexMap", VisionDataType.Image, Required: false),
+                new("validMask", VisionDataType.Image, Required: false),
+                new("saturatedRatioBefore", VisionDataType.Double, Required: false),
+                new("saturatedRatioAfter", VisionDataType.Double, Required: false),
+                new("unrecoverableArea", VisionDataType.Integer, Required: false),
+                new("focusIndexMap", VisionDataType.Image, Required: false),
+                new("confidenceMap", VisionDataType.Image, Required: false),
+                new("invalidMask", VisionDataType.Image, Required: false),
                 new("diagnostics", VisionDataType.String), Next
             ],
             [
@@ -184,8 +192,15 @@ internal static class P1CompletionCatalog
                     new("Median (removes transient specks)", "median"),
                     new("Minimum (darkest pixel)", "min"),
                     new("Maximum (brightest pixel)", "max"),
-                    new("Difference (image1 vs rest)", "diff")
-                ], Description: "Mean is the fast default for noise averaging. Weighted uses weightsJson. Median rejects transient specks. Min/max suit multi-exposure fusion. Difference computes |image1 - image2| or signed difference."),
+                    new("Difference (image1 vs rest)", "diff"),
+                    new("Specular Suppression (multi-light)", "specularSuppression"),
+                    new("Focus Stack (multi-focus)", "focusStack")
+                ], Description: "Mean is the fast default for noise averaging. Weighted uses weightsJson. Median rejects transient specks. Min/max suit multi-exposure fusion. Difference computes |image1 - image2| or signed difference. specularSuppression removes glare across multiple lights. focusStack extends depth of field across focus planes."),
+                new("saturationThreshold", "Saturation Threshold", "number", 250, 1, 65535, 1, Group: "Specular", VisibleWhen: new("mode", ["specularSuppression"]), Description: "Gray level at or above which pixels are treated as specularly saturated."),
+                new("underexposureThreshold", "Underexposure Threshold", "number", 5, 0, 65535, 1, Group: "Specular", VisibleWhen: new("mode", ["specularSuppression"]), Description: "Gray level at or below which pixels are treated as underexposed."),
+                new("partIdsJson", "Part IDs JSON", "text", "", Group: "Specular", VisibleWhen: new("mode", ["specularSuppression"]), Description: "Optional JSON array of part IDs per frame to reject accidental cross-part fusion."),
+                new("focusNoiseThreshold", "Focus Noise Threshold", "number", 5.0, 0, 1000, 0.5, Group: "Focus Stack", VisibleWhen: new("mode", ["focusStack"]), Description: "Minimum Laplacian energy threshold below which regions are marked low-confidence."),
+                new("alignFocusScaleShift", "Align Focus Scale/Shift", "boolean", true, Group: "Focus Stack", VisibleWhen: new("mode", ["focusStack"]), Description: "Compensate slight translation/scale breathing across focus planes before stacking."),
                 new("weightsJson", "Weights (JSON or CSV)", "text", "", Group: "Fusion",
                     Description: "Optional per-input weights for weighted mode, e.g. [0.7, 0.3] or 0.7,0.3.") { Advanced = true },
                 new("normalizeWeights", "Normalize Weights", "boolean", true, Group: "Fusion",

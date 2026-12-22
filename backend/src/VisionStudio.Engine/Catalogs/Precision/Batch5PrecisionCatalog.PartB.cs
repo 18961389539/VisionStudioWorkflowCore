@@ -282,9 +282,14 @@ public static partial class Batch5PrecisionCatalog
                 new("image", VisionDataType.Image),
                 new("found", VisionDataType.Boolean),
                 new("score", VisionDataType.Double),
+                new("bestScore", VisionDataType.Double, Required: false),
+                new("secondBestScore", VisionDataType.Double, Required: false),
+                new("scoreMargin", VisionDataType.Double, Required: false),
                 new("scoreThreshold", VisionDataType.Double, Required: false),
                 new("confidence", VisionDataType.Double, Required: false),
                 new("ambiguity", VisionDataType.Double, Required: false),
+                new("ambiguityScore", VisionDataType.Double, Required: false),
+                new("isUnique", VisionDataType.Boolean, Required: false),
                 new("candidateCount", VisionDataType.Integer, Required: false),
                 new("position", VisionDataType.Point2D, Required: false),
                 new("inlierCount", VisionDataType.Integer, Required: false),
@@ -396,8 +401,9 @@ public static partial class Batch5PrecisionCatalog
                     new("Auto (follow Ignore Polarity)", "auto"),
                     new("Positive (template bright/dark polarity)", "positive"),
                     new("Negative (inverted template polarity)", "negative"),
-                    new("Bidirectional (match both polarities)", "bidirectional")
-                ], Group: "Training", Description: "Contour gradient direction polarity. positive uses template gradients as trained; negative inverts the template image before model creation/training so dark/bright polarity is reversed (requires retraining); bidirectional ignores global polarity so either side matches. Changes to polarityMode require retraining a trained model."),
+                    new("Bidirectional (ignore global polarity)", "bidirectional"),
+                    new("Local (ignore local polarity)", "local")
+                ], Group: "Training", Description: "Contour gradient direction polarity. positive uses template gradients as trained; negative inverts the template image before model creation/training so dark/bright polarity is reversed (requires retraining); bidirectional ignores global polarity so uniformly inverted contours match; local ignores local polarity per contour point for mixed-contrast scenes. Changes to polarityMode require retraining a trained model."),
                 new("minContrast", "Minimum Feature Contrast", "number", 5, 1, 255, 1, Group: "Training", Description: "Reject weak boundaries while training the shape model; also the scene gradient magnitude threshold for shape quality metrics."),
                 new("clutterContrast", "Clutter Contrast", "number", 5, 1, 255, 1, Group: "Training", Description: "Minimum edge contrast counted inside the optional Clutter ROI; must be at least Minimum Feature Contrast."),
                 new("trainingOriginMode", "Training Origin", "select", "centroid", Options:
@@ -417,6 +423,8 @@ public static partial class Batch5PrecisionCatalog
                 new("greediness", "Greediness", "number", 0.8, 0, 1, 0.05, Group: "Matching", VisibleWhen: new("engine", ["native", "auto"]), Description: "Native search greediness: 0 evaluates every pyramid candidate completely (safest, slowest); 1 prunes candidates aggressively (fastest, may miss weak matches). The default 0.8 preserves previous behavior."),
                 new("maxOverlap", "Max Overlap", "number", 0.5, 0, 1, 0.05, Group: "Matching", VisibleWhen: new("engine", ["native", "auto"]), Description: "Axis-aligned IoU limit handed to the native search, controlling whether overlapping candidates may be returned at all. This is the search-stage gate; the post-search dedupe that drops repeated hits of one target uses Duplicate Overlap instead."),
                 new("duplicateOverlap", "Duplicate Overlap", "number", 0.3, 0, 1, 0.05, Group: "Multi-target", Description: "Axis-aligned IoU applied after the native search to reject (hard) or decay (soft, nmsMode=soft) a candidate whose box overlaps an already accepted match by more than this value. Distinct from Max Overlap, which gates the native search itself: this value removes repeated hits of the same target. 0 suppresses any later box that overlaps an accepted match; lower is stricter."),
+                new("minScoreMargin", "Min Score Margin (Uniqueness)", "number", 0.05, 0, 1, 0.01, Group: "Multi-target", Description: "Minimum bestScore - secondBestScore margin required for isUnique=true when a distinct runner-up candidate exists."),
+                new("maxAmbiguityScore", "Max Ambiguity Score (Uniqueness)", "number", 0.92, 0, 1, 0.01, Group: "Multi-target", Description: "Maximum secondBestScore / bestScore ratio allowed for isUnique=true when a distinct runner-up candidate exists."),
                 new("nmsMode", "NMS Mode", "select", "hard", Options:
                 [
                     new("Hard suppression", "hard"),

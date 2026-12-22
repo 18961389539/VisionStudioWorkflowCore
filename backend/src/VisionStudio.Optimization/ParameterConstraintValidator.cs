@@ -13,7 +13,12 @@ public sealed record OptimizationConstraints(
     double? MaxParameterSensitivity = null,
     int? MinPositiveSamples = null,
     int? MinNegativeSamples = null,
-    int? RequiredDefectTypes = null);
+    int? RequiredDefectTypes = null,
+    double? MinCriticalDefectRecall = null,
+    IReadOnlyDictionary<string, double>? MinDefectRecallByType = null,
+    double? MaxMae = null,
+    double? MaxRmse = null,
+    double? MaxAbsoluteError = null);
 
 /// <summary>自然语言优化需求的结构化解释结果（可审计，不依赖大模型）。</summary>
 public sealed record OptimizationInterpretation(
@@ -220,6 +225,41 @@ public static class ParameterConstraintValidator
             checks.Add($"缺陷类型覆盖 ≥ {requiredTypes}");
             if (trial.CoveredDefectTypes < requiredTypes)
                 violations.Add($"缺陷类型覆盖 {trial.CoveredDefectTypes} 少于要求 {requiredTypes}。");
+        }
+
+        if (trial.Measurement is { } meas)
+        {
+            if (!meas.UnitConsistent || !meas.CoordinateFrameConsistent)
+                violations.Add(meas.ConsistencyIssue ?? "测量单位或坐标系不一致。");
+            var unitSuffix = string.IsNullOrWhiteSpace(meas.Unit) ? "" : meas.Unit;
+            Upper("测量MAE", meas.Mae, constraints.MaxMae, unitSuffix);
+            Upper("测量RMSE", meas.Rmse, constraints.MaxRmse, unitSuffix);
+            Upper("最大绝对误差", meas.MaxAbsoluteError, constraints.MaxAbsoluteError, unitSuffix);
+        }
+
+        if (trial.DefectRecalls is { Count: > 0 })
+        {
+            foreach (var metric in trial.DefectRecalls)
+            {
+                double? requiredRecall = null;
+                if (constraints.MinDefectRecallByType is not null
+                    && constraints.MinDefectRecallByType.TryGetValue(metric.DefectType, out var perType))
+                {
+                    requiredRecall = perType;
+                }
+                else if (metric.Critical)
+                {
+                    requiredRecall = constraints.MinCriticalDefectRecall ?? 1.0;
+                }
+
+                if (requiredRecall is { } threshold)
+                {
+                    if (metric.Recall + 1e-9 < threshold)
+                        violations.Add($"关键缺陷 '{metric.DefectType}' 召回率 {metric.Recall:P1} 低于最低要求 {threshold:P1}（检出 {metric.DetectedCount}/{metric.ExpectedCount}）。");
+                    else
+                        checks.Add($"关键缺陷 '{metric.DefectType}' 召回率={metric.Recall:P1}（要求>={threshold:P1}）");
+                }
+            }
         }
 
         return new ConstraintCheckResult(violations.Count == 0, violations, checks);

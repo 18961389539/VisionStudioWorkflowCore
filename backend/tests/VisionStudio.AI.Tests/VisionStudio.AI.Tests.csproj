@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\VisionStudio.AI.Knowledge\VisionStudio.AI.Knowledge.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.AI.Providers\VisionStudio.AI.Providers.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.AI.Workflow\VisionStudio.AI.Workflow.csproj" />
+    <ProjectReference Include="..\..\src\VisionStudio.AI.RootCause\VisionStudio.AI.RootCause.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.Engine\VisionStudio.Engine.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.Optimization\VisionStudio.Optimization.csproj" />
   </ItemGroup>

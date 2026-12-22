@@ -36,6 +36,7 @@ import * as robot from './zh/robot';
 import * as color from './zh/color';
 import * as script from './zh/script';
 import * as common from './zh/common';
+import * as newCapabilities from './zh/newCapabilities';
 import {
   sharedNodeDescriptions, sharedNodeNames, sharedOptionLabels, sharedParameterDescriptions,
   sharedParameterGroups, sharedParameterLabels, sharedPortNames
@@ -70,6 +71,7 @@ export const nodeNames: Record<string, string> = {
   ...color.nodeNames,
   ...script.nodeNames,
   ...common.nodeNames,
+  ...newCapabilities.nodeNames,
   ...sharedNodeNames,
 };
 
@@ -165,6 +167,7 @@ export const portNames: Record<string, string> = {
   ...color.portNames,
   ...script.portNames,
   ...common.portNames,
+  ...newCapabilities.portNames,
   ...sharedPortNames,
 };
 
@@ -197,6 +200,7 @@ export const descriptions: Record<string, string> = {
   ...color.descriptions,
   ...script.descriptions,
   ...common.descriptions,
+  ...newCapabilities.descriptions,
   ...sharedNodeDescriptions,
 };
 
@@ -229,6 +233,7 @@ export const parameterDescriptions: Record<string, string> = {
   ...color.parameterDescriptions,
   ...script.parameterDescriptions,
   ...common.parameterDescriptions,
+  ...newCapabilities.parameterDescriptions,
 };
 
 export const statusNames: Record<string, string> = {
@@ -264,7 +269,18 @@ export const statusNames: Record<string, string> = {
 
 installCatalogData({
   nodeNames, categories, parameterGroups, portNames, descriptions, parameterDescriptions, statusNames,
-  parameterLabels, optionLabels, variantLabels,
+  parameterLabels: { ...parameterLabels, ...newCapabilities.parameterLabels },
+  optionLabels: (() => {
+    const merged: Record<string, Record<string, Record<string, string>>> = { ...optionLabels };
+    for (const [nt, byParam] of Object.entries(newCapabilities.optionLabels)) {
+      merged[nt] = { ...merged[nt] };
+      for (const [pn, byVal] of Object.entries(byParam)) {
+        merged[nt][pn] = { ...byVal, ...merged[nt][pn] };
+      }
+    }
+    return merged;
+  })(),
+  variantLabels,
   sharedParameterLabels, sharedParameterDescriptions, sharedOptionLabels,
   preferredOptionSuffix: '（推荐 {0}）'
 });

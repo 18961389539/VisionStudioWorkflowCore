@@ -125,6 +125,53 @@ public sealed class ProductionConsoleConsistencyTests
     }
 
     [Fact]
+    public void StreakTracker_DistinguishesConsecutiveSameDefect_FromStreakCumulative_AndTracks100CyclesAnd10Minutes()
+    {
+        var tracker = new ProductionStreakTracker();
+        var config = new ProductionRuntimeConfig(ConsecutiveNgWarningThreshold: 0, ConsecutiveNgStopThreshold: 0);
+        var t0 = new DateTimeOffset(2026, 12, 22, 10, 0, 0, TimeSpan.Zero);
+
+        // 交替缺陷：划痕 -> 脏污 -> 划痕 -> 脏污 -> 划痕
+        tracker.OnSuccess("NG", "r1", t0, ["scratch"], config);
+        tracker.OnSuccess("NG", "r2", t0.AddSeconds(1), ["stain"], config);
+        tracker.OnSuccess("NG", "r3", t0.AddSeconds(2), ["scratch"], config);
+        tracker.OnSuccess("NG", "r4", t0.AddSeconds(3), ["stain"], config);
+        tracker.OnSuccess("NG", "r5", t0.AddSeconds(4), ["scratch"], config);
+
+        var alternating = tracker.Snapshot();
+        Assert.Equal(5, alternating.ConsecutiveNg);
+        Assert.Equal(1L, alternating.ConsecutiveSameDefectCount!["scratch"]);
+        Assert.False(alternating.ConsecutiveSameDefectCount.ContainsKey("stain"));
+        Assert.Equal(3L, alternating.DefectCountInCurrentNgStreak!["scratch"]);
+        Assert.Equal(2L, alternating.DefectCountInCurrentNgStreak["stain"]);
+
+        // 连续 3 次划痕（第 5 周期已有 1 次，再加 2 次）
+        tracker.OnSuccess("NG", "r6", t0.AddSeconds(5), ["scratch"], config);
+        tracker.OnSuccess("NG", "r7", t0.AddSeconds(6), ["scratch"], config);
+        var consecutive = tracker.Snapshot();
+        Assert.Equal(3L, consecutive.ConsecutiveSameDefectCount!["scratch"]);
+        Assert.Equal(5L, consecutive.DefectCountInCurrentNgStreak!["scratch"]);
+
+        // 100 周期滑动窗口：先记 5 次 crack，再记 100 次 OK，crack 应从最近 100 周期窗口滑出
+        var windowTracker = new ProductionStreakTracker();
+        for (var i = 0; i < 5; i++)
+            windowTracker.OnSuccess("NG", $"c-{i}", t0.AddSeconds(i), ["crack"], config);
+        Assert.Equal(5L, windowTracker.Snapshot().DefectCountInLast100Cycles!["crack"]);
+        Assert.Equal(5L, windowTracker.Snapshot().DefectCountInLast10Minutes!["crack"]);
+
+        // 在 5 分钟内跑 100 个 OK 周期：crack 应滑出 100 周期窗口，但仍在 10 分钟窗口内
+        for (var i = 0; i < 100; i++)
+            windowTracker.OnSuccess("OK", $"ok-{i}", t0.AddMinutes(5).AddSeconds(i), null, config);
+        var after100Ok = windowTracker.Snapshot();
+        Assert.Empty(after100Ok.DefectCountInLast100Cycles!);
+        Assert.Equal(5L, after100Ok.DefectCountInLast10Minutes!["crack"]);
+
+        // 时间推进到 t0 + 11 分钟后，crack 也从最近 10 分钟窗口滑出
+        windowTracker.OnSuccess("OK", "ok-late", t0.AddMinutes(11), null, config);
+        Assert.Empty(windowTracker.Snapshot().DefectCountInLast10Minutes!);
+    }
+
+    [Fact]
     public void ResultFacts_ExtractsDefectTypesAndProductSnFromNodeSummaries()
     {
         var result = new WorkflowRunResult("run-1", true, 1, false, 0, 0,

@@ -663,6 +663,10 @@ public static class VisionStudioServiceRegistration
             Path.Combine(dataRoot, "optimization"),
             configuration.GetValue("Ai:Optimization:MaxSessionRecords", 200)));
         services.AddSingleton<OptimizationSessionService>();
+        services.AddSingleton<VisionStudio.AI.RootCause.RootCauseAnalysisService>();
+        services.AddSingleton<VisionStudio.Api.Diagnostics.VisionSystemHealthMonitor>();
+        services.AddSingleton<VisionStudio.Api.Shadow.ShadowDisagreementStore>();
+        services.AddSingleton<VisionStudio.Api.Shadow.ShadowRunService>();
         return services;
     }
 

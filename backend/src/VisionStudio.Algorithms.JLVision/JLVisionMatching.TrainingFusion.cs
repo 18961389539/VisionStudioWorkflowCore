@@ -222,7 +222,7 @@ internal static partial class JLVisionMatching
                     0d, 1d, modelSet.Models[0].SourceOriginX!.Value + modelBoundsCenterX - centerX });
                 var modelToTrainingImage = new JlHomMat2D(modelToTrainingImageValues);
                 model.SetShapeModelMetric(firstImageVision, modelToTrainingImage,
-                    ignorePolarity ? "ignore_global_polarity" : "use_polarity");
+                    ShapePolarityMetric(polarityMode));
                 if (clutterRoi is not null)
                     ApplyShapeModelClutter(model, firstImage.Width, firstImage.Height, clutterRoi,
                         modelToTrainingImage, clutterContrast, minContrast, token);

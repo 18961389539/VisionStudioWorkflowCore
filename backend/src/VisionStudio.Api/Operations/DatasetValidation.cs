@@ -24,18 +24,28 @@ public sealed record ValidationDatasetItem(
     DateTimeOffset AddedAt,
     string SourceDisposition,
     string DisplayName,
-    bool ReplayReady);
+    bool ReplayReady,
+    IReadOnlyList<VisionStudio.Optimization.DefectAnnotation>? DefectAnnotations = null);
 public sealed record ValidationDatasetDetail(ValidationDatasetSummary Dataset, IReadOnlyList<ValidationDatasetItem> Items);
 public sealed record CreateValidationDatasetRequest(string Name, string? Description = null);
-public sealed record ValidationDatasetItemInput(string SourceKind, string SourceRef, string ExpectedDisposition, string? Note = null);
+public sealed record ValidationDatasetItemInput(
+    string SourceKind,
+    string SourceRef,
+    string ExpectedDisposition,
+    string? Note = null,
+    IReadOnlyList<VisionStudio.Optimization.DefectAnnotation>? DefectAnnotations = null);
 public sealed record AddValidationDatasetItemsRequest(IReadOnlyList<ValidationDatasetItemInput> Items);
-public sealed record UpdateValidationDatasetItemRequest(string ExpectedDisposition, string? Note = null);
+public sealed record UpdateValidationDatasetItemRequest(
+    string ExpectedDisposition,
+    string? Note = null,
+    IReadOnlyList<VisionStudio.Optimization.DefectAnnotation>? DefectAnnotations = null);
 public sealed record ValidationRunRequest(string? SourceWorkflowRunId = null, WorkflowDefinition? Workflow = null, int? MaxItems = null);
 
 public sealed record ValidationRunSummary(
     int Total, int Completed, int TrueOk, int TrueNg, int FalseOk, int FalseNg, int Errors,
     double Accuracy, double? FalseOkRate, double? FalseNgRate,
-    double P50DurationMs, double P95DurationMs, double P99DurationMs, double MaxDurationMs);
+    double P50DurationMs, double P95DurationMs, double P99DurationMs, double MaxDurationMs,
+    int Review = 0, int Unknown = 0, VisionStudio.Abstractions.QualityMetricsSummary? QualityMetrics = null);
 
 public sealed record ValidationResultRecord(
     string RunId,
@@ -124,21 +134,24 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
         var items = new List<ValidationDatasetItem>(raw.Count);
         foreach (var row in raw)
         {
+            var defectAnnotations = string.IsNullOrWhiteSpace(row.DefectAnnotationsJson)
+                ? null
+                : JsonSerializer.Deserialize<List<VisionStudio.Optimization.DefectAnnotation>>(row.DefectAnnotationsJson, _json);
             if (row.SourceKind == "TRACE")
             {
                 var trace = await traces.GetAsync(row.SourceRef, ct);
-                items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, row.SourceRef, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, trace?.Disposition ?? "MISSING", trace?.WorkflowName ?? "Missing trace", trace?.HasReplayInput ?? false));
+                items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, row.SourceRef, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, trace?.Disposition ?? "MISSING", trace?.WorkflowName ?? "Missing trace", trace?.HasReplayInput ?? false, defectAnnotations));
             }
             else
             {
                 try
                 {
                     var path = media.ResolveItemPath(row.SourceRef);
-                    items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, null, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, row.ExpectedDisposition, Path.GetFileName(path), true));
+                    items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, null, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, row.ExpectedDisposition, Path.GetFileName(path), true, defectAnnotations));
                 }
                 catch
                 {
-                    items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, null, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, "MISSING", row.SourceRef, false));
+                    items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, null, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, "MISSING", row.SourceRef, false, defectAnnotations));
                 }
             }
         }
@@ -184,6 +197,9 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
 
             if (existingRefs.Add((kind, sourceRef)))
             {
+                var annotationsJson = input.DefectAnnotations is { Count: > 0 }
+                    ? JsonSerializer.Serialize(input.DefectAnnotations, _json)
+                    : "[]";
                 db.ValidationDatasetItems.Add(new ValidationDatasetItemEntity
                 {
                     DatasetId = datasetId,
@@ -193,7 +209,8 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
                     ExpectedDisposition = expected,
                     Note = input.Note?.Trim(),
                     SortOrder = nextSort++,
-                    AddedAt = DateTimeOffset.UtcNow
+                    AddedAt = DateTimeOffset.UtcNow,
+                    DefectAnnotationsJson = annotationsJson
                 });
             }
         }
@@ -226,12 +243,16 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
     {
         var expected = NormalizeExpected(request.ExpectedDisposition);
         var note = request.Note?.Trim();
+        var annotationsJson = request.DefectAnnotations is not null
+            ? JsonSerializer.Serialize(request.DefectAnnotations, _json)
+            : null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var affected = await db.ValidationDatasetItems
             .Where(x => x.DatasetId == datasetId && x.ItemId == itemId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.ExpectedDisposition, expected)
-                .SetProperty(x => x.Note, note), ct);
+                .SetProperty(x => x.Note, note)
+                .SetProperty(x => x.DefectAnnotationsJson, x => annotationsJson ?? x.DefectAnnotationsJson), ct);
         if (affected == 0) throw new ApiNotFoundException($"Dataset item '{itemId}' was not found.");
         await TouchAsync(db, datasetId, ct);
         return await GetDatasetAsync(datasetId, ct);
@@ -388,17 +409,39 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
         var trueNg = results.Count(x => x.Classification == "TRUE_NG");
         var falseOk = results.Count(x => x.Classification == "FALSE_OK");
         var falseNg = results.Count(x => x.Classification == "FALSE_NG");
+        var review = results.Count(x => x.Classification == "REVIEW");
+        var unknown = results.Count(x => x.Classification == "UNKNOWN");
         var errors = results.Count(x => x.Classification == "ERROR");
-        var classified = completed - errors;
-        var expectedNg = results.Count(x => x.ExpectedDisposition == "NG" && x.Classification != "ERROR");
-        var expectedOk = results.Count(x => x.ExpectedDisposition == "OK" && x.Classification != "ERROR");
+        var classified = trueOk + trueNg + falseOk + falseNg;
+        var expectedNg = results.Count(x => x.ExpectedDisposition == "NG" && x.Classification is "TRUE_NG" or "FALSE_OK");
+        var expectedOk = results.Count(x => x.ExpectedDisposition == "OK" && x.Classification is "TRUE_OK" or "FALSE_NG");
         var durations = results.Select(x => x.DurationMs).Where(x => x >= 0).OrderBy(x => x).ToArray();
+
+        long okActual = 0, ngActual = 0, reviewActual = 0, errorActual = 0, unknownActual = 0, skippedActual = 0, cancelledActual = 0;
+        foreach (var r in results)
+        {
+            switch (VisionStudio.Abstractions.QualityDispositions.Parse(r.ActualDisposition))
+            {
+                case VisionStudio.Abstractions.QualityDisposition.Ok: okActual++; break;
+                case VisionStudio.Abstractions.QualityDisposition.Ng: ngActual++; break;
+                case VisionStudio.Abstractions.QualityDisposition.Review: reviewActual++; break;
+                case VisionStudio.Abstractions.QualityDisposition.Error: errorActual++; break;
+                case VisionStudio.Abstractions.QualityDisposition.Skipped: skippedActual++; break;
+                case VisionStudio.Abstractions.QualityDisposition.Cancelled: cancelledActual++; break;
+                default: unknownActual++; break;
+            }
+        }
+        var qualityMetrics = VisionStudio.Abstractions.QualityDispositions.ComputeMetrics(
+            new VisionStudio.Abstractions.QualityDispositionCounts(
+                okActual, ngActual, reviewActual, errorActual, unknownActual, skippedActual, cancelledActual));
+
         return new ValidationRunSummary(
             completed, completed, trueOk, trueNg, falseOk, falseNg, errors,
             classified == 0 ? 0 : (trueOk + trueNg) / (double)classified,
             expectedNg == 0 ? null : falseOk / (double)expectedNg,
             expectedOk == 0 ? null : falseNg / (double)expectedOk,
-            Percentile(durations, .50), Percentile(durations, .95), Percentile(durations, .99), durations.Length == 0 ? 0 : durations[^1]);
+            Percentile(durations, .50), Percentile(durations, .95), Percentile(durations, .99), durations.Length == 0 ? 0 : durations[^1],
+            review, unknown, qualityMetrics);
     }
 
     public static string TopologyHash(WorkflowDefinition workflow)
@@ -501,7 +544,8 @@ public sealed class DatasetValidationService(DatasetValidationStore store, Trace
                         var path = media.ResolveItemPath(item.SourceRef);
                         result = await replay.ExecuteImageAsync(item.SourceRef, path, candidate, $"Validation:{runId}", ct);
                     }
-                    var actual = result.Success ? NormalizeActual(result.QualityDisposition ?? "OK") : "ERROR";
+                    var actual = VisionStudio.Abstractions.QualityDispositions.ToWireString(
+                        VisionStudio.Abstractions.QualityDispositions.Resolve(result.Success, result.QualityDisposition));
                     var failedNodes = result.NodeReports.Where(x => !x.Success).Select(x => x.NodeId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                     await store.AddResultAsync(new ValidationResultRecord(runId, item.ItemId, item.SourceKind, item.SourceRef, item.ExpectedDisposition, actual, Classify(item.ExpectedDisposition, actual), result.RunId, result.Success, result.TotalDurationMs, failedNodes, result.Error, DateTimeOffset.UtcNow), CancellationToken.None);
                 }
@@ -522,15 +566,16 @@ public sealed class DatasetValidationService(DatasetValidationStore store, Trace
     }
 
     private static string NormalizeActual(string value)
-    {
-        var normalized = value.Trim().ToUpperInvariant();
-        if (normalized == "OK") return "OK";
-        if (normalized is "NG" or "REVIEW") return "NG";
-        return "ERROR";
-    }
+        => VisionStudio.Abstractions.QualityDispositions.ToWireString(
+            VisionStudio.Abstractions.QualityDispositions.Parse(value));
+
     private static string Classify(string expected, string actual) => (expected, actual) switch
     {
         (_, "ERROR") => "ERROR",
+        (_, "REVIEW") => "REVIEW",
+        (_, "UNKNOWN") => "UNKNOWN",
+        (_, "SKIPPED") => "SKIPPED",
+        (_, "CANCELLED") => "CANCELLED",
         ("OK", "OK") => "TRUE_OK",
         ("NG", "NG") => "TRUE_NG",
         ("NG", "OK") => "FALSE_OK",

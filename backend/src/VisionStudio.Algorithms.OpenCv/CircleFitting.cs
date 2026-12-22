@@ -25,6 +25,11 @@ public static partial class CircleFitting
         public bool AllowMultipleRuns { get; init; }
         public int MaxCircles { get; init; } = 1;
         public string CircleSelection { get; init; } = "maxSupport";
+        // 6.1 small-arc priors: soft constraints in normalized geometric refinement.
+        public double? ExpectedRadius { get; init; }
+        public double RadiusPriorTolerance { get; init; }
+        public VisionPoint2D? ExpectedCenter { get; init; }
+        public double CenterPriorTolerance { get; init; }
     }
 
     public sealed record CircleCandidate(
@@ -51,7 +56,12 @@ public static partial class CircleFitting
         bool IsFullCircle,
         double CenterShift,
         int[] InlierIndices,
-        int[] OutlierIndices);
+        int[] OutlierIndices,
+        double CenterCovarianceXY = 0d,
+        double CenterCovarianceYY = 0d,
+        double ConfidenceEllipseMajor = 0d,
+        double ConfidenceEllipseMinor = 0d,
+        double ConfidenceEllipseAngleDeg = 0d);
 
     public sealed record CircleFitResult(
         VisionCircle Circle,
@@ -163,6 +173,10 @@ public static partial class CircleFitting
     private readonly record struct Normalization(double CenterX, double CenterY, double Scale);
     private readonly record struct NormCircle(double Cx, double Cy, double R);
     private readonly record struct Consensus(double Cx, double Cy, double R, bool Valid, int AttemptsUsed);
+    private readonly record struct CirclePriors(
+        bool HasRadius, double ExpectedRadiusNorm, double RadiusSigmaNorm,
+        bool HasCenter, double ExpectedCenterXNorm, double ExpectedCenterYNorm, double CenterSigmaNorm,
+        double PriorWeight);
 
     private sealed class PreparedData
     {
@@ -175,6 +189,7 @@ public static partial class CircleFitting
         public required bool WeightedFit { get; init; }
         public required int WeightedPointCount { get; init; }
         public required double WeightSum { get; init; }
+        public CirclePriors? Priors { get; set; }
     }
 
     private struct CompensatedSum
@@ -227,6 +242,7 @@ public static partial class CircleFitting
             throw new InvalidOperationException("A circle fit requires at least three points with positive weight.");
 
         var data = Prepare(array, cancellationToken);
+        data.Priors = BuildPriors(options, data.Normalization, data.ActiveIndices.Length);
         if (maxCircles <= 1)
         {
             var result = FitSingle(data, options, fitMethod, outlierMethod, cancellationToken);
@@ -608,7 +624,7 @@ public static partial class CircleFitting
         var iterations = 0;
         var converged = false;
         var lambda = 1e-6;
-        var currentCost = Cost(data, cx, cy, radius, weights, mask, cancellationToken);
+        var currentCost = Cost(data, cx, cy, radius, weights, mask, cancellationToken) + PriorCost(data, cx, cy, radius);
         var best = new NormCircle(cx, cy, radius);
         var bestCost = currentCost;
         var maxIter = Math.Clamp(maxIterations, 1, 500);
@@ -649,6 +665,24 @@ public static partial class CircleFitting
             jtj[1, 0] = jtj[0, 1];
             jtj[2, 0] = jtj[0, 2];
             jtj[2, 1] = jtj[1, 2];
+            if (data.Priors is { } priors)
+            {
+                var priorWeight = priors.PriorWeight;
+                if (priors.HasCenter)
+                {
+                    var precision = priorWeight / (priors.CenterSigmaNorm * priors.CenterSigmaNorm);
+                    jtj[0, 0] += precision;
+                    jtj[1, 1] += precision;
+                    g[0] += precision * (cx - priors.ExpectedCenterXNorm);
+                    g[1] += precision * (cy - priors.ExpectedCenterYNorm);
+                }
+                if (priors.HasRadius)
+                {
+                    var precision = priorWeight / (priors.RadiusSigmaNorm * priors.RadiusSigmaNorm);
+                    jtj[2, 2] += precision;
+                    g[2] += precision * (radius - priors.ExpectedRadiusNorm);
+                }
+            }
 
             var accepted = false;
             for (var attempt = 0; attempt < 12; attempt++)
@@ -674,7 +708,8 @@ public static partial class CircleFitting
                     if (lambda > 1e14) break;
                     continue;
                 }
-                var nextCost = Cost(data, nextCx, nextCy, nextRadius, weights, mask, cancellationToken);
+                var nextCost = Cost(data, nextCx, nextCy, nextRadius, weights, mask, cancellationToken)
+                    + PriorCost(data, nextCx, nextCy, nextRadius);
                 if (nextCost <= currentCost + 1e-18 * Math.Max(1, currentCost))
                 {
                     var stepNorm = Math.Abs(step[0]) + Math.Abs(step[1]) + Math.Abs(step[2]);
@@ -702,6 +737,75 @@ public static partial class CircleFitting
             if (!accepted) break;
         }
         return (best, iterations, converged);
+    }
+
+    private static CirclePriors? BuildPriors(CircleFitOptions options, Normalization normalization, int activeCount)
+    {
+        var hasRadius = options.ExpectedRadius is { } radius && double.IsFinite(radius) && radius > 0;
+        var hasCenter = options.ExpectedCenter is { } center && double.IsFinite(center.X) && double.IsFinite(center.Y);
+        if (!hasRadius && !hasCenter) return null;
+        var scale = normalization.Scale;
+        var expectedRadius = hasRadius ? options.ExpectedRadius!.Value : 0d;
+        var radiusTolerance = options.RadiusPriorTolerance > 0 && double.IsFinite(options.RadiusPriorTolerance)
+            ? options.RadiusPriorTolerance
+            : Math.Max(1e-6, expectedRadius * 0.01);
+        var centerTolerance = options.CenterPriorTolerance > 0 && double.IsFinite(options.CenterPriorTolerance)
+            ? options.CenterPriorTolerance
+            : Math.Max(1e-6, (hasRadius ? expectedRadius : scale) * 0.01);
+        var radiusSigma = Math.Max(1e-12, radiusTolerance / 2 / scale);
+        var centerSigma = Math.Max(1e-12, centerTolerance / 2 / scale);
+        var expectedCenter = hasCenter ? options.ExpectedCenter!.Value : default;
+        return new CirclePriors(
+            hasRadius,
+            hasRadius ? expectedRadius / scale : 0d,
+            radiusSigma,
+            hasCenter,
+            hasCenter ? (expectedCenter.X - normalization.CenterX) / scale : 0d,
+            hasCenter ? (expectedCenter.Y - normalization.CenterY) / scale : 0d,
+            centerSigma,
+            Math.Max(1, activeCount));
+    }
+
+    private static double PriorCost(PreparedData data, double cx, double cy, double radius)
+    {
+        if (data.Priors is not { } priors) return 0;
+        var cost = 0d;
+        if (priors.HasCenter)
+        {
+            var dx = cx - priors.ExpectedCenterXNorm;
+            var dy = cy - priors.ExpectedCenterYNorm;
+            cost += priors.PriorWeight * (dx * dx + dy * dy) / (priors.CenterSigmaNorm * priors.CenterSigmaNorm);
+        }
+        if (priors.HasRadius)
+        {
+            var delta = radius - priors.ExpectedRadiusNorm;
+            cost += priors.PriorWeight * delta * delta / (priors.RadiusSigmaNorm * priors.RadiusSigmaNorm);
+        }
+        return cost;
+    }
+
+    /// <summary>2-DOF confidence ellipse from the centre covariance (default 95% chi-square scaling).</summary>
+    public static (double Major, double Minor, double AngleDeg) ComputeConfidenceEllipse(
+        double covarianceXX, double covarianceXY, double covarianceYY, double confidenceLevel = 0.95)
+    {
+        var xx = double.IsFinite(covarianceXX) ? Math.Max(0, covarianceXX) : 0d;
+        var yy = double.IsFinite(covarianceYY) ? Math.Max(0, covarianceYY) : 0d;
+        var xy = double.IsFinite(covarianceXY) ? covarianceXY : 0d;
+        var chiSquare = confidenceLevel >= 0.999 ? 13.815510557964274
+            : confidenceLevel >= 0.99 ? 9.210340371976184
+            : confidenceLevel >= 0.95 ? 5.991464547107979
+            : confidenceLevel >= 0.90 ? 4.605170185988091 : 1d;
+        var trace = xx + yy;
+        var discriminant = Math.Sqrt(Math.Max(0, (xx - yy) * (xx - yy) + 4 * xy * xy));
+        var majorEigen = Math.Max(0, (trace + discriminant) / 2);
+        var minorEigen = Math.Max(0, (trace - discriminant) / 2);
+        var major = Math.Sqrt(chiSquare * majorEigen);
+        var minor = Math.Sqrt(chiSquare * minorEigen);
+        var angle = 0.5 * Math.Atan2(2 * xy, xx - yy) * 180 / Math.PI;
+        if (!double.IsFinite(angle)) angle = 0;
+        angle %= 180;
+        if (angle < 0) angle += 180;
+        return (major, minor, angle);
     }
 
     private static double Cost(PreparedData data, double cx, double cy, double radius, double[] weights, bool[]? mask, CancellationToken cancellationToken)

@@ -99,7 +99,14 @@ public sealed partial class SqliteSchemaMigrationRunner
         // 2026-12：计量中心。一键测量能力验证（重复性/GR&R/偏倚/线性/稳定性/重新装夹）
         // 的原始样本与设备上下文全部落库，报告可从样本重算，不依赖前端缓存。
         new(45, "Metrology acceptance studies", MetrologySchemaSql,
-            checksumSeed: "metrology_studies + ix_metrology_studies_created_at + ix_metrology_studies_type_created + ix_metrology_studies_grade_created")
+            checksumSeed: "metrology_studies + ix_metrology_studies_created_at + ix_metrology_studies_type_created + ix_metrology_studies_grade_created"),
+        // 2026-12-22（P0 质量判定一致性）：保留人工复核前的初始判定与复核历史，
+        // 使一次直接通过率、人工复核通过率、最终合格率均可在追溯中准确统计与审计。
+        new(46, "Trace manual review provenance and initial disposition", "", ApplyRunTraceReviewColumnsAsync,
+            "run_traces.initial_disposition + reviewed_disposition + reviewed_at + reviewed_by + review_note + review_history_json"),
+        // 2026-12-22（P0 AI缺陷类型覆盖率闭环）：支持多标签缺陷标注（DefectType/Severity/RegionId/Critical）。
+        new(47, "Dataset item multi-label defect annotations", "", ApplyDatasetItemDefectAnnotationsAsync,
+            "validation_dataset_items.defect_annotations_json")
     ];
 
     private sealed class Migration

@@ -24,7 +24,8 @@ public sealed record ProductionCycleSnapshot(
     DateTimeOffset Timestamp,
     int MeasurementCount,
     IReadOnlyList<string> DefectTypes,
-    string? SessionId = null);
+    string? SessionId = null,
+    VisionStudio.Engine.Device.ProductionCycleTraceLink? TraceLink = null);
 
 /// <summary>
 /// 生产周期关联的纯函数集合：运行结果快照、追溯记录与周期身份之间的唯一匹配口径。
@@ -172,7 +173,8 @@ public static class ProductionCycleCorrelator
             Timestamp: timestamp,
             measurementCount,
             defectTypes,
-            latestResult?.SessionId);
+            latestResult?.SessionId,
+            latestResult?.TraceLink);
     }
 
     private static string? ExtractProductSn(RunTraceRecord? trace)

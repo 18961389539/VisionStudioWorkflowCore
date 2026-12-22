@@ -42,8 +42,13 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                 ? inputBitDepth > 0 ? $"uint16-{inputBitDepth}bit-to-float32" : "uint16-full-range-to-float32"
                 : "numeric-to-float32";
         var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "any", "any", "rising", "falling");
-        var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend");
-        var refine = SubpixelEdgeCore.ChoiceParameter(node, "refine", defaultRefine, "none", "parabolic", "esf");
+        var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend",
+            "closestcenter", "nearesttheory", "historical", "continuity");
+        var refine = SubpixelEdgeCore.ChoiceParameter(node, "refine", defaultRefine, "none", "parabolic", "esf", "centroid", "gaussian", "sigmoid", "adaptive", "auto");
+        var expectedEdgePosition = OptionalParameter(node, "expectedEdgePosition");
+        var centerPosition = OptionalParameter(node, "centerPosition");
+        var continuityHint = OptionalParameter(node, "continuityHint");
+        var historicalPositions = ParseHistoricalPositions(node);
         var sigma = SubpixelEdgeCore.SigmaParameter(node);
         var roi = ContourNodesHelper.ResolveRoi(context, node);
 
@@ -74,7 +79,11 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                 SubpixelEdgeCore.EdgeResult SampleAndFind()
                 {
                     profile = SubpixelEdgeCore.SampleProfile(gray, mask, start, end, sampleWidth, out _, out spacing, cancellationToken);
-                    return SubpixelEdgeCore.FindEdge(profile, spacing, polarity, minContrast, direction, refine, sigma, cancellationToken, candidates);
+                    return SubpixelEdgeCore.FindEdge(profile, spacing, polarity, minContrast, direction, refine, sigma, cancellationToken, candidates,
+                        double.IsFinite(centerPosition) ? centerPosition : null,
+                        double.IsFinite(expectedEdgePosition) ? expectedEdgePosition : null,
+                        historicalPositions,
+                        double.IsFinite(continuityHint) ? continuityHint : null);
                 }
                 var outputs = new Dictionary<string, VisionValue>
                 {
@@ -132,6 +141,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                     outputs["effectiveSigma"] = VisionValue.Double(filter.EffectiveSigma);
                     outputs["fallbackReason"] = VisionValue.String(filter.FallbackReason);
                     outputs["reason"] = VisionValue.String(reason);
+                    outputs["edgeModelUsed"] = VisionValue.String(edge.Model);
                     var ambiguityMargin = Math.Max(0, SubpixelEdgeCore.RequireFiniteParameter(node, "ambiguityMargin", 0));
                     var rivals = candidates is null || !edge.Found
                         ? []
@@ -186,7 +196,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                 var baseDiagnosticFields = new List<(string Key, object? Value)>
                 {
                     ("found", found), ("reason", reason), ("sampleCount", edge.SampleCount),
-                    ("polarity", polarity), ("direction", direction), ("refine", refine), ("sigma", sigma),
+                    ("polarity", polarity), ("direction", direction), ("refine", refine), ("edgeModelUsed", edge.Model), ("sigma", sigma),
                     (contrastParameter, minContrast), ("sampleWidth", sampleWidth),
                     ("sourceBitDepth", sourceBitDepth), ("normalizationMode", normalizationMode),
                     ("contrastUnit", "normalized-8bit-gray-levels"),
@@ -228,6 +238,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                         ["polarity"] = polarity,
                         ["direction"] = direction,
                         ["refine"] = refine,
+                        ["edgeModelUsed"] = edge.Model,
                         ["sigma"] = sigma,
                         ["filterBackend"] = filter.Backend,
                         ["effectiveSigma"] = filter.EffectiveSigma,
@@ -245,6 +256,37 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
             finally { owned?.Dispose(); }
         }
         finally { mask?.Dispose(); }
+    }
+
+    private static double OptionalParameter(NodeDefinition node, string name)
+    {
+        var value = node.GetDouble(name, double.NaN);
+        if (double.IsInfinity(value))
+            throw new InvalidOperationException($"Parameter '{name}' must be finite when provided.");
+        // Catalog numeric parameters default to 0, which is the "unset" sentinel for optional hints.
+        return value == 0 ? double.NaN : value;
+    }
+
+    private static IReadOnlyList<double>? ParseHistoricalPositions(NodeDefinition node)
+    {
+        var raw = node.GetString("historicalEdgePositionsJson", string.Empty);
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return null;
+            var values = new List<double>();
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Number || !item.TryGetDouble(out var value) || !double.IsFinite(value)) continue;
+                values.Add(value);
+            }
+            return values.Count > 0 ? values : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

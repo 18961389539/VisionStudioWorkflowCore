@@ -198,21 +198,88 @@ internal sealed class ReplayOptimizationSampleRunner(
             item.NodeId.Equals(nodeId, StringComparison.OrdinalIgnoreCase));
         double? value = report is null ? null : ReadNumber(report.Summary, "value", "measuredValue");
         double? nominal = report is null ? null : ReadNumber(report.Summary, "nominal");
-        var defectTypes = result.NodeReports
-            .Where(item => item.NodeType.StartsWith("defect.", StringComparison.OrdinalIgnoreCase))
-            .Select(item => ReadText(item.Summary, "defectType") ?? ReadText(item.Summary, "className") ?? item.NodeType)
-            .Where(text => !string.IsNullOrWhiteSpace(text))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        string? unit = report is null ? null : ReadText(report.Summary, "unit");
+        string? coordinateFrame = report is null ? null : (ReadText(report.Summary, "coordinateFrame") ?? ReadText(report.Summary, "frame"));
+        var defectTypes = ExtractDetectedDefectTypes(result.NodeReports);
+        var actualDisposition = VisionStudio.Abstractions.QualityDispositions.ToWireString(
+            VisionStudio.Abstractions.QualityDispositions.Resolve(result.Success, result.QualityDisposition));
         return new OptimizationSampleOutcome(
             request.Item.ItemId,
             request.Item.ExpectedDisposition,
-            result.QualityDisposition ?? "OK",
+            actualDisposition,
             true,
             result.TotalDurationMs,
             value,
             nominal,
-            defectTypes);
+            defectTypes,
+            MeasurementUnit: unit,
+            CoordinateFrame: coordinateFrame);
+    }
+
+    /// <summary>
+    /// 从节点报告中提取实际检出的缺陷类型：
+    /// 明确区分“缺陷节点执行过”与“节点实际检出缺陷”——执行成功但 count=0 / found=false / passed=true 时，不计入缺陷覆盖。
+    /// </summary>
+    public static IReadOnlyList<string> ExtractDetectedDefectTypes(IReadOnlyList<NodeRunReport> nodeReports)
+    {
+        var detected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in nodeReports)
+        {
+            if (!item.Success || !item.NodeType.StartsWith("defect.", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!DidDetectDefect(item.Summary))
+                continue;
+
+            var explicitType = ReadText(item.Summary, "defectType") ?? ReadText(item.Summary, "className");
+            if (!string.IsNullOrWhiteSpace(explicitType))
+            {
+                detected.Add(explicitType);
+            }
+            else if (item.Summary.TryGetValue("defectTypes", out var listRaw) && listRaw is IEnumerable<object?> list)
+            {
+                foreach (var entry in list)
+                {
+                    var text = entry?.ToString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(text)) detected.Add(text);
+                }
+            }
+            else
+            {
+                detected.Add(item.NodeType);
+            }
+        }
+        return detected.ToArray();
+    }
+
+    private static bool DidDetectDefect(IReadOnlyDictionary<string, object?> summary)
+    {
+        if (summary.Count == 0) return false;
+        var count = ReadNumber(summary, "defectCount", "count", "blobCount", "matchCount");
+        if (count is not null) return count.Value > 0;
+
+        var detectedFlag = ReadBoolean(summary, "detected", "found", "hasDefect", "isDefect");
+        if (detectedFlag is not null) return detectedFlag.Value;
+
+        var passedFlag = ReadBoolean(summary, "passed", "ok");
+        if (passedFlag is not null) return !passedFlag.Value;
+
+        return false;
+    }
+
+    private static bool? ReadBoolean(IReadOnlyDictionary<string, object?> summary, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (!summary.TryGetValue(key, out var raw) || raw is null) continue;
+            if (raw is bool b) return b;
+            if (raw is JsonElement je)
+            {
+                if (je.ValueKind == JsonValueKind.True) return true;
+                if (je.ValueKind == JsonValueKind.False) return false;
+            }
+            if (raw is string s && bool.TryParse(s, out var parsed)) return parsed;
+        }
+        return null;
     }
 
     private static double? ReadNumber(IReadOnlyDictionary<string, object?> summary, params string[] keys)

@@ -238,7 +238,7 @@ internal static partial class JLVisionMatching
                     var polarityMatched = polarityMode switch
                     {
                         "negative" => dot <= -0.5,
-                        "bidirectional" => absDot >= 0.5,
+                        "bidirectional" or "local" => absDot >= 0.5,
                         _ => dot >= 0.5
                     };
                     if (polarityMatched) polarityOk++;

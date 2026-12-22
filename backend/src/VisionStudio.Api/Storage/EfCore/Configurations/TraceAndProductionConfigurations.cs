@@ -38,6 +38,12 @@ internal sealed class RunTraceConfiguration : IEntityTypeConfiguration<RunTraceE
         b.Property(x => x.WorkflowJson).HasColumnName("workflow_json");
         b.Property(x => x.OverlaysJson).HasColumnName("overlays_json");
         b.Property(x => x.ErrorCode).HasColumnName("error_code");
+        b.Property(x => x.InitialDisposition).HasColumnName("initial_disposition");
+        b.Property(x => x.ReviewedDisposition).HasColumnName("reviewed_disposition");
+        b.Property(x => x.ReviewedAt).HasColumnName("reviewed_at");
+        b.Property(x => x.ReviewedBy).HasColumnName("reviewed_by");
+        b.Property(x => x.ReviewNote).HasColumnName("review_note");
+        b.Property(x => x.ReviewHistoryJson).HasColumnName("review_history_json").HasDefaultValue("[]");
 
         b.HasIndex(x => x.StartedAt).HasDatabaseName("ix_run_traces_started").IsDescending();
         b.HasIndex(x => new { x.JobId, x.StartedAt }).HasDatabaseName("ix_run_traces_job_started").IsDescending(false, true);

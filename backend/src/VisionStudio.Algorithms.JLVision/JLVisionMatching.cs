@@ -571,6 +571,7 @@ internal static partial class JLVisionMatching
                 {
                     "negative" => "negative_polarity",
                     "bidirectional" => "ignore_global_polarity",
+                    "local" => "ignore_local_polarity",
                     _ => "use_polarity"
                 };
                 summary["polarityModeResolved"] = p.PolarityMode;

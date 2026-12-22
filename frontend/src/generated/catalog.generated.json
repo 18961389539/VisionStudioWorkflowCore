@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "9437c0c8e3839e568f5c65f07f3190b559d6de067f62db6089bf742760e7b0b4",
+  "hash": "fe73bd64ade254cce0c65c7e4d71e96493199e068cd5a08ca24418a93a1a7c80",
   "items": [
     {
       "type": "image.acquire",
@@ -23472,6 +23472,36 @@
           "required": true
         },
         {
+          "name": "thresholdMapBright",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "thresholdMapDark",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "noiseMap",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "effectiveThresholdMap",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "localContrastMap",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "regionStatisticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "defectPixelCount",
           "dataType": "Integer",
           "required": true
@@ -23609,7 +23639,7 @@
           "max": 65535,
           "step": 1,
           "group": "Detection",
-          "description": "Dynamic-threshold offset from the local mean."
+          "description": "Dynamic-threshold offset from the local background."
         },
         {
           "name": "windowSize",
@@ -23620,7 +23650,7 @@
           "max": 255,
           "step": 2,
           "group": "Detection",
-          "description": "Local window size (odd) for adaptive processing."
+          "description": "Local window size (odd) for the background estimator and local statistics."
         },
         {
           "name": "invert",
@@ -23674,12 +23704,40 @@
               "value": "median"
             },
             {
+              "label": "Gaussian",
+              "value": "gaussian"
+            },
+            {
+              "label": "Morphological opening (bright defects)",
+              "value": "morphologicalOpening"
+            },
+            {
+              "label": "Morphological closing (dark defects)",
+              "value": "morphologicalClosing"
+            },
+            {
+              "label": "Rolling ball (uneven illumination)",
+              "value": "rollingBall"
+            },
+            {
+              "label": "Polynomial surface (large gradient)",
+              "value": "polynomialSurface"
+            },
+            {
+              "label": "Local mean + std-dev (local texture)",
+              "value": "localMeanStdDev"
+            },
+            {
+              "label": "Sauvola (low-contrast characters)",
+              "value": "sauvola"
+            },
+            {
               "label": "Fixed model image",
               "value": "model"
             }
           ],
           "group": "Detection",
-          "description": "Estimator used for the adaptive background. mean/median are realtime per-frame; model loads a fixed background image."
+          "description": "Estimator used for the adaptive background: mean/median/gaussian, morphological opening or closing, rolling ball, polynomial surface, local mean + std-dev, Sauvola, or a fixed model image."
         },
         {
           "name": "backgroundSourceMode",
@@ -23697,7 +23755,7 @@
             }
           ],
           "group": "Detection",
-          "description": "realtime re-estimates the background every frame. fixed uses the background port or modelBackgroundPath and keeps it stable across frames."
+          "description": "realtime re-estimates the background every frame. fixed requires the background input port or backgroundMode=model with an existing modelBackgroundPath; it never silently falls back to a mean background."
         },
         {
           "name": "modelBackgroundPath",
@@ -23705,7 +23763,7 @@
           "type": "text",
           "defaultValue": "",
           "group": "Detection",
-          "description": "Path to a grayscale background image used when backgroundMode=model or backgroundSourceMode=fixed without a background port."
+          "description": "Path to a grayscale background image used when backgroundMode=model without a background input port. Missing or unreadable files fail explicitly."
         },
         {
           "name": "autoWindowSize",
@@ -23714,6 +23772,66 @@
           "defaultValue": false,
           "group": "Detection",
           "description": "Suggest and use a window of about min(imageDim)/8 (odd, 5..63). Diagnostics report suggestedWindowSize.",
+          "advanced": true
+        },
+        {
+          "name": "stdDevFactor",
+          "label": "StdDev Factor (Local Mean + StdDev)",
+          "type": "number",
+          "defaultValue": 3,
+          "min": 0,
+          "max": 20,
+          "step": 0.1,
+          "group": "Detection",
+          "description": "Multiplier k for localMeanStdDev mode: thresholds are background +/- (offset + k * localStdDev).",
+          "advanced": true
+        },
+        {
+          "name": "sauvolaK",
+          "label": "Sauvola K",
+          "type": "number",
+          "defaultValue": 0.2,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Detection",
+          "description": "Sauvola threshold parameter k: T = mean * (1 + k * (stdDev / R - 1)).",
+          "advanced": true
+        },
+        {
+          "name": "sauvolaR",
+          "label": "Sauvola Dynamic Range R",
+          "type": "number",
+          "defaultValue": 128,
+          "min": 1,
+          "max": 65535,
+          "step": 1,
+          "group": "Detection",
+          "description": "Sauvola dynamic range R in source gray units (128 for 8-bit images).",
+          "advanced": true
+        },
+        {
+          "name": "rollingBallRadius",
+          "label": "Rolling Ball Radius (0=auto)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 2000,
+          "step": 1,
+          "group": "Detection",
+          "description": "Rolling ball structuring-element radius; 0 derives the radius from windowSize/2.",
+          "advanced": true
+        },
+        {
+          "name": "polynomialDegree",
+          "label": "Polynomial Surface Degree",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 1,
+          "max": 3,
+          "step": 1,
+          "group": "Detection",
+          "description": "Polynomial surface degree (1..3) used by polynomialSurface background estimation.",
           "advanced": true
         },
         {
@@ -23753,7 +23871,7 @@
           "type": "textarea",
           "defaultValue": "",
           "group": "Detection",
-          "description": "Per-region offsets: [{name, offset}]. Regions use different contrast gates; reported in diagnostics regionThresholdWarnings.",
+          "description": "Per-region overrides applied in array order: [{name, offset, polarity, disabled, rect:{x,y,width,height}}] or componentIndex referencing a component of the region input port. Each region clears the global result inside its geometry, re-detects with its own threshold/polarity, and updates threshold maps; disabled clears the region. Reported in regionStatisticsJson and diagnostics regionThresholdWarnings.",
           "advanced": true
         },
         {
@@ -23972,7 +24090,7 @@
           "advanced": true
         }
       ],
-      "description": "Detect local bright/dark deviations using JLVision dynamic threshold. Background comes from the input or a local mean/median with an odd window. Connect image or domainImage; optional region further limits detection. Inversion stays within the valid domain; connected components are filtered by minArea. Region and binary mask are always emitted.",
+      "description": "Detect local bright/dark deviations using an adaptive background with an odd window: local mean/median/gaussian, morphological opening (bright defects) or closing (dark defects), rolling ball, polynomial surface, local mean + std-dev, Sauvola, or a fixed model/input background. Fixed background resolution never silently falls back: a missing model file or an invalid fixed/realtime combination fails explicitly. Emits bright and dark threshold maps, background, noise, effective threshold and local contrast maps, per-region override statistics (regionStatisticsJson), region and binary mask. Connect image or domainImage; optional region limits detection and can supply per-component region geometry. Region overrides clear and re-detect inside each region geometry so raising a local threshold removes existing false positives and lowering it recovers missed detections. Inversion stays within the valid domain; connected components are filtered by minArea.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -27420,6 +27538,136 @@
           "required": true
         },
         {
+          "name": "fullImagePixelCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "validPixelCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "rawChangedPixelCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "filteredChangedPixelCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "rawChangedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "filteredChangedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maskCoverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "registrationMode",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "registrationStatus",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "rotationDeg",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "registrationQuality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "registrationOverlapRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "registrationTransformJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "registrationValidMask",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "alignedReference",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "differenceBeforeRegistration",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "differenceAfterRegistration",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "meanAbsDifferenceBeforeRegistration",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "meanAbsDifferenceAfterRegistration",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "differenceReductionRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "referenceBackground",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "fluctuationMap",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "referenceQualityJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "referenceCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "validReferenceCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "rejectedReferenceCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -27651,6 +27899,49 @@
           "advanced": true
         },
         {
+          "name": "registrationMode",
+          "label": "Registration Mode",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (legacy tolerance)",
+              "value": "auto"
+            },
+            {
+              "label": "Disabled",
+              "value": "none"
+            },
+            {
+              "label": "Translation (MAD search)",
+              "value": "translation"
+            },
+            {
+              "label": "Subpixel translation",
+              "value": "subpixelTranslation"
+            },
+            {
+              "label": "Phase correlation",
+              "value": "phaseCorrelation"
+            },
+            {
+              "label": "ECC fine translation",
+              "value": "ecc"
+            },
+            {
+              "label": "Small-angle rotation (ECC Euclidean)",
+              "value": "rotation"
+            },
+            {
+              "label": "Affine (ECC)",
+              "value": "affine"
+            }
+          ],
+          "group": "Registration",
+          "description": "Registration model: auto enables legacy translation when registrationTolerance > 0; subpixelTranslation/phaseCorrelation/ecc refine fractional translation; rotation adds small-angle rotation (limited by maxRotationDeg); affine solves scale/shear. Any registration failure fails the node instead of returning an unaligned normal result.",
+          "advanced": true
+        },
+        {
           "name": "registrationTolerance",
           "label": "Registration Tolerance",
           "type": "number",
@@ -27660,7 +27951,53 @@
           "step": 1,
           "unit": "px",
           "group": "Registration",
-          "description": "Optional integer translation search aligning reference to image; 0 disables. Diagnostics report actual shift and MAD error.",
+          "description": "Translation search radius in pixels for translation/subpixel modes, and optional bound check for other modes; 0 disables legacy auto registration. Diagnostics report actual shift, transform and registration error.",
+          "advanced": true
+        },
+        {
+          "name": "subpixelRegistration",
+          "label": "Subpixel Registration",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Registration",
+          "description": "When legacy auto or translation mode is used with registrationTolerance > 0, refine X/Y to fractional pixels. Explicit subpixelTranslation/phaseCorrelation/ecc/rotation/affine modes already produce subpixel transforms.",
+          "advanced": true
+        },
+        {
+          "name": "maxRotationDeg",
+          "label": "Max Rotation (deg)",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 45,
+          "step": 0.1,
+          "unit": "deg",
+          "group": "Registration",
+          "description": "Maximum absolute rotation accepted by registrationMode=rotation; exceeding it fails registration explicitly.",
+          "advanced": true
+        },
+        {
+          "name": "minRegistrationQuality",
+          "label": "Min Registration Quality (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Registration",
+          "description": "Fail when registration quality (NCC mapped to 0..1) is below this gate; 0 disables.",
+          "advanced": true
+        },
+        {
+          "name": "minRegistrationOverlap",
+          "label": "Min Registration Overlap (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Registration",
+          "description": "Fail when valid overlap ratio after registration is below this gate; 0 disables.",
           "advanced": true
         },
         {
@@ -27672,7 +28009,139 @@
           "max": 65535,
           "step": 1,
           "group": "Registration",
-          "description": "Fail when aligned mean absolute difference exceeds this gate; requires registrationTolerance > 0.",
+          "description": "Fail when aligned mean absolute difference exceeds this gate; requires registrationTolerance > 0 or an explicit registrationMode other than none.",
+          "advanced": true
+        },
+        {
+          "name": "multiReferenceMode",
+          "label": "Multi-Reference Model",
+          "type": "select",
+          "defaultValue": "mean",
+          "options": [
+            {
+              "label": "Mean",
+              "value": "mean"
+            },
+            {
+              "label": "Median",
+              "value": "median"
+            },
+            {
+              "label": "Trimmed mean",
+              "value": "trimmedMean"
+            }
+          ],
+          "group": "Reference",
+          "description": "How multiple aligned reference images are combined: per-pixel mean (legacy), median, or trimmed mean.",
+          "advanced": true
+        },
+        {
+          "name": "rejectOutlierReferences",
+          "label": "Reject Outlier References",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Reference",
+          "description": "Quality-check each reference and reject abnormal samples (alignment failure, saturation, low contrast or residual outlier vs the per-pixel median) before building the model.",
+          "advanced": true
+        },
+        {
+          "name": "referenceTrimRatio",
+          "label": "Reference Trim Ratio",
+          "type": "number",
+          "defaultValue": 0.2,
+          "min": 0,
+          "max": 0.49,
+          "step": 0.05,
+          "group": "Reference",
+          "description": "Fraction trimmed from each end per pixel for multiReferenceMode=trimmedMean (0..0.49).",
+          "advanced": true
+        },
+        {
+          "name": "minValidReferences",
+          "label": "Min Valid References",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1,
+          "max": 5,
+          "step": 1,
+          "group": "Reference",
+          "description": "Minimum kept references required after outlier rejection; failing the gate fails the node explicitly.",
+          "advanced": true
+        },
+        {
+          "name": "referenceAlignmentMode",
+          "label": "Reference Alignment Mode",
+          "type": "select",
+          "defaultValue": "subpixelTranslation",
+          "options": [
+            {
+              "label": "None",
+              "value": "none"
+            },
+            {
+              "label": "Translation",
+              "value": "translation"
+            },
+            {
+              "label": "Subpixel translation",
+              "value": "subpixelTranslation"
+            },
+            {
+              "label": "Phase correlation",
+              "value": "phaseCorrelation"
+            }
+          ],
+          "group": "Reference",
+          "description": "Alignment applied to each extra reference against the primary reference before averaging/modeling; subpixelTranslation/phaseCorrelation recover fractional offsets.",
+          "advanced": true
+        },
+        {
+          "name": "referenceAlignmentTolerance",
+          "label": "Reference Alignment Tolerance",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 25,
+          "step": 1,
+          "unit": "px",
+          "group": "Reference",
+          "description": "Maximum translation search radius for aligning extra references to the primary reference.",
+          "advanced": true
+        },
+        {
+          "name": "referenceOutlierThreshold",
+          "label": "Reference Outlier Threshold (0=auto)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 65535,
+          "step": 1,
+          "group": "Reference",
+          "description": "Absolute mean residual vs per-pixel median above which a reference is rejected; 0 uses median + max(3*1.4826*MAD, 1.0).",
+          "advanced": true
+        },
+        {
+          "name": "referenceQualityMinStd",
+          "label": "Reference Min StdDev (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 65535,
+          "step": 1,
+          "group": "Reference",
+          "description": "Reject references with standard deviation below this value (low contrast); 0 disables.",
+          "advanced": true
+        },
+        {
+          "name": "referenceQualityMaxSaturation",
+          "label": "Reference Max Saturation Ratio",
+          "type": "number",
+          "defaultValue": 0.98,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Reference",
+          "description": "Reject references whose saturated pixel ratio exceeds this threshold; 1 disables saturation rejection.",
           "advanced": true
         },
         {
@@ -27886,7 +28355,7 @@
           "advanced": true
         }
       ],
-      "description": "Compare aligned grayscale images with JLVision arithmetic. Default output is float32; outputType=byte explicitly saturates to 0..255. Signed float mode preserves negative differences, normalized mode computes an illumination ratio in [-1,1] before scale and offset. Mean/stdDev/min/max and a global SSIM-style similarity (whole-image statistics, 1 = identical) are always reported; when threshold > 0 the thresholded change region and changed-pixel count are also emitted. With registrationTolerance > 0 the reference is translated to align with the inspected image, the difference uses that aligned reference, and similarity is measured against the same aligned reference; unalignedSimilarity keeps the original-input comparison and similaritySource records which reference was used.",
+      "description": "Grayscale image difference with consistent mask/ROI statistics, subpixel registration and multi-reference modeling. Difference modes: absolute, signed and normalized, scale/offset and float32 or saturating byte output. Mask statistics: fullImagePixelCount, validPixelCount, rawChangedPixelCount, filteredChangedPixelCount, rawChangedRatio, filteredChangedRatio and maskCoverageRatio are all computed over the mask-valid region so changes outside the mask never affect ROI statistics; aboveThresholdFraction is kept as the mask-valid raw ratio for legacy workflows. Registration modes: legacy translation (MAD), subpixelTranslation, phaseCorrelation, ecc fine translation, small-angle rotation (ECC Euclidean) and affine, with alignedReference, registrationValidMask, transform JSON, quality/overlap gates, and differenceBeforeRegistration/differenceAfterRegistration comparison; any registration failure fails the node explicitly instead of returning an unaligned normal result. Multi-reference modeling: align each extra reference to the primary reference (subpixel), quality-check samples, reject abnormal/outlier references, then aggregate by mean, median or trimmed mean to build referenceBackground and per-pixel fluctuationMap; referenceQualityJson reports per-sample metrics and rejection reasons. When threshold > 0 the filtered change region and changed-pixel count are emitted. Global SSIM similarity is reported against the input and aligned references.",
       "pluginId": "builtin",
       "capabilities": {
         "supportsRoi": false,
@@ -27949,6 +28418,11 @@
         {
           "name": "excludeRegion",
           "dataType": "Region",
+          "required": false
+        },
+        {
+          "name": "referenceImage",
+          "dataType": "Image",
           "required": false
         }
       ],
@@ -28017,6 +28491,16 @@
           "name": "maxContrastScore",
           "dataType": "Double",
           "required": true
+        },
+        {
+          "name": "scratchScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "branchCount",
+          "dataType": "Integer",
+          "required": false
         },
         {
           "name": "skeletonImage",
@@ -28296,12 +28780,24 @@
           "defaultValue": "hessian",
           "options": [
             {
-              "label": "Multiscale Hessian ridge",
+              "label": "Multiscale Hessian ridge (curved)",
               "value": "hessian"
             },
             {
-              "label": "Line Top-hat",
+              "label": "Line Top-hat (directional)",
               "value": "tophat"
+            },
+            {
+              "label": "Gabor Directional Filter (textured)",
+              "value": "gabor"
+            },
+            {
+              "label": "Multiscale Morphological",
+              "value": "morphological"
+            },
+            {
+              "label": "Normal Sample Difference",
+              "value": "referenceDiff"
             },
             {
               "label": "Multiscale LoG",
@@ -28313,7 +28809,7 @@
             }
           ],
           "group": "Enhancement",
-          "description": "Line enhancement operator: multiscale Hessian/Frangi-like ridge response, oriented line top-hat or multiscale LoG.",
+          "description": "Line enhancement operator: multiscale Hessian ridge, oriented line top-hat, Gabor directional filter bank, multiscale morphology, normal sample reference difference, or multiscale LoG.",
           "advanced": true
         },
         {
@@ -28436,7 +28932,19 @@
           "type": "boolean",
           "defaultValue": true,
           "group": "Classification",
-          "description": "Drop candidates classified as texture, stain, reflection or edgeArtifact from accepted outputs; all candidates remain visible in candidates JSON.",
+          "description": "Drop candidates classified as texture, stain, reflection, seam, fingerprint, characterEdge or edgeArtifact from accepted outputs; all candidates remain visible in candidates JSON.",
+          "advanced": true
+        },
+        {
+          "name": "maxStepEdgeRatio",
+          "label": "Max Step-Edge Ratio (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 10,
+          "step": 0.1,
+          "group": "Classification",
+          "description": "Reject step-edge seams and structural lines whose side-to-side intensity step exceeds this multiple of ridge contrast; 0 disables.",
           "advanced": true
         },
         {
@@ -28776,6 +29284,512 @@
           "hasVariance": true,
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
+        }
+      }
+    },
+    {
+      "type": "defect.deformationField",
+      "displayName": "Local Deformation Field",
+      "category": "Defect",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "reference",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "mask",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "initialTransform",
+          "dataType": "Transform2D",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "dxMap",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "dyMap",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "validMask",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "confidenceMap",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "maxDisplacement",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "p95Displacement",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "deformationRegion",
+          "dataType": "Region",
+          "required": true
+        },
+        {
+          "name": "overlayImage",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "confirmed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "passed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "defectCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "defectType",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "defectLevel",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "confidence",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "totalArea",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxArea",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxLength",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxWidth",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "centroid",
+          "dataType": "Point2D",
+          "required": true
+        },
+        {
+          "name": "boundingBox",
+          "dataType": "Rectangle2D",
+          "required": true
+        },
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": false
+        },
+        {
+          "name": "mask",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "severity",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "quality",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "gridStep",
+          "label": "Grid Step (px)",
+          "type": "number",
+          "defaultValue": 8,
+          "min": 1,
+          "max": 128,
+          "step": 1,
+          "unit": "px",
+          "group": "Sampling",
+          "description": "Grid Step (px) (gridStep) parameter.",
+          "integer": true
+        },
+        {
+          "name": "windowSize",
+          "label": "Window Size (odd px)",
+          "type": "number",
+          "defaultValue": 21,
+          "min": 5,
+          "max": 101,
+          "step": 2,
+          "unit": "px",
+          "group": "Sampling",
+          "description": "Window Size (odd px) (windowSize) parameter.",
+          "integer": true
+        },
+        {
+          "name": "maxShift",
+          "label": "Max Search Shift (px)",
+          "type": "number",
+          "defaultValue": 8,
+          "min": 1,
+          "max": 64,
+          "step": 1,
+          "unit": "px",
+          "group": "Sampling",
+          "description": "Max Search Shift (px) (maxShift) parameter.",
+          "integer": true
+        },
+        {
+          "name": "minTexture",
+          "label": "Min Texture StdDev",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 255,
+          "step": 0.5,
+          "group": "Quality",
+          "description": "Min Texture StdDev (minTexture) parameter."
+        },
+        {
+          "name": "maxForwardBackwardError",
+          "label": "Max Forward-Backward Error (px)",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0.05,
+          "max": 20,
+          "step": 0.1,
+          "unit": "px",
+          "group": "Quality",
+          "description": "Max Forward-Backward Error (px) (maxForwardBackwardError) parameter."
+        },
+        {
+          "name": "minNccScore",
+          "label": "Min NCC Score",
+          "type": "number",
+          "defaultValue": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Quality",
+          "description": "Min NCC Score (minNccScore) parameter."
+        },
+        {
+          "name": "deformationThresholdPx",
+          "label": "Deformation Threshold (px)",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0.05,
+          "max": 100,
+          "step": 0.1,
+          "unit": "px",
+          "group": "Defect",
+          "description": "Deformation Threshold (px) (deformationThresholdPx) parameter."
+        },
+        {
+          "name": "minDefectArea",
+          "label": "Min Defect Area (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "unit": "px²",
+          "group": "Filter",
+          "description": "Drop connected defects below this area. 0 disables. Prefer contrast gates first when false positives dominate.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "mergeDistancePx",
+          "label": "Merge Distance (px)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "unit": "px",
+          "group": "Morphology",
+          "description": "Morphological closing distance that merges nearby defect pixels into one region; 0 disables.",
+          "advanced": true
+        },
+        {
+          "name": "edgeMarginPx",
+          "label": "Edge Margin (px)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 4096,
+          "step": 1,
+          "unit": "px",
+          "group": "Filter",
+          "description": "Exclude defects whose centre lies within this distance of the canvas border; 0 disables. Edge artifacts dominate false positives in most cells.",
+          "advanced": true
+        },
+        {
+          "name": "morphologyOpen",
+          "label": "Morphology Open Kernel",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 15,
+          "step": 1,
+          "unit": "px",
+          "group": "Morphology",
+          "description": "Opening kernel applied to the defect mask before splitting; 0 disables, otherwise 3-15 odd.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "morphologyClose",
+          "label": "Morphology Close Kernel",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 15,
+          "step": 1,
+          "unit": "px",
+          "group": "Morphology",
+          "description": "Closing kernel applied after opening; 0 disables, otherwise 3-15 odd.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "fillHoles",
+          "label": "Fill Holes",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Morphology",
+          "description": "Fill internal holes in thresholded defect regions before connected components.",
+          "advanced": true
+        },
+        {
+          "name": "measurementUnit",
+          "label": "Measurement Unit",
+          "type": "select",
+          "defaultValue": "px",
+          "options": [
+            {
+              "label": "Pixels",
+              "value": "px"
+            },
+            {
+              "label": "Millimetres",
+              "value": "mm"
+            },
+            {
+              "label": "Micrometres",
+              "value": "um"
+            },
+            {
+              "label": "Inches",
+              "value": "in"
+            }
+          ],
+          "group": "Measurement",
+          "description": "Unit used for length/depth/area outputs. Positions stay in the sampling coordinate frame.",
+          "advanced": true
+        },
+        {
+          "name": "scale",
+          "label": "Pixel Scale",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 1000,
+          "step": 0.0001,
+          "group": "Measurement",
+          "description": "How many measurementUnit one pixel represents. 0.01 mm/px cameras use 0.01. 1 keeps pixel units.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationId",
+          "label": "Calibration Id",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Measurement",
+          "description": "Optional calibration record id written into diagnostics for traceability.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationVersion",
+          "label": "Calibration Version",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Measurement",
+          "description": "Optional calibration version written into diagnostics for traceability.",
+          "advanced": true
+        },
+        {
+          "name": "majorLevelThreshold",
+          "label": "Major Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded major. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
+          "name": "criticalLevelThreshold",
+          "label": "Critical Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded critical. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
+          "name": "minConfidence",
+          "label": "Min Defect Confidence",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Grading",
+          "description": "Reject candidates whose confidence is below this value. 0 keeps all.",
+          "advanced": true
+        },
+        {
+          "name": "algorithmVersion",
+          "label": "Algorithm Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "saveSamples",
+          "label": "Save Defect Samples",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Samples",
+          "description": "When enabled, accepted defect crops are written under sampleDirectory and referenced from diagnostics.",
+          "advanced": true
+        },
+        {
+          "name": "sampleDirectory",
+          "label": "Sample Directory",
+          "type": "text",
+          "defaultValue": "defect-samples",
+          "group": "Samples",
+          "description": "Relative working-directory path for defect sample export. Absolute paths and '..' are rejected by the dataset node.",
+          "advanced": true
+        },
+        {
+          "name": "enableAccuracyStats",
+          "label": "Enable FP/FN Stats",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Diagnostics",
+          "description": "Compare detections against the optional ground-truth JSON and report falsePositiveCount/falseNegativeCount.",
+          "advanced": true
+        },
+        {
+          "name": "groundTruthJson",
+          "label": "Ground Truth JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Diagnostics",
+          "description": "Optional expected defects JSON used only when enableAccuracyStats is on. Empty skips the comparison.",
+          "advanced": true
+        }
+      ],
+      "description": "Detect 2D in-plane local deformation field via NCC grid search, subpixel peak refinement, and forward-backward consistency filtering.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "defect.deformationField",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "opencv",
+        "platformVariance": {
+          "hasVariance": true,
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       }
     },
@@ -29288,6 +30302,507 @@
       }
     },
     {
+      "type": "defect.periodicTexture",
+      "displayName": "Periodic Texture Defect",
+      "category": "Defect",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "roi",
+          "dataType": "Roi",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "periodPx",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "orientationDeg",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "phaseMap",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "residualImage",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "defectRegion",
+          "dataType": "Region",
+          "required": true
+        },
+        {
+          "name": "validMask",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "reliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "confirmed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "passed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "defectCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "defectType",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "defectLevel",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "confidence",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "totalArea",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxArea",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxLength",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxWidth",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "centroid",
+          "dataType": "Point2D",
+          "required": true
+        },
+        {
+          "name": "boundingBox",
+          "dataType": "Rectangle2D",
+          "required": true
+        },
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": false
+        },
+        {
+          "name": "mask",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "severity",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "quality",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "minPeriodPx",
+          "label": "Min Period (px)",
+          "type": "number",
+          "defaultValue": 4,
+          "min": 2,
+          "max": 512,
+          "step": 1,
+          "unit": "px",
+          "group": "Spectrum",
+          "description": "Min Period (px) (minPeriodPx) parameter."
+        },
+        {
+          "name": "maxPeriodPx",
+          "label": "Max Period (px)",
+          "type": "number",
+          "defaultValue": 64,
+          "min": 3,
+          "max": 512,
+          "step": 1,
+          "unit": "px",
+          "group": "Spectrum",
+          "description": "Max Period (px) (maxPeriodPx) parameter."
+        },
+        {
+          "name": "minAngleDeg",
+          "label": "Min Angle (deg)",
+          "type": "number",
+          "defaultValue": -90,
+          "min": -90,
+          "max": 90,
+          "step": 1,
+          "unit": "deg",
+          "group": "Spectrum",
+          "description": "Min Angle (deg) (minAngleDeg) parameter."
+        },
+        {
+          "name": "maxAngleDeg",
+          "label": "Max Angle (deg)",
+          "type": "number",
+          "defaultValue": 90,
+          "min": -90,
+          "max": 90,
+          "step": 1,
+          "unit": "deg",
+          "group": "Spectrum",
+          "description": "Max Angle (deg) (maxAngleDeg) parameter."
+        },
+        {
+          "name": "minPeakRatio",
+          "label": "Min Peak Ratio",
+          "type": "number",
+          "defaultValue": 0.25,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Quality",
+          "description": "Min Peak Ratio (minPeakRatio) parameter."
+        },
+        {
+          "name": "residualThreshold",
+          "label": "Residual Threshold",
+          "type": "number",
+          "defaultValue": 25,
+          "min": 1,
+          "max": 255,
+          "step": 1,
+          "group": "Defect",
+          "description": "Residual Threshold (residualThreshold) parameter."
+        },
+        {
+          "name": "minPeriodsRequired",
+          "label": "Min Periods Required",
+          "type": "number",
+          "defaultValue": 4,
+          "min": 2,
+          "max": 100,
+          "step": 1,
+          "group": "Quality",
+          "description": "Min Periods Required (minPeriodsRequired) parameter.",
+          "integer": true
+        },
+        {
+          "name": "minDefectArea",
+          "label": "Min Defect Area (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "unit": "px²",
+          "group": "Filter",
+          "description": "Drop connected defects below this area. 0 disables. Prefer contrast gates first when false positives dominate.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "mergeDistancePx",
+          "label": "Merge Distance (px)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "unit": "px",
+          "group": "Morphology",
+          "description": "Morphological closing distance that merges nearby defect pixels into one region; 0 disables.",
+          "advanced": true
+        },
+        {
+          "name": "edgeMarginPx",
+          "label": "Edge Margin (px)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 4096,
+          "step": 1,
+          "unit": "px",
+          "group": "Filter",
+          "description": "Exclude defects whose centre lies within this distance of the canvas border; 0 disables. Edge artifacts dominate false positives in most cells.",
+          "advanced": true
+        },
+        {
+          "name": "morphologyOpen",
+          "label": "Morphology Open Kernel",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 15,
+          "step": 1,
+          "unit": "px",
+          "group": "Morphology",
+          "description": "Opening kernel applied to the defect mask before splitting; 0 disables, otherwise 3-15 odd.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "morphologyClose",
+          "label": "Morphology Close Kernel",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 15,
+          "step": 1,
+          "unit": "px",
+          "group": "Morphology",
+          "description": "Closing kernel applied after opening; 0 disables, otherwise 3-15 odd.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "fillHoles",
+          "label": "Fill Holes",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Morphology",
+          "description": "Fill internal holes in thresholded defect regions before connected components.",
+          "advanced": true
+        },
+        {
+          "name": "measurementUnit",
+          "label": "Measurement Unit",
+          "type": "select",
+          "defaultValue": "px",
+          "options": [
+            {
+              "label": "Pixels",
+              "value": "px"
+            },
+            {
+              "label": "Millimetres",
+              "value": "mm"
+            },
+            {
+              "label": "Micrometres",
+              "value": "um"
+            },
+            {
+              "label": "Inches",
+              "value": "in"
+            }
+          ],
+          "group": "Measurement",
+          "description": "Unit used for length/depth/area outputs. Positions stay in the sampling coordinate frame.",
+          "advanced": true
+        },
+        {
+          "name": "scale",
+          "label": "Pixel Scale",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 1000,
+          "step": 0.0001,
+          "group": "Measurement",
+          "description": "How many measurementUnit one pixel represents. 0.01 mm/px cameras use 0.01. 1 keeps pixel units.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationId",
+          "label": "Calibration Id",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Measurement",
+          "description": "Optional calibration record id written into diagnostics for traceability.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationVersion",
+          "label": "Calibration Version",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Measurement",
+          "description": "Optional calibration version written into diagnostics for traceability.",
+          "advanced": true
+        },
+        {
+          "name": "majorLevelThreshold",
+          "label": "Major Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded major. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
+          "name": "criticalLevelThreshold",
+          "label": "Critical Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded critical. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
+          "name": "minConfidence",
+          "label": "Min Defect Confidence",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Grading",
+          "description": "Reject candidates whose confidence is below this value. 0 keeps all.",
+          "advanced": true
+        },
+        {
+          "name": "algorithmVersion",
+          "label": "Algorithm Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "saveSamples",
+          "label": "Save Defect Samples",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Samples",
+          "description": "When enabled, accepted defect crops are written under sampleDirectory and referenced from diagnostics.",
+          "advanced": true
+        },
+        {
+          "name": "sampleDirectory",
+          "label": "Sample Directory",
+          "type": "text",
+          "defaultValue": "defect-samples",
+          "group": "Samples",
+          "description": "Relative working-directory path for defect sample export. Absolute paths and '..' are rejected by the dataset node.",
+          "advanced": true
+        },
+        {
+          "name": "enableAccuracyStats",
+          "label": "Enable FP/FN Stats",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Diagnostics",
+          "description": "Compare detections against the optional ground-truth JSON and report falsePositiveCount/falseNegativeCount.",
+          "advanced": true
+        },
+        {
+          "name": "groundTruthJson",
+          "label": "Ground Truth JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Diagnostics",
+          "description": "Optional expected defects JSON used only when enableAccuracyStats is on. Empty skips the comparison.",
+          "advanced": true
+        },
+        {
+          "name": "roi",
+          "label": "ROI",
+          "type": "roi",
+          "group": "ROI",
+          "description": "Canvas-authored ROI object stored on the node. Edited through the ROI overlay, not as a form field.",
+          "internal": true
+        }
+      ],
+      "description": "Estimate fundamental period & orientation jointly via FFT + autocorrelation (avoiding harmonics), build local neighbor median template, and detect broken/missing/phase-shifted periodic texture defects.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": true,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "defect.periodicTexture",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "opencv",
+        "platformVariance": {
+          "hasVariance": true,
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
+        }
+      }
+    },
+    {
       "type": "defect.referenceCompare",
       "displayName": "Reference Defect Compare",
       "category": "Defect",
@@ -29553,6 +31068,81 @@
           "name": "evidence",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "acceptedTrainingSamples",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "rejectedTrainingSamples",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "rejectedSampleIndicesJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "maxZScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "meanZScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "anomalyHeatmap",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "modelHash",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "modelManifestJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "validationSampleCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "validationFalsePositiveRate",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "validationMaxZScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "validationMeanZScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "validationPass",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "validationReportJson",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "diagnostics",
@@ -29845,10 +31435,10 @@
           "type": "number",
           "defaultValue": 16,
           "min": 1,
-          "max": 64,
+          "max": 256,
           "step": 1,
           "group": "Limits",
-          "description": "Reference-count quota applied to ports and external packages. Packages over the quota are rejected before any image is loaded.",
+          "description": "Reference-count quota applied to ports and external packages (up to 256 for 20..100+ normal sample modeling). Packages over the quota are rejected before any image is loaded.",
           "advanced": true
         },
         {
@@ -29878,12 +31468,16 @@
               "value": "median"
             },
             {
+              "label": "Median + MAD robust model",
+              "value": "mad"
+            },
+            {
               "label": "Min-difference reference",
               "value": "minDiff"
             }
           ],
           "group": "Reference",
-          "description": "How multiple good references are combined: per-pixel mean with sample deviation (default) or per-pixel median (robust to reflections/outliers, subject to an internal memory budget).",
+          "description": "How multiple good references are combined: per-pixel mean with sample deviation (default), per-pixel median, per-pixel median + normalized MAD robust scale (mad), or min-difference reference.",
           "advanced": true
         },
         {
@@ -30123,10 +31717,101 @@
             {
               "label": "Texture difference",
               "value": "textureDifference"
+            },
+            {
+              "label": "Statistical Z-Score",
+              "value": "zScore"
             }
           ],
           "group": "Difference",
-          "description": "Difference map metric: absolute or squared gray difference, relative difference in percent, Sobel gradient difference, structural dissimilarity, Canny edge mismatch, or local texture (standard deviation) difference.",
+          "description": "Difference map metric: absolute or squared gray difference, relative difference in percent, Sobel gradient difference, structural dissimilarity, Canny edge mismatch, local texture difference, or normalized statistical Z-score |I-mu|/(sigma+eps).",
+          "advanced": true
+        },
+        {
+          "name": "rejectOutlierSamples",
+          "label": "Reject Outlier Training Samples",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Statistical Model",
+          "description": "Automatically reject anomalous/contaminated training samples via MAD before building the final pixel statistical model.",
+          "advanced": true
+        },
+        {
+          "name": "outlierSampleZThreshold",
+          "label": "Outlier Sample Z-Threshold",
+          "type": "number",
+          "defaultValue": 3,
+          "min": 0.5,
+          "max": 20,
+          "step": 0.5,
+          "group": "Statistical Model",
+          "description": "MAD-normalized score cutoff for rejecting contaminated training samples.",
+          "advanced": true
+        },
+        {
+          "name": "textureModelEnabled",
+          "label": "Normal Texture Model",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Statistical Model",
+          "description": "Learn per-pixel gradient-magnitude mean/std across normal samples and blend texture Z-score into anomaly scoring.",
+          "advanced": true
+        },
+        {
+          "name": "textureWeight",
+          "label": "Texture Z-Score Weight",
+          "type": "number",
+          "defaultValue": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Statistical Model",
+          "description": "Blend weight for local texture Z-score when Normal Texture Model is enabled.",
+          "advanced": true
+        },
+        {
+          "name": "zEpsilon",
+          "label": "Z-Score Epsilon",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0.001,
+          "max": 1000,
+          "step": 0.1,
+          "group": "Statistical Model",
+          "description": "Stabilization epsilon in Z(x,y) = |I(x,y) - mu(x,y)| / (sigma(x,y) + eps).",
+          "advanced": true
+        },
+        {
+          "name": "zScoreThreshold",
+          "label": "Z-Score Defect Threshold",
+          "type": "number",
+          "defaultValue": 3,
+          "min": 0.1,
+          "max": 100,
+          "step": 0.1,
+          "group": "Statistical Model",
+          "description": "Z-score threshold used when compareMode=zScore and for independent validation-set false-positive evaluation.",
+          "advanced": true
+        },
+        {
+          "name": "validationPackagePath",
+          "label": "Validation Package Path",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Validation",
+          "description": "Optional external-train package of independent normal validation images used to measure false-positive rate and max Z-score.",
+          "advanced": true
+        },
+        {
+          "name": "validationMaxFalsePositiveRate",
+          "label": "Max Validation FPR",
+          "type": "number",
+          "defaultValue": 0.05,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Validation",
+          "description": "Maximum acceptable false-positive rate on the independent validation set.",
           "advanced": true
         },
         {
@@ -47073,6 +48758,176 @@
       }
     },
     {
+      "type": "inspection.assemblyRelation",
+      "displayName": "Assembly Relation Verification",
+      "category": "Inspection",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "pairsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "unmatchedReferenceJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "unmatchedDetectedJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "assignmentValid",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "ambiguous",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "reason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "rulesJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "referenceJson",
+          "dataType": "String",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "pass",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "review",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "failedRuleCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "failedRulesJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "skippedRulesJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "violationsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "rulesJson",
+          "label": "Rules JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Rules",
+          "description": "Assembly rules JSON (schemaVersion, frame, unit, rules[]). Compiled before evaluation; invalid rules fail compilation.",
+          "overriddenByPorts": [
+            "rulesJson"
+          ]
+        },
+        {
+          "name": "referenceJson",
+          "label": "Reference JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Reference",
+          "description": "Optional reference JSON used to validate rule IDs, frame, and unit.",
+          "overriddenByPorts": [
+            "referenceJson"
+          ]
+        },
+        {
+          "name": "assignmentValid",
+          "label": "Assignment Valid",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Quality",
+          "description": "Upstream assignment validity flag; false produces REVIEW.",
+          "overriddenByPorts": [
+            "assignmentValid"
+          ]
+        },
+        {
+          "name": "ambiguous",
+          "label": "Ambiguous",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Quality",
+          "description": "Upstream ambiguity flag; true blocks OK and produces REVIEW unless a trusted failure already produced NG.",
+          "overriddenByPorts": [
+            "ambiguous"
+          ]
+        }
+      ],
+      "description": "Compile and evaluate declarative assembly relation rules (required, count, extraCount, position, distance, ordered, equalSpacing) with unrounded boundary checks and OK/NG/REVIEW separation.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "inspection.assemblyRelation",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "managed"
+      }
+    },
+    {
       "type": "logic.boolean",
       "displayName": "Boolean Logic",
       "category": "Logic",
@@ -47697,6 +49552,31 @@
           "required": false
         },
         {
+          "name": "bestScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "secondBestScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "scoreMargin",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "ambiguityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "isUnique",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
           "name": "position",
           "dataType": "Point2D",
           "required": false
@@ -48205,6 +50085,31 @@
         {
           "name": "ambiguity",
           "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "bestScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "secondBestScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "scoreMargin",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "ambiguityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "isUnique",
+          "dataType": "Boolean",
           "required": false
         },
         {
@@ -48850,6 +50755,416 @@
       }
     },
     {
+      "type": "match.assignment",
+      "displayName": "Global Correspondence Assignment",
+      "category": "Matching",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "referenceJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "detections",
+          "dataType": "DetectionList",
+          "required": false
+        },
+        {
+          "name": "measuredPoints",
+          "dataType": "PointList",
+          "required": false
+        },
+        {
+          "name": "measuredMetaJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "alignmentValid",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "inputTruncated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "captureValid",
+          "dataType": "Boolean",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "pairsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "matchedCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "missingCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "extraCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "unmatchedReferenceJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "unmatchedDetectedJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "totalCost",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "ambiguous",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "assignmentValid",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "reason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "referenceJson",
+          "label": "Reference JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Reference",
+          "description": "Design reference JSON with schemaVersion, frame, unit, product, and unique-ID items[].",
+          "overriddenByPorts": [
+            "referenceJson"
+          ]
+        },
+        {
+          "name": "anchor",
+          "label": "Anchor Point",
+          "type": "select",
+          "defaultValue": "circleCenter",
+          "options": [
+            {
+              "label": "Circle Center",
+              "value": "circleCenter"
+            },
+            {
+              "label": "Bounding Box Center",
+              "value": "bboxCenter"
+            },
+            {
+              "label": "Bounding Box Top-Left",
+              "value": "bboxTopLeft"
+            },
+            {
+              "label": "Point (PointList)",
+              "value": "point"
+            }
+          ],
+          "group": "Input",
+          "description": "Explicitly selects which point is extracted from DetectionList items and records anchorUsed in diagnostics."
+        },
+        {
+          "name": "measuredFrame",
+          "label": "Measured Frame",
+          "type": "text",
+          "defaultValue": "Workpiece",
+          "group": "Input",
+          "description": "Coordinate frame of measured inputs; must match referenceJson.frame."
+        },
+        {
+          "name": "measuredUnit",
+          "label": "Measured Unit",
+          "type": "text",
+          "defaultValue": "mm",
+          "group": "Input",
+          "description": "Coordinate unit of measured inputs; must match referenceJson.unit."
+        },
+        {
+          "name": "allowUnprovenPointsInMm",
+          "label": "Allow Unproven PointList in mm",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Input",
+          "description": "When false (default), raw PointList without provenance in measuredMetaJson is rejected when measuredUnit is mm."
+        },
+        {
+          "name": "measuredMetaJson",
+          "label": "Measured Meta JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Input",
+          "description": "Optional metadata JSON providing class, size, angleDeg, id, originalIndex, frame, unit, and provenance.",
+          "overriddenByPorts": [
+            "measuredMetaJson"
+          ]
+        },
+        {
+          "name": "alignmentValid",
+          "label": "Alignment Valid",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Quality",
+          "description": "Upstream fixture/alignment validity flag; false blocks missing-part decisions.",
+          "overriddenByPorts": [
+            "alignmentValid"
+          ]
+        },
+        {
+          "name": "inputTruncated",
+          "label": "Input Truncated",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Quality",
+          "description": "Upstream detection truncation flag; true marks assignmentValid=false.",
+          "overriddenByPorts": [
+            "inputTruncated"
+          ]
+        },
+        {
+          "name": "captureValid",
+          "label": "Capture Valid",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Quality",
+          "description": "Upstream capture validity flag; false distinguishes capture failure from valid empty detection.",
+          "advanced": true,
+          "overriddenByPorts": [
+            "captureValid"
+          ]
+        },
+        {
+          "name": "maxDistance",
+          "label": "Max Association Radius",
+          "type": "number",
+          "defaultValue": 0.8,
+          "min": 1E-06,
+          "max": 100000,
+          "step": 0.05,
+          "group": "Cost",
+          "description": "Association radius independent of product tolerance; pairs beyond this distance are forbidden.",
+          "advanced": true
+        },
+        {
+          "name": "classPolicy",
+          "label": "Class Policy",
+          "type": "select",
+          "defaultValue": "strict",
+          "options": [
+            {
+              "label": "Strict",
+              "value": "strict"
+            },
+            {
+              "label": "Prefer",
+              "value": "prefer"
+            },
+            {
+              "label": "Ignore",
+              "value": "ignore"
+            }
+          ],
+          "group": "Cost",
+          "description": "How object classes constrain assignment.",
+          "advanced": true
+        },
+        {
+          "name": "anglePeriodDeg",
+          "label": "Angle Period (deg)",
+          "type": "number",
+          "defaultValue": 360,
+          "min": 1,
+          "max": 360,
+          "step": 1,
+          "unit": "deg",
+          "group": "Cost",
+          "description": "Periodic angle wrap period (e.g., 180 or 360 degrees).",
+          "advanced": true
+        },
+        {
+          "name": "maxAngle",
+          "label": "Max Angle Diff (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 360,
+          "step": 1,
+          "unit": "deg",
+          "group": "Cost",
+          "description": "Maximum periodic angle difference; 0 disables angle gating.",
+          "advanced": true
+        },
+        {
+          "name": "maxSizeRatio",
+          "label": "Max Size Ratio (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 100,
+          "step": 0.1,
+          "group": "Cost",
+          "description": "Maximum size ratio (>1 enables size gating and log-ratio cost).",
+          "advanced": true
+        },
+        {
+          "name": "weightsJson",
+          "label": "Weights JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Cost",
+          "description": "Optional JSON weights: {distance, angle, size, classMismatchPenalty}.",
+          "advanced": true
+        },
+        {
+          "name": "missingCost",
+          "label": "Missing Cost",
+          "type": "number",
+          "defaultValue": 0.65,
+          "min": 0,
+          "max": 100,
+          "step": 0.05,
+          "group": "Cost",
+          "description": "Cost for leaving a reference position unmatched (missing part).",
+          "advanced": true
+        },
+        {
+          "name": "extraCost",
+          "label": "Extra Cost",
+          "type": "number",
+          "defaultValue": 0.65,
+          "min": 0,
+          "max": 100,
+          "step": 0.05,
+          "group": "Cost",
+          "description": "Cost for leaving a detected object unmatched (extra part).",
+          "advanced": true
+        },
+        {
+          "name": "ambiguityMargin",
+          "label": "Ambiguity Margin",
+          "type": "number",
+          "defaultValue": 0.0001,
+          "min": 0,
+          "max": 10,
+          "step": 0.0001,
+          "group": "Ambiguity",
+          "description": "Minimum cost margin between best and alternative real assignment before flagging ambiguous.",
+          "advanced": true
+        },
+        {
+          "name": "maxObjects",
+          "label": "Max Objects Per Side",
+          "type": "number",
+          "defaultValue": 256,
+          "min": 1,
+          "max": 256,
+          "step": 1,
+          "group": "Limits",
+          "description": "Maximum objects per side (v1 cap 256).",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "timeBudgetMs",
+          "label": "Time Budget (ms)",
+          "type": "number",
+          "defaultValue": 50,
+          "min": 0,
+          "max": 10000,
+          "step": 5,
+          "unit": "ms",
+          "group": "Limits",
+          "description": "Time budget for ambiguity re-solve checks; exceeding marks ambiguityUnknown.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "referenceVersion",
+          "label": "Reference Version",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Trace",
+          "description": "Optional reference table version recorded in pairsJson and diagnostics.",
+          "advanced": true
+        },
+        {
+          "name": "transformId",
+          "label": "Transform ID",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Trace",
+          "description": "Optional upstream alignment transform ID recorded in pairsJson and diagnostics.",
+          "advanced": true
+        }
+      ],
+      "description": "Optimal global one-to-one correspondence matching using an (N+M)x(N+M) Hungarian solver with dimensionless cost, periodic angle difference, missing/extra slots, and real-pair ambiguity detection.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "match.assignment",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "opencv",
+        "platformVariance": {
+          "hasVariance": true,
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
+        }
+      }
+    },
+    {
       "type": "match.homography",
       "displayName": "Homography Registration",
       "category": "Matching",
@@ -48872,6 +51187,11 @@
         {
           "name": "image",
           "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "queryPoints",
+          "dataType": "PointList",
           "required": false
         }
       ],
@@ -49133,6 +51453,101 @@
         },
         {
           "name": "uncertaintyJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "sourceInlierHullCoverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "targetInlierHullCoverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "occupiedGridRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxEmptyGridRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "extrapolationDistance",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "forwardReprojRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "forwardMaxError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "backwardReprojRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "backwardMaxError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "symmetricTransferRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "symmetricTransferMaxError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxLocalError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "verifiedRegionRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "interpolationRegionRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "extrapolationRegionRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "highRiskRegionRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "riskMapJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "queryPointsInVerifiedRegion",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "queryPointsRiskJson",
           "dataType": "String",
           "required": false
         },
@@ -49405,6 +51820,48 @@
           "defaultValue": false,
           "group": "Safety",
           "description": "Explicit commissioning confirmation that every correspondence lies on one physical plane. A low 2D reprojection residual cannot prove this; unconfirmed homographies are never robotSafe.",
+          "advanced": true
+        },
+        {
+          "name": "riskGridCols",
+          "label": "Risk Grid Columns",
+          "type": "number",
+          "defaultValue": 8,
+          "min": 2,
+          "max": 64,
+          "step": 1,
+          "group": "Risk Map",
+          "description": "Number of grid columns used to evaluate inlier spatial occupancy and local error risk zones.",
+          "advanced": true
+        },
+        {
+          "name": "riskGridRows",
+          "label": "Risk Grid Rows",
+          "type": "number",
+          "defaultValue": 8,
+          "min": 2,
+          "max": 64,
+          "step": 1,
+          "group": "Risk Map",
+          "description": "Number of grid rows used to evaluate inlier spatial occupancy and local error risk zones.",
+          "advanced": true
+        },
+        {
+          "name": "requireVerifiedRegion",
+          "label": "Require Verified Region",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Safety",
+          "description": "When true, fails found=false unless queryPoints are supplied and every query point falls inside a verified (or allowed interpolation) risk-map cell.",
+          "advanced": true
+        },
+        {
+          "name": "allowInterpolationRegion",
+          "label": "Allow Interpolation Region",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Safety",
+          "description": "When requireVerifiedRegion is enabled, also accept query points in low-uncertainty interpolation cells inside the inlier convex hull.",
           "advanced": true
         }
       ],
@@ -51043,6 +53500,21 @@
           "required": true
         },
         {
+          "name": "bestScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "secondBestScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "scoreMargin",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "scoreThreshold",
           "dataType": "Double",
           "required": false
@@ -51055,6 +53527,16 @@
         {
           "name": "ambiguity",
           "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "ambiguityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "isUnique",
+          "dataType": "Boolean",
           "required": false
         },
         {
@@ -51730,12 +54212,16 @@
               "value": "negative"
             },
             {
-              "label": "Bidirectional (match both polarities)",
+              "label": "Bidirectional (ignore global polarity)",
               "value": "bidirectional"
+            },
+            {
+              "label": "Local (ignore local polarity)",
+              "value": "local"
             }
           ],
           "group": "Training",
-          "description": "Contour gradient direction polarity. positive uses template gradients as trained; negative inverts the template image before model creation/training so dark/bright polarity is reversed (requires retraining); bidirectional ignores global polarity so either side matches. Changes to polarityMode require retraining a trained model.",
+          "description": "Contour gradient direction polarity. positive uses template gradients as trained; negative inverts the template image before model creation/training so dark/bright polarity is reversed (requires retraining); bidirectional ignores global polarity so uniformly inverted contours match; local ignores local polarity per contour point for mixed-contrast scenes. Changes to polarityMode require retraining a trained model.",
           "advanced": true
         },
         {
@@ -51945,6 +54431,30 @@
           "step": 0.05,
           "group": "Multi-target",
           "description": "Axis-aligned IoU applied after the native search to reject (hard) or decay (soft, nmsMode=soft) a candidate whose box overlaps an already accepted match by more than this value. Distinct from Max Overlap, which gates the native search itself: this value removes repeated hits of the same target. 0 suppresses any later box that overlaps an accepted match; lower is stricter.",
+          "advanced": true
+        },
+        {
+          "name": "minScoreMargin",
+          "label": "Min Score Margin (Uniqueness)",
+          "type": "number",
+          "defaultValue": 0.05,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Multi-target",
+          "description": "Minimum bestScore - secondBestScore margin required for isUnique=true when a distinct runner-up candidate exists.",
+          "advanced": true
+        },
+        {
+          "name": "maxAmbiguityScore",
+          "label": "Max Ambiguity Score (Uniqueness)",
+          "type": "number",
+          "defaultValue": 0.92,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Multi-target",
+          "description": "Maximum secondBestScore / bestScore ratio allowed for isUnique=true when a distinct runner-up candidate exists.",
           "advanced": true
         },
         {
@@ -52626,6 +55136,21 @@
           "required": true
         },
         {
+          "name": "bestScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "secondBestScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "scoreMargin",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "scoreThreshold",
           "dataType": "Double",
           "required": false
@@ -52638,6 +55163,16 @@
         {
           "name": "ambiguity",
           "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "ambiguityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "isUnique",
+          "dataType": "Boolean",
           "required": false
         },
         {
@@ -53406,6 +55941,30 @@
           "step": 0.01,
           "group": "Multi-target",
           "description": "IoU gate for multi-match NMS on axis-aligned boxes. hard: drop later overlaps; soft: linear Soft-NMS decay score*=(1-IoU). 0 disables overlap NMS (center distance still applies).",
+          "advanced": true
+        },
+        {
+          "name": "minScoreMargin",
+          "label": "Min Score Margin (Uniqueness)",
+          "type": "number",
+          "defaultValue": 0.05,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Multi-target",
+          "description": "Minimum bestScore - secondBestScore margin required for isUnique=true when a distinct runner-up candidate exists.",
+          "advanced": true
+        },
+        {
+          "name": "maxAmbiguityScore",
+          "label": "Max Ambiguity Score (Uniqueness)",
+          "type": "number",
+          "defaultValue": 0.92,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Multi-target",
+          "description": "Maximum secondBestScore / bestScore ratio allowed for isUnique=true when a distinct runner-up candidate exists.",
           "advanced": true
         },
         {
@@ -56397,6 +58956,46 @@
           "required": false
         },
         {
+          "name": "edgeModelUsed",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "edgeFitModeUsed",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "widthWeightedMean",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "degradedStationCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "ambiguousStationCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "reviewStatus",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "needsReview",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "reviewReasonsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "passed",
           "dataType": "Boolean",
           "required": true
@@ -56753,6 +59352,18 @@
             {
               "label": "Closest to nominal width",
               "value": "closestwidth"
+            },
+            {
+              "label": "Continuity (previous station)",
+              "value": "continuity"
+            },
+            {
+              "label": "Historical widths",
+              "value": "historical"
+            },
+            {
+              "label": "Nearest theory",
+              "value": "nearesttheory"
             }
           ],
           "group": "Sampling",
@@ -56874,6 +59485,119 @@
           "description": "Declares the source bit depth when a 16-bit image has been normalized. 0 auto-detects; effective depth and thresholdUnit=normalized-8bit are reported.",
           "advanced": true,
           "integer": true
+        },
+        {
+          "name": "edgeModel",
+          "label": "Edge Locator Model",
+          "type": "select",
+          "defaultValue": "legacy",
+          "options": [
+            {
+              "label": "Legacy",
+              "value": "legacy"
+            },
+            {
+              "label": "None",
+              "value": "none"
+            },
+            {
+              "label": "Parabolic",
+              "value": "parabolic"
+            },
+            {
+              "label": "Centroid",
+              "value": "centroid"
+            },
+            {
+              "label": "Gaussian gradient",
+              "value": "gaussian"
+            },
+            {
+              "label": "ESF (erf)",
+              "value": "esf"
+            },
+            {
+              "label": "Sigmoid",
+              "value": "sigmoid"
+            },
+            {
+              "label": "Adaptive",
+              "value": "adaptive"
+            },
+            {
+              "label": "Auto",
+              "value": "auto"
+            },
+            {
+              "label": "Joint ESF",
+              "value": "jointESF"
+            }
+          ],
+          "group": "Sampling",
+          "description": "Per-station edge localization model (legacy preserves raw native widths).",
+          "advanced": true
+        },
+        {
+          "name": "edgeFitMode",
+          "label": "Edge Fit Mode",
+          "type": "select",
+          "defaultValue": "legacy",
+          "options": [
+            {
+              "label": "Legacy",
+              "value": "legacy"
+            },
+            {
+              "label": "Independent",
+              "value": "independent"
+            },
+            {
+              "label": "Joint ESF",
+              "value": "jointESF"
+            },
+            {
+              "label": "Auto",
+              "value": "auto"
+            }
+          ],
+          "group": "Sampling",
+          "description": "Joint ESF fit mode for each station.",
+          "advanced": true
+        },
+        {
+          "name": "maxJointFitIterations",
+          "label": "Max Joint ESF Iterations",
+          "type": "number",
+          "defaultValue": 40,
+          "min": 1,
+          "max": 500,
+          "step": 1,
+          "group": "Sampling",
+          "description": "Maximum joint ESF iterations.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "ambiguityMargin",
+          "label": "Ambiguity Width Margin (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.1,
+          "unit": "px",
+          "group": "Validation",
+          "description": "Flag stations whose runner-up pair width is closer than this margin in reviewStatus/reviewReasonsJson.",
+          "advanced": true
+        },
+        {
+          "name": "historicalWidthsJson",
+          "label": "Historical Widths JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Sampling",
+          "description": "JSON array of historical widths used when direction=historical.",
+          "advanced": true
         },
         {
           "name": "roi",
@@ -57954,6 +60678,11 @@
           "required": true
         },
         {
+          "name": "edgeModelUsed",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "diagnostics",
           "dataType": "String",
           "required": true
@@ -58273,10 +61002,26 @@
             {
               "label": "First from end",
               "value": "firstfromend"
+            },
+            {
+              "label": "Closest to profile center",
+              "value": "closestcenter"
+            },
+            {
+              "label": "Nearest theoretical edge",
+              "value": "nearesttheory"
+            },
+            {
+              "label": "Historical edge",
+              "value": "historical"
+            },
+            {
+              "label": "Continuity hint",
+              "value": "continuity"
             }
           ],
           "group": "Sampling",
-          "description": "Scan direction along the search geometry."
+          "description": "Scan direction along the search geometry. closestcenter/nearesttheory/historical/continuity select the candidate nearest the supplied reference."
         },
         {
           "name": "refine",
@@ -58291,10 +61036,82 @@
             {
               "label": "No parabolic refinement",
               "value": "none"
+            },
+            {
+              "label": "ESF (erf)",
+              "value": "esf"
+            },
+            {
+              "label": "Centroid",
+              "value": "centroid"
+            },
+            {
+              "label": "Gaussian gradient",
+              "value": "gaussian"
+            },
+            {
+              "label": "Sigmoid",
+              "value": "sigmoid"
+            },
+            {
+              "label": "Adaptive",
+              "value": "adaptive"
+            },
+            {
+              "label": "Auto",
+              "value": "auto"
             }
           ],
           "group": "Sampling",
-          "description": "Enable subpixel refinement of the edge location.",
+          "description": "Subpixel edge localization model. esf/centroid/gaussian/sigmoid fit a local model; adaptive picks the best normalized-residual model; edgeModelUsed reports the actual model.",
+          "advanced": true
+        },
+        {
+          "name": "expectedEdgePosition",
+          "label": "Expected Edge Position",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -10000000,
+          "max": 10000000,
+          "step": 0.1,
+          "unit": "px",
+          "group": "Sampling",
+          "description": "Reference distance along the search line for direction=nearesttheory or as fallback for continuity/historical.",
+          "advanced": true
+        },
+        {
+          "name": "historicalEdgePositionsJson",
+          "label": "Historical Edge Positions JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Sampling",
+          "description": "JSON array of historical edge distances along the search line for direction=historical.",
+          "advanced": true
+        },
+        {
+          "name": "centerPosition",
+          "label": "Center Position Override",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -10000000,
+          "max": 10000000,
+          "step": 0.1,
+          "unit": "px",
+          "group": "Sampling",
+          "description": "Optional profile coordinate treated as center for direction=closestcenter (0 uses the profile midpoint).",
+          "advanced": true
+        },
+        {
+          "name": "continuityHint",
+          "label": "Continuity Hint",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -10000000,
+          "max": 10000000,
+          "step": 0.1,
+          "unit": "px",
+          "group": "Sampling",
+          "description": "Expected edge distance for direction=continuity (overrides expectedEdgePosition when set). The UI default 0 means no hint; pass a real profile distance to activate.",
           "advanced": true
         },
         {
@@ -59453,6 +62270,46 @@
           "required": false
         },
         {
+          "name": "edgeFitModeUsed",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "edgeFitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "positionCorrelation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeFitDegraded",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "edgeFitReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "edgeModelUsed",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "edgeModelDegraded",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "edgeModelReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "passed",
           "dataType": "Boolean",
           "required": true
@@ -59830,6 +62687,97 @@
           "description": "Declares the source bit depth when a 16-bit image has been normalized. 0 auto-detects; the effective depth and thresholdUnit=normalized-8bit are reported.",
           "advanced": true,
           "integer": true
+        },
+        {
+          "name": "edgeFitMode",
+          "label": "Edge Fit Mode",
+          "type": "select",
+          "defaultValue": "legacy",
+          "options": [
+            {
+              "label": "Legacy",
+              "value": "legacy"
+            },
+            {
+              "label": "Independent",
+              "value": "independent"
+            },
+            {
+              "label": "Joint ESF",
+              "value": "jointESF"
+            },
+            {
+              "label": "Auto (Joint ESF with fallback)",
+              "value": "auto"
+            }
+          ],
+          "group": "Sampling",
+          "description": "Edge fitting mode. Legacy preserves existing recipe outputs; jointESF fits both edges and background jointly with covariance.",
+          "advanced": true
+        },
+        {
+          "name": "maxJointFitIterations",
+          "label": "Max Joint ESF Iterations",
+          "type": "number",
+          "defaultValue": 40,
+          "min": 1,
+          "max": 500,
+          "step": 1,
+          "group": "Sampling",
+          "description": "Maximum Levenberg-Marquardt iterations for joint ESF edge fitting.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "edgeModel",
+          "label": "Edge Locator Model",
+          "type": "select",
+          "defaultValue": "legacy",
+          "options": [
+            {
+              "label": "Legacy",
+              "value": "legacy"
+            },
+            {
+              "label": "None",
+              "value": "none"
+            },
+            {
+              "label": "Parabolic",
+              "value": "parabolic"
+            },
+            {
+              "label": "Centroid",
+              "value": "centroid"
+            },
+            {
+              "label": "Gaussian gradient",
+              "value": "gaussian"
+            },
+            {
+              "label": "ESF (erf)",
+              "value": "esf"
+            },
+            {
+              "label": "Sigmoid",
+              "value": "sigmoid"
+            },
+            {
+              "label": "Adaptive",
+              "value": "adaptive"
+            },
+            {
+              "label": "Auto",
+              "value": "auto"
+            },
+            {
+              "label": "Joint ESF",
+              "value": "jointESF"
+            }
+          ],
+          "group": "Sampling",
+          "description": "Per-edge subpixel localization model. Legacy preserves existing outputs; managed models refine both edges and report edgeModelUsed/edgeModelDegraded/edgeModelReason.",
+          "advanced": true
         },
         {
           "name": "roi",
@@ -67723,6 +70671,11 @@
           "name": "weights",
           "dataType": "NumberList",
           "required": false
+        },
+        {
+          "name": "expectedCenter",
+          "dataType": "Point2D",
+          "required": false
         }
       ],
       "outputs": [
@@ -67994,6 +70947,346 @@
         {
           "name": "weightSum",
           "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "centerStdX",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "centerStdY",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "centerCovarianceXY",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceEllipseMajor",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceEllipseMinor",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceEllipseAngle",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceEllipseLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceEllipseJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "radiusUncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "centerUncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "expectedRadius",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "radiusPriorApplied",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "radiusPriorTolerance",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "radiusPriorDeviation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "radiusPriorWithinTolerance",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "centerPriorApplied",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "centerPriorTolerance",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "centerPriorDeviationPx",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "centerPriorWithinTolerance",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "priorApplied",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "priorConsistentWithData",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "priorConflictsWithData",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "unconstrainedRmsError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "smallArcPolicy",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "arcRiskLevel",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "smallArcRiskLevel",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "smallArcRisk",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "smallArcAccepted",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "smallArcReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "smallArcWarningsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "maxRadiusUncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxCenterUncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "theoreticalRadiusDeviation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "runnerUpCandidateCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "bestRunnerUpGap",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "candidateScoreGap",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "runnerUpGap",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "topTwoCandidateGap",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "radiusDeviationFromExpected",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "candidateOverlap",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "centerConsistency",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgePolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "candidateAmbiguous",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "review",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "supportGap",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "rmsGap",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "runnerUpCandidateOverlap",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "candidateOverlapRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "circleOverlapRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "concentricWithRunnerUp",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "centerConsistencyPx",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "runnerUpCenterConsistencyPx",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "expectedCenterDistancePx",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "innerOuterPolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "primaryEdgePolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "runnerUpEdgePolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "runnerUpRadius",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "runnerUpInlierCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "runnerUpRmsError",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "runnerUpTheoreticalRadiusDeviation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "runnerUpExpectedCenterDistancePx",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "ambiguousCandidates",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "candidateAmbiguity",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "reviewStatus",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "reviewRequired",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "needsReview",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "reviewReasonsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "competitionJson",
+          "dataType": "String",
           "required": false
         },
         {
@@ -68469,6 +71762,113 @@
           "description": "Caps each per-point JSON evidence array (inlier/outlier source indices and point residuals). Truncation is explicit in evidenceTruncated; circleCandidatesJson is not truncated.",
           "advanced": true,
           "integer": true
+        },
+        {
+          "name": "expectedRadius",
+          "label": "Expected Radius (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 0.001,
+          "group": "Small Arc Prior",
+          "description": "Known or nominal radius used as a soft prior constraint during geometric refinement and for small-arc risk handling / theoretical radius deviation.",
+          "advanced": true
+        },
+        {
+          "name": "radiusPriorTolerance",
+          "label": "Radius Prior Tolerance",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 0.001,
+          "group": "Small Arc Prior",
+          "description": "Allowed |fittedRadius - expectedRadius|. Exceeding it fails with radius-prior-exceeded; 0 uses 1% of expectedRadius.",
+          "advanced": true
+        },
+        {
+          "name": "expectedCenter",
+          "label": "Expected Center JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Small Arc Prior",
+          "description": "Optional expected centre as JSON {\"x\":..,\"y\":..}, [x,y] or \"x,y\"; a connected expectedCenter Point2D port overrides this parameter.",
+          "advanced": true,
+          "overriddenByPorts": [
+            "expectedCenter"
+          ]
+        },
+        {
+          "name": "centerPriorTolerance",
+          "label": "Center Prior Tolerance",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 0.001,
+          "group": "Small Arc Prior",
+          "description": "Allowed distance between fitted and expected centre. Exceeding it fails with center-prior-exceeded; 0 uses 1% of expectedRadius (or fitted radius).",
+          "advanced": true
+        },
+        {
+          "name": "smallArcPolicy",
+          "label": "Small Arc Policy",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (reject <45deg without prior)",
+              "value": "auto"
+            },
+            {
+              "label": "Allow",
+              "value": "allow"
+            },
+            {
+              "label": "Warn only",
+              "value": "warn"
+            },
+            {
+              "label": "Require prior (<90deg)",
+              "value": "requirePrior"
+            },
+            {
+              "label": "Reject <45deg",
+              "value": "reject"
+            },
+            {
+              "label": "Strict (require prior <90deg)",
+              "value": "strict"
+            }
+          ],
+          "group": "Small Arc",
+          "description": "Angle coverage is only the first screen; final risk combines coverage, priors, noise/support and condition number. auto fails arcs <45deg without a valid prior; requirePrior requires a prior below 90deg; strict/reject enforce the same explicitly.",
+          "advanced": true
+        },
+        {
+          "name": "maxRadiusUncertainty",
+          "label": "Max Radius Uncertainty (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 0.001,
+          "group": "Small Arc",
+          "description": "Gate on radiusStdDev derived from the geometric covariance (with prior precision when priors are active); 0 disables.",
+          "advanced": true
+        },
+        {
+          "name": "maxCenterUncertainty",
+          "label": "Max Center Uncertainty (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 0.001,
+          "group": "Small Arc",
+          "description": "Gate on centre radial uncertainty sqrt(covXX+covYY) (reduced by prior precision when priors are active); 0 disables.",
+          "advanced": true
         }
       ],
       "description": "Fit 3..12 Point2D inputs or a PointList (up to 20000 points) on points, with an optional aligned weights NumberList. Separates mathematical success (fitFound) from measurement credibility (qualityPassed/found). Initial fit supports taubin (default), pratt, geometric, levenbergMarquardt and ransacGeometric, always followed by weighted geometric refinement; outlier rejection supports adaptive mad (default), huber, tukey, ransac and none. Coordinates are normalized to the weighted centroid and scale before fitting (with compensated summation) so large calibrated coordinates and tiny radii stay numerically stable. Quality gates cover RMS, inlier count/ratio, radius range, point span, inlier angle coverage, max angular gap, centre shift and normal-matrix condition number; failures keep the fitted circle and publish stable reasons. Uncertainty outputs include centerStdDevX/Y, radiusStdDev, centerCovariance JSON, radiusConfidence and centerStability. Arc outputs include coverage, max angular gap, start/end angles and direction; maxCircles > 1 extracts multiple circle candidates. Overlays mark inliers, outliers, fitted circle, centre, arc coverage, largest gap, RMS error band and worst residual point.",
@@ -68590,6 +71990,21 @@
         {
           "name": "weights",
           "dataType": "NumberList",
+          "required": false
+        },
+        {
+          "name": "previousDirection",
+          "dataType": "Line2D",
+          "required": false
+        },
+        {
+          "name": "referenceDirection",
+          "dataType": "Line2D",
+          "required": false
+        },
+        {
+          "name": "normalVector",
+          "dataType": "Point2D",
           "required": false
         }
       ],
@@ -68851,6 +72266,161 @@
         },
         {
           "name": "endpointSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "maxLines",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "lineSelection",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "lineCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "selectedLineIndex",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "lineCandidatesJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "expectedAngleDeg",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "angleToleranceDeg",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "expectedPosition",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "minimumLineSeparation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "expectedAngleMatched",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "selectedLineScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "lineOffset",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "directionPolicy",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "directionAngleDeg",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "directionVectorX",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "directionVectorY",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "normalVectorX",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "normalVectorY",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "directionFlipped",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "directionReferenceUsed",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "residualPattern",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "residualMorphology",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "residualShape",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "residualPatternSubtype",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "residualPatternConfidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "residualBimodality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "residualCurvatureR2",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "residualMaxAdjacentJump",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "residualLocalAnomalyCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "residualNoiseSigma",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "residualAnalysisJson",
           "dataType": "String",
           "required": false
         },
@@ -69229,6 +72799,174 @@
           "description": "Deterministic seed for RANSAC pair sampling and large Theil-Sen sampling. 0 uses a fixed built-in seed; the same seed always gives the same result.",
           "advanced": true,
           "integer": true
+        },
+        {
+          "name": "maxLines",
+          "label": "Max Lines (1=legacy single line)",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1,
+          "group": "Fit",
+          "description": "Maximum independent line candidates to extract by deterministic RANSAC peeling (true edge, chamfer, reflection, background). 1 preserves legacy single-line behaviour.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "lineSelection",
+          "label": "Line Candidate Selection",
+          "type": "select",
+          "defaultValue": "maxSupport",
+          "options": [
+            {
+              "label": "Largest support (maxSupport)",
+              "value": "maxSupport"
+            },
+            {
+              "label": "Longest support span",
+              "value": "longest"
+            },
+            {
+              "label": "Best RMS",
+              "value": "bestRms"
+            },
+            {
+              "label": "Closest expected angle",
+              "value": "expectedAngle"
+            },
+            {
+              "label": "Closest expected position",
+              "value": "expectedPosition"
+            },
+            {
+              "label": "Best combined expected match",
+              "value": "expected"
+            }
+          ],
+          "group": "Selection",
+          "description": "Selection rule among extracted line candidates; expectedAngle/expectedPosition/expected use expectedAngleDeg and expectedPosition when provided, otherwise fall back to maxSupport.",
+          "advanced": true
+        },
+        {
+          "name": "expectedAngleDeg",
+          "label": "Expected Angle (deg)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -360,
+          "max": 360,
+          "step": 0.1,
+          "unit": "deg",
+          "group": "Selection",
+          "description": "Expected undirected line orientation in degrees (axial; mod 180). Used for candidate filtering with angleToleranceDeg and for expectedAngle/expected selection.",
+          "advanced": true
+        },
+        {
+          "name": "angleToleranceDeg",
+          "label": "Angle Tolerance (deg, 0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 180,
+          "step": 0.1,
+          "unit": "deg",
+          "group": "Selection",
+          "description": "Hard filter: candidates whose undirected angle differs from expectedAngleDeg by more than this are ineligible. If none match, found=false with reason no-line-matches-expected-angle.",
+          "advanced": true
+        },
+        {
+          "name": "expectedPosition",
+          "label": "Expected Signed Normal Offset",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -1000000000,
+          "max": 1000000000,
+          "step": 0.01,
+          "group": "Selection",
+          "description": "Expected signed normal offset for the canonical line direction: horizontal lines report +y, vertical lines report +x, otherwise the normal is oriented toward the positive dominant axis. Used by expectedPosition and combined expected selection.",
+          "advanced": true
+        },
+        {
+          "name": "minimumLineSeparation",
+          "label": "Minimum Line Separation (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 0.01,
+          "group": "Selection",
+          "description": "Reject a later candidate whose direction differs by <=5deg and normal offset is closer than this to an already extracted candidate.",
+          "advanced": true
+        },
+        {
+          "name": "directionMode",
+          "label": "Direction Continuity Mode",
+          "type": "select",
+          "defaultValue": "legacy",
+          "options": [
+            {
+              "label": "Legacy (input point order)",
+              "value": "legacy"
+            },
+            {
+              "label": "Left to right",
+              "value": "leftToRight"
+            },
+            {
+              "label": "Top to bottom",
+              "value": "topToBottom"
+            },
+            {
+              "label": "Closest to reference direction",
+              "value": "referenceDirection"
+            },
+            {
+              "label": "Closest to previous direction",
+              "value": "previousDirection"
+            },
+            {
+              "label": "Positive side by normal vector",
+              "value": "normalVector"
+            }
+          ],
+          "group": "Direction",
+          "description": "Orient Start->End so downstream robot guidance, signed angles and offsets do not flip by 180deg. legacy preserves point-order polarity; reference/previous accept a direction port or degrees parameter; normalVector sets the positive side via left normal (-uy,ux).",
+          "advanced": true
+        },
+        {
+          "name": "referenceDirectionDeg",
+          "label": "Reference Direction (deg)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -360,
+          "max": 360,
+          "step": 0.1,
+          "unit": "deg",
+          "group": "Direction",
+          "description": "Reference signed direction angle for directionPolicy=referenceDirection (0..360 or equivalent); ignored when the referenceDirection Line2D port is connected.",
+          "advanced": true
+        },
+        {
+          "name": "previousDirectionDeg",
+          "label": "Previous Direction (deg)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -360,
+          "max": 360,
+          "step": 0.1,
+          "unit": "deg",
+          "group": "Direction",
+          "description": "Previous valid signed direction angle for directionPolicy=previousDirection; ignored when the previousDirection Line2D port is connected.",
+          "advanced": true
+        },
+        {
+          "name": "normalVector",
+          "label": "Normal Vector (JSON)",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Direction",
+          "description": "Specified normal vector [nx,ny], {\"x\":nx,\"y\":ny} or \"nx,ny\" for directionPolicy=normalVector; the normalVector Point2D input port overrides it.",
+          "advanced": true
         }
       ],
       "description": "Fit 2..12 Point2D inputs or a PointList on points (optional weights NumberList) with selectable fitMethod: ols (ordinary least squares, axis-switched to keep horizontal/vertical lines stable), tls (orthogonal total least squares), huber, tukey (default, preserves the existing pair-consensus + JLVision TLS + MAD/Tukey pipeline), ransac or theilSen. Emit line/length/angle plus explicit segment endpoints startPoint/endPoint/endpointSource (inlier projection extent), robust inlier RMS, maximum residual, full-point RMS, actual support count/ratio, outlierRatio and fitMethod. Evidence JSON maps bounded one-based source slots (point1..point12 or PointList positions) to inliers/outliers and final-line perpendicular residuals; maxEvidencePoints caps each array. angleMod180/directionSign/polarityKnown make the signed direction explicit. Near-coincident point checks report nearCoincident, nearCoincidentPairCount/PointCount, nearCoincidentTolerance and minPointSeparation (closest pair distance). Quality gates (maxRmsError, minInlierCount, minInlierRatio, minSpan, maxError, maxOutlierRatio, minDirectionConfidence, maxConditionNumber) return found=false with a stable reason while keeping the fitted line and residuals for review; all gates off yields evaluationState=not-evaluated. Thresholds are unit-agnostic (seedInlierThreshold/residualUnit; legacy seedInlierThresholdPx kept) and diagnostics record the effective value, unit and source. Uncertainty outputs (angleStdDev in degrees, directionStdDev in radians, lineOffsetStdDev, positionStdDev, confidence, covarianceJson, effectivePointCount, supportSpan, conditionNumber) answer how reliable the angle and position are. Overlays distinguish inliers, outliers, fitted line, support span, max-residual point, RMS error band and 95% confidence band.",
@@ -72591,6 +76329,487 @@
       "declaresRoiImageBindings": false,
       "contract": {
         "nodeType": "measure.lineSpacing",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "opencv",
+        "platformVariance": {
+          "hasVariance": true,
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
+        }
+      }
+    },
+    {
+      "type": "measure.uncertaintyPropagation",
+      "displayName": "Measurement Uncertainty Propagation",
+      "category": "Measurement",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "values",
+          "dataType": "NumberList",
+          "required": true
+        },
+        {
+          "name": "standardUncertainties",
+          "dataType": "NumberList",
+          "required": true
+        },
+        {
+          "name": "covarianceJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "correlationJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "sourceIdsJson",
+          "dataType": "String",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "value",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "combinedStandardUncertainty",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "coverageFactor",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "expandedUncertainty",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "lowerBound",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "upperBound",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "contributionsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "passed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "unit",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "nominal",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "tolerance",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "deviation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "uncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "repeatability",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "sampleCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "inlierCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "outlierCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "algorithmBackend",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "model",
+          "label": "Propagation Model",
+          "type": "select",
+          "defaultValue": "subtract",
+          "options": [
+            {
+              "label": "Subtract (x - y)",
+              "value": "subtract"
+            },
+            {
+              "label": "Add (sum)",
+              "value": "add"
+            },
+            {
+              "label": "Scale (k * x)",
+              "value": "scale"
+            },
+            {
+              "label": "2D Distance",
+              "value": "distance2d"
+            },
+            {
+              "label": "Linear (weights)",
+              "value": "linear"
+            }
+          ],
+          "group": "Model",
+          "description": "Analytical GUM propagation model (or Monte Carlo when non-differentiable)."
+        },
+        {
+          "name": "scaleFactor",
+          "label": "Scale Factor",
+          "type": "number",
+          "defaultValue": 1,
+          "min": -1000000000,
+          "max": 1000000000,
+          "step": 0.1,
+          "group": "Model",
+          "description": "Scale Factor (scaleFactor) parameter."
+        },
+        {
+          "name": "weightsJson",
+          "label": "Linear Weights JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Model",
+          "description": "Linear Weights JSON (weightsJson) parameter."
+        },
+        {
+          "name": "unit",
+          "label": "Target Unit",
+          "type": "text",
+          "defaultValue": "mm",
+          "group": "Units",
+          "description": "Target Unit (unit) parameter."
+        },
+        {
+          "name": "unitsJson",
+          "label": "Input Units JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Units",
+          "description": "Input Units JSON (unitsJson) parameter."
+        },
+        {
+          "name": "independent",
+          "label": "Declare Independent",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Correlation",
+          "description": "Must be explicitly enabled when no covariance/correlation matrix is supplied."
+        },
+        {
+          "name": "covarianceJson",
+          "label": "Covariance Matrix JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Correlation",
+          "description": "Covariance Matrix JSON (covarianceJson) parameter.",
+          "overriddenByPorts": [
+            "covarianceJson"
+          ]
+        },
+        {
+          "name": "correlationJson",
+          "label": "Correlation Matrix JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Correlation",
+          "description": "Correlation Matrix JSON (correlationJson) parameter.",
+          "overriddenByPorts": [
+            "correlationJson"
+          ]
+        },
+        {
+          "name": "sourceIdsJson",
+          "label": "Source IDs JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Trace",
+          "description": "Source IDs JSON (sourceIdsJson) parameter.",
+          "advanced": true,
+          "overriddenByPorts": [
+            "sourceIdsJson"
+          ]
+        },
+        {
+          "name": "coverageFactor",
+          "label": "Coverage Factor (k)",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 0.1,
+          "max": 10,
+          "step": 0.1,
+          "group": "Coverage",
+          "description": "Coverage Factor (k) (coverageFactor) parameter.",
+          "advanced": true
+        },
+        {
+          "name": "coverageBasis",
+          "label": "Coverage Basis",
+          "type": "text",
+          "defaultValue": "k=2 GUM normal coverage",
+          "group": "Coverage",
+          "description": "Coverage Basis (coverageBasis) parameter.",
+          "advanced": true
+        },
+        {
+          "name": "useMonteCarloOnNonLinear",
+          "label": "Monte Carlo on Non-Linear",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Monte Carlo",
+          "description": "Monte Carlo on Non-Linear (useMonteCarloOnNonLinear) parameter.",
+          "advanced": true
+        },
+        {
+          "name": "monteCarloSamples",
+          "label": "Monte Carlo Samples",
+          "type": "number",
+          "defaultValue": 10000,
+          "min": 100,
+          "max": 1000000,
+          "step": 1000,
+          "group": "Monte Carlo",
+          "description": "Monte Carlo Samples (monteCarloSamples) parameter.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "monteCarloSeed",
+          "label": "Monte Carlo Seed",
+          "type": "number",
+          "defaultValue": 42,
+          "min": 0,
+          "max": 2147483647,
+          "step": 1,
+          "group": "Monte Carlo",
+          "description": "Monte Carlo Seed (monteCarloSeed) parameter.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "residualOnlyEstimate",
+          "label": "Residual-Only Estimate",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Quality",
+          "description": "Residual-Only Estimate (residualOnlyEstimate) parameter.",
+          "advanced": true
+        },
+        {
+          "name": "enableTolerance",
+          "label": "Enable Spec Gate",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Tolerance",
+          "description": "Enable Spec Gate (enableTolerance) parameter.",
+          "advanced": true
+        },
+        {
+          "name": "lowerSpec",
+          "label": "Lower Spec",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -1000000000,
+          "max": 1000000000,
+          "step": 0.01,
+          "group": "Tolerance",
+          "description": "Lower Spec (lowerSpec) parameter.",
+          "advanced": true
+        },
+        {
+          "name": "upperSpec",
+          "label": "Upper Spec",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -1000000000,
+          "max": 1000000000,
+          "step": 0.01,
+          "group": "Tolerance",
+          "description": "Upper Spec (upperSpec) parameter.",
+          "advanced": true
+        }
+      ],
+      "description": "GUM uncertainty propagation (u^2 = J * Sigma * J^T) with unit scaling, matrix PSD validation, seeded Monte Carlo fallback for non-differentiable 2D distance, and conservative OK/NG/REVIEW gating.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "measure.uncertaintyPropagation",
         "schemaVersion": 1,
         "inputPortVersion": 1,
         "outputPortVersion": 1,
@@ -80785,6 +85004,379 @@
       "declaresRoiImageBindings": false,
       "contract": {
         "nodeType": "measure.metrologyResult",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "opencv",
+        "platformVariance": {
+          "hasVariance": true,
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
+        }
+      }
+    },
+    {
+      "type": "measure.skeletonWidth",
+      "displayName": "Skeleton Normal Width",
+      "category": "Measurement",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "region",
+          "dataType": "Region",
+          "required": true
+        },
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "scale",
+          "dataType": "Double",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "widthProfileJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "validRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "minWidth",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "minWidthPoint",
+          "dataType": "Point2D",
+          "required": true
+        },
+        {
+          "name": "outOfToleranceSegmentsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "branchCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "measurementKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "passed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "value",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "unit",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "nominal",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "tolerance",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "deviation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "uncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "repeatability",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "sampleCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "inlierCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "outlierCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "algorithmBackend",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "scale",
+          "label": "Scale (unit/px)",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1E-06,
+          "max": 1000000,
+          "step": 0.01,
+          "group": "Units",
+          "description": "Scale (unit/px) (scale) parameter.",
+          "overriddenByPorts": [
+            "scale"
+          ]
+        },
+        {
+          "name": "step",
+          "label": "Arc Sampling Step (px)",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0.5,
+          "max": 50,
+          "step": 0.5,
+          "unit": "px",
+          "group": "Sampling",
+          "description": "Arc Sampling Step (px) (step) parameter."
+        },
+        {
+          "name": "branchPolicy",
+          "label": "Branch Policy",
+          "type": "select",
+          "defaultValue": "excludeJunctions",
+          "options": [
+            {
+              "label": "Exclude Junctions",
+              "value": "excludeJunctions"
+            },
+            {
+              "label": "Split Branches",
+              "value": "split"
+            },
+            {
+              "label": "Prune Spurs",
+              "value": "prune"
+            }
+          ],
+          "group": "Topology",
+          "description": "Policy for handling skeleton junctions and spurs."
+        },
+        {
+          "name": "endTrimPx",
+          "label": "End Trim (px)",
+          "type": "number",
+          "defaultValue": 1.5,
+          "min": 0,
+          "max": 50,
+          "step": 0.5,
+          "unit": "px",
+          "group": "Sampling",
+          "description": "End Trim (px) (endTrimPx) parameter."
+        },
+        {
+          "name": "junctionRadiusPx",
+          "label": "Junction Exclude Radius (px)",
+          "type": "number",
+          "defaultValue": 2.5,
+          "min": 0,
+          "max": 50,
+          "step": 0.5,
+          "unit": "px",
+          "group": "Topology",
+          "description": "Junction Exclude Radius (px) (junctionRadiusPx) parameter."
+        },
+        {
+          "name": "minWidth",
+          "label": "Min Width (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.1,
+          "group": "Tolerance",
+          "description": "Min Width (0=off) (minWidth) parameter."
+        },
+        {
+          "name": "maxWidth",
+          "label": "Max Width (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.1,
+          "group": "Tolerance",
+          "description": "Max Width (0=off) (maxWidth) parameter."
+        },
+        {
+          "name": "subpixelEdge",
+          "label": "Grayscale Subpixel Refinement",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Measurement",
+          "description": "Grayscale Subpixel Refinement (subpixelEdge) parameter."
+        }
+      ],
+      "description": "Measure arc-length-sampled normal widths along region skeleton paths with junction/endpoint/hole invalidation and optional grayscale subpixel refinement.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "measure.skeletonWidth",
         "schemaVersion": 1,
         "inputPortVersion": 1,
         "outputPortVersion": 1,
@@ -89592,14 +94184,49 @@
           "required": false
         },
         {
-          "name": "diagnostics",
-          "dataType": "String",
-          "required": true
+          "name": "sourceIndexMap",
+          "dataType": "Image",
+          "required": false
         },
         {
           "name": "validMask",
           "dataType": "Image",
           "required": false
+        },
+        {
+          "name": "saturatedRatioBefore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "saturatedRatioAfter",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "unrecoverableArea",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "focusIndexMap",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "confidenceMap",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "invalidMask",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
         },
         {
           "name": "inputBitDepth",
@@ -89732,10 +94359,97 @@
             {
               "label": "Difference (image1 vs rest)",
               "value": "diff"
+            },
+            {
+              "label": "Specular Suppression (multi-light)",
+              "value": "specularSuppression"
+            },
+            {
+              "label": "Focus Stack (multi-focus)",
+              "value": "focusStack"
             }
           ],
           "group": "Fusion",
-          "description": "Mean is the fast default for noise averaging. Weighted uses weightsJson. Median rejects transient specks. Min/max suit multi-exposure fusion. Difference computes |image1 - image2| or signed difference."
+          "description": "Mean is the fast default for noise averaging. Weighted uses weightsJson. Median rejects transient specks. Min/max suit multi-exposure fusion. Difference computes |image1 - image2| or signed difference. specularSuppression removes glare across multiple lights. focusStack extends depth of field across focus planes."
+        },
+        {
+          "name": "saturationThreshold",
+          "label": "Saturation Threshold",
+          "type": "number",
+          "defaultValue": 250,
+          "min": 1,
+          "max": 65535,
+          "step": 1,
+          "group": "Specular",
+          "description": "Gray level at or above which pixels are treated as specularly saturated.",
+          "visibleWhen": {
+            "parameter": "mode",
+            "values": [
+              "specularSuppression"
+            ]
+          }
+        },
+        {
+          "name": "underexposureThreshold",
+          "label": "Underexposure Threshold",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 65535,
+          "step": 1,
+          "group": "Specular",
+          "description": "Gray level at or below which pixels are treated as underexposed.",
+          "visibleWhen": {
+            "parameter": "mode",
+            "values": [
+              "specularSuppression"
+            ]
+          }
+        },
+        {
+          "name": "partIdsJson",
+          "label": "Part IDs JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Specular",
+          "description": "Optional JSON array of part IDs per frame to reject accidental cross-part fusion.",
+          "visibleWhen": {
+            "parameter": "mode",
+            "values": [
+              "specularSuppression"
+            ]
+          }
+        },
+        {
+          "name": "focusNoiseThreshold",
+          "label": "Focus Noise Threshold",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 1000,
+          "step": 0.5,
+          "group": "Focus Stack",
+          "description": "Minimum Laplacian energy threshold below which regions are marked low-confidence.",
+          "visibleWhen": {
+            "parameter": "mode",
+            "values": [
+              "focusStack"
+            ]
+          }
+        },
+        {
+          "name": "alignFocusScaleShift",
+          "label": "Align Focus Scale/Shift",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Focus Stack",
+          "description": "Compensate slight translation/scale breathing across focus planes before stacking.",
+          "visibleWhen": {
+            "parameter": "mode",
+            "values": [
+              "focusStack"
+            ]
+          }
         },
         {
           "name": "weightsJson",
@@ -98073,6 +102787,400 @@
       }
     },
     {
+      "type": "image.multiFrameSuperResolution",
+      "displayName": "Multi-Frame Super Resolution (Experimental 2x)",
+      "category": "Preprocess",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "frameSet",
+          "dataType": "FrameSet",
+          "required": true
+        },
+        {
+          "name": "transformsJson",
+          "dataType": "String",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "samplingCoverageMap",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "validMask",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "backProjectionResidual",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "degraded",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "degradeReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "coordinateScaleNote",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "inputBitDepth",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "outputBitDepth",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "inputColorSpace",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "outputColorSpace",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "inputFrame",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "outputFrame",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityBefore",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "qualityAfter",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "qualityDelta",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "algorithmBackend",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "transformsJson",
+          "label": "Frame Shifts JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Registration",
+          "description": "Frame Shifts JSON (transformsJson) parameter.",
+          "overriddenByPorts": [
+            "transformsJson"
+          ]
+        },
+        {
+          "name": "maxIterations",
+          "label": "Max Back-Projection Iterations",
+          "type": "number",
+          "defaultValue": 8,
+          "min": 1,
+          "max": 50,
+          "step": 1,
+          "group": "Reconstruction",
+          "description": "Max Back-Projection Iterations (maxIterations) parameter.",
+          "integer": true
+        },
+        {
+          "name": "minPhaseSpread",
+          "label": "Min Subpixel Phase Spread",
+          "type": "number",
+          "defaultValue": 0.15,
+          "min": 0.01,
+          "max": 0.9,
+          "step": 0.05,
+          "group": "Quality",
+          "description": "Min Subpixel Phase Spread (minPhaseSpread) parameter."
+        },
+        {
+          "name": "maxMotionOutlierRatio",
+          "label": "Max Motion Outlier Ratio",
+          "type": "number",
+          "defaultValue": 0.25,
+          "min": 0.01,
+          "max": 1,
+          "step": 0.05,
+          "group": "Quality",
+          "description": "Max Motion Outlier Ratio (maxMotionOutlierRatio) parameter."
+        },
+        {
+          "name": "maxPixelsBudget",
+          "label": "Max Output Pixels Budget",
+          "type": "number",
+          "defaultValue": 4000000,
+          "min": 1000,
+          "max": 64000000,
+          "step": 10000,
+          "group": "Limits",
+          "description": "Max Output Pixels Budget (maxPixelsBudget) parameter.",
+          "integer": true
+        },
+        {
+          "name": "inputBitDepth",
+          "label": "Input Bit Depth",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (from image)",
+              "value": "auto"
+            },
+            {
+              "label": "8-bit",
+              "value": "8"
+            },
+            {
+              "label": "10-bit",
+              "value": "10"
+            },
+            {
+              "label": "12-bit",
+              "value": "12"
+            },
+            {
+              "label": "14-bit",
+              "value": "14"
+            },
+            {
+              "label": "16-bit",
+              "value": "16"
+            },
+            {
+              "label": "32-bit float",
+              "value": "32f"
+            }
+          ],
+          "group": "Advanced",
+          "description": "Declared sensor bit depth for integer scaling or diagnostics. Auto preserves the container bit depth without implicit downscaling.",
+          "advanced": true
+        },
+        {
+          "name": "outputBitDepth",
+          "label": "Output Bit Depth",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (preserve input)",
+              "value": "auto"
+            },
+            {
+              "label": "8-bit",
+              "value": "8"
+            },
+            {
+              "label": "16-bit",
+              "value": "16"
+            },
+            {
+              "label": "32-bit float",
+              "value": "32f"
+            }
+          ],
+          "group": "Advanced",
+          "description": "Target output bit depth. Auto preserves native precision and avoids implicit 16-to-8 compression or float truncation.",
+          "advanced": true
+        },
+        {
+          "name": "inputColorSpace",
+          "label": "Input Color Space",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (from image)",
+              "value": "auto"
+            },
+            {
+              "label": "sRGB",
+              "value": "srgb"
+            },
+            {
+              "label": "Linear RGB",
+              "value": "linear"
+            },
+            {
+              "label": "Grayscale",
+              "value": "gray"
+            },
+            {
+              "label": "BGRA",
+              "value": "bgra"
+            }
+          ],
+          "group": "Advanced",
+          "description": "Input color space semantics. Auto infers from image metadata and channel count.",
+          "advanced": true
+        },
+        {
+          "name": "outputColorSpace",
+          "label": "Output Color Space",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (from operation)",
+              "value": "auto"
+            },
+            {
+              "label": "sRGB",
+              "value": "srgb"
+            },
+            {
+              "label": "Linear RGB",
+              "value": "linear"
+            },
+            {
+              "label": "Grayscale",
+              "value": "gray"
+            },
+            {
+              "label": "BGRA",
+              "value": "bgra"
+            },
+            {
+              "label": "HSV",
+              "value": "hsv"
+            },
+            {
+              "label": "Lab",
+              "value": "lab"
+            }
+          ],
+          "group": "Advanced",
+          "description": "Output color space semantics. Auto infers from the node operation and output channels.",
+          "advanced": true
+        },
+        {
+          "name": "pixelBudget",
+          "label": "Pixel Budget",
+          "type": "number",
+          "defaultValue": 64000000,
+          "min": 1000,
+          "max": 500000000,
+          "step": 1000,
+          "group": "Advanced",
+          "description": "Hard pixel memory budget checked before allocating processing buffers. Exceeding it fails deterministically with pixelBudgetExceeded.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "reportQualityDelta",
+          "label": "Report Quality Delta",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Diagnostics",
+          "description": "When enabled, measures qualityBefore, qualityAfter, and qualityDelta snapshots in diagnosticsJson.",
+          "advanced": true
+        },
+        {
+          "name": "nonFinitePolicy",
+          "label": "Non-Finite Pixel Policy",
+          "type": "select",
+          "defaultValue": "report",
+          "options": [
+            {
+              "label": "Report count",
+              "value": "report"
+            },
+            {
+              "label": "Fail on NaN/Inf",
+              "value": "fail"
+            },
+            {
+              "label": "Replace with 0",
+              "value": "zero"
+            }
+          ],
+          "group": "Advanced",
+          "description": "How floating-point NaN and Infinity pixels are handled: report in diagnostics, fail deterministically, or sanitize to 0.",
+          "advanced": true
+        }
+      ],
+      "description": "Experimental 2x static planar multi-frame super resolution (4-8 frames) with phase diversity check, motion rejection, iterative back-projection, and explicit coordinate scale notice.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "image.multiFrameSuperResolution",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "opencv",
+        "platformVariance": {
+          "hasVariance": true,
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
+        }
+      }
+    },
+    {
       "type": "image.denoise",
       "displayName": "Non-Local Means Denoise",
       "category": "Preprocess",
@@ -98090,6 +103198,11 @@
         {
           "name": "roi",
           "dataType": "Roi",
+          "required": false
+        },
+        {
+          "name": "frameSet",
+          "dataType": "FrameSet",
           "required": false
         }
       ],
@@ -98125,6 +103238,11 @@
           "required": true
         },
         {
+          "name": "noiseDelta",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "noiseReduction",
           "dataType": "Double",
           "required": true
@@ -98135,9 +103253,34 @@
           "required": true
         },
         {
+          "name": "edgeShiftPx",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "maxEdgeShiftPx",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "detailLoss",
           "dataType": "Double",
           "required": true
+        },
+        {
+          "name": "algorithm",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "priority",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "effectiveBitDepth",
+          "dataType": "Integer",
+          "required": false
         },
         {
           "name": "diagnostics",
@@ -98216,6 +103359,104 @@
         }
       ],
       "parameters": [
+        {
+          "name": "algorithm",
+          "label": "Algorithm",
+          "type": "select",
+          "defaultValue": "nlm",
+          "options": [
+            {
+              "label": "Native High-Bit-Depth NLM (weak defects)",
+              "value": "nlm"
+            },
+            {
+              "label": "8-bit Residual NLM (fast compatibility)",
+              "value": "residualNlm"
+            },
+            {
+              "label": "Guided Filter (edge-preserving)",
+              "value": "guided"
+            },
+            {
+              "label": "Bilateral Filter (smooth regions)",
+              "value": "bilateral"
+            },
+            {
+              "label": "Anisotropic Diffusion (low-contrast structure)",
+              "value": "anisotropic"
+            },
+            {
+              "label": "Wavelet SWT (high-frequency noise)",
+              "value": "wavelet"
+            },
+            {
+              "label": "Temporal Multi-Frame (static objects)",
+              "value": "temporal"
+            },
+            {
+              "label": "Depth-Aware Filter (depth maps / point clouds)",
+              "value": "depthAware"
+            }
+          ],
+          "group": "Denoising",
+          "description": "Denoising algorithm. Native high-bit-depth algorithms operate in CV_32F without 8-bit quantization; residualNlm keeps the fast 8-bit residual compatibility path."
+        },
+        {
+          "name": "priority",
+          "label": "Priority",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (precision for 16-bit, speed for 8-bit)",
+              "value": "auto"
+            },
+            {
+              "label": "Precision Priority (native full bit-depth)",
+              "value": "precision"
+            },
+            {
+              "label": "Speed Priority (fast / residual mode)",
+              "value": "speed"
+            }
+          ],
+          "group": "Denoising",
+          "description": "Balances full high-bit-depth precision against throughput."
+        },
+        {
+          "name": "inputBitDepth",
+          "label": "Input Bit Depth",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (16-bit full range)",
+              "value": "auto"
+            },
+            {
+              "label": "8-bit",
+              "value": "8"
+            },
+            {
+              "label": "10-bit",
+              "value": "10"
+            },
+            {
+              "label": "12-bit",
+              "value": "12"
+            },
+            {
+              "label": "14-bit",
+              "value": "14"
+            },
+            {
+              "label": "16-bit",
+              "value": "16"
+            }
+          ],
+          "group": "Denoising",
+          "description": "Effective bit depth for 16-bit unsigned inputs (10/12/14/16-bit). Output preserves the original container bit depth."
+        },
         {
           "name": "mode",
           "label": "Denoise Mode",
@@ -98372,45 +103613,6 @@
           "defaultValue": false,
           "group": "Diagnostics",
           "description": "When on, records before/after brightness, contrast, sharpness, noise sigma and saturation delta. Costs roughly two qualityMetrics runs, so keep it off in production loops.",
-          "advanced": true
-        },
-        {
-          "name": "inputBitDepth",
-          "label": "Input Bit Depth",
-          "type": "select",
-          "defaultValue": "auto",
-          "options": [
-            {
-              "label": "Auto (from image)",
-              "value": "auto"
-            },
-            {
-              "label": "8-bit",
-              "value": "8"
-            },
-            {
-              "label": "10-bit",
-              "value": "10"
-            },
-            {
-              "label": "12-bit",
-              "value": "12"
-            },
-            {
-              "label": "14-bit",
-              "value": "14"
-            },
-            {
-              "label": "16-bit",
-              "value": "16"
-            },
-            {
-              "label": "32-bit float",
-              "value": "32f"
-            }
-          ],
-          "group": "Advanced",
-          "description": "Declared sensor bit depth for integer scaling or diagnostics. Auto preserves the container bit depth without implicit downscaling.",
           "advanced": true
         },
         {
@@ -116873,6 +122075,197 @@
       "declaresRoiImageBindings": false,
       "contract": {
         "nodeType": "script.csharp",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "managed"
+      }
+    },
+    {
+      "type": "surface.photometricStereo",
+      "displayName": "Photometric Stereo Surface",
+      "category": "Surface",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "frameSet",
+          "dataType": "FrameSet",
+          "required": true
+        },
+        {
+          "name": "lightsJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "darkField",
+          "dataType": "Image",
+          "required": false
+        },
+        {
+          "name": "roi",
+          "dataType": "Roi",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "normalX",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "normalY",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "normalZ",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "albedo",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "residual",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "validMask",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "confidenceMap",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "conditionNumber",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "validRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "lightsJson",
+          "label": "Lights Calibration JSON",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Calibration",
+          "description": "Lights Calibration JSON (lightsJson) parameter.",
+          "overriddenByPorts": [
+            "lightsJson"
+          ]
+        },
+        {
+          "name": "saturationThreshold",
+          "label": "Saturation Threshold",
+          "type": "number",
+          "defaultValue": 250,
+          "min": 1,
+          "max": 65535,
+          "step": 1,
+          "group": "Quality",
+          "description": "Saturation Threshold (saturationThreshold) parameter."
+        },
+        {
+          "name": "shadowThreshold",
+          "label": "Shadow Threshold",
+          "type": "number",
+          "defaultValue": 5,
+          "min": 0,
+          "max": 65535,
+          "step": 1,
+          "group": "Quality",
+          "description": "Shadow Threshold (shadowThreshold) parameter."
+        },
+        {
+          "name": "maxResidual",
+          "label": "Max Normalized Residual",
+          "type": "number",
+          "defaultValue": 0.2,
+          "min": 0.01,
+          "max": 2,
+          "step": 0.01,
+          "group": "Quality",
+          "description": "Max Normalized Residual (maxResidual) parameter."
+        },
+        {
+          "name": "minValidDirections",
+          "label": "Min Valid Light Directions",
+          "type": "number",
+          "defaultValue": 3,
+          "min": 3,
+          "max": 16,
+          "step": 1,
+          "group": "Quality",
+          "description": "Min Valid Light Directions (minValidDirections) parameter.",
+          "integer": true
+        },
+        {
+          "name": "maxConditionNumber",
+          "label": "Max Light Matrix Condition Number",
+          "type": "number",
+          "defaultValue": 50,
+          "min": 1,
+          "max": 1000,
+          "step": 1,
+          "group": "Calibration",
+          "description": "Max Light Matrix Condition Number (maxConditionNumber) parameter."
+        },
+        {
+          "name": "roi",
+          "label": "ROI",
+          "type": "roi",
+          "group": "ROI",
+          "description": "Canvas-authored ROI object stored on the node. Edited through the ROI overlay, not as a form field.",
+          "internal": true
+        }
+      ],
+      "description": "Photometric stereo surface normal and albedo reconstruction from calibrated multi-light FrameSet with dark-field subtraction, light matrix rank/condition check, and shadow/saturation masking.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": true,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "surface.photometricStereo",
         "schemaVersion": 1,
         "inputPortVersion": 1,
         "outputPortVersion": 1,

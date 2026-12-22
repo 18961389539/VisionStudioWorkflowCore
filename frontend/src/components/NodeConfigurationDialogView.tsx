@@ -13,6 +13,7 @@ import NodeGuideView from './NodeGuideView';
 import MetrologyObjectEditor from './MetrologyObjectEditor';
 import ImageViewer from './ImageViewer';
 import PropertyPanel from './PropertyPanel';
+import { AssemblyRuleEditor } from './AssemblyRuleEditor';
 import MorphologyPanel from './MorphologyPanel';
 import MetrologyModelPanel from './MetrologyModelPanel';
 import WorldPlanePanel from './WorldPlanePanel';
@@ -484,6 +485,14 @@ export function NodeConfigurationWorkspace({ model, shapeMode, onOpenResourcePan
         value={caliperDiagnosticMode ? 'diagnostics' : 'settings'}
         options={[{ label: isCaliperEdge ? text('选线与调参', 'Pick line and tune') : text('圈选与调参', 'Pick circle and tune'), value: 'settings' }, { label: isCaliperEdge ? text('边缘剖面诊断', 'Edge profile diagnostics') : text('单卡尺诊断', 'Single caliper diagnostics'), value: 'diagnostics' }]}
         onChange={value => setCaliperDiagnosticMode(value === 'diagnostics')} /></div>}
+      {catalogItem.type === 'inspection.assemblyRelation' && (
+        <AssemblyRuleEditor
+          rulesJson={String(draft.rulesJson ?? '')}
+          referenceJson={typeof draft.referenceJson === 'string' ? draft.referenceJson : undefined}
+          disabled={locked}
+          onChange={(nextRulesJson) => changeParameter('rulesJson', nextRulesJson)}
+        />
+      )}
       {composeChain && <Alert data-testid="transform-compose-chain" showIcon
         type={composeChain.tooFew || composeChain.mismatch ? 'warning' : 'info'}
         title={composeChain.order === 'innerOuter'

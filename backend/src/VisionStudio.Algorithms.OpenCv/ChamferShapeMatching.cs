@@ -26,6 +26,7 @@ public static class ChamferShapeMatching
         bool IgnorePolarity = true,
         double PolarityCosine = 0.0,
         double MinGradient = 0,
+        bool IgnoreGlobalPolarity = false,
         bool ClutterEnabled = false,
         double MaxClutterScore = 1,
         bool ScoreUsingClutter = false,
@@ -100,12 +101,15 @@ public static class ChamferShapeMatching
 
     public static (double Score, double Coverage, double MeanDistance, double PolarityMatchFraction, double CoverageScore, double DistanceScore) ScoreAt(
         double[,] dist, IReadOnlyList<ModelPoint> model, double cx, double cy, double angleDeg, double scale, double tolerancePx,
-        bool ignorePolarity = true, double[,]? gradX = null, double[,]? gradY = null, double polarityCosine = 0, double minGradient = 0)
+        bool ignorePolarity = true, double[,]? gradX = null, double[,]? gradY = null, double polarityCosine = 0, double minGradient = 0,
+        bool ignoreGlobalPolarity = false)
     {
         var h = dist.GetLength(0); var w = dist.GetLength(1);
         var rad = angleDeg * Math.PI / 180; var cos = Math.Cos(rad); var sin = Math.Sin(rad);
         var covered = 0; var coveredDist = 0d; var polarityOk = 0; var polarityChecked = 0;
-        var usePolarity = !ignorePolarity && gradX is not null && gradY is not null;
+        var posCount = 0; var posDistSum = 0d; var negCount = 0; var negDistSum = 0d;
+        var useGlobalPolarity = ignoreGlobalPolarity && gradX is not null && gradY is not null;
+        var usePolarity = !useGlobalPolarity && !ignorePolarity && gradX is not null && gradY is not null;
         foreach (var p in model)
         {
             var x = cx + (cos * p.X + sin * p.Y) * scale;
@@ -114,6 +118,28 @@ public static class ChamferShapeMatching
             if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
             var d = dist[yi, xi];
             if (d > tolerancePx) continue;
+
+            if (useGlobalPolarity)
+            {
+                if (p.HasNormal)
+                {
+                    polarityChecked++;
+                    var nx = cos * p.Nx + sin * p.Ny;
+                    var ny = -sin * p.Nx + cos * p.Ny;
+                    var gx = gradX![yi, xi]; var gy = gradY![yi, xi];
+                    var mag = Math.Sqrt(gx * gx + gy * gy);
+                    if (mag < Math.Max(1e-6, minGradient)) continue;
+                    var dot = (nx * gx + ny * gy) / mag;
+                    if (dot >= polarityCosine) { posCount++; posDistSum += d; }
+                    if (-dot >= polarityCosine) { negCount++; negDistSum += d; }
+                }
+                else
+                {
+                    posCount++; posDistSum += d;
+                    negCount++; negDistSum += d;
+                }
+                continue;
+            }
 
             if (usePolarity && p.HasNormal)
             {
@@ -131,6 +157,13 @@ public static class ChamferShapeMatching
 
             covered++;
             coveredDist += d;
+        }
+        if (useGlobalPolarity)
+        {
+            var usePos = posCount >= negCount;
+            covered = usePos ? posCount : negCount;
+            coveredDist = usePos ? posDistSum : negDistSum;
+            polarityOk = covered;
         }
         if (model.Count == 0) return (0, 0, double.PositiveInfinity, 1, 0, 0);
         var coverage = (double)covered / model.Count;
@@ -170,11 +203,14 @@ public static class ChamferShapeMatching
     /// <summary>与 <see cref="ScoreAt"/> 同口径，但模型点已按当前位姿预变换（仅平移）。</summary>
     private static (double Score, double Coverage, double MeanDistance, double PolarityMatchFraction, double CoverageScore, double DistanceScore) ScorePrepared(
         double[,] dist, PreparedPoint[] model, double cx, double cy, double tolerancePx,
-        bool ignorePolarity, double[,]? gradX, double[,]? gradY, double polarityCosine, double minGradient)
+        bool ignorePolarity, double[,]? gradX, double[,]? gradY, double polarityCosine, double minGradient,
+        bool ignoreGlobalPolarity = false)
     {
         var h = dist.GetLength(0); var w = dist.GetLength(1);
         var covered = 0; var coveredDist = 0d; var polarityOk = 0; var polarityChecked = 0;
-        var usePolarity = !ignorePolarity && gradX is not null && gradY is not null;
+        var posCount = 0; var posDistSum = 0d; var negCount = 0; var negDistSum = 0d;
+        var useGlobalPolarity = ignoreGlobalPolarity && gradX is not null && gradY is not null;
+        var usePolarity = !useGlobalPolarity && !ignorePolarity && gradX is not null && gradY is not null;
         foreach (var p in model)
         {
             var x = cx + p.X;
@@ -183,6 +219,26 @@ public static class ChamferShapeMatching
             if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
             var d = dist[yi, xi];
             if (d > tolerancePx) continue;
+
+            if (useGlobalPolarity)
+            {
+                if (p.HasNormal)
+                {
+                    polarityChecked++;
+                    var gx = gradX![yi, xi]; var gy = gradY![yi, xi];
+                    var mag = Math.Sqrt(gx * gx + gy * gy);
+                    if (mag < Math.Max(1e-6, minGradient)) continue;
+                    var dot = (p.Nx * gx + p.Ny * gy) / mag;
+                    if (dot >= polarityCosine) { posCount++; posDistSum += d; }
+                    if (-dot >= polarityCosine) { negCount++; negDistSum += d; }
+                }
+                else
+                {
+                    posCount++; posDistSum += d;
+                    negCount++; negDistSum += d;
+                }
+                continue;
+            }
 
             if (usePolarity && p.HasNormal)
             {
@@ -199,6 +255,13 @@ public static class ChamferShapeMatching
 
             covered++;
             coveredDist += d;
+        }
+        if (useGlobalPolarity)
+        {
+            var usePos = posCount >= negCount;
+            covered = usePos ? posCount : negCount;
+            coveredDist = usePos ? posDistSum : negDistSum;
+            polarityOk = covered;
         }
         if (model.Length == 0) return (0, 0, double.PositiveInfinity, 1, 0, 0);
         var coverage = (double)covered / model.Length;
@@ -386,7 +449,7 @@ public static class ChamferShapeMatching
                     cancellationToken.ThrowIfCancellationRequested();
                     for (var x = stride / 2; x < w; x += stride)
                     {
-                        var scored = ScorePrepared(dist, prepared, x, y, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
+                        var scored = ScorePrepared(dist, prepared, x, y, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient, o.IgnoreGlobalPolarity);
                         if (scored.Score >= o.MinScore * 0.75)
                             scoredHits.Add(ToHit(x, y, angle, scale, scored, coarse.Length, nativeOnly: true) with { PyramidLevelUsed = levels });
                     }
@@ -410,7 +473,7 @@ public static class ChamferShapeMatching
                 for (var dy = -fineStride; dy <= fineStride; dy += Math.Max(1, fineStride / 2))
                 for (var dx = -fineStride; dx <= fineStride; dx += Math.Max(1, fineStride / 2))
                 {
-                    var scored = ScorePrepared(dist, prepared, seed.X + dx, seed.Y + dy, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
+                    var scored = ScorePrepared(dist, prepared, seed.X + dx, seed.Y + dy, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient, o.IgnoreGlobalPolarity);
                     if (scored.Score > best.Score + 1e-9)
                         best = ToHit(seed.X + dx, seed.Y + dy, seed.AngleDeg, seed.Scale, scored, coarse.Length, nativeOnly: true) with { PyramidLevelUsed = level };
                 }
@@ -478,7 +541,7 @@ public static class ChamferShapeMatching
     {
         var da = Math.Max(0.25, o.AngleStepDeg / 4);
         var ds = Math.Max(0.01, (o.ScaleStep <= 0 ? 0.05 : o.ScaleStep) / 4);
-        double Score(double a, double s) => ScoreAt(dist, model, seed.X, seed.Y, a, Math.Max(0.05, s), o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient).Score;
+        double Score(double a, double s) => ScoreAt(dist, model, seed.X, seed.Y, a, Math.Max(0.05, s), o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient, o.IgnoreGlobalPolarity).Score;
         var a0 = seed.AngleDeg; var s0 = Score(a0, seed.Scale); var am = Score(a0 - da, seed.Scale); var ap = Score(a0 + da, seed.Scale);
         var denomA = am - 2 * s0 + ap;
         var angleOff = Math.Abs(denomA) < 1e-12 ? 0 : Math.Clamp(0.5 * (am - ap) / denomA, -1, 1) * da;
@@ -486,7 +549,7 @@ public static class ChamferShapeMatching
         var denomS = sm - 2 * sc0 + sp;
         var scaleOff = Math.Abs(denomS) < 1e-12 ? 0 : Math.Clamp(0.5 * (sm - sp) / denomS, -1, 1) * ds;
         var angle = a0 + angleOff; var scale = Math.Max(0.05, seed.Scale + scaleOff);
-        var scored = ScoreAt(dist, model, seed.X, seed.Y, angle, scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
+        var scored = ScoreAt(dist, model, seed.X, seed.Y, angle, scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient, o.IgnoreGlobalPolarity);
         if (scored.Score + 1e-9 < seed.Score) return seed;
         return ToHit(seed.X, seed.Y, angle, scale, scored, model.Count, nativeOnly: true) with
         {
@@ -524,7 +587,7 @@ public static class ChamferShapeMatching
         var dx = sumDx / used; var dy = sumDy / used;
         var snapMag = Math.Sqrt(dx * dx + dy * dy);
         if (snapMag < 1e-4) return seed with { XldSnapDeltaPx = 0 };
-        var scored = ScoreAt(dist, model, seed.X + dx, seed.Y + dy, seed.AngleDeg, seed.Scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
+        var scored = ScoreAt(dist, model, seed.X + dx, seed.Y + dy, seed.AngleDeg, seed.Scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient, o.IgnoreGlobalPolarity);
         if (scored.Score + 1e-9 < seed.Score) return seed with { XldSnapDeltaPx = 0 };
         return ToHit(seed.X + dx, seed.Y + dy, seed.AngleDeg, seed.Scale, scored, model.Count, nativeOnly: true) with
         {
@@ -576,7 +639,7 @@ public static class ChamferShapeMatching
             ];
             foreach (var step in steps)
             {
-                var scored = ScoreAt(dist, model, best.X + step.Dx, best.Y + step.Dy, best.AngleDeg + step.Da, Math.Max(0.05, best.Scale + step.Ds), o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient);
+                var scored = ScoreAt(dist, model, best.X + step.Dx, best.Y + step.Dy, best.AngleDeg + step.Da, Math.Max(0.05, best.Scale + step.Ds), o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient, o.IgnoreGlobalPolarity);
                 if (scored.Score > best.Score + 1e-9)
                 {
                     best = ToHit(best.X + step.Dx, best.Y + step.Dy, best.AngleDeg + step.Da, Math.Max(0.05, best.Scale + step.Ds), scored, model.Count, nativeOnly: true);
@@ -591,8 +654,8 @@ public static class ChamferShapeMatching
     private static double Subpixel(double[,] dist, IReadOnlyList<ModelPoint> model, Hit hit, int axis, Options o, double[,]? gradX, double[,]? gradY)
     {
         double At(double d) => axis == 1
-            ? ScoreAt(dist, model, hit.X + d, hit.Y, hit.AngleDeg, hit.Scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient).Score
-            : ScoreAt(dist, model, hit.X, hit.Y + d, hit.AngleDeg, hit.Scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient).Score;
+            ? ScoreAt(dist, model, hit.X + d, hit.Y, hit.AngleDeg, hit.Scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient, o.IgnoreGlobalPolarity).Score
+            : ScoreAt(dist, model, hit.X, hit.Y + d, hit.AngleDeg, hit.Scale, o.TolerancePx, o.IgnorePolarity, gradX, gradY, o.PolarityCosine, o.MinGradient, o.IgnoreGlobalPolarity).Score;
         var s0 = At(0); var sm = At(-1); var sp = At(1); var denom = sm - 2 * s0 + sp;
         var offset = Math.Abs(denom) < 1e-12 ? 0 : Math.Clamp(0.5 * (sm - sp) / denom, -1, 1);
         return (axis == 1 ? hit.X : hit.Y) + offset;

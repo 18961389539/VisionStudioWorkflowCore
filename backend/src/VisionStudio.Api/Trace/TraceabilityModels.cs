@@ -17,6 +17,13 @@ public sealed record RunTraceContext(
     string? DependencyManifestHash = null,
     string? Note = null);
 
+public sealed record TraceReviewEntry(
+    string PreviousDisposition,
+    string NextDisposition,
+    DateTimeOffset ReviewedAt,
+    string? ReviewedBy,
+    string? Note);
+
 public sealed record RunTraceRecord(
     string RunId,
     DateTimeOffset StartedAt,
@@ -38,7 +45,13 @@ public sealed record RunTraceRecord(
     string? Error,
     string? Note,
     IReadOnlyList<NodeRunReport> NodeReports,
-    string? ErrorCode = null);
+    string? ErrorCode = null,
+    string? InitialDisposition = null,
+    string? ReviewedDisposition = null,
+    DateTimeOffset? ReviewedAt = null,
+    string? ReviewedBy = null,
+    string? ReviewNote = null,
+    IReadOnlyList<TraceReviewEntry>? ReviewHistory = null);
 
 public sealed record UpdateDispositionRequest(string Disposition, string? Note = null);
 
@@ -48,7 +61,16 @@ public sealed record TraceStats(
     int Ng,
     int Review,
     int Errors,
-    double AverageDurationMs);
+    double AverageDurationMs,
+    int Unknown = 0,
+    int Skipped = 0,
+    int Cancelled = 0,
+    int InitialOk = 0,
+    int InitialNg = 0,
+    int InitialReview = 0,
+    int ManualReviewTotal = 0,
+    int ManualReviewPassed = 0,
+    VisionStudio.Abstractions.QualityMetricsSummary? QualityMetrics = null);
 
 public sealed record TracePage(
     int Offset,

@@ -86,6 +86,27 @@ SET base_workflow_hash = COALESCE(base_workflow_hash, workflow_hash),
         await EnsureColumnAsync(connection, tx, "security_users", "locked_until", "TEXT NULL", ct);
     }
 
+    private static async Task ApplyRunTraceReviewColumnsAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        if (!await TableExistsAsync(connection, tx, "run_traces", ct)) return;
+        await EnsureColumnAsync(connection, tx, "run_traces", "initial_disposition", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "run_traces", "reviewed_disposition", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "run_traces", "reviewed_at", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "run_traces", "reviewed_by", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "run_traces", "review_note", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "run_traces", "review_history_json", "TEXT NOT NULL DEFAULT '[]'", ct);
+        await using var backfill = connection.CreateCommand();
+        backfill.Transaction = tx;
+        backfill.CommandText = "UPDATE run_traces SET initial_disposition = disposition WHERE initial_disposition IS NULL AND disposition != 'PENDING';";
+        await backfill.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task ApplyDatasetItemDefectAnnotationsAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        if (!await TableExistsAsync(connection, tx, "validation_dataset_items", ct)) return;
+        await EnsureColumnAsync(connection, tx, "validation_dataset_items", "defect_annotations_json", "TEXT NOT NULL DEFAULT '[]'", ct);
+    }
+
     private static async Task<bool> TableExistsAsync(SqliteConnection connection, SqliteTransaction tx, string table, CancellationToken ct)
     {
         await using var command = connection.CreateCommand();

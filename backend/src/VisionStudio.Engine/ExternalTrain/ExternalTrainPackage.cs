@@ -329,8 +329,8 @@ public static class ExternalTrainPackage
                     throw new InvalidOperationException("ONNX package modelFile must end with .onnx.");
                 break;
             case ExternalTrainKind.ReferenceCompare:
-                if (manifest.References is null || manifest.References.Count is < 1 or > 5)
-                    throw new InvalidOperationException("ReferenceCompare package requires 1..5 references[].");
+                if (manifest.References is null || manifest.References.Count is < 1 or > 256)
+                    throw new InvalidOperationException("ReferenceCompare package requires 1..256 references[].");
                 break;
             default:
                 throw new InvalidOperationException($"Unknown external-train kind '{manifest.Kind}'.");

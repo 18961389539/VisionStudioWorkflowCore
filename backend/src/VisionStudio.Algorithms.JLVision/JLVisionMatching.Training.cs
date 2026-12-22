@@ -150,7 +150,7 @@ internal static partial class JLVisionMatching
         using var model = new JlShapeModel();
         using (var levels = pyramidLevels == 0 ? new JlTuple("auto") : new JlTuple(pyramidLevels)) using (var delta = new JlTuple(step)) using (var optimize = new JlTuple("auto")) using (var contrast = new JlTuple("auto")) using (var minimum = new JlTuple(minContrast))
         {
-            var metric = ignorePolarity ? "ignore_global_polarity" : "use_polarity";
+            var metric = ShapePolarityMetric(polarityMode);
             if (anisotropicScale)
             {
                 using var scaleDelta = new JlTuple(scaleStep);

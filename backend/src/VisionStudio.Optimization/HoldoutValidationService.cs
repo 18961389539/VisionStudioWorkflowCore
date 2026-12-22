@@ -3,9 +3,28 @@ using System.Text;
 
 namespace VisionStudio.Optimization;
 
+public enum DatasetSplitStrategy
+{
+    ByItem,
+    ByProductSerialNumber,
+    ByCaptureGroup,
+    ByProductionBatch,
+    ByTimeWindow,
+    ByImageContent
+}
+
 public sealed record OptimizationDatasetSplit(
     IReadOnlyList<OptimizationDatasetItem> Tuning,
     IReadOnlyList<OptimizationDatasetItem> Holdout);
+
+public sealed record OptimizationThreeWayDatasetSplit(
+    IReadOnlyList<OptimizationDatasetItem> Tuning,
+    IReadOnlyList<OptimizationDatasetItem> Validation,
+    IReadOnlyList<OptimizationDatasetItem> FinalAcceptance,
+    DatasetSplitStrategy Strategy,
+    string Seed,
+    int UniqueGroupCount,
+    IReadOnlyList<string> Warnings);
 
 public sealed record HoldoutValidationResult(
     string CandidateId,
@@ -24,6 +43,175 @@ public sealed record HoldoutValidationResult(
 /// </summary>
 public sealed class HoldoutValidationService(DatasetTrialExecutor executor)
 {
+    public static OptimizationThreeWayDatasetSplit SplitThreeWay(
+        IReadOnlyList<OptimizationDatasetItem> items,
+        double tuningFraction = 0.6,
+        double validationFraction = 0.2,
+        double finalAcceptanceFraction = 0.2,
+        DatasetSplitStrategy strategy = DatasetSplitStrategy.ByProductSerialNumber,
+        string seed = "optimization-holdout-v1",
+        TimeSpan? timeWindow = null)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (items.Count == 0)
+            return new OptimizationThreeWayDatasetSplit([], [], [], strategy, seed, 0, ["empty-dataset: 数据集为空，无法拆分。"]);
+
+        var totalFraction = tuningFraction + validationFraction + finalAcceptanceFraction;
+        if (totalFraction <= 0) { tuningFraction = 0.6; validationFraction = 0.2; finalAcceptanceFraction = 0.2; totalFraction = 1.0; }
+        var valRatio = Math.Clamp(validationFraction / totalFraction, 0, 0.45);
+        var finalRatio = Math.Clamp(finalAcceptanceFraction / totalFraction, 0, 0.45);
+
+        var groups = BuildAtomicGroups(items, strategy, timeWindow);
+        var warnings = new List<string>();
+        var tuning = new List<OptimizationDatasetItem>();
+        var validation = new List<OptimizationDatasetItem>();
+        var finalAcceptance = new List<OptimizationDatasetItem>();
+
+        foreach (var stratum in groups.GroupBy(g => g.Label, StringComparer.OrdinalIgnoreCase))
+        {
+            var ordered = stratum
+                .OrderBy(g => StableHash($"{seed}|{g.Key}"), StringComparer.Ordinal)
+                .ThenBy(g => g.Key, StringComparer.Ordinal)
+                .ToArray();
+
+            if (ordered.Length < 3)
+            {
+                warnings.Add($"insufficient-groups-{stratum.Key}: 标签 {stratum.Key} 仅有 {ordered.Length} 个独立分组，不足以同时分配调参/验证/最终验收集。");
+                if (ordered.Length == 1)
+                {
+                    tuning.AddRange(ordered[0].Items);
+                }
+                else
+                {
+                    tuning.AddRange(ordered[0].Items);
+                    validation.AddRange(ordered[1].Items);
+                }
+                continue;
+            }
+
+            var valCount = Math.Max(1, (int)Math.Round(ordered.Length * valRatio, MidpointRounding.AwayFromZero));
+            var finalCount = Math.Max(1, (int)Math.Round(ordered.Length * finalRatio, MidpointRounding.AwayFromZero));
+            while (valCount + finalCount >= ordered.Length)
+            {
+                if (valCount >= finalCount && valCount > 1) valCount--;
+                else if (finalCount > 1) finalCount--;
+                else break;
+            }
+            var tuningCount = ordered.Length - valCount - finalCount;
+
+            for (var i = 0; i < ordered.Length; i++)
+            {
+                if (i < tuningCount) tuning.AddRange(ordered[i].Items);
+                else if (i < tuningCount + valCount) validation.AddRange(ordered[i].Items);
+                else finalAcceptance.AddRange(ordered[i].Items);
+            }
+        }
+
+        return new OptimizationThreeWayDatasetSplit(
+            tuning,
+            validation,
+            finalAcceptance,
+            strategy,
+            seed,
+            groups.Count,
+            warnings);
+    }
+
+    private sealed record SampleGroup(string Key, string Label, IReadOnlyList<OptimizationDatasetItem> Items);
+
+    private static List<SampleGroup> BuildAtomicGroups(
+        IReadOnlyList<OptimizationDatasetItem> items,
+        DatasetSplitStrategy strategy,
+        TimeSpan? timeWindow)
+    {
+        // Union-Find：同一策略分组键以及相同图像内容哈希（重复/增强图）始终合并到同一原子分组，防止任何跨集泄漏。
+        var parent = Enumerable.Range(0, items.Count).ToArray();
+        int Find(int x)
+        {
+            while (parent[x] != x)
+            {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        }
+        void Union(int a, int b)
+        {
+            var ra = Find(a);
+            var rb = Find(b);
+            if (ra != rb) parent[rb] = ra;
+        }
+
+        var primaryKeys = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var contentHashes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var window = timeWindow is { Ticks: > 0 } ? timeWindow.Value : TimeSpan.FromMinutes(10);
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var key = ResolveGroupKey(item, strategy, window);
+            if (primaryKeys.TryGetValue(key, out var firstIdx)) Union(firstIdx, i);
+            else primaryKeys[key] = i;
+
+            if (strategy != DatasetSplitStrategy.ByItem && !string.IsNullOrWhiteSpace(item.ImageContentHash))
+            {
+                var hashKey = item.ImageContentHash.Trim();
+                if (contentHashes.TryGetValue(hashKey, out var hashIdx)) Union(hashIdx, i);
+                else contentHashes[hashKey] = i;
+            }
+        }
+
+        var grouped = new Dictionary<int, List<OptimizationDatasetItem>>();
+        for (var i = 0; i < items.Count; i++)
+        {
+            var root = Find(i);
+            if (!grouped.TryGetValue(root, out var list))
+            {
+                list = [];
+                grouped[root] = list;
+            }
+            list.Add(items[i]);
+        }
+
+        var result = new List<SampleGroup>(grouped.Count);
+        foreach (var list in grouped.Values)
+        {
+            var canonicalKey = list
+                .Select(item => ResolveGroupKey(item, strategy, window))
+                .OrderBy(k => k, StringComparer.Ordinal)
+                .First();
+            var label = list.Any(item => NormalizeExpected(item.ExpectedDisposition) == "NG") ? "NG" : "OK";
+            result.Add(new SampleGroup(canonicalKey, label, list));
+        }
+        return result;
+    }
+
+    private static string ResolveGroupKey(OptimizationDatasetItem item, DatasetSplitStrategy strategy, TimeSpan window)
+    {
+        return strategy switch
+        {
+            DatasetSplitStrategy.ByProductSerialNumber => NonEmpty(item.ProductSerialNumber)
+                ?? NonEmpty(item.ImageContentHash)
+                ?? NonEmpty(item.CaptureGroupId)
+                ?? $"item:{item.ItemId}",
+            DatasetSplitStrategy.ByCaptureGroup => NonEmpty(item.CaptureGroupId)
+                ?? NonEmpty(item.ProductSerialNumber)
+                ?? $"item:{item.ItemId}",
+            DatasetSplitStrategy.ByProductionBatch => NonEmpty(item.ProductionBatch)
+                ?? NonEmpty(item.ProductSerialNumber)
+                ?? $"item:{item.ItemId}",
+            DatasetSplitStrategy.ByTimeWindow => item.CapturedAt is { } ts
+                ? $"tw:{ts.ToUniversalTime().UtcTicks / window.Ticks}"
+                : $"item:{item.ItemId}",
+            DatasetSplitStrategy.ByImageContent => NonEmpty(item.ImageContentHash)
+                ?? NonEmpty(item.SourceRef)
+                ?? $"item:{item.ItemId}",
+            _ => $"item:{item.ItemId}"
+        };
+
+        static string? NonEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    }
+
     public static OptimizationDatasetSplit Split(
         IReadOnlyList<OptimizationDatasetItem> items,
         double holdoutFraction = 0.3,
@@ -63,7 +251,8 @@ public sealed class HoldoutValidationService(DatasetTrialExecutor executor)
         OptimizationConstraints constraints,
         OptimizationCandidate candidate,
         IReadOnlyList<OptimizationDatasetItem> holdoutItems,
-        CancellationToken ct)
+        CancellationToken ct,
+        ReviewDispositionPolicy reviewPolicy = ReviewDispositionPolicy.TreatAsNg)
     {
         ArgumentNullException.ThrowIfNull(candidate);
         ArgumentNullException.ThrowIfNull(holdoutItems);
@@ -81,7 +270,7 @@ public sealed class HoldoutValidationService(DatasetTrialExecutor executor)
                 Summary: "无独立验证集样本：不能给出推荐方案，请补充带 OK/NG 标注的验证样本。");
         }
 
-        var trial = await executor.ExecuteAsync(sessionId, candidate.CandidateId, nodeId, candidate.Values, holdoutItems, ct);
+        var trial = await executor.ExecuteAsync(sessionId, candidate.CandidateId, nodeId, candidate.Values, holdoutItems, ct, reviewPolicy);
         var evaluation = CandidateEvaluator.Evaluate(objective, constraints, candidate, trial, nodeId);
         var violations = evaluation.EvidenceIssues.Concat(evaluation.ConstraintViolations).Distinct(StringComparer.Ordinal).ToArray();
         var passed = evaluation.IsUsable;

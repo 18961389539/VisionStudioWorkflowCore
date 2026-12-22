@@ -40,7 +40,9 @@ public sealed record ProductionStationResultSnapshot(
     /// <summary>图像采集编号，与周期/图片一一绑定。</summary>
     string? CaptureId = null,
     /// <summary>从节点摘要提取到的产品条码（可选）。</summary>
-    string? ProductSn = null);
+    string? ProductSn = null,
+    /// <summary>PLC请求 → 工站周期 → 相机真实帧 → 视觉运行 → 结果发布 → PLC确认完整追溯链。</summary>
+    VisionStudio.Engine.Device.ProductionCycleTraceLink? TraceLink = null);
 
 public sealed record ProductionRuntimeConfig(
     string? JobId = null,
@@ -126,7 +128,16 @@ public sealed record ProductionRuntimeStatus(
     string? ConsecutiveNgStopReason = null,
     IReadOnlyList<ProductionConsecutiveDefect>? ConsecutiveDefects = null,
     ProductionNgRecoveryRecord? LastNgRecovery = null,
-    string? SessionId = null);
+    string? SessionId = null,
+    long ReviewCount = 0,
+    long UnknownCount = 0,
+    long SkippedCount = 0,
+    long CancelledCount = 0,
+    VisionStudio.Abstractions.QualityMetricsSummary? QualityMetrics = null,
+    IReadOnlyDictionary<string, long>? ConsecutiveSameDefectCount = null,
+    IReadOnlyDictionary<string, long>? DefectCountInCurrentNgStreak = null,
+    IReadOnlyDictionary<string, long>? DefectCountInLast100Cycles = null,
+    IReadOnlyDictionary<string, long>? DefectCountInLast10Minutes = null);
 
 public sealed record ProductionStationRuntimeStatus(
     string StationId,
@@ -166,7 +177,16 @@ public sealed record ProductionStationRuntimeStatus(
     string? ConsecutiveNgStopReason = null,
     IReadOnlyList<ProductionConsecutiveDefect>? ConsecutiveDefects = null,
     ProductionNgRecoveryRecord? LastNgRecovery = null,
-    string? SessionId = null)
+    string? SessionId = null,
+    long ReviewCount = 0,
+    long UnknownCount = 0,
+    long SkippedCount = 0,
+    long CancelledCount = 0,
+    VisionStudio.Abstractions.QualityMetricsSummary? QualityMetrics = null,
+    IReadOnlyDictionary<string, long>? ConsecutiveSameDefectCount = null,
+    IReadOnlyDictionary<string, long>? DefectCountInCurrentNgStreak = null,
+    IReadOnlyDictionary<string, long>? DefectCountInLast100Cycles = null,
+    IReadOnlyDictionary<string, long>? DefectCountInLast10Minutes = null)
 {
     public static ProductionStationRuntimeStatus From(string stationId, ProductionRuntimeStatus status) => new(
         stationId,
@@ -206,7 +226,16 @@ public sealed record ProductionStationRuntimeStatus(
         status.ConsecutiveNgStopReason,
         status.ConsecutiveDefects,
         status.LastNgRecovery,
-        status.SessionId);
+        status.SessionId,
+        status.ReviewCount,
+        status.UnknownCount,
+        status.SkippedCount,
+        status.CancelledCount,
+        status.QualityMetrics,
+        status.ConsecutiveSameDefectCount,
+        status.DefectCountInCurrentNgStreak,
+        status.DefectCountInLast100Cycles,
+        status.DefectCountInLast10Minutes);
 }
 
 public static class ProductionRuntimeStationIds

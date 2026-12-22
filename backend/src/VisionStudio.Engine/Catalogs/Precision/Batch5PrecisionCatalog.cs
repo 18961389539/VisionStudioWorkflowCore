@@ -54,6 +54,7 @@ public static partial class Batch5PrecisionCatalog
     public static IReadOnlyList<NodeCatalogItem> Items { get; } =
     [
         .. PartA(),
-        .. PartB()
+        .. PartB(),
+        .. PartC()
     ];
 }

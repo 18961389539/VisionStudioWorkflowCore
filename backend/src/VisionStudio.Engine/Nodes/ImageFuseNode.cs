@@ -23,8 +23,14 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 
         var mode = node.GetString("mode", "mean").Trim().ToLowerInvariant();
-        if (mode is not ("mean" or "weighted" or "median" or "min" or "max" or "diff"))
-            throw new InvalidOperationException("image.fuse mode must be mean, weighted, median, min, max or diff.");
+        if (mode is not ("mean" or "weighted" or "median" or "min" or "max" or "diff" or "specularsuppression" or "focusstack"))
+            throw new InvalidOperationException("image.fuse mode must be mean, weighted, median, min, max, diff, specularSuppression, or focusStack.");
+
+        var saturationThreshold = node.GetDouble("saturationThreshold", 250.0);
+        var underexposureThreshold = node.GetDouble("underexposureThreshold", 5.0);
+        var partIdsJson = node.GetString("partIdsJson", "");
+        var focusNoiseThreshold = node.GetDouble("focusNoiseThreshold", 5.0);
+        var alignFocusScaleShift = node.GetBool("alignFocusScaleShift", true);
 
         var sourceMode = node.GetString("sourceMode", "images").Trim().ToLowerInvariant();
         if (sourceMode is not ("images" or "frameset"))
@@ -244,6 +250,103 @@ public sealed class ImageFuseNode : IVisionNodeExecutor
                     AllowedDepths: [MatType.CV_8U, MatType.CV_16U, MatType.CV_32S, MatType.CV_32F, MatType.CV_64F],
                     AllowRoi: false, DefaultBackend: "opencv"),
                 cancellationToken: cancellationToken);
+
+            if (mode == "specularsuppression")
+            {
+                string[]? partIds = null;
+                if (!string.IsNullOrWhiteSpace(partIdsJson))
+                {
+                    using var pDoc = JsonDocument.Parse(partIdsJson);
+                    if (pDoc.RootElement.ValueKind == JsonValueKind.Array)
+                        partIds = pDoc.RootElement.EnumerateArray().Select(e => e.GetString() ?? "").ToArray();
+                }
+
+                var mats = adaptedImages.Select(i => i.Mat).ToArray();
+                using var specRes = VisionStudio.Algorithms.OpenCv.Fusion.SpecularFusion.Fuse(
+                    mats, maskMat, saturationThreshold, underexposureThreshold, partIds, cancellationToken);
+
+                var specImg = VisionImage.Own(specRes.Fused.Clone());
+                if (!string.IsNullOrEmpty(commonColorSpace))
+                    specImg.SetMetadata([new KeyValuePair<string, string>("colorSpace", commonColorSpace)]);
+
+                var specDiag = CoordinateValidation.Diagnostics(
+                    Type, ("mode", "specularSuppression"), ("inputCount", images.Count),
+                    ("saturatedRatioBefore", specRes.SaturatedRatioBefore),
+                    ("saturatedRatioAfter", specRes.SaturatedRatioAfter),
+                    ("unrecoverableArea", specRes.UnrecoverableArea));
+
+                var specOutputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["image"] = VisionValue.Image(specImg),
+                    ["width"] = VisionValue.Integer(specImg.Width),
+                    ["height"] = VisionValue.Integer(specImg.Height),
+                    ["channels"] = VisionValue.Integer(specImg.Mat.Channels()),
+                    ["inputCount"] = VisionValue.Integer(images.Count),
+                    ["weightsJson"] = VisionValue.String("[]"),
+                    ["overflowPixelCount"] = VisionValue.Integer(specRes.UnrecoverableArea),
+                    ["clippedRatio"] = VisionValue.Double(specRes.SaturatedRatioAfter),
+                    ["sourceIndexMap"] = VisionValue.Image(VisionImage.Own(specRes.SourceIndexMap.Clone())),
+                    ["validMask"] = VisionValue.Image(VisionImage.Own(specRes.ValidMask.Clone())),
+                    ["saturatedRatioBefore"] = VisionValue.Double(specRes.SaturatedRatioBefore),
+                    ["saturatedRatioAfter"] = VisionValue.Double(specRes.SaturatedRatioAfter),
+                    ["unrecoverableArea"] = VisionValue.Integer(specRes.UnrecoverableArea),
+                    ["diagnostics"] = VisionValue.String(specDiag)
+                };
+                return ValueTask.FromResult(PreprocessContract.Finish(ctx, new NodeExecutorResult(
+                    specOutputs,
+                    new Dictionary<string, object?>
+                    {
+                        ["mode"] = "specularSuppression",
+                        ["inputCount"] = images.Count,
+                        ["saturatedRatioBefore"] = specRes.SaturatedRatioBefore,
+                        ["saturatedRatioAfter"] = specRes.SaturatedRatioAfter,
+                        ["unrecoverableArea"] = specRes.UnrecoverableArea,
+                        ["algorithmBackend"] = "opencv",
+                        ["diagnostics"] = specDiag
+                    }), outputImage: specImg, validMaskImage: VisionImage.Own(specRes.ValidMask.Clone()),
+                    outputColorSpace: commonColorSpace, algorithmBackend: "opencv"));
+            }
+
+            if (mode == "focusstack")
+            {
+                var mats = adaptedImages.Select(i => i.Mat).ToArray();
+                using var focusRes = VisionStudio.Algorithms.OpenCv.Fusion.FocusStackFusion.Fuse(
+                    mats, maskMat, focusNoiseThreshold, alignFocusScaleShift, cancellationToken);
+
+                var focusImg = VisionImage.Own(focusRes.Fused.Clone());
+                if (!string.IsNullOrEmpty(commonColorSpace))
+                    focusImg.SetMetadata([new KeyValuePair<string, string>("colorSpace", commonColorSpace)]);
+
+                var focusDiag = CoordinateValidation.Diagnostics(
+                    Type, ("mode", "focusStack"), ("inputCount", images.Count),
+                    ("noiseThreshold", focusNoiseThreshold), ("alignScaleShift", alignFocusScaleShift));
+
+                var focusOutputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["image"] = VisionValue.Image(focusImg),
+                    ["width"] = VisionValue.Integer(focusImg.Width),
+                    ["height"] = VisionValue.Integer(focusImg.Height),
+                    ["channels"] = VisionValue.Integer(focusImg.Mat.Channels()),
+                    ["inputCount"] = VisionValue.Integer(images.Count),
+                    ["weightsJson"] = VisionValue.String("[]"),
+                    ["overflowPixelCount"] = VisionValue.Integer(0),
+                    ["clippedRatio"] = VisionValue.Double(0),
+                    ["focusIndexMap"] = VisionValue.Image(VisionImage.Own(focusRes.FocusIndexMap.Clone())),
+                    ["confidenceMap"] = VisionValue.Image(VisionImage.Own(focusRes.ConfidenceMap.Clone())),
+                    ["invalidMask"] = VisionValue.Image(VisionImage.Own(focusRes.InvalidMask.Clone())),
+                    ["diagnostics"] = VisionValue.String(focusDiag)
+                };
+                return ValueTask.FromResult(PreprocessContract.Finish(ctx, new NodeExecutorResult(
+                    focusOutputs,
+                    new Dictionary<string, object?>
+                    {
+                        ["mode"] = "focusStack",
+                        ["inputCount"] = images.Count,
+                        ["algorithmBackend"] = "opencv",
+                        ["diagnostics"] = focusDiag
+                    }), outputImage: focusImg, validMaskImage: validMaskImage,
+                    outputColorSpace: commonColorSpace, algorithmBackend: "opencv"));
+            }
 
             var targetDepth = ctx.OutputBitDepthSetting switch
             {

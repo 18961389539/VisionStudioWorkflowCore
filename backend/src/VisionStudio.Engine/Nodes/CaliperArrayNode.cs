@@ -40,7 +40,20 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
         var maximum = SubpixelEdgeCore.RequireFiniteParameter(node, "maxWidth", 0);
         var nominal = SubpixelEdgeCore.RequireFiniteParameter(node, "nominalWidth", 20);
         var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "bright", "bright", "dark", "any");
-        var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend", "closestwidth");
+        var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend", "closestwidth",
+            "continuity", "historical", "nearesttheory");
+        var edgeFitMode = node.GetString("edgeFitMode", "legacy").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(edgeFitMode)) edgeFitMode = "legacy";
+        if (edgeFitMode is not ("legacy" or "independent" or "jointesf" or "auto"))
+            throw new InvalidOperationException("Parameter 'edgeFitMode' must be one of [legacy, independent, jointesf, auto].");
+        var edgeModel = node.GetString("edgeModel", "legacy").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(edgeModel)) edgeModel = "legacy";
+        if (edgeModel == "jointesf") { edgeModel = "legacy"; edgeFitMode = "jointesf"; }
+        if (edgeModel is not ("legacy" or "none" or "parabolic" or "centroid" or "gaussian" or "esf" or "erf" or "sigmoid" or "adaptive" or "auto"))
+            throw new InvalidOperationException("Parameter 'edgeModel' must be one of [legacy, none, parabolic, centroid, gaussian, esf, sigmoid, adaptive, auto, jointesf].");
+        var maxJointFitIterations = SubpixelEdgeCore.ClampedIntParameter(node, "maxJointFitIterations", 40, 1, 500);
+        var ambiguityMargin = Math.Max(0, SubpixelEdgeCore.RequireFiniteParameter(node, "ambiguityMargin", 0));
+        var historicalWidths = ParseNumberList(node.GetString("historicalWidthsJson", string.Empty));
         var caliperCount = SubpixelEdgeCore.ClampedIntParameter(node, "caliperCount", 9, 1, 101);
         var minValidCalipers = SubpixelEdgeCore.ClampedIntParameter(node, "minValidCalipers", 1, 1, 101);
         var minValidRatio = SubpixelEdgeCore.RequireFiniteParameter(node, "minValidRatio", .5);
@@ -97,6 +110,7 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
             var shortAfterClip = 0;
             var noPair = 0;
             var rejectedByWidth = 0;
+            double? previousWidth = null;
 
             for (var i = 0; i < caliperCount; i++)
             {
@@ -155,17 +169,72 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 {
                     "firstfromstart" => qualified[0],
                     "firstfromend" => qualified[^1],
-                    "closestwidth" => qualified.OrderBy(pair => Math.Abs(pair.Width - nominal)).ThenByDescending(pair => pair.Strength).First(),
+                    "closestwidth" or "nearesttheory" => qualified.OrderBy(pair => Math.Abs(pair.Width - nominal)).ThenByDescending(pair => pair.Strength).First(),
+                    "continuity" when previousWidth.HasValue => qualified.OrderBy(pair => Math.Abs(pair.Width - previousWidth.Value)).ThenByDescending(pair => pair.Strength).First(),
+                    "historical" when historicalWidths.Count > 0 => qualified.OrderBy(pair => historicalWidths.Min(h => Math.Abs(pair.Width - h))).ThenByDescending(pair => pair.Strength).First(),
                     _ => qualified.OrderByDescending(pair => pair.Strength).ThenBy(pair => pair.First).First()
                 };
+                var edgeModelUsed = edgeModel is "legacy" or "none" ? edgeModel : "legacy";
+                var edgeModelDegraded = false;
+                var selectedArrayIndex = Array.IndexOf(qualified, selected);
+                var runnerUpWidthDelta = qualified.Length > 1
+                    ? qualified.Where((_, index) => index != selectedArrayIndex).Select(pair => Math.Abs(pair.Width - selected.Width)).Min()
+                    : (double?)null;
+                if (edgeModel is not ("legacy" or "none"))
+                {
+                    var fit1 = Caliper3Models.RefineIndex(edgeModel, profile, selected.First / spacing, cancellationToken);
+                    var fit2 = Caliper3Models.RefineIndex(edgeModel, profile, selected.Second / spacing, cancellationToken);
+                    var refinedFirst = fit1.Success ? fit1.Position * spacing : selected.First;
+                    var refinedSecond = fit2.Success ? fit2.Position * spacing : selected.Second;
+                    if (fit1.Success && fit2.Success && refinedFirst < refinedSecond)
+                    {
+                        selected = selected with { First = refinedFirst, Second = refinedSecond };
+                        edgeModelUsed = fit1.Model == fit2.Model ? fit1.Model : $"{fit1.Model}/{fit2.Model}";
+                    }
+                    else
+                    {
+                        edgeModelDegraded = true;
+                        if (fit1.Success && fit2.Success && refinedFirst < refinedSecond) edgeModelUsed = fit1.Model;
+                    }
+                }
+                if (edgeFitMode is "jointesf" or "auto")
+                {
+                    var idx1 = selected.First / spacing;
+                    var idx2 = selected.Second / spacing;
+                    var segment = FiniteSegmentAround(profile, idx1, idx2);
+                    if (segment is { } seg)
+                    {
+                        var isBright = polarity == "dark" ? false : (polarity == "bright" || selected.FirstAmplitude >= 0);
+                        var joint = VisionStudio.Algorithms.OpenCv.Measurement.JointEsfEdgeFitter.FitPair(
+                            profile, seg.Start, seg.End, idx1, idx2, isBright, maxJointFitIterations);
+                        if (joint.Success && joint.Edge1 < joint.Edge2)
+                        {
+                            selected = selected with { First = joint.Edge1 * spacing, Second = joint.Edge2 * spacing };
+                            edgeModelUsed = "jointESF";
+                        }
+                        else if (edgeFitMode == "jointesf")
+                        {
+                            edgeModelDegraded = true;
+                        }
+                    }
+                    else if (edgeFitMode == "jointesf")
+                    {
+                        edgeModelDegraded = true;
+                    }
+                }
+                previousWidth = selected.Width;
                 var first = SubpixelEdgeCore.Locate(profileStart, profileEnd, selected.First);
                 var second = SubpixelEdgeCore.Locate(profileStart, profileEnd, selected.Second);
                 var center = new VisionPoint2D((first.X + second.X) / 2, (first.Y + second.Y) / 2);
+                var quality1 = CaliperAdvancedMath.EvaluateEdgeQuality(profile, selected.First / spacing, Math.Abs(selected.FirstAmplitude), spacing);
+                var quality2 = CaliperAdvancedMath.EvaluateEdgeQuality(profile, selected.Second / spacing, Math.Abs(selected.SecondAmplitude), spacing);
+                var weight = Math.Clamp(Math.Min(quality1.Score, quality2.Score), 0, 1);
                 stations.Add(new CaliperStation(i, true, "ok", selected.Width, selected.Strength, first, second, center,
                     selected.FirstAmplitude, selected.SecondAmplitude, measurement.SampleCount, qualified.Length,
                     measurement.Pairs.Count - qualified.Length, profileClamped,
                     profileStart, profileEnd, spacing, directionX, directionY, validSegments, longestSegment,
-                    includeProfiles ? DownsampleProfile(profile, profileSampleCap) : null));
+                    includeProfiles ? DownsampleProfile(profile, profileSampleCap) : null,
+                    edgeModelUsed, edgeModelDegraded, weight, runnerUpWidthDelta));
 
                 overlays.Add(VisionGeometryHelpers.OverlayLine($"caliper-array-width-{i}", new(first, second), "#52c41a", 2));
                 overlays.Add(new($"caliper-array-center-{i}", VisionOverlayType.Point, X: center.X, Y: center.Y, Stroke: "#f5222d", StrokeWidth: 2.5));
@@ -207,6 +276,19 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
             var withinTolerance = toleranceEnabled && widthDeviation is not null
                 && widthDeviation.Value >= -lowerTolerance - 1e-9 && widthDeviation.Value <= upperTolerance + 1e-9;
             var evaluationState = widthMean is null ? "not-measured" : !toleranceEnabled ? "not-evaluated" : withinTolerance ? "pass" : "fail";
+            var weightedStations = valid.Where(s => s.Weight is > 1e-9).ToArray();
+            var weightSum = weightedStations.Sum(s => s.Weight!.Value);
+            var widthWeightedMean = weightSum > 1e-12 ? (double?)weightedStations.Sum(s => s.Width!.Value * s.Weight!.Value) / weightSum : widthMean;
+            var degradedStations = valid.Count(s => s.EdgeModelDegraded);
+            var ambiguousStations = ambiguityMargin > 0
+                ? valid.Count(s => s.RunnerUpWidthDelta is { } delta && delta < ambiguityMargin)
+                : 0;
+            var reviewReasons = new List<string>();
+            if (!found && valid.Length > 0) reviewReasons.Add("measurement-gate-failed");
+            if (degradedStations > 0) reviewReasons.Add("edge-model-degraded");
+            if (ambiguousStations > 0) reviewReasons.Add("ambiguous-station-pairs");
+            var reviewStatus = valid.Length == 0 ? "not-measured" : !found ? "rejected" : reviewReasons.Count > 0 ? "needs-review" : "ok";
+            var needsReview = reviewStatus == "needs-review";
             var reason = found ? "ok"
                 : coverageFailed ? "insufficient-spatial-coverage"
                 : stdGateFailed ? "width-std-exceeds-tolerance"
@@ -245,6 +327,14 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["invalidStations"] = VisionValue.String(JsonSerializer.Serialize(stations.Where(s => !s.Found).Select(s => new { s.Index, s.Reason }))),
                 ["calipersJson"] = VisionValue.String(JsonSerializer.Serialize(stations.Select(s => s.ToJsonObject()))),
                 ["measurementQuality"] = VisionValue.Double(measurementQuality),
+                ["edgeModelUsed"] = VisionValue.String(edgeModel),
+                ["edgeFitModeUsed"] = VisionValue.String(valid.Any(s => s.EdgeModelUsed == "jointESF") ? "jointESF" : "legacy"),
+                ["widthWeightedMean"] = VisionValue.Double(widthWeightedMean ?? 0),
+                ["degradedStationCount"] = VisionValue.Integer(degradedStations),
+                ["ambiguousStationCount"] = VisionValue.Integer(ambiguousStations),
+                ["reviewStatus"] = VisionValue.String(reviewStatus),
+                ["needsReview"] = VisionValue.Boolean(needsReview),
+                ["reviewReasonsJson"] = VisionValue.String(JsonSerializer.Serialize(reviewReasons)),
 };
             if (widthMean is not null) outputs["widthMean"] = VisionValue.Double(widthMean.Value);
             if (widthMin is not null) outputs["widthMin"] = VisionValue.Double(widthMin.Value);
@@ -272,7 +362,9 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ("nominalWidth", nominal), ("lowerTolerance", lowerTolerance), ("upperTolerance", upperTolerance),
                 ("widthDeviation", widthDeviation), ("toleranceEnabled", toleranceEnabled),
                 ("withinTolerance", withinTolerance), ("evaluationState", evaluationState),
-                ("maxWidthStd", maxWidthStd), ("polarity", polarity), ("direction", direction));
+                ("maxWidthStd", maxWidthStd), ("polarity", polarity), ("direction", direction),
+                ("edgeModel", edgeModel), ("edgeFitMode", edgeFitMode), ("widthWeightedMean", widthWeightedMean),
+                ("reviewStatus", reviewStatus), ("degradedStationCount", degradedStations), ("ambiguousStationCount", ambiguousStations));
             outputs["diagnostics"] = VisionValue.String(diag);
             return ValueTask.FromResult(new NodeExecutorResult(outputs, new Dictionary<string, object?>
             {
@@ -298,6 +390,14 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["widthMax"] = widthMax,
                 ["widthStd"] = widthStd,
                 ["widthCv"] = widthCv,
+                ["widthWeightedMean"] = widthWeightedMean,
+                ["edgeModel"] = edgeModel,
+                ["edgeFitMode"] = edgeFitMode,
+                ["degradedStationCount"] = degradedStations,
+                ["ambiguousStationCount"] = ambiguousStations,
+                ["reviewStatus"] = reviewStatus,
+                ["needsReview"] = needsReview,
+                ["reviewReasons"] = reviewReasons,
                 ["stdGateFailed"] = stdGateFailed,
                 ["maxWidthStd"] = maxWidthStd,
                 ["sampleWidth"] = sampleWidth,
@@ -324,6 +424,38 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
             }, overlays));
         }
         finally { owned?.Dispose(); }
+    }
+
+    private static List<double> ParseNumberList(string raw)
+    {
+        var values = new List<double>();
+        if (string.IsNullOrWhiteSpace(raw)) return values;
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return values;
+            foreach (var item in document.RootElement.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var value) && double.IsFinite(value)) values.Add(value);
+        }
+        catch (JsonException)
+        {
+            // Optional historical widths JSON: malformed input is ignored (empty history).
+        }
+        return values;
+    }
+
+    private static (int Start, int End)? FiniteSegmentAround(double[] profile, double idx1, double idx2)
+    {
+        var low = (int)Math.Floor(Math.Min(idx1, idx2));
+        var high = (int)Math.Ceiling(Math.Max(idx1, idx2));
+        if (low < 0 || high >= profile.Length || low >= high) return null;
+        for (var index = low; index <= high; index++)
+            if (!double.IsFinite(profile[index])) return null;
+        var start = low;
+        while (start > 0 && double.IsFinite(profile[start - 1])) start--;
+        var end = high;
+        while (end < profile.Length - 1 && double.IsFinite(profile[end + 1])) end++;
+        return (start, end);
     }
 
     /// <summary>有效连续段数/最长段：ROI 空洞会切断剖面，给下游一个可复算的连续性证据。</summary>
@@ -380,7 +512,11 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
         double? DirectionY,
         int ValidSegmentCount,
         int LongestValidSegment,
-        double[]? Profile)
+        double[]? Profile,
+        string EdgeModelUsed = "legacy",
+        bool EdgeModelDegraded = false,
+        double? Weight = null,
+        double? RunnerUpWidthDelta = null)
     {
         public static CaliperStation Miss(int index, string reason, bool clipped = false, int sampleCount = 0, int candidatePairs = 0,
             double[]? profile = null, VisionPoint2D? profileStart = null, VisionPoint2D? profileEnd = null, double? spacing = null,
@@ -420,6 +556,10 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
             if (Center is not null) map["center"] = Point(Center.Value);
             if (FirstAmplitude is not null) map["firstAmplitude"] = Round(FirstAmplitude.Value);
             if (SecondAmplitude is not null) map["secondAmplitude"] = Round(SecondAmplitude.Value);
+            map["edgeModelUsed"] = EdgeModelUsed;
+            map["edgeModelDegraded"] = EdgeModelDegraded;
+            if (Weight is not null) map["weight"] = Round(Weight.Value);
+            if (RunnerUpWidthDelta is not null) map["runnerUpWidthDelta"] = Round(RunnerUpWidthDelta.Value);
             return map;
         }
 

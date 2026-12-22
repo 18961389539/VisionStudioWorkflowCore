@@ -1006,6 +1006,98 @@ public sealed class ProductionRuntimeTests
         }
     }
 
+    [Fact]
+    public async Task ThousandMixedDispositions_DoNotCountReviewOrUnknownAsOk_AndReportConsistentYield()
+    {
+        using var env = new TempWebHostEnvironment();
+        var jobs = new JobStore(env);
+        var workflow = Workflow("Mixed Yield", 1);
+        await jobs.CreateAsync(new CreateJobRequest("prod-mixed", "Mixed Yield", null, workflow, "initial"), default);
+        var dependencies = Dependencies(env);
+        await PublishAsync(jobs, dependencies, "prod-mixed", 1, workflow);
+
+        var dispositions = new List<string?>(1002);
+        dispositions.AddRange(Enumerable.Repeat<string?>("OK", 900));
+        dispositions.AddRange(Enumerable.Repeat<string?>("NG", 50));
+        dispositions.AddRange(Enumerable.Repeat<string?>("REVIEW", 50));
+        dispositions.Add(null);
+        dispositions.Add("CUSTOM");
+
+        var alarms = new AlarmStore(env);
+        var runner = new FixedListDispositionRunner(dispositions);
+        var service = Service(env, jobs, runner, dependencies, alarms);
+        var console = ConsoleService(env, service, jobs, alarms, dependencies);
+        await service.UpdateConfigAsync(new ProductionRuntimeConfig("prod-mixed", false, 0, 5000, 10, false, 1)
+        {
+            ConsecutiveNgWarningThreshold = 0,
+            ConsecutiveNgStopThreshold = 0,
+            ConsecutiveErrorWarningThreshold = 0,
+        }, default);
+
+        await service.StartAsync(null, default);
+        await WaitUntilAsync(() => service.Status.CycleCount >= 1002, TimeSpan.FromSeconds(30));
+        await service.StopAsync(default);
+
+        var status = service.Status;
+        Assert.Equal(1002, status.CycleCount);
+        Assert.Equal(900, status.OkCount);
+        Assert.Equal(50, status.NgCount);
+        Assert.Equal(50, status.ReviewCount);
+        Assert.Equal(2, status.UnknownCount);
+        Assert.Equal(0, status.ErrorCount);
+        Assert.NotNull(status.QualityMetrics);
+        Assert.Equal(900d / 1002d, status.QualityMetrics!.FirstPassYield!.Value, 6);
+        Assert.Equal(900d / 950d, status.QualityMetrics.JudgedPassRate!.Value, 6);
+        Assert.Equal(50d / 1002d, status.QualityMetrics.PendingReviewRate!.Value, 6);
+        Assert.Equal(0d, status.QualityMetrics.SystemErrorRate!.Value, 6);
+        Assert.Equal(900d / 1002d, status.QualityMetrics.FinalPassRate!.Value, 6);
+
+        var snapshot = await console.GetSnapshotAsync(null, default);
+        Assert.Equal(900, snapshot.Status.OkCount);
+        Assert.Equal(50, snapshot.Status.NgCount);
+        Assert.Equal(50, snapshot.Status.ReviewCount);
+        Assert.Equal(2, snapshot.Status.UnknownCount);
+        Assert.Equal(900d / 1002d, snapshot.QualityMetrics!.FirstPassYield!.Value, 6);
+    }
+
+    private sealed class FixedListDispositionRunner(IReadOnlyList<string?> dispositions) : IVisionWorkflowRunner
+    {
+        private int _index = -1;
+
+        public Task<WorkflowRunResult> RunAsync(WorkflowDefinition workflow, VisionRunOptions? options = null, CancellationToken cancellationToken = default)
+            => RunAsync(workflow, options, null, cancellationToken);
+
+        public Task<WorkflowRunResult> RunAsync(WorkflowDefinition workflow, VisionRunOptions? options = null, string? runId = null, CancellationToken cancellationToken = default)
+        {
+            var idx = Interlocked.Increment(ref _index);
+            if (idx >= dispositions.Count)
+            {
+                return WaitForStopAsync(cancellationToken);
+            }
+            var disp = dispositions[idx];
+            return Task.FromResult(new WorkflowRunResult(
+                runId ?? $"fixed-{idx:D4}",
+                true,
+                0.5,
+                false,
+                0,
+                0,
+                [],
+                [],
+                null,
+                QualityDisposition: disp)
+            {
+                StartedAt = DateTimeOffset.UtcNow,
+            });
+        }
+
+        private static async Task<WorkflowRunResult> WaitForStopAsync(CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new OperationCanceledException(cancellationToken);
+        }
+    }
+
     private static WorkflowDefinition DeviceWorkflow()
         => new(
             "production-device-test",

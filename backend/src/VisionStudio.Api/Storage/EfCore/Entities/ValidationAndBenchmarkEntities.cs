@@ -20,6 +20,7 @@ public sealed class ValidationDatasetItemEntity
     public string? Note { get; set; }
     public int SortOrder { get; set; }
     public DateTimeOffset AddedAt { get; set; }
+    public string DefectAnnotationsJson { get; set; } = "[]";
 }
 
 public sealed class ValidationRunEntity

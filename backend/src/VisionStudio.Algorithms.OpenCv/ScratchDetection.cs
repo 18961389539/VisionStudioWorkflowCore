@@ -45,6 +45,7 @@ public static partial class ScratchDetection
         public double MinSpurLengthPx { get; init; } = 3;
         public double TextureDirectionDeg { get; init; } = -1;
         public double TextureDirectionToleranceDeg { get; init; } = 10;
+        public double MaxStepEdgeRatio { get; init; }
         public int MaxDefects { get; init; } = 1000;
     }
 
@@ -71,9 +72,13 @@ public static partial class ScratchDetection
         public double Linearity { get; set; }
         public double FillRatio { get; set; }
         public double WidthStability { get; set; }
+        public double Continuity { get; set; }
+        public int BranchCount { get; set; }
+        public double StepEdgeRatio { get; set; }
         public double Curvature { get; set; }
         public double Confidence { get; set; }
         public double SeverityScore { get; set; }
+        public double ScratchScore { get; set; }
         public string Severity { get; set; } = "minor";
         public string Status { get; set; } = "fail";
         public bool InCriticalRegion { get; set; }
@@ -101,6 +106,11 @@ public static partial class ScratchDetection
     public static DetectionResult Detect(
         byte[] pixels, int width, int height, Options options,
         bool[]? criticalMask = null, bool[]? excludedMask = null, CancellationToken cancellationToken = default)
+        => Detect(pixels, width, height, options, criticalMask, excludedMask, null, cancellationToken);
+
+    public static DetectionResult Detect(
+        byte[] pixels, int width, int height, Options options,
+        bool[]? criticalMask, bool[]? excludedMask, byte[]? referencePixels, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (width < 3 || height < 3 || pixels.Length != checked(width * height))
@@ -133,10 +143,15 @@ public static partial class ScratchDetection
         var brightResidual = new float[length];
         var orientationAllowed = BuildOrientationPredicate(options);
 
+        if (options.EnhanceMethod == "referencediff" && (referencePixels is null || referencePixels.Length != length))
+            throw new InvalidOperationException("defect.scratch enhanceMethod=referenceDiff requires a matching referenceImage.");
+
         foreach (var polarity in polarities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var residual = BuildResidual(source, width, height, polarity, options, saturated, excludedMask, cancellationToken);
+            var residual = options.EnhanceMethod == "referencediff"
+                ? BuildReferenceDifferenceResidual(source, referencePixels!, width, height, polarity, options, saturated, excludedMask, cancellationToken)
+                : BuildResidual(source, width, height, polarity, options, saturated, excludedMask, cancellationToken);
             if (polarity == "dark") Array.Copy(residual, darkResidual, length);
             else Array.Copy(residual, brightResidual, length);
             var (response, orientation) = Enhance(residual, width, height, scales, options, orientationAllowed, cancellationToken);
@@ -232,8 +247,8 @@ public static partial class ScratchDetection
             throw new InvalidOperationException("defect.scratch polarity must be dark, bright or both.");
         if (options.OrientationMode is not ("full" or "range"))
             throw new InvalidOperationException("defect.scratch orientationMode must be full or range.");
-        if (options.EnhanceMethod is not ("hessian" or "tophat" or "log" or "blackhat"))
-            throw new InvalidOperationException("defect.scratch enhanceMethod must be hessian, tophat or log.");
+        if (options.EnhanceMethod is not ("hessian" or "tophat" or "log" or "blackhat" or "gabor" or "morphological" or "referencediff"))
+            throw new InvalidOperationException("defect.scratch enhanceMethod must be hessian, tophat, log, blackhat, gabor, morphological, or referenceDiff.");
         if (options.OrientationStepDeg is < 1 or > 90)
             throw new InvalidOperationException("defect.scratch orientationStepDeg must be within 1..90.");
         if (options.OrientationStartDeg is < 0 or > 180 || options.OrientationEndDeg is < 0 or > 180)
@@ -350,6 +365,8 @@ public static partial class ScratchDetection
         var confidence = 0.35 * contrastScore + 0.25 * item.DirectionConfidence +
             0.2 * item.Linearity + 0.2 * item.WidthStability;
         item.Confidence = Math.Clamp(confidence, 0, 1);
+        item.Continuity = Math.Clamp(item.Linearity * 0.6 + item.WidthStability * 0.4, 0, 1);
+        item.ScratchScore = Math.Clamp(item.SeverityScore * 0.6 + item.Confidence * 0.4, 0, 1);
         var nearLength = item.Length <= options.MinLength * (1 + options.GuardBandRatio);
         var nearMajor = Math.Abs(item.SeverityScore - options.MajorScore) <= options.MajorScore * options.GuardBandRatio;
         var nearCritical = Math.Abs(item.SeverityScore - options.CriticalScore) <= options.CriticalScore * options.GuardBandRatio;
@@ -361,8 +378,11 @@ public static partial class ScratchDetection
     {
         if (hitReflection) return "reflection";
         if (touchEdge || (options.EdgeMarginPx > 0 && edgeDistance < options.EdgeMarginPx)) return "edgeArtifact";
+        if (options.MaxStepEdgeRatio > 0 && item.StepEdgeRatio > options.MaxStepEdgeRatio) return "seam";
         if (inTextureDirection) return "texture";
         var aspect = item.MeanWidth > 1e-9 ? item.Length / item.MeanWidth : item.Length;
+        if (item.BranchCount >= 3 && item.Linearity < 0.55 && item.FillRatio < 0.35) return "fingerprint";
+        if (item.BranchCount >= 2 && item.Curvature > 0.12 && aspect < 4.5) return "characterEdge";
         // 团状污渍的骨架常形成闭环或低方向一致性，不应仅因周长/宽度比被误判为纹理。
         if (item.FillRatio >= 0.35 && item.DirectionConfidence < 0.3 && item.Area >= 4) return "stain";
         if (item.FillRatio >= 0.35 && aspect < 2.0 && item.Area >= 4) return "stain";

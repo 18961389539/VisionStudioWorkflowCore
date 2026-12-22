@@ -64,6 +64,8 @@ internal sealed class MatchingContractReport
     public VisionPoint2D? Position { get; init; }
     public double? Angle { get; init; }
     public double? Scale { get; init; }
+    public double MinScoreMargin { get; init; } = 0.05;
+    public double MaxAmbiguityScore { get; init; } = 0.92;
 }
 
 internal static class MatchingContract
@@ -73,6 +75,9 @@ internal static class MatchingContract
 
     public const string ConfidenceSemantics =
         "normalized margin above threshold: clamp((score - scoreThreshold) / max(1e-9, 1 - scoreThreshold), 0, 1); 0 when not found";
+
+    public const string UniquenessSemantics =
+        "isUnique = found && (secondBestScore <= 0 || (scoreMargin >= minScoreMargin && ambiguityScore <= maxAmbiguityScore)), where scoreMargin = max(0, bestScore - secondBestScore) and ambiguityScore = clamp(secondBestScore / bestScore, 0, 1)";
 
     internal static void Apply(
         Dictionary<string, VisionValue> outputs,
@@ -89,6 +94,10 @@ internal static class MatchingContract
         var secondBestScore = report.SecondBestScore ?? TryGetDouble(summary, "secondBestScore") ?? 0d;
         if (!double.IsFinite(secondBestScore)) secondBestScore = 0d;
         var ambiguity = ComputeAmbiguity(score, secondBestScore);
+        var scoreMargin = found ? Math.Max(0d, score - secondBestScore) : 0d;
+        var minScoreMargin = double.IsFinite(report.MinScoreMargin) ? Math.Clamp(report.MinScoreMargin, 0d, 1d) : 0.05d;
+        var maxAmbiguityScore = double.IsFinite(report.MaxAmbiguityScore) ? Math.Clamp(report.MaxAmbiguityScore, 0d, 1d) : 0.92d;
+        var isUnique = found && (secondBestScore <= 1e-12 || (scoreMargin >= minScoreMargin && ambiguity <= maxAmbiguityScore));
         var confidence = found ? NormalizeMargin(score, threshold, rangeMin, rangeMax) : 0d;
         var reason = found ? "none" : NormalizeFailureReason(report.FailureReason ?? TryGetString(summary, "reason"));
         var coordinateFrame = string.IsNullOrWhiteSpace(report.CoordinateFrame) ? "CurrentImage" : report.CoordinateFrame.Trim();
@@ -98,12 +107,17 @@ internal static class MatchingContract
         var candidatesJson = SerializeCandidates(candidates);
 
         outputs["score"] = VisionValue.Double(score);
+        outputs["bestScore"] = VisionValue.Double(score);
+        outputs["secondBestScore"] = VisionValue.Double(secondBestScore);
+        outputs["scoreMargin"] = VisionValue.Double(scoreMargin);
         outputs["scoreThreshold"] = VisionValue.Double(threshold);
         if (report.ScoreRangeMin is not null) outputs["scoreRangeMin"] = VisionValue.Double(rangeMin);
         if (report.ScoreRangeMax is not null) outputs["scoreRangeMax"] = VisionValue.Double(rangeMax);
         if (report.ScoreDirection is not null) outputs["scoreDirection"] = VisionValue.String(report.ScoreDirection);
         outputs["confidence"] = VisionValue.Double(confidence);
         outputs["ambiguity"] = VisionValue.Double(ambiguity);
+        outputs["ambiguityScore"] = VisionValue.Double(ambiguity);
+        outputs["isUnique"] = VisionValue.Boolean(isUnique);
         outputs["candidateCount"] = VisionValue.Integer(Math.Max(0, report.CandidateCount));
         outputs["inlierCount"] = VisionValue.Integer(Math.Max(0, report.InlierCount));
         outputs["overlap"] = VisionValue.Double(Math.Clamp(overlap, 0, 1));
@@ -114,7 +128,8 @@ internal static class MatchingContract
         outputs["coordinateFrame"] = VisionValue.String(coordinateFrame);
         outputs["unit"] = VisionValue.String(string.IsNullOrWhiteSpace(report.Unit) ? "px" : report.Unit);
         outputs["diagnosticsJson"] = VisionValue.String(BuildDiagnosticsJson(outputs, report, found, score, threshold,
-            confidence, ambiguity, secondBestScore, overlap, occlusionRatio, reason, coordinateFrame, candidates.Count,
+            confidence, ambiguity, secondBestScore, scoreMargin, isUnique, minScoreMargin, maxAmbiguityScore,
+            overlap, occlusionRatio, reason, coordinateFrame, candidates.Count,
             rangeMin, rangeMax));
 
         if (report.Position is { } position)
@@ -131,8 +146,13 @@ internal static class MatchingContract
         StampDetectionFrame(outputs, coordinateFrame);
 
         summary["scoreThreshold"] = threshold;
+        summary["bestScore"] = score;
+        summary["secondBestScore"] = secondBestScore;
+        summary["scoreMargin"] = scoreMargin;
         summary["confidence"] = confidence;
         summary["ambiguity"] = ambiguity;
+        summary["ambiguityScore"] = ambiguity;
+        summary["isUnique"] = isUnique;
         summary["candidateCount"] = Math.Max(0, report.CandidateCount);
         summary["inlierCount"] = Math.Max(0, report.InlierCount);
         summary["overlap"] = Math.Clamp(overlap, 0, 1);
@@ -154,6 +174,10 @@ internal static class MatchingContract
         double confidence,
         double ambiguity,
         double secondBestScore,
+        double scoreMargin,
+        bool isUnique,
+        double minScoreMargin,
+        double maxAmbiguityScore,
         double overlap,
         double occlusionRatio,
         string reason,
@@ -169,6 +193,7 @@ internal static class MatchingContract
             ["algorithmBackend"] = report.AlgorithmBackend,
             ["found"] = found,
             ["score"] = score,
+            ["bestScore"] = score,
             ["scoreThreshold"] = threshold,
             ["scoreRangeMin"] = scoreRangeMin,
             ["scoreRangeMax"] = scoreRangeMax,
@@ -177,7 +202,13 @@ internal static class MatchingContract
             ["confidence"] = confidence,
             ["confidenceSemantics"] = ConfidenceSemantics,
             ["ambiguity"] = ambiguity,
+            ["ambiguityScore"] = ambiguity,
             ["ambiguitySemantics"] = report.AmbiguitySemantics,
+            ["scoreMargin"] = scoreMargin,
+            ["isUnique"] = isUnique,
+            ["minScoreMargin"] = minScoreMargin,
+            ["maxAmbiguityScore"] = maxAmbiguityScore,
+            ["uniquenessSemantics"] = UniquenessSemantics,
             ["candidateCount"] = Math.Max(0, report.CandidateCount),
             ["candidateCountSemantics"] = report.CandidateCountSemantics,
             ["inlierCount"] = Math.Max(0, report.InlierCount),

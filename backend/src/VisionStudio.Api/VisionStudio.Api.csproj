@@ -13,6 +13,7 @@
     <ProjectReference Include="..\VisionStudio.AI.Diagnostics\VisionStudio.AI.Diagnostics.csproj" />
     <ProjectReference Include="..\VisionStudio.AI.Workflow\VisionStudio.AI.Workflow.csproj" />
     <ProjectReference Include="..\VisionStudio.AI.Knowledge\VisionStudio.AI.Knowledge.csproj" />
+    <ProjectReference Include="..\VisionStudio.AI.RootCause\VisionStudio.AI.RootCause.csproj" />
     <ProjectReference Include="..\VisionStudio.Optimization\VisionStudio.Optimization.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.OpenCv\VisionStudio.Algorithms.OpenCv.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.Onnx\VisionStudio.Algorithms.Onnx.csproj" />

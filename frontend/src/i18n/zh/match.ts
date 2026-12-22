@@ -1,5 +1,6 @@
 // 从 catalog.zh.ts 按领域拆分（纯移动）。
 export const nodeNames: Record<string, string> = {
+  'match.assignment': '全局对应匹配',
   'match.contourDistance': '轮廓距离场匹配',
   'match.modelQuality': '模板质量评估',
   'match.shape': '形状匹配',

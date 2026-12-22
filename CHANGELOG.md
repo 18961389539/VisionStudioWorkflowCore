@@ -14,6 +14,72 @@
 
 ### 新增
 
+- **动态阈值节点 P0 增强（`image.dynamicThreshold`）**：分区阈值改为真正的区域覆盖——`regionThresholdsJson`
+  支持 `rect:{x,y,width,height}`（或 `x/y/width/height`、`x1/y1/x2/y2`、数组）与 `componentIndex`（引用 `region`
+  输入端口连通分量）解析实际几何；每个区域先清除区域内全局检测结果，再按区域 `offset/polarity` 重检并合并，
+  支持 `disabled:true`/`polarity=none` 忽略区域；提高局部阈值可消除该区域误检、降低可找回漏检，区域外像素逐像素
+  保持不变。统一背景源解析并禁止静默退化：`backgroundSourceMode=fixed` 无端口时必须使用 `backgroundMode=model`
+  且 `modelBackgroundPath` 存在可读（缺失/不可读/尺寸不符明确抛错），`backgroundMode=model` 即使 sourceMode=realtime
+  也读取模型文件；诊断 `backgroundEstimator` 与执行算法一致。新增背景算法：`gaussian`、`morphologicalOpening`（亮缺陷）、
+  `morphologicalClosing`（暗缺陷）、`rollingBall`、`polynomialSurface`、`localMeanStdDev`、`sauvola`（参数
+  `stdDevFactor`/`sauvolaK`/`sauvolaR`/`rollingBallRadius`/`polynomialDegree`）。新增输出
+  `thresholdMapBright`/`thresholdMapDark`/`noiseMap`/`effectiveThresholdMap`/`localContrastMap`/`regionStatisticsJson`，
+  双极性模式同时输出亮/暗阈值图，`thresholdMap` 保留为生效阈值图兼容别名。
+  **升级注意**：分区阈值无几何且未连接单分量 `region` 输入时不再标记 applied，而是在 `regionThresholdWarnings` 与
+  `regionStatisticsJson` 中标记 `skipped:missing-geometry`；`backgroundSourceMode=fixed` 搭配 `mean/median` 等实时
+  估计器且无背景端口时由“静默均值背景”改为明确失败；旧 `regionThresholdsJson:[{name,offset}]` 文本会被跳过并给出原因，
+  需要按新格式补充几何。
+- **图像差分节点 P0 增强（`image.difference`）**：修正 Mask 统计不一致——`fullImagePixelCount`、`validPixelCount`、
+  `rawChangedPixelCount`、`filteredChangedPixelCount`、`rawChangedRatio`、`filteredChangedRatio`、`maskCoverageRatio`
+  及兼容字段 `aboveThresholdFraction` 统一在 Mask 有效区域内统计，外部 Mask 变化不再影响 ROI 内统计；形态学前后的
+  形态学处理都限制在 Mask 内。新增配准模式 `registrationMode=auto|none|translation|subpixelTranslation|phaseCorrelation|ecc|rotation|affine`：
+  相位相关定位+亚像素细化、亚像素平移、ECC 精细平移、小角度旋转（ECC 欧氏，`maxRotationDeg` 限制）与仿射 ECC；
+  输出 `registrationMode`/`registrationStatus`/`rotationDeg`/`registrationQuality`/`registrationOverlapRatio`/
+  `registrationTransformJson`/`registrationValidMask`/`alignedReference` 以及 `differenceBeforeRegistration`/
+  `differenceAfterRegistration`、`meanAbsDifferenceBeforeRegistration`/`meanAbsDifferenceAfterRegistration`/
+  `differenceReductionRatio`；配准失败（ECC 不收敛、无纹理、旋转/位移/质量/重叠/误差超限）一律明确抛错，不再静默返回
+  未配准或失败结果。多参考图建模前先按 `referenceAlignmentMode`（默认 `subpixelTranslation`）对齐到主参考图，执行
+  `referenceQualityMinStd`/`referenceQualityMaxSaturation` 质量检查与异常残差剔除（`rejectOutlierReferences`、
+  `referenceOutlierThreshold`、`minValidReferences`），支持 `multiReferenceMode=mean|median|trimmedMean`（`referenceTrimRatio`），
+  输出 `referenceBackground`、`fluctuationMap`、`referenceQualityJson`、`referenceCount`/`validReferenceCount`/`rejectedReferenceCount`。
+  节点层不再创建/持有 JlImage 临时对象（灰度转换、参考建模、配准与差分全部在算法层 OpenCV Mat 完成），
+  所有 Mat 临时对象用 using + try/finally 在正常/异常/取消路径释放，消除多参考图聚合与亮度对齐过程中重复赋值导致的原生图像泄漏。
+  **升级注意**：旧 `aboveThresholdFraction` 在连接 Mask 时改为 Mask 内有效区域原始比例（不再用全图分母）；未设置
+  `registrationMode` 时 `auto` 保持旧 `registrationTolerance>0` 即平移搜索的兼容行为，`registrationTolerance=0` 仍禁用配准；
+  新显式配准模式在失败时会终止节点而非返回普通差分结果；默认 `rejectOutlierReferences=true` 仅在有 3 张及以上参考图或
+  配置了绝对阈值时触发自动残差剔除，单/双参考旧流程不受影响。
+- **圆拟合节点 P0 增强（`measure.fitCircle`）**：新增小圆弧先验与风险策略——`expectedRadius`/`radiusPriorTolerance`、
+  `expectedCenter`（JSON 参数或 Point2D 输入端口）/`centerPriorTolerance` 作为归一化几何精修中的软先验约束，并检查先验与数据
+  冲突（`priorConflictsWithData`，冲突返回 `radius-prior-exceeded`/`center-prior-exceeded`，避免先验强行覆盖明显不一致的数据）；
+  `smallArcPolicy=auto|allow|warn|requirePrior|reject|strict` 按可见覆盖角分级（≥270° normal、180–270° checkDistribution、
+  90–180° enhancedStability、45–90° priorRecommended、<45° highRisk）结合先验与不确定度评价，auto 对 <45° 无有效先验返回
+  `small-arc-high-risk`，requirePrior/strict 要求 <90° 提供先验，warn 标记 Review；新增 `maxRadiusUncertainty` 与
+  `maxCenterUncertainty` 门限（reason `radius-uncertainty-exceeded`/`center-uncertainty-exceeded`）。
+  新增圆心 95% 置信椭圆输出：`centerStdX`/`centerStdY`、`centerCovarianceXY`、`radiusStdDev`、`confidenceEllipseMajor`/
+  `confidenceEllipseMinor`/`confidenceEllipseAngle`/`confidenceEllipseLevel`/`confidenceEllipseJson`（由圆心协方差特征分解，
+  先验精度计入协方差）；多圆提取改用 RANSAC 共识分割，同心等支撑圆环不再被 MAD 合并。新增多圆竞争评价：
+  `bestRunnerUpGap`/`candidateScoreGap`/`supportGap`/`rmsGap`、`candidateOverlapRatio`（圆盘 IoU）、
+  `concentricWithRunnerUp`、`centerConsistencyPx`、`theoreticalRadiusDeviation`、`innerOuterPolarity`/`primaryEdgePolarity`/
+  `runnerUpEdgePolarity`，候选接近/重叠时 `ambiguousCandidates=true`、`reviewStatus=review`、`reviewRequired=true`；
+  `circleCandidatesJson` 补充候选椭圆、评分、极性、理论半径偏差与圆心一致性，另输出 `competitionJson`。
+  **升级注意**：默认 `smallArcPolicy=auto` 会对 <45° 且无有效先验的圆弧返回 found=false（旧流程需要保留短弧拟合时显式设置
+  `smallArcPolicy=allow`）；45–90° 无先验时标记为 review（仍 found=true），多圆候选模糊时返回 `reviewStatus=review`
+  但保留 fitFound/found 的数学判定；既有质量门与输出字段保持不变。
++- **直线拟合节点 P0 增强（`measure.fitLine`）**：新增多线干扰识别：`maxLines`（1 保持旧单线行为；>1 用确定性
+  RANSAC 逐条剥离真实边缘/倒角/反光/背景边）、`expectedAngleDeg`、`angleToleranceDeg`、`expectedPosition`、
+  `minimumLineSeparation`、`lineSelection`（`maxSupport|longest|bestRms|expectedAngle|expectedPosition|expected`），
+  输出 `lineCount`/`selectedLineIndex`/`lineCandidatesJson`/`expectedAngleMatched`/`selectedLineScore`/`lineOffset`；
+  多线自动阈值按点集对角线 2% 封顶，避免混线间距把自动阈值抬高而合并两条边；期望角度无候选时 `found=false` 且
+  `reason=no-line-matches-expected-angle`。新增方向连续性模式 `directionMode`（兼容 `directionPolicy` 别名）：
+  `legacy|leftToRight|topToBottom|referenceDirection|previousDirection|normalVector`，支持 `referenceDirection`/
+  `previousDirection` Line2D 输入或 `referenceDirectionDeg`/`previousDirectionDeg` 参数、`normalVector` Point2D 输入或
+  JSON/坐标参数，输出 `directionPolicy`/`directionAngleDeg`/`directionVectorX/Y`/`normalVectorX/Y`/`directionFlipped`/
+  `directionReferenceUsed`。新增残差形态分析：按直线方向排序点并分析有符号/绝对残差，输出 `residualPattern`
+  （`randomNoise|middleBulge|continuousCurvature|localAbrupt|bimodal`）/`residualPatternSubtype`/`residualPatternConfidence`/
+  `residualBimodality`/`residualCurvatureR2`/`residualMaxAdjacentJump`/`residualLocalAnomalyCount`/`residualNoiseSigma`/
+  `residualAnalysisJson`（含截断后的排序残差剖线），用于辅助判断普通噪声、表面变形、非直线边缘、毛刺/缺口及第二边缘混入。
+  **升级注意**：默认 `maxLines=1` 与 `directionMode=legacy` 保持既有输出与方向极性；`residualMorphology`/`residualShape` 为
+  `residualPattern` 的兼容别名，旧质量门/输出字段不变。
 - **统一视觉工站握手机制（第 14 项）**：新增纯状态机 `VisionStationHandshakeSession`（
   `backend/src/VisionStudio.Engine/Device/VisionStationHandshake.cs` + `VisionStationHandshakeModels.cs`）与 HTTP 服务
   `StationHandshakeService` / `/api/station-handshake/{stationId}/...`（详见 `docs/station-handshake.md`）。协议以

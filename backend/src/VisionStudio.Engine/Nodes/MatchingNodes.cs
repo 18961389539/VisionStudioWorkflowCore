@@ -179,6 +179,8 @@ public sealed class TemplateMatchNode : IVisionNodeExecutor
             TimeoutMs = budget.TimeoutMs,
             ComputeBudgetMs = budget.ComputeBudgetMs,
             BudgetExceededReason = budget.ResolveExceededReason(),
+            MinScoreMargin = node.GetDouble("minScoreMargin", 0.05),
+            MaxAmbiguityScore = node.GetDouble("maxAmbiguityScore", 0.92),
             Parameters = new Dictionary<string, object?>
             {
                 ["minScore"] = minScoreValue,

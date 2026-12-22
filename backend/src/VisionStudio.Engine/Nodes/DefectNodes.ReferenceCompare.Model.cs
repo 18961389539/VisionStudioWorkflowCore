@@ -35,6 +35,11 @@ public sealed partial class ReferenceCompareNode
         public int[]? MinDiffIndex { get; init; }
         public double[]? ReferenceContribution { get; init; }
         public double? MinDiffConsistency { get; init; }
+        public int AcceptedTrainingSamples { get; init; } = 1;
+        public int RejectedTrainingSamples { get; init; }
+        public IReadOnlyList<int> RejectedSampleIndices { get; init; } = [];
+        public float[]? TextureMean { get; init; }
+        public float[]? TextureStd { get; init; }
     }
 
     private sealed record SourceRegistrationResult(
@@ -67,10 +72,15 @@ public sealed partial class ReferenceCompareNode
         int[]? minDiffIndex = null;
         double[]? minDiffContribution = null;
         double? minDiffConsistency = null;
+        var acceptedSamplesCount = referenceSamples.Count;
+        var rejectedSamplesCount = 0;
+        IReadOnlyList<int> rejectedSampleIndices = [];
+        float[]? textureMean = null;
+        float[]? textureStd = null;
 
         if (referenceSamples.Count > 1)
         {
-            if (settings.ReferenceAggregation is "median" or "minDiff")
+            if (settings.ReferenceAggregation is "median" or "mad" or "minDiff" || settings.RejectOutlierSamples || settings.TextureModelEnabled)
             {
                 var alignedSamples = new List<float[]> { (float[])anchor.Clone() };
                 var validMasks = new List<byte[]> { Enumerable.Repeat((byte)255, pixelCount).ToArray() };
@@ -113,6 +123,20 @@ public sealed partial class ReferenceCompareNode
                     alignedSamples.Add(sampleValues);
                     validMasks.Add(valid ?? Enumerable.Repeat((byte)255, pixelCount).ToArray());
                 }
+
+                if (settings.RejectOutlierSamples)
+                {
+                    var filtered = FilterOutlierTrainingSamples(alignedSamples, validMasks, domainMask, settings.OutlierSampleZThreshold, token);
+                    alignedSamples = filtered.KeptSamples;
+                    validMasks = filtered.KeptMasks;
+                    rejectedSampleIndices = filtered.RejectedIndices;
+                    rejectedSamplesCount = rejectedSampleIndices.Count;
+                    acceptedSamplesCount = alignedSamples.Count;
+                }
+
+                if (settings.TextureModelEnabled)
+                    (textureMean, textureStd) = BuildTextureModel(alignedSamples, width, height, token);
+
                 if (settings.ReferenceAggregation == "minDiff")
                 {
                     var minDiff = ComputeMinDiffReference(sourceValues, alignedSamples, validMasks, width, height, effectiveDomainMask, settings, token);
@@ -124,6 +148,27 @@ public sealed partial class ReferenceCompareNode
                     minDiffIndex = minDiff.MatchIndex;
                     minDiffContribution = minDiff.Contribution;
                     minDiffConsistency = minDiff.Consistency;
+                }
+                else if (settings.ReferenceAggregation == "mad")
+                {
+                    var mad = ComputeMadModel(alignedSamples, validMasks, anchor, acceptedSamplesCount, token);
+                    mean = mad.Center;
+                    modelStdDev = mad.MadScale;
+                    minValid = mad.MinValid;
+                    maxValid = mad.MaxValid;
+                    fewer = mad.Fewer;
+                }
+                else if (settings.ReferenceAggregation == "mean")
+                {
+                    mean = new float[pixelCount];
+                    var m2 = new float[pixelCount];
+                    var sampleCounts = new int[pixelCount];
+                    for (var s = 0; s < alignedSamples.Count; s++)
+                        AccumulateMaskedSample(mean, m2, sampleCounts, alignedSamples[s], validMasks[s], token);
+                    modelStdDev = ReferenceAlignment.SampleStdDev(m2, sampleCounts, token);
+                    minValid = sampleCounts.Min();
+                    maxValid = sampleCounts.Max();
+                    fewer = sampleCounts.LongCount(count => count < acceptedSamplesCount);
                 }
                 else
                 {
@@ -328,7 +373,12 @@ public sealed partial class ReferenceCompareNode
             Quality = quality, OverlapRatio = overlap, InlierCount = inliers, RotationDeg = rotation, Scale = scaleValue,
             Transform = transform, Status = status, Gain = gain, Offset = offset,
             TwoStageApplied = twoStageApplied, MaskedPixels = maskedPixels, DeformationMagnitude = deformation,
-            MinDiffIndex = minDiffIndex, ReferenceContribution = minDiffContribution, MinDiffConsistency = minDiffConsistency
+            MinDiffIndex = minDiffIndex, ReferenceContribution = minDiffContribution, MinDiffConsistency = minDiffConsistency,
+            AcceptedTrainingSamples = acceptedSamplesCount,
+            RejectedTrainingSamples = rejectedSamplesCount,
+            RejectedSampleIndices = rejectedSampleIndices,
+            TextureMean = textureMean,
+            TextureStd = textureStd
         };
     }
 

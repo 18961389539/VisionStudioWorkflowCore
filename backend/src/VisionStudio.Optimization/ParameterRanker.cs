@@ -144,7 +144,14 @@ public static class ParameterRanker
             PositiveSamples: (int)totalPositive,
             NegativeSamples: (int)totalNegative,
             ValidationSampleCount: validationSamples,
-            ExecutionErrors: executionErrors);
+            ExecutionErrors: executionErrors,
+            ReviewCount: (int)Math.Min(int.MaxValue, trials.Sum(t => (long)t.ReviewCount)),
+            UnknownCount: (int)Math.Min(int.MaxValue, trials.Sum(t => (long)t.UnknownCount)),
+            SkippedCount: (int)Math.Min(int.MaxValue, trials.Sum(t => (long)t.SkippedCount)),
+            CancelledCount: (int)Math.Min(int.MaxValue, trials.Sum(t => (long)t.CancelledCount)),
+            ReviewPolicy: trials[0].ReviewPolicy,
+            DefectRecalls: trials[0].DefectRecalls,
+            Measurement: trials[0].Measurement);
         return new AggregatedTrial(trialAggregate, trials.Length, []);
     }
 
@@ -178,10 +185,16 @@ public static class ParameterRanker
         }
         if (trial.ValidationSampleCount is { } declaredTotal)
         {
+            var expectedTotal = trial.ReviewPolicy == ReviewDispositionPolicy.ExcludeFromJudged
+                ? positive + negative + trial.ReviewCount
+                : positive + negative;
             if (declaredTotal < 0) issues.Add($"{label}: invalid-validation-sample-count: 验证集样本数不能为负数");
-            else if (declaredTotal != positive + negative)
-                issues.Add($"{label}: sample-count-mismatch: 验证集样本数 {declaredTotal} 与正负样本合计 {positive + negative} 不一致");
+            else if (declaredTotal != expectedTotal)
+                issues.Add($"{label}: sample-count-mismatch: 验证集样本数 {declaredTotal} 与统计样本合计 {expectedTotal} 不一致");
         }
+
+        if (trial.Measurement is { UnitConsistent: false } or { CoordinateFrameConsistent: false })
+            issues.Add($"{label}: unit-or-frame-mismatch: {trial.Measurement.ConsistencyIssue ?? "测量单位或坐标系不一致"}");
 
         ValidateNonNegativeFinite(trial.MeasurementStdDevPx, "测量标准差", label, issues);
         ValidateNonNegativeFinite(trial.CycleTimeMs, "节拍", label, issues);

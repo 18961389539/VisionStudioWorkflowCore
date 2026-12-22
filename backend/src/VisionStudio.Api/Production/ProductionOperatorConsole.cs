@@ -59,7 +59,12 @@ public sealed record ProductionOperatorConsoleSnapshot(
     bool ConsecutiveNgStopRequested = false,
     string? ConsecutiveNgStopReason = null,
     IReadOnlyList<ProductionConsecutiveDefect>? ConsecutiveDefects = null,
-    ProductionNgRecoveryRecord? LastNgRecovery = null);
+    ProductionNgRecoveryRecord? LastNgRecovery = null,
+    VisionStudio.Abstractions.QualityMetricsSummary? QualityMetrics = null,
+    IReadOnlyDictionary<string, long>? ConsecutiveSameDefectCount = null,
+    IReadOnlyDictionary<string, long>? DefectCountInCurrentNgStreak = null,
+    IReadOnlyDictionary<string, long>? DefectCountInLast100Cycles = null,
+    IReadOnlyDictionary<string, long>? DefectCountInLast10Minutes = null);
 
 /// <summary>换型的依赖校验请求。</summary>
 public sealed record ProductionRecipeSwitchRequest(string JobId, string? StationId = null);
@@ -229,7 +234,12 @@ public sealed class ProductionOperatorConsoleService(
             status.ConsecutiveNgStopRequested,
             status.ConsecutiveNgStopReason,
             status.ConsecutiveDefects ?? [],
-            status.LastNgRecovery);
+            status.LastNgRecovery,
+            status.QualityMetrics,
+            status.ConsecutiveSameDefectCount,
+            status.DefectCountInCurrentNgStreak,
+            status.DefectCountInLast100Cycles,
+            status.DefectCountInLast10Minutes);
     }
 
     private async Task<RunTraceRecord?> LoadScopedTraceAsync(

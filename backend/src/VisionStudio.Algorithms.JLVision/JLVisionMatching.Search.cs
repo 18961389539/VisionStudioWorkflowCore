@@ -151,8 +151,8 @@ internal static partial class JLVisionMatching
                     });
                 cacheHit &= lease.Hit;
                 var numMatches = managedRescore || acceptLimit > 1 || scales.Count > 1 || widenedSearch || angleExtent > 1e-9
-                    ? Math.Min(100, Math.Max(acceptLimit, acceptLimit * 4))
-                    : 1;
+                    ? Math.Min(100, Math.Max(2, acceptLimit * 4))
+                    : 2;
                 var model = (JlNCCModel)lease.Model;
                 if (masked)
                 {

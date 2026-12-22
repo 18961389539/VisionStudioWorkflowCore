@@ -287,6 +287,7 @@ public sealed class ProductionRuntimeService
                 Path.Combine(_fallbackRoot, stationId, "production", $"device-action-safety.{stationId}.json"),
                 _safetyLogger ?? NullLogger<DeviceActionSafetyStore>.Instance);
         }
+        _safetyLedgers.Register(stationId, safetyStore);
 
         return new ProductionStationRuntime(
             stationId,

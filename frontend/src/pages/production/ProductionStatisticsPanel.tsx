@@ -84,6 +84,7 @@ export function ProductionStatisticsPanel({ snapshot }: { snapshot: OperatorCons
     <div className="production-stat-foot">
       <span>{text('OK', 'OK')} {status.okCount}</span>
       <span>{text('NG', 'NG')} {status.ngCount}</span>
+      <span>{text('待复核', 'Review')} {status.reviewCount ?? 0}</span>
       <span>{text('异常', 'Errors')} {status.errorCount}</span>
       <span>{text('执行连续失败', 'Consecutive failures')} {status.consecutiveFailures}</span>
       <span>{text('最近 NG', 'Last NG')} {formatTime(lastNgAt, dateLocale)}</span>

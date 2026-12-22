@@ -8,5 +8,6 @@
     <ProjectReference Include="..\VisionStudio.AI.Abstractions\VisionStudio.AI.Abstractions.csproj" />
     <!-- 使用内置节点目录校验生成参数名/端口，避免 AI 草案与运行时目录漂移。 -->
     <ProjectReference Include="..\VisionStudio.Engine\VisionStudio.Engine.csproj" />
+    <ProjectReference Include="..\VisionStudio.Optimization\VisionStudio.Optimization.csproj" />
   </ItemGroup>
 </Project>

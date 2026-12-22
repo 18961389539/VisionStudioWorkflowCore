@@ -35,6 +35,13 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
         var toleranceEnabled = lowerTolerance > 0 || upperTolerance > 0;
         var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "bright", "bright", "dark", "any");
         var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend", "closestwidth");
+        var edgeFitMode = SubpixelEdgeCore.ChoiceParameter(node, "edgeFitMode", "legacy", "legacy", "independent", "jointesf", "auto");
+        var edgeModel = node.GetString("edgeModel", "legacy").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(edgeModel)) edgeModel = "legacy";
+        if (edgeModel == "jointesf") { edgeModel = "legacy"; edgeFitMode = "jointesf"; }
+        if (edgeModel is not ("legacy" or "none" or "parabolic" or "centroid" or "gaussian" or "esf" or "erf" or "sigmoid" or "adaptive" or "auto"))
+            throw new InvalidOperationException("Parameter 'edgeModel' must be one of [legacy, none, parabolic, centroid, gaussian, esf, sigmoid, adaptive, auto, jointesf].");
+        var maxJointFitIterations = SubpixelEdgeCore.ClampedIntParameter(node, "maxJointFitIterations", 40, 1, 500);
         var minEdgeSegmentSamples = SubpixelEdgeCore.ClampedIntParameter(node, "minEdgeSegmentSamples", 0, 0, 100000);
         var inputBitDepth = node.GetInt("inputBitDepth", 0);
         if (inputBitDepth != 0 && inputBitDepth is < 8 or > 16)
@@ -161,6 +168,99 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
             var withinTolerance = false;
             var widthOutOfTolerance = false;
             VisionPoint2D? center = null;
+            var edgeFitModeUsed = edgeFitMode == "legacy" ? "legacy" : "independent";
+            var edgeFitResidual = double.NaN;
+            var positionCorrelation = 0d;
+            var edgeFitDegraded = false;
+            var edgeFitReason = "ok";
+            double? jointWidthUncertainty = null;
+            var edgeModelUsed = edgeModel is "legacy" or "none" ? edgeModel : "legacy";
+            var edgeModelDegraded = false;
+            var edgeModelReason = "ok";
+
+            if (found && edgeModel is not ("legacy" or "none") && profile is not null)
+            {
+                var firstFit = Caliper3Models.RefineIndex(edgeModel, profile, selected.First / spacing, cancellationToken);
+                var secondFit = Caliper3Models.RefineIndex(edgeModel, profile, selected.Second / spacing, cancellationToken);
+                var refinedFirst = firstFit.Success ? firstFit.Position * spacing : selected.First;
+                var refinedSecond = secondFit.Success ? secondFit.Position * spacing : selected.Second;
+                if (refinedFirst >= refinedSecond)
+                {
+                    edgeModelDegraded = true;
+                    edgeModelReason = "refined-order-invalid";
+                }
+                else
+                {
+                    if (firstFit.Success && secondFit.Success)
+                    {
+                        selected = selected with { First = refinedFirst, Second = refinedSecond };
+                        edgeModelUsed = firstFit.Model == secondFit.Model ? firstFit.Model : $"{firstFit.Model}/{secondFit.Model}";
+                    }
+                    else if (firstFit.Success || secondFit.Success)
+                    {
+                        selected = selected with { First = refinedFirst, Second = refinedSecond };
+                        edgeModelUsed = firstFit.Success ? $"{firstFit.Model}/fallback" : $"fallback/{secondFit.Model}";
+                        edgeModelDegraded = true;
+                        edgeModelReason = firstFit.Success ? secondFit.Reason : firstFit.Reason;
+                    }
+                    else
+                    {
+                        edgeModelDegraded = true;
+                        edgeModelReason = firstFit.Reason;
+                    }
+                }
+            }
+
+            if (found && edgeFitMode is "jointesf" or "auto" && profile is not null)
+            {
+                var idx1 = selected.First / spacing;
+                var idx2 = selected.Second / spacing;
+                var seg = segments.FirstOrDefault(s => idx1 >= s.Start && idx1 <= s.End && idx2 >= s.Start && idx2 <= s.End);
+                if (seg.End > seg.Start)
+                {
+                    var isBright = polarity == "dark" ? false : (polarity == "bright" || selected.FirstAmplitude >= 0);
+                    var fit = VisionStudio.Algorithms.OpenCv.Measurement.JointEsfEdgeFitter.FitPair(
+                        profile, seg.Start, seg.End, idx1, idx2, isBright, maxJointFitIterations);
+                    if (fit.Success)
+                    {
+                        selected = selected with
+                        {
+                            First = fit.Edge1 * spacing,
+                            Second = fit.Edge2 * spacing
+                        };
+                        edgeFitModeUsed = "jointESF";
+                        edgeFitResidual = fit.RmsResidual;
+                        positionCorrelation = fit.PositionCorrelation;
+                        jointWidthUncertainty = fit.WidthStdDev * spacing;
+                    }
+                    else
+                    {
+                        edgeFitDegraded = true;
+                        edgeFitReason = fit.Reason;
+                        if (edgeFitMode == "jointesf")
+                        {
+                            found = false;
+                            reason = fit.Reason;
+                            edgeFitModeUsed = "jointESF";
+                        }
+                        else
+                        {
+                            edgeFitModeUsed = "independent";
+                        }
+                    }
+                }
+            }
+
+            outputs["edgeFitModeUsed"] = VisionValue.String(edgeFitModeUsed);
+            outputs["edgeModelUsed"] = VisionValue.String(edgeModelUsed);
+            outputs["edgeModelDegraded"] = VisionValue.Boolean(edgeModelDegraded);
+            outputs["edgeModelReason"] = VisionValue.String(edgeModelReason);
+            outputs["edgeFitResidual"] = VisionValue.Double(double.IsFinite(edgeFitResidual) ? edgeFitResidual : 0d);
+            outputs["positionCorrelation"] = VisionValue.Double(positionCorrelation);
+            outputs["edgeFitDegraded"] = VisionValue.Boolean(edgeFitDegraded);
+            outputs["edgeFitReason"] = VisionValue.String(edgeFitReason);
+            outputs["found"] = VisionValue.Boolean(found);
+
             if (found)
             {
                 var first = SubpixelEdgeCore.Locate(start, end, selected.First);
@@ -173,7 +273,7 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 outputs["strength"] = VisionValue.Double(selected.Strength);
                 var firstQuality = CaliperAdvancedMath.EvaluateEdgeQuality(profile!, selected.First / spacing, Math.Abs(selected.FirstAmplitude), spacing);
                 var secondQuality = CaliperAdvancedMath.EvaluateEdgeQuality(profile!, selected.Second / spacing, Math.Abs(selected.SecondAmplitude), spacing);
-                var widthUncertainty = Math.Sqrt(firstQuality.PositionUncertaintyPx * firstQuality.PositionUncertaintyPx
+                var widthUncertainty = jointWidthUncertainty ?? Math.Sqrt(firstQuality.PositionUncertaintyPx * firstQuality.PositionUncertaintyPx
                     + secondQuality.PositionUncertaintyPx * secondQuality.PositionUncertaintyPx);
                 outputs["edge1Quality"] = VisionValue.Double(firstQuality.Score);
                 outputs["edge2Quality"] = VisionValue.Double(secondQuality.Score);

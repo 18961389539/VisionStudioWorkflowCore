@@ -38,6 +38,8 @@ public static class StationHandshakeStatusCodes
     public const string InvalidState = "INVALID_STATE";
     public const string FrameAlreadyAcquired = "FRAME_ALREADY_ACQUIRED";
     public const string FrameMismatch = "FRAME_MISMATCH";
+    public const string StaleFrame = "STALE_FRAME";
+    public const string DuplicatePlcTrigger = "DUPLICATE_PLC_TRIGGER";
     public const string CycleMismatch = "CYCLE_MISMATCH";
     public const string StaleCycle = "STALE_CYCLE";
     public const string RecipeMismatch = "RECIPE_MISMATCH";
@@ -63,7 +65,20 @@ public sealed record VisionStationCycleTicket(
     string CameraSerialNumber,
     long? ExpectedFrameId = null,
     string? PartId = null,
-    DateTimeOffset? TriggeredAt = null);
+    DateTimeOffset? TriggeredAt = null,
+    string? PlcTriggerId = null);
+
+/// <summary>PLC请求 → 工站周期 → 相机真实帧 → 视觉运行 → 结果发布 → PLC确认 → 产品条码的完整追溯链。</summary>
+public sealed record ProductionCycleTraceLink(
+    string? PlcTriggerId,
+    string CycleId,
+    string? CameraSerialNumber,
+    long? HardwareFrameId,
+    DateTimeOffset? CaptureTimestamp,
+    string RunId,
+    string? ResultId,
+    DateTimeOffset? AckTimestamp,
+    string? ProductSn);
 
 /// <summary>Result payload bound to exactly one cycle; ResultId is the idempotency key across writes/restarts.</summary>
 public sealed record VisionStationResult(
@@ -92,7 +107,10 @@ public sealed record VisionStationHandshakeView(
     bool Done,
     bool Ready,
     int RetainedCycleCount,
-    int RetainedResultCount);
+    int RetainedResultCount,
+    DateTimeOffset? LastAckTimestamp = null,
+    string? LastAcknowledgedCycleId = null,
+    string? LastAcknowledgedResultId = null);
 
 /// <summary>Every transition returns an explicit decision/status code; Result is only returned for the matching CycleId.</summary>
 public sealed record VisionStationHandshakeDecision(
@@ -127,4 +145,9 @@ public sealed record VisionStationHandshakeSnapshot(
     DateTimeOffset? ResultPublishedAt,
     DateTimeOffset UpdatedAt,
     IReadOnlyList<string> ProcessedCycles,
-    IReadOnlyList<string> PublishedResults);
+    IReadOnlyList<string> PublishedResults,
+    IReadOnlyDictionary<string, long>? LastFrameIdByCamera = null,
+    IReadOnlyList<string>? ProcessedPlcTriggerIds = null,
+    DateTimeOffset? LastAckTimestamp = null,
+    string? LastAcknowledgedCycleId = null,
+    string? LastAcknowledgedResultId = null);

@@ -39,6 +39,7 @@ internal sealed class ValidationDatasetItemConfiguration : IEntityTypeConfigurat
         b.Property(x => x.Note).HasColumnName("note");
         b.Property(x => x.SortOrder).HasColumnName("sort_order");
         b.Property(x => x.AddedAt).HasColumnName("added_at");
+        b.Property(x => x.DefectAnnotationsJson).HasColumnName("defect_annotations_json").HasDefaultValue("[]");
 
         b.HasOne<ValidationDatasetEntity>()
             .WithMany()

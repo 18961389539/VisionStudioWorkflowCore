@@ -204,6 +204,17 @@ public sealed partial class JobStore
         return snapshot;
     }
 
+    public async Task<int?> FindVersionByNotePrefixAsync(string id, string notePrefix, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(notePrefix)) return null;
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await db.JobVersions
+            .Where(x => x.JobId == id && x.Note != null && x.Note.StartsWith(notePrefix))
+            .OrderByDescending(x => x.Version)
+            .Select(x => (int?)x.Version)
+            .FirstOrDefaultAsync(ct);
+    }
+
     public async Task<JobVersionSnapshot?> GetVersionAsync(string id, int version, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);

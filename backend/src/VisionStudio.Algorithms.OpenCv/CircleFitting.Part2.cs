@@ -386,6 +386,17 @@ public static partial class CircleFitting
         jtj[1, 0] = jtj[0, 1];
         jtj[2, 0] = jtj[0, 2];
         jtj[2, 1] = jtj[1, 2];
+        if (data.Priors is { } priors)
+        {
+            if (priors.HasCenter)
+            {
+                var precision = priors.PriorWeight / (priors.CenterSigmaNorm * priors.CenterSigmaNorm);
+                jtj[0, 0] += precision;
+                jtj[1, 1] += precision;
+            }
+            if (priors.HasRadius)
+                jtj[2, 2] += priors.PriorWeight / (priors.RadiusSigmaNorm * priors.RadiusSigmaNorm);
+        }
         var sigmaSquared = sigmaSum.Value / Math.Max(1, supportCount - 3);
         var inverse = InvertSymmetric3(jtj);
         if (inverse is null)
@@ -586,7 +597,9 @@ public static partial class CircleFitting
         var subOptions = new CircleFitOptions
         {
             FitMethod = "ransacGeometric",
-            OutlierMethod = outlierMethod == "none" ? "mad" : outlierMethod,
+            // Multi-circle extraction must segment by consensus, not by MAD scale estimation:
+            // for concentric equal-support rings MAD treats the inter-ring gap as noise and merges both rings.
+            OutlierMethod = "ransac",
             OutlierThreshold = options.OutlierThreshold,
             MaxIterations = options.MaxIterations,
             MaxRefinementIterations = options.MaxRefinementIterations,
@@ -598,6 +611,8 @@ public static partial class CircleFitting
             AllowMultipleRuns = options.AllowMultipleRuns,
             MaxCircles = 1,
             CircleSelection = "maxSupport"
+            // Priors constrain single-circle refinement only; multi-circle extraction stays data-driven so
+            // runner-up candidates are not pulled onto the primary/nominal radius.
         };
 
         while (found.Count < maxCircles && remainingCount >= 3)
@@ -614,12 +629,15 @@ public static partial class CircleFitting
             CircleFitResult sub;
             try
             {
-                sub = FitSingle(Prepare(subPoints.ToArray(), cancellationToken), subOptions, "ransacgeometric", subOptions.OutlierMethod, cancellationToken);
+                var subData = Prepare(subPoints.ToArray(), cancellationToken);
+                subData.Priors = BuildPriors(subOptions, subData.Normalization, subData.ActiveIndices.Length);
+                sub = FitSingle(subData, subOptions, "ransacgeometric", subOptions.OutlierMethod, cancellationToken);
             }
             catch (InvalidOperationException)
             {
                 break;
             }
+            // subResult already used subOptions priors via Prepare; ensure same normalization semantics.
             var support = new bool[n];
             foreach (var subIndex in sub.InlierIndices)
             {
@@ -681,7 +699,9 @@ public static partial class CircleFitting
     }
 
     private static CircleCandidate ToCandidate(CircleFitResult result)
-        => new(
+    {
+        var ellipse = ComputeConfidenceEllipse(result.CenterCovarianceXX, result.CenterCovarianceXY, result.CenterCovarianceYY);
+        return new(
             result.Circle,
             result.InlierCount,
             result.PointCount,
@@ -705,5 +725,11 @@ public static partial class CircleFitting
             result.IsFullCircle,
             result.CenterShift,
             result.InlierIndices,
-            result.OutlierIndices);
+            result.OutlierIndices,
+            result.CenterCovarianceXY,
+            result.CenterCovarianceYY,
+            ellipse.Major,
+            ellipse.Minor,
+            ellipse.AngleDeg);
+    }
 }

@@ -3,6 +3,7 @@ import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/s
 import { Alert, Button, Checkbox, Input, InputNumber, Modal, Segmented, Space, Statistic, Table, Tag, Typography } from 'antd';
 import type { AssetEventEnvelope, AssetHealthLevel, AssetHealthSnapshot, AssetKind, DiagnosticsSummary, NodeSpanRecord, NodeSpanSnapshot, RunCounterPersistenceStatus } from '../domain/types';
 import { localizeStatus } from '../i18n';
+import { useI18n } from '../i18n/provider';
 import { apiFetch, NO_TIMEOUT } from '../services/apiClient';
 import { responseErrorMessage } from '../services/apiErrors';
 import { apiUrl, diagnostics } from '../services/endpoints';
@@ -39,6 +40,8 @@ function normalizeNodeSpans(raw: unknown): NodeSpanSnapshot | undefined {
 }
 
 export default function DiagnosticsPanel({ open, onClose }: Props) {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const { enabled: securityEnabled, user } = useSecurityAccount();
   const canDownloadBundle = !securityEnabled || user?.role === 'Administrator';
   const [assets, setAssets] = useState<AssetHealthSnapshot[]>([]);
@@ -166,18 +169,18 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
     }
   };
 
-  return <Modal open={open} onCancel={onClose} footer={null} width="min(1280px, calc(100vw - 32px))" title="诊断中心 · 资产健康 / 实时事件" destroyOnHidden>
+  return <Modal open={open} onCancel={onClose} footer={null} width="min(1280px, calc(100vw - 32px))" title={text('诊断中心 · 资产健康 / 实时事件', 'Diagnostics · Asset health / live events')} destroyOnHidden>
     <Space wrap className="diagnostics-toolbar">
       <Segmented<Filter> value={filter} onChange={setFilter} options={[{ label: '全部', value: 'All' }, { label: '相机', value: 'Camera' }, { label: '设备', value: 'Device' }, { label: '机器人', value: 'Robot' }]} />
       <Tag color={live === 'connected' ? 'green' : live === 'reconnecting' || live === 'connecting' ? 'orange' : 'red'}>
         实时连接 {live === 'connected' ? '已连接' : live === 'reconnecting' ? '正在重连' : live === 'connecting' ? '连接中' : '已断开'}
       </Tag>
-      <Button onClick={() => void refresh()}>刷新状态</Button>
-      {canDownloadBundle && <Button ghost onClick={() => setFieldOpen(true)}>一键现场诊断包…</Button>}
-      {canDownloadBundle && <Button type="primary" ghost loading={bundleBusy} onClick={() => void downloadBundle()}>下载诊断包</Button>}
-      <Typography.Text type="secondary">仅当状态、健康度或错误发生变化时才会发送事件，不会在每次轮询时重复发送。</Typography.Text>
+      <Button onClick={() => void refresh()}>{text('刷新状态', 'Refresh')}</Button>
+      {canDownloadBundle && <Button ghost onClick={() => setFieldOpen(true)}>{text('一键现场诊断包…', 'Field diagnostic package…')}</Button>}
+      {canDownloadBundle && <Button type="primary" ghost loading={bundleBusy} onClick={() => void downloadBundle()}>{text('下载诊断包', 'Download bundle')}</Button>}
+      <Typography.Text type="secondary">{text('仅当状态、健康度或错误发生变化时才会发送事件，不会在每次轮询时重复发送。', 'Events are emitted only when state, health or errors change, not on every poll.')}</Typography.Text>
     </Space>
-    {bundleError && <Alert type="error" showIcon title="诊断包导出失败" description={bundleError} style={{ marginBottom: 12 }} />}
+    {bundleError && <Alert type="error" showIcon title={text('诊断包导出失败', 'Diagnostic bundle export failed')} description={bundleError} style={{ marginBottom: 12 }} />}
     {error && <Alert type="warning" showIcon title={error} style={{ marginBottom: 12 }} />}
     {summary?.staleProviders && summary.staleProviders.length > 0 && (
       <Alert
@@ -268,34 +271,35 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
     <Modal
       open={fieldOpen}
       onCancel={() => setFieldOpen(false)}
-      title="一键现场诊断包"
+      title={text('一键现场诊断包', 'One-click field diagnostic package')}
       width={560}
       destroyOnHidden
       footer={[
-        <Button key="cancel" onClick={() => setFieldOpen(false)}>取消</Button>,
+        <Button key="cancel" onClick={() => setFieldOpen(false)}>{text('取消', 'Cancel')}</Button>,
         <Button key="export" type="primary" loading={fieldBusy} onClick={() => void downloadFieldPackage()}>导出 VisionStudio-Diagnostic.zip</Button>
       ]}
     >
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
         <Typography.Text type="secondary">
-          打包工作流、配方清单、追溯、测量、报警、性能、日志与自动故障分析；Report.html 给出离线复现步骤。
-          单个数据源读取失败只会在报告里标注，不会阻断整包导出。
+          {text('打包工作流、配方清单、追溯、测量、报警、性能、日志与自动故障分析；Report.html 给出离线复现步骤。', 'Bundle workflows, recipe manifests, traceability, measurement, alarms, performance, logs and automatic fault analysis; Report.html lists offline reproduction steps.')}
+          {' '}
+          {text('单个数据源读取失败只会在报告里标注，不会阻断整包导出。', 'A single data source failure is noted in the report and never blocks the export.')}
         </Typography.Text>
         <div>
-          <Typography.Text>回溯窗口（分钟，0 表示全部）</Typography.Text>
+          <Typography.Text>{text('回溯窗口（分钟，0 表示全部）', 'Lookback window (minutes; 0 = all)')}</Typography.Text>
           <InputNumber min={0} max={43200} value={fieldWindow} onChange={value => setFieldWindow(value ?? 60)} style={{ width: 160, marginLeft: 12 }} />
         </div>
         <Checkbox checked={fieldImages} onChange={event => setFieldImages(event.target.checked)}>
-          包含 NG 留证图（最多 12 张，可能含客户产品外观）
+          {text('包含 NG 留证图（最多 12 张，可能含客户产品外观）', 'Include NG evidence images (up to 12; may contain customer product appearance)')}
         </Checkbox>
         <Checkbox checked={fieldRedact} onChange={event => setFieldRedact(event.target.checked)}>
-          脱敏设备标识、人员与路径（强烈建议开启）
+          {text('脱敏设备标识、人员与路径（强烈建议开启）', 'Redact device identifiers, personnel and paths (strongly recommended)')}
         </Checkbox>
         {!fieldRedact && (
-          <Alert type="warning" showIcon title="已关闭脱敏：包内含机器名、路径与设备标识，请仅通过内部渠道转发给开发人员。" />
+          <Alert type="warning" showIcon title={text('已关闭脱敏：包内含机器名、路径与设备标识，请仅通过内部渠道转发给开发人员。', 'Redaction is off: the package contains machine names, paths and device identifiers; share only through internal channels.')} />
         )}
         <Input.TextArea rows={3} value={fieldNote} maxLength={500} showCount
-          onChange={event => setFieldNote(event.target.value)} placeholder="现场现象（可选），例如：换型后连续 NG，PLC 未收到结果" />
+          onChange={event => setFieldNote(event.target.value)} placeholder={text('现场现象（可选），例如：换型后连续 NG，PLC 未收到结果', 'Field symptom (optional), e.g. consecutive NG after changeover, PLC received no result')} />
       </Space>
     </Modal>
   </Modal>;

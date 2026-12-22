@@ -132,13 +132,34 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
       "normalized": "归一化差分",
       "signed": "带符号差分（图像减参考图）",
     },
+    "multiReferenceMode": {
+      "mean": "均值",
+      "median": "中值",
+      "trimmedMean": "截尾均值",
+    },
     "outputType": {
       "byte": "8 位（饱和到 0..255）",
       "real": "Float32（保留带符号值）",
     },
+    "referenceAlignmentMode": {
+      "none": "不配准",
+      "phaseCorrelation": "相位相关",
+      "subpixelTranslation": "亚像素平移",
+      "translation": "平移",
+    },
+    "registrationMode": {
+      "affine": "仿射（ECC）",
+      "auto": "自动（沿用旧容差行为）",
+      "ecc": "ECC 精细平移",
+      "none": "禁用",
+      "phaseCorrelation": "相位相关定位",
+      "rotation": "小角度旋转（ECC 欧氏）",
+      "subpixelTranslation": "亚像素平移",
+      "translation": "平移（MAD 搜索）",
+    },
     "valueDomain": {
-      "output": "输出 representation",
-      "raw": "选项：Raw scaled difference",
+      "output": "输出表示",
+      "raw": "原始缩放差分",
     },
   },
   'image.distanceTransform': {
@@ -153,8 +174,16 @@ export const optionLabelsImage: Record<string, Record<string, Record<string, str
   },
   'image.dynamicThreshold': {
     'backgroundMode': {
+      'gaussian': '高斯背景',
+      'localMeanStdDev': '局部均值+标准差（局部纹理）',
       'mean': '局部均值',
       'median': '局部中值',
+      'model': '固定模型图像',
+      'morphologicalClosing': '形态学闭运算（暗缺陷）',
+      'morphologicalOpening': '形态学开运算（亮缺陷）',
+      'polynomialSurface': '多项式曲面（大面积渐变）',
+      'rollingBall': '滚球（不均匀照明）',
+      'sauvola': 'Sauvola（低对比度字符）',
     },
     'outputMode': {
       'mask': '掩膜图像',

@@ -69,8 +69,10 @@ public static class TraceEndpoints
             Results.Ok(await analysis.AnalyzeFailureAsync(runId, days ?? 30, take ?? 12, ct)))
             .Produces<FailureSignatureAnalysis>();
 
-        app.MapPut("/api/traces/{runId}/disposition", async (string runId, UpdateDispositionRequest request, TraceabilityStore traces, CancellationToken ct) =>
-            Results.Ok(await traces.UpdateDispositionAsync(runId, request, ct))).RequireOperator("trace.disposition.update", "trace")
+        app.MapPut("/api/traces/{runId}/disposition", async (
+            string runId, UpdateDispositionRequest request, HttpContext context, TraceabilityStore traces, CancellationToken ct) =>
+            Results.Ok(await traces.UpdateDispositionAsync(runId, request, ct, context.User.Identity?.Name)))
+            .RequireOperator("trace.disposition.update", "trace")
             .Produces<RunTraceRecord>();
 
         app.MapGet("/api/traces/{runId}/preview", (string runId, TraceabilityStore traces) =>

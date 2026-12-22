@@ -89,10 +89,23 @@ internal static partial class JLVisionMatching
         var raw = node.GetString("polarityMode", "auto").Trim().ToLowerInvariant();
         if (raw == "auto")
             return node.GetBool("ignorePolarity", false) ? "bidirectional" : "positive";
-        if (raw is not ("positive" or "negative" or "bidirectional"))
-            throw new InvalidOperationException($"match.shape polarityMode '{raw}' is not supported (use auto, positive, negative, or bidirectional).");
-        return raw;
+        return raw switch
+        {
+            "positive" or "use_polarity" => "positive",
+            "negative" or "negative_polarity" => "negative",
+            "bidirectional" or "ignore_global_polarity" => "bidirectional",
+            "local" or "ignore_local_polarity" or "ignorelocalpolarity" => "local",
+            _ => throw new InvalidOperationException(
+                $"match.shape polarityMode '{raw}' is not supported (use auto, positive, negative, bidirectional, or local).")
+        };
     }
+
+    internal static string ShapePolarityMetric(string polarityMode) => polarityMode switch
+    {
+        "bidirectional" => "ignore_global_polarity",
+        "local" => "ignore_local_polarity",
+        _ => "use_polarity"
+    };
 
     private static MatchParameters ParseMatchParameters(NodeExecutionContext context, NodeDefinition node, bool shape, bool hasSavedModel, Mat templateBuffer)
     {

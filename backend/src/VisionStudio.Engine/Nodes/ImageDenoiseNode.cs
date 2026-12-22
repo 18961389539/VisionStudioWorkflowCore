@@ -40,6 +40,16 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
             throw new InvalidOperationException("image.denoise mode=color requires a 3-channel BGR image; use mode=auto or gray for grayscale input.");
 
         var useColor = mode == "color" || (mode == "auto" && sourceMat.Channels() == 3);
+        var algorithm = node.GetString("algorithm", "nlm").Trim().ToLowerInvariant();
+        if (algorithm is not ("nlm" or "nativenlm" or "residualnlm" or "guided" or "bilateral" or "anisotropic" or "wavelet" or "temporal" or "depthaware"))
+            throw new InvalidOperationException("image.denoise algorithm must be nlm, residualNlm, guided, bilateral, anisotropic, wavelet, temporal, or depthAware.");
+        if (algorithm == "nativenlm") algorithm = "nlm";
+        var priority = node.GetString("priority", "auto").Trim().ToLowerInvariant();
+        if (priority is not ("auto" or "speed" or "precision"))
+            throw new InvalidOperationException("image.denoise priority must be auto, speed, or precision.");
+        var effectivePriority = priority == "auto"
+            ? (sourceMat.Depth() == MatType.CV_16U ? "precision" : "speed")
+            : priority;
         var h = node.GetDouble("h", 3);
         if (!double.IsFinite(h) || h is < 0 or > 100)
             throw new InvalidOperationException("image.denoise h must be finite and within 0..100.");
@@ -81,7 +91,7 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
         if (roi is not null && roiStats.Count <= 0)
             throw new InvalidOperationException("image.denoise ROI selects no pixels; move or enlarge it.");
 
-        var beforeSnapshot = PreprocessP1Diagnostics.MeasureQuality(sourceMat, mask, cancellationToken);
+        var beforeSnapshot = MeasureQualityWithBitDepth(sourceMat, mask, ctx.ExplicitInputBitDepth, cancellationToken);
         if (strengthMode == "auto")
         {
             h = Math.Round(Math.Clamp(beforeSnapshot.NoiseSigma * 0.85, 1.0, 25.0), 2);
@@ -110,6 +120,17 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
         if (timeBudgetCts is not null) timeBudgetCts.CancelAfter(TimeSpan.FromMilliseconds(maxTimeMs));
         var effectiveToken = timeBudgetCts?.Token ?? cancellationToken;
 
+        List<Mat>? temporalFrames = null;
+        if (algorithm == "temporal" && context.TryGetValue("frameSet", out var frameSetVal) && frameSetVal.Value is IVisionFrameSet frameSet)
+        {
+            temporalFrames = new List<Mat>(frameSet.Images.Count);
+            foreach (var f in frameSet.Images.Values)
+            {
+                if (f is VisionImage vi && !vi.Mat.Empty())
+                    temporalFrames.Add(vi.Mat);
+            }
+        }
+
         Mat? filteredResult = null;
         Mat? output = null;
         try
@@ -120,16 +141,11 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
                 {
                     filteredResult = sourceMat.Clone();
                 }
-                else if (sourceMat.Depth() == MatType.CV_16U)
-                {
-                    filteredResult = PreprocessEnhancementAlgorithms.NonLocalMeans16BitResidual(
-                        sourceMat, ctx.ExplicitInputBitDepth, useColor, h, hColor,
-                        templateWindowSize, searchWindowSize, filterRegion, effectiveToken);
-                }
                 else
                 {
-                    filteredResult = PreprocessEnhancementAlgorithms.NonLocalMeans(sourceMat, useColor, h, hColor,
-                        templateWindowSize, searchWindowSize, filterRegion, effectiveToken);
+                    filteredResult = HighBitDepthDenoiseAlgorithms.Run(
+                        sourceMat, ctx.ExplicitInputBitDepth, algorithm, priority, useColor, h, hColor,
+                        templateWindowSize, searchWindowSize, filterRegion, temporalFrames, effectiveToken);
                 }
             }
             catch (OperationCanceledException) when (timeBudgetCts is not null && !cancellationToken.IsCancellationRequested && timeBudgetCts.IsCancellationRequested)
@@ -156,9 +172,22 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
                 sourceMat.CopyTo(output, inverse);
             }
 
-            var afterSnapshot = PreprocessP1Diagnostics.MeasureQuality(output, mask, cancellationToken);
+            var afterSnapshot = MeasureQualityWithBitDepth(output, mask, ctx.ExplicitInputBitDepth, cancellationToken);
             var noiseBefore = beforeSnapshot.NoiseSigma;
             var noiseAfter = afterSnapshot.NoiseSigma;
+            var noiseDelta = noiseAfter - noiseBefore;
+            var (edgeShiftPx, maxEdgeShiftPx) = zeroStrength
+                ? (0d, 0d)
+                : HighBitDepthDenoiseAlgorithms.MeasureEdgeShiftPx(sourceMat, output, mask, cancellationToken);
+            var effectiveBitDepth = sourceMat.Depth() == MatType.CV_16U
+                ? (ctx.ExplicitInputBitDepth is >= 8 and <= 16 ? ctx.ExplicitInputBitDepth.Value : 16)
+                : 8;
+            var canonicalAlgorithm = algorithm switch
+            {
+                "residualnlm" => "residualNlm",
+                "depthaware" => "depthAware",
+                _ => algorithm
+            };
             var noiseReduction = noiseBefore > 1e-9
                 ? Math.Clamp(1.0 - noiseAfter / noiseBefore, -10.0, 1.0)
                 : 0d;
@@ -199,6 +228,9 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
                         .. qualityFields,
                         ("processingTimeMs", timer.Elapsed.TotalMilliseconds),
                         ("mode", useColor ? "color" : "gray"),
+                        ("algorithm", canonicalAlgorithm),
+                        ("priority", effectivePriority),
+                        ("effectiveBitDepth", effectiveBitDepth),
                         ("strengthMode", strengthMode),
                         ("h", h),
                         ("hColor", useColor ? hColor : null),
@@ -206,8 +238,11 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
                         ("searchWindowSize", searchWindowSize),
                         ("noiseBefore", noiseBefore),
                         ("noiseAfter", noiseAfter),
+                        ("noiseDelta", noiseDelta),
                         ("noiseReduction", noiseReduction),
                         ("edgeRetention", edgeRetention),
+                        ("edgeShiftPx", edgeShiftPx),
+                        ("maxEdgeShiftPx", maxEdgeShiftPx),
                         ("detailLoss", detailLoss),
                         ("maxTimeMs", maxTimeMs),
                         ("maxDetailLoss", maxDetailLoss),
@@ -232,9 +267,15 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
                     ["channels"] = VisionValue.Integer(image.Mat.Channels()),
                     ["noiseBefore"] = VisionValue.Double(noiseBefore),
                     ["noiseAfter"] = VisionValue.Double(noiseAfter),
+                    ["noiseDelta"] = VisionValue.Double(noiseDelta),
                     ["noiseReduction"] = VisionValue.Double(noiseReduction),
                     ["edgeRetention"] = VisionValue.Double(edgeRetention),
+                    ["edgeShiftPx"] = VisionValue.Double(edgeShiftPx),
+                    ["maxEdgeShiftPx"] = VisionValue.Double(maxEdgeShiftPx),
                     ["detailLoss"] = VisionValue.Double(detailLoss),
+                    ["algorithm"] = VisionValue.String(canonicalAlgorithm),
+                    ["priority"] = VisionValue.String(effectivePriority),
+                    ["effectiveBitDepth"] = VisionValue.Integer(effectiveBitDepth),
                     ["diagnostics"] = VisionValue.String(diagnostics)
                 };
                 if (mask is not null) outputValues["roiMask"] = VisionValue.Image(VisionImage.Own(mask.Clone()));
@@ -242,6 +283,9 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
                     new Dictionary<string, object?>
                     {
                         ["mode"] = useColor ? "color" : "gray",
+                        ["algorithm"] = canonicalAlgorithm,
+                        ["priority"] = effectivePriority,
+                        ["effectiveBitDepth"] = effectiveBitDepth,
                         ["strengthMode"] = strengthMode,
                         ["h"] = h,
                         ["hColor"] = useColor ? hColor : null,
@@ -249,8 +293,11 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
                         ["searchWindowSize"] = searchWindowSize,
                         ["noiseBefore"] = noiseBefore,
                         ["noiseAfter"] = noiseAfter,
+                        ["noiseDelta"] = noiseDelta,
                         ["noiseReduction"] = noiseReduction,
                         ["edgeRetention"] = edgeRetention,
+                        ["edgeShiftPx"] = edgeShiftPx,
+                        ["maxEdgeShiftPx"] = maxEdgeShiftPx,
                         ["detailLoss"] = detailLoss,
                         ["roiApplied"] = roi is not null,
                         ["width"] = image.Width,
@@ -267,6 +314,19 @@ public sealed class ImageDenoiseNode : IVisionNodeExecutor
             filteredResult?.Dispose();
             output?.Dispose();
         }
+    }
+
+    private static PreprocessP1Diagnostics.QualitySnapshot MeasureQualityWithBitDepth(
+        Mat mat, Mat? mask, int? explicitBits, CancellationToken token)
+    {
+        if (mat.Depth() == MatType.CV_16U && explicitBits is >= 8 and < 16)
+        {
+            var maxVal = (1 << explicitBits.Value) - 1;
+            using var scaled = new Mat();
+            mat.ConvertTo(scaled, MatType.CV_16U, 65535.0 / maxVal);
+            return PreprocessP1Diagnostics.MeasureQuality(scaled, mask, token);
+        }
+        return PreprocessP1Diagnostics.MeasureQuality(mat, mask, token);
     }
 
     private static VisionRoi? ReadRoi(NodeExecutionContext context, NodeDefinition node) =>

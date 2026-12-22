@@ -1,5 +1,6 @@
 using VisionStudio.AI.Abstractions;
 using VisionStudio.AI.Diagnostics;
+using VisionStudio.AI.RootCause;
 using VisionStudio.Api.AI;
 using VisionStudio.Api.Security;
 using VisionStudio.Optimization;
@@ -149,6 +150,37 @@ public static class AiEndpoints
             .Produces<OptimizationSession>()
             .RequireEngineer("ai.optimization.session.reject", "ai")
             .WithAudit("ai.optimization.session.reject", "ai");
+
+        app.MapPost("/api/ai/root-cause/analyze", (
+                RootCauseAnalysisRequest request,
+                HttpContext context,
+                RootCauseAnalysisService service) =>
+            {
+                var report = service.Analyze(request);
+                AuditContext.SetTarget(context, report.ReportId);
+                return Results.Ok(report);
+            })
+            .Produces<RootCauseReport>()
+            .RequireEngineer("ai.root_cause.analyze", "ai");
+
+        app.MapPost("/api/ai/optimization/roi", (
+                VisionStudio.Optimization.RoiOptimizationRequest request) =>
+                Results.Ok(VisionStudio.Optimization.RoiOptimizationService.Optimize(request)))
+            .Produces<VisionStudio.Optimization.RoiOptimizationResult>()
+            .RequireEngineer("ai.optimization.roi", "ai");
+
+        app.MapPost("/api/ai/solutions/propose", async (
+                VisionStudio.AI.Workflow.SolutionProposalRequest request,
+                HttpContext context,
+                CancellationToken ct) =>
+            {
+                var pipeline = new VisionStudio.AI.Workflow.SolutionProposalPipeline();
+                var report = await pipeline.ProposeAsync(request, ct);
+                AuditContext.SetTarget(context, report.ProposalId);
+                return Results.Ok(report);
+            })
+            .Produces<VisionStudio.AI.Workflow.SolutionProposalReport>()
+            .RequireEngineer("ai.solutions.propose", "ai");
 
         app.MapGet("/api/ai/suggestions", async (int? take, AiAssistantService service, CancellationToken ct) =>
                 Results.Ok(await service.ListSuggestionsAsync(take ?? 100, ct)))

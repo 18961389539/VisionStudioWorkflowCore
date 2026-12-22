@@ -24,7 +24,7 @@ const parameter = (name: string, extra: Record<string, unknown> = {}) =>
 describe('离线目录校验', () => {
   it('接受真实生成的目录', () => {
     // 与 CatalogSizeGuard 的当前目录规模一致：合并 flow.ifBoolean 等之后为 259，生成器拆分 +3（imageGen/regionGen/contourGen）为 262，新增 coordinate.pose3D 后为 263。
-    expect(validateCatalog(fallbackCatalogRaw)).toHaveLength(273);
+    expect(validateCatalog(fallbackCatalogRaw)).toHaveLength(281);
   });
 
   it('拒绝空/非数组/缺身份字段/端口非数组', () => {

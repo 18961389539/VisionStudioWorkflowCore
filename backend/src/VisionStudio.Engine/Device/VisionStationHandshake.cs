@@ -12,6 +12,8 @@ public sealed class VisionStationHandshakeSession
     private readonly Func<DateTimeOffset> _clock;
     private readonly BoundedHistory _processedCycles;
     private readonly BoundedHistory _publishedResults;
+    private readonly BoundedHistory _processedPlcTriggers;
+    private readonly Dictionary<string, long> _lastFrameIdByCamera = new(StringComparer.OrdinalIgnoreCase);
 
     private bool _connected = true;
     private string _recipeVersion;
@@ -24,6 +26,9 @@ public sealed class VisionStationHandshakeSession
     private DateTimeOffset? _frameAcquiredAt;
     private DateTimeOffset? _resultReadyAt;
     private DateTimeOffset? _resultPublishedAt;
+    private DateTimeOffset? _lastAckTimestamp;
+    private string? _lastAcknowledgedCycleId;
+    private string? _lastAcknowledgedResultId;
     private DateTimeOffset _updatedAt;
 
     public VisionStationHandshakeSession(
@@ -49,6 +54,7 @@ public sealed class VisionStationHandshakeSession
         if (_recipeVersion.Length > 128) throw new ArgumentException("InitialRecipeVersion must be at most 128 characters.", nameof(options));
         _processedCycles = new BoundedHistory(_options.HistoryCapacity);
         _publishedResults = new BoundedHistory(_options.HistoryCapacity);
+        _processedPlcTriggers = new BoundedHistory(_options.HistoryCapacity);
     }
 
     public string StationId { get; }
@@ -74,6 +80,10 @@ public sealed class VisionStationHandshakeSession
         if (_processedCycles.Contains(cycleId))
             return Reject(now, StationHandshakeStatusCodes.DuplicateCycle,
                 $"CycleId '{cycleId}' was already accepted; refusing to execute production actions again.", cycleId);
+        var plcTriggerId = string.IsNullOrWhiteSpace(ticket.PlcTriggerId) ? null : ticket.PlcTriggerId.Trim();
+        if (plcTriggerId is not null && _processedPlcTriggers.Contains(plcTriggerId))
+            return Reject(now, StationHandshakeStatusCodes.DuplicatePlcTrigger,
+                $"PlcTriggerId '{plcTriggerId}' was already processed; refusing duplicate trigger.", cycleId);
         if (State == VisionStationHandshakeState.Faulted)
             return Reject(now, _faultCode ?? StationHandshakeStatusCodes.Faulted,
                 $"Station handshake is faulted ({_faultCode}); operator Reset is required before new triggers.", cycleId);
@@ -87,13 +97,15 @@ public sealed class VisionStationHandshakeSession
                 $"Trigger recipe '{recipe}' does not match the configured production recipe '{_recipeVersion}'.", cycleId);
 
         _processedCycles.TryAdd(cycleId);
+        if (plcTriggerId is not null) _processedPlcTriggers.TryAdd(plcTriggerId);
         var normalized = ticket with
         {
             CycleId = cycleId,
             RecipeVersion = recipe,
             CameraSerialNumber = ticket.CameraSerialNumber!.Trim(),
             PartId = string.IsNullOrWhiteSpace(ticket.PartId) ? null : ticket.PartId.Trim(),
-            TriggeredAt = ticket.TriggeredAt ?? now
+            TriggeredAt = ticket.TriggeredAt ?? now,
+            PlcTriggerId = plcTriggerId
         };
         _current = normalized;
         _acquiredFrameId = null;
@@ -123,7 +135,11 @@ public sealed class VisionStationHandshakeSession
             return Reject(now, StationHandshakeStatusCodes.InvalidState, $"Frame acquisition is only valid while Busy; state={State}.", normalized);
         if (_current!.ExpectedFrameId is { } expected && expected != frameId)
             return Reject(now, StationHandshakeStatusCodes.FrameMismatch, $"Acquired frame {frameId} does not match expected frame {expected}.", normalized);
+        if (_lastFrameIdByCamera.TryGetValue(_current.CameraSerialNumber, out var lastFrameId) && frameId <= lastFrameId)
+            return Reject(now, StationHandshakeStatusCodes.StaleFrame,
+                $"Stale frame {frameId} <= last accepted frame {lastFrameId} for camera '{_current.CameraSerialNumber}'; old frames cannot enter a new cycle.", normalized);
 
+        _lastFrameIdByCamera[_current.CameraSerialNumber] = frameId;
         _acquiredFrameId = frameId;
         _frameAcquiredAt = now;
         State = VisionStationHandshakeState.Inspecting;
@@ -230,6 +246,9 @@ public sealed class VisionStationHandshakeSession
 
         var acknowledgedResult = _result;
         var closedCycle = normalized;
+        _lastAckTimestamp = now;
+        _lastAcknowledgedCycleId = closedCycle;
+        _lastAcknowledgedResultId = acknowledgedResult?.ResultId;
         _current = null;
         _result = null;
         _acquiredFrameId = null;
@@ -362,7 +381,12 @@ public sealed class VisionStationHandshakeSession
     public VisionStationHandshakeSnapshot Export() => new(
         StationId, State, _current, _acquiredFrameId, Clone(_result), _recipeVersion, _faultCode, _lastStatusCode,
         _triggeredAt, _frameAcquiredAt, _resultReadyAt, _resultPublishedAt, _updatedAt,
-        _processedCycles.Snapshot(), _publishedResults.Snapshot());
+        _processedCycles.Snapshot(), _publishedResults.Snapshot(),
+        new Dictionary<string, long>(_lastFrameIdByCamera, StringComparer.OrdinalIgnoreCase),
+        _processedPlcTriggers.Snapshot(),
+        _lastAckTimestamp,
+        _lastAcknowledgedCycleId,
+        _lastAcknowledgedResultId);
 
     /// <summary>
     /// Restores a snapshot after a host restart. The restored session starts disconnected so the PLC/robot must
@@ -395,6 +419,16 @@ public sealed class VisionStationHandshakeSession
         session._recipeVersion = snapshot.RecipeVersion?.Trim() ?? string.Empty;
         session._processedCycles.Seed(snapshot.ProcessedCycles);
         session._publishedResults.Seed(snapshot.PublishedResults);
+        if (snapshot.ProcessedPlcTriggerIds is not null)
+            session._processedPlcTriggers.Seed(snapshot.ProcessedPlcTriggerIds);
+        if (snapshot.LastFrameIdByCamera is not null)
+        {
+            foreach (var pair in snapshot.LastFrameIdByCamera)
+                session._lastFrameIdByCamera[pair.Key] = pair.Value;
+        }
+        session._lastAckTimestamp = snapshot.LastAckTimestamp;
+        session._lastAcknowledgedCycleId = snapshot.LastAcknowledgedCycleId;
+        session._lastAcknowledgedResultId = snapshot.LastAcknowledgedResultId;
         session._current = snapshot.CurrentCycle is null ? null : NormalizeTicket(snapshot.CurrentCycle);
         session._acquiredFrameId = snapshot.AcquiredFrameId;
         session._result = Clone(snapshot.Result);
@@ -509,7 +543,10 @@ public sealed class VisionStationHandshakeSession
         Done: State is VisionStationHandshakeState.ResultReady or VisionStationHandshakeState.AwaitingResultAck,
         Ready: _connected && State == VisionStationHandshakeState.Ready,
         RetainedCycleCount: _processedCycles.Count,
-        RetainedResultCount: _publishedResults.Count);
+        RetainedResultCount: _publishedResults.Count,
+        LastAckTimestamp: _lastAckTimestamp,
+        LastAcknowledgedCycleId: _lastAcknowledgedCycleId,
+        LastAcknowledgedResultId: _lastAcknowledgedResultId);
 
     private static VisionStationCycleTicket NormalizeTicket(VisionStationCycleTicket ticket) => ticket with
     {

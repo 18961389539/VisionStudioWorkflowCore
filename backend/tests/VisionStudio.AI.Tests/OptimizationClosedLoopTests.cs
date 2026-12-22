@@ -235,6 +235,452 @@ public sealed class OptimizationClosedLoopTests
         }
     }
 
+    [Fact]
+    public async Task DatasetTrialExecutor_RespectsConfigurableReviewPolicies_AndNeverDefaultsUnknownToOk()
+    {
+        var items = new[]
+        {
+            new OptimizationDatasetItem("ok-1", "OK"),
+            new OptimizationDatasetItem("ng-1", "NG"),
+            new OptimizationDatasetItem("rev-on-ok", "OK"),
+            new OptimizationDatasetItem("unk-on-ok", "OK")
+        };
+        var runner = new FixedOutcomeRunner(new Dictionary<string, string?>
+        {
+            ["ok-1"] = "OK",
+            ["ng-1"] = "NG",
+            ["rev-on-ok"] = "REVIEW",
+            ["unk-on-ok"] = null
+        });
+        var executor = new DatasetTrialExecutor(runner);
+        var parameters = new Dictionary<string, double> { ["threshold"] = 0.5 };
+
+        // 1. TreatAsNg：REVIEW 计入误检（FalsePositives），UNKNOWN 也保守计入误检
+        var asNg = await executor.ExecuteAsync("s", "c", "n", parameters, items, default, ReviewDispositionPolicy.TreatAsNg);
+        Assert.Equal(1, asNg.ReviewCount);
+        Assert.Equal(1, asNg.UnknownCount);
+        Assert.Equal(1, asNg.TruePositives);
+        Assert.Equal(1, asNg.TrueNegatives);
+        Assert.Equal(2, asNg.FalsePositives);
+
+        // 2. TreatAsOk：REVIEW 在预期 OK 上计入 TrueNegatives，但 UNKNOWN 仍不默认 OK
+        var asOk = await executor.ExecuteAsync("s", "c", "n", parameters, items, default, ReviewDispositionPolicy.TreatAsOk);
+        Assert.Equal(1, asOk.ReviewCount);
+        Assert.Equal(1, asOk.UnknownCount);
+        Assert.Equal(2, asOk.TrueNegatives);
+        Assert.Equal(1, asOk.FalsePositives);
+
+        // 3. ExcludeFromJudged：REVIEW 单独统计，不计入混淆矩阵，但与 ParameterRanker 样本数校验自洽
+        var excluded = await executor.ExecuteAsync("s", "c", "n", parameters, items, default, ReviewDispositionPolicy.ExcludeFromJudged);
+        Assert.Equal(1, excluded.ReviewCount);
+        Assert.Equal(1, excluded.TrueNegatives);
+        Assert.Equal(1, excluded.FalsePositives); // 仅 unk-on-ok
+        Assert.Equal(4, excluded.ValidationSampleCount);
+
+        var plan = new OptimizationPlan("p", "n", OptimizationObjective.MinimizeFalsePositives,
+            [new ParameterRange("threshold", 0.1, 0.9, 0.1, 0.5)],
+            [new OptimizationCandidate("c", parameters)], 1, "Grid", "test");
+        var ranking = ParameterRanker.Rank(plan, [excluded]);
+        Assert.Equal(EvaluationEvidenceStatus.Valid, ranking.Ranking.Single().EvidenceStatus);
+    }
+
+    [Fact]
+    public async Task OptimizationRunner_IncludesConfiguredReviewPolicyInReportAndSummary()
+    {
+        var items = Items();
+        var runner = new SyntheticSampleRunner();
+        var executor = new DatasetTrialExecutor(runner);
+        var root = Path.Combine(Path.GetTempPath(), "vs-opt-review-policy-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var history = new OptimizationHistoryStore(root);
+            var orchestrator = new OptimizationRunner(executor, history);
+            var request = new OptimizationSessionRequest(
+                NodeId: "fit-circle",
+                DatasetId: "ds-1",
+                RequirementText: "优先降低漏检率",
+                Ranges: [new ParameterRange("threshold", 0.2, 0.8, 0.2, 0.5)],
+                MaxCandidates: 8,
+                ReviewPolicy: ReviewDispositionPolicy.ExcludeFromJudged);
+
+            var session = await orchestrator.RunAsync(request, items);
+            Assert.NotNull(session.Report);
+            Assert.Equal(ReviewDispositionPolicy.ExcludeFromJudged, session.Report!.ReviewPolicy);
+            Assert.Contains("ExcludeFromJudged", session.Report.ReviewPolicyDescription);
+            Assert.Contains("ExcludeFromJudged", session.Report.Summary);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class FixedOutcomeRunner(IReadOnlyDictionary<string, string?> outcomes) : IOptimizationSampleRunner
+    {
+        public Task<OptimizationSampleOutcome> RunAsync(OptimizationSampleRunRequest request, CancellationToken ct)
+        {
+            var actual = outcomes.GetValueOrDefault(request.Item.ItemId);
+            return Task.FromResult(new OptimizationSampleOutcome(
+                request.Item.ItemId, request.Item.ExpectedDisposition, actual!, true, 5.0));
+        }
+    }
+
+    [Fact]
+    public void SplitThreeWay_PreventsCrossSplitLeakageByProductSerialAndImageHash_AndIsReproducible()
+    {
+        var items = new List<OptimizationDatasetItem>();
+        // 10 个产品，每个产品连续拍摄 10 张（共 100 张），且包含跨产品编号的重复图像哈希
+        for (var p = 0; p < 10; p++)
+        {
+            var expected = p < 5 ? "NG" : "OK";
+            var sn = $"SN-{p:D3}";
+            for (var shot = 0; shot < 10; shot++)
+            {
+                // p=0 与 p=1 的第 0 张共享同一图像内容哈希，验证重复图片也不会跨集
+                var hash = (p <= 1 && shot == 0) ? "dup-hash-01" : $"hash-{p}-{shot}";
+                items.Add(new OptimizationDatasetItem(
+                    ItemId: $"item-{p}-{shot}",
+                    ExpectedDisposition: expected,
+                    ProductSerialNumber: sn,
+                    ImageContentHash: hash));
+            }
+        }
+
+        var split1 = HoldoutValidationService.SplitThreeWay(
+            items, 0.6, 0.2, 0.2, DatasetSplitStrategy.ByProductSerialNumber, seed: "seed-v1");
+        var split2 = HoldoutValidationService.SplitThreeWay(
+            items, 0.6, 0.2, 0.2, DatasetSplitStrategy.ByProductSerialNumber, seed: "seed-v1");
+
+        // 1. 可复现性
+        Assert.Equal(split1.Tuning.Select(x => x.ItemId), split2.Tuning.Select(x => x.ItemId));
+        Assert.Equal(split1.Validation.Select(x => x.ItemId), split2.Validation.Select(x => x.ItemId));
+        Assert.Equal(split1.FinalAcceptance.Select(x => x.ItemId), split2.FinalAcceptance.Select(x => x.ItemId));
+        Assert.Equal(100, split1.Tuning.Count + split1.Validation.Count + split1.FinalAcceptance.Count);
+        Assert.NotEmpty(split1.Tuning);
+        Assert.NotEmpty(split1.Validation);
+        Assert.NotEmpty(split1.FinalAcceptance);
+
+        // 2. 同一产品编号绝不跨集合出现
+        var tuningSns = split1.Tuning.Select(x => x.ProductSerialNumber!).ToHashSet();
+        var valSns = split1.Validation.Select(x => x.ProductSerialNumber!).ToHashSet();
+        var finalSns = split1.FinalAcceptance.Select(x => x.ProductSerialNumber!).ToHashSet();
+        Assert.Empty(tuningSns.Intersect(valSns));
+        Assert.Empty(tuningSns.Intersect(finalSns));
+        Assert.Empty(valSns.Intersect(finalSns));
+
+        // 3. 重复图片（相同 ImageContentHash）绝不跨集合出现
+        var tuningHashes = split1.Tuning.Select(x => x.ImageContentHash!).ToHashSet();
+        var valHashes = split1.Validation.Select(x => x.ImageContentHash!).ToHashSet();
+        var finalHashes = split1.FinalAcceptance.Select(x => x.ImageContentHash!).ToHashSet();
+        Assert.Empty(tuningHashes.Intersect(valHashes));
+        Assert.Empty(tuningHashes.Intersect(finalHashes));
+        Assert.Empty(valHashes.Intersect(finalHashes));
+    }
+
+    [Fact]
+    public async Task OptimizationRunner_FinalAcceptanceSetDoesNotParticipateInCandidateSelection_AndInsufficientGroupsReportInsufficientEvidence()
+    {
+        var items = Items();
+        var split = HoldoutValidationService.SplitThreeWay(items, 0.6, 0.2, 0.2, DatasetSplitStrategy.ByItem, "optimization-holdout-v1");
+        var finalIds = split.FinalAcceptance.Select(x => x.ItemId).ToHashSet(StringComparer.Ordinal);
+        Assert.NotEmpty(finalIds);
+
+        var evaluatedByItem = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var trackingRunner = new TrackingRunner(new SyntheticSampleRunner(), evaluatedByItem);
+        var executor = new DatasetTrialExecutor(trackingRunner);
+        var root = Path.Combine(Path.GetTempPath(), "vs-opt-threeway-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var orchestrator = new OptimizationRunner(executor, new OptimizationHistoryStore(root));
+            var request = new OptimizationSessionRequest(
+                NodeId: "fit-circle",
+                DatasetId: "ds-threeway",
+                RequirementText: "优先降低漏检率",
+                Ranges: [new ParameterRange("threshold", 0.2, 0.8, 0.2, 0.5)],
+                MaxCandidates: 8,
+                HoldoutFraction: 0.4,
+                SplitStrategy: DatasetSplitStrategy.ByItem,
+                SplitSeed: "optimization-holdout-v1");
+
+            var session = await orchestrator.RunAsync(request, items);
+            Assert.NotNull(session.Report?.Recommended);
+            Assert.NotNull(session.Report!.FinalAcceptance);
+            Assert.True(session.Report.FinalAcceptance!.Passed);
+
+            // 最终验收集样本仅被最终推荐候选评估过 1 次，绝不参与多候选筛选
+            var recommendedId = session.Report.Recommended!.CandidateId;
+            foreach (var finalId in finalIds)
+            {
+                var candidatesForFinalItem = evaluatedByItem[finalId];
+                Assert.Single(candidatesForFinalItem);
+                Assert.Contains(recommendedId, candidatesForFinalItem);
+            }
+
+            // 样本不足（只有 2 个独立产品编号）时明确提示证据不足
+            var insufficientItems = Enumerable.Range(0, 10)
+                .Select(i => new OptimizationDatasetItem($"dup-{i}", i < 5 ? "NG" : "OK", ["scratch"],
+                    "intensity=0.50", ProductSerialNumber: i < 5 ? "SN-NG-ONLY" : "SN-OK-ONLY"))
+                .ToArray();
+            var insufficientSession = await orchestrator.RunAsync(
+                request with { SessionId = "opt-insufficient", SplitStrategy = DatasetSplitStrategy.ByProductSerialNumber },
+                insufficientItems);
+            Assert.Equal(OptimizationSessionStatus.NoUsableCandidate, insufficientSession.Status);
+            Assert.Contains("证据不足", insufficientSession.Report!.Summary);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DatasetTrialExecutor_ComputesPerDefectRecallIndependently_AndCriticalDefectGateBlocksRecommendation()
+    {
+        // 同一图片包含多个缺陷标注，且包含 Critical 缺陷 crack
+        var items = new[]
+        {
+            new OptimizationDatasetItem("img-1", "NG", DefectAnnotations: [
+                new DefectAnnotation("scratch", "Major", "roi-1", Critical: false),
+                new DefectAnnotation("crack", "Critical", "roi-2", Critical: true)
+            ]),
+            new OptimizationDatasetItem("img-2", "NG", DefectAnnotations: [
+                new DefectAnnotation("scratch", "Major", "roi-1", Critical: false),
+                new DefectAnnotation("stain", "Minor", "roi-3", Critical: false)
+            ]),
+            new OptimizationDatasetItem("img-3", "OK")
+        };
+
+        // 模型只检出了 scratch 和 stain，漏掉了关键缺陷 crack（召回率 0%）
+        var runner = new MultiDefectOutcomeRunner(new Dictionary<string, string[]>
+        {
+            ["img-1"] = ["scratch"],
+            ["img-2"] = ["scratch", "stain"],
+            ["img-3"] = []
+        });
+        var executor = new DatasetTrialExecutor(runner);
+        var trial = await executor.ExecuteAsync(
+            "s-defect", "c-1", "node", new Dictionary<string, double> { ["threshold"] = 0.5 }, items, default);
+
+        Assert.Equal(3, trial.ExpectedDefectTypes);
+        Assert.Equal(2, trial.CoveredDefectTypes);
+        Assert.NotNull(trial.DefectRecalls);
+
+        var scratch = trial.DefectRecalls!.Single(d => d.DefectType == "scratch");
+        var stain = trial.DefectRecalls!.Single(d => d.DefectType == "stain");
+        var crack = trial.DefectRecalls!.Single(d => d.DefectType == "crack");
+        Assert.Equal(2, scratch.ExpectedCount);
+        Assert.Equal(2, scratch.DetectedCount);
+        Assert.Equal(1.0, scratch.Recall, 6);
+        Assert.Equal(1.0, stain.Recall, 6);
+        Assert.True(crack.Critical);
+        Assert.Equal(1, crack.ExpectedCount);
+        Assert.Equal(0, crack.DetectedCount);
+        Assert.Equal(0.0, crack.Recall, 6);
+
+        // 关键缺陷最低召回率门禁：未达到 0.90 时禁止推荐
+        var candidate = new OptimizationCandidate("c-1", new Dictionary<string, double> { ["threshold"] = 0.5 });
+        var constraints = new OptimizationConstraints(MinCriticalDefectRecall: 0.90);
+        var evaluation = CandidateEvaluator.Evaluate(
+            OptimizationObjective.MinimizeFalseNegatives, constraints, candidate, trial, "node");
+        Assert.False(evaluation.ConstraintsSatisfied);
+        Assert.False(evaluation.EligibleForRecommendation);
+        Assert.Contains(evaluation.ConstraintViolations, v => v.Contains("crack") && v.Contains("召回率"));
+
+        // 当关键缺陷达到最低召回率要求时允许通过
+        var passingTrial = trial with
+        {
+            CoveredDefectTypes = 3,
+            DefectRecalls = trial.DefectRecalls!
+                .Select(d => d.DefectType == "crack" ? d with { DetectedCount = 1, Recall = 1.0 } : d)
+                .ToArray()
+        };
+        var passedEval = CandidateEvaluator.Evaluate(
+            OptimizationObjective.MinimizeFalseNegatives, constraints, candidate, passingTrial, "node");
+        Assert.True(passedEval.ConstraintsSatisfied);
+        Assert.True(passedEval.EligibleForRecommendation);
+    }
+
+    [Fact]
+    public async Task DatasetTrialExecutor_SeparatesRepeatabilityFromSizeDifferences_ComputesMaeRmseSegmentedErrors_AndGuardsUnits()
+    {
+        // 工件 A (10mm), B (11mm), C (12mm)，每个工件重复采集 3 次，单位 mm，坐标系 world
+        var items = new List<OptimizationDatasetItem>();
+        var nominals = new[] { ("SN-A", 10.0, "center", "0deg"), ("SN-B", 11.0, "edge", "45deg"), ("SN-C", 12.0, "edge", "90deg") };
+        foreach (var (sn, nom, pos, ang) in nominals)
+        {
+            for (var r = 0; r < 3; r++)
+            {
+                items.Add(new OptimizationDatasetItem(
+                    ItemId: $"{sn}-{r}",
+                    ExpectedDisposition: "OK",
+                    ProductSerialNumber: sn,
+                    ExpectedUnit: "mm",
+                    ExpectedCoordinateFrame: "world",
+                    SizeBucket: $"{nom:0}mm",
+                    PositionBucket: pos,
+                    AngleBucket: ang));
+            }
+        }
+
+        // 算法 A：随工件尺寸准确变化（+0.01, +0.00, +0.02），合并重复性标准差 = 0.01mm，MAE = 0.01mm
+        var algoA = new FixedMeasurementRunner(item =>
+        {
+            var nom = item.ProductSerialNumber switch { "SN-A" => 10.0, "SN-B" => 11.0, _ => 12.0 };
+            var rep = int.Parse(item.ItemId.Split('-').Last());
+            var delta = rep switch { 0 => 0.01, 1 => 0.00, _ => 0.02 };
+            return (nom + delta, nom, "mm", "world");
+        });
+        var trialA = await new DatasetTrialExecutor(algoA).ExecuteAsync(
+            "s-m", "algo-a", "node", new Dictionary<string, double> { ["t"] = 0.5 }, items, default);
+
+        // 毫米结果绝不进入像素指标 MeasurementStdDevPx
+        Assert.Null(trialA.MeasurementStdDevPx);
+        Assert.Null(trialA.MeasurementBiasPx);
+        Assert.NotNull(trialA.Measurement);
+        Assert.True(trialA.Measurement!.UnitConsistent);
+        Assert.True(trialA.Measurement.CoordinateFrameConsistent);
+        Assert.Equal("mm", trialA.Measurement.Unit);
+        Assert.Equal(3, trialA.Measurement.RepeatGroupCount);
+        Assert.Equal(0.01, trialA.Measurement.RepeatabilityStdDev!.Value, 6);
+        Assert.Equal(0.01, trialA.Measurement.MeanBias!.Value, 6);
+        Assert.Equal(0.01, trialA.Measurement.Mae!.Value, 6);
+        Assert.Equal(Math.Sqrt((0.0001 + 0 + 0.0004) / 3.0), trialA.Measurement.Rmse!.Value, 6);
+        Assert.Equal(0.02, trialA.Measurement.MaxAbsoluteError!.Value, 6);
+        Assert.Equal(3, trialA.Measurement.SizeBucketErrors.Count);
+        Assert.Equal(2, trialA.Measurement.PositionBucketErrors.Count);
+        Assert.Equal(3, trialA.Measurement.AngleBucketErrors.Count);
+
+        // 算法 B：恒定输出 11.00mm（重复性标准差为 0，但 MAE/RMSE/MaxAE 暴露严重误差）
+        var algoB = new FixedMeasurementRunner(item =>
+        {
+            var nom = item.ProductSerialNumber switch { "SN-A" => 10.0, "SN-B" => 11.0, _ => 12.0 };
+            return (11.0, nom, "mm", "world");
+        });
+        var trialB = await new DatasetTrialExecutor(algoB).ExecuteAsync(
+            "s-m", "algo-b", "node", new Dictionary<string, double> { ["t"] = 0.5 }, items, default);
+        Assert.Equal(0.0, trialB.Measurement!.RepeatabilityStdDev!.Value, 6);
+        Assert.Equal(2.0 / 3.0, trialB.Measurement.Mae!.Value, 6);
+        Assert.Equal(Math.Sqrt(2.0 / 3.0), trialB.Measurement.Rmse!.Value, 6);
+        Assert.Equal(1.0, trialB.Measurement.MaxAbsoluteError!.Value, 6);
+
+        // 单位不一致（期望 mm，实际返回 px）必须标记 Invalid 并禁止推荐
+        var mismatchRunner = new FixedMeasurementRunner(item => (100.0, 10.0, "px", "world"));
+        var mismatchTrial = await new DatasetTrialExecutor(mismatchRunner).ExecuteAsync(
+            "s-m", "algo-mismatch", "node", new Dictionary<string, double> { ["t"] = 0.5 }, items, default);
+        Assert.False(mismatchTrial.Measurement!.UnitConsistent);
+        Assert.Null(mismatchTrial.MeasurementStdDevPx);
+        var plan = new OptimizationPlan("p-m", "node", OptimizationObjective.MaximizeStability,
+            [new ParameterRange("t", 0.1, 0.9, 0.1, 0.5)],
+            [new OptimizationCandidate("algo-mismatch", new Dictionary<string, double> { ["t"] = 0.5 })],
+            1, "Grid", "test");
+        var ranking = ParameterRanker.Rank(plan, [mismatchTrial]);
+        Assert.Equal(EvaluationEvidenceStatus.Invalid, ranking.Ranking.Single().EvidenceStatus);
+        Assert.Null(ranking.RecommendedCandidateId);
+    }
+
+    [Fact]
+    public void RoiOptimizationService_FindsOptimalRoiAvoidingGlareAndDistractors_AndRejectsOutOfBounds()
+    {
+        var samples = new[]
+        {
+            new RoiDatasetSample(
+                SampleId: "s-1",
+                TargetRegion: new RoiBox(100, 100, 120, 80),
+                GlareZones: [new RoiBox(230, 100, 40, 80)],
+                DistractorEdgeZones: [new RoiBox(60, 100, 30, 80)],
+                EdgeContrast: 0.9,
+                DominantEdgeAngleDeg: 90,
+                ShiftX: 4,
+                ShiftY: 3,
+                IsCircularTarget: false),
+            new RoiDatasetSample(
+                SampleId: "s-2",
+                TargetRegion: new RoiBox(104, 102, 120, 80),
+                GlareZones: [new RoiBox(232, 100, 40, 80)],
+                DistractorEdgeZones: [new RoiBox(60, 100, 30, 80)],
+                EdgeContrast: 0.88,
+                DominantEdgeAngleDeg: 90,
+                ShiftX: -3,
+                ShiftY: -2,
+                IsCircularTarget: false)
+        };
+
+        var result = RoiOptimizationService.Optimize(new RoiOptimizationRequest(
+            ImageWidth: 640,
+            ImageHeight: 480,
+            Samples: samples,
+            ExplicitCandidates:
+            [
+                // 越界候选必须被拒绝
+                new RoiBox(-10, 90, 200, 120),
+                // 包含反光与干扰边缘的过宽候选应落选或得分低
+                new RoiBox(50, 90, 240, 120)
+            ]));
+
+        Assert.NotNull(result.Recommended);
+        var best = result.Recommended!;
+        Assert.False(best.OutOfBounds);
+        Assert.True(best.EligibleForRecommendation);
+        Assert.True(best.TargetCoverage >= 0.85);
+        Assert.True(best.BackgroundInterference <= 0.25);
+        Assert.Equal(CaliperDirection.Horizontal, best.RecommendedCaliperDirection);
+        Assert.True(best.RecommendedSearchWidthPx >= 24);
+        Assert.True(best.RecommendedTemplateRegion.Width > 0 && best.RecommendedTemplateRegion.Height > 0);
+        Assert.NotEmpty(result.ParetoFrontCandidateIds);
+
+        // 验证越界候选被显式标记 OutOfBounds=true 且 EligibleForRecommendation=false
+        var oob = result.Candidates.Single(c => c.Roi.X < 0);
+        Assert.True(oob.OutOfBounds);
+        Assert.False(oob.EligibleForRecommendation);
+
+        // 验证可桥接到现有优化框架 OptimizationTrial
+        var trial = best.ToOptimizationTrial(samples.Length);
+        Assert.Equal(samples.Length, trial.ValidationSampleCount);
+    }
+
+    private sealed class FixedMeasurementRunner(
+        Func<OptimizationDatasetItem, (double Value, double Nominal, string Unit, string Frame)> measure) : IOptimizationSampleRunner
+    {
+        public Task<OptimizationSampleOutcome> RunAsync(OptimizationSampleRunRequest request, CancellationToken ct)
+        {
+            var (val, nom, unit, frame) = measure(request.Item);
+            return Task.FromResult(new OptimizationSampleOutcome(
+                request.Item.ItemId, request.Item.ExpectedDisposition, "OK", true, 5.0,
+                MeasurementValue: val, MeasurementNominal: nom, MeasurementUnit: unit, CoordinateFrame: frame));
+        }
+    }
+
+    private sealed class MultiDefectOutcomeRunner(IReadOnlyDictionary<string, string[]> detectedByItem) : IOptimizationSampleRunner
+    {
+        public Task<OptimizationSampleOutcome> RunAsync(OptimizationSampleRunRequest request, CancellationToken ct)
+        {
+            var detected = detectedByItem.GetValueOrDefault(request.Item.ItemId) ?? [];
+            return Task.FromResult(new OptimizationSampleOutcome(
+                request.Item.ItemId,
+                request.Item.ExpectedDisposition,
+                request.Item.ExpectedDisposition,
+                true,
+                5.0,
+                DetectedDefectTypes: detected));
+        }
+    }
+
+    private sealed class TrackingRunner(
+        IOptimizationSampleRunner inner,
+        Dictionary<string, HashSet<string>> evaluatedByItem) : IOptimizationSampleRunner
+    {
+        public Task<OptimizationSampleOutcome> RunAsync(OptimizationSampleRunRequest request, CancellationToken ct)
+        {
+            if (!evaluatedByItem.TryGetValue(request.Item.ItemId, out var set))
+            {
+                set = new HashSet<string>(StringComparer.Ordinal);
+                evaluatedByItem[request.Item.ItemId] = set;
+            }
+            set.Add(request.CandidateId);
+            return inner.RunAsync(request, ct);
+        }
+    }
+
     private static double ParseNumber(string text)
         => double.Parse(new string(text.Where(c => char.IsDigit(c) || c is '.' or '-').ToArray()), System.Globalization.CultureInfo.InvariantCulture);
 

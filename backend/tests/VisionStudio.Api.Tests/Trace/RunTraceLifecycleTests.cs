@@ -42,7 +42,7 @@ public sealed class RunTraceLifecycleTests
         Assert.NotNull(finalized);
         Assert.Equal("Cancelled", finalized!.ExecutionStatus);
         Assert.Equal(VisionRunErrorCodes.Cancelled, finalized.ErrorCode);
-        Assert.Equal("ERROR", finalized.Disposition);
+        Assert.Equal("CANCELLED", finalized.Disposition);
         Assert.Equal(12d, finalized.TotalDurationMs);
         Assert.Equal(1L, await CountRowsAsync(store));
     }

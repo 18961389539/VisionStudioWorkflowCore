@@ -40,15 +40,30 @@ public sealed class OptimizationRunner(
                 throw new ArgumentException("优化参数范围不能为空；请为目标节点至少提供一个数值参数范围。");
 
             var interpretation = ParameterConstraintValidator.ParseRequirement(request.RequirementText, request.ObjectiveOverride);
+            if (request.MinCriticalDefectRecall is not null || request.MinDefectRecallByType is { Count: > 0 })
+            {
+                interpretation = interpretation with
+                {
+                    Constraints = interpretation.Constraints with
+                    {
+                        MinCriticalDefectRecall = request.MinCriticalDefectRecall ?? interpretation.Constraints.MinCriticalDefectRecall,
+                        MinDefectRecallByType = request.MinDefectRecallByType ?? interpretation.Constraints.MinDefectRecallByType
+                    }
+                };
+            }
             var plan = ParameterSearchPlanner.CreatePlan(request.NodeId, interpretation.Objective, request.Ranges, request.MaxCandidates);
             var planViolations = ParameterConstraintValidator.ValidatePlan(plan);
             if (planViolations.Count > 0)
                 throw new ArgumentException("优化计划校验失败：" + string.Join("；", planViolations));
 
-            var split = HoldoutValidationService.Split(items, request.HoldoutFraction);
+            var valFrac = Math.Clamp(request.HoldoutFraction * 0.5, 0.15, 0.25);
+            var finalFrac = Math.Clamp(request.HoldoutFraction * 0.5, 0.15, 0.25);
+            var tuningFrac = Math.Max(0.5, 1.0 - valFrac - finalFrac);
+            var split = HoldoutValidationService.SplitThreeWay(
+                items, tuningFrac, valFrac, finalFrac, request.SplitStrategy, request.SplitSeed);
             if (split.Tuning.Count == 0)
                 return await SaveAsync(Build(OptimizationSessionStatus.NoUsableCandidate, null,
-                    "数据集为空或全部被划入独立验证集，无法执行调参。"), CancellationToken.None);
+                    "数据集为空或全部被划入验证集，无法执行调参。"), CancellationToken.None);
 
             await history.SaveAsync(Build(OptimizationSessionStatus.Running, null, null), ct);
 
@@ -60,11 +75,12 @@ public sealed class OptimizationRunner(
                 StringComparer.Ordinal);
             var baselineCandidate = new OptimizationCandidate("baseline", baselineValues);
             var baselineExecution = await executor.ExecuteDetailedAsync(
-                sessionId, "baseline", request.NodeId, baselineValues, split.Tuning, ct);
+                sessionId, "baseline", request.NodeId, baselineValues, split.Tuning, ct, request.ReviewPolicy);
             var baselineEvaluation = CandidateEvaluator.Evaluate(
                 interpretation.Objective, interpretation.Constraints, baselineCandidate, baselineExecution.Trial, request.NodeId);
 
             var warnings = new List<string>(interpretation.Warnings);
+            warnings.AddRange(split.Warnings);
             var trials = new Dictionary<string, OptimizationTrial>(StringComparer.Ordinal);
             var evaluations = new Dictionary<string, CandidateEvaluation>(StringComparer.Ordinal);
             foreach (var candidate in plan.Candidates)
@@ -79,7 +95,7 @@ public sealed class OptimizationRunner(
                 {
                     try
                     {
-                        trial = await executor.ExecuteAsync(sessionId, candidate.CandidateId, request.NodeId, candidate.Values, split.Tuning, ct);
+                        trial = await executor.ExecuteAsync(sessionId, candidate.CandidateId, request.NodeId, candidate.Values, split.Tuning, ct, request.ReviewPolicy);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -113,8 +129,10 @@ public sealed class OptimizationRunner(
                 .Take(5)
                 .ToArray();
 
+            CandidateEvaluation? selectedCandidate = null;
             CandidateEvaluation? recommended = null;
             HoldoutValidationResult? holdoutResult = null;
+            HoldoutValidationResult? finalAcceptanceResult = null;
             HoldoutValidationResult? firstHoldout = null;
             var holdoutByCandidate = new Dictionary<string, HoldoutValidationResult>(StringComparer.Ordinal);
             foreach (var candidateEvaluation in shortlist)
@@ -123,17 +141,34 @@ public sealed class OptimizationRunner(
                 var candidate = plan.Candidates.Single(item => item.CandidateId == candidateEvaluation.CandidateId);
                 var holdout = await _holdout.ValidateAsync(
                     sessionId, request.NodeId, interpretation.Objective, interpretation.Constraints,
-                    candidate, split.Holdout, ct);
+                    candidate, split.Validation, ct, request.ReviewPolicy);
                 holdoutByCandidate[candidate.CandidateId] = holdout;
                 firstHoldout ??= holdout;
                 if (holdout.Passed)
                 {
-                    recommended = candidateEvaluation;
+                    selectedCandidate = candidateEvaluation;
                     holdoutResult = holdout;
                     break;
                 }
             }
             holdoutResult ??= firstHoldout;
+
+            // 三级数据集隔离：最终验收集（FinalAcceptance）绝不参与候选筛选，仅对验证集选出的唯一候选做最终独立验收。
+            if (selectedCandidate is not null)
+            {
+                var finalCandidate = plan.Candidates.Single(item => item.CandidateId == selectedCandidate.CandidateId);
+                finalAcceptanceResult = await _holdout.ValidateAsync(
+                    sessionId, request.NodeId, interpretation.Objective, interpretation.Constraints,
+                    finalCandidate, split.FinalAcceptance, ct, request.ReviewPolicy);
+                if (finalAcceptanceResult.Passed)
+                {
+                    recommended = selectedCandidate;
+                }
+                else
+                {
+                    warnings.Add($"最终验收集未通过：{finalAcceptanceResult.Summary}");
+                }
+            }
 
             var candidateReports = plan.Candidates
                 .OrderBy(candidate => rankOrder.GetValueOrDefault(candidate.CandidateId, int.MaxValue))
@@ -176,10 +211,12 @@ public sealed class OptimizationRunner(
             var status = recommendedReport is null
                 ? OptimizationSessionStatus.NoUsableCandidate
                 : OptimizationSessionStatus.AwaitingApproval;
+            var reviewPolicyDescription = request.ReviewPolicy.Describe();
+            var splitSummary = $"调参集 {split.Tuning.Count} 条 / 验证集 {split.Validation.Count} 条 / 最终验收集 {split.FinalAcceptance.Count} 条（策略={split.Strategy}，独立分组={split.UniqueGroupCount}，种子={split.Seed}）";
             var summary = BuildSummary(
                 interpretation, baselineExecution, baselineEvaluation,
                 recommendedReport, candidateReports, usable.Length,
-                holdoutResult, split, warnings);
+                holdoutResult, finalAcceptanceResult, split, warnings, reviewPolicyDescription);
             var report = new OptimizationReport(
                 sessionId,
                 request.NodeId,
@@ -200,7 +237,12 @@ public sealed class OptimizationRunner(
                 baselineExecution.FailedSamples,
                 candidateReports,
                 summary,
-                _clock.GetUtcNow());
+                _clock.GetUtcNow(),
+                request.ReviewPolicy,
+                reviewPolicyDescription,
+                finalAcceptanceResult,
+                split.Strategy,
+                splitSummary);
 
             return await SaveAsync(Build(status, report, null), CancellationToken.None);
         }
@@ -245,8 +287,10 @@ public sealed class OptimizationRunner(
         IReadOnlyList<OptimizationCandidateReport> candidates,
         int usableCount,
         HoldoutValidationResult? holdout,
-        OptimizationDatasetSplit split,
-        IReadOnlyList<string> warnings)
+        HoldoutValidationResult? finalAcceptance,
+        OptimizationThreeWayDatasetSplit split,
+        IReadOnlyList<string> warnings,
+        string reviewPolicyDescription)
     {
         var failed = baseline.FailedSamples;
         var failedText = failed.Count == 0
@@ -265,11 +309,16 @@ public sealed class OptimizationRunner(
             var reason = usableCount == 0
                 ? "没有候选同时具备有效验证证据并通过全部硬约束"
                 : holdout is { Performed: false }
-                    ? "缺少可用的独立验证集样本，无法完成复核"
-                    : "候选未通过独立验证集复核";
+                    ? "缺少可用的验证集样本（独立分组不足），证据不足，无法完成候选筛选"
+                    : finalAcceptance is { Performed: false }
+                        ? "缺少可用的最终验收集样本（独立分组不足），证据不足"
+                        : finalAcceptance is { Passed: false }
+                            ? "候选未通过最终独立验收集验收"
+                            : "候选未通过验证集复核";
             var detail = warningsText.Length > 0 ? $"。注意：{warningsText}" : string.Empty;
-            return $"无可用方案：{reason}。{failedText}；目标={interpretation.Objective}；约束={constraintText}；"
-                + $"调参集 {split.Tuning.Count} 条 / 独立验证集 {split.Holdout.Count} 条；已生成 {candidates.Count} 个候选但全部未通过门禁{detail}。";
+            return $"无可用方案：{reason}。{failedText}；目标={interpretation.Objective}；约束={constraintText}；REVIEW策略={reviewPolicyDescription}；"
+                + $"调参集 {split.Tuning.Count} 条 / 验证集 {split.Validation.Count} 条 / 最终验收集 {split.FinalAcceptance.Count} 条（策略={split.Strategy}）；"
+                + $"已生成 {candidates.Count} 个候选但全部未通过门禁{detail}。";
         }
 
         var beforeAfter = OptimizationBeforeAfter.Build(
@@ -280,10 +329,14 @@ public sealed class OptimizationRunner(
             .Take(4)
             .Select(row => $"{row.Metric} {row.Before}→{row.After}"));
         var holdoutText = holdout is { Performed: true, Passed: true }
-            ? $"独立验证集 {holdout.ItemCount} 条复核通过"
-            : "独立验证集复核状态未知";
+            ? $"独立验证集 {holdout.ItemCount} 条筛选通过"
+            : "独立验证集筛选状态未知";
+        var finalText = finalAcceptance is { Performed: true, Passed: true }
+            ? $"最终验收集 {finalAcceptance.ItemCount} 条独立验收通过"
+            : "最终验收状态未知";
         var approve = "调参集";
-        return $"推荐 {recommended.CandidateId}（目标={interpretation.Objective}，约束={constraintText}）：{holdoutText}；"
+        return $"推荐 {recommended.CandidateId}（目标={interpretation.Objective}，约束={constraintText}，REVIEW策略={reviewPolicyDescription}，拆分策略={split.Strategy}）："
+            + $"{holdoutText}，{finalText}；"
             + $"{failedText}；{approve}前后变化：{(changes.Length == 0 ? "无差异" : changes)}；"
             + $"证据状态={recommended.EvidenceStatus}，评分={recommended.Score.ToString("0.###", CultureInfo.InvariantCulture)}。"
             + "仅生成候选参数，需工程师确认后才会生成新配方版本。";

@@ -292,9 +292,14 @@ public static partial class BuiltInNodeCatalog
             [
                 new("found", VisionDataType.Boolean),
                 new("score", VisionDataType.Double),
+                new("bestScore", VisionDataType.Double, Required: false),
+                new("secondBestScore", VisionDataType.Double, Required: false),
+                new("scoreMargin", VisionDataType.Double, Required: false),
                 new("scoreThreshold", VisionDataType.Double, Required: false),
                 new("confidence", VisionDataType.Double, Required: false),
                 new("ambiguity", VisionDataType.Double, Required: false),
+                new("ambiguityScore", VisionDataType.Double, Required: false),
+                new("isUnique", VisionDataType.Boolean, Required: false),
                 new("candidateCount", VisionDataType.Integer, Required: false),
                 new("position", VisionDataType.Point2D, Required: false),
                 new("inlierCount", VisionDataType.Integer, Required: false),
@@ -423,6 +428,8 @@ public static partial class BuiltInNodeCatalog
                 new("maxTargets", "Max Targets", "number", 1, 1, 50, 1, Group: "Multi-target", Description: "Accepted matches. found/score/x/y/angle stay the best match. Default 1 keeps older single-result workflows."),
                 new("minCenterDistance", "Min Center Distance", "number", 0, 0, 10000, 1, Unit: "px", Group: "Multi-target", Description: "0 keeps every accepted center. A positive distance drops a later match whose center is closer than this to a better one."),
                 new("duplicateOverlapThreshold", "Duplicate Box IoU Threshold (0=off)", "number", 0.3, 0, 1, 0.01, Group: "Multi-target", Description: "IoU gate for multi-match NMS on axis-aligned boxes. hard: drop later overlaps; soft: linear Soft-NMS decay score*=(1-IoU). 0 disables overlap NMS (center distance still applies)."),
+                new("minScoreMargin", "Min Score Margin (Uniqueness)", "number", 0.05, 0, 1, 0.01, Group: "Multi-target", Description: "Minimum bestScore - secondBestScore margin required for isUnique=true when a distinct runner-up candidate exists."),
+                new("maxAmbiguityScore", "Max Ambiguity Score (Uniqueness)", "number", 0.92, 0, 1, 0.01, Group: "Multi-target", Description: "Maximum secondBestScore / bestScore ratio allowed for isUnique=true when a distinct runner-up candidate exists."),
                 new("nmsMode", "NMS Mode", "select", "hard", Group: "Multi-target", Options:
                 [
                     new("Hard (drop overlaps)", "hard"),
@@ -565,6 +572,7 @@ public static partial class BuiltInNodeCatalog
                 new("strengthMargin", VisionDataType.Double, Required: false),
                 new("runnerUpPoint", VisionDataType.Point2D, Required: false),
                 new("reason", VisionDataType.String),
+                new("edgeModelUsed", VisionDataType.String, Required: false),
                 new("diagnostics", VisionDataType.String), Next
             
                 ,new("contrastUnit", VisionDataType.String, Required: false),
@@ -591,13 +599,31 @@ public static partial class BuiltInNodeCatalog
                 [
                     new("Strongest", "strongest"),
                     new("First from start", "firstfromstart"),
-                    new("First from end", "firstfromend")
-                ], Group: "Sampling", Description: "Scan direction along the search geometry."),
+                    new("First from end", "firstfromend"),
+                    new("Closest to profile center", "closestcenter"),
+                    new("Nearest theoretical edge", "nearesttheory"),
+                    new("Historical edge", "historical"),
+                    new("Continuity hint", "continuity")
+                ], Group: "Sampling", Description: "Scan direction along the search geometry. closestcenter/nearesttheory/historical/continuity select the candidate nearest the supplied reference."),
                 new("refine", "Refine", "select", "parabolic", Options:
                 [
                     new("Parabolic (subpixel)", "parabolic"),
-                    new("No parabolic refinement", "none")
-                ], Group: "Sampling", Description: "Enable subpixel refinement of the edge location."),
+                    new("No parabolic refinement", "none"),
+                    new("ESF (erf)", "esf"),
+                    new("Centroid", "centroid"),
+                    new("Gaussian gradient", "gaussian"),
+                    new("Sigmoid", "sigmoid"),
+                    new("Adaptive", "adaptive"),
+                    new("Auto", "auto")
+                ], Group: "Sampling", Description: "Subpixel edge localization model. esf/centroid/gaussian/sigmoid fit a local model; adaptive picks the best normalized-residual model; edgeModelUsed reports the actual model."),
+                new("expectedEdgePosition", "Expected Edge Position", "number", 0, -10000000, 10000000, 0.1, Unit: "px", Group: "Sampling",
+                    Description: "Reference distance along the search line for direction=nearesttheory or as fallback for continuity/historical."),
+                new("historicalEdgePositionsJson", "Historical Edge Positions JSON", "text", "", Group: "Sampling",
+                    Description: "JSON array of historical edge distances along the search line for direction=historical."),
+                new("centerPosition", "Center Position Override", "number", 0, -10000000, 10000000, 0.1, Unit: "px", Group: "Sampling",
+                    Description: "Optional profile coordinate treated as center for direction=closestcenter (0 uses the profile midpoint)."),
+                new("continuityHint", "Continuity Hint", "number", 0, -10000000, 10000000, 0.1, Unit: "px", Group: "Sampling",
+                    Description: "Expected edge distance for direction=continuity (overrides expectedEdgePosition when set). The UI default 0 means no hint; pass a real profile distance to activate."),
                 new("sigma", "Sigma", "number", 1, 0.4, 100, 0.1, Group: "Sampling", Description: "Gaussian smoothing sigma of the native 1D edge filter. Larger values suppress noise but can blur closely spaced edges; profiles shorter than 8 samples use a managed gradient fallback that ignores sigma. The default 1 preserves previous behavior."),
                 new("ambiguityMargin", "Ambiguity Margin (0=off)", "number", 0, 0, 255, 0.5, Group: "Sampling",
                     Description: "When the runner-up edge with the same polarity is within this strength margin, found=false with reason=ambiguous-edge and no point is emitted, so noise cannot silently switch the measured edge."),

@@ -22,6 +22,16 @@ public static class DiagnosticsEndpoints
         app.MapGet("/api/diagnostics/summary", (DiagnosticsCenterService diagnostics) => Results.Ok(diagnostics.Summary()))
             .RequireOperator("diagnostics.summary", "diagnostics").Produces<DiagnosticsSummary>();
 
+        app.MapGet("/api/diagnostics/vision-health", (VisionSystemHealthMonitor health) =>
+            Results.Ok(health.Evaluate()))
+            .RequireOperator("diagnostics.vision_health", "diagnostics")
+            .Produces<VisionSystemHealthDashboard>();
+
+        app.MapPost("/api/diagnostics/vision-health/evaluate", (VisionHealthEvaluationRequest request, VisionSystemHealthMonitor health) =>
+            Results.Ok(health.Evaluate(request)))
+            .RequireOperator("diagnostics.vision_health.evaluate", "diagnostics")
+            .Produces<VisionSystemHealthDashboard>();
+
         app.MapGet("/api/diagnostics/assets", (DiagnosticsCenterService diagnostics) => Results.Ok(diagnostics.Assets()))
             .RequireOperator("diagnostics.assets", "diagnostics").Produces<IReadOnlyList<AssetHealthSnapshot>>();
 

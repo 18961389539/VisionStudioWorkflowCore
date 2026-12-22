@@ -92,6 +92,12 @@ public static partial class ScratchDetection
                     EnhanceTophat(inverted, width, height, scales, options, orientationAllowed, best, bestOrientation, token);
                 }
                 break;
+            case "gabor":
+                EnhanceGabor(residualMat, width, height, scales, options, orientationAllowed, best, bestOrientation, token);
+                break;
+            case "morphological":
+                EnhanceMorphological(residualMat, width, height, scales, options, orientationAllowed, best, bestOrientation, token);
+                break;
             case "log":
                 EnhanceLog(residualMat, width, height, scales, orientationAllowed, best, bestOrientation, token);
                 break;
@@ -100,6 +106,101 @@ public static partial class ScratchDetection
                 break;
         }
         return (best, bestOrientation);
+    }
+
+    private static float[] BuildReferenceDifferenceResidual(float[] source, byte[] referencePixels, int width, int height,
+        string polarity, Options options, bool[] saturated, bool[]? excludedMask, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var length = source.Length;
+        var residual = new float[length];
+        for (var i = 0; i < length; i++)
+        {
+            if (saturated[i] || (excludedMask is not null && excludedMask[i])) continue;
+            var diff = polarity == "dark"
+                ? referencePixels[i] - source[i]
+                : source[i] - referencePixels[i];
+            residual[i] = diff > 0 && float.IsFinite(diff) ? diff : 0f;
+        }
+        if (options.ContrastNormalize)
+        {
+            var kernel = options.BackgroundKernel > 2 ? MakeOdd(options.BackgroundKernel) : 31;
+            NormalizeLocalContrast(residual, width, height, kernel, token);
+        }
+        return residual;
+    }
+
+    private static void EnhanceGabor(Mat residual, int width, int height, double[] scales,
+        Options options, Func<double, bool> orientationAllowed, float[] best, double[] bestOrientation, CancellationToken token)
+    {
+        var angles = SampleOrientations(options, orientationAllowed);
+        using var filtered = new Mat();
+        var values = new float[width * height];
+        foreach (var sigma in scales)
+        {
+            token.ThrowIfCancellationRequested();
+            var ksize = MakeOdd(Math.Clamp((int)Math.Ceiling(sigma * 6 + 1), 5, 31));
+            var lambda = Math.Max(2.0, sigma * 2.5);
+            foreach (var angle in angles)
+            {
+                token.ThrowIfCancellationRequested();
+                // Gabor theta is perpendicular to the ridge tangent so the cosine wave oscillates across the scratch.
+                var theta = (angle + 90.0) * Math.PI / 180.0;
+                using var kernel = Cv2.GetGaborKernel(new Size(ksize, ksize), sigma, theta, lambda, 0.5, 0.0, MatType.CV_32F);
+                var mean = Cv2.Mean(kernel).Val0;
+                Cv2.Subtract(kernel, Scalar.All(mean), kernel);
+                Cv2.Filter2D(residual, filtered, MatType.CV_32F, kernel, borderType: BorderTypes.Reflect101);
+                filtered.GetArray(out values);
+                for (var i = 0; i < values.Length; i++)
+                {
+                    var v = values[i];
+                    if (v <= best[i]) continue;
+                    best[i] = v;
+                    bestOrientation[i] = angle;
+                }
+            }
+        }
+    }
+
+    private static void EnhanceMorphological(Mat residual, int width, int height, double[] scales,
+        Options options, Func<double, bool> orientationAllowed, float[] best, double[] bestOrientation, CancellationToken token)
+    {
+        // Multi-scale morphological enhancement combines oriented line top-hat with isotropic disk top-hat.
+        EnhanceTophat(residual, width, height, scales, options, orientationAllowed, best, bestOrientation, token);
+        using var opened = new Mat();
+        using var tophat = new Mat();
+        var values = new float[width * height];
+        foreach (var sigma in scales)
+        {
+            token.ThrowIfCancellationRequested();
+            var size = MakeOdd(Math.Clamp((int)Math.Round(sigma * 2.3 * 2 + 1), 3, 25));
+            using var se = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(size, size));
+            Cv2.MorphologyEx(residual, opened, MorphTypes.Open, se);
+            Cv2.Subtract(residual, opened, tophat);
+            tophat.GetArray(out values);
+            for (var i = 0; i < values.Length; i++)
+            {
+                if (values[i] > best[i]) best[i] = values[i];
+            }
+        }
+    }
+
+    private static List<double> SampleOrientations(Options options, Func<double, bool> orientationAllowed)
+    {
+        var angles = new List<double>();
+        if (options.OrientationMode == "full")
+        {
+            for (double angle = 0; angle < 180; angle += options.OrientationStepDeg) angles.Add(angle);
+        }
+        else
+        {
+            var start = options.OrientationStartDeg; var end = options.OrientationEndDeg;
+            if (end < start) end += 180;
+            for (var angle = start; angle <= end + 1e-6; angle += options.OrientationStepDeg)
+                if (orientationAllowed(angle)) angles.Add(((angle % 180) + 180) % 180);
+        }
+        if (angles.Count == 0) angles.Add(0);
+        return angles;
     }
 
     private static void EnhanceHessian(Mat residual, int width, int height, double[] scales,

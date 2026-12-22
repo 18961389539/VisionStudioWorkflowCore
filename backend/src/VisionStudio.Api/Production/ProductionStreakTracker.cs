@@ -33,7 +33,11 @@ public sealed record ProductionStreakSnapshot(
     bool ConsecutiveNgStopRequested,
     string? ConsecutiveNgStopReason,
     IReadOnlyList<ProductionConsecutiveDefect> ConsecutiveDefects,
-    ProductionNgRecoveryRecord? LastNgRecovery);
+    ProductionNgRecoveryRecord? LastNgRecovery,
+    IReadOnlyDictionary<string, long>? ConsecutiveSameDefectCount = null,
+    IReadOnlyDictionary<string, long>? DefectCountInCurrentNgStreak = null,
+    IReadOnlyDictionary<string, long>? DefectCountInLast100Cycles = null,
+    IReadOnlyDictionary<string, long>? DefectCountInLast10Minutes = null);
 
 /// <summary>
 /// 生产运行状态的连续计数与连续缺陷统计（独立于最近 50 条追溯记录）。
@@ -54,6 +58,12 @@ public sealed class ProductionStreakTracker
     private string? _lastNgRunId;
     private ProductionNgRecoveryRecord? _lastRecovery;
     private readonly Dictionary<string, long> _defects = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _consecutiveSameDefects = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<IReadOnlyList<string>> _last100Cycles = new(101);
+    private readonly Dictionary<string, long> _last100DefectCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<(DateTimeOffset At, IReadOnlyList<string> Defects)> _last10MinEvents = new();
+    private readonly Dictionary<string, long> _last10MinDefectCounts = new(StringComparer.OrdinalIgnoreCase);
+    private DateTimeOffset? _latestWindowTime;
 
     /// <summary>新生产会话开始时清零（保持"本班次/本次启动"语义）。</summary>
     public void Reset()
@@ -70,6 +80,12 @@ public sealed class ProductionStreakTracker
         _lastNgRunId = null;
         _lastRecovery = null;
         _defects.Clear();
+        _consecutiveSameDefects.Clear();
+        _last100Cycles.Clear();
+        _last100DefectCounts.Clear();
+        _last10MinEvents.Clear();
+        _last10MinDefectCounts.Clear();
+        _latestWindowTime = null;
     }
 
     /// <summary>
@@ -83,9 +99,10 @@ public sealed class ProductionStreakTracker
         IReadOnlyList<string>? defectTypes,
         ProductionRuntimeConfig config)
     {
-        var normalized = (disposition ?? string.Empty).Trim().ToUpperInvariant();
-        var isNg = normalized == "NG";
-        var isOk = normalized == "OK";
+        var parsed = VisionStudio.Abstractions.QualityDispositions.Parse(disposition);
+        var normalized = VisionStudio.Abstractions.QualityDispositions.ToWireString(parsed);
+        var isNg = parsed == VisionStudio.Abstractions.QualityDisposition.Ng;
+        var isOk = parsed == VisionStudio.Abstractions.QualityDisposition.Ok;
         var ngWarningRaised = false;
         var ngWarningCleared = false;
         var errorWarningCleared = false;
@@ -98,21 +115,26 @@ public sealed class ProductionStreakTracker
             if (_errorWarning) { _errorWarning = false; errorWarningCleared = true; }
         }
 
+        var normalizedDefects = NormalizeDefects(defectTypes);
+        RecordSlidingWindows(at, isNg ? normalizedDefects : []);
+
         if (isNg)
         {
             _lastNgAt = at;
             _lastNgRunId = runId;
             _consecutiveNg++;
             _maxConsecutiveNg = Math.Max(_maxConsecutiveNg, _consecutiveNg);
-            if (defectTypes is { Count: > 0 })
-            {
-                foreach (var defectType in defectTypes)
-                {
-                    var key = (defectType ?? string.Empty).Trim();
-                    if (key.Length == 0) continue;
-                    _defects[key] = _defects.TryGetValue(key, out var count) ? count + 1 : 1;
-                }
-            }
+
+            // 1. 连续 NG 期间累计缺陷
+            foreach (var key in normalizedDefects)
+                _defects[key] = _defects.TryGetValue(key, out var count) ? count + 1 : 1;
+
+            // 2. 严格连续同类型缺陷：仅本周期出现的缺陷继续递增，未出现的类型清零
+            var present = new HashSet<string>(normalizedDefects, StringComparer.OrdinalIgnoreCase);
+            foreach (var existingKey in _consecutiveSameDefects.Keys.Where(k => !present.Contains(k)).ToArray())
+                _consecutiveSameDefects.Remove(existingKey);
+            foreach (var key in present)
+                _consecutiveSameDefects[key] = _consecutiveSameDefects.TryGetValue(key, out var c) ? c + 1 : 1;
 
             if (config.ConsecutiveNgWarningThreshold > 0
                 && _consecutiveNg >= config.ConsecutiveNgWarningThreshold
@@ -144,6 +166,7 @@ public sealed class ProductionStreakTracker
                 }
                 _consecutiveNg = 0;
                 _defects.Clear();
+                _consecutiveSameDefects.Clear();
                 if (_ngWarning) { _ngWarning = false; ngWarningCleared = true; }
             }
             if (isOk) _lastOkAt = at;
@@ -163,10 +186,13 @@ public sealed class ProductionStreakTracker
         var ngWarningCleared = false;
         var errorWarningRaised = false;
 
+        RecordSlidingWindows(at, []);
+
         if (_consecutiveNg > 0 || _ngWarning)
         {
             _consecutiveNg = 0;
             _defects.Clear();
+            _consecutiveSameDefects.Clear();
             if (_ngWarning) { _ngWarning = false; ngWarningCleared = true; }
         }
 
@@ -211,7 +237,66 @@ public sealed class ProductionStreakTracker
             _stopRequested,
             _stopReason,
             defects,
-            _lastRecovery);
+            _lastRecovery,
+            new Dictionary<string, long>(_consecutiveSameDefects, StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, long>(_defects, StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, long>(_last100DefectCounts, StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, long>(_last10MinDefectCounts, StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static IReadOnlyList<string> NormalizeDefects(IReadOnlyList<string>? defectTypes)
+    {
+        if (defectTypes is not { Count: > 0 }) return [];
+        var list = new List<string>(defectTypes.Count);
+        foreach (var defectType in defectTypes)
+        {
+            var key = (defectType ?? string.Empty).Trim();
+            if (key.Length > 0) list.Add(key);
+        }
+        return list;
+    }
+
+    private void RecordSlidingWindows(DateTimeOffset at, IReadOnlyList<string> defects)
+    {
+        var distinct = defects.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+        _last100Cycles.Enqueue(distinct);
+        foreach (var d in distinct)
+            _last100DefectCounts[d] = _last100DefectCounts.TryGetValue(d, out var c) ? c + 1 : 1;
+        while (_last100Cycles.Count > 100)
+        {
+            var evicted = _last100Cycles.Dequeue();
+            foreach (var d in evicted)
+            {
+                if (_last100DefectCounts.TryGetValue(d, out var c))
+                {
+                    if (c <= 1) _last100DefectCounts.Remove(d);
+                    else _last100DefectCounts[d] = c - 1;
+                }
+            }
+        }
+
+        if (_latestWindowTime is null || at > _latestWindowTime.Value)
+            _latestWindowTime = at;
+        var cutoff = _latestWindowTime.Value - TimeSpan.FromMinutes(10);
+        if (distinct.Length > 0 && at >= cutoff)
+        {
+            _last10MinEvents.Enqueue((at, distinct));
+            foreach (var d in distinct)
+                _last10MinDefectCounts[d] = _last10MinDefectCounts.TryGetValue(d, out var c) ? c + 1 : 1;
+        }
+        while (_last10MinEvents.Count > 0 && _last10MinEvents.Peek().At < cutoff)
+        {
+            var (_, evicted) = _last10MinEvents.Dequeue();
+            foreach (var d in evicted)
+            {
+                if (_last10MinDefectCounts.TryGetValue(d, out var c))
+                {
+                    if (c <= 1) _last10MinDefectCounts.Remove(d);
+                    else _last10MinDefectCounts[d] = c - 1;
+                }
+            }
+        }
     }
 }
 
@@ -256,6 +341,37 @@ public static class ProductionResultFacts
             if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
         }
         return null;
+    }
+
+    public static (string? CameraSerialNumber, long? HardwareFrameId, DateTimeOffset? CaptureTimestamp) CameraProvenance(
+        WorkflowRunResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        string? serial = null;
+        long? frameId = null;
+        DateTimeOffset? capturedAt = null;
+        foreach (var report in result.NodeReports)
+        {
+            var isCamera = report.NodeType.Equals("image.acquire", StringComparison.OrdinalIgnoreCase)
+                || report.NodeType.StartsWith("camera.", StringComparison.OrdinalIgnoreCase);
+            if (!isCamera) continue;
+            serial ??= ReadText(report.Summary, "cameraSerialNumber")
+                ?? ReadText(report.Summary, "serialNumber")
+                ?? ReadText(report.Summary, "cameraId");
+            if (frameId is null && (report.Summary.TryGetValue("hardwareFrameId", out var rawFrame)
+                || report.Summary.TryGetValue("frameId", out rawFrame)))
+            {
+                if (rawFrame is long l) frameId = l;
+                else if (rawFrame is int i) frameId = i;
+                else if (rawFrame is string s && long.TryParse(s, out var parsed)) frameId = parsed;
+            }
+            if (capturedAt is null && report.Summary.TryGetValue("captureTimestamp", out var rawTs))
+            {
+                if (rawTs is DateTimeOffset dto) capturedAt = dto;
+                else if (rawTs is string tsStr && DateTimeOffset.TryParse(tsStr, out var parsedTs)) capturedAt = parsedTs;
+            }
+        }
+        return (serial, frameId, capturedAt);
     }
 
     public static IReadOnlyList<string> DefectTypes(IReadOnlyList<NodeRunReport>? reports)

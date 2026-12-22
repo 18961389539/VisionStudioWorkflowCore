@@ -86,6 +86,15 @@ public sealed partial class HomographyRegistrationNode : IVisionNodeExecutor
         var warpImage = node.GetBool("warpImage", false);
         var robotUse = node.GetBool("robotUse", false);
         var planarityConfirmed = node.GetBool("planarityConfirmed", false);
+        var riskGridCols = Math.Clamp(node.GetInt("riskGridCols", 8), 2, 64);
+        var riskGridRows = Math.Clamp(node.GetInt("riskGridRows", 8), 2, 64);
+        var requireVerifiedRegion = node.GetBool("requireVerifiedRegion", false);
+        var allowInterpolationRegion = node.GetBool("allowInterpolationRegion", false);
+        IReadOnlyList<VisionPoint2D>? queryPoints = context.TryGetValue("queryPoints", out var qpValue)
+            ? qpValue.Require<IReadOnlyList<VisionPoint2D>>("queryPoints")
+            : null;
+        if (queryPoints is not null)
+            foreach (var point in queryPoints) ValidatePoint(point, "queryPoints");
         var outputWidth = node.GetInt("outputWidth", 0);
         var outputHeight = node.GetInt("outputHeight", 0);
         if ((warpImage || outputWidth != 0 || outputHeight != 0)
@@ -216,6 +225,12 @@ public sealed partial class HomographyRegistrationNode : IVisionNodeExecutor
 
         var overlap = ComputeOverlap(corners, canvasWidth, canvasHeight);
         var uncertainty = EstimateUncertainty(h, sourcePoints, targetPoints, inlierMask, corners);
+        var spatial = ComputeSpatialCoverage(sourcePoints, targetPoints, inlierMask, canvasWidth, canvasHeight, riskGridCols, riskGridRows);
+        var bidirectional = ComputeBidirectionalErrors(h, sourcePoints, targetPoints, inlierMask, out var perPointLocalErrors);
+        var riskMap = BuildRiskMap(h, sourcePoints, targetPoints, inlierMask, perPointLocalErrors, threshold, canvasWidth, canvasHeight, riskGridCols, riskGridRows);
+        var queryEval = queryPoints is { Count: > 0 }
+            ? EvaluateQueryPoints(queryPoints, riskMap, h, sourcePoints, targetPoints, inlierMask, allowInterpolationRegion)
+            : (AllVerified: true, Results: Array.Empty<QueryPointRisk>(), Json: "[]");
         var metrics = new HomographyMetrics
         {
             PointCount = sourcePoints.Count,
@@ -259,6 +274,25 @@ public sealed partial class HomographyRegistrationNode : IVisionNodeExecutor
             HomographyStdJson = uncertainty.HomographyStdJson,
             CornerUncertaintyJson = uncertainty.CornerUncertaintyJson,
             UncertaintyJson = uncertainty.UncertaintyJson,
+            SourceInlierHullCoverage = spatial.SourceInlierHullCoverage,
+            TargetInlierHullCoverage = spatial.TargetInlierHullCoverage,
+            OccupiedGridRatio = spatial.OccupiedGridRatio,
+            MaxEmptyGridRatio = spatial.MaxEmptyGridRatio,
+            ExtrapolationDistance = spatial.ExtrapolationDistance,
+            ForwardReprojRms = bidirectional.ForwardReprojRms,
+            ForwardMaxError = bidirectional.ForwardMaxError,
+            BackwardReprojRms = bidirectional.BackwardReprojRms,
+            BackwardMaxError = bidirectional.BackwardMaxError,
+            SymmetricTransferRms = bidirectional.SymmetricTransferRms,
+            SymmetricTransferMaxError = bidirectional.SymmetricTransferMaxError,
+            MaxLocalError = bidirectional.MaxLocalError,
+            VerifiedRegionRatio = riskMap.VerifiedRegionRatio,
+            InterpolationRegionRatio = riskMap.InterpolationRegionRatio,
+            ExtrapolationRegionRatio = riskMap.ExtrapolationRegionRatio,
+            HighRiskRegionRatio = riskMap.HighRiskRegionRatio,
+            RiskMapJson = riskMap.RiskMapJson,
+            QueryPointsInVerifiedRegion = queryEval.AllVerified,
+            QueryPointsRiskJson = queryEval.Json,
             Method = methodName,
             NormalizedDlt = normalizeDlt
         };
@@ -316,6 +350,23 @@ public sealed partial class HomographyRegistrationNode : IVisionNodeExecutor
             return ValueTask.FromResult(Fail(
                 $"out-of-bounds ratio {overlap.OutOfBoundsRatio:0.####} exceeds maxOutOfBoundsRatio={maxOutOfBoundsRatio:0.####} (validOverlapRatio={overlap.Ratio:0.####})",
                 timer, metrics, planarityConfirmed));
+        }
+        if (requireVerifiedRegion)
+        {
+            if (queryPoints is null || queryPoints.Count == 0)
+            {
+                timer.Stop();
+                return ValueTask.FromResult(Fail(
+                    "requireVerifiedRegion=true requires queryPoints input to validate target points inside the verified region",
+                    timer, metrics, planarityConfirmed));
+            }
+            if (!queryEval.AllVerified)
+            {
+                timer.Stop();
+                return ValueTask.FromResult(Fail(
+                    "one or more queryPoints lie outside the verified region",
+                    timer, metrics, planarityConfirmed));
+            }
         }
 
         var transform = new VisionTransform2D(
@@ -417,6 +468,25 @@ public sealed partial class HomographyRegistrationNode : IVisionNodeExecutor
         public string HomographyStdJson { get; init; } = "[]";
         public string CornerUncertaintyJson { get; init; } = "[]";
         public string UncertaintyJson { get; init; } = "{}";
+        public double SourceInlierHullCoverage { get; init; }
+        public double TargetInlierHullCoverage { get; init; }
+        public double OccupiedGridRatio { get; init; }
+        public double MaxEmptyGridRatio { get; init; } = 1d;
+        public double ExtrapolationDistance { get; init; }
+        public double ForwardReprojRms { get; init; }
+        public double ForwardMaxError { get; init; }
+        public double BackwardReprojRms { get; init; }
+        public double BackwardMaxError { get; init; }
+        public double SymmetricTransferRms { get; init; }
+        public double SymmetricTransferMaxError { get; init; }
+        public double MaxLocalError { get; init; }
+        public double VerifiedRegionRatio { get; init; }
+        public double InterpolationRegionRatio { get; init; }
+        public double ExtrapolationRegionRatio { get; init; }
+        public double HighRiskRegionRatio { get; init; }
+        public string RiskMapJson { get; init; } = "{}";
+        public bool QueryPointsInVerifiedRegion { get; init; } = true;
+        public string QueryPointsRiskJson { get; init; } = "[]";
         public string Method { get; init; } = "ransac";
         public bool NormalizedDlt { get; init; }
     }
@@ -542,6 +612,25 @@ public sealed partial class HomographyRegistrationNode : IVisionNodeExecutor
         outputs["homographyStdJson"] = VisionValue.String(m.HomographyStdJson);
         outputs["cornerUncertaintyJson"] = VisionValue.String(m.CornerUncertaintyJson);
         outputs["uncertaintyJson"] = VisionValue.String(m.UncertaintyJson);
+        outputs["sourceInlierHullCoverage"] = VisionValue.Double(m.SourceInlierHullCoverage);
+        outputs["targetInlierHullCoverage"] = VisionValue.Double(m.TargetInlierHullCoverage);
+        outputs["occupiedGridRatio"] = VisionValue.Double(m.OccupiedGridRatio);
+        outputs["maxEmptyGridRatio"] = VisionValue.Double(m.MaxEmptyGridRatio);
+        outputs["extrapolationDistance"] = VisionValue.Double(m.ExtrapolationDistance);
+        outputs["forwardReprojRms"] = VisionValue.Double(m.ForwardReprojRms);
+        outputs["forwardMaxError"] = VisionValue.Double(m.ForwardMaxError);
+        outputs["backwardReprojRms"] = VisionValue.Double(m.BackwardReprojRms);
+        outputs["backwardMaxError"] = VisionValue.Double(m.BackwardMaxError);
+        outputs["symmetricTransferRms"] = VisionValue.Double(m.SymmetricTransferRms);
+        outputs["symmetricTransferMaxError"] = VisionValue.Double(m.SymmetricTransferMaxError);
+        outputs["maxLocalError"] = VisionValue.Double(m.MaxLocalError);
+        outputs["verifiedRegionRatio"] = VisionValue.Double(m.VerifiedRegionRatio);
+        outputs["interpolationRegionRatio"] = VisionValue.Double(m.InterpolationRegionRatio);
+        outputs["extrapolationRegionRatio"] = VisionValue.Double(m.ExtrapolationRegionRatio);
+        outputs["highRiskRegionRatio"] = VisionValue.Double(m.HighRiskRegionRatio);
+        outputs["riskMapJson"] = VisionValue.String(m.RiskMapJson);
+        outputs["queryPointsInVerifiedRegion"] = VisionValue.Boolean(m.QueryPointsInVerifiedRegion);
+        outputs["queryPointsRiskJson"] = VisionValue.String(m.QueryPointsRiskJson);
         outputs["method"] = VisionValue.String(m.Method);
         outputs["normalizedDlt"] = VisionValue.Boolean(m.NormalizedDlt);
     }
@@ -594,6 +683,20 @@ public sealed partial class HomographyRegistrationNode : IVisionNodeExecutor
         summary["homographyStdJson"] = m.HomographyStdJson;
         summary["cornerUncertaintyJson"] = m.CornerUncertaintyJson;
         summary["uncertaintyJson"] = m.UncertaintyJson;
+        summary["sourceInlierHullCoverage"] = Math.Round(m.SourceInlierHullCoverage, 6);
+        summary["targetInlierHullCoverage"] = Math.Round(m.TargetInlierHullCoverage, 6);
+        summary["occupiedGridRatio"] = Math.Round(m.OccupiedGridRatio, 6);
+        summary["maxEmptyGridRatio"] = Math.Round(m.MaxEmptyGridRatio, 6);
+        summary["extrapolationDistance"] = Math.Round(m.ExtrapolationDistance, 4);
+        summary["forwardReprojRms"] = Math.Round(m.ForwardReprojRms, 5);
+        summary["backwardReprojRms"] = Math.Round(m.BackwardReprojRms, 5);
+        summary["symmetricTransferRms"] = Math.Round(m.SymmetricTransferRms, 5);
+        summary["maxLocalError"] = Math.Round(m.MaxLocalError, 5);
+        summary["verifiedRegionRatio"] = Math.Round(m.VerifiedRegionRatio, 6);
+        summary["interpolationRegionRatio"] = Math.Round(m.InterpolationRegionRatio, 6);
+        summary["extrapolationRegionRatio"] = Math.Round(m.ExtrapolationRegionRatio, 6);
+        summary["highRiskRegionRatio"] = Math.Round(m.HighRiskRegionRatio, 6);
+        summary["queryPointsInVerifiedRegion"] = m.QueryPointsInVerifiedRegion;
         summary["algorithmBackend"] = "opencv";
     }
 
@@ -622,6 +725,18 @@ public sealed partial class HomographyRegistrationNode : IVisionNodeExecutor
             ("maxCornerUncertaintyPx", m.MaxCornerUncertaintyPx), ("reprojStdPx", m.ReprojStdPx),
             ("homographyStdJson", m.HomographyStdJson), ("cornerUncertaintyJson", m.CornerUncertaintyJson),
             ("uncertaintyJson", m.UncertaintyJson),
+            ("sourceInlierHullCoverage", m.SourceInlierHullCoverage),
+            ("targetInlierHullCoverage", m.TargetInlierHullCoverage),
+            ("occupiedGridRatio", m.OccupiedGridRatio),
+            ("maxEmptyGridRatio", m.MaxEmptyGridRatio),
+            ("extrapolationDistance", m.ExtrapolationDistance),
+            ("forwardReprojRms", m.ForwardReprojRms),
+            ("backwardReprojRms", m.BackwardReprojRms),
+            ("symmetricTransferRms", m.SymmetricTransferRms),
+            ("maxLocalError", m.MaxLocalError),
+            ("verifiedRegionRatio", m.VerifiedRegionRatio),
+            ("highRiskRegionRatio", m.HighRiskRegionRatio),
+            ("queryPointsInVerifiedRegion", m.QueryPointsInVerifiedRegion),
             ("warpImage", warpImage), ("robotUse", robotUse), ("planarityConfirmed", planarityConfirmed),
             ("robotSafe", found && planarityConfirmed),
             ("planarityWarning", planarityConfirmed ? null : "2D correspondences cannot prove a single depth plane; do not use as a robot grasp transform"),

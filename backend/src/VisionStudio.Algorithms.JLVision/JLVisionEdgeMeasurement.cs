@@ -5,11 +5,13 @@ namespace VisionStudio.Algorithms;
 
 internal static class JLVisionEdgeMeasurement
 {
-    internal readonly record struct Edge(bool Found, double Position, double Strength, double Error, int Count, string Reason);
+    internal readonly record struct Edge(bool Found, double Position, double Strength, double Error, int Count, string Reason, string Model = "none");
     private const int MinimumNativeSegmentLength = 8;
 
     public static Edge Find(double[] profile, double spacing, string polarity, double threshold, string direction, string refine,
-        double sigma, CancellationToken cancellationToken = default, List<CaliperEdgeCandidate>? diagnosticCandidates = null)
+        double sigma, CancellationToken cancellationToken = default, List<CaliperEdgeCandidate>? diagnosticCandidates = null,
+        double? centerPosition = null, double? expectedPosition = null, IReadOnlyList<double>? historicalPositions = null,
+        double? continuityHint = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var candidates = new List<(double Position, double Amplitude)>();
@@ -78,16 +80,76 @@ internal static class JLVisionEdgeMeasurement
         }
         if (candidates.Count == 0)
             return new(false, 0, 0, 0, valid, hasMeasurableSegment ? "no-edge-above-threshold" : "profile-has-insufficient-contiguous-samples");
-        var edge = direction.ToLowerInvariant() switch
-        { "firstfromstart" => candidates.MinBy(x => x.Position), "firstfromend" => candidates.MaxBy(x => x.Position), _ => candidates.MaxBy(x => x.Amplitude) };
-        var position = refine switch
-        {
-            "none" => Math.Round(edge.Position - .5) + .5,
-            "esf" => CaliperAdvancedMath.RefineEsf(profile, edge.Position),
-            _ => edge.Position
-        };
+        var edge = SelectCandidate(candidates, spacing, profile.Length, direction, centerPosition, expectedPosition,
+            historicalPositions, continuityHint);
+        var refineMode = (refine ?? string.Empty).Trim().ToLowerInvariant();
+        var positionIndex = edge.Position;
+        var modelUsed = refineMode is "none" or "parabolic" ? refineMode : "parabolic";
         var error = PeakResidual(profile, edge.Position);
-        return new(true, position * spacing, edge.Amplitude, error, valid, "ok");
+        var strength = edge.Amplitude;
+        if (refineMode == "none")
+        {
+            positionIndex = Math.Round(edge.Position - .5) + .5;
+        }
+        else if (refineMode == "parabolic")
+        {
+            // Legacy mode: keep the native JLVision position unchanged (old behaviour).
+            positionIndex = edge.Position;
+        }
+        else if (Caliper3Models.IsManagedModel(refineMode) || refineMode is "esf" or "erf")
+        {
+            var fit = Caliper3Models.RefineIndex(refineMode, profile, edge.Position, cancellationToken);
+            if (fit.Success)
+            {
+                positionIndex = fit.Position;
+                modelUsed = fit.Model;
+                if (double.IsFinite(fit.Strength) && fit.Strength > 0) strength = Math.Max(edge.Amplitude, fit.Strength);
+            }
+            else if (refineMode is "esf" or "erf")
+            {
+                positionIndex = CaliperAdvancedMath.RefineEsf(profile, edge.Position);
+                modelUsed = "esf";
+            }
+            else
+            {
+                modelUsed = $"{refineMode}-fallback";
+            }
+        }
+        else
+        {
+            modelUsed = refineMode;
+        }
+        // Preserve the historical PeakResidual semantics for fitError (it is -1 near boundaries,
+        // which the node surfaces as an omitted endpoint fit error).
+        error = PeakResidual(profile, edge.Position);
+        return new(true, positionIndex * spacing, strength, error, valid, "ok", modelUsed);
+    }
+
+    private static (double Position, double Amplitude) SelectCandidate(List<(double Position, double Amplitude)> candidates,
+        double spacing, int profileLength, string direction, double? centerPosition, double? expectedPosition,
+        IReadOnlyList<double>? historicalPositions, double? continuityHint)
+    {
+        var mode = (direction ?? string.Empty).Trim().ToLowerInvariant();
+        double DistanceToCenter((double Position, double Amplitude) c) =>
+            Math.Abs(c.Position * spacing - (centerPosition ?? (profileLength - 1) * spacing / 2.0));
+        double DistanceToExpected((double Position, double Amplitude) c) =>
+            Math.Abs(c.Position * spacing - expectedPosition!.Value);
+        double DistanceToHistorical((double Position, double Amplitude) c) =>
+            historicalPositions!.Min(h => Math.Abs(c.Position * spacing - h));
+        return mode switch
+        {
+            "firstfromstart" => candidates.MinBy(x => x.Position),
+            "firstfromend" => candidates.MaxBy(x => x.Position),
+            "closestcenter" or "center" => candidates.MinBy(DistanceToCenter),
+            "nearesttheory" or "theoretical" or "expected" => expectedPosition.HasValue ? candidates.MinBy(DistanceToExpected) : candidates.MaxBy(x => x.Amplitude),
+            "continuity" => continuityHint.HasValue
+                ? candidates.MinBy(c => Math.Abs(c.Position * spacing - continuityHint.Value))
+                : expectedPosition.HasValue ? candidates.MinBy(DistanceToExpected) : candidates.MaxBy(x => x.Amplitude),
+            "historical" => historicalPositions is { Count: > 0 }
+                ? candidates.MinBy(DistanceToHistorical)
+                : expectedPosition.HasValue ? candidates.MinBy(DistanceToExpected) : candidates.MaxBy(x => x.Amplitude),
+            _ => candidates.MaxBy(x => x.Amplitude)
+        };
     }
 
     private static void AddShortProfileCandidates(double[] profile, int start, int length, string polarity, double threshold,

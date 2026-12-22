@@ -47,6 +47,7 @@ public static partial class ScratchDetection
             ? BuildSkeletonPaths(skeletonPixels, skeleton, labels, label, width, height, options, token)
             : [];
         if (paths.Count == 0) paths = [BuildFallbackPath(componentPixels, width)];
+        var branchCount = CountSkeletonBranches(skeletonPixels, skeleton, labels, label, width, height);
 
         var polarity = darkCount >= brightCount ? "dark" : "bright";
         var residual = polarity == "dark" ? darkResidual : brightResidual;
@@ -58,6 +59,8 @@ public static partial class ScratchDetection
             if (path.Count < 2 || PolylineLength(path) < 0.5) continue;
             var measurement = MeasurePath(path, residual, response, width, height, options, token);
             if (measurement is null) continue;
+            measurement.BranchCount = branchCount;
+            measurement.StepEdgeRatio = MeasureStepEdgeRatio(measurement.Centerline, originalPixels, width, height, measurement.MeanWidth);
             measurement.Area = totalLength > 1e-9 ? Math.Max(1, area * measurement.Length / totalLength) : area;
             // 线性度使用等效直径归一化，避免滞后阈值掩膜宽度大于半高宽时误伤细划痕。
             var equivalentDiameter = 2 * Math.Sqrt(measurement.Area / Math.PI);
@@ -88,6 +91,65 @@ public static partial class ScratchDetection
             measurements.Add(measurement);
         }
         output.AddRange(measurements);
+    }
+
+    private static int CountSkeletonBranches(List<(int X, int Y)> skeletonPixels, byte[] skeleton,
+        int[] labels, int label, int width, int height)
+    {
+        if (skeletonPixels.Count < 3) return 0;
+        var branches = 0;
+        foreach (var (x, y) in skeletonPixels)
+        {
+            var degree = 0;
+            foreach (var neighbor in SkeletonNeighbors(skeleton, width, height, x, y))
+            {
+                if (labels[neighbor.Y * width + neighbor.X] == label) degree++;
+            }
+            if (degree > 2) branches++;
+        }
+        return branches;
+    }
+
+    private static double MeasureStepEdgeRatio(IReadOnlyList<Point> centerline, byte[] originalPixels,
+        int width, int height, double meanWidth)
+    {
+        if (centerline.Count < 2) return 0d;
+        var offset = Math.Clamp(meanWidth * 0.75 + 2.0, 2.0, 16.0);
+        double sideDiffSum = 0d, ridgeHeightSum = 0d;
+        var count = 0;
+        var stride = Math.Max(1, centerline.Count / 32);
+        for (var i = 0; i < centerline.Count; i += stride)
+        {
+            var p0 = centerline[Math.Max(0, i - 1)];
+            var p1 = centerline[Math.Min(centerline.Count - 1, i + 1)];
+            var tx = p1.X - p0.X;
+            var ty = p1.Y - p0.Y;
+            var len = Math.Sqrt(tx * tx + ty * ty);
+            if (len < 1e-6) continue;
+            var nx = -ty / len;
+            var ny = tx / len;
+            var cx = centerline[i].X;
+            var cy = centerline[i].Y;
+            var lx = (int)Math.Round(cx + nx * offset);
+            var ly = (int)Math.Round(cy + ny * offset);
+            var rx = (int)Math.Round(cx - nx * offset);
+            var ry = (int)Math.Round(cy - ny * offset);
+            var mx = (int)Math.Round(cx);
+            var my = (int)Math.Round(cy);
+            if ((uint)lx >= (uint)width || (uint)ly >= (uint)height ||
+                (uint)rx >= (uint)width || (uint)ry >= (uint)height ||
+                (uint)mx >= (uint)width || (uint)my >= (uint)height)
+                continue;
+
+            double left = originalPixels[ly * width + lx];
+            double right = originalPixels[ry * width + rx];
+            double center = originalPixels[my * width + mx];
+            sideDiffSum += Math.Abs(left - right);
+            ridgeHeightSum += Math.Abs(center - 0.5 * (left + right));
+            count++;
+        }
+        if (count == 0) return 0d;
+        return (sideDiffSum / count) / Math.Max(1.0, ridgeHeightSum / count);
     }
 
     private static List<List<(double X, double Y)>> BuildSkeletonPaths(List<(int X, int Y)> pixels, byte[] skeleton,

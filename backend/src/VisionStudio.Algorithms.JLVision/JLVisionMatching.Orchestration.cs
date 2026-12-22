@@ -56,7 +56,7 @@ internal static partial class JLVisionMatching
         }
         var searchOffsetX = 0;
         var searchOffsetY = 0;
-        var searchMatchLimit = p.Maximum;
+        var searchMatchLimit = Math.Max(2, p.Maximum);
         if (shape && hasSavedModel) searchMatchLimit = Math.Min(1000, Math.Max(searchMatchLimit, p.Maximum * 4));
         JlImage? searchScene = null;
         JlImage? ignoreReducedScene = null;
@@ -294,7 +294,7 @@ internal static partial class JLVisionMatching
                     {
                         using var levels = new JlTuple(p.ShapePyramidLevels);
                         using var delta = new JlTuple(p.Step); using var optimize = new JlTuple("auto"); using var contrast = new JlTuple("auto"); using var minimum = new JlTuple(p.MinContrast);
-                        var metric = p.PolarityMode == "bidirectional" ? "ignore_global_polarity" : "use_polarity";
+                        var metric = ShapePolarityMetric(p.PolarityMode);
                         if (p.AnisotropicScale)
                         {
                             using var scaleDelta = new JlTuple(p.ScaleStep);

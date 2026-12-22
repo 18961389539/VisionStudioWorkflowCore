@@ -29,6 +29,12 @@ public sealed class RunTraceEntity
     public string? WorkflowJson { get; set; }
     public string OverlaysJson { get; set; } = "[]";
     public string? ErrorCode { get; set; }
+    public string? InitialDisposition { get; set; }
+    public string? ReviewedDisposition { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
+    public string? ReviewedBy { get; set; }
+    public string? ReviewNote { get; set; }
+    public string ReviewHistoryJson { get; set; } = "[]";
 }
 
 public sealed class RunNodeObservationEntity

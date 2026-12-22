@@ -248,7 +248,12 @@ internal sealed partial class ProductionStationRuntime
                 break;
             }
 
-            var disposition = result.Success ? (result.QualityDisposition ?? "OK") : "ERROR";
+            var qualityDisposition = VisionStudio.Abstractions.QualityDispositions.Resolve(
+                result.Success,
+                result.QualityDisposition,
+                result.ErrorCode,
+                string.Equals(result.DebugState, "Cancelled", StringComparison.OrdinalIgnoreCase));
+            var disposition = VisionStudio.Abstractions.QualityDispositions.ToWireString(qualityDisposition);
             cycleActivity?.SetTag("production.disposition", disposition);
             cycleActivity?.SetTag("production.success", result.Success);
             cycleActivity?.SetTag("production.duration_ms", result.TotalDurationMs);
@@ -269,7 +274,18 @@ internal sealed partial class ProductionStationRuntime
             var cycleId = $"{_stationId}:{sessionId}:{cycleSequence}";
             var captureId = $"{cycleId}:capture";
             var productSn = ProductionResultFacts.ProductSn(result);
-            NotifyCycleCompleted(locked, result, disposition, sessionId, cycleId, captureId, productSn);
+            var (cameraSerial, hardwareFrameId, captureTimestamp) = ProductionResultFacts.CameraProvenance(result);
+            var traceLink = new VisionStudio.Engine.Device.ProductionCycleTraceLink(
+                PlcTriggerId: triggerEvent?.EventId,
+                CycleId: cycleId,
+                CameraSerialNumber: cameraSerial,
+                HardwareFrameId: hardwareFrameId,
+                CaptureTimestamp: captureTimestamp ?? result.StartedAt,
+                RunId: result.RunId,
+                ResultId: $"{cycleId}:result",
+                AckTimestamp: null,
+                ProductSn: productSn);
+            NotifyCycleCompleted(locked, result, disposition, sessionId, cycleId, captureId, productSn, traceLink);
 
             if (result.Success)
             {
@@ -278,13 +294,35 @@ internal sealed partial class ProductionStationRuntime
                 string? stopReason = null;
                 ProductionNgRecoveryRecord? recovery = null;
                 var completedAt = DateTimeOffset.UtcNow;
-                var isNg = string.Equals(disposition, "NG", StringComparison.OrdinalIgnoreCase);
+                var isNg = qualityDisposition == VisionStudio.Abstractions.QualityDisposition.Ng;
                 lock (_stateSync)
                 {
                     _consecutiveFailures = 0;
                     _recoveryAttempts = 0; // 故障事件结束：恢复预算随成功运行重置
-                    if (isNg) _ngCount++;
-                    else _okCount++;
+                    switch (qualityDisposition)
+                    {
+                        case VisionStudio.Abstractions.QualityDisposition.Ok:
+                            _okCount++;
+                            break;
+                        case VisionStudio.Abstractions.QualityDisposition.Ng:
+                            _ngCount++;
+                            break;
+                        case VisionStudio.Abstractions.QualityDisposition.Review:
+                            _reviewCount++;
+                            break;
+                        case VisionStudio.Abstractions.QualityDisposition.Skipped:
+                            _skippedCount++;
+                            break;
+                        case VisionStudio.Abstractions.QualityDisposition.Cancelled:
+                            _cancelledCount++;
+                            break;
+                        case VisionStudio.Abstractions.QualityDisposition.Error:
+                            _errorCount++;
+                            break;
+                        default:
+                            _unknownCount++;
+                            break;
+                    }
                     streakUpdate = _streak.OnSuccess(disposition, result.RunId, completedAt,
                         isNg ? ProductionResultFacts.DefectTypes(result) : null, config);
                     consecutiveNg = _streak.ConsecutiveNg;
@@ -353,7 +391,8 @@ internal sealed partial class ProductionStationRuntime
     /// </summary>
     private void NotifyCycleCompleted(
         PublishedJobSnapshot locked, WorkflowRunResult result, string disposition,
-        string? sessionId, string cycleId, string captureId, string? productSn)
+        string? sessionId, string cycleId, string captureId, string? productSn,
+        VisionStudio.Engine.Device.ProductionCycleTraceLink? traceLink = null)
     {
         var observer = _onCycleCompleted;
         if (observer is null) return;
@@ -372,7 +411,8 @@ internal sealed partial class ProductionStationRuntime
                 SessionId: sessionId,
                 CycleId: cycleId,
                 CaptureId: captureId,
-                ProductSn: productSn));
+                ProductSn: productSn,
+                TraceLink: traceLink));
         }
         catch (Exception ex)
         {

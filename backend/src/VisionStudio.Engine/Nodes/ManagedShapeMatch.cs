@@ -51,11 +51,13 @@ internal static class ManagedShapeMatch
 
         var polarityMode = JLVisionMatching.ResolveShapePolarityMode(node);
         var negativePolarity = polarityMode == "negative";
-        var ignorePolarity = polarityMode == "bidirectional";
+        var ignoreGlobalPolarity = polarityMode == "bidirectional";
+        var ignorePolarity = polarityMode == "local";
         var polarityModeLabel = polarityMode switch
         {
             "negative" => "negative_polarity",
             "bidirectional" => "ignore_polarity",
+            "local" => "ignore_local_polarity",
             _ => "use_polarity"
         };
         var model = negativePolarity
@@ -126,6 +128,7 @@ internal static class ManagedShapeMatch
             IgnorePolarity: ignorePolarity,
             PolarityCosine: polarityCosine,
             MinGradient: ignorePolarity ? 0 : minContrast,
+            IgnoreGlobalPolarity: ignoreGlobalPolarity,
             ClutterEnabled: clutterEnabled,
             MaxClutterScore: maxClutterScore,
             ScoreUsingClutter: scoreUsingClutter,

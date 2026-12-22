@@ -233,6 +233,7 @@ internal sealed partial class InspectionRun
             MinSpurLengthPx = Num("minSpurLengthPx", 3),
             TextureDirectionDeg = Num("textureDirectionDeg", -1),
             TextureDirectionToleranceDeg = Num("textureDirectionToleranceDeg", 10),
+            MaxStepEdgeRatio = Num("maxStepEdgeRatio", 0),
             MaxDefects = (int)Math.Round(Num("maxDefects", 1000))
         };
 
@@ -240,8 +241,16 @@ internal sealed partial class InspectionRun
         gray.GetArray(out byte[] pixels);
         var criticalMask = ReadRegionMask("region", width, height);
         var excludedMask = ReadRegionMask("excludeRegion", width, height);
+        byte[]? referencePixels = null;
+        if (context.TryGetValue("referenceImage", out var refVal) && refVal.Value is VisionImage refImg)
+        {
+            using var refGray = ToGray8(refImg.Mat);
+            if (refGray.Width != width || refGray.Height != height)
+                throw new ArgumentException($"referenceImage dimensions ({refGray.Width}x{refGray.Height}) must match image ({width}x{height}).");
+            refGray.GetArray(out referencePixels);
+        }
 
-        var result = ScratchDetection.Detect(pixels, width, height, options, criticalMask, excludedMask, token);
+        var result = ScratchDetection.Detect(pixels, width, height, options, criticalMask, excludedMask, referencePixels, token);
         var accepted = result.Accepted;
 
         // 二值掩膜：按中心线和测量宽度重绘，兼容历史 image 输出语义。
@@ -284,6 +293,9 @@ internal sealed partial class InspectionRun
             ["stain"] = result.AllCandidates.Count(item => item.Classification == "stain"),
             ["edgeArtifact"] = result.AllCandidates.Count(item => item.Classification == "edgeArtifact"),
             ["reflection"] = result.AllCandidates.Count(item => item.Classification == "reflection"),
+            ["seam"] = result.AllCandidates.Count(item => item.Classification == "seam"),
+            ["fingerprint"] = result.AllCandidates.Count(item => item.Classification == "fingerprint"),
+            ["characterEdge"] = result.AllCandidates.Count(item => item.Classification == "characterEdge"),
             ["crack"] = result.AllCandidates.Count(item => item.Classification == "crack"),
             ["edgeNoise"] = result.AllCandidates.Count(item => item.Classification == "edgeNoise" || item.Classification == "edgeArtifact"),
             ["unknown"] = result.AllCandidates.Count(item => item.Classification == "unknown")
@@ -335,9 +347,13 @@ internal sealed partial class InspectionRun
         output["totalArea"] = VisionValue.Double(totalArea);
         output["maxSeverity"] = VisionValue.String(maxSeverity);
         output["verdict"] = VisionValue.String(result.Verdict);
+        var scratchScore = accepted.Count == 0 ? 0d : accepted.Max(item => item.ScratchScore);
+        var totalBranches = accepted.Sum(item => item.BranchCount);
         output["continuity"] = VisionValue.Double(Math.Round(meanContinuity, 4));
         output["localContrastScore"] = VisionValue.Double(Math.Round(meanContrastScore, 4));
         output["maxContrastScore"] = VisionValue.Double(Math.Round(maxContrastScore, 4));
+        output["scratchScore"] = VisionValue.Double(Math.Round(scratchScore, 4));
+        output["branchCount"] = VisionValue.Integer(totalBranches);
         output["skeletonImage"] = VisionValue.Image(VisionImage.Own(skeleton.Clone()));
         output["scratchCount"] = VisionValue.Integer(classificationCounts.GetValueOrDefault("scratch"));
         output["crackCount"] = VisionValue.Integer(classificationCounts.GetValueOrDefault("crack"));
@@ -354,6 +370,8 @@ internal sealed partial class InspectionRun
         summaryExtra["verdict"] = result.Verdict;
         summaryExtra["continuity"] = Math.Round(meanContinuity, 4);
         summaryExtra["localContrastScore"] = Math.Round(meanContrastScore, 4);
+        summaryExtra["scratchScore"] = Math.Round(scratchScore, 4);
+        summaryExtra["branchCount"] = totalBranches;
         summaryExtra["classificationCounts"] = classificationCounts;
         summaryExtra["saturatedPixelRatio"] = Math.Round(result.SaturatedPixelRatio, 6);
         summaryExtra["bridgedGapCount"] = result.BridgedGapCount;
@@ -381,6 +399,37 @@ internal sealed partial class InspectionRun
             }
         }
         return mask;
+    }
+
+    private static Mat ToGray8(Mat mat)
+    {
+        var gray = new Mat();
+        try
+        {
+            if (mat.Channels() == 1)
+            {
+                if (mat.Depth() == MatType.CV_8U) mat.CopyTo(gray);
+                else mat.ConvertTo(gray, MatType.CV_8U, mat.Depth() == MatType.CV_16U ? 1.0 / 257.0 : 255.0);
+            }
+            else if (mat.Channels() == 3)
+            {
+                using var bgr = mat.Depth() == MatType.CV_8U ? mat.Clone() : new Mat();
+                if (mat.Depth() != MatType.CV_8U) mat.ConvertTo(bgr, MatType.CV_8U, mat.Depth() == MatType.CV_16U ? 1.0 / 257.0 : 255.0);
+                Cv2.CvtColor(bgr, gray, ColorConversionCodes.BGR2GRAY);
+            }
+            else if (mat.Channels() == 4)
+            {
+                using var bgra = mat.Depth() == MatType.CV_8U ? mat.Clone() : new Mat();
+                if (mat.Depth() != MatType.CV_8U) mat.ConvertTo(bgra, MatType.CV_8U, mat.Depth() == MatType.CV_16U ? 1.0 / 257.0 : 255.0);
+                Cv2.CvtColor(bgra, gray, ColorConversionCodes.BGRA2GRAY);
+            }
+            else
+            {
+                throw new InvalidOperationException("referenceImage must have 1, 3, or 4 channels.");
+            }
+            return gray;
+        }
+        catch { gray.Dispose(); throw; }
     }
 
     private static Mat BuildScratchOverlay(Mat gray, IReadOnlyList<ScratchDetection.Measurement> accepted)
@@ -456,10 +505,15 @@ internal sealed partial class InspectionRun
             area = Math.Round(item.Area, 2),
             depthProxy = Math.Round(item.DepthProxy, 3),
             depthProxyKind = "gray-contrast-proxy-not-physical-depth",
+            orientation = Math.Round(item.OrientationDeg, 2),
             orientationDeg = Math.Round(item.OrientationDeg, 2),
             orientationSpreadDeg = Math.Round(item.OrientationSpreadDeg, 2),
             directionConfidence = Math.Round(item.DirectionConfidence, 4),
             contrast = Math.Round(item.Contrast, 3),
+            continuity = Math.Round(item.Continuity, 4),
+            branchCount = item.BranchCount,
+            stepEdgeRatio = Math.Round(item.StepEdgeRatio, 4),
+            scratchScore = Math.Round(item.ScratchScore, 4),
             severity = item.Severity,
             severityScore = Math.Round(item.SeverityScore, 4),
             confidence = Math.Round(item.Confidence, 4),
@@ -468,6 +522,7 @@ internal sealed partial class InspectionRun
             linearity = Math.Round(item.Linearity, 4),
             fillRatio = Math.Round(item.FillRatio, 4),
             widthStability = Math.Round(item.WidthStability, 4),
+            curvature = Math.Round(item.Curvature, 4),
             curvatureDegPerPx = Math.Round(item.Curvature, 4),
             inCriticalRegion = item.InCriticalRegion,
             sourceRegion = item.SourceRegion,

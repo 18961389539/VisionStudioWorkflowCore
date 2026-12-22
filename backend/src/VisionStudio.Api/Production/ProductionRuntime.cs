@@ -61,7 +61,11 @@ internal sealed partial class ProductionStationRuntime
     private long _cycleCount;
     private long _okCount;
     private long _ngCount;
+    private long _reviewCount;
     private long _errorCount;
+    private long _unknownCount;
+    private long _skippedCount;
+    private long _cancelledCount;
     private int _consecutiveFailures;
     private long _watchdogTrips;
     private double _lastDurationMs;
@@ -123,6 +127,9 @@ internal sealed partial class ProductionStationRuntime
             lock (_stateSync)
             {
                 var streak = _streak.Snapshot();
+                var qualityMetrics = VisionStudio.Abstractions.QualityDispositions.ComputeMetrics(
+                    new VisionStudio.Abstractions.QualityDispositionCounts(
+                        _okCount, _ngCount, _reviewCount, _errorCount, _unknownCount, _skippedCount, _cancelledCount));
                 return new ProductionRuntimeStatus(
                     _state,
                     _lockedSnapshot?.JobId ?? _config.JobId,
@@ -160,7 +167,16 @@ internal sealed partial class ProductionStationRuntime
                     streak.ConsecutiveNgStopReason,
                     streak.ConsecutiveDefects,
                     streak.LastNgRecovery,
-                    _sessionId);
+                    _sessionId,
+                    _reviewCount,
+                    _unknownCount,
+                    _skippedCount,
+                    _cancelledCount,
+                    qualityMetrics,
+                    streak.ConsecutiveSameDefectCount,
+                    streak.DefectCountInCurrentNgStreak,
+                    streak.DefectCountInLast100Cycles,
+                    streak.DefectCountInLast10Minutes);
             }
         }
     }
@@ -296,7 +312,7 @@ internal sealed partial class ProductionStationRuntime
                 _startedAt = DateTimeOffset.UtcNow;
                 _lastCycleAt = null;
                 _currentRunId = null;
-                _cycleCount = _okCount = _ngCount = _errorCount = _watchdogTrips = 0;
+                _cycleCount = _okCount = _ngCount = _reviewCount = _errorCount = _unknownCount = _skippedCount = _cancelledCount = _watchdogTrips = 0;
                 _consecutiveFailures = 0;
                 _recoveryAttempts = 0;
                 // 新生产会话：连续计数与缺陷统计清零，SessionId 让重复启动前的内存结果自动失效。

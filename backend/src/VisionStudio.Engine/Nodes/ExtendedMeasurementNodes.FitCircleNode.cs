@@ -4,7 +4,7 @@ using VisionStudio.Abstractions;
 
 namespace VisionStudio.Engine.Nodes;
 
-public sealed class FitCircleNode : IVisionNodeExecutor
+public sealed partial class FitCircleNode : IVisionNodeExecutor
 {
     public string Type => "measure.fitCircle";
 
@@ -95,6 +95,29 @@ public sealed class FitCircleNode : IVisionNodeExecutor
         if (maxEvidencePoints is < 1 or > 20000)
             throw new InvalidOperationException("measure.fitCircle maxEvidencePoints must be within 1..20000.");
 
+        // 6.1 small-arc priors, policy and covariance-derived uncertainty gates.
+        var expectedRadius = node.GetDouble("expectedRadius", 0);
+        if (!double.IsFinite(expectedRadius) || expectedRadius is < 0 or > 1_000_000_000)
+            throw new InvalidOperationException("measure.fitCircle expectedRadius must be finite and within 0..1000000000 (0 disables).");
+        var radiusPriorTolerance = node.GetDouble("radiusPriorTolerance", 0);
+        if (!double.IsFinite(radiusPriorTolerance) || radiusPriorTolerance is < 0 or > 1_000_000_000)
+            throw new InvalidOperationException("measure.fitCircle radiusPriorTolerance must be finite and >= 0.");
+        if (radiusPriorTolerance > 0 && expectedRadius <= 0)
+            throw new InvalidOperationException("measure.fitCircle radiusPriorTolerance requires expectedRadius > 0.");
+        var expectedCenter = ResolveExpectedCenter(context, node);
+        var centerPriorTolerance = node.GetDouble("centerPriorTolerance", 0);
+        if (!double.IsFinite(centerPriorTolerance) || centerPriorTolerance is < 0 or > 1_000_000_000)
+            throw new InvalidOperationException("measure.fitCircle centerPriorTolerance must be finite and >= 0.");
+        if (centerPriorTolerance > 0 && expectedCenter is null)
+            throw new InvalidOperationException("measure.fitCircle centerPriorTolerance requires expectedCenter (port or parameter).");
+        var smallArcPolicy = NormalizeSmallArcPolicy(node.GetString("smallArcPolicy", "auto"));
+        var maxRadiusUncertainty = node.GetDouble("maxRadiusUncertainty", 0);
+        if (!double.IsFinite(maxRadiusUncertainty) || maxRadiusUncertainty is < 0 or > 1_000_000_000)
+            throw new InvalidOperationException("measure.fitCircle maxRadiusUncertainty must be finite and >= 0 (0 disables).");
+        var maxCenterUncertainty = node.GetDouble("maxCenterUncertainty", 0);
+        if (!double.IsFinite(maxCenterUncertainty) || maxCenterUncertainty is < 0 or > 1_000_000_000)
+            throw new InvalidOperationException("measure.fitCircle maxCenterUncertainty must be finite and >= 0 (0 disables).");
+
         // 可选 PointList 端口突破 point1..12 上限；与单点端口同时连接时拒绝，避免隐式合并出不可追溯的点序。
         var hasPointList = context.TryGetValue("points", out var pointListValue);
         var hasIndividualPoints = context.Inputs.Keys.Any(name =>
@@ -149,11 +172,80 @@ public sealed class FitCircleNode : IVisionNodeExecutor
             KeepBestConsensus = keepBestConsensus,
             AllowMultipleRuns = allowMultipleRuns,
             MaxCircles = maxCircles,
-            CircleSelection = selectionInput
+            CircleSelection = selectionInput,
+            ExpectedRadius = expectedRadius > 0 ? expectedRadius : null,
+            RadiusPriorTolerance = radiusPriorTolerance,
+            ExpectedCenter = expectedCenter,
+            CenterPriorTolerance = centerPriorTolerance
         }, cancellationToken);
         var circle = result.Circle;
         if (!double.IsFinite(result.RmsError) || !double.IsFinite(result.MaxError) || !double.IsFinite(circle.Radius) || circle.Radius <= 0)
             throw new InvalidOperationException("measure.fitCircle produced a non-finite or non-positive circle.");
+        CircleFitting.CircleFitResult? unconstrainedFit = null;
+        if (expectedRadius > 0 || expectedCenter is not null)
+        {
+            try
+            {
+                unconstrainedFit = CircleFitting.Fit(fitPoints, new CircleFitting.CircleFitOptions
+                {
+                    FitMethod = fitMethodKey,
+                    OutlierMethod = outlierMethod,
+                    OutlierThreshold = outlierThreshold,
+                    MaxIterations = maxIterations,
+                    MinInlierCount = minInlierCount,
+                    SeedInlierThresholdPx = seedTolerance,
+                    SeedAttempts = seedAttemptsParameter,
+                    KeepBestConsensus = keepBestConsensus,
+                    AllowMultipleRuns = allowMultipleRuns,
+                    MaxCircles = maxCircles,
+                    CircleSelection = selectionInput
+                }, cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                unconstrainedFit = null;
+            }
+        }
+
+        var ellipse = CircleFitting.ComputeConfidenceEllipse(result.CenterCovarianceXX, result.CenterCovarianceXY,
+            result.CenterCovarianceYY, ConfidenceEllipseLevel);
+        var centerUncertainty = Math.Sqrt(Math.Max(0, result.CenterCovarianceXX) + Math.Max(0, result.CenterCovarianceYY));
+        var radiusUncertainty = result.RadiusStdDev;
+        var radiusPriorApplied = expectedRadius > 0;
+        var centerPriorApplied = expectedCenter is not null;
+        var priorApplied = radiusPriorApplied || centerPriorApplied;
+        var effectiveRadiusPriorTolerance = radiusPriorApplied
+            ? radiusPriorTolerance > 0 ? radiusPriorTolerance : Math.Max(1e-6, expectedRadius * 0.01) : 0d;
+        var effectiveCenterPriorTolerance = centerPriorApplied
+            ? centerPriorTolerance > 0 ? centerPriorTolerance : Math.Max(1e-6, Math.Max(1, expectedRadius > 0 ? expectedRadius : circle.Radius) * 0.01) : 0d;
+        var radiusPriorDeviation = radiusPriorApplied ? circle.Radius - expectedRadius : 0d;
+        var centerPriorDeviation = expectedCenter is { } expectedCenterValue
+            ? Math.Sqrt((circle.X - expectedCenterValue.X) * (circle.X - expectedCenterValue.X)
+                + (circle.Y - expectedCenterValue.Y) * (circle.Y - expectedCenterValue.Y)) : 0d;
+        var radiusPriorPassed = !radiusPriorApplied || Math.Abs(radiusPriorDeviation) <= effectiveRadiusPriorTolerance + 1e-9;
+        var centerPriorPassed = !centerPriorApplied || centerPriorDeviation <= effectiveCenterPriorTolerance + 1e-9;
+        var validPrior = priorApplied && radiusPriorPassed && centerPriorPassed;
+        var unconstrainedRms = unconstrainedFit?.RmsError;
+        var priorConflictTolerance = Math.Max(1e-6, 0.5 * Math.Max(effectiveRadiusPriorTolerance, effectiveCenterPriorTolerance));
+        var priorConflictsWithData = unconstrainedRms is { } freeRms && priorApplied
+            && result.RmsError > freeRms + priorConflictTolerance
+            && result.RmsError > 2.0 * freeRms + 1e-12;
+        if (priorConflictsWithData) validPrior = false;
+        var arcRiskLevel = ArcRiskLevel(result.AngleCoverageDeg);
+        string? smallArcViolation = smallArcPolicy switch
+        {
+            "auto" => arcRiskLevel == "highRisk" && !validPrior ? "small-arc-high-risk" : null,
+            "requirePrior" => result.AngleCoverageDeg < 90 && !validPrior ? "small-arc-prior-required" : null,
+            "reject" => result.AngleCoverageDeg < 45 ? "small-arc-high-risk" : null,
+            "strict" => result.AngleCoverageDeg < 45
+                ? validPrior ? null : "small-arc-high-risk"
+                : result.AngleCoverageDeg < 90 && !validPrior ? "small-arc-prior-required" : null,
+            _ => null
+        };
+        var smallArcWarnings = new List<string>();
+        if (arcRiskLevel == "priorRecommended" && !validPrior) smallArcWarnings.Add("small-arc-prior-recommended");
+        if (arcRiskLevel == "highRisk" && smallArcPolicy == "warn" && !validPrior) smallArcWarnings.Add("small-arc-high-risk");
+        if (validPrior && arcRiskLevel is "highRisk" or "priorRecommended") smallArcWarnings.Add("small-arc-prior-constrained");
 
         var violations = new List<string>();
         if (minInlierCount > 0 && result.InlierCount < minInlierCount) violations.Add("insufficient-inliers");
@@ -167,10 +259,23 @@ public sealed class FitCircleNode : IVisionNodeExecutor
         if (maxAngularGapDegLimit > 0 && result.MaxAngularGapDeg > maxAngularGapDegLimit + 1e-9) violations.Add("angular-gap-exceeded");
         if (maxCenterShift > 0 && result.CenterShift > maxCenterShift + 1e-9) violations.Add("center-shift-exceeded");
         if (maxConditionNumber > 0 && result.ConditionNumber > maxConditionNumber + 1e-9) violations.Add("condition-number-exceeded");
+        if (priorConflictsWithData)
+        {
+            if (radiusPriorApplied) violations.Add("radius-prior-exceeded");
+            else if (centerPriorApplied) violations.Add("center-prior-exceeded");
+        }
+        if (radiusPriorApplied && !radiusPriorPassed && !violations.Contains("radius-prior-exceeded")) violations.Add("radius-prior-exceeded");
+        if (centerPriorApplied && !centerPriorPassed && !violations.Contains("center-prior-exceeded")) violations.Add("center-prior-exceeded");
+        if (maxRadiusUncertainty > 0 && radiusUncertainty > maxRadiusUncertainty + 1e-12) violations.Add("radius-uncertainty-exceeded");
+        if (maxCenterUncertainty > 0 && centerUncertainty > maxCenterUncertainty + 1e-12) violations.Add("center-uncertainty-exceeded");
+        if (smallArcViolation is not null) violations.Add(smallArcViolation);
+        var smallArcAccepted = smallArcViolation is null;
 
         var gatesEnabled = maxRms > 0 || minInlierCount > 0 || minInlierRatio > 0 || minAngleCoverage > 0
             || minRadius > 0 || maxRadius > 0 || minPointSpan > 0 || minInlierAngleCoverageDeg > 0
-            || maxAngularGapDegLimit > 0 || maxCenterShift > 0 || maxConditionNumber > 0;
+            || maxAngularGapDegLimit > 0 || maxCenterShift > 0 || maxConditionNumber > 0
+            || expectedRadius > 0 || expectedCenter is not null || maxRadiusUncertainty > 0 || maxCenterUncertainty > 0
+            || smallArcViolation is not null;
         var qualityPassed = violations.Count == 0;
         var fitFound = result.FitFound;
         var found = fitFound && qualityPassed;
@@ -201,8 +306,12 @@ public sealed class FitCircleNode : IVisionNodeExecutor
             });
         }
         var pointResidualsJson = System.Text.Json.JsonSerializer.Serialize(evidence);
-        var candidateObjects = result.Candidates.Select(candidate => new
+        var primaryCandidate = result.Candidates[0];
+        var competition = EvaluateCompetition(result.Candidates, expectedRadius, expectedCenter);
+        var candidateObjects = result.Candidates.Select((candidate, index) => new
         {
+            index,
+            isPrimary = index == 0,
             x = Math.Round(candidate.Circle.X, 6),
             y = Math.Round(candidate.Circle.Y, 6),
             radius = Math.Round(candidate.Circle.Radius, 6),
@@ -217,13 +326,31 @@ public sealed class FitCircleNode : IVisionNodeExecutor
             conditionNumber = Math.Round(candidate.ConditionNumber, 6),
             centerStdDevX = Math.Round(candidate.CenterStdDevX, 6),
             centerStdDevY = Math.Round(candidate.CenterStdDevY, 6),
+            centerCovarianceXY = Math.Round(candidate.CenterCovarianceXY, 9),
+            centerCovarianceYY = Math.Round(candidate.CenterCovarianceYY, 9),
             radiusStdDev = Math.Round(candidate.RadiusStdDev, 6),
             radiusConfidence = Math.Round(candidate.RadiusConfidence, 6),
             centerStability = Math.Round(candidate.CenterStability, 6),
+            confidenceEllipseMajor = Math.Round(candidate.ConfidenceEllipseMajor, 6),
+            confidenceEllipseMinor = Math.Round(candidate.ConfidenceEllipseMinor, 6),
+            confidenceEllipseAngle = Math.Round(candidate.ConfidenceEllipseAngleDeg, 4),
             arcStartAngleDeg = Math.Round(candidate.ArcStartAngleDeg, 4),
             arcEndAngleDeg = Math.Round(candidate.ArcEndAngleDeg, 4),
             arcDirection = candidate.ArcDirection,
-            isFullCircle = candidate.IsFullCircle
+            isFullCircle = candidate.IsFullCircle,
+            candidateScore = Math.Round(CandidateScore(candidate), 6),
+            edgePolarity = CandidateEdgePolarity(index, result.Candidates),
+            theoreticalRadiusDeviation = expectedRadius > 0 ? Math.Round(candidate.Circle.Radius - expectedRadius, 6) : (double?)null,
+            expectedCenterDistancePx = expectedCenter is { } candidateExpectedCenter
+                ? Math.Round(Math.Sqrt((candidate.Circle.X - candidateExpectedCenter.X) * (candidate.Circle.X - candidateExpectedCenter.X)
+                    + (candidate.Circle.Y - candidateExpectedCenter.Y) * (candidate.Circle.Y - candidateExpectedCenter.Y)), 6) : (double?)null,
+            centerConsistencyPx = index == 0 ? 0d
+                : Math.Round(Math.Sqrt((candidate.Circle.X - primaryCandidate.Circle.X) * (candidate.Circle.X - primaryCandidate.Circle.X)
+                    + (candidate.Circle.Y - primaryCandidate.Circle.Y) * (candidate.Circle.Y - primaryCandidate.Circle.Y)), 6),
+            centerDistanceFromPrimary = index == 0 ? 0d
+                : Math.Round(Math.Sqrt((candidate.Circle.X - primaryCandidate.Circle.X) * (candidate.Circle.X - primaryCandidate.Circle.X)
+                    + (candidate.Circle.Y - primaryCandidate.Circle.Y) * (candidate.Circle.Y - primaryCandidate.Circle.Y)), 6),
+            radiusDifferenceFromPrimary = Math.Round(candidate.Circle.Radius - primaryCandidate.Circle.Radius, 6)
         }).ToArray();
         var circleCandidatesJson = System.Text.Json.JsonSerializer.Serialize(candidateObjects);
         var qualityViolationsJson = System.Text.Json.JsonSerializer.Serialize(violations);
@@ -233,6 +360,61 @@ public sealed class FitCircleNode : IVisionNodeExecutor
             xy = Math.Round(result.CenterCovarianceXY, 9),
             yy = Math.Round(result.CenterCovarianceYY, 9)
         });
+        var confidenceEllipseJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            major = Math.Round(ellipse.Major, 6),
+            minor = Math.Round(ellipse.Minor, 6),
+            angleDeg = Math.Round(ellipse.AngleDeg, 4),
+            level = ConfidenceEllipseLevel,
+            covarianceXX = Math.Round(result.CenterCovarianceXX, 9),
+            covarianceXY = Math.Round(result.CenterCovarianceXY, 9),
+            covarianceYY = Math.Round(result.CenterCovarianceYY, 9)
+        });
+        var competitionJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            candidateCount = result.Candidates.Count,
+            primaryRadius = Math.Round(circle.Radius, 6),
+            primaryInlierCount = result.InlierCount,
+            primaryRmsError = Math.Round(result.RmsError, 6),
+            primaryScore = competition.PrimaryScore,
+            hasRunnerUp = competition.HasRunnerUp,
+            runnerUpRadius = competition.RunnerUpRadius,
+            runnerUpInlierCount = competition.RunnerUpInlierCount,
+            runnerUpRmsError = competition.RunnerUpRmsError,
+            runnerUpCenterX = competition.RunnerUpCenterX,
+            runnerUpCenterY = competition.RunnerUpCenterY,
+            runnerUpScore = competition.RunnerUpScore,
+            bestRunnerUpGap = competition.ScoreGap,
+            candidateScoreGap = competition.ScoreGap,
+            supportGap = competition.SupportGap,
+            rmsGap = competition.RmsGap,
+            candidateOverlapRatio = competition.OverlapRatio,
+            concentric = competition.Concentric,
+            centerConsistencyPx = competition.CenterDistance,
+            runnerUpCenterConsistencyPx = competition.CenterDistance,
+            radiusDifference = competition.RadiusDifference,
+            primaryEdgePolarity = competition.PrimaryEdgePolarity,
+            runnerUpEdgePolarity = competition.RunnerUpEdgePolarity,
+            innerOuterPolarity = competition.InnerOuterPolarity,
+            theoreticalRadiusDeviation = expectedRadius > 0 ? Math.Round(circle.Radius - expectedRadius, 6) : (double?)null,
+            runnerUpTheoreticalRadiusDeviation = competition.RunnerUpTheoreticalRadiusDeviation,
+            runnerUpExpectedCenterDistancePx = competition.RunnerUpExpectedCenterDistance,
+            geometryClose = competition.GeometryClose,
+            closeSupport = competition.CloseSupport,
+            closeRms = competition.CloseRms,
+            ambiguous = competition.Ambiguous,
+            reviewStatus = competition.Ambiguous ? "review" : "ok"
+        });
+        var smallArcWarningsJson = System.Text.Json.JsonSerializer.Serialize(smallArcWarnings);
+        var reviewReasons = new List<string>();
+        if (competition.Ambiguous) reviewReasons.Add("ambiguous-candidates");
+        foreach (var warning in smallArcWarnings) reviewReasons.Add(warning);
+        var reviewStatus = reviewReasons.Count > 0 ? "review" : "ok";
+        var needsReview = reviewReasons.Count > 0;
+        var reviewReasonsJson = System.Text.Json.JsonSerializer.Serialize(reviewReasons);
+        var primaryExpectedDistance = expectedCenter is { } expCenter
+            ? Math.Sqrt((circle.X - expCenter.X) * (circle.X - expCenter.X) + (circle.Y - expCenter.Y) * (circle.Y - expCenter.Y)) : (double?)null;
+        var theoreticalRadiusDeviation = expectedRadius > 0 ? circle.Radius - expectedRadius : (double?)null;
 
         var overlayPointLimit = MaxOverlayPoints;
         var overlayTruncated = result.InlierCount > overlayPointLimit || result.OutlierCount > overlayPointLimit;
@@ -265,6 +447,25 @@ public sealed class FitCircleNode : IVisionNodeExecutor
             ("maxCircles", maxCircles), ("circleSelection", selectionOutput), ("candidateCount", result.Candidates.Count),
             ("maxEvidencePoints", maxEvidencePoints), ("evidenceTruncated", evidenceTruncated),
             ("overlayPointLimit", overlayPointLimit), ("overlayTruncated", overlayTruncated),
+            ("expectedRadius", expectedRadius), ("radiusPriorTolerance", effectiveRadiusPriorTolerance),
+            ("radiusPriorApplied", radiusPriorApplied), ("radiusPriorDeviation", radiusPriorDeviation),
+            ("radiusPriorPassed", radiusPriorPassed),
+            ("expectedCenter", expectedCenter), ("centerPriorTolerance", effectiveCenterPriorTolerance),
+            ("centerPriorApplied", centerPriorApplied), ("centerPriorDeviationPx", centerPriorDeviation),
+            ("centerPriorPassed", centerPriorPassed), ("priorConstrainApplied", priorApplied), ("validPrior", validPrior),
+            ("unconstrainedRmsError", unconstrainedRms), ("priorConflictsWithData", priorConflictsWithData),
+            ("smallArcPolicy", smallArcPolicy), ("arcRiskLevel", arcRiskLevel), ("smallArcRiskLevel", arcRiskLevel),
+            ("smallArcAccepted", smallArcAccepted), ("smallArcViolation", smallArcViolation),
+            ("smallArcWarnings", smallArcWarnings), ("maxRadiusUncertainty", maxRadiusUncertainty),
+            ("maxCenterUncertainty", maxCenterUncertainty), ("radiusUncertainty", radiusUncertainty),
+            ("centerUncertainty", centerUncertainty),
+            ("centerCovarianceXY", result.CenterCovarianceXY),
+            ("confidenceEllipseMajor", ellipse.Major), ("confidenceEllipseMinor", ellipse.Minor),
+            ("confidenceEllipseAngle", ellipse.AngleDeg), ("confidenceEllipseLevel", ConfidenceEllipseLevel),
+            ("hasRunnerUp", competition.HasRunnerUp), ("runnerUpAmbiguous", competition.Ambiguous),
+            ("bestRunnerUpGap", competition.ScoreGap), ("candidateOverlapRatio", competition.OverlapRatio),
+            ("innerOuterPolarity", competition.InnerOuterPolarity),
+            ("reviewStatus", reviewStatus), ("reviewReasons", reviewReasons),
             ("radius", circle.Radius), ("centerX", circle.X), ("centerY", circle.Y));
 
         var outputs = new Dictionary<string, VisionValue>(StringComparer.OrdinalIgnoreCase)
@@ -307,10 +508,78 @@ public sealed class FitCircleNode : IVisionNodeExecutor
             ["centerShift"] = VisionValue.Double(result.CenterShift),
             ["centerStdDevX"] = VisionValue.Double(result.CenterStdDevX),
             ["centerStdDevY"] = VisionValue.Double(result.CenterStdDevY),
+            ["centerStdX"] = VisionValue.Double(result.CenterStdDevX),
+            ["centerStdY"] = VisionValue.Double(result.CenterStdDevY),
             ["radiusStdDev"] = VisionValue.Double(result.RadiusStdDev),
             ["centerCovariance"] = VisionValue.String(centerCovarianceJson),
+            ["centerCovarianceXY"] = VisionValue.Double(result.CenterCovarianceXY),
+            ["confidenceEllipseMajor"] = VisionValue.Double(ellipse.Major),
+            ["confidenceEllipseMinor"] = VisionValue.Double(ellipse.Minor),
+            ["confidenceEllipseAngle"] = VisionValue.Double(ellipse.AngleDeg),
+            ["confidenceEllipseLevel"] = VisionValue.Double(ConfidenceEllipseLevel),
+            ["confidenceEllipseJson"] = VisionValue.String(confidenceEllipseJson),
+            ["radiusUncertainty"] = VisionValue.Double(radiusUncertainty),
+            ["centerUncertainty"] = VisionValue.Double(centerUncertainty),
             ["radiusConfidence"] = VisionValue.Double(result.RadiusConfidence),
             ["centerStability"] = VisionValue.Double(result.CenterStability),
+            ["expectedRadius"] = VisionValue.Double(expectedRadius),
+            ["radiusPriorApplied"] = VisionValue.Boolean(radiusPriorApplied),
+            ["radiusPriorTolerance"] = VisionValue.Double(effectiveRadiusPriorTolerance),
+            ["radiusPriorDeviation"] = VisionValue.Double(radiusPriorDeviation),
+            ["radiusPriorWithinTolerance"] = VisionValue.Boolean(radiusPriorPassed),
+            ["centerPriorApplied"] = VisionValue.Boolean(centerPriorApplied),
+            ["centerPriorTolerance"] = VisionValue.Double(effectiveCenterPriorTolerance),
+            ["centerPriorDeviationPx"] = VisionValue.Double(centerPriorDeviation),
+            ["centerPriorWithinTolerance"] = VisionValue.Boolean(centerPriorPassed),
+            ["priorApplied"] = VisionValue.Boolean(priorApplied),
+            ["priorConsistentWithData"] = VisionValue.Boolean(!priorConflictsWithData),
+            ["priorConflictsWithData"] = VisionValue.Boolean(priorConflictsWithData),
+            ["unconstrainedRmsError"] = VisionValue.Double(unconstrainedRms ?? 0d),
+            ["smallArcPolicy"] = VisionValue.String(smallArcPolicy),
+            ["arcRiskLevel"] = VisionValue.String(arcRiskLevel),
+            ["smallArcRiskLevel"] = VisionValue.String(arcRiskLevel),
+            ["smallArcRisk"] = VisionValue.String(arcRiskLevel),
+            ["smallArcAccepted"] = VisionValue.Boolean(smallArcAccepted),
+            ["smallArcReason"] = VisionValue.String(smallArcViolation ?? "ok"),
+            ["smallArcWarningsJson"] = VisionValue.String(smallArcWarningsJson),
+            ["maxRadiusUncertainty"] = VisionValue.Double(maxRadiusUncertainty),
+            ["maxCenterUncertainty"] = VisionValue.Double(maxCenterUncertainty),
+            ["theoreticalRadiusDeviation"] = VisionValue.Double(theoreticalRadiusDeviation ?? 0d),
+            ["radiusDeviationFromExpected"] = VisionValue.Double(theoreticalRadiusDeviation ?? 0d),
+            ["runnerUpCandidateCount"] = VisionValue.Integer(Math.Max(0, result.Candidates.Count - 1)),
+            ["bestRunnerUpGap"] = VisionValue.Double(competition.ScoreGap),
+            ["candidateScoreGap"] = VisionValue.Double(competition.ScoreGap),
+            ["runnerUpGap"] = VisionValue.Double(competition.ScoreGap),
+            ["topTwoCandidateGap"] = VisionValue.Double(competition.ScoreGap),
+            ["supportGap"] = VisionValue.Integer(competition.SupportGap),
+            ["rmsGap"] = VisionValue.Double(competition.RmsGap),
+            ["runnerUpCandidateOverlap"] = VisionValue.Double(competition.OverlapRatio),
+            ["candidateOverlapRatio"] = VisionValue.Double(competition.OverlapRatio),
+            ["candidateOverlap"] = VisionValue.Double(competition.OverlapRatio),
+            ["circleOverlapRatio"] = VisionValue.Double(competition.OverlapRatio),
+            ["concentricWithRunnerUp"] = VisionValue.Boolean(competition.Concentric),
+            ["centerConsistencyPx"] = VisionValue.Double(competition.CenterDistance),
+            ["centerConsistency"] = VisionValue.Double(competition.CenterDistance),
+            ["runnerUpCenterConsistencyPx"] = VisionValue.Double(competition.CenterDistance),
+            ["expectedCenterDistancePx"] = VisionValue.Double(primaryExpectedDistance ?? 0d),
+            ["innerOuterPolarity"] = VisionValue.String(competition.InnerOuterPolarity),
+            ["edgePolarity"] = VisionValue.String(competition.PrimaryEdgePolarity),
+            ["primaryEdgePolarity"] = VisionValue.String(competition.PrimaryEdgePolarity),
+            ["runnerUpEdgePolarity"] = VisionValue.String(competition.RunnerUpEdgePolarity),
+            ["runnerUpRadius"] = VisionValue.Double(competition.RunnerUpRadius ?? 0d),
+            ["runnerUpInlierCount"] = VisionValue.Integer(competition.RunnerUpInlierCount ?? 0),
+            ["runnerUpRmsError"] = VisionValue.Double(competition.RunnerUpRmsError ?? 0d),
+            ["runnerUpTheoreticalRadiusDeviation"] = VisionValue.Double(competition.RunnerUpTheoreticalRadiusDeviation ?? 0d),
+            ["runnerUpExpectedCenterDistancePx"] = VisionValue.Double(competition.RunnerUpExpectedCenterDistance ?? 0d),
+            ["ambiguousCandidates"] = VisionValue.Boolean(competition.Ambiguous),
+            ["candidateAmbiguity"] = VisionValue.Boolean(competition.Ambiguous),
+            ["candidateAmbiguous"] = VisionValue.Boolean(competition.Ambiguous),
+            ["reviewStatus"] = VisionValue.String(reviewStatus),
+            ["review"] = VisionValue.Boolean(needsReview),
+            ["reviewRequired"] = VisionValue.Boolean(needsReview),
+            ["needsReview"] = VisionValue.Boolean(needsReview),
+            ["reviewReasonsJson"] = VisionValue.String(reviewReasonsJson),
+            ["competitionJson"] = VisionValue.String(competitionJson),
             ["candidateCount"] = VisionValue.Integer(result.Candidates.Count),
             ["circleCandidatesJson"] = VisionValue.String(circleCandidatesJson),
             ["inlierSourceIndicesJson"] = VisionValue.String(inlierSourcesJson),
@@ -344,9 +613,40 @@ public sealed class FitCircleNode : IVisionNodeExecutor
             ["centerShift"] = Math.Round(result.CenterShift, 6),
             ["centerStdDevX"] = Math.Round(result.CenterStdDevX, 6),
             ["centerStdDevY"] = Math.Round(result.CenterStdDevY, 6),
+            ["centerStdX"] = Math.Round(result.CenterStdDevX, 6),
+            ["centerStdY"] = Math.Round(result.CenterStdDevY, 6),
+            ["centerCovarianceXY"] = Math.Round(result.CenterCovarianceXY, 9),
             ["radiusStdDev"] = Math.Round(result.RadiusStdDev, 6),
+            ["confidenceEllipseMajor"] = Math.Round(ellipse.Major, 6),
+            ["confidenceEllipseMinor"] = Math.Round(ellipse.Minor, 6),
+            ["confidenceEllipseAngle"] = Math.Round(ellipse.AngleDeg, 4),
+            ["confidenceEllipseLevel"] = ConfidenceEllipseLevel,
+            ["centerUncertainty"] = Math.Round(centerUncertainty, 6),
+            ["radiusUncertainty"] = Math.Round(radiusUncertainty, 6),
             ["radiusConfidence"] = Math.Round(result.RadiusConfidence, 6),
             ["centerStability"] = Math.Round(result.CenterStability, 6),
+            ["expectedRadius"] = expectedRadius,
+            ["radiusPriorApplied"] = radiusPriorApplied,
+            ["radiusPriorDeviation"] = Math.Round(radiusPriorDeviation, 6),
+            ["centerPriorApplied"] = centerPriorApplied,
+            ["centerPriorDeviationPx"] = Math.Round(centerPriorDeviation, 6),
+            ["priorApplied"] = priorApplied,
+            ["priorConsistentWithData"] = !priorConflictsWithData,
+            ["smallArcPolicy"] = smallArcPolicy,
+            ["arcRiskLevel"] = arcRiskLevel,
+            ["smallArcRiskLevel"] = arcRiskLevel,
+            ["smallArcAccepted"] = smallArcAccepted,
+            ["smallArcReason"] = smallArcViolation ?? "ok",
+            ["smallArcWarnings"] = smallArcWarnings,
+            ["theoreticalRadiusDeviation"] = theoreticalRadiusDeviation is { } theoreticalValue ? Math.Round(theoreticalValue, 6) : null,
+            ["bestRunnerUpGap"] = competition.ScoreGap,
+            ["candidateOverlapRatio"] = competition.OverlapRatio,
+            ["innerOuterPolarity"] = competition.InnerOuterPolarity,
+            ["centerConsistencyPx"] = competition.CenterDistance,
+            ["ambiguousCandidates"] = competition.Ambiguous,
+            ["reviewStatus"] = reviewStatus,
+            ["reviewRequired"] = needsReview,
+            ["reviewReasons"] = reviewReasons,
             ["candidateCount"] = result.Candidates.Count,
             ["coveragePassed"] = coveragePassed,
             ["weightedFit"] = result.WeightedFit,

@@ -28,7 +28,27 @@ export interface ProductionStationStatus {
   cycleCount: number;
   okCount: number;
   ngCount: number;
+  reviewCount?: number;
   errorCount: number;
+  unknownCount?: number;
+  skippedCount?: number;
+  cancelledCount?: number;
+  qualityMetrics?: {
+    total: number;
+    ok: number;
+    ng: number;
+    review: number;
+    error: number;
+    unknown: number;
+    skipped: number;
+    cancelled: number;
+    firstPassYield: number | null;
+    judgedPassRate: number | null;
+    pendingReviewRate: number | null;
+    systemErrorRate: number | null;
+    manualReviewPassRate: number | null;
+    finalPassRate: number | null;
+  } | null;
   consecutiveFailures: number;
   watchdogTrips: number;
   lastDurationMs: number;
@@ -325,6 +345,14 @@ export function consecutiveNgCount(traces: readonly OperatorTraceSummary[]): num
 export function yieldPercent(status: Pick<ProductionStationStatus, 'okCount' | 'ngCount'>): number | null {
   const judged = status.okCount + status.ngCount;
   return judged > 0 ? (status.okCount / judged) * 100 : null;
+}
+
+/** 一次直接通过率 = OK / 总周期数（REVIEW/UNKNOWN 不计入 OK）。 */
+export function firstPassYieldPercent(status: Pick<ProductionStationStatus, 'okCount' | 'cycleCount' | 'qualityMetrics'>): number | null {
+  if (status.qualityMetrics && status.qualityMetrics.firstPassYield !== null && status.qualityMetrics.firstPassYield !== undefined) {
+    return status.qualityMetrics.firstPassYield * 100;
+  }
+  return status.cycleCount > 0 ? (status.okCount / status.cycleCount) * 100 : null;
 }
 
 function summaryNumber(summary: Record<string, unknown>, ...keys: string[]): number | null {

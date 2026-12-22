@@ -16,14 +16,26 @@ public sealed record StartOptimizationSessionRequest(
     int MaxCandidates = 16,
     double HoldoutFraction = 0.3,
     OptimizationObjective? Objective = null,
-    int? MaxItems = null);
+    int? MaxItems = null,
+    ReviewDispositionPolicy ReviewPolicy = ReviewDispositionPolicy.TreatAsNg,
+    string? JobId = null,
+    int? BaseJobVersion = null,
+    DatasetSplitStrategy SplitStrategy = DatasetSplitStrategy.ByProductSerialNumber,
+    string? SplitSeed = null,
+    double? MinCriticalDefectRecall = null,
+    IReadOnlyDictionary<string, double>? MinDefectRecallByType = null);
 
-public sealed record OptimizationDecisionRequest(string? Note = null, string? JobId = null);
+public sealed record OptimizationDecisionRequest(
+    string? Note = null,
+    string? JobId = null,
+    bool ConfirmConflicts = false,
+    bool AcknowledgeRevalidation = false);
 
 public sealed record OptimizationAdoptionResult(
     OptimizationSession Session,
     WorkflowDefinition? PatchedWorkflow,
-    int? CreatedJobVersion = null);
+    int? CreatedJobVersion = null,
+    OptimizationWorkflowMergeResult? MergeResult = null);
 
 /// <summary>
 /// 自动调参会话门面：加载数据集与基线工作流，后台运行隔离回放闭环，提供查询/采用/拒绝。
@@ -38,6 +50,11 @@ public sealed class OptimizationSessionService(
     IHostApplicationLifetime lifetime,
     ILogger<OptimizationSessionService> logger)
 {
+    private readonly OptimizationDecisionLock _decisionLock = new();
+    private readonly OptimizationAdoptionTransaction _adoptionTransactions =
+        new(Path.GetDirectoryName(history.FilePath) ?? AppContext.BaseDirectory);
+    private OptimizationAdoptionRecovery? _recovery;
+    private OptimizationAdoptionRecovery Recovery => _recovery ??= new(history, _adoptionTransactions, jobs);
     public async Task<OptimizationSession> StartAsync(
         StartOptimizationSessionRequest request, string? actor, CancellationToken ct)
     {
@@ -86,8 +103,27 @@ public sealed class OptimizationSessionService(
         var items = dataset.Items
             .Take(maxItems)
             .Select(item => new OptimizationDatasetItem(
-                item.ItemId, item.ExpectedDisposition, DefectTypes: null, item.Note, item.SourceKind, item.SourceRef))
+                item.ItemId,
+                item.ExpectedDisposition,
+                DefectTypes: item.DefectAnnotations?
+                    .Select(d => d.DefectType)
+                    .Where(t => !string.IsNullOrWhiteSpace(t))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray(),
+                item.Note,
+                item.SourceKind,
+                item.SourceRef,
+                DefectAnnotations: item.DefectAnnotations))
             .ToArray();
+
+        var baseJobId = string.IsNullOrWhiteSpace(request.JobId) ? null : request.JobId.Trim();
+        int? baseJobVersion = request.BaseJobVersion;
+        if (baseJobId is not null && baseJobVersion is null)
+        {
+            var existingJob = await jobs.GetAsync(baseJobId, ct);
+            baseJobVersion = existingJob?.LatestVersion;
+        }
+        var baseWorkflowHash = WorkflowFingerprint.Compute(workflow);
 
         var sessionId = $"opt-session-{Guid.NewGuid():N}";
         var now = DateTimeOffset.UtcNow;
@@ -102,7 +138,15 @@ public sealed class OptimizationSessionService(
             CurrentParameters: currentParameters,
             WorkflowId: workflow.Id,
             WorkflowJson: OptimizationWorkflowSupport.SerializeWorkflow(workflow),
-            SessionId: sessionId);
+            SessionId: sessionId,
+            ReviewPolicy: request.ReviewPolicy,
+            BaseJobId: baseJobId,
+            BaseJobVersion: baseJobVersion,
+            BaseWorkflowHash: baseWorkflowHash,
+            SplitStrategy: request.SplitStrategy,
+            SplitSeed: string.IsNullOrWhiteSpace(request.SplitSeed) ? "optimization-holdout-v1" : request.SplitSeed.Trim(),
+            MinCriticalDefectRecall: request.MinCriticalDefectRecall,
+            MinDefectRecallByType: request.MinDefectRecallByType);
         var pending = new OptimizationSession(sessionId, OptimizationSessionStatus.Pending, sessionRequest, null, null, now, now);
         await history.SaveAsync(pending, ct);
 
@@ -145,8 +189,15 @@ public sealed class OptimizationSessionService(
     public async Task<OptimizationSession> GetAsync(string sessionId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(sessionId)) throw new ApiValidationException("sessionId is required.");
-        return await history.GetAsync(sessionId.Trim(), ct)
+        var session = await history.GetAsync(sessionId.Trim(), ct)
             ?? throw new ApiNotFoundException($"Optimization session '{sessionId}' was not found.");
+        if (session.Status is OptimizationSessionStatus.Adopting or OptimizationSessionStatus.RecoveryRequired)
+        {
+            using var _ = await _decisionLock.AcquireAsync(session.SessionId, ct);
+            session = await history.GetAsync(session.SessionId, ct) ?? session;
+            session = await Recovery.RecoverAsync(session, ct: ct);
+        }
+        return session;
     }
 
     public Task<IReadOnlyList<OptimizationSession>> ListAsync(int take, CancellationToken ct)
@@ -155,52 +206,145 @@ public sealed class OptimizationSessionService(
     public async Task<OptimizationAdoptionResult> AdoptAsync(
         string sessionId, OptimizationDecisionRequest? request, string? actor, CancellationToken ct)
     {
-        var session = await GetAsync(sessionId, ct);
-        if (session.Status != OptimizationSessionStatus.AwaitingApproval)
-            throw new ApiConflictException($"Only AwaitingApproval optimization sessions can be adopted; current status is {session.Status}.");
-        var recommended = session.Report?.Recommended
-            ?? throw new ApiConflictException("Optimization session has no recommended candidate to adopt.");
+        if (string.IsNullOrWhiteSpace(sessionId)) throw new ApiValidationException("sessionId is required.");
+        var normalizedSessionId = sessionId.Trim();
+        using var _ = await _decisionLock.AcquireAsync(normalizedSessionId, ct);
+
+        var session = await history.GetAsync(normalizedSessionId, ct)
+            ?? throw new ApiNotFoundException($"Optimization session '{sessionId}' was not found.");
+        if (session.Status is OptimizationSessionStatus.Adopting or OptimizationSessionStatus.RecoveryRequired)
+            session = await Recovery.RecoverAsync(session, request?.JobId, ct);
+
+        var recommended = session.Report?.Recommended;
         var workflow = OptimizationWorkflowSupport.DeserializeWorkflow(session.Request.WorkflowJson);
-        var patched = workflow is null
+        var patched = workflow is null || recommended is null
             ? null
             : OptimizationWorkflowSupport.WithNodeParameters(workflow, session.Request.NodeId, recommended.Values);
 
-        int? createdVersion = null;
-        if (!string.IsNullOrWhiteSpace(request?.JobId))
+        if (session.Status == OptimizationSessionStatus.Adopted)
         {
-            if (patched is null)
-                throw new ApiConflictException("会话缺少基线工作流快照，无法生成配方版本；请将推荐参数载入设计器后手动保存。");
-            var version = await jobs.AddVersionAsync(
-                request.JobId.Trim(),
-                new SaveJobVersionRequest(patched,
-                    $"AI 自动调参 {session.SessionId} · {recommended.CandidateId}：{Truncate(session.Report!.Summary, 180)}"),
-                ct);
-            createdVersion = version.Version;
+            return new OptimizationAdoptionResult(session, patched, session.AdoptedJobVersion);
         }
 
-        var now = DateTimeOffset.UtcNow;
-        var updated = await history.UpdateAsync(sessionId, item => item with
+        if (session.Status is not (OptimizationSessionStatus.AwaitingApproval or OptimizationSessionStatus.RecoveryRequired))
+            throw new ApiConflictException($"Only AwaitingApproval optimization sessions can be adopted; current status is {session.Status}.");
+
+        if (recommended is null)
+            throw new ApiConflictException("Optimization session has no recommended candidate to adopt.");
+
+        var requestedJobId = string.IsNullOrWhiteSpace(request?.JobId) ? null : request!.JobId.Trim();
+        if (requestedJobId is not null && workflow is null)
+            throw new ApiConflictException("会话缺少基线工作流快照，无法生成配方版本；请将推荐参数载入设计器后手动保存。");
+
+        OptimizationWorkflowMergeResult? mergeResult = null;
+        if (requestedJobId is not null)
         {
-            Status = OptimizationSessionStatus.Adopted,
-            DecidedBy = actor,
-            DecidedAt = now,
-            DecisionNote = request?.Note,
+            var job = await jobs.GetAsync(requestedJobId, ct)
+                ?? throw new ApiNotFoundException($"Job '{requestedJobId}' does not exist.");
+            var currentSnapshot = await jobs.GetVersionAsync(requestedJobId, job.LatestVersion, ct)
+                ?? throw new ApiNotFoundException($"Job '{requestedJobId}' v{job.LatestVersion} does not exist.");
+            mergeResult = OptimizationWorkflowMerge.Merge(
+                baseWorkflow: workflow!,
+                currentWorkflow: currentSnapshot.Workflow,
+                targetNodeId: session.Request.NodeId,
+                suggestedParameters: recommended.Values,
+                baseJobId: session.Request.BaseJobId,
+                requestedJobId: requestedJobId,
+                baseJobVersion: session.Request.BaseJobVersion,
+                currentJobVersion: currentSnapshot.Version,
+                confirmConflicts: request?.ConfirmConflicts == true,
+                acknowledgeRevalidation: request?.AcknowledgeRevalidation == true);
+            patched = mergeResult.MergedWorkflow;
+        }
+
+        var idempotencyKey = OptimizationAdoptionTransaction.BuildIdempotencyKey(
+            session.SessionId, recommended.CandidateId, requestedJobId);
+
+        var now = DateTimeOffset.UtcNow;
+        session = await history.UpdateAsync(session.SessionId, item => item with
+        {
+            Status = OptimizationSessionStatus.Adopting,
+            AdoptedCandidateId = recommended.CandidateId,
+            AdoptedJobId = requestedJobId,
+            AdoptionIdempotencyKey = idempotencyKey,
+            Error = null,
             UpdatedAt = now
         }, ct);
-        logger.LogInformation(
-            "Optimization session {SessionId} adopted by {Actor}: candidate={CandidateId}, job={JobId}, createdVersion={Version}",
-            sessionId, actor ?? "engineer", recommended.CandidateId, request?.JobId ?? "-", createdVersion);
-        return new OptimizationAdoptionResult(updated, patched, createdVersion);
+
+        var tx = await _adoptionTransactions.BeginOrGetAsync(
+            session.SessionId, recommended.CandidateId, requestedJobId, actor, request?.Note, ct);
+
+        int? createdVersion = tx.CreatedJobVersion;
+        try
+        {
+            if (requestedJobId is not null)
+            {
+                var notePrefix = OptimizationAdoptionTransaction.BuildVersionNotePrefix(session.SessionId, recommended.CandidateId);
+                createdVersion ??= await jobs.FindVersionByNotePrefixAsync(requestedJobId, notePrefix, ct);
+                if (createdVersion is null)
+                {
+                    var version = await jobs.AddVersionAsync(
+                        requestedJobId,
+                        new SaveJobVersionRequest(patched!,
+                            $"{notePrefix}：{Truncate(session.Report!.Summary, 180)}"),
+                        ct);
+                    createdVersion = version.Version;
+                }
+
+                await _adoptionTransactions.MarkVersionCreatedAsync(idempotencyKey, createdVersion, ct);
+            }
+
+            var decidedAt = DateTimeOffset.UtcNow;
+            var updated = await history.UpdateAsync(session.SessionId, item => item with
+            {
+                Status = OptimizationSessionStatus.Adopted,
+                AdoptedCandidateId = recommended.CandidateId,
+                AdoptedJobId = requestedJobId,
+                AdoptedJobVersion = createdVersion,
+                AdoptionIdempotencyKey = idempotencyKey,
+                DecidedBy = actor,
+                DecidedAt = decidedAt,
+                DecisionNote = request?.Note,
+                Error = null,
+                UpdatedAt = decidedAt
+            }, ct);
+
+            await _adoptionTransactions.MarkCompletedAsync(idempotencyKey, createdVersion, ct);
+            logger.LogInformation(
+                "Optimization session {SessionId} adopted by {Actor}: candidate={CandidateId}, job={JobId}, createdVersion={Version}",
+                session.SessionId, actor ?? "engineer", recommended.CandidateId, requestedJobId ?? "-", createdVersion);
+            return new OptimizationAdoptionResult(updated, patched, createdVersion, mergeResult);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await _adoptionTransactions.MarkFailedAsync(idempotencyKey, ex.Message, CancellationToken.None);
+            await history.UpdateAsync(session.SessionId, item => item with
+            {
+                Status = OptimizationSessionStatus.RecoveryRequired,
+                AdoptedJobVersion = createdVersion ?? item.AdoptedJobVersion,
+                Error = ex.Message,
+                UpdatedAt = DateTimeOffset.UtcNow
+            }, CancellationToken.None);
+            throw;
+        }
     }
 
     public async Task<OptimizationSession> RejectAsync(
         string sessionId, OptimizationDecisionRequest? request, string? actor, CancellationToken ct)
     {
-        var session = await GetAsync(sessionId, ct);
+        if (string.IsNullOrWhiteSpace(sessionId)) throw new ApiValidationException("sessionId is required.");
+        var normalizedSessionId = sessionId.Trim();
+        using var _ = await _decisionLock.AcquireAsync(normalizedSessionId, ct);
+
+        var session = await history.GetAsync(normalizedSessionId, ct)
+            ?? throw new ApiNotFoundException($"Optimization session '{sessionId}' was not found.");
+        if (session.Status is OptimizationSessionStatus.Adopting or OptimizationSessionStatus.RecoveryRequired)
+            session = await Recovery.RecoverAsync(session, ct: ct);
+
         if (session.Status is not (OptimizationSessionStatus.AwaitingApproval or OptimizationSessionStatus.NoUsableCandidate))
             throw new ApiConflictException($"Optimization session '{sessionId}' cannot be rejected from status {session.Status}.");
         var now = DateTimeOffset.UtcNow;
-        return await history.UpdateAsync(sessionId, item => item with
+        return await history.UpdateAsync(session.SessionId, item => item with
         {
             Status = OptimizationSessionStatus.Rejected,
             DecidedBy = actor,

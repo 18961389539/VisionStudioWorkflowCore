@@ -181,12 +181,14 @@ const prefixIcons: Array<[string, NodeIconName]> = [
   ['device.', 'device'], ['camera.', 'camera'], ['robot.', 'robot'], ['calibration.', 'grid'], ['coordinate.', 'axes'], ['geometry.', 'corner'],
   ['measure.', 'ruler'], ['tolerance.', 'ruler'], ['region.', 'region'], ['contour.', 'contour'], ['feature.', 'edge'], ['match.', 'target'],
   ['recognition.', 'text'], ['inference.', 'inference'], ['collection.', 'detections'], ['flow.', 'branch'],
-  ['logic.', 'branch'], ['value.', 'number'], ['output.', 'image'], ['image.', 'image'], ['script.', 'code']
+  ['logic.', 'branch'], ['value.', 'number'], ['output.', 'image'], ['image.', 'image'], ['script.', 'code'],
+  ['inspection.', 'check'], ['surface.', 'surface']
 ];
 
 const categoryIcons: Record<string, NodeIconName> = {
   acquisition: 'camera', preprocess: 'sliders', feature: 'edge', measurement: 'ruler', geometry: 'corner',
-  calibration: 'grid', coordinate: 'axes', flow: 'branch', device: 'device', robot: 'robot', script: 'code', plugin: 'puzzle'
+  calibration: 'grid', coordinate: 'axes', flow: 'branch', device: 'device', robot: 'robot', script: 'code', plugin: 'puzzle',
+  inspection: 'check', surface: 'surface'
 };
 
 export function iconForNodeType(type: string): NodeIconName {

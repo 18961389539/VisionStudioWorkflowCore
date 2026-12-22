@@ -20,7 +20,10 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
         double SaturationThreshold, string CompareMode, double WeakThreshold, double StrongThreshold,
         bool FillHoles, int MergeDistancePx, double MinDefectLength, int EdgeMarginPx, double CriticalThreshold,
         double CriticalRegionWeight, double GuardBandRatio, string ReferenceAggregation, string ReferenceVersion,
-        double MaxReferenceSaturatedRatio, int PartitionGrid = 0, double MaxDeformationPx = 0);
+        double MaxReferenceSaturatedRatio, int PartitionGrid = 0, double MaxDeformationPx = 0,
+        bool RejectOutlierSamples = false, double OutlierSampleZThreshold = 3.0,
+        bool TextureModelEnabled = false, double TextureWeight = 0.3,
+        double ZEpsilon = 1.0, double ZScoreThreshold = 3.0);
 
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
@@ -32,7 +35,7 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
         // ---- reference sources (ports or external package) ----
         var packagePath = node.GetString("packagePath", string.Empty).Trim();
         var maxReferenceImages = node.GetInt("maxReferenceImages", 16);
-        if (maxReferenceImages is < 1 or > 64) throw new InvalidOperationException("maxReferenceImages must be within 1..64.");
+        if (maxReferenceImages is < 1 or > 256) throw new InvalidOperationException("maxReferenceImages must be within 1..256.");
         var maxReferencePixels = node.GetDouble("maxReferencePixels", 200_000_000);
         if (!double.IsFinite(maxReferencePixels) || maxReferencePixels is < 1_000_000 or > 2_000_000_000)
             throw new InvalidOperationException("maxReferencePixels must be within 1000000..2000000000.");
@@ -153,8 +156,8 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
         if (!double.IsFinite(saturationThreshold) || saturationThreshold is < 0 or > 65535)
             throw new InvalidOperationException("saturationThreshold must be within 0..65535 (0 uses the image full-scale).");
         var compareMode = (node.GetString("compareMode", "absoluteDifference") ?? "absoluteDifference").Trim().ToLowerInvariant();
-        if (compareMode is not ("absolutedifference" or "squareddifference" or "normalizeddifference" or "gradientdifference" or "structuraldifference" or "edgedifference" or "texturedifference"))
-            throw new InvalidOperationException("compareMode must be absoluteDifference, squaredDifference, normalizedDifference, gradientDifference, structuralDifference, edgeDifference or textureDifference.");
+        if (compareMode is not ("absolutedifference" or "squareddifference" or "normalizeddifference" or "gradientdifference" or "structuraldifference" or "edgedifference" or "texturedifference" or "zscore"))
+            throw new InvalidOperationException("compareMode must be absoluteDifference, squaredDifference, normalizedDifference, gradientDifference, structuralDifference, edgeDifference, textureDifference, or zScore.");
         var weakThreshold = node.GetDouble("weakThreshold", 0);
         var strongThreshold = node.GetDouble("strongThreshold", 0);
         if (!double.IsFinite(weakThreshold) || weakThreshold < 0 || weakThreshold > 65535 || !double.IsFinite(strongThreshold) || strongThreshold < 0 || strongThreshold > 65535)
@@ -179,8 +182,8 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
         if (!double.IsFinite(guardBandRatio) || guardBandRatio is < 0 or > 0.5)
             throw new InvalidOperationException("guardBandRatio must be within 0..0.5.");
         var referenceAggregation = (node.GetString("referenceAggregation", "mean") ?? "mean").Trim().ToLowerInvariant();
-        if (referenceAggregation is not ("mean" or "median" or "mindiff"))
-            throw new InvalidOperationException("defect.referenceCompare referenceAggregation must be mean, median or minDiff.");
+        if (referenceAggregation is not ("mean" or "median" or "mad" or "mindiff"))
+            throw new InvalidOperationException("defect.referenceCompare referenceAggregation must be mean, median, mad or minDiff.");
         if (referenceAggregation == "mindiff") referenceAggregation = "minDiff";
         var referenceVersion = node.GetString("referenceVersion", string.Empty).Trim();
         var productModel = node.GetString("productModel", "") ?? "";
@@ -217,8 +220,27 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
         var maxDeformationPx = node.GetDouble("maxDeformationPx", 2);
         if (!double.IsFinite(maxDeformationPx) || maxDeformationPx is < 0 or > 8)
             throw new InvalidOperationException("maxDeformationPx must be within 0..8.");
-        if ((referenceAggregation is "median" or "minDiff") && totalReferencePixels > 50_000_000)
+        if ((referenceAggregation is "median" or "mad" or "minDiff") && totalReferencePixels > 50_000_000)
             throw new InvalidOperationException($"defect.referenceCompare stage={referenceAggregation}-memory-budget: references={referenceSamples.Count}, totalReferencePixels={totalReferencePixels}, limit=50000000; reduce reference count or resolution, or use referenceAggregation=mean.");
+
+        var rejectOutlierSamples = node.GetBool("rejectOutlierSamples", false);
+        var outlierSampleZThreshold = node.GetDouble("outlierSampleZThreshold", 3.0);
+        if (!double.IsFinite(outlierSampleZThreshold) || outlierSampleZThreshold < 0.5 || outlierSampleZThreshold > 20)
+            throw new InvalidOperationException("outlierSampleZThreshold must be within 0.5..20.");
+        var textureModelEnabled = node.GetBool("textureModelEnabled", false);
+        var textureWeight = node.GetDouble("textureWeight", 0.3);
+        if (!double.IsFinite(textureWeight) || textureWeight < 0 || textureWeight > 1)
+            throw new InvalidOperationException("textureWeight must be within 0..1.");
+        var zEpsilon = node.GetDouble("zEpsilon", 1.0);
+        if (!double.IsFinite(zEpsilon) || zEpsilon < 1e-3 || zEpsilon > 1000)
+            throw new InvalidOperationException("zEpsilon must be within 0.001..1000.");
+        var zScoreThreshold = node.GetDouble("zScoreThreshold", 3.0);
+        if (!double.IsFinite(zScoreThreshold) || zScoreThreshold <= 0 || zScoreThreshold > 100)
+            throw new InvalidOperationException("zScoreThreshold must be within (0, 100].");
+        var validationPackagePath = node.GetString("validationPackagePath", string.Empty).Trim();
+        var validationMaxFpr = node.GetDouble("validationMaxFalsePositiveRate", 0.05);
+        if (!double.IsFinite(validationMaxFpr) || validationMaxFpr < 0 || validationMaxFpr > 1)
+            throw new InvalidOperationException("validationMaxFalsePositiveRate must be within 0..1.");
 
         var settings = new Settings(threshold, minArea, maxArea, registrationTolerance, subpixelRegistration,
             maxRegistrationError, compensation, robustCompensation, maxReferenceDisplacement, polarity, openSize, closeSize,
@@ -226,7 +248,8 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
             twoStageRegistration, normalization, gamma, normalizationWindow, saturationThreshold, compareMode,
             weakThreshold, strongThreshold, fillHoles, mergeDistancePx, minDefectLength, edgeMarginPx, criticalThreshold,
             criticalRegionWeight, guardBandRatio, referenceAggregation, referenceVersion, maxReferenceSaturatedRatio,
-            partitionGrid, maxDeformationPx);
+            partitionGrid, maxDeformationPx, rejectOutlierSamples, outlierSampleZThreshold, textureModelEnabled, textureWeight,
+            zEpsilon, zScoreThreshold);
 
         try
         {
@@ -286,17 +309,27 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
             var normalizedReference = model.Values;
             ReferenceCompareOperations.Normalize(ref normalizedSource, ref normalizedReference, width, height,
                 effectiveDomainMask, settings.Normalization, settings.Gamma, settings.NormalizationWindow, maxValue, cancellationToken);
-            var differenceMap = ReferenceCompareOperations.DifferenceMap(normalizedSource, normalizedReference, width, height,
-                settings.CompareMode, settings.Polarity, effectiveDomainMask, settings.VariationWindow, maxValue, cancellationToken);
-            var variation = settings.VariationK > 0
+            var differenceMap = settings.CompareMode == "zscore"
+                ? ReferenceCompareOperations.DifferenceMap(normalizedSource, normalizedReference, width, height,
+                    "absoluteDifference", settings.Polarity, effectiveDomainMask, settings.VariationWindow, maxValue, cancellationToken)
+                : ReferenceCompareOperations.DifferenceMap(normalizedSource, normalizedReference, width, height,
+                    settings.CompareMode, settings.Polarity, effectiveDomainMask, settings.VariationWindow, maxValue, cancellationToken);
+            var variation = settings.VariationK > 0 || settings.CompareMode == "zscore"
                 ? model.StdDev ?? ReferenceAlignment.LocalStdDev(normalizedReference, width, height, settings.VariationWindow, cancellationToken)
                 : null;
+            var (zMap, maxZScore, meanZScore) = ComputeZScoreMap(
+                normalizedSource, normalizedReference, variation, effectiveDomainMask, width, height,
+                settings.ZEpsilon, model.TextureMean, model.TextureStd, settings.TextureModelEnabled ? settings.TextureWeight : 0d);
             var strong = settings.StrongThreshold > 0 ? settings.StrongThreshold : settings.Threshold;
             var weak = settings.WeakThreshold > 0 ? settings.WeakThreshold : settings.Threshold;
             if (weak > strong) weak = strong;
-            var maskBytes = ReferenceCompareOperations.BuildMask(width, height, differenceMap, variation,
-                effectiveDomainMask, null, saturatedMask, criticalMask, weak, strong, settings.VariationK,
-                settings.CriticalThreshold, cancellationToken);
+            var maskBytes = settings.CompareMode == "zscore"
+                ? ReferenceCompareOperations.BuildMask(width, height, zMap, null,
+                    effectiveDomainMask, null, saturatedMask, criticalMask, settings.ZScoreThreshold * 0.7, settings.ZScoreThreshold,
+                    0d, settings.ZScoreThreshold, cancellationToken)
+                : ReferenceCompareOperations.BuildMask(width, height, differenceMap, variation,
+                    effectiveDomainMask, null, saturatedMask, criticalMask, weak, strong, settings.VariationK,
+                    settings.CriticalThreshold, cancellationToken);
             var registrationUncertain = model.Status == "failed"
                 || (settings.MinRegistrationQuality > 0 && model.Quality < settings.MinRegistrationQuality)
                 || (settings.MinOverlapRatio > 0 && model.OverlapRatio < settings.MinOverlapRatio);
@@ -410,6 +443,16 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
 
             using var overlayMat = BuildReferenceOverlay(source.Mat, visionRegion, report.Defects, model, settings, criticalMask, width, height);
             using var diffImageMat = BuildDifferenceImage(differenceMap, width, height, maxValue, settings.Threshold);
+            using var heatmapMat = BuildAnomalyHeatmap(zMap, width, height, Math.Max(settings.ZScoreThreshold * 2.0, maxZScore));
+            var (modelVersion, modelHash, modelManifestJson) = BuildModelManifest(
+                settings.ReferenceVersion, settings.ReferenceAggregation, width, height,
+                referenceSamples.Count, model.AcceptedTrainingSamples, model.RejectedTrainingSamples,
+                model.Values, model.StdDev);
+            var validation = EvaluateValidationSet(
+                validationPackagePath, width, height, model.Values, model.StdDev,
+                effectiveDomainMask, settings.ZEpsilon, settings.ZScoreThreshold,
+                model.TextureMean, model.TextureStd, settings.TextureModelEnabled ? settings.TextureWeight : 0d,
+                validationMaxFpr, cancellationToken);
             using var alignedReferenceMat = new Mat(height, width, MatType.CV_32FC1);
             alignedReferenceMat.SetArray(model.Values);
             var outputs = new Dictionary<string, VisionValue>(result.Outputs)
@@ -418,6 +461,21 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
                 ["referenceRegistrationsJson"] = VisionValue.String(referenceRegistrationsJson),
                 ["maxDefectArea"] = VisionValue.Double(report.MaxDefectArea),
                 ["referenceSampleCount"] = VisionValue.Integer(referenceSamples.Count),
+                ["acceptedTrainingSamples"] = VisionValue.Integer(model.AcceptedTrainingSamples),
+                ["rejectedTrainingSamples"] = VisionValue.Integer(model.RejectedTrainingSamples),
+                ["rejectedSampleIndicesJson"] = VisionValue.String(JsonSerializer.Serialize(model.RejectedSampleIndices)),
+                ["maxZScore"] = VisionValue.Double(maxZScore),
+                ["meanZScore"] = VisionValue.Double(meanZScore),
+                ["anomalyHeatmap"] = VisionValue.Image(VisionImage.Own(heatmapMat.Clone())),
+                ["modelVersion"] = VisionValue.String(modelVersion),
+                ["modelHash"] = VisionValue.String(modelHash),
+                ["modelManifestJson"] = VisionValue.String(modelManifestJson),
+                ["validationSampleCount"] = VisionValue.Integer(validation.Count),
+                ["validationFalsePositiveRate"] = VisionValue.Double(validation.Fpr),
+                ["validationMaxZScore"] = VisionValue.Double(validation.MaxZ),
+                ["validationMeanZScore"] = VisionValue.Double(validation.MeanZ),
+                ["validationPass"] = VisionValue.Boolean(validation.Pass),
+                ["validationReportJson"] = VisionValue.String(validation.ReportJson),
                 ["minValidReferenceCount"] = VisionValue.Integer(model.MinValidReferenceCount),
                 ["maxValidReferenceCount"] = VisionValue.Integer(model.MaxValidReferenceCount),
                 ["pixelsWithFewerReferences"] = VisionValue.Integer(model.PixelsWithFewerReferences),
@@ -575,6 +633,7 @@ public sealed partial class ReferenceCompareNode : IVisionNodeExecutor
         "structuraldifference" => "structuralDifference",
         "edgedifference" => "edgeDifference",
         "texturedifference" => "textureDifference",
+        "zscore" => "zScore",
         _ => value
     };
 

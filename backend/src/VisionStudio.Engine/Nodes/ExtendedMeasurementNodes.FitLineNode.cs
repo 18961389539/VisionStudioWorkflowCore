@@ -4,7 +4,7 @@ using VisionStudio.Abstractions;
 
 namespace VisionStudio.Engine.Nodes;
 
-public sealed class FitLineNode : IVisionNodeExecutor
+public sealed partial class FitLineNode : IVisionNodeExecutor
 {
     public string Type => "measure.fitLine";
 
@@ -58,6 +58,34 @@ public sealed class FitLineNode : IVisionNodeExecutor
         var nearCoincidentTolerance = node.GetDouble("nearCoincidentTolerance", 1e-6);
         if (!double.IsFinite(nearCoincidentTolerance) || nearCoincidentTolerance is < 0 or > 1_000_000)
             throw new InvalidOperationException("measure.fitLine nearCoincidentTolerance must be finite within 0..1000000 (0 disables near-coincident pair counting).");
+
+        // 7.1 multi-line interference extraction/selection.
+        var maxLines = node.GetInt("maxLines", 1);
+        if (maxLines is < 1 or > 20) throw new InvalidOperationException("measure.fitLine maxLines must be within 1..20.");
+        var expectedAngleDeg = OptionalDouble(node, "expectedAngleDeg");
+        var angleToleranceDeg = node.GetDouble("angleToleranceDeg", 0);
+        if (!double.IsFinite(angleToleranceDeg) || angleToleranceDeg is < 0 or > 180)
+            throw new InvalidOperationException("measure.fitLine angleToleranceDeg must be within 0..180.");
+        if (angleToleranceDeg > 0 && expectedAngleDeg is null)
+            throw new InvalidOperationException("measure.fitLine angleToleranceDeg requires expectedAngleDeg.");
+        var expectedPosition = OptionalDouble(node, "expectedPosition");
+        var minimumLineSeparation = node.GetDouble("minimumLineSeparation", 0);
+        if (!double.IsFinite(minimumLineSeparation) || minimumLineSeparation is < 0 or > 1_000_000_000)
+            throw new InvalidOperationException("measure.fitLine minimumLineSeparation must be finite and >= 0 (0 disables).");
+        var lineSelection = NormalizeLineSelection(node.GetString("lineSelection", "maxSupport"));
+
+        // 7.2 direction continuity policy. directionMode is the catalog parameter; directionPolicy is accepted
+        // as a silent runtime alias for callers using the wording from the enhancement request.
+        var directionPolicyRaw = node.GetString("directionMode", "legacy");
+        if (node.Parameters?.TryGetValue("directionPolicy", out var directionPolicyAlias) == true)
+        {
+            var aliasText = directionPolicyAlias.ValueKind == JsonValueKind.String ? directionPolicyAlias.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(aliasText)) directionPolicyRaw = aliasText;
+        }
+        var directionPolicy = NormalizeDirectionPolicy(directionPolicyRaw);
+        VisionPoint2D? directionReferenceVector = directionPolicy is "referenceDirection" or "previousDirection" or "normalVector"
+            ? ResolveDirectionReference(context, node, directionPolicy)
+            : null;
 
         // Optional PointList input (edge points, contour samples, caliper arrays); point1..point12 stays supported.
         var hasPointList = context.TryGetValue("points", out var pointListValue);
@@ -176,9 +204,36 @@ public sealed class FitLineNode : IVisionNodeExecutor
             }
         }
 
-        var useLegacyPath = fitMethod == "tukey" && fitWeights is null;
+        if (maxLines > 1 && thresholdParameter <= 0 && legacyThresholdParameter <= 0 && maxRms <= 0 && fitPoints.Length >= 2)
+        {
+            // Auto threshold on a mixed multi-line point set can be inflated by the inter-line gap;
+            // cap it by 2% of the point-set diagonal so parallel edges remain separate consensus sets.
+            var minX = fitPoints.Min(p => p.X); var maxX = fitPoints.Max(p => p.X);
+            var minY = fitPoints.Min(p => p.Y); var maxY = fitPoints.Max(p => p.Y);
+            var diagonal = Math.Sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY));
+            var multiLineCap = Math.Max(0.25, 0.02 * diagonal);
+            if (seedThreshold > multiLineCap)
+            {
+                seedThreshold = multiLineCap;
+                seedThresholdSource = "auto-multiline-cap";
+            }
+        }
+
+        var useLegacyPath = fitMethod == "tukey" && fitWeights is null && maxLines == 1;
         LineFittingMethods.Result fitResult;
-        if (useLegacyPath)
+        MultiLineSelection? multiLineSelection = null;
+        if (maxLines > 1)
+        {
+            var selection = SelectMultipleLines(fitPoints, fitWeights, fitMethod, seedThreshold, maxLines,
+                maxIterations, ransacConfidence, randomSeed, expectedAngleDeg, angleToleranceDeg, expectedPosition,
+                minimumLineSeparation, lineSelection, cancellationToken);
+            if (selection.Candidates.Count == 0)
+                throw new InvalidOperationException("measure.fitLine could not extract any line candidate from the input points.");
+            fitResult = selection.Selected;
+            multiLineSelection = selection;
+            useLegacyPath = false;
+        }
+        else if (useLegacyPath)
         {
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             var detail = MultiPointFit.LineFitDetailed(fitPoints, cancellationToken, seedThreshold);
@@ -204,8 +259,13 @@ public sealed class FitLineNode : IVisionNodeExecutor
         var inlierRatio = fitPoints.Length == 0 ? 0 : (double)fitResult.InlierCount / fitPoints.Length;
         var outlierRatio = fitPoints.Length == 0 ? 0 : (double)outliers / fitPoints.Length;
         var (found, reason, gatesEnabled) = MultiPointFit.EvaluateGates(fitResult.RmsError, fitResult.InlierCount, fitPoints.Length, maxRms, minInlierCount, minInlierRatio);
-        var geometryGatesEnabled = minSpan > 0 || maxError > 0 || maxOutlierRatio > 0 || minDirectionConfidence > 0 || maxConditionNumber > 0;
-        if (found)
+        var geometryGatesEnabled = minSpan > 0 || maxError > 0 || maxOutlierRatio > 0 || minDirectionConfidence > 0 || maxConditionNumber > 0
+            || expectedAngleDeg.HasValue && angleToleranceDeg > 0;
+        if (found && multiLineSelection is { ExpectedAngleMatched: false })
+        {
+            found = false; reason = "no-line-matches-expected-angle";
+        }
+        else if (found)
         {
             if (maxError > 0 && fitResult.MaxError > maxError + 1e-12) { found = false; reason = "max-error-exceeded"; }
             else if (maxOutlierRatio > 0 && outlierRatio > maxOutlierRatio + 1e-12) { found = false; reason = "outlier-ratio-exceeded"; }
@@ -215,18 +275,23 @@ public sealed class FitLineNode : IVisionNodeExecutor
         }
         gatesEnabled = gatesEnabled || geometryGatesEnabled;
 
-        // 方向极性显式化：angle 由 Start→End 决定，反向输入会差 180°，而平行度等下游只关心无向直线。
+        // 7.2 方向连续性：先按策略定向，再显式化 angle/angleMod180/directionSign 与法向量。
+        var directionResolution = ApplyDirectionPolicy(line, directionPolicy, directionReferenceVector);
+        line = directionResolution.Line;
+        fitResult = fitResult with { Line = line };
         var angleMod180 = VisionTransform2D.NormalizeAngleDeg(line.AngleDeg) % 180;
         if (angleMod180 < 0) angleMod180 += 180;
-        // 极性按输入点序（首点→末点）在拟合方向上的投影判定：反向输入翻转符号，
-        // 而角度本身可能被拟合库归一化，不能直接拿端点方向当极性。
+        // 极性按输入点序（首点→末点）在最终定向方向上的投影判定；legacy 策略下与旧行为一致。
         var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y;
         var length = double.Hypot(dx, dy);
         if (!(length > 1e-12) || !double.IsFinite(length)) throw new InvalidOperationException("measure.fitLine produced a degenerate line.");
         var axial = ((points[^1].X - points[0].X) * dx + (points[^1].Y - points[0].Y) * dy) / length;
         var directionSign = axial >= 0 ? 1 : -1;
-        var endpointSource = useLegacyPath ? "legacy-jlvision-line" : "inlier-projection-extent";
+        var lineOffset = CanonicalLineOffset(line);
+        var endpointSource = useLegacyPath ? "legacy-jlvision-line"
+            : maxLines > 1 ? "multi-line-inlier-projection-extent" : "inlier-projection-extent";
         var evaluationState = !gatesEnabled ? "not-evaluated" : found ? "pass" : "fail";
+        var morphology = AnalyzeResidualMorphology(fitPoints, line, fitResult, maxEvidencePoints, cancellationToken);
 
         // Source indices are one-based input slot numbers (point1..point12) or one-based PointList positions.
         var evidenceClassificationThreshold = useLegacyPath ? seedThreshold : fitResult.InlierLimit;
@@ -287,6 +352,33 @@ public sealed class FitLineNode : IVisionNodeExecutor
             supportSpan = fitResult.SupportSpan,
             conditionNumber = fitResult.ConditionNumber
         });
+        var lineCandidatesJson = multiLineSelection is null ? "[]" : System.Text.Json.JsonSerializer.Serialize(
+            multiLineSelection.Candidates.Select(candidate => new
+            {
+                index = candidate.Index,
+                selected = candidate.Selected,
+                eligibleByExpectedAngle = candidate.Eligible,
+                x1 = Math.Round(candidate.Result.Line.Start.X, 6),
+                y1 = Math.Round(candidate.Result.Line.Start.Y, 6),
+                x2 = Math.Round(candidate.Result.Line.End.X, 6),
+                y2 = Math.Round(candidate.Result.Line.End.Y, 6),
+                angleDeg = Math.Round(candidate.Result.Line.AngleDeg, 6),
+                angleMod180 = Math.Round(candidate.AngleMod180, 6),
+                signedOffset = Math.Round(candidate.SignedOffset, 6),
+                angleErrorDeg = Math.Round(candidate.AngleErrorDeg, 6),
+                positionError = Math.Round(candidate.PositionError, 6),
+                lineScore = candidate.Score,
+                inlierCount = candidate.Result.InlierCount,
+                outlierCount = candidate.Result.PointCount - candidate.Result.InlierCount,
+                pointCount = candidate.Result.PointCount,
+                inlierRatio = Math.Round((double)candidate.Result.InlierCount / Math.Max(1, candidate.Result.PointCount), 6),
+                rmsError = Math.Round(candidate.Result.RmsError, 6),
+                maxError = Math.Round(candidate.Result.MaxError, 6),
+                supportSpan = Math.Round(candidate.Result.SupportSpan, 6),
+                confidence = Math.Round(candidate.Result.Confidence, 6),
+                conditionNumber = Math.Round(candidate.Result.ConditionNumber, 6)
+            }).ToArray());
+        var selectedLineScore = multiLineSelection?.Candidates.FirstOrDefault(c => c.Selected)?.Score ?? 0d;
 
         var diag = CoordinateValidation.Diagnostics(Type,
             ("pointCount", points.Length), ("inlierCount", fitResult.InlierCount), ("outlierCount", outliers),
@@ -319,7 +411,21 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ("confidence", fitResult.Confidence), ("effectivePointCount", fitResult.EffectivePointCount),
             ("supportSpan", fitResult.SupportSpan), ("supportMaxGap", fitResult.SupportMaxGap), ("normalSpread", fitResult.NormalSpread),
             ("conditionNumber", fitResult.ConditionNumber), ("fitIterations", fitResult.Iterations), ("fitElapsedMs", fitResult.ElapsedMs),
-            ("maxResidualSourceIndex", maxResidualSource), ("maxResidual", maxResidualValue));
+            ("maxResidualSourceIndex", maxResidualSource), ("maxResidual", maxResidualValue),
+            ("maxLines", maxLines), ("lineSelection", lineSelection),
+            ("lineCount", multiLineSelection?.Candidates.Count ?? 1), ("selectedLineIndex", multiLineSelection?.SelectedIndex ?? 0),
+            ("expectedAngleDeg", expectedAngleDeg), ("angleToleranceDeg", angleToleranceDeg),
+            ("expectedPosition", expectedPosition), ("minimumLineSeparation", minimumLineSeparation),
+            ("expectedAngleMatched", multiLineSelection?.ExpectedAngleMatched ?? true),
+            ("lineOffset", lineOffset),
+            ("directionPolicy", directionPolicy), ("directionAngleDeg", directionResolution.DirectionAngleDeg),
+            ("directionVectorX", directionResolution.Ux), ("directionVectorY", directionResolution.Uy),
+            ("normalVectorX", directionResolution.Nx), ("normalVectorY", directionResolution.Ny),
+            ("directionFlipped", directionResolution.Flipped), ("directionReferenceUsed", directionResolution.ReferenceUsed),
+            ("residualPattern", morphology.Pattern), ("residualPatternSubtype", morphology.Subtype),
+            ("residualPatternConfidence", morphology.Confidence), ("residualBimodality", morphology.Bimodality),
+            ("residualCurvatureR2", morphology.CurvatureR2), ("residualNoiseSigma", morphology.NoiseSigma),
+            ("residualMaxAdjacentJump", morphology.MaxAdjacentJump), ("residualLocalAnomalyCount", morphology.LocalAnomalyCount));
 
         var overlays = new List<VisionOverlay>();
         var ux = dx / length; var uy = dy / length;
@@ -350,6 +456,17 @@ public sealed class FitLineNode : IVisionNodeExecutor
         }
         overlays.Add(new("fitline-max-residual", VisionOverlayType.Point, X: maxResidualPoint.X, Y: maxResidualPoint.Y,
             Stroke: "#fa8c16", StrokeWidth: 3, Label: "max-residual"));
+        if (multiLineSelection is not null)
+        {
+            foreach (var candidate in multiLineSelection.Candidates)
+            {
+                if (candidate.Selected) continue;
+                overlays.Add(new VisionOverlay($"fitline-candidate-{candidate.Index}", VisionOverlayType.Line,
+                    X: candidate.Result.Line.Start.X, Y: candidate.Result.Line.Start.Y,
+                    X2: candidate.Result.Line.End.X, Y2: candidate.Result.Line.End.Y,
+                    Stroke: "#597ef7", StrokeWidth: 1.5, Label: $"candidate {candidate.Index}"));
+            }
+        }
 
         return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
         {
@@ -390,6 +507,36 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ["conditionNumber"] = VisionValue.Double(fitResult.ConditionNumber),
             ["fitIterations"] = VisionValue.Integer(fitResult.Iterations),
             ["fitElapsedMs"] = VisionValue.Double(fitResult.ElapsedMs),
+            ["maxLines"] = VisionValue.Integer(maxLines), ["lineSelection"] = VisionValue.String(lineSelection),
+            ["lineCount"] = VisionValue.Integer(multiLineSelection?.Candidates.Count ?? 1),
+            ["selectedLineIndex"] = VisionValue.Integer(multiLineSelection?.SelectedIndex ?? 0),
+            ["lineCandidatesJson"] = VisionValue.String(lineCandidatesJson),
+            ["expectedAngleDeg"] = VisionValue.Double(expectedAngleDeg ?? 0d),
+            ["angleToleranceDeg"] = VisionValue.Double(angleToleranceDeg),
+            ["expectedPosition"] = VisionValue.Double(expectedPosition ?? 0d),
+            ["minimumLineSeparation"] = VisionValue.Double(minimumLineSeparation),
+            ["expectedAngleMatched"] = VisionValue.Boolean(multiLineSelection?.ExpectedAngleMatched ?? true),
+            ["selectedLineScore"] = VisionValue.Double(selectedLineScore),
+            ["lineOffset"] = VisionValue.Double(lineOffset),
+            ["directionPolicy"] = VisionValue.String(directionPolicy),
+            ["directionAngleDeg"] = VisionValue.Double(directionResolution.DirectionAngleDeg),
+            ["directionVectorX"] = VisionValue.Double(directionResolution.Ux),
+            ["directionVectorY"] = VisionValue.Double(directionResolution.Uy),
+            ["normalVectorX"] = VisionValue.Double(directionResolution.Nx),
+            ["normalVectorY"] = VisionValue.Double(directionResolution.Ny),
+            ["directionFlipped"] = VisionValue.Boolean(directionResolution.Flipped),
+            ["directionReferenceUsed"] = VisionValue.Boolean(directionResolution.ReferenceUsed),
+            ["residualPattern"] = VisionValue.String(morphology.Pattern),
+            ["residualMorphology"] = VisionValue.String(morphology.Pattern),
+            ["residualShape"] = VisionValue.String(morphology.Pattern),
+            ["residualPatternSubtype"] = VisionValue.String(morphology.Subtype),
+            ["residualPatternConfidence"] = VisionValue.Double(morphology.Confidence),
+            ["residualBimodality"] = VisionValue.Double(morphology.Bimodality),
+            ["residualCurvatureR2"] = VisionValue.Double(morphology.CurvatureR2),
+            ["residualMaxAdjacentJump"] = VisionValue.Double(morphology.MaxAdjacentJump),
+            ["residualLocalAnomalyCount"] = VisionValue.Integer(morphology.LocalAnomalyCount),
+            ["residualNoiseSigma"] = VisionValue.Double(morphology.NoiseSigma),
+            ["residualAnalysisJson"] = VisionValue.String(morphology.Json),
             ["evaluationState"] = VisionValue.String(evaluationState), ["diagnostics"] = VisionValue.String(diag)
         }, new Dictionary<string, object?>
         {
@@ -414,6 +561,17 @@ public sealed class FitLineNode : IVisionNodeExecutor
             ["confidence"] = Math.Round(fitResult.Confidence, 6), ["effectivePointCount"] = Math.Round(fitResult.EffectivePointCount, 6),
             ["supportSpan"] = Math.Round(fitResult.SupportSpan, 6), ["conditionNumber"] = Math.Round(fitResult.ConditionNumber, 6),
             ["fitIterations"] = fitResult.Iterations, ["fitElapsedMs"] = Math.Round(fitResult.ElapsedMs, 3),
+            ["maxLines"] = maxLines, ["lineSelection"] = lineSelection,
+            ["lineCount"] = multiLineSelection?.Candidates.Count ?? 1,
+            ["selectedLineIndex"] = multiLineSelection?.SelectedIndex ?? 0,
+            ["expectedAngleMatched"] = multiLineSelection?.ExpectedAngleMatched ?? true,
+            ["lineOffset"] = Math.Round(lineOffset, 6),
+            ["directionPolicy"] = directionPolicy,
+            ["directionAngleDeg"] = Math.Round(directionResolution.DirectionAngleDeg, 6),
+            ["directionFlipped"] = directionResolution.Flipped,
+            ["residualPattern"] = morphology.Pattern, ["residualPatternSubtype"] = morphology.Subtype,
+            ["residualPatternConfidence"] = morphology.Confidence, ["residualBimodality"] = morphology.Bimodality,
+            ["residualCurvatureR2"] = morphology.CurvatureR2,
             ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState, ["diagnostics"] = diag
         }, overlays));
     }

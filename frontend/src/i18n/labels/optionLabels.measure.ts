@@ -318,6 +318,22 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
     },
   },
   "measure.fitLine": {
+    "lineSelection": {
+      "maxSupport": "支持点最多",
+      "longest": "支撑跨度最长",
+      "bestRms": "RMS 最小",
+      "expectedAngle": "最接近期望角度",
+      "expectedPosition": "最接近期望位置",
+      "expected": "期望条件综合最佳",
+    },
+    "directionMode": {
+      "legacy": "兼容旧版（按输入点序）",
+      "leftToRight": "固定从左到右",
+      "topToBottom": "固定从上到下",
+      "referenceDirection": "接近参考方向",
+      "previousDirection": "接近上一次有效方向",
+      "normalVector": "按指定法向量确定正侧",
+    },
     "duplicatePointPolicy": {
       "report": "保留并报告重复点",
       "dedupe": "精确去重后拟合",
@@ -329,6 +345,55 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
       "tukey": "Tukey 鲁棒拟合（默认，兼容旧流程）",
       "ransac": "确定性 RANSAC",
       "theilSen": "Theil-Sen 中位斜率",
+    },
+  },
+  "measure.caliper": {
+    "direction": {
+      "closestcenter": "最接近剖面中心",
+      "nearesttheory": "最接近理论位置",
+      "historical": "最接近历史位置",
+      "continuity": "连续性提示位置",
+    },
+    "refine": {
+      "esf": "ESF（误差函数拟合）",
+      "centroid": "梯度质心",
+      "gaussian": "高斯梯度拟合",
+      "sigmoid": "Sigmoid 拟合",
+      "adaptive": "自适应模型选择",
+      "auto": "自动模型选择",
+    },
+  },
+  "measure.caliperWidth": {
+    "edgeModel": {
+      "legacy": "兼容旧版",
+      "none": "不精修",
+      "parabolic": "抛物线",
+      "centroid": "梯度质心",
+      "gaussian": "高斯梯度拟合",
+      "esf": "ESF（误差函数拟合）",
+      "sigmoid": "Sigmoid 拟合",
+      "adaptive": "自适应模型选择",
+      "auto": "自动模型选择",
+      "jointESF": "联合 ESF",
+    },
+  },
+  "measure.caliperArray": {
+    "direction": {
+      "continuity": "连续性（上一站宽度）",
+      "historical": "历史宽度",
+      "nearesttheory": "最接近理论宽度",
+    },
+    "edgeModel": {
+      "legacy": "兼容旧版",
+      "none": "不精修",
+      "parabolic": "抛物线",
+      "centroid": "梯度质心",
+      "gaussian": "高斯梯度拟合",
+      "esf": "ESF（误差函数拟合）",
+      "sigmoid": "Sigmoid 拟合",
+      "adaptive": "自适应模型选择",
+      "auto": "自动模型选择",
+      "jointESF": "联合 ESF",
     },
   },
   "measure.fitCircle": {
@@ -355,6 +420,14 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
       "topmost": "圆心最上",
       "bottommost": "圆心最下",
       "bestRms": "RMS 最小",
+    },
+    "smallArcPolicy": {
+      "auto": "自动（<45° 且无有效先验时拒绝）",
+      "allow": "允许（不按小圆弧额外拦截）",
+      "warn": "仅告警并标记 Review",
+      "requirePrior": "要求先验（<90° 必须提供）",
+      "reject": "拒绝 <45° 小圆弧",
+      "strict": "严格（<90° 要求先验并严格评价）",
     },
   },
   "measure.grayHistogram": {

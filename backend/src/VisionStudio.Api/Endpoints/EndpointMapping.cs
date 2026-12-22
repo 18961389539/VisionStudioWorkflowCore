@@ -49,6 +49,7 @@ public static class EndpointMapping
         app.MapUpgradeCompatibilityEndpoints();
         app.MapScriptEndpoints();
         app.MapNotificationEndpoints();
+        app.MapShadowEndpoints();
         return app;
     }
 }
