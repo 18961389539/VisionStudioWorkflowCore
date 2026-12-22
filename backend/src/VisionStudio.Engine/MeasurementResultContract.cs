@@ -38,11 +38,26 @@ public static class MeasurementResultContract
     public const string AlgorithmBackend = "algorithmBackend";
     public const string DiagnosticsJson = "diagnosticsJson";
 
+    // ---- 测量质量信息（2026-12：3.2 每次测量都输出质量信息）----
+    /// <summary>统一质量判定：Pass / Fail / Uncertain / Invalid / Error / Skipped（与 AlgorithmOutcome 同值）。</summary>
+    public const string QualityGrade = "qualityGrade";
+    /// <summary>稳定的机器可读原因代码（camelCase）：ok / toleranceExceeded / rmsExceeded / calibrationInvalid ...</summary>
+    public const string ReasonCode = "reasonCode";
+    /// <summary>拟合残差 RMS（与节点单位一致）。</summary>
+    public const string ResidualRms = "residualRms";
+    /// <summary>有效覆盖比例 0..1（圆弧覆盖率、卡尺连续覆盖等）。</summary>
+    public const string CoverageRatio = "coverageRatio";
+    /// <summary>综合质量评分 0..1（来自边缘评分/内点率等现有证据，不新造质量）。</summary>
+    public const string QualityScore = "qualityScore";
+    /// <summary>标定状态：Valid / Unbound / Invalid / NotRequired / Unknown（PascalCase）。</summary>
+    public const string CalibrationStatus = "calibrationStatus";
+
     /// <summary>统一结果模型的完整字段顺序（目录端口与摘要键均按此顺序补齐）。</summary>
     public static IReadOnlyList<string> FieldNames { get; } =
     [
         Found, Passed, Value, Unit, Nominal, Tolerance, Deviation, Uncertainty, Repeatability,
-        Confidence, SampleCount, InlierCount, OutlierCount, AlgorithmBackend, DiagnosticsJson
+        Confidence, SampleCount, InlierCount, OutlierCount, AlgorithmBackend, DiagnosticsJson,
+        QualityGrade, ReasonCode, ResidualRms, CoverageRatio, QualityScore, CalibrationStatus
     ];
 
     private static readonly PortDescriptor[] UnifiedPorts =
@@ -61,7 +76,13 @@ public static class MeasurementResultContract
         new(InlierCount, VisionDataType.Integer, Required: false),
         new(OutlierCount, VisionDataType.Integer, Required: false),
         new(AlgorithmBackend, VisionDataType.String, Required: true),
-        new(DiagnosticsJson, VisionDataType.String, Required: true)
+        new(DiagnosticsJson, VisionDataType.String, Required: true),
+        new(QualityGrade, VisionDataType.String, Required: true),
+        new(ReasonCode, VisionDataType.String, Required: true),
+        new(ResidualRms, VisionDataType.Double, Required: false),
+        new(CoverageRatio, VisionDataType.Double, Required: false),
+        new(QualityScore, VisionDataType.Double, Required: false),
+        new(CalibrationStatus, VisionDataType.String, Required: true)
     ];
 
     /// <summary>内置测量节点范围：measure.*、tolerance.* 以及 jlvision.measure1d。</summary>
@@ -125,6 +146,12 @@ public static class MeasurementResultContract
             outputs[name] = value;
         }
 
+        void SetOutput(string name, VisionValue value)
+        {
+            outputs ??= new Dictionary<string, VisionValue>(result.Outputs, StringComparer.OrdinalIgnoreCase);
+            outputs[name] = value;
+        }
+
         AddOutput(Found, VisionValue.Boolean(fields.Found));
         AddOutput(Passed, VisionValue.Boolean(fields.Passed));
         AddFinite(Value, fields.Value);
@@ -139,6 +166,14 @@ public static class MeasurementResultContract
         AddCount(InlierCount, fields.InlierCount);
         AddCount(OutlierCount, fields.OutlierCount);
         AddOutput(AlgorithmBackend, VisionValue.String(fields.AlgorithmBackend));
+        // 质量三件套是统一判定的权威值，必须覆盖节点原始大小写（如 calibrationStatus=unbound），
+        // 否则同一结果在端口（unbound）与摘要（Unbound）之间出现两种表示。
+        SetOutput(QualityGrade, VisionValue.String(fields.QualityGrade ?? nameof(VisionStudio.Abstractions.AlgorithmOutcome.Uncertain)));
+        SetOutput(ReasonCode, VisionValue.String(fields.ReasonCode ?? "none"));
+        AddFinite(ResidualRms, fields.ResidualRms);
+        AddFinite(CoverageRatio, fields.CoverageRatio);
+        AddFinite(QualityScore, fields.QualityScore);
+        SetOutput(CalibrationStatus, VisionValue.String(fields.CalibrationStatus ?? "NotRequired"));
         // diagnosticsJson 合并了节点原有诊断与统一字段；若别的统一契约（如 Defect）已写过该端口，
         // 用合并后的内容替换而不是保留缺测量字段的旧值。
         if (!(TryGet(result.Outputs, DiagnosticsJson, out var currentDiagnostics)
@@ -177,12 +212,19 @@ public static class MeasurementResultContract
         SetSummary(OutlierCount, fields.OutlierCount);
         SetSummary(AlgorithmBackend, fields.AlgorithmBackend);
         SetSummary(DiagnosticsJson, fields.DiagnosticsJson);
+        SetSummary(QualityGrade, fields.QualityGrade);
+        SetSummary(ReasonCode, fields.ReasonCode);
+        SetSummary(ResidualRms, fields.ResidualRms);
+        SetSummary(CoverageRatio, fields.CoverageRatio);
+        SetSummary(QualityScore, fields.QualityScore);
+        SetSummary(CalibrationStatus, fields.CalibrationStatus);
 
         void SetSummary(string name, object? value)
         {
             // 核心字段强制对齐统一模型；可选字段只在摘要里没有同名键（或原值为 null）时补入，
             // 避免覆盖节点既有的同名语义字段（例如 tolerance.profile 的 nominal="line"）。
-            var core = name is Found or Passed or Unit or AlgorithmBackend or DiagnosticsJson;
+            var core = name is Found or Passed or Unit or AlgorithmBackend or DiagnosticsJson
+                or QualityGrade or ReasonCode or CalibrationStatus;
             if (core || !summary.TryGetValue(name, out var current) || current is null)
                 summary[name] = value;
         }
@@ -209,6 +251,12 @@ public static class MeasurementResultContract
         public long? InlierCount;
         public long? OutlierCount;
         public string? Unit;
+        public string? QualityGrade;
+        public string? ReasonCode;
+        public double? ResidualRms;
+        public double? CoverageRatio;
+        public double? QualityScore;
+        public string? CalibrationStatus;
     }
 
     private static MeasurementResultFields Resolve(string type, NodeDefinition node, NodeExecutorResult result)
@@ -743,9 +791,14 @@ public static class MeasurementResultContract
         f.OutlierCount ??= Int(o, OutlierCount);
         f.Confidence ??= Num(o, Confidence);
         f.Value ??= Num(o, Value);
+        EnrichQualityEvidence(key, o, f);
 
         var passed = f.Passed ?? ResolvePassed(o, found);
         if (!found) passed = false;
+        // 3.2：质量证据不足时即使尺寸在公差内也不得放行。质量判定先于 passed 定稿，
+        // 任何非 Pass 质量等级都把 passed 拉回 false（Fail 表示超差，Uncertain/Invalid/Skipped 表示不可放行）。
+        AssessQuality(key, o, s, f, found, passed);
+        if (f.QualityGrade is not null and not nameof(VisionStudio.Abstractions.AlgorithmOutcome.Pass)) passed = false;
 
         if (f.Nominal is { } nominal && !double.IsFinite(nominal)) f.Nominal = null;
         if (f.Tolerance is { } tolerance && (!double.IsFinite(tolerance) || tolerance < 0)) f.Tolerance = null;
@@ -767,8 +820,231 @@ public static class MeasurementResultContract
 
         return new MeasurementResultFields(found, passed, f.Value, unit, f.Nominal, f.Tolerance, f.Deviation,
             f.Uncertainty, f.Repeatability, f.Confidence, f.SampleCount, f.InlierCount, f.OutlierCount, backend,
-            diagnosticsJson);
+            diagnosticsJson, f.QualityGrade ?? nameof(VisionStudio.Abstractions.AlgorithmOutcome.Uncertain),
+            f.ReasonCode ?? "none", f.ResidualRms, f.CoverageRatio, f.QualityScore, f.CalibrationStatus ?? "NotRequired");
     }
+
+    /// <summary>
+    /// 3.2 质量证据映射：只搬运节点已经算出的残差/覆盖率/边缘评分，不重新解释算法结果。
+    /// 没有证据的节点保持 null，由统一契约省略端口而不是伪造 0。
+    /// </summary>
+    private static void EnrichQualityEvidence(string key, IReadOnlyDictionary<string, VisionValue> o, Fields f)
+    {
+        static double? Ratio(double? value, double denominator)
+            => value is { } v && denominator > 0 ? Math.Clamp(v / denominator, 0, 1) : null;
+
+        switch (key)
+        {
+            case "measure.fitcircle":
+            case "measure.fitcirclefixedradius":
+                f.ResidualRms ??= Num(o, "rmsError");
+                f.CoverageRatio ??= Ratio(Num(o, "angleCoverageDeg") ?? Num(o, "arcCoverageDeg"), 360);
+                f.QualityScore ??= Num(o, "inlierRatio");
+                break;
+            case "measure.fitline":
+            case "measure.bestfitalign":
+                f.ResidualRms ??= Num(o, "rmsError");
+                f.QualityScore ??= Num(o, "inlierRatio");
+                break;
+            case "measure.fitellipse":
+                f.ResidualRms ??= Num(o, "rmsError");
+                f.CoverageRatio ??= Ratio(Num(o, "coverageDeg"), 360);
+                f.QualityScore ??= Num(o, "inlierRatio") ?? Num(o, "confidence");
+                break;
+            case "measure.arcfit":
+                f.ResidualRms ??= Num(o, "rmsError") ?? Num(o, "deviation");
+                f.CoverageRatio ??= Ratio(Num(o, "angleCoverageDeg"), 360);
+                break;
+            case "measure.caliperarray":
+                f.CoverageRatio ??= Num(o, "continuousRatio") ?? Num(o, "coverageRatio");
+                f.QualityScore ??= Num(o, "validRatio");
+                break;
+            case "measure.caliperwidth":
+                f.QualityScore ??= Num(o, "measurementQuality");
+                if (f.QualityScore is null && Num(o, "edge1Quality") is { } edge1 && Num(o, "edge2Quality") is { } edge2)
+                    f.QualityScore = Math.Min(edge1, edge2);
+                break;
+            case "measure.caliper":
+            case "measure.calipercircle":
+            case "measure.caliperline":
+                f.QualityScore ??= Num(o, "edgeQuality") ?? Num(o, "qualityScore");
+                break;
+            case "measure.profilefilter":
+                f.ResidualRms ??= Num(o, "residualRms");
+                break;
+            case "measure.roundness":
+            case "measure.straightness":
+            case "measure.contourdeviation":
+                f.ResidualRms ??= Num(o, "rmsError") ?? Num(o, "deviation");
+                break;
+            case "measure.wallthickness":
+            case "measure.contourthickness":
+                f.ResidualRms ??= Num(o, "rmsError");
+                break;
+            case "measure.metrologyresult":
+                f.ReasonCode ??= NormalizeReasonCode(Str(o, "qualityStatus"));
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 3.2 统一质量判定。质量与判定解耦：
+    /// <list type="bullet">
+    /// <item><description>标定失效/未绑定、基准无效 → Invalid（不可放行，需报警/复检）。</description></item>
+    /// <item><description>拟合残差、覆盖率、内点率等质量门失败 → Uncertain（复检，而不是判产品超差）。</description></item>
+    /// <item><description>尺寸/公差超差 → Fail。</description></item>
+    /// <item><description>未找到目标 → Skipped（必检项禁止放行）。</description></item>
+    /// </list>
+    /// 节点已有的 reason/reasonCode/verdict 优先，避免统一契约把节点更具体的语义覆盖成泛化结果。
+    /// </summary>
+    private static void AssessQuality(
+        string key,
+        IReadOnlyDictionary<string, VisionValue> o,
+        IReadOnlyDictionary<string, object?> s,
+        Fields f,
+        bool found,
+        bool passed)
+    {
+        var calibration = ResolveCalibrationStatus(o);
+        f.CalibrationStatus = calibration;
+
+        var reasonCode = NormalizeReasonCode(Str(o, ReasonCode))
+            ?? NormalizeReasonCode(Str(o, "reason"))
+            ?? NormalizeReasonCode(Str(s, "reasonCode"))
+            ?? NormalizeReasonCode(Str(s, "reason"))
+            ?? FirstQualityViolation(o)
+            ?? "ok";
+        f.ReasonCode ??= reasonCode;
+
+        string grade;
+        if (calibration is "Invalid" or "Unbound" or "Expired")
+        {
+            grade = nameof(VisionStudio.Abstractions.AlgorithmOutcome.Invalid);
+            f.ReasonCode = calibration == "Unbound" ? "calibrationUnbound" : "calibrationInvalid";
+        }
+        else if (Bool(o, "datumValid") == false)
+        {
+            grade = nameof(VisionStudio.Abstractions.AlgorithmOutcome.Invalid);
+            f.ReasonCode = "datumInvalid";
+        }
+        else if (!found)
+        {
+            grade = IsQualityReason(f.ReasonCode)
+                ? nameof(VisionStudio.Abstractions.AlgorithmOutcome.Uncertain)
+                : nameof(VisionStudio.Abstractions.AlgorithmOutcome.Skipped);
+            if (f.ReasonCode == "ok") f.ReasonCode = "measurementNotFound";
+        }
+        else if (!passed)
+        {
+            if (f.Tolerance is not null)
+            {
+                grade = nameof(VisionStudio.Abstractions.AlgorithmOutcome.Fail);
+                f.ReasonCode = f.ReasonCode == "ok" ? "toleranceExceeded" : f.ReasonCode;
+            }
+            else
+            {
+                grade = nameof(VisionStudio.Abstractions.AlgorithmOutcome.Uncertain);
+                if (f.ReasonCode == "ok") f.ReasonCode = "qualityGateFailed";
+            }
+        }
+        else if (Bool(o, "qualityPassed") == false || IsQualityReason(f.ReasonCode))
+        {
+            // 质量门失败但节点仍报告可用（例如只做质量评分、不阻断 found）：统一契约降为复检，绝不放行。
+            grade = nameof(VisionStudio.Abstractions.AlgorithmOutcome.Uncertain);
+        }
+        else
+        {
+            grade = nameof(VisionStudio.Abstractions.AlgorithmOutcome.Pass);
+        }
+
+        // 节点若已用 AlgorithmResultContract 输出 verdict，则只在比统一判定更保守时采用它（绝不把 Uncertain 抬成 Pass）。
+        if (Str(o, "verdict") is { } verdict && TryParseGrade(verdict) is { } explicitGrade
+            && Severity(explicitGrade) > Severity(grade))
+        {
+            grade = explicitGrade;
+            if (explicitGrade != nameof(VisionStudio.Abstractions.AlgorithmOutcome.Pass) && f.ReasonCode == "ok")
+                f.ReasonCode = NormalizeReasonCode(Str(o, ReasonCode)) ?? "nodeVerdict";
+        }
+
+        f.QualityGrade = grade;
+    }
+
+    private static string ResolveCalibrationStatus(IReadOnlyDictionary<string, VisionValue> o)
+    {
+        if (Str(o, "calibrationStatus") is { } raw)
+        {
+            return raw.Trim().ToLowerInvariant() switch
+            {
+                "bound" or "valid" or "ok" => "Valid",
+                "unbound" or "notbound" or "not-bound" => "Unbound",
+                "invalid" or "expired" or "failed" => "Invalid",
+                "notrequired" or "not-required" or "none" => "NotRequired",
+                _ => "Unknown"
+            };
+        }
+        if (Bool(o, "calibrationValid") is { } valid) return valid ? "Valid" : "Invalid";
+        return "NotRequired";
+    }
+
+    private static string? FirstQualityViolation(IReadOnlyDictionary<string, VisionValue> o)
+    {
+        var raw = Str(o, "qualityViolationsJson");
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        try
+        {
+            using var json = JsonDocument.Parse(raw);
+            if (json.RootElement.ValueKind != JsonValueKind.Array || json.RootElement.GetArrayLength() == 0) return null;
+            return NormalizeReasonCode(json.RootElement[0].GetString());
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>把节点的 kebab-case reason 转成稳定 camelCase reasonCode；已是 camelCase 的原样保留（首字母小写）。</summary>
+    private static string? NormalizeReasonCode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var text = raw.Trim();
+        if (text.Length > 80 || text.Any(char.IsWhiteSpace)) return null;
+        if (!text.Contains('-') && !text.Contains('_') && !text.Contains('.'))
+            return char.ToLowerInvariant(text[0]) + text[1..];
+        var parts = text.Split(['-', '_', '.'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return null;
+        var builder = new System.Text.StringBuilder(parts[0].ToLowerInvariant());
+        for (var i = 1; i < parts.Length; i++)
+            builder.Append(char.ToUpperInvariant(parts[i][0])).Append(parts[i][1..].ToLowerInvariant());
+        return builder.ToString();
+    }
+
+    /// <summary>质量类原因：值得复检（Uncertain），而不是产品超差（Fail）或未执行（Skipped）。</summary>
+    private static bool IsQualityReason(string? reasonCode) => reasonCode is
+        "insufficientInliers" or "insufficientInlierRatio" or "rmsExceeded" or "residualExceeded"
+        or "maxErrorExceeded" or "angleCoverageInsufficient" or "inlierAngleCoverageInsufficient"
+        or "pointSpanTooSmall" or "angularGapExceeded" or "centerShiftExceeded"
+        or "conditionNumberExceeded" or "qualityGateFailed" or "lowEdgeQuality" or "insufficientResolution";
+
+    private static string? TryParseGrade(string raw) => raw.Trim().ToLowerInvariant() switch
+    {
+        "pass" => nameof(VisionStudio.Abstractions.AlgorithmOutcome.Pass),
+        "fail" => nameof(VisionStudio.Abstractions.AlgorithmOutcome.Fail),
+        "uncertain" => nameof(VisionStudio.Abstractions.AlgorithmOutcome.Uncertain),
+        "invalid" => nameof(VisionStudio.Abstractions.AlgorithmOutcome.Invalid),
+        "error" => nameof(VisionStudio.Abstractions.AlgorithmOutcome.Error),
+        "skipped" => nameof(VisionStudio.Abstractions.AlgorithmOutcome.Skipped),
+        _ => null
+    };
+
+    private static int Severity(string grade) => grade switch
+    {
+        nameof(VisionStudio.Abstractions.AlgorithmOutcome.Error) => 4,
+        nameof(VisionStudio.Abstractions.AlgorithmOutcome.Invalid) => 3,
+        nameof(VisionStudio.Abstractions.AlgorithmOutcome.Fail) => 2,
+        nameof(VisionStudio.Abstractions.AlgorithmOutcome.Skipped) => 1,
+        nameof(VisionStudio.Abstractions.AlgorithmOutcome.Uncertain) => 1,
+        _ => 0
+    };
 
     private static string BuildDiagnosticsJson(
         string nodeType,
@@ -822,6 +1098,12 @@ public static class MeasurementResultContract
         SetLong(SampleCount, fields.SampleCount);
         SetLong(InlierCount, fields.InlierCount);
         SetLong(OutlierCount, fields.OutlierCount);
+        root[QualityGrade] = fields.QualityGrade;
+        root[ReasonCode] = fields.ReasonCode;
+        SetDouble(ResidualRms, fields.ResidualRms);
+        SetDouble(CoverageRatio, fields.CoverageRatio);
+        SetDouble(QualityScore, fields.QualityScore);
+        root[CalibrationStatus] = fields.CalibrationStatus;
         return root.ToJsonString();
 
         void SetDouble(string name, double? value)
@@ -892,7 +1174,13 @@ public static class MeasurementResultContract
         long? InlierCount,
         long? OutlierCount,
         string AlgorithmBackend,
-        string DiagnosticsJson);
+        string DiagnosticsJson,
+        string QualityGrade,
+        string ReasonCode,
+        double? ResidualRms,
+        double? CoverageRatio,
+        double? QualityScore,
+        string CalibrationStatus);
 
     // ---- 输出/摘要读取辅助 ----
 

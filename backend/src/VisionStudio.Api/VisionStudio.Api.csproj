@@ -8,6 +8,12 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\VisionStudio.Engine\VisionStudio.Engine.csproj" />
+    <ProjectReference Include="..\VisionStudio.AI.Abstractions\VisionStudio.AI.Abstractions.csproj" />
+    <ProjectReference Include="..\VisionStudio.AI.Providers\VisionStudio.AI.Providers.csproj" />
+    <ProjectReference Include="..\VisionStudio.AI.Diagnostics\VisionStudio.AI.Diagnostics.csproj" />
+    <ProjectReference Include="..\VisionStudio.AI.Workflow\VisionStudio.AI.Workflow.csproj" />
+    <ProjectReference Include="..\VisionStudio.AI.Knowledge\VisionStudio.AI.Knowledge.csproj" />
+    <ProjectReference Include="..\VisionStudio.Optimization\VisionStudio.Optimization.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.OpenCv\VisionStudio.Algorithms.OpenCv.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.Onnx\VisionStudio.Algorithms.Onnx.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.Ocr\VisionStudio.Algorithms.Ocr.csproj" />

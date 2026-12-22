@@ -37,10 +37,12 @@ public static class EndpointMapping
         app.MapTraceEndpoints();
         app.MapInvestigationEndpoints();
         app.MapSpcEndpoints();
+        app.MapMetrologyEndpoints();
         app.MapReplayEndpoints();
         app.MapDatasetValidationEndpoints();
         app.MapModelPackageEndpoints();
         app.MapParameterTuningEndpoints();
+        app.MapAiEndpoints();
         app.MapWorkflowModuleEndpoints();
         app.MapWorkflowStoreEndpoints();
         app.MapUpgradeCompatibilityEndpoints();

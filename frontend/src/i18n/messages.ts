@@ -836,7 +836,72 @@ export const messages = {
   'production.group.run': { zh: '运行', en: 'Run' },
   'production.group.configure': { zh: '配置', en: 'Configure' },
   'production.title.runtime': { zh: 'VisionStudio · 生产运行', en: 'VisionStudio · Production runtime' },
-  'production.title.panel': { zh: '生产运行', en: 'Production runtime' }
+  'production.title.panel': { zh: '生产运行', en: 'Production runtime' },
+
+  // ── 计量中心 / metrology ──────────────────────────────────────────────────
+  'metrology.studyType.repeatability': { zh: '重复测量', en: 'Repeatability' },
+  'metrology.studyType.repeatability.hint': {
+    zh: '同一标准件连续测量。报告均值、标准差、极差与偏倚；固定图像模式只代表算法重复性。',
+    en: 'Repeated measurements of one standard part; reports mean, standard deviation, range and bias. Fixed-image mode proves algorithm repeatability only.'
+  },
+  'metrology.studyType.gageRr': { zh: '多人员 GR&R', en: 'Gage R&R' },
+  'metrology.studyType.gageRr.hint': {
+    zh: '评价人 × 工件 × 重复序号，ANOVA 分解重复性与再现性。必须使用真实重新采集。',
+    en: 'Appraiser x part x trial with ANOVA repeatability/reproducibility. Requires live reacquisition.'
+  },
+  'metrology.studyType.bias': { zh: '标准件偏倚', en: 'Bias' },
+  'metrology.studyType.bias.hint': {
+    zh: '实测均值相对标准件参考值的系统偏差与 95% 置信区间。',
+    en: 'Systematic offset from the standard reference value with a 95% confidence interval.'
+  },
+  'metrology.studyType.linearity': { zh: '线性分析', en: 'Linearity' },
+  'metrology.studyType.linearity.hint': {
+    zh: '不同参考点的偏倚回归；每条样本可带 reference 字段。',
+    en: 'Bias regression across reference points; each sample may carry a reference value.'
+  },
+  'metrology.studyType.stability': { zh: '长时间稳定性', en: 'Stability' },
+  'metrology.studyType.stability.hint': {
+    zh: '按周期子组（load/trial）的均值趋势与 ±3σ 控制带。',
+    en: 'Subgroup mean trend and ±3 sigma control band over time (load/trial groups).'
+  },
+  'metrology.studyType.loadingRepeatability': { zh: '重新装夹测试', en: 'Loading repeatability' },
+  'metrology.studyType.loadingRepeatability.hint': {
+    zh: '同一标准件多次装夹，分离夹持内重复性与装夹间误差。',
+    en: 'Repeated clamp/unclamp of the same part, separating within-load repeatability from between-load error.'
+  },
+  'metrology.acquisition.live': { zh: '真实重新采集', en: 'Live reacquire' },
+  'metrology.acquisition.live.hint': {
+    zh: '要求每个样本带唯一 captureId；缺少采集证据时后端直接判 Invalid。',
+    en: 'Requires a unique captureId per sample; missing acquisition evidence is rejected as Invalid.'
+  },
+  'metrology.acquisition.fixed': { zh: '固定图像重复计算', en: 'Fixed-image repeat' },
+  'metrology.acquisition.fixed.hint': {
+    zh: '只证明算法重复性，不含采集/对焦/装夹/温漂变异，后端强制降级为 Uncertain。',
+    en: 'Proves algorithm repeatability only; no acquisition, focus, loading or thermal variation. The backend downgrades it to Uncertain.'
+  },
+  'metrology.grade.pass': { zh: '合格', en: 'Pass' },
+  'metrology.grade.fail': { zh: '不合格', en: 'Fail' },
+  'metrology.grade.uncertain': { zh: '需复检', en: 'Uncertain' },
+  'metrology.grade.invalid': { zh: '无效', en: 'Invalid' },
+  'metrology.grade.error': { zh: '异常', en: 'Error' },
+  'metrology.grade.skipped': { zh: '未执行', en: 'Skipped' },
+  'metrology.error.list': { zh: '计量试验列表读取失败', en: 'Failed to load metrology studies' },
+  'metrology.error.detail': { zh: '计量试验详情读取失败', en: 'Failed to load the metrology study' },
+  'metrology.error.create': { zh: '计量试验创建失败', en: 'Failed to create the metrology study' },
+  'metrology.parse.empty': {
+    zh: '样本为空：每行输入一个实测值，或使用带表头的 CSV。',
+    en: 'No samples: enter one measured value per line, or use a CSV with a header.'
+  },
+  'metrology.parse.invalidNumber': {
+    zh: '第 {line} 行不是有效数字：{raw}',
+    en: 'Line {line} is not a valid number: {raw}'
+  },
+  'metrology.parse.invalidReference': { zh: '第 {line} 行 reference 无效。', en: 'Line {line} has an invalid reference.' },
+  'metrology.parse.invalidTrial': { zh: '第 {line} 行 trial 无效。', en: 'Line {line} has an invalid trial.' },
+  'metrology.parse.partial': {
+    zh: '已解析 {parsed}/{total} 行，请修正错误行后重试。',
+    en: 'Parsed {parsed}/{total} lines; fix the invalid lines and retry.'
+  }
 } as const;
 
 export type MessageKey = keyof typeof messages;

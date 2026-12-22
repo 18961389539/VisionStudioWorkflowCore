@@ -8,6 +8,8 @@ import ErrorBoundary from './components/ErrorBoundary';
 
 const EditorShell = lazy(() => import('./editor/EditorShell'));
 const ProductionShell = lazy(() => import('./editor/ProductionShell'));
+const ProductionPage = lazy(() => import('./pages/production/ProductionPage'));
+const MetrologyPage = lazy(() => import('./pages/metrology/MetrologyPage'));
 const SpcDashboard = lazy(() => import('./components/SpcDashboard'));
 
 function LoadingView() {
@@ -60,8 +62,17 @@ function HostView({ view, stationId, kiosk }: { view: string | null; stationId?:
 export default function App() {
   const query = new URLSearchParams(window.location.search);
   const view = query.get('view');
+  if (view === 'production') return <ErrorBoundary variant="panel" scope="Production">
+    <Suspense fallback={<LoadingView />}>
+      <ProductionPage stationId={query.get('stationId') ?? undefined}
+        kiosk={['1', 'true'].includes(query.get('kiosk') ?? '')} />
+    </Suspense>
+  </ErrorBoundary>;
   if (view === 'spc') return <ErrorBoundary variant="panel" scope="SPC 看板">
     <Suspense fallback={<LoadingView />}><SpcDashboard open onClose={() => undefined} embedded /></Suspense>
+  </ErrorBoundary>;
+  if (view === 'metrology') return <ErrorBoundary variant="panel" scope="计量中心">
+    <Suspense fallback={<LoadingView />}><MetrologyPage /></Suspense>
   </ErrorBoundary>;
   return <HostView view={view} stationId={view === 'operator' ? query.get('stationId') ?? undefined : undefined}
     kiosk={view === 'operator' && ['1', 'true'].includes(query.get('kiosk') ?? '')} />;

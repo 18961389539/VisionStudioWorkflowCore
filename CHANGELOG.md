@@ -14,6 +14,17 @@
 
 ### 新增
 
+- **AI 视觉调试助手（第 6 项）**：新增 `VisionStudio.AI.Abstractions / AI.Providers / AI.Diagnostics / AI.Workflow / AI.Knowledge`
+  与 `VisionStudio.Optimization` 六个模块及 `/api/ai/*` 端点。第一阶段提供圆拟合参数诊断：输入有效卡尺数、
+  边缘对比度、拟合残差、角度覆盖、过曝比例与历史样本摘要，由确定性规则引擎输出问题清单与
+  “当前值 → 建议值 + 风险等级”建议；本地规则引擎与可选的本地/云端 OpenAI 兼容模型均实现统一模型接口，
+  模型只负责解释、不改建议数值，离线时自动回退本地模板。第二阶段支持自然语言生成候选检测流程
+  （多孔圆拟合、孔径/孔间距 `value.range` 判定、布尔合并、`flow.result`、可选 `device.writeTag`），
+  候选文档必须经 `VisionWorkflowCompiler` 编译校验后才能载入设计器。第三阶段提供确定性分层网格
+  参数搜索计划与基于数据集验证结果的加权排名。所有 AI 建议保存前后快照、证据与状态历史，提供
+  `/api/ai/suggestions` 查询、apply/undo/reject 与审计；AI 端点无发布配方、PLC 写入或设备运动能力，
+  诊断请求不含图像字段。**升级注意**：`Ai` 配置默认 `OpenAiCompatible.Enabled=false`、隐私为
+  `local-only`，无需联网即可启动；启用云端模型必须显式设置 `Ai:Privacy:AllowCloudProviders=true`。
 - **点到直线距离增强（`measure.pointLineDistance`）**：新增 3D 输入 `point3D`（CoordinatePoint3D）与
   `line3D`（CoordinateLine3D），支持 3D 无限直线/线段距离、垂足/最近点 `closestPoint3D`/`projectedPoint3D`
   及标量 X/Y/Z；3D 有符号距离通过可选 `signedNormalJson` 投影到直线垂面，未提供时

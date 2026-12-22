@@ -60,6 +60,7 @@ public partial class VisionStudioDbContext
     public DbSet<ResultRecordEntity> ResultRecords => Set<ResultRecordEntity>();
     public DbSet<DurableCounterEventEntity> DurableCounterEvents => Set<DurableCounterEventEntity>();
     public DbSet<OperatorHandoffNoteEntity> OperatorHandoffNotes => Set<OperatorHandoffNoteEntity>();
+    public DbSet<MetrologyStudyEntity> MetrologyStudies => Set<MetrologyStudyEntity>();
 
     public DbSet<ValidationDatasetEntity> ValidationDatasets => Set<ValidationDatasetEntity>();
     public DbSet<ValidationDatasetItemEntity> ValidationDatasetItems => Set<ValidationDatasetItemEntity>();

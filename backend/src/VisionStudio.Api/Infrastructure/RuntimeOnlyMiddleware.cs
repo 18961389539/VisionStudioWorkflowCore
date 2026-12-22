@@ -67,6 +67,9 @@ public static class RuntimeOnlyPolicy
         if (value.Equals("/api/production/start", StringComparison.OrdinalIgnoreCase)) return true;
         if (value.Equals("/api/production/stop", StringComparison.OrdinalIgnoreCase)) return true;
         if (value.Equals("/api/production/recover", StringComparison.OrdinalIgnoreCase)) return true;
+        // 独立生产操作台：换型预检与执行属于操作员日常生产职责（服务端仍有依赖校验 + 二次确认）。
+        if (value.Equals("/api/production/recipe-preflight", StringComparison.OrdinalIgnoreCase)) return true;
+        if (value.Equals("/api/production/recipe-switch", StringComparison.OrdinalIgnoreCase)) return true;
         if (value.Equals("/api/production/stations/control", StringComparison.OrdinalIgnoreCase)) return true;
         if (value.Equals("/api/production/runtimes/start-all", StringComparison.OrdinalIgnoreCase)) return true;
         if (value.Equals("/api/production/runtimes/stop-all", StringComparison.OrdinalIgnoreCase)) return true;

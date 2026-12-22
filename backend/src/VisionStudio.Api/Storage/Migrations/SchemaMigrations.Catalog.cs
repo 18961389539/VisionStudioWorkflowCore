@@ -95,7 +95,11 @@ public sealed partial class SqliteSchemaMigrationRunner
         // 新增关键操作审批单表（二次确认/二人审批的持久化，payload 摘要把批准绑定到具体请求）。
         new(44, "Fine-grained roles and critical action approvals", CriticalActionApprovalSchemaSql,
             ApplySecurityUserRoleCheckRebuildAsync,
-            "security_users role check (7 roles) + critical_action_approvals + ix_critical_action_approvals_*")
+            "security_users role check (7 roles) + critical_action_approvals + ix_critical_action_approvals_*"),
+        // 2026-12：计量中心。一键测量能力验证（重复性/GR&R/偏倚/线性/稳定性/重新装夹）
+        // 的原始样本与设备上下文全部落库，报告可从样本重算，不依赖前端缓存。
+        new(45, "Metrology acceptance studies", MetrologySchemaSql,
+            checksumSeed: "metrology_studies + ix_metrology_studies_created_at + ix_metrology_studies_type_created + ix_metrology_studies_grade_created")
     ];
 
     private sealed class Migration

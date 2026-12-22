@@ -151,7 +151,7 @@ function Editor() {
     pluginsOpen, setPluginsOpen, camerasOpen, setCamerasOpen, robotsOpen, setRobotsOpen, devicesOpen, setDevicesOpen,
     jobsOpen, setJobsOpen, tracesOpen, setTracesOpen, traceRunId, setTraceRunId, commandOpen, setCommandOpen,
     validationOpen, setValidationOpen, modelPackagesOpen, setModelPackagesOpen, modelAssetsOpen, setModelAssetsOpen,
-    tuningOpen, setTuningOpen, modulesOpen, setModulesOpen, calibrationOpen, setCalibrationOpen, framesOpen, setFramesOpen,
+    tuningOpen, setTuningOpen, aiOpen, setAiOpen, modulesOpen, setModulesOpen, calibrationOpen, setCalibrationOpen, framesOpen, setFramesOpen,
     productionOpen, setProductionOpen, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, hardwareProvenanceOpen, setHardwareProvenanceOpen,
     aboutOpen, setAboutOpen, shortcutsOpen, setShortcutsOpen, anyOpen, openers
   } = useEditorPanels();
@@ -1133,6 +1133,7 @@ function Editor() {
     tracesOpen, setTracesOpen, traceRunId, setTraceRunId, onSelectNode: graph.focusNode, modelPackagesOpen, setModelPackagesOpen,
     modelAssetsOpen, setModelAssetsOpen, validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget,
     onOpenValidation: openValidation, onCloseValidation: closeValidation, onOpenTrace, tuningOpen, setTuningOpen,
+    aiOpen, setAiOpen,
     catalog, selectedId, messageApi, modulesOpen, setModulesOpen, insertModule, upgradeSelectedModule,
     productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, onOpenProduction: openProductionForRecipe,
     onCloseProduction: closeProduction, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, aboutOpen, setAboutOpen,
@@ -1143,7 +1144,7 @@ function Editor() {
     jobsOpen, setJobsOpen, snapshotSource, workflowChanges.prepare, applyResult,
     tracesOpen, setTracesOpen, traceRunId, setTraceRunId, graph.focusNode, modelPackagesOpen, setModelPackagesOpen,
     modelAssetsOpen, setModelAssetsOpen, validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget,
-    openValidation, closeValidation, onOpenTrace, tuningOpen, setTuningOpen,
+    openValidation, closeValidation, onOpenTrace, tuningOpen, setTuningOpen, aiOpen, setAiOpen,
     catalog, selectedId, messageApi, modulesOpen, setModulesOpen, insertModule, upgradeSelectedModule,
     productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, openProductionForRecipe,
     closeProduction, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, aboutOpen, setAboutOpen,

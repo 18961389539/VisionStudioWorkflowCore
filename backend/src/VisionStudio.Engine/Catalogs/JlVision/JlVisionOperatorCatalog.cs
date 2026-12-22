@@ -341,7 +341,9 @@ internal static class JlVisionOperatorCatalog
                 new("length2", "Length 2", "number", 10, 0, 1e9, 0.5, Group: "Parameters", Description: "Second length for rectangle2 and crop."),
                 new("min", "Min", "number", 0, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Lower bound for the selection operators."),
                 new("max", "Max", "number", 1e9, -1e9, 1e9, 0.5, Group: "Parameters", Description: "Upper bound for the selection operators."),
-                new("mode", "Mode", "text", "", Group: "Parameters", Description: "Operator-specific string: parallel mode, crop close flag, merge mode, selection feature name.")
+                new("mode", "Mode", "text", "", Group: "Parameters", Description: "Operator-specific string: parallel mode, crop close flag, merge mode, selection feature name."),
+                new("coordinateFrame", "Coordinate Frame", "text", "ImagePixel", Group: "Coordinate", Description: "Coordinate frame stamped on generated points (ImagePixel or Workpiece)."),
+                new("unit", "Unit", "text", "px", Group: "Coordinate", Description: "Physical unit of generated coordinates when the frame mapping is active.")
             ],
             "Runs a JLVision XLD contour operator on every input contour and returns the resulting contour list: " +
             "close/smooth/segment/parallel, rectangle clipping and cropping, " +

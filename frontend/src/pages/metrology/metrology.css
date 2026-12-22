@@ -1,0 +1,132 @@
+.metrology-page {
+  min-height: 100vh;
+  padding: 18px;
+  background: var(--vs-bg-layout, #f5f6f8);
+  color: var(--vs-text, #111827);
+}
+
+.metrology-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+  padding: 16px 18px;
+  background: var(--vs-bg-container, #fff);
+  border: 1px solid var(--vs-border, #e5e7eb);
+  border-radius: 10px;
+}
+
+.metrology-header h1 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.metrology-header p {
+  margin: 0;
+  max-width: 780px;
+  color: var(--vs-text-secondary, #4b5563);
+  font-size: 12px;
+}
+
+.metrology-card {
+  padding: 14px 16px 16px;
+  background: var(--vs-bg-container, #fff);
+  border: 1px solid var(--vs-border, #e5e7eb);
+  border-radius: 10px;
+}
+
+.metrology-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.metrology-card-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.metrology-card-head span,
+.metrology-muted {
+  color: var(--vs-text-secondary, #6b7280);
+  font-size: 12px;
+}
+
+.metrology-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px;
+  color: var(--vs-text-secondary, #6b7280);
+}
+
+.metrology-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px 14px;
+  margin-bottom: 14px;
+}
+
+.metrology-form-grid label,
+.metrology-samples-input {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.metrology-form-grid label small,
+.metrology-samples-input small {
+  font-weight: 400;
+  color: var(--vs-text-secondary, #6b7280);
+}
+
+.metrology-samples-input {
+  margin-bottom: 8px;
+}
+
+.metrology-sample-status {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+
+.metrology-error-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.metrology-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.metrology-detail h3 {
+  margin: 18px 0 8px;
+  font-size: 13px;
+}
+
+.metrology-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.metrology-detail-actions {
+  margin-top: 16px;
+}
+
+@media (max-width: 760px) {
+  .metrology-page { padding: 10px; }
+  .metrology-header { flex-direction: column; }
+}

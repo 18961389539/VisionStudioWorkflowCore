@@ -1,0 +1,296 @@
+import { useMemo, useState } from 'react';
+import { Alert, Button, Empty, Modal, Popconfirm, Spin, Table, Tag, message } from 'antd';
+import type { TableColumnsType } from 'antd';
+import { alarms as alarmEndpoints, production, traces } from '../../services/endpoints';
+import { useProductionActions } from '../../hooks/useProductionActions';
+import { useI18n } from '../../i18n/provider';
+import { useProductionConsole } from './useProductionConsole';
+import {
+  buildEquipmentRows,
+  outcomeFromDisposition,
+  overallEquipmentLevel,
+  yieldPercent,
+  type OperatorTraceSummary,
+} from './productionConsole';
+import { InspectionImagePanel } from './InspectionImagePanel';
+import { InspectionResultPanel } from './InspectionResultPanel';
+import { MeasurementResultPanel } from './MeasurementResultPanel';
+import { ProductionStatisticsPanel } from './ProductionStatisticsPanel';
+import { DeviceStatusPanel } from './DeviceStatusPanel';
+import { AlarmPanel } from './AlarmPanel';
+import { RecipeSwitchPanel } from './RecipeSwitchPanel';
+import './production.css';
+
+const stateColor: Record<string, string> = {
+  Running: 'green',
+  Starting: 'processing',
+  Stopping: 'processing',
+  Recovering: 'orange',
+  Faulted: 'red',
+  Stopped: 'default',
+};
+
+const outcomeColor: Record<string, string> = {
+  Pass: 'green',
+  Fail: 'red',
+  Uncertain: 'orange',
+  Error: 'volcano',
+  Unknown: 'default',
+};
+
+/**
+ * 独立生产运行界面（2026-12）。
+ *
+ * 操作员无需进入流程编辑器即可完成日常生产：顶部状态栏确认设备/产品/配方/模式，
+ * 中央查看实时图像与检测结果，右侧查看统计、设备健康与报警；
+ * 换型必须先做依赖预检。
+ * 页面只读取后端生产运行时，不持有任何执行生命周期——
+ * 刷新或关闭浏览器不会停止生产任务。
+ */
+export default function ProductionPage({ stationId, kiosk = false }: { stationId?: string; kiosk?: boolean }) {
+  const { lang, dateLocale, localizeStatus } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const [messageApi, contextHolder] = message.useMessage();
+  const { snapshot, error, lastUpdatedAt, refresh } = useProductionConsole(stationId);
+  const { busy, error: actionError, call } = useProductionActions(true, messageApi, refresh);
+  const [recipeOpen, setRecipeOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  const scopedId = stationId && stationId.toLowerCase() !== 'default' ? stationId : undefined;
+  const actionUrls = {
+    start: scopedId ? production.runtimeStart(scopedId) : production.start,
+    stop: scopedId ? production.runtimeStop(scopedId) : production.stop,
+    recover: scopedId ? production.runtimeRecover(scopedId) : production.recover,
+  };
+  const status = snapshot?.status;
+  const jobId = status?.jobId ?? snapshot?.config.jobId ?? undefined;
+  const jobLabel = snapshot?.job?.name ?? jobId ?? text('未配置配方', 'No recipe configured');
+  const version = status?.lockedJobVersion ?? snapshot?.job?.publishedVersion ?? null;
+  const equipmentRows = useMemo(
+    () => (snapshot ? buildEquipmentRows(snapshot.assets, snapshot.inference) : []),
+    [snapshot],
+  );
+  const equipmentLevel = overallEquipmentLevel(equipmentRows);
+
+  const startBlocked = !snapshot || !jobId || Boolean(status?.productionLocked) || error !== undefined;
+  const startProduction = () => {
+    if (!jobId) return;
+    void call({
+      url: actionUrls.start,
+      action: 'start',
+      body: { jobId },
+      successMessage: text('生产已启动', 'Production started'),
+      onSuccess: () => { void refresh(); },
+    });
+  };
+  const stopProduction = () => {
+    void call({
+      url: actionUrls.stop,
+      action: 'stop',
+      timeoutMs: 70_000,
+      successMessage: text('生产已停止', 'Production stopped'),
+      onSuccess: () => { void refresh(); },
+    });
+  };
+  const recoverProduction = () => {
+    void call({
+      url: actionUrls.recover,
+      action: 'recover',
+      successMessage: text('已发送恢复请求', 'Recovery requested'),
+      onSuccess: () => { void refresh(); },
+    });
+  };
+  const acknowledgeAlarm = (id: string) => {
+    void call({
+      url: alarmEndpoints.ack(id),
+      action: `ack:${id}`,
+      successMessage: text('告警已确认', 'Alarm acknowledged'),
+      onSuccess: () => { void refresh(); },
+    });
+  };
+
+  const historyColumns: TableColumnsType<OperatorTraceSummary> = [
+    {
+      title: text('时间', 'Time'), width: 180,
+      render: (_: unknown, row: OperatorTraceSummary) => new Date(row.startedAt).toLocaleString(dateLocale),
+    },
+    {
+      title: text('运行 ID', 'Run ID'), dataIndex: 'runId', ellipsis: true,
+      render: (value: string) => <span className="production-mono">{value}</span>,
+    },
+    {
+      title: text('判定', 'Result'), width: 110,
+      render: (_: unknown, row: OperatorTraceSummary) => {
+        const outcome = outcomeFromDisposition(row.disposition);
+        return <Tag color={outcomeColor[outcome]}>{localizeStatus(row.disposition) ?? row.disposition}</Tag>;
+      },
+    },
+    {
+      title: text('耗时', 'Duration'), dataIndex: 'totalDurationMs', width: 110, align: 'right',
+      render: (value: number) => `${value.toFixed(1)} ms`,
+    },
+    {
+      title: text('图像', 'Image'), width: 90,
+      render: (_: unknown, row: OperatorTraceSummary) => <a
+        href={traces.preview(row.runId)} target="_blank" rel="noopener noreferrer">
+        {text('打开', 'Open')}
+      </a>,
+    },
+  ];
+
+  if (!snapshot) {
+    return <div className="production-page">
+      {contextHolder}
+      {error
+        ? <Alert type="error" showIcon title={text('生产界面数据不可用', 'Production console unavailable')}
+          description={error} action={<Button onClick={() => void refresh()}>{text('重试', 'Retry')}</Button>} />
+        : <div className="production-loading" role="status">
+          <Spin />
+          <span>{text('正在读取生产状态…', 'Reading production state…')}</span>
+        </div>}
+    </div>;
+  }
+
+  const state = status?.state ?? 'Stopped';
+  const currentOutcome = outcomeFromDisposition(status?.lastDisposition ?? snapshot.latestTrace?.disposition);
+  const yieldValue = status ? yieldPercent(status) : null;
+
+  return <div className={'production-page' + (kiosk ? ' is-kiosk' : '')}>
+    {contextHolder}
+    <header className="production-topbar">
+      <div className="production-topbar-title">
+        <strong>{text('生产运行', 'Production')}</strong>
+        <span>{text('独立生产界面 · 无需进入流程编辑器', 'Standalone production console')}</span>
+      </div>
+      <div className="production-status-bar">
+        <div className="production-status-item">
+          <span>{text('设备状态', 'Equipment')}</span>
+          <strong data-level={equipmentLevel}>
+            {equipmentLevel === 'Healthy'
+              ? text('正常', 'Healthy')
+              : equipmentLevel === 'Faulted' ? text('异常', 'Faulted')
+                : equipmentLevel === 'Degraded' ? text('降级', 'Degraded')
+                  : equipmentLevel === 'Unknown' ? text('未知', 'Unknown') : text('未配置', 'Not configured')}
+          </strong>
+        </div>
+        <div className="production-status-item">
+          <span>{text('当前产品', 'Product')}</span>
+          <strong title={jobLabel}>{jobLabel}</strong>
+        </div>
+        <div className="production-status-item">
+          <span>{text('配方版本', 'Recipe version')}</span>
+          <strong>{version != null ? `V${version}` : '—'}</strong>
+        </div>
+        <div className="production-status-item">
+          <span>{text('运行模式', 'Mode')}</span>
+          <strong>{text('生产模式', 'Production')}</strong>
+        </div>
+        <div className="production-status-item">
+          <span>{text('生产状态', 'State')}</span>
+          <Tag color={stateColor[state] ?? 'default'}>{localizeStatus(state) ?? state}</Tag>
+        </div>
+        <div className="production-status-item">
+          <span>{text('最后更新', 'Updated')}</span>
+          <strong>{lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '—'}</strong>
+        </div>
+      </div>
+      <div className="production-actions">
+        <Button type="primary" loading={busy.has('start')} disabled={startBlocked || busy.size > 0}
+          onClick={startProduction}>{text('启动', 'Start')}</Button>
+        <Popconfirm title={text('确认停止生产？', 'Stop production?')}
+          description={text('停止后需重新启动才能继续生产。',
+            'Production must be started again to continue.')}
+          okText={text('停止', 'Stop')} cancelText={text('取消', 'Cancel')}
+          okButtonProps={{ danger: true }}
+          onConfirm={stopProduction} disabled={!status?.productionLocked || busy.size > 0}>
+          <Button danger loading={busy.has('stop')} disabled={!status?.productionLocked || busy.size > 0}>
+            {text('停止', 'Stop')}
+          </Button>
+        </Popconfirm>
+        <Button loading={busy.has('recover')} disabled={state !== 'Faulted' || busy.size > 0}
+          onClick={recoverProduction}>{text('复位', 'Recover')}</Button>
+        <Button href="?view=metrology" target="_blank">{text('计量中心', 'Metrology')}</Button>
+        <Button onClick={() => setRecipeOpen(true)}>{text('换型', 'Switch recipe')}</Button>
+        <Button onClick={() => setHistoryOpen(true)}>{text('历史查询', 'History')}</Button>
+        <Button type="text" onClick={() => setGuideOpen(true)}>{text('操作指引', 'Operator guide')}</Button>
+      </div>
+    </header>
+
+    {error && <Alert type="warning" showIcon title={text('数据可能已过期', 'Data may be stale')}
+      description={text(`最后一次成功读取：${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '未知'}。${error}`,
+        `Last successful read: ${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? 'unknown'}. ${error}`)}
+      action={<Button size="small" onClick={() => void refresh()}>{text('刷新', 'Refresh')}</Button>} />}
+    {actionError && <Alert type="error" showIcon title={text('操作未确认', 'Operation not confirmed')}
+      description={actionError} />}
+    {status?.lastError && <Alert type="error" showIcon
+      title={text('最近一次生产错误', 'Latest production error')} description={status.lastError} />}
+    {status?.productionLocked && <Alert type="info" showIcon
+      title={text(`生产运行中，配方已锁定：${jobLabel}${version != null ? ` · V${version}` : ''}`,
+        `Production is running; recipe locked: ${jobLabel}${version != null ? ` · V${version}` : ''}`)}
+      description={text('操作员不能修改算法参数或连线；如需变更请停止生产并联系工程师。',
+        'Operators cannot change algorithm parameters or connections. Stop production and contact an engineer.')} />}
+
+    <main className="production-layout">
+      <section className="production-column-main">
+        <InspectionImagePanel trace={snapshot.latestTrace} />
+        <div className="production-split">
+          <InspectionResultPanel snapshot={snapshot} />
+          <MeasurementResultPanel trace={snapshot.latestTrace} />
+        </div>
+      </section>
+      <aside className="production-column-side">
+        <ProductionStatisticsPanel snapshot={snapshot} />
+        <DeviceStatusPanel snapshot={snapshot} />
+        <AlarmPanel snapshot={snapshot} onAck={acknowledgeAlarm} busyId={busy.values().next().value} />
+      </aside>
+    </main>
+
+    <footer className="production-foot">
+      <span>{text('本班次累计', 'Session total')} {status?.cycleCount.toLocaleString(dateLocale)} ·
+        {text('良率', 'Yield')} {yieldValue === null ? '—' : `${yieldValue.toFixed(1)}%`} ·
+        {text('当前判定', 'Current result')} {localizeStatus(status?.lastDisposition) ?? '—'}</span>
+      <span>{text('生产任务由后端持续运行，关闭或刷新本页面不会停止生产。',
+        'Production keeps running on the backend; closing or refreshing this page does not stop it.')}</span>
+    </footer>
+
+    <Modal open={recipeOpen} onCancel={() => setRecipeOpen(false)} footer={null}
+      width="min(860px, calc(100vw - 32px))"
+      title={text('换型 · 配方依赖校验', 'Switch recipe · dependency check')}>
+      <RecipeSwitchPanel snapshot={snapshot} stationId={scopedId}
+        onSwitched={() => { setRecipeOpen(false); void refresh(); }} />
+    </Modal>
+
+    <Modal open={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null}
+      width="min(980px, calc(100vw - 32px))"
+      title={text('历史查询 · 最近生产记录', 'History · recent production runs')}>
+      {snapshot.recentTraces.length === 0
+        ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={text('当前配方暂无生产记录。', 'No production records for the current recipe.')} />
+        : <Table<OperatorTraceSummary> size="small" rowKey="runId" pagination={{ pageSize: 20 }}
+          columns={historyColumns} dataSource={snapshot.recentTraces} />}
+    </Modal>
+
+    <Modal open={guideOpen} onCancel={() => setGuideOpen(false)} footer={null}
+      width="min(680px, calc(100vw - 32px))" title={text('操作员快速指引', 'Operator quick guide')}>
+      <ol className="production-guide">
+        <li>{text('开机后确认顶部“设备状态”为正常，且当前产品与配方版本正确。',
+          'After power-on, confirm the equipment status is healthy '
+            + 'and the product/recipe version is correct.')}</li>
+        <li>{text('检查报警区：有严重或未确认报警时先按“处理建议”处置，必要时呼叫工程师。',
+          'Check alarms: handle critical or pending alarms using the suggested action, '
+            + 'and call an engineer when needed.')}</li>
+        <li>{text('点击“启动”，观察实时图像与检测结果；OK / NG / 异常 / 待复检按颜色区分。',
+          'Click Start and watch the live image and result; OK / NG / Error / Review are colour-coded.')}</li>
+        <li>{text('需要换型时先停止生产，再打开“换型”，校验相机、标定与模型依赖后执行。',
+          'To switch recipes, stop production first, then open Switch recipe and check dependencies.')}</li>
+        <li>{text('刷新或关闭本页面不会停止生产；重新打开页面会自动恢复当前生产状态。',
+          'Refreshing or closing this page does not stop production; reopening restores the current state.')}</li>
+      </ol>
+    </Modal>
+
+    {currentOutcome === 'Error' && <div className="production-sr-only" role="status">
+      {text('检测结果异常', 'Inspection error')}
+    </div>}
+  </div>;
+}

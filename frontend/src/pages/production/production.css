@@ -1,0 +1,473 @@
+/* 独立生产运行界面（2026-12）：针对 1920×1080 与 1366×768 两档现场分辨率设计。 */
+
+.production-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100vh;
+  padding: 12px 16px 18px;
+  background: var(--vs-bg-app);
+  color: var(--vs-text-1);
+}
+
+.production-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 50vh;
+  color: var(--vs-text-3);
+}
+
+.production-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  padding: 10px 16px;
+  border: 1px solid var(--vs-border-frame);
+  border-radius: 10px;
+  background: var(--vs-bg-topbar);
+}
+
+.production-topbar-title {
+  display: grid;
+  gap: 2px;
+  min-width: 190px;
+}
+
+.production-topbar-title strong {
+  font-size: 18px;
+  letter-spacing: 0.02em;
+}
+
+.production-topbar-title span {
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.production-status-bar {
+  display: flex;
+  flex: 1 1 560px;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+}
+
+.production-status-item {
+  display: grid;
+  gap: 2px;
+  min-width: 86px;
+}
+
+.production-status-item > span {
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.production-status-item > strong {
+  overflow: hidden;
+  max-width: 260px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.production-status-item > strong[data-level='Faulted'] {
+  color: var(--vs-text-danger);
+}
+
+.production-status-item > strong[data-level='Degraded'] {
+  color: var(--vs-warn-text);
+}
+
+.production-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.production-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(360px, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.production-column-main,
+.production-column-side {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.production-split {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.5fr);
+  gap: 12px;
+}
+
+.production-card {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--vs-border-frame);
+  border-radius: 10px;
+  background: var(--vs-bg-card);
+}
+
+.production-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+}
+
+.production-card-head h3 {
+  margin: 0;
+  color: var(--vs-text-2);
+  font-size: 15px;
+}
+
+.production-card-head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.production-muted {
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.production-image-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  min-height: 300px;
+  border-radius: 8px;
+  background: var(--vs-bg-image);
+}
+
+.production-image-frame {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+
+.production-image {
+  display: block;
+  max-width: 100%;
+  max-height: 52vh;
+  object-fit: contain;
+}
+
+.production-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.production-image-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.production-current-result {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 8px;
+}
+
+.production-current-result > span {
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.production-current-result > strong {
+  font-size: 34px;
+  line-height: 1.05;
+}
+
+.production-current-result > strong[data-outcome='Fail'],
+.production-current-result > strong[data-outcome='Error'] {
+  color: var(--vs-text-danger);
+}
+
+.production-current-result > strong[data-outcome='Uncertain'] {
+  color: var(--vs-warn-text);
+}
+
+.production-outcome-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.production-outcome-tile {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  padding: 8px 4px;
+  border: 1px solid var(--vs-border-panel);
+  border-radius: 8px;
+  background: var(--vs-bg-side);
+}
+
+.production-outcome-tile > strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.production-outcome-tile[data-outcome='Fail'] > strong,
+.production-outcome-tile[data-outcome='Error'] > strong {
+  color: var(--vs-text-danger);
+}
+
+.production-outcome-tile[data-outcome='Uncertain'] > strong {
+  color: var(--vs-warn-text);
+}
+
+.production-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.production-stat {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--vs-border-panel);
+  border-radius: 8px;
+  background: var(--vs-bg-side);
+}
+
+.production-stat > span {
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.production-stat > strong {
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.production-stat > small {
+  color: var(--vs-text-4);
+  font-size: 11px;
+}
+
+.production-stat[data-tone='warning'] > strong {
+  color: var(--vs-warn-text);
+}
+
+.production-stat[data-tone='danger'] > strong {
+  color: var(--vs-text-danger);
+}
+
+.production-stat-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 8px;
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.production-device-list {
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.production-device-list li {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--vs-border-panel);
+  border-radius: 6px;
+}
+
+.production-device-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.production-device-category {
+  flex: none;
+  width: 62px;
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.production-device-main > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.production-device-detail {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--vs-text-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.production-alarm-list {
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.production-alarm-item {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--vs-border-panel);
+  border-radius: 6px;
+}
+
+.production-alarm-item[data-severity='Critical'] {
+  border-color: var(--vs-danger);
+}
+
+.production-alarm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.production-alarm-message {
+  color: var(--vs-text-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.production-alarm-guidance {
+  display: grid;
+  gap: 2px;
+  color: var(--vs-text-3);
+  font-size: 12px;
+}
+
+.production-alarm-guidance b {
+  margin-right: 4px;
+  color: var(--vs-text-2);
+}
+
+.production-recipe-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.production-guide {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.6;
+}
+
+.production-mono {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+}
+
+.production-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 2px 2px 0;
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.production-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+/* 1366×768：压缩纵向占用，保证主图与统计同屏可见；操作按钮仍保持 32px 以上触控高度。 */
+@media (max-width: 1500px) {
+  .production-page {
+    gap: 8px;
+    padding: 8px 10px 12px;
+  }
+
+  .production-image {
+    max-height: 40vh;
+  }
+
+  .production-stat > strong {
+    font-size: 22px;
+  }
+
+  .production-current-result > strong {
+    font-size: 28px;
+  }
+
+  .production-device-list,
+  .production-alarm-list {
+    max-height: 210px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .production-layout,
+  .production-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .production-image {
+    max-height: 36vh;
+  }
+}
+
+.is-kiosk .production-page,
+.is-kiosk.production-page {
+  padding: 10px;
+}
+
+.is-kiosk .production-stat > strong {
+  font-size: clamp(30px, 3vw, 44px);
+}
+
+.is-kiosk .production-current-result > strong {
+  font-size: clamp(40px, 4vw, 64px);
+}

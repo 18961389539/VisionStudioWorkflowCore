@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react';
 import { Button } from 'antd';
 import { SecurityAccountBadge, useSecurityAccount } from '../services/security';
+import { useI18n } from '../i18n/provider';
 import ProductionPanel from '../components/ProductionPanel';
 import ErrorBoundary from '../components/ErrorBoundary';
 
@@ -12,7 +13,13 @@ type Props = { runtimeOnly: boolean; initialView: 'operator' | 'stations'; stati
 
 export default function ProductionShell({ runtimeOnly, initialView, stationId, kiosk }: Props) {
   const { enabled, user } = useSecurityAccount();
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const canAdmin = !enabled || user?.role === 'Administrator';
+  const openProductionConsole = () => {
+    const query = stationId ? `&stationId=${encodeURIComponent(stationId)}` : '';
+    window.location.href = `${window.location.pathname}?view=production${query}`;
+  };
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
@@ -21,6 +28,9 @@ export default function ProductionShell({ runtimeOnly, initialView, stationId, k
       <ProductionPanel open onClose={() => undefined} embedded runtimeOnly={runtimeOnly} kiosk={kiosk}
         stationId={stationId} initialView={initialView}
         headerActions={!kiosk ? <>
+          <Button onClick={openProductionConsole}>
+            {text('生产运行界面', 'Production console')}
+          </Button>
           {canAdmin && <Button onClick={() => setSecurityOpen(true)}>安全管理</Button>}
           {canAdmin && <Button onClick={() => setStorageOpen(true)}>存储与备份</Button>}
           <Button type="primary" ghost onClick={() => setDiagnosticsOpen(true)}>诊断</Button>

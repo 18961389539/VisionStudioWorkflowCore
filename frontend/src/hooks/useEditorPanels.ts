@@ -19,6 +19,7 @@ export function useEditorPanels() {
   const [modelPackagesOpen, setModelPackagesOpen] = useState(false);
   const [modelAssetsOpen, setModelAssetsOpen] = useState(false);
   const [tuningOpen, setTuningOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [modulesOpen, setModulesOpen] = useState(false);
   const [calibrationOpen, setCalibrationOpen] = useState(false);
   const [framesOpen, setFramesOpen] = useState(false);
@@ -32,12 +33,12 @@ export function useEditorPanels() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const anyOpen = pluginsOpen || camerasOpen || robotsOpen || devicesOpen || jobsOpen || tracesOpen
-    || commandOpen || validationOpen || modelPackagesOpen || modelAssetsOpen || tuningOpen || modulesOpen
+    || commandOpen || validationOpen || modelPackagesOpen || modelAssetsOpen || tuningOpen || modulesOpen || aiOpen
     || calibrationOpen || framesOpen || productionOpen || spcOpen || diagnosticsOpen || storageOpen || securityOpen || hardwareProvenanceOpen
     || aboutOpen || shortcutsOpen;
 
   const openers = useMemo<PanelOpeners>(() => ({
-    setCalibrationOpen, setTracesOpen, setJobsOpen, setValidationOpen, setTuningOpen, setModulesOpen,
+    setCalibrationOpen, setTracesOpen, setJobsOpen, setValidationOpen, setTuningOpen, setModulesOpen, setAiOpen,
     setCamerasOpen, setRobotsOpen, setDevicesOpen, setProductionOpen, setSpcOpen, setDiagnosticsOpen, setStorageOpen, setSecurityOpen, setPluginsOpen,
     setModelPackagesOpen, setModelAssetsOpen, setFramesOpen, setHardwareProvenanceOpen, setShortcutsOpen, setAboutOpen
   }), []);
@@ -47,6 +48,7 @@ export function useEditorPanels() {
     jobsOpen, setJobsOpen, tracesOpen, setTracesOpen, traceRunId, setTraceRunId, commandOpen, setCommandOpen,
     validationOpen, setValidationOpen, modelPackagesOpen, setModelPackagesOpen, modelAssetsOpen, setModelAssetsOpen,
     tuningOpen, setTuningOpen, modulesOpen, setModulesOpen, calibrationOpen, setCalibrationOpen, framesOpen, setFramesOpen,
+    aiOpen, setAiOpen,
     productionOpen, setProductionOpen, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, hardwareProvenanceOpen, setHardwareProvenanceOpen,
     aboutOpen, setAboutOpen, shortcutsOpen, setShortcutsOpen,
     anyOpen,

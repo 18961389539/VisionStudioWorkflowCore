@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "0a57345c78798ec7a07d5aa20f84c8c3570106d4280148d9d5ca0192bc5ba078",
+  "hash": "edcc096cdb3186b5b65f65d101d833fbfd30c2a6057733ee120e69dc05b09394",
   "items": [
     {
       "type": "image.acquire",
@@ -241,7 +241,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [
         {
@@ -378,7 +379,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "resources": [
         {
@@ -713,7 +715,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -914,7 +917,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [
         {
@@ -1242,7 +1246,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -1697,7 +1702,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -2132,7 +2138,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -2261,7 +2268,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "frames": [
         {
@@ -2643,7 +2651,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -2969,7 +2978,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -3419,7 +3429,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -3757,7 +3768,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -4223,7 +4235,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -4401,7 +4414,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -4597,7 +4611,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -4781,7 +4796,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "frames": [
         {
@@ -5039,7 +5055,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -5177,7 +5194,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -5281,7 +5299,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -5465,7 +5484,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -5641,7 +5661,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -5705,7 +5726,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -5865,7 +5887,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -6147,7 +6170,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -6259,7 +6283,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -6400,7 +6425,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -6484,7 +6510,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -6757,7 +6784,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -7102,7 +7130,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -7679,7 +7708,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -7995,7 +8025,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -8194,7 +8225,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -8934,7 +8966,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -9682,6 +9715,26 @@
               "description": "mode=类型（默认 convex）"
             }
           }
+        },
+        {
+          "name": "coordinateFrame",
+          "label": "Coordinate Frame",
+          "type": "text",
+          "defaultValue": "ImagePixel",
+          "group": "Coordinate",
+          "description": "Coordinate frame stamped on generated points (ImagePixel or Workpiece).",
+          "variantParameter": "operator",
+          "variants": {}
+        },
+        {
+          "name": "unit",
+          "label": "Unit",
+          "type": "text",
+          "defaultValue": "px",
+          "group": "Coordinate",
+          "description": "Physical unit of generated coordinates when the frame mapping is active.",
+          "variantParameter": "operator",
+          "variants": {}
         }
       ],
       "description": "Runs a JLVision XLD contour operator on every input contour and returns the resulting contour list: close/smooth/segment/parallel, rectangle clipping and cropping, shape-based and point-based selection, adjacent/collinear/cocircular union, closed-contour union/difference/intersection, and region intersection. Generator operators (genCircle/genEllipse/genRectangle2/genCross/genContourPolygonRoundedXld) live on jlvision.contourGen. Each output XLD object becomes one platform contour with area/perimeter/circularity/bounding box recomputed, so downstream contour.properties and geometry fitting keep working. Set operators read contour2 and region intersection reads region; a missing input fails before the native call with a readable message. Non-default parameters not used by the selected operator are rejected. Set inputs must share coordinate frame/unit. Options marked 'prefer <standard node>' duplicate a standard node; use the standard entry for single-step workflows (it adds ROI, pixel budgets and quality diagnostics).",
@@ -9692,7 +9745,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -9788,7 +9842,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -10093,7 +10148,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -10214,7 +10270,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -10311,7 +10368,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -10582,7 +10640,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -10887,7 +10946,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -11177,7 +11237,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -11454,7 +11515,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "maturity": "Experimental",
       "declaresActions": false,
@@ -12142,7 +12204,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -12598,7 +12661,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -12798,7 +12862,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "transformFrames": {
@@ -13182,7 +13247,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -13499,7 +13565,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -14037,7 +14104,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -14047,11 +14115,28 @@
       "declaresRoiImageBindings": false,
       "contract": {
         "nodeType": "coordinate.point",
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "inputPortVersion": 1,
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
-        "algorithmBackend": "managed"
+        "algorithmBackend": "managed",
+        "parameterMigration": "coordinate.point.v1-to-v2",
+        "unitChanges": [
+          {
+            "target": "pixel-source unit",
+            "fromUnit": "auto",
+            "toUnit": "px",
+            "conversionNote": "Pixel-source points always carry unit='px'; pairing them with a physical frame is rejected."
+          }
+        ],
+        "coordinateSystemChanges": [
+          {
+            "scope": "pixel-source frame",
+            "fromFrame": "Workpiece",
+            "toFrame": "ImagePixel",
+            "note": "Pixel-source points (sourceMode=detection/contour/region, points+coordinateSpace=pixel, manual+unit=px) now require an image/camera frame and reject physical frames such as Workpiece/World. Old recipes that relied on frame='Workpiece' with pixel coordinates must set frame to ImagePixel or route the pixels through a calibration transform. Enforced identically at runtime (CoordinatePointNode) and publish time."
+          }
+        ]
       }
     },
     {
@@ -14623,7 +14708,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -15008,7 +15094,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -15668,7 +15755,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -15888,7 +15976,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -16017,7 +16106,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "transformFrames": {
@@ -16171,7 +16261,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -16312,7 +16403,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -16477,7 +16569,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -16621,7 +16714,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -17245,7 +17339,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -17705,7 +17800,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -18195,7 +18291,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -19013,7 +19110,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -19645,7 +19743,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -20413,7 +20512,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -20976,7 +21076,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -21675,7 +21776,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -22225,6 +22327,50 @@
           "advanced": true
         },
         {
+          "name": "verifyExistingChecksums",
+          "label": "Verify Existing Checksums",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Storage",
+          "description": "Re-hash every historical sample on load. Off by default so append cost does not grow with dataset size; use the background VerifyDatasetIntegrity maintenance task or turn this on for audits.",
+          "advanced": true
+        },
+        {
+          "name": "diskSpacePolicy",
+          "label": "Disk Space Policy",
+          "type": "select",
+          "defaultValue": "warn",
+          "options": [
+            {
+              "label": "Warn",
+              "value": "warn"
+            },
+            {
+              "label": "Reject run",
+              "value": "reject"
+            },
+            {
+              "label": "Off",
+              "value": "off"
+            }
+          ],
+          "group": "Storage",
+          "description": "Behavior when free disk space is below minFreeDiskBytes before writing: warn reports diskSpaceWarning, reject blocks the run, off disables the check.",
+          "advanced": true
+        },
+        {
+          "name": "minFreeDiskBytes",
+          "label": "Min Free Disk Bytes",
+          "type": "number",
+          "defaultValue": 536870912,
+          "min": 0,
+          "max": 1000000000000,
+          "step": 1048576,
+          "group": "Storage",
+          "description": "Minimum free disk space (bytes) required before exporting samples; default 512 MiB. Used with diskSpacePolicy.",
+          "advanced": true
+        },
+        {
           "name": "includeSourceGeometry",
           "label": "Include Source Geometry",
           "type": "boolean",
@@ -22466,7 +22612,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -22850,6 +22997,37 @@
           "advanced": true
         },
         {
+          "name": "trendMode",
+          "label": "Trend Mode",
+          "type": "select",
+          "defaultValue": "strict",
+          "options": [
+            {
+              "label": "Strictly increasing (ignore equal points)",
+              "value": "strict"
+            },
+            {
+              "label": "Non-decreasing (allow equal)",
+              "value": "nondecreasing"
+            }
+          ],
+          "group": "Alarms",
+          "description": "Rising-trend interpretation: strict requires every step to increase by more than minTrendChange; nondecreasing allows equal points but still needs positive evidence, so a flat series never alarms.",
+          "advanced": true
+        },
+        {
+          "name": "minTrendChange",
+          "label": "Min Trend Change",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.0001,
+          "group": "Alarms",
+          "description": "Minimum per-step increase that counts as a rising step. Filters floating-point noise and tiny jitter below this value.",
+          "advanced": true
+        },
+        {
           "name": "enableNelsonRules",
           "label": "Enable Nelson Rules",
           "type": "boolean",
@@ -23190,7 +23368,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -23798,7 +23977,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -24921,7 +25101,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -25655,7 +25836,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -26548,7 +26730,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -27047,7 +27230,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -27682,7 +27866,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -28542,7 +28727,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -29049,7 +29235,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -29688,6 +29875,62 @@
           "advanced": true
         },
         {
+          "name": "referenceValidationMode",
+          "label": "Reference Validation Mode",
+          "type": "select",
+          "defaultValue": "strict",
+          "options": [
+            {
+              "label": "Strict (block/invalidate)",
+              "value": "strict"
+            },
+            {
+              "label": "Warn only",
+              "value": "warn"
+            },
+            {
+              "label": "Off",
+              "value": "off"
+            }
+          ],
+          "group": "Lifecycle",
+          "description": "Reference lifecycle check strictness: strict blocks hard mismatches (product/recipe/resolution) and invalidates review-class drift (camera/calibration/exposure); warn only records warnings; off disables.",
+          "advanced": true
+        },
+        {
+          "name": "cameraSerial",
+          "label": "Camera Serial",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Lifecycle",
+          "description": "Expected production camera serial. When empty, the live image metadata (cameraSerial/cameraId) is used as the reference.",
+          "advanced": true
+        },
+        {
+          "name": "exposureUs",
+          "label": "Exposure (us)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Lifecycle",
+          "description": "Expected exposure in microseconds (0 = unchecked). Compared against reference metadata within exposureToleranceUs.",
+          "advanced": true
+        },
+        {
+          "name": "exposureToleranceUs",
+          "label": "Exposure Tolerance (us)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Lifecycle",
+          "description": "Allowed exposure deviation in microseconds; 0 derives a 5% tolerance from the expected exposure.",
+          "advanced": true
+        },
+        {
           "name": "referenceVersion",
           "label": "Reference Version",
           "type": "text",
@@ -30202,7 +30445,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -30303,6 +30547,31 @@
         },
         {
           "name": "range",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "p1",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "p5",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "p50",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "p95",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "p99",
           "dataType": "Double",
           "required": true
         },
@@ -30513,6 +30782,36 @@
         },
         {
           "name": "algorithmBackend",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
           "dataType": "String",
           "required": true
         },
@@ -30920,7 +31219,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -31427,7 +31727,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -31682,7 +31983,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "resources": [
         {
@@ -31956,7 +32258,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "resources": [
@@ -32567,7 +32870,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [
         {
@@ -33087,7 +33391,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [
         {
@@ -33479,7 +33784,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [
         {
@@ -33872,7 +34178,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "resources": [
         {
@@ -34219,7 +34526,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [
         {
@@ -34608,7 +34916,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [
         {
@@ -34887,7 +35196,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -35087,7 +35397,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -35251,7 +35562,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -35497,7 +35809,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -35682,7 +35995,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -35914,7 +36228,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -36141,7 +36456,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -36223,7 +36539,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -36561,7 +36878,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -36716,7 +37034,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -36817,7 +37136,8 @@
         "deterministic": true,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -36969,7 +37289,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -37058,7 +37379,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -37261,7 +37583,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -37582,7 +37905,8 @@
         "deterministic": true,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "outputFrames": [
         {
@@ -37976,7 +38300,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -38176,7 +38501,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -38357,7 +38683,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -38454,7 +38781,8 @@
         "deterministic": true,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -38573,7 +38901,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -38721,7 +39050,8 @@
         "deterministic": true,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -38848,7 +39178,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -39045,7 +39376,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -39263,7 +39595,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -39445,7 +39778,8 @@
         "deterministic": true,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -39608,7 +39942,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -39735,7 +40070,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -39998,7 +40334,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -41277,7 +41614,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -42060,7 +42398,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -42167,7 +42506,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -43289,7 +43629,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -43422,7 +43763,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -43801,7 +44143,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -44218,7 +44561,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -45031,7 +45375,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -45451,7 +45796,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "maturity": "Experimental",
       "declaresActions": false,
@@ -45825,7 +46171,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "maturity": "Experimental",
       "declaresActions": false,
@@ -46234,7 +46581,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "maturity": "Experimental",
       "declaresActions": false,
@@ -46565,7 +46913,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -46718,7 +47067,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -47157,7 +47507,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -47668,7 +48019,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -48352,7 +48704,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -48955,7 +49308,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -49784,7 +50138,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -50511,7 +50866,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -51998,7 +52354,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "outputFrames": [
         {
@@ -53117,7 +53474,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -53844,7 +54202,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -54051,6 +54410,36 @@
         },
         {
           "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
           "dataType": "String",
           "required": true
         }
@@ -54355,7 +54744,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -54645,6 +55035,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -54754,7 +55174,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -55174,6 +55595,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -55462,7 +55913,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -55733,6 +56185,31 @@
         },
         {
           "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
           "dataType": "String",
           "required": true
         }
@@ -56077,7 +56554,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -56407,6 +56885,36 @@
         },
         {
           "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
           "dataType": "String",
           "required": true
         }
@@ -56804,7 +57312,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -57150,6 +57659,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -57376,7 +57915,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -57740,6 +58280,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -58038,7 +58608,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -58427,6 +58998,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -58669,7 +59270,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -59255,6 +59857,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -59413,7 +60045,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -59911,6 +60544,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -60122,7 +60785,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -60390,6 +61054,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -60486,7 +61180,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -60889,6 +61584,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -61113,7 +61838,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -61416,6 +62142,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -61516,7 +62272,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -61946,6 +62703,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -62129,7 +62916,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -62399,6 +63187,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -62516,7 +63334,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -63103,7 +63922,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -63576,6 +64396,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -63936,7 +64786,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -64168,6 +65019,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -64236,7 +65117,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -64466,6 +65348,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -64548,7 +65460,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -65066,6 +65979,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -65440,7 +66383,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -65873,6 +66817,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -66212,7 +67186,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -66640,6 +67615,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -66886,7 +67891,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -67347,6 +68353,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -67610,7 +68646,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -67740,6 +68777,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -67815,7 +68882,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -67951,6 +69019,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -68026,7 +69124,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -68247,6 +69346,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -68421,7 +69550,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -68690,6 +69820,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -68739,7 +69899,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -68864,6 +70025,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -68899,7 +70090,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -69100,6 +70292,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -69150,7 +70372,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -69392,6 +70615,31 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -69509,7 +70757,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -69739,6 +70988,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -69857,7 +71136,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -70160,6 +71440,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -70381,7 +71691,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -70587,6 +71898,31 @@
         },
         {
           "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
           "dataType": "String",
           "required": true
         },
@@ -70839,7 +72175,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -71291,6 +72628,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -71401,7 +72768,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -71711,6 +73079,31 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -71939,7 +73332,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -72228,6 +73622,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -72289,7 +73713,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -72654,6 +74079,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -72840,7 +74295,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -73244,6 +74700,31 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -73422,7 +74903,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -74178,7 +75660,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -74308,6 +75791,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -74322,7 +75835,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -74717,7 +76231,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -75086,6 +76601,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -75138,7 +76683,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -75386,6 +76932,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -75483,7 +77059,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -75741,6 +77318,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -75817,7 +77424,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -76100,6 +77708,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -76204,7 +77842,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -76417,6 +78056,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -76452,7 +78121,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -76787,6 +78457,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -76898,7 +78598,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -77229,6 +78930,36 @@
           "required": true
         },
         {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -77363,7 +79094,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -77682,6 +79414,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -77850,7 +79612,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -78089,6 +79852,36 @@
           "name": "diagnosticsJson",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
         }
       ],
       "parameters": [
@@ -78274,7 +80067,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -78550,7 +80344,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "resources": [
@@ -78938,7 +80733,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -79436,7 +81232,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "resources": [
@@ -79876,7 +81673,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [
         {
@@ -80128,7 +81926,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "resources": [
@@ -80631,7 +82430,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -81098,7 +82898,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -81515,7 +83316,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -81986,7 +83788,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -82512,7 +84315,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -83095,7 +84899,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -83704,7 +85509,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -84123,7 +85929,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -84743,7 +86550,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -85364,7 +87172,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -85883,7 +87692,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -86487,7 +88297,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -86859,7 +88670,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -89118,7 +90930,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "frames": [
         {
@@ -89681,7 +91494,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -90369,7 +92183,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -91071,7 +92886,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -91615,7 +93431,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -92018,7 +93835,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "maturity": "Experimental",
       "declaresActions": false,
@@ -92434,7 +94252,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -93215,7 +95034,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -93743,7 +95563,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -94337,7 +96158,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -94872,7 +96694,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -95434,7 +97257,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -96000,7 +97824,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -96442,7 +98267,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -96951,7 +98777,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -97436,7 +99263,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -97944,7 +99772,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -98631,7 +100460,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -99192,7 +101022,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -99719,7 +101550,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -100444,7 +102276,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -100784,7 +102617,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -101087,7 +102921,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -101437,7 +103272,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -101695,7 +103531,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -101992,7 +103829,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -102325,7 +104163,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -102843,7 +104682,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -103160,7 +105000,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -103367,7 +105208,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -103663,7 +105505,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -104107,7 +105950,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -104331,7 +106175,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Experimental",
@@ -104761,7 +106606,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -105121,7 +106967,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -105275,7 +107122,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -105420,7 +107268,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -105589,7 +107438,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -105741,7 +107591,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -105894,7 +107745,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -106120,7 +107972,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -106729,7 +108582,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "declaresActions": false,
       "declaresFrames": false,
@@ -106932,7 +108786,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -107114,7 +108969,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -108507,7 +110363,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -108686,7 +110543,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -108949,7 +110807,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -109111,7 +110970,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -109271,7 +111131,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -109424,7 +111285,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -109581,7 +111443,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -109889,7 +111752,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -110071,7 +111935,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -110197,7 +112062,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "outputFrames": [
@@ -110375,7 +112241,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "roiImageBindings": [
@@ -110747,7 +112614,8 @@
         "deterministic": false,
         "supportsRunNode": false,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [
         {
@@ -111062,7 +112930,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -111353,7 +113222,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": false,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "resources": [
         {
@@ -111757,7 +113627,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -111982,7 +113853,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "WorkflowCore"
+        "executionMode": "WorkflowCore",
+        "requiresGpu": false
       },
       "actions": [],
       "frames": [
@@ -112203,7 +114075,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -112372,7 +114245,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -112531,7 +114405,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -112646,7 +114521,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -112884,7 +114760,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -113030,7 +114907,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -113257,7 +115135,8 @@
         "deterministic": false,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "maturity": "Preview",
@@ -113517,7 +115396,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,
@@ -113954,7 +115834,8 @@
         "deterministic": true,
         "supportsRunNode": true,
         "supportsParallel": true,
-        "executionMode": "Pipeline"
+        "executionMode": "Pipeline",
+        "requiresGpu": false
       },
       "actions": [],
       "declaresActions": true,

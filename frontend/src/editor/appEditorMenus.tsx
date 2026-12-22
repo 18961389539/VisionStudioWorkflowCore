@@ -21,6 +21,7 @@ export type PanelOpeners = {
   setJobsOpen: (value: boolean) => void;
   setValidationOpen: (value: boolean) => void;
   setTuningOpen: (value: boolean) => void;
+  setAiOpen: (value: boolean) => void;
   setModulesOpen: (value: boolean) => void;
   setCamerasOpen: (value: boolean) => void;
   setRobotsOpen: (value: boolean) => void;
@@ -86,6 +87,7 @@ export function buildPaletteTargets(focusMode: boolean, lang: Lang = 'zh'): Pale
     { key: 'panel:jobs', title: text('配方管理', 'Recipes & jobs'), group: 'panel', keywords: 'job recipe' },
     { key: 'panel:validation', title: text('数据集 / 批量验证', 'Dataset validation'), group: 'panel', keywords: 'dataset validation' },
     { key: 'panel:tuning', title: text('参数调优', 'Parameter tuning'), group: 'panel', keywords: 'tuning' },
+    { key: 'panel:ai', title: text('AI 视觉调试助手', 'AI vision debug assistant'), group: 'panel', keywords: 'ai diagnose workflow optimization' },
     { key: 'panel:modules', title: text('可复用模块', 'Reusable modules'), group: 'panel', keywords: 'module' },
     { key: 'panel:cameras', title: text('相机采集', 'Cameras'), group: 'panel', keywords: 'camera' },
     { key: 'panel:robots', title: text('机器人', 'Robots'), group: 'panel', keywords: 'robot' },
@@ -128,6 +130,7 @@ export function runPaletteCommand(key: string, context: PaletteContext): void {
     case 'panel:jobs': context.setJobsOpen(true); return;
     case 'panel:validation': context.setValidationOpen(true); return;
     case 'panel:tuning': context.setTuningOpen(true); return;
+    case 'panel:ai': context.setAiOpen(true); return;
     case 'panel:modules': context.setModulesOpen(true); return;
     case 'panel:cameras': context.setCamerasOpen(true); return;
     case 'panel:robots': context.setRobotsOpen(true); return;
@@ -290,6 +293,7 @@ export function buildToolMenuItems(context: ToolMenuContext, openers: PanelOpene
     { key: 'plugins', label: text('插件', 'Plugins'), onClick: () => openers.setPluginsOpen(true) },
     { key: 'modules', label: text('可复用模块', 'Reusable modules'), onClick: () => openers.setModulesOpen(true) },
     { key: 'tuning', label: text('参数调优', 'Parameter tuning'), onClick: () => openers.setTuningOpen(true) },
+    { key: 'ai', label: text('AI 视觉调试助手', 'AI vision debug assistant'), onClick: () => openers.setAiOpen(true) },
     { key: 'model-packages', label: text('外部训练包', 'Model packages'), onClick: () => openers.setModelPackagesOpen(true) },
     { key: 'model-assets', label: text('模型资产', 'Model assets'), onClick: () => openers.setModelAssetsOpen(true) },
     { key: 'validation', label: text('数据集验证', 'Dataset validation'), onClick: () => openers.setValidationOpen(true) },

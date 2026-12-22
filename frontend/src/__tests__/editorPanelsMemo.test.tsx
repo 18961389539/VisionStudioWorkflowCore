@@ -28,7 +28,7 @@ function makeProps(overrides: Record<string, unknown> = {}) {
     modelPackagesOpen: false, setModelPackagesOpen: noop,
     modelAssetsOpen: false, setModelAssetsOpen: noop,
     validationOpen: false, setValidationOpen: noop, onCloseValidation: noop,
-    tuningOpen: false, setTuningOpen: noop,
+    tuningOpen: false, setTuningOpen: noop, aiOpen: false, setAiOpen: noop,
     catalog: [] as never, selectedId: 'n-1', messageApi: { error: noop, success: noop, info: noop, warning: noop } as never,
     modulesOpen: false, setModulesOpen: noop, insertModule: noop, upgradeSelectedModule: noop,
     productionOpen: false, setProductionOpen: noop, onCloseProduction: noop,

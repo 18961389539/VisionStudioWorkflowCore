@@ -1,6 +1,12 @@
 <Solution>
   <Folder Name="/Backend/">
     <Project Path="backend/src/VisionStudio.Abstractions/VisionStudio.Abstractions.csproj" />
+    <Project Path="backend/src/VisionStudio.AI.Abstractions/VisionStudio.AI.Abstractions.csproj" />
+    <Project Path="backend/src/VisionStudio.AI.Diagnostics/VisionStudio.AI.Diagnostics.csproj" />
+    <Project Path="backend/src/VisionStudio.AI.Knowledge/VisionStudio.AI.Knowledge.csproj" />
+    <Project Path="backend/src/VisionStudio.AI.Providers/VisionStudio.AI.Providers.csproj" />
+    <Project Path="backend/src/VisionStudio.AI.Workflow/VisionStudio.AI.Workflow.csproj" />
+    <Project Path="backend/src/VisionStudio.Optimization/VisionStudio.Optimization.csproj" />
     <Project Path="backend/src/VisionStudio.Algorithms.Contracts/VisionStudio.Algorithms.Contracts.csproj" />
     <Project Path="backend/src/VisionStudio.Algorithms.JLVision/VisionStudio.Algorithms.JLVision.csproj" />
     <Project Path="backend/src/VisionStudio.Algorithms.Ocr/VisionStudio.Algorithms.Ocr.csproj" />
@@ -24,6 +30,7 @@
     <Project Path="backend/src/VisionStudio.Scripting/VisionStudio.Scripting.csproj" />
     <Project Path="backend/src/VisionStudio.SqliteSnapshot/VisionStudio.SqliteSnapshot.csproj" />
     <Project Path="backend/tests/VisionStudio.Api.Tests/VisionStudio.Api.Tests.csproj" />
+    <Project Path="backend/tests/VisionStudio.AI.Tests/VisionStudio.AI.Tests.csproj" />
     <Project Path="backend/tests/VisionStudio.Engine.Tests/VisionStudio.Engine.Tests.csproj" />
     <Project Path="backend/tools/VisionStudio.AlgorithmBenchmark/VisionStudio.AlgorithmBenchmark.csproj" />
   </Folder>

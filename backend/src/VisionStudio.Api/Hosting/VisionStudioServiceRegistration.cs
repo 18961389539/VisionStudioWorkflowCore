@@ -18,8 +18,13 @@ using VisionStudio.Engine;
 using VisionStudio.Api.Security;
 using Microsoft.Extensions.Options;
 using VisionStudio.Api.Media;
+using VisionStudio.Api.Metrology;
 using VisionStudio.Api.Provenance;
 using VisionStudio.Api.Spc;
+using VisionStudio.AI.Diagnostics;
+using VisionStudio.AI.Knowledge;
+using VisionStudio.AI.Providers;
+using VisionStudio.AI.Workflow;
 using VisionStudio.Engine.Camera;
 using VisionStudio.Engine.Device;
 using VisionStudio.Engine.Nodes;
@@ -124,6 +129,7 @@ public static class VisionStudioServiceRegistration
         services.AddVisionHardwareAndAdapters(configuration, dataRoot);
         services.AddVisionExecutionRuntime(configuration);
         services.AddVisionApplicationServices(configuration);
+        services.AddVisionAi(configuration, dataRoot);
         services.AddVisionHostedServices();
         return services;
     }
@@ -344,6 +350,9 @@ public static class VisionStudioServiceRegistration
         services.AddSingleton<IResultRecordStore>(sp => new SqliteResultRecordStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
         // SPC 看板读同一张表：数据集汇总 + 数值序列，不引入第二套存储（2026-11-23）。
         services.AddSingleton<SpcSeriesReader>(sp => new SpcSeriesReader(sp.GetRequiredService<IVisionStudioDbFactory>()));
+        // 计量中心（2026-12）：试验记录落 SQLite，报告从原始样本重算，不接受前端缓存作为验收证据。
+        services.AddSingleton<MetrologyStudyStore>(sp => new MetrologyStudyStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
+        services.AddSingleton<MetrologyStudyService>();
 
         // 跨轮计数：value.counter 通过 IRunCounterStore 记住 total/pass/fail。
         // 单例是硬要求，否则每次解析执行器都会得到一份新状态，"连续 NG"永远停在 1。
@@ -601,6 +610,7 @@ public static class VisionStudioServiceRegistration
         services.AddSingleton<ManualActionIntentStore>();
         services.AddSingleton<DeviceActionAuthorizationService>();
         services.AddSingleton<ProductionRuntimeService>();
+        services.AddSingleton<ProductionOperatorConsoleService>();
         services.AddSingleton<CalibrationWorkspaceService>();
         services.AddSingleton<CameraIntrinsicAssetStore>(sp => new CameraIntrinsicAssetStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
         services.AddSingleton<HandEyeCalibrationAssetStore>(sp => new HandEyeCalibrationAssetStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
@@ -621,6 +631,31 @@ public static class VisionStudioServiceRegistration
             sp.GetRequiredService<IVisionStudioDbFactory>(),
             sp.GetRequiredService<CalibrationWorkspaceService>()));
         services.AddSingleton<ICalibrationPointProvider, VirtualCalibrationPointProvider>();
+        return services;
+    }
+
+    /// <summary>
+    /// AI 视觉调试助手（第 6 项）：默认本地规则引擎 + 可选本地/云端 OpenAI 兼容模型。
+    /// AI 模块全部按需解析，离线不影响原有生产功能。
+    /// </summary>
+    private static IServiceCollection AddVisionAi(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        string dataRoot)
+    {
+        services.AddHttpClient("ai", client => client.Timeout = TimeSpan.FromSeconds(30));
+        services.AddSingleton(sp =>
+        {
+            var options = configuration.GetSection("Ai").Get<AiProviderOptions>() ?? new AiProviderOptions();
+            var httpClient = sp.GetRequiredService<IHttpClientFactory>().CreateClient("ai");
+            return new AiProviderRegistry(options, httpClient);
+        });
+        var maxRecords = configuration.GetValue("Ai:Knowledge:MaxSuggestionRecords", 500);
+        services.AddSingleton(_ => new AiSuggestionStore(
+            Path.Combine(dataRoot, "ai", "suggestions.json"), maxRecords));
+        services.AddSingleton<DiagnosticNarrator>();
+        services.AddSingleton<NaturalLanguageWorkflowBuilder>();
+        services.AddSingleton<VisionStudio.Api.AI.AiAssistantService>();
         return services;
     }
 

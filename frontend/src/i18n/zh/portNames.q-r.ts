@@ -84,6 +84,8 @@ export const portNamesQR: Record<string, string> = {
  radius: '半径',
  rectangle: '矩形',
  quality: '质量',
+ qualityGrade: '测量质量',
+ qualityScore: '质量评分',
   rmse: 'RMSE',
   rmsPointError: '位置误差均方根',
   retainedCount: '保留点数',

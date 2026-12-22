@@ -205,6 +205,10 @@ export const production = {
   runtimeResolveAction: (stationId: string) => apiUrl(`production/runtimes/${encodeURIComponent(stationId)}/device-actions/resolve`),
   runtimeTrigger: (stationId: string) => apiUrl(`production/runtimes/${encodeURIComponent(stationId)}/trigger`),
   runtimeLatestResult: (stationId: string) => apiUrl(`production/runtimes/${encodeURIComponent(stationId)}/latest-result`),
+  operatorConsole: (stationId?: string) => apiUrl('production/operator-console'
+    + (stationId ? `?stationId=${encodeURIComponent(stationId)}` : '')),
+  recipePreflight: apiUrl('production/recipe-preflight'),
+  recipeSwitch: apiUrl('production/recipe-switch'),
   runtimesStartAll: apiUrl('production/runtimes/start-all'),
   runtimesStopAll: apiUrl('production/runtimes/stop-all')
 } as const;
@@ -344,6 +348,15 @@ export const spc = {
   series: (query: string) => apiUrl(`spc/series?${query}`)
 } as const;
 
+// ── metrology ─────────────────────────────────────────────────────────────────
+export const metrology = {
+  studies: apiUrl('metrology/studies'),
+  study: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}`),
+  reportMarkdown: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}/report.md`),
+  reportHtml: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}/report.html`),
+  exportXlsx: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}/export.xlsx`)
+} as const;
+
 // ── media ─────────────────────────────────────────────────────────────────────
 export const media = {
   status: apiUrl('media/status'),
@@ -442,6 +455,21 @@ export const modelAssets = {
   gcPreview: apiUrl('model-assets/gc/preview'),
   gc: apiUrl('model-assets/gc'),
   extract: apiUrl('model-assets/extract')
+} as const;
+
+// ── ai assistant ─────────────────────────────────────────────────────────────
+export const ai = {
+  status: apiUrl('ai/status'),
+  circleDiagnosis: apiUrl('ai/diagnostics/circle'),
+  workflowDraft: apiUrl('ai/workflows/draft'),
+  workflowValidate: apiUrl('ai/workflows/validate'),
+  optimizationPlan: apiUrl('ai/optimization/plan'),
+  optimizationRank: apiUrl('ai/optimization/rank'),
+  suggestions: (take = 100) => apiUrl(`ai/suggestions?take=${take}`),
+  suggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}`),
+  applySuggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}/apply`),
+  undoSuggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}/undo`),
+  rejectSuggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}/reject`)
 } as const;
 
 // ── diagnostics ───────────────────────────────────────────────────────────────

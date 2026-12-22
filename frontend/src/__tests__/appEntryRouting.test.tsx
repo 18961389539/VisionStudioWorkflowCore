@@ -15,6 +15,10 @@ vi.mock('../components/ProductionPanel', () => ({
       data-station={props.stationId} data-kiosk={String(props.kiosk)}>{props.headerActions}</div>,
 }));
 vi.mock('../components/SpcDashboard', () => ({ default: () => <div data-testid="spc" /> }));
+vi.mock('../pages/production/ProductionPage', () => ({
+  default: (props: { stationId?: string; kiosk?: boolean }) =>
+    <div data-testid="production-console" data-station={props.stationId} data-kiosk={String(props.kiosk)} />,
+}));
 
 function response(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
@@ -57,6 +61,17 @@ it('routes SPC before host-mode and role fallback', async () => {
   vi.stubGlobal('fetch', fetcher);
   render(<App />);
   expect(await screen.findByTestId('spc')).toBeTruthy();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('routes the standalone production console before host-mode discovery', async () => {
+  window.history.replaceState({}, '', '/?view=production&kiosk=1&stationId=line-a');
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<App />);
+  const page = await screen.findByTestId('production-console');
+  expect(page.getAttribute('data-station')).toBe('line-a');
+  expect(page.getAttribute('data-kiosk')).toBe('true');
   expect(fetcher).not.toHaveBeenCalled();
 });
 

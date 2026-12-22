@@ -72,6 +72,41 @@ public static class ProductionWorkstationEndpoints
             return Results.Ok(preview);
         }).Produces<ProductionOperatorPreview>().Produces(StatusCodes.Status204NoContent).RequireAuthorization(SecurityPolicies.Operator);
 
+        // 独立生产运行界面（2026-12）：操作员在一个端点内取得状态、配方、最近检验、
+        // 设备健康与活动报警的同刻快照；页面刷新或前端重启只需重新读取，不依赖任何前端状态。
+        app.MapGet("/api/production/operator-console", async (string? stationId, ProductionOperatorConsoleService console,
+            CancellationToken ct) =>
+        {
+            return Results.Ok(await console.GetSnapshotAsync(stationId, ct));
+        }).Produces<ProductionOperatorConsoleSnapshot>()
+            .RequireAuthorization(SecurityPolicies.Operator)
+            .WithServiceUsageAudit("production.operator-console.read", "production");
+
+        // 换型预检只做读取与校验，不落任何配置；操作员可在停机准备阶段反复执行。
+        app.MapPost("/api/production/recipe-preflight", async (ProductionRecipeSwitchRequest request,
+            HttpContext http, ProductionOperatorConsoleService console, CancellationToken ct) =>
+        {
+            AuditContext.SetTarget(http, request.JobId);
+            return Results.Ok(await console.CheckSwitchAsync(request.StationId, request.JobId, ct));
+        }).Produces<ProductionRecipeSwitchCheck>()
+            .RequireOperator("production.recipe.preflight", "production");
+
+        // 换型执行：必须停机；依赖不匹配时返回 409 + 完整分类明细，
+        // 供操作员交给工程师处理。
+        app.MapPost("/api/production/recipe-switch", async (ProductionRecipeSwitchRequest request,
+            HttpContext http, ProductionOperatorConsoleService console, CancellationToken ct) =>
+        {
+            AuditContext.SetTarget(http, request.JobId);
+            var result = await console.SwitchAsync(request.StationId, request.JobId, ct);
+            return result.Check.Compatible
+                ? Results.Ok(result)
+                : Results.Json(result, statusCode: StatusCodes.Status409Conflict);
+        }).Produces<ProductionRecipeSwitchResult>()
+            .Produces<ProductionRecipeSwitchResult>(StatusCodes.Status409Conflict)
+            .RequireOperator("production.recipe.switch", "production")
+            .WithAudit("production.recipe.switch", "production")
+            .WithCriticalAction(CriticalActionCatalog.ProductionRecipeSwitch);
+
         return app;
     }
 

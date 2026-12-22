@@ -1,0 +1,53 @@
+.ai-status-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ai-suggestion-count {
+  margin-left: auto;
+  color: var(--vs-text-4);
+  font-size: 12px;
+}
+
+.ai-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ai-field-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--vs-text-3);
+  font-size: 12px;
+}
+
+.ai-findings,
+.ai-steps {
+  margin: 6px 0 10px;
+  padding-left: 18px;
+}
+
+.ai-findings li,
+.ai-steps li {
+  margin: 4px 0;
+  line-height: 1.5;
+}
+
+.ai-narrative {
+  max-height: 320px;
+  overflow: auto;
+  margin: 6px 0 8px;
+  padding: 10px;
+  border: 1px solid var(--vs-border);
+  border-radius: 6px;
+  background: var(--vs-bg-2);
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+}

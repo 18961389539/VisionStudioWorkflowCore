@@ -134,7 +134,7 @@ describe('Engineer experience improvements', () => {
     const noop = vi.fn();
     const openers = {
       setCalibrationOpen: noop, setTracesOpen: noop, setJobsOpen: noop, setValidationOpen: noop,
-      setTuningOpen: noop, setModulesOpen: noop, setCamerasOpen: noop, setRobotsOpen: noop,
+      setTuningOpen: noop, setAiOpen: noop, setModulesOpen: noop, setCamerasOpen: noop, setRobotsOpen: noop,
       setDevicesOpen: noop, setProductionOpen: noop, setSpcOpen: noop, setDiagnosticsOpen: noop,
       setStorageOpen, setSecurityOpen: noop, setPluginsOpen: noop, setModelPackagesOpen: noop, setModelAssetsOpen: noop,
       setFramesOpen: noop, setHardwareProvenanceOpen: noop, setShortcutsOpen: noop, setAboutOpen: noop,

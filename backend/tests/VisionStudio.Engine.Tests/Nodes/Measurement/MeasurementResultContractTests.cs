@@ -29,7 +29,13 @@ public sealed class MeasurementResultContractTests
         ("inlierCount", VisionDataType.Integer, false),
         ("outlierCount", VisionDataType.Integer, false),
         ("algorithmBackend", VisionDataType.String, true),
-        ("diagnosticsJson", VisionDataType.String, true)
+        ("diagnosticsJson", VisionDataType.String, true),
+        ("qualityGrade", VisionDataType.String, true),
+        ("reasonCode", VisionDataType.String, true),
+        ("residualRms", VisionDataType.Double, false),
+        ("coverageRatio", VisionDataType.Double, false),
+        ("qualityScore", VisionDataType.Double, false),
+        ("calibrationStatus", VisionDataType.String, true)
     ];
 
     [Fact]
@@ -52,7 +58,7 @@ public sealed class MeasurementResultContractTests
                     violations.Add($"{item.Type}.{name}: 类型 {port.DataType}，期望 {type}");
             }
             // 既有同名端口（found/unit）保留原有 Required 标志；新增核心端口始终必需。
-            foreach (var name in new[] { "passed", "algorithmBackend", "diagnosticsJson" })
+            foreach (var name in new[] { "passed", "algorithmBackend", "diagnosticsJson", "qualityGrade", "reasonCode", "calibrationStatus" })
                 if (ports.TryGetValue(name, out var requiredPort) && !requiredPort.Required)
                     violations.Add($"{item.Type}.{name}: 核心字段必须为 Required");
 
@@ -88,7 +94,7 @@ public sealed class MeasurementResultContractTests
         Assert.Equal(100d, diagnostics.RootElement.GetProperty("value").GetDouble(), 6);
         Assert.Equal("gray-level", diagnostics.RootElement.GetProperty("unit").GetString());
 
-        // 摘要统一携带 15 个键；无证据的可选项为 null，诊断 JSON 与输出端口一致。
+        // 摘要统一携带 21 个键；无证据的可选项为 null，诊断 JSON 与输出端口一致。
         foreach (var (name, _, _) in Unified)
             Assert.True(result.Summary.ContainsKey(name), $"summary 缺少统一键 '{name}'");
         Assert.Null(result.Summary["repeatability"]);
@@ -275,6 +281,111 @@ public sealed class MeasurementResultContractTests
         Assert.False(datum.Outputs["passed"].Require<bool>("passed"));
         Assert.Equal(120d, datum.Outputs["value"].Require<double>("value"), 6);
         Assert.Equal(0.05d, datum.Outputs["uncertainty"].Require<double>("uncertainty"), 6);
+    }
+
+    [Fact]
+    public void Enrich_FitCircle_ExposesQualityEvidenceAndPassGrade()
+    {
+        var node = Node("measure.fitCircle", """{"minInlierRatio":0.8}""");
+        var raw = new NodeExecutorResult(
+            new Dictionary<string, VisionValue>
+            {
+                ["found"] = VisionValue.Boolean(true),
+                ["radius"] = VisionValue.Double(10),
+                ["rmsError"] = VisionValue.Double(0.03),
+                ["angleCoverageDeg"] = VisionValue.Double(350),
+                ["inlierRatio"] = VisionValue.Double(0.96),
+                ["inlierCount"] = VisionValue.Integer(192),
+                ["pointCount"] = VisionValue.Integer(200),
+                ["outlierCount"] = VisionValue.Integer(8),
+                ["qualityPassed"] = VisionValue.Boolean(true),
+                ["reason"] = VisionValue.String("ok"),
+                ["evaluationState"] = VisionValue.String("pass"),
+                ["diagnostics"] = VisionValue.String("""{"node":"measure.fitCircle"}""")
+            },
+            new Dictionary<string, object?>());
+
+        var enriched = MeasurementResultContract.Enrich(node, BuiltInNodeCatalog.Require("measure.fitCircle"), raw);
+
+        Assert.True(enriched.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal("Pass", enriched.Outputs["qualityGrade"].Require<string>("qualityGrade"));
+        Assert.Equal("ok", enriched.Outputs["reasonCode"].Require<string>("reasonCode"));
+        Assert.Equal(0.03d, enriched.Outputs["residualRms"].Require<double>("residualRms"), 6);
+        Assert.Equal(350d / 360d, enriched.Outputs["coverageRatio"].Require<double>("coverageRatio"), 6);
+        Assert.Equal("NotRequired", enriched.Outputs["calibrationStatus"].Require<string>("calibrationStatus"));
+        Assert.Equal("Pass", enriched.Summary["qualityGrade"]);
+    }
+
+    [Fact]
+    public void Enrich_FitCircle_QualityGateFailureIsUncertainNotPass()
+    {
+        // 拟合质量门失败：尺寸可能仍在公差内，但结果不可靠，必须进入复检而不是放行。
+        var node = Node("measure.fitCircle", """{"maxRmsError":0.1}""");
+        var raw = new NodeExecutorResult(
+            new Dictionary<string, VisionValue>
+            {
+                ["found"] = VisionValue.Boolean(false),
+                ["fitFound"] = VisionValue.Boolean(true),
+                ["qualityPassed"] = VisionValue.Boolean(false),
+                ["rmsError"] = VisionValue.Double(0.42),
+                ["reason"] = VisionValue.String("rms-exceeded"),
+                ["evaluationState"] = VisionValue.String("fail"),
+                ["diagnostics"] = VisionValue.String("""{"node":"measure.fitCircle"}""")
+            },
+            new Dictionary<string, object?>());
+
+        var enriched = MeasurementResultContract.Enrich(node, BuiltInNodeCatalog.Require("measure.fitCircle"), raw);
+
+        Assert.False(enriched.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal("Uncertain", enriched.Outputs["qualityGrade"].Require<string>("qualityGrade"));
+        Assert.Equal("rmsExceeded", enriched.Outputs["reasonCode"].Require<string>("reasonCode"));
+    }
+
+    [Fact]
+    public void Enrich_UnboundCalibration_InvalidatesEvenWhenTolerancePasses()
+    {
+        var node = Node("measure.wallThickness", """{"nominalThickness":10,"tolerance":0.2}""");
+        var raw = new NodeExecutorResult(
+            new Dictionary<string, VisionValue>
+            {
+                ["found"] = VisionValue.Boolean(true),
+                ["meanThickness"] = VisionValue.Double(10.01),
+                ["withinTolerance"] = VisionValue.Boolean(true),
+                ["toleranceEnabled"] = VisionValue.Boolean(true),
+                ["calibrationStatus"] = VisionValue.String("unbound"),
+                ["diagnostics"] = VisionValue.String("""{"node":"measure.wallThickness"}""")
+            },
+            new Dictionary<string, object?> { ["withinTolerance"] = true });
+
+        var enriched = MeasurementResultContract.Enrich(node, BuiltInNodeCatalog.Require("measure.wallThickness"), raw);
+
+        Assert.False(enriched.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal("Invalid", enriched.Outputs["qualityGrade"].Require<string>("qualityGrade"));
+        Assert.Equal("calibrationUnbound", enriched.Outputs["reasonCode"].Require<string>("reasonCode"));
+        Assert.Equal("Unbound", enriched.Outputs["calibrationStatus"].Require<string>("calibrationStatus"));
+    }
+
+    [Fact]
+    public void Enrich_ToleranceExceeded_IsFailWithReasonCode()
+    {
+        var node = Node("tolerance.profile", """{"tolerance":0.5,"unit":"px"}""");
+        var raw = new NodeExecutorResult(
+            new Dictionary<string, VisionValue>
+            {
+                ["found"] = VisionValue.Boolean(true),
+                ["profile"] = VisionValue.Double(0.7),
+                ["withinTolerance"] = VisionValue.Boolean(false),
+                ["evaluationState"] = VisionValue.String("fail"),
+                ["unit"] = VisionValue.String("px"),
+                ["diagnostics"] = VisionValue.String("""{"node":"tolerance.profile"}""")
+            },
+            new Dictionary<string, object?>());
+
+        var enriched = MeasurementResultContract.Enrich(node, BuiltInNodeCatalog.Require("tolerance.profile"), raw);
+
+        Assert.False(enriched.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal("Fail", enriched.Outputs["qualityGrade"].Require<string>("qualityGrade"));
+        Assert.Equal("toleranceExceeded", enriched.Outputs["reasonCode"].Require<string>("reasonCode"));
     }
 
     private static NodeDefinition Node(string type, string json)
