@@ -41,6 +41,22 @@ public sealed class UnifiedCoordinateTests
     }
 
     [Fact]
+    public void CalibrationProvenance_IsCarriedAndOmittedWhenUnset()
+    {
+        var coordinate = VisionCoordinate.Create(1, 2, 0, "Workpiece", "mm")
+            .WithCalibration("cam-extrinsic", "v3");
+        using var json = JsonDocument.Parse(coordinate.ToJson());
+        Assert.Equal("cam-extrinsic", json.RootElement.GetProperty("calibrationId").GetString());
+        Assert.Equal("v3", json.RootElement.GetProperty("calibrationVersion").GetString());
+        Assert.Equal("v3", VisionCoordinate.Parse(coordinate.ToJson()).CalibrationVersion);
+
+        // 未标定的字面点不带标定字段（向后兼容：null 不序列化）。
+        using var plain = JsonDocument.Parse(VisionCoordinate.Create(1, 2, 0, "Workpiece", "mm").ToJson());
+        Assert.False(plain.RootElement.TryGetProperty("calibrationId", out _));
+        Assert.False(plain.RootElement.TryGetProperty("calibrationVersion", out _));
+    }
+
+    [Fact]
     public void FrameContract_RequiresOriginAxesAndHandedness()
     {
         var contract = VisionFrameContract.Parse("""

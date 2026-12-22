@@ -497,15 +497,14 @@ internal static class BilateralFilter
             throw new InvalidOperationException($"{nodeType} supports 1 or 3 channel images; received {sourceMat.Channels()}.");
 
         var requestedDiameter = node.GetInt("diameter", 0);
-        var diameter = requestedDiameter;
-        if (diameter is < 0 or > 31) throw new InvalidOperationException($"{nodeType} diameter must be within 0..31 (0=auto).");
+        if (requestedDiameter is < 0 or > 31) throw new InvalidOperationException($"{nodeType} diameter must be within 0..31 (0=auto).");
         var sigmaColor = node.GetDouble("sigmaColor", 25);
         var sigmaSpace = node.GetDouble("sigmaSpace", 25);
         if (!double.IsFinite(sigmaColor) || sigmaColor is < 1 or > 500)
             throw new InvalidOperationException($"{nodeType} sigmaColor must be within 1..500.");
         if (!double.IsFinite(sigmaSpace) || sigmaSpace is < 1 or > 500)
             throw new InvalidOperationException($"{nodeType} sigmaSpace must be within 1..500.");
-        if (diameter == 0) diameter = sigmaSpace >= 50 ? 9 : 5;
+        var diameter = ResolveDiameter(requestedDiameter, sigmaSpace);
         var maxPixels = node.GetInt("maxPixels", 64_000_000);
         if (maxPixels is < 1000 or > 500_000_000)
             throw new InvalidOperationException($"{nodeType} maxPixels must be within 1000..500000000.");
@@ -601,4 +600,12 @@ internal static class BilateralFilter
             output?.Dispose();
         }
     }
+
+    /// <summary>
+    /// 双边滤波邻域直径的唯一解析口径：0 表示按 sigmaSpace 自动推导（sigmaSpace≥50 取 9，否则取 5），
+    /// 非 0 时原样使用。预算估算（image.filter 的 kernelBudget）与真正执行必须共用这一处，
+    /// 否则会出现"按 5 估算、按 9 执行"的预算少算。
+    /// </summary>
+    internal static int ResolveDiameter(int requestedDiameter, double sigmaSpace)
+        => requestedDiameter != 0 ? requestedDiameter : (sigmaSpace >= 50 ? 9 : 5);
 }

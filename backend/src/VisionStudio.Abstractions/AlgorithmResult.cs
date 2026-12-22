@@ -15,6 +15,26 @@ public enum AlgorithmOutcome
 }
 
 /// <summary>
+/// 生产模式对六种算法结果的默认处置。必检项 Skipped 一律禁止放行（BlockRelease），
+/// Invalid 报警或复检，Error 走异常处理，避免"没执行/无效"被当成"合格放行"。
+/// </summary>
+public enum ProductionDisposition
+{
+    /// <summary>Pass 合格 → 放行。</summary>
+    Release,
+    /// <summary>Fail 不合格 → 剔除。</summary>
+    Reject,
+    /// <summary>Uncertain 不确定 → 复检。</summary>
+    Reinspect,
+    /// <summary>Invalid 检测条件无效 → 报警或复检。</summary>
+    AlarmOrReinspect,
+    /// <summary>Error 执行异常 → 异常处理。</summary>
+    ErrorHandling,
+    /// <summary>Skipped 未执行 → 必检项禁止放行。</summary>
+    BlockRelease
+}
+
+/// <summary>
 /// 统一算法返回结果标准：测量/定位/检测/校正类节点应逐步统一为该结构。
 /// 关键语义：success（算法是否执行成功）、found（是否找到目标）、verdict（最终判定）三者相互独立，
 /// “执行成功”“没有找到目标”“产品检测合格”不可混为一谈。

@@ -81,6 +81,7 @@ public sealed partial class VisionWorkflowCompiler
                 throw new InvalidOperationException($"Node '{node.Id}' intersection inputs use different coordinate frames.");
         }
         ValidateRoiFrames(workflow, byId);
+        ValidateCoordinatePointFrames(workflow, byId);
 
         foreach (var node in workflow.Nodes)
         {

@@ -52,6 +52,17 @@ public sealed class NodeContractTests
     }
 
     [Fact]
+    public void CoordinatePoint_DeclaresPixelFrameMigration()
+    {
+        var point = BuiltInNodeCatalog.Require("coordinate.point");
+        var contract = point.Contract!;
+        Assert.Equal(2, contract.SchemaVersion);
+        Assert.Equal("coordinate.point.v1-to-v2", contract.ParameterMigration);
+        Assert.NotEmpty(contract.CoordinateSystemChanges!);
+        Assert.NotEmpty(contract.UnitChanges!);
+    }
+
+    [Fact]
     public void ContractMigrator_CapturesBeforeAfterSnapshots_AndIsIdempotent()
     {
         var workflow = new WorkflowDefinition(

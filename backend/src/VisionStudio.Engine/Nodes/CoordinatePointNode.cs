@@ -94,6 +94,7 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         var diag = CoordinateValidation.Diagnostics(Type,
             ("x", point.X), ("y", point.Y), ("frame", point.Frame), ("unit", point.Unit),
             ("magnitude", double.Hypot(point.X, point.Y)), ("frameValidation", frameValidation),
+            ("frameSpace", VisionCoordinateConventions.ResolveFrameSpace(point.Frame, metadata.FrameContract).ToString()),
             ("timestamp", point.Timestamp?.ToString("o") ?? ""), ("valid", point.Valid),
             ("validExplicit", explicitValid is not null),
             ("confidence", resolved.Confidence ?? -1), ("confidenceKnown", resolved.Confidence is not null),
@@ -146,6 +147,7 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
             if (HasExplicitParameter(node, "unit") && !node.GetString("unit", "").Trim().Equals("px", StringComparison.OrdinalIgnoreCase))
                 throw SpaceMismatch($"sourceMode=points with coordinateSpace=pixel requires unit='px', but unit parameter is '{node.GetString("unit", "")}'.");
             frame = CoordinateValidation.RequireFrame(node.GetString("frame", "ImagePixel"), "frame");
+            RejectPhysicalFrameForPixels(frame);
             unit = "px";
         }
         else
@@ -190,6 +192,7 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         var frameContractJson = metadata.FrameContract?.ToJson() ?? "";
         var diag = CoordinateValidation.Diagnostics(Type,
             ("frame", frame), ("unit", unit), ("frameValidation", frameValidation), ("sourceMode", "points"),
+            ("frameSpace", VisionCoordinateConventions.ResolveFrameSpace(frame, metadata.FrameContract).ToString()),
             ("coordinateSpace", spaceParam), ("pointCount", points.Count),
             ("originPolicy", "points at exactly (0,0) without an explicit valid input/parameter are emitted with valid=false (origin-unconfirmed), never auto-valid"),
             ("explicitValid", explicitValid is not null), ("anyInvalid", anyInvalid), ("anyOriginAutoInvalid", anyOriginAutoInvalid),
@@ -242,6 +245,8 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         CoordinateValidation.RequireFinite(detection.X, "detections[index].x");
         CoordinateValidation.RequireFinite(detection.Y, "detections[index].y");
         var frame = ResolvePixelFrame(node, detection.CoordinateFrame);
+        // 像素来源恒产出 unit=px；拒绝把已知机器人/机械帧错误地配成像素坐标（如 RobotBase+px）。
+        CoordinateValidation.RequireFrameAndUnitConsistent(frame, "px", Type);
         var confidence = explicitConfidence ?? (detection.Confidence is { } c && c > 0 && c <= 1 ? c : null);
         var resolvedLabel = label.Length > 0 ? label : detection.ClassId is { } classId ? $"class:{classId}" : "";
         var valid = explicitValid ?? true;
@@ -266,6 +271,8 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         if (unit != "px")
             throw SpaceMismatch($"sourceMode=contour produces pixel coordinates; contour unit is '{contour.Unit}' (expected 'px').");
         var frame = ResolvePixelFrame(node, contour.CoordinateFrame);
+        // 像素来源恒产出 unit=px；拒绝把已知机器人/机械帧错误地配成像素坐标（如 RobotBase+px）。
+        CoordinateValidation.RequireFrameAndUnitConsistent(frame, "px", Type);
         var center = PolygonCentroid(contour.Points, index);
         var confidence = explicitConfidence;
         var valid = explicitValid ?? true;
@@ -304,6 +311,8 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         if (!double.IsFinite(cx) || !double.IsFinite(cy))
             throw new InvalidOperationException("coordinate.point region centroid is non-finite.");
         var frame = ResolvePixelFrame(node, null);
+        // 像素来源恒产出 unit=px；拒绝把已知机器人/机械帧错误地配成像素坐标（如 RobotBase+px）。
+        CoordinateValidation.RequireFrameAndUnitConsistent(frame, "px", Type);
         return new ResolvedPoint(cx, cy, frame, "px", explicitValid ?? true, explicitConfidence, label, "pixel", "region");
     }
 
@@ -321,7 +330,22 @@ public sealed class CoordinatePointNode : IVisionNodeExecutor
         var frame = explicitFrame.Length > 0 ? explicitFrame
             : !string.IsNullOrWhiteSpace(sourceFrame) ? sourceFrame!.Trim()
             : "ImagePixel";
-        return CoordinateValidation.RequireFrame(frame, "frame");
+        frame = CoordinateValidation.RequireFrame(frame, "frame");
+        RejectPhysicalFrameForPixels(frame);
+        return frame;
+    }
+
+    /// <summary>
+    /// 像素来源恒为 unit=px；拒绝把物理/机械帧（Workpiece、World、Part 等）错配成像素坐标，
+    /// 否则会得到"工件坐标系 + 像素单位"的污染点，下游按毫米消费时出现 5–20× 量纲错误。
+    /// 自定义相机帧（如 CamLeft）不以物理帧名登记，仍然放行。
+    /// </summary>
+    private static void RejectPhysicalFrameForPixels(string frame)
+    {
+        if (VisionCoordinateConventions.IsKnownPhysicalFrameName(frame))
+            throw SpaceMismatch(
+                $"image pixel sources produce unit 'px', but frame '{frame}' denotes a physical/mechanical coordinate frame. " +
+                $"Use an image/camera frame name such as '{VisionCoordinateConventions.DefaultImageFrame}', or calibrate the pixels to a physical frame first.");
     }
 
     private static string ResolveManualSpace(string spaceParam, string unit)

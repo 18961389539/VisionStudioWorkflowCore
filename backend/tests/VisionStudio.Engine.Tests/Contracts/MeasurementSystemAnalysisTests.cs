@@ -113,4 +113,114 @@ public sealed class MeasurementSystemAnalysisTests
         Assert.Contains("## Bias", markdown);
         Assert.Contains("## Capability", markdown);
     }
+
+    [Fact]
+    public void Capability_ZeroStdOutOfSpecIsOutOfSpecAndNotEstimable()
+    {
+        // 全部 11mm，规格 [9.9,10.1]：整批超差，且零方差下能力指数不可估计（绝不能判 capable）。
+        var result = MeasurementSystemAnalysis.Capability(new[] { 11d, 11d, 11d, 11d }, lsl: 9.9, usl: 10.1);
+        Assert.Equal("out-of-spec", result.Verdict);
+        Assert.False(result.Estimated);
+        Assert.False(result.InSpec);
+        Assert.True(double.IsNaN(result.Cpk));
+        Assert.True(double.IsNaN(result.Cp));
+    }
+
+    [Fact]
+    public void Capability_ZeroStdInSpecIsNotEstimable()
+    {
+        var result = MeasurementSystemAnalysis.Capability(new[] { 10d, 10d, 10d, 10d }, lsl: 9.9, usl: 10.1);
+        Assert.Equal("not-estimable", result.Verdict);
+        Assert.False(result.Estimated);
+        Assert.True(result.InSpec);
+        Assert.True(double.IsNaN(result.Cpk));
+    }
+
+    [Fact]
+    public void Capability_NonFiniteDataIsInvalid()
+    {
+        var nan = MeasurementSystemAnalysis.Capability(new[] { 10d, double.NaN, 12d }, 0, 20);
+        Assert.Equal("invalid-data", nan.Verdict);
+        Assert.False(nan.Estimated);
+
+        var inf = MeasurementSystemAnalysis.Capability(new[] { 10d, double.PositiveInfinity }, 0, 20);
+        Assert.Equal("invalid-data", inf.Verdict);
+        Assert.False(inf.Estimated);
+    }
+
+    [Fact]
+    public void Capability_InsufficientSamplesIsReported()
+    {
+        var result = MeasurementSystemAnalysis.Capability(new[] { 10d }, 0, 20);
+        Assert.Equal("insufficient-samples", result.Verdict);
+        Assert.False(result.Estimated);
+        Assert.True(double.IsNaN(result.Cpk));
+    }
+
+    [Fact]
+    public void Capability_FlagsResolutionRiskWhenDistinctValuesAreTooFew()
+    {
+        var result = MeasurementSystemAnalysis.Capability(new[] { 10d, 10.1, 10.1, 10.1, 10.1 }, 0, 20);
+        Assert.True(result.Estimated);
+        Assert.True(result.ResolutionRisk);
+    }
+
+    [Fact]
+    public void Resolution_AppliesRuleOfTen()
+    {
+        // 最小步进 0.1，公差 0.5 → 20% > 10% → 分辨率过粗。
+        var coarse = MeasurementSystemAnalysis.Resolution(new[] { 10.0, 10.1, 10.2 }, tolerance: 0.5);
+        Assert.False(coarse.Adequate);
+        Assert.Equal("coarse", coarse.Verdict);
+
+        // 同一数据，公差 2.0 → 5% ≤ 10% → 足够。
+        var adequate = MeasurementSystemAnalysis.Resolution(new[] { 10.0, 10.1, 10.2 }, tolerance: 2.0);
+        Assert.True(adequate.Adequate);
+        Assert.Equal("adequate", adequate.Verdict);
+
+        // 无变化 → 分辨率不足提示。
+        var none = MeasurementSystemAnalysis.Resolution(new[] { 10.0, 10.0, 10.0 });
+        Assert.False(none.Adequate);
+        Assert.Equal("insufficient-resolution", none.Verdict);
+    }
+
+    [Fact]
+    public void LoadingRepeatability_SeparatesWithinAndBetweenLoads()
+    {
+        var loads = new List<IReadOnlyList<double>>
+        {
+            new[] { 10.0, 10.0, 10.0 },  // 装夹内完全重复
+            new[] { 10.2, 10.2, 10.2 }   // 第二次装夹整体偏移 +0.2
+        };
+        var result = MeasurementSystemAnalysis.LoadingRepeatability(loads);
+        Assert.Equal(2, result.Loads);
+        Assert.Equal(3, result.RepeatsPerLoad);
+        Assert.Equal(0, result.WithinLoadStdDev, 6);
+        Assert.True(result.BetweenLoadStdDev > 0);
+    }
+
+    [Fact]
+    public void Linearity_AllSameReferenceIsNotEstimable()
+    {
+        var result = MeasurementSystemAnalysis.Linearity(new[] { (10d, 10d), (10d, 12d) });
+        Assert.Equal("not-estimable", result.Verdict);
+        Assert.True(double.IsNaN(result.RSquared));
+    }
+
+    [Fact]
+    public void Bias_NonFiniteThrows()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            MeasurementSystemAnalysis.Bias(new[] { 10d, double.NaN }, reference: 10));
+    }
+
+    [Fact]
+    public void RenderMarkdown_ReportsNonEstimableCapabilityClearly()
+    {
+        var capability = MeasurementSystemAnalysis.Capability(new[] { 11d, 11d, 11d, 11d }, 9.9, 10.1);
+        var report = new MsaReport("MSA", DateTimeOffset.UnixEpoch, Capability: capability);
+        var markdown = MeasurementSystemAnalysis.RenderMarkdown(report);
+        Assert.Contains("out-of-spec", markdown);
+        Assert.Contains("not estimable", markdown);
+    }
 }

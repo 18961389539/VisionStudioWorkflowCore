@@ -122,4 +122,84 @@ public sealed class WorkflowPerformanceAnalyzerTests
         Assert.Equal(7.5, sample.DurationMs, 3);
         Assert.Equal(2, sample.ImageCopies);
     }
+
+    [Fact]
+    public void Analyze_ComputesP95P99TimelineAndMemoryTrend()
+    {
+        // 19 个 10ms + 1 个 100ms：P95=10、P99=100；每个样本 +100B 内存。
+        var samples = new List<NodeTimingSample>();
+        for (var i = 0; i < 19; i++) samples.Add(new("A", "match.template", 10, 0, 100));
+        samples.Add(new("A", "match.template", 100, 0, 100));
+
+        var report = WorkflowPerformanceAnalyzer.Analyze(samples);
+
+        var a = Assert.Single(report.Nodes);
+        Assert.Equal(10, a.P95Ms, 3);
+        Assert.Equal(100, a.P99Ms, 3);
+        Assert.Equal(new[] { "A" }, report.Timeline!);
+        var point = Assert.Single(report.MemoryTrend!);
+        Assert.Equal("A", point.NodeId);
+        Assert.Equal(100, point.AvgMemoryBytes, 3);
+        Assert.Equal(100, point.CumulativeMemoryBytes, 3);
+    }
+
+    [Fact]
+    public void Analyze_CycleTimeOverTargetEmitsCriticalSuggestion()
+    {
+        var report = WorkflowPerformanceAnalyzer.Analyze(
+        [
+            new("A", "match.template", 30),
+            new("B", "measure.caliper", 30)
+        ], cycleTargetMs: 50);
+
+        Assert.True(report.CycleOverTarget);
+        Assert.Equal(50, report.CycleTargetMs!.Value, 3);
+        Assert.Contains(report.Suggestions!, s => s.Code == "cycle-over" && s.Severity == "critical");
+    }
+
+    [Fact]
+    public void Analyze_EmitsBottleneckSuggestionForDominantNode()
+    {
+        var report = WorkflowPerformanceAnalyzer.Analyze(
+        [
+            new("A", "match.template", 40),
+            new("B", "measure.caliper", 10),
+            new("C", "plc.write", 10)
+        ]);
+
+        var suggestion = Assert.Single(report.Suggestions!, s => s.Code == "bottleneck");
+        Assert.Equal("A", suggestion.NodeId);
+        Assert.Contains("瓶颈", suggestion.Message);
+    }
+
+    [Fact]
+    public void Analyze_ParallelLevelsGroupIndependentBranches()
+    {
+        var graph = new WorkflowDefinition("wf", "wf",
+        [
+            new NodeDefinition("A", "camera.acquire", null, null, null),
+            new NodeDefinition("B", "match.template", null, null, null),
+            new NodeDefinition("C", "measure.caliper", null, null, null),
+            new NodeDefinition("D", "output.saveImage", null, null, null)
+        ],
+        [
+            new EdgeDefinition("e1", "A", "image", "B", "image"),
+            new EdgeDefinition("e2", "A", "image", "C", "image"),
+            new EdgeDefinition("e3", "B", "image", "D", "image"),
+            new EdgeDefinition("e4", "C", "image", "D", "image")
+        ]);
+        var report = WorkflowPerformanceAnalyzer.Analyze(
+        [
+            new("A", "camera.acquire", 10),
+            new("B", "match.template", 20),
+            new("C", "measure.caliper", 20),
+            new("D", "output.saveImage", 5)
+        ], graph);
+
+        Assert.NotNull(report.ParallelLevels);
+        Assert.Equal(3, report.ParallelLevels!.Count);
+        Assert.Equal(new[] { "A" }, report.ParallelLevels[0]);
+        Assert.Equal(new[] { "B", "C" }, report.ParallelLevels[1].OrderBy(x => x).ToArray());
+        Assert.Equal(new[] { "D" }, report.ParallelLevels[2]);
+    }
 }

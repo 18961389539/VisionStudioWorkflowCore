@@ -17,7 +17,8 @@ namespace VisionStudio.Engine.Runtime;
 public sealed class VisionNodeDispatcher(
     VisionNodeRegistry registry,
     NodeDurationStatistics? durations = null,
-    ExecutionConcurrencyLimiter? concurrency = null)
+    ExecutionConcurrencyLimiter? concurrency = null,
+    int defaultQueueTimeoutMs = 0)
 {
     private sealed record PortNameIndex(
         IReadOnlyDictionary<string, PortDescriptor> Inputs,
@@ -78,7 +79,8 @@ public sealed class VisionNodeDispatcher(
         int? loopTotal = null,
         double? loopElapsedMs = null,
         bool dryRun = false,
-        int defaultNodeTimeoutMs = 0)
+        int defaultNodeTimeoutMs = 0,
+        int queueTimeoutMs = 0)
     {
         var registration = registry.Require(node.Type);
         var ports = Ports(registration.Catalog);
@@ -129,7 +131,14 @@ public sealed class VisionNodeDispatcher(
                     LoopTotal = loopTotal,
                     LoopElapsedMs = loopElapsedMs
                 };
-                result = await ExecuteWithTimeoutAsync(registration, node, context, timeoutMs, cancellationToken);
+                result = await ExecuteWithTimeoutAsync(
+                    registration,
+                    node,
+                    context,
+                    timeoutMs,
+                    queueTimeoutMs > 0 ? queueTimeoutMs : defaultQueueTimeoutMs,
+                    cancellationToken,
+                    activity);
             }
         }
         catch (DllNotFoundException ex) when (!Algorithms.VisionAlgorithmRuntime.SupportsJLVision &&
@@ -198,50 +207,94 @@ public sealed class VisionNodeDispatcher(
 
     /// <summary>
     /// 执行一次节点，并在节点声明了 <c>__timeoutMs</c> 时套一层节点级预算。
-    /// 未声明时走原路径（不建 CTS、不加任何包装），保证既有流程零开销零行为变化。
+    ///
+    /// 资源调度口径（2026-12 完善）：
+    /// - <b>GPU 先行获取</b>：GPU 节点在排队等待显卡期间不占用 CPU 名额，避免 GPU 排队阻塞普通（CPU）节点；
+    /// - <b>队列等待超时</b>（queueTimeoutMs）与<b>节点执行超时</b>（timeoutMs）分离：排队有界，
+    ///   执行预算只覆盖算法执行本身，不再被排队时间隐性侵蚀；
+    /// - <b>逐节点记录</b> QueueTimeMs / ExecutionTimeMs / TotalTimeMs / CpuTimeMs / GpuTimeMs /
+    ///   MemoryAllocatedBytes，写入 <c>node.execute</c> span 标签，供 NodeSpanBuffer / OTLP 消费。
+    ///
+    /// 未注入并发闸门且未声明超时时走原路径，保证既有流程零行为变化。
     /// </summary>
     private async ValueTask<NodeExecutorResult> ExecuteWithTimeoutAsync(
         VisionNodeRegistration registration,
         NodeDefinition node,
         NodeExecutionContext context,
         int timeoutMs,
-        CancellationToken cancellationToken)
+        int queueTimeoutMs,
+        CancellationToken cancellationToken,
+        Activity? activity)
     {
         // CPU/GPU 并发闸门：未注入 concurrency 时保持既有“不额外限制”的行为，零开销。
         IExecutionSlot? cpuSlot = null;
         IExecutionSlot? gpuSlot = null;
+        var queueStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        long cpuHeldAt = 0;
+        long gpuHeldAt = 0;
         try
         {
             if (concurrency is not null)
             {
-                cpuSlot = await concurrency.AcquireAsync(ExecutionResourceKind.Cpu, cancellationToken).ConfigureAwait(false);
+                // GPU 优先：先申请 GPU，GPU 排队期间不持有 CPU 名额；GPU 到手后再申请 CPU 执行槽。
                 if (registration.Catalog.Capabilities?.RequiresGpu == true)
-                    gpuSlot = await concurrency.AcquireAsync(ExecutionResourceKind.Gpu, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (timeoutMs == 0)
-                return await registration.ExecuteAsync(context, node, cancellationToken);
-
-            using var nodeBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            nodeBudget.CancelAfter(timeoutMs);
-            try
-            {
-                var result = await registration.ExecuteAsync(context, node, nodeBudget.Token);
-                // 同步或未轮询取消令牌的原生调用可能在超时后才返回结果：按节点超时处理并释放产出资源。
-                if (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
                 {
-                    DisposeReturnedResources(context.Inputs, result);
-                    throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(started));
+                    gpuSlot = await concurrency
+                        .AcquireAsync(ExecutionResourceKind.Gpu, cancellationToken, queueTimeoutMs)
+                        .ConfigureAwait(false);
+                    gpuHeldAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 }
-                return result;
+                cpuSlot = await concurrency
+                    .AcquireAsync(ExecutionResourceKind.Cpu, cancellationToken, queueTimeoutMs)
+                    .ConfigureAwait(false);
+                cpuHeldAt = System.Diagnostics.Stopwatch.GetTimestamp();
             }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
+
+            var queueMs = System.Diagnostics.Stopwatch.GetElapsedTime(queueStart).TotalMilliseconds;
+            activity?.SetTag("vision.node.queue_time_ms", queueMs);
+
+            var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            var executionStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            NodeExecutorResult result;
+            if (timeoutMs == 0)
             {
-                // 只有"外层没取消、我们的预算到期"才归因为节点超时；整轮超时仍走原有的取消路径，
-                // 否则会被误报成某个节点的责任。
-                throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(started), ex);
+                result = await registration.ExecuteAsync(context, node, cancellationToken);
             }
+            else
+            {
+                using var nodeBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                nodeBudget.CancelAfter(timeoutMs);
+                try
+                {
+                    result = await registration.ExecuteAsync(context, node, nodeBudget.Token);
+                    // 同步或未轮询取消令牌的原生调用可能在超时后才返回结果：按节点超时处理并释放产出资源。
+                    if (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
+                    {
+                        DisposeReturnedResources(context.Inputs, result);
+                        throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(executionStart));
+                    }
+                }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && nodeBudget.IsCancellationRequested)
+                {
+                    // 只有"外层没取消、我们的预算到期"才归因为节点超时；整轮超时仍走原有的取消路径，
+                    // 否则会被误报成某个节点的责任。
+                    throw new NodeTimeoutException(node.Type, timeoutMs, System.Diagnostics.Stopwatch.GetElapsedTime(executionStart), ex);
+                }
+            }
+
+            if (activity is not null)
+            {
+                var executionMs = System.Diagnostics.Stopwatch.GetElapsedTime(executionStart).TotalMilliseconds;
+                var allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+                activity.SetTag("vision.node.execution_time_ms", executionMs);
+                activity.SetTag("vision.node.total_time_ms", queueMs + executionMs);
+                activity.SetTag("vision.node.cpu_time_ms",
+                    cpuHeldAt > 0 ? System.Diagnostics.Stopwatch.GetElapsedTime(cpuHeldAt).TotalMilliseconds : 0d);
+                activity.SetTag("vision.node.gpu_time_ms",
+                    gpuHeldAt > 0 ? System.Diagnostics.Stopwatch.GetElapsedTime(gpuHeldAt).TotalMilliseconds : 0d);
+                activity.SetTag("vision.node.memory_allocated_bytes", allocatedBytes);
+            }
+            return result;
         }
         finally
         {

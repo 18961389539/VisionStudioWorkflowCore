@@ -249,4 +249,26 @@ public sealed class CoordinatePointExtendedTests
         // 手动模式不接受批量/来源输入。
         await Fail("""{}""", "conflictingInputs", new() { ["points"] = VisionValue.PointList([new VisionPoint2D(1, 2)]) });
     }
+
+    [Fact]
+    public async Task PixelSources_RejectMechanicalOrRobotFrameWithPixelUnit()
+    {
+        // 检测/轮廓/区域来源恒产出 unit=px；把已知机器人帧配成像素坐标必须失败（implicitCoordinateGuess），
+        // 防止"界面标了工件/机器人坐标系、实际按像素执行"的语义污染。
+        var detectionInputs = new Dictionary<string, VisionValue> { ["detections"] = VisionValue.Detections([Detection(100, 50)]) };
+        await Fail("""{"sourceMode":"detection","frame":"RobotBase"}""", "implicitCoordinateGuess", detectionInputs);
+
+        var contourInputs = new Dictionary<string, VisionValue>
+        {
+            ["contour"] = VisionValue.Contours([Contour(new VisionPoint2D(0, 0), new VisionPoint2D(4, 0), new VisionPoint2D(4, 4))])
+        };
+        await Fail("""{"sourceMode":"contour","frame":"RobotBase"}""", "implicitCoordinateGuess", contourInputs);
+
+        // 核心缺陷：界面默认把 frame 写成工件坐标系 Workpiece，而 detection 实际产出像素坐标。
+        // 像素来源 + 物理帧名必须失败（coordinateSpaceMismatch），不得产出 Workpiece + px 的污染点。
+        await Fail("""{"sourceMode":"detection","frame":"Workpiece"}""", "coordinateSpaceMismatch", detectionInputs);
+        await Fail("""{"sourceMode":"contour","frame":"World"}""", "coordinateSpaceMismatch", contourInputs);
+        await Fail("""{"sourceMode":"points","coordinateSpace":"pixel","frame":"Workpiece"}""", "coordinateSpaceMismatch",
+            new() { ["points"] = VisionValue.PointList([new VisionPoint2D(1, 2)]) });
+    }
 }

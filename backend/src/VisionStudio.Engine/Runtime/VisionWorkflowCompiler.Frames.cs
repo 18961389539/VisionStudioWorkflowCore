@@ -1,11 +1,43 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using VisionStudio.Abstractions;
 
 namespace VisionStudio.Engine.Runtime;
 
 public sealed partial class VisionWorkflowCompiler
 {
+    /// <summary>
+    /// 发布前坐标链完整性（coordinate.point 部分）：像素来源（detection/contour/region、points+pixel、manual+px）
+    /// 的 frame 不得被声明为物理/机械帧（如 Workpiece、World）。否则会产出"工件坐标系 + 像素单位"的污染点，
+    /// 下游按毫米消费时出现量纲错误。运行期 CoordinatePointNode 同样会拒绝；这里在发布前提前拦截，
+    /// 让"界面看起来是工件坐标系、实际按像素执行"的配方在发布门禁就被挡下。
+    /// </summary>
+    private void ValidateCoordinatePointFrames(WorkflowDefinition workflow, IReadOnlyDictionary<string, NodeDefinition> byId)
+    {
+        foreach (var node in workflow.Nodes.Where(n => n.Type.Equals("coordinate.point", StringComparison.OrdinalIgnoreCase)))
+        {
+            var sourceMode = node.GetString("sourceMode", "manual").Trim().ToLowerInvariant();
+            var space = node.GetString("coordinateSpace", "auto").Trim().ToLowerInvariant();
+            var unit = node.GetString("unit", "mm").Trim().ToLowerInvariant();
+            var hasFrame = node.Parameters is { } parameters
+                && parameters.Keys.Any(key => key.Equals("frame", StringComparison.OrdinalIgnoreCase));
+            var frame = hasFrame ? node.GetString("frame", "").Trim() : string.Empty;
+            if (frame.Length == 0) continue;
+
+            var pixelSource = sourceMode is "detection" or "contour" or "region"
+                || (sourceMode == "points" && space == "pixel")
+                || (sourceMode == "manual" && (space == "pixel" || unit == VisionCoordinateConventions.PixelUnit));
+            if (!pixelSource) continue;
+
+            if (VisionCoordinateConventions.IsKnownPhysicalFrameName(frame))
+                throw new InvalidOperationException(
+                    $"Node '{node.Id}' (coordinate.point, sourceMode={sourceMode}) produces image-pixel coordinates (unit 'px') " +
+                    $"but its frame '{frame}' is a physical/mechanical coordinate frame. Use an image/camera frame name " +
+                    $"(for example '{VisionCoordinateConventions.DefaultImageFrame}') or move the pixels through a calibration transform.");
+        }
+    }
+
     private void ValidatePlaneMapInputs(WorkflowDefinition workflow, IReadOnlyDictionary<string, NodeDefinition> byId)
     {
         foreach (var node in workflow.Nodes.Where(n => BuiltInNodeTypes.Is(n, BuiltInNodeTypes.JlVisionWorldPlaneApply)))

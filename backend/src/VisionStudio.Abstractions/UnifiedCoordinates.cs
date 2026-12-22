@@ -95,9 +95,12 @@ public sealed record VisionFrameContract(
 }
 
 /// <summary>
-/// Canonical graph/API coordinate contract: x, y, z, frame, unit, timestamp, valid, uncertainty.
+/// Canonical graph/API coordinate contract: x, y, z, frame, unit, timestamp, valid, uncertainty,
+/// plus optional calibration provenance (calibrationId, calibrationVersion).
 /// Every coordinate-bearing value can be converted to/from this shape; it is the single place where
-/// frame/unit/timestamp/validity/uncertainty are defined so producers cannot silently drop them.
+/// frame/unit/timestamp/validity/uncertainty/calibration provenance are defined so producers cannot
+/// silently drop them. The calibration fields are optional (null for uncalibrated literal/pixel points)
+/// and omitted from JSON when unset, so existing payloads and clients stay compatible.
 /// </summary>
 public readonly record struct VisionCoordinate(
     double X,
@@ -107,7 +110,9 @@ public readonly record struct VisionCoordinate(
     string Unit,
     DateTimeOffset? Timestamp,
     bool Valid,
-    VisionCoordinateUncertainty Uncertainty)
+    VisionCoordinateUncertainty Uncertainty,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CalibrationId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CalibrationVersion = null)
 {
     public const string SchemaVersion = "1.0";
 
@@ -148,6 +153,10 @@ public readonly record struct VisionCoordinate(
 
     /// <summary>Return a copy with merged uncertainty; used by transform uncertainty propagation.</summary>
     public VisionCoordinate WithUncertainty(VisionCoordinateUncertainty uncertainty) => this with { Uncertainty = uncertainty };
+
+    /// <summary>Return a copy stamped with the calibration provenance that produced/referenced it.</summary>
+    public VisionCoordinate WithCalibration(string? calibrationId, string? calibrationVersion) =>
+        this with { CalibrationId = calibrationId, CalibrationVersion = calibrationVersion };
 
     public bool IsWellFormed =>
         double.IsFinite(X) && double.IsFinite(Y) && double.IsFinite(Z) &&

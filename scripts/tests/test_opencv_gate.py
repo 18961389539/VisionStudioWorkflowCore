@@ -49,6 +49,13 @@ class OpenCvNodeGateTests(unittest.TestCase):
         audit_opencv_node_calls(self.ctx)
         self.assertEqual(self.ctx.errors, [])
 
+    def test_node_layer_budget_is_frozen_and_only_shrinks(self) -> None:
+        # 架构分离 ratchet：节点层 OpenCV 直调的“历史登记”上限被冻结，只允许随迁移下降。
+        # 任何人新增例外使 len 超过预算，静态审计都会失败——强制把新实现放进算法包。
+        from scripts.audit import catalog_contracts as module
+
+        self.assertEqual(len(module.ALLOWED_CV_NODE_EXCEPTIONS), module.NODE_LAYER_CV_CALL_BUDGET)
+
     def test_removed_baseline_writer_is_rejected(self) -> None:
         script = pathlib.Path(__file__).resolve().parents[1] / "static-audit.py"
         result = subprocess.run(

@@ -151,6 +151,30 @@ public static class NodeContractCatalog
 
         void Add(NodeContractMetadata metadata) => map[metadata.NodeType] = metadata;
 
+        // coordinate.point v1→v2：像素来源 + 物理帧名（如 Workpiece + px）从"静默接受"改为运行期/发布期拒绝。
+        // 旧配方保留原参数解释，但需显式把 frame 改为 ImagePixel（或经标定链转物理帧）才能继续使用。
+        Add(new NodeContractMetadata(
+            NodeType: "coordinate.point",
+            SchemaVersion: 2,
+            InputPortVersion: 1,
+            OutputPortVersion: 1,
+            MinRuntimeVersion: CurrentRuntimeVersion,
+            AlgorithmBackend: "managed",
+            ParameterMigration: "coordinate.point.v1-to-v2",
+            CoordinateSystemChanges:
+            [
+                new("pixel-source frame", "Workpiece", "ImagePixel",
+                    "Pixel-source points (sourceMode=detection/contour/region, points+coordinateSpace=pixel, manual+unit=px) " +
+                    "now require an image/camera frame and reject physical frames such as Workpiece/World. Old recipes that " +
+                    "relied on frame='Workpiece' with pixel coordinates must set frame to ImagePixel or route the pixels " +
+                    "through a calibration transform. Enforced identically at runtime (CoordinatePointNode) and publish time.")
+            ],
+            UnitChanges:
+            [
+                new("pixel-source unit", "auto", "px",
+                    "Pixel-source points always carry unit='px'; pairing them with a physical frame is rejected.")
+            ]));
+
         Add(new NodeContractMetadata(
             NodeType: "measure.caliper",
             SchemaVersion: 3,

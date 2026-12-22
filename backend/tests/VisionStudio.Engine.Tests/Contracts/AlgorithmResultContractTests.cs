@@ -86,4 +86,65 @@ public sealed class AlgorithmResultContractTests
         Assert.NotEqual(AlgorithmOutcome.Pass, noTarget.Verdict);
         Assert.NotEqual(AlgorithmOutcome.Pass, failed.Verdict);
     }
+
+    [Theory]
+    [InlineData(AlgorithmOutcome.Pass, ProductionDisposition.Release)]
+    [InlineData(AlgorithmOutcome.Fail, ProductionDisposition.Reject)]
+    [InlineData(AlgorithmOutcome.Uncertain, ProductionDisposition.Reinspect)]
+    [InlineData(AlgorithmOutcome.Invalid, ProductionDisposition.AlarmOrReinspect)]
+    [InlineData(AlgorithmOutcome.Error, ProductionDisposition.ErrorHandling)]
+    [InlineData(AlgorithmOutcome.Skipped, ProductionDisposition.BlockRelease)]
+    public void DefaultProductionDispositionCoversSixOutcomes(AlgorithmOutcome outcome, ProductionDisposition expected)
+        => Assert.Equal(expected, AlgorithmResultContract.DefaultProductionDisposition(outcome));
+
+    [Fact]
+    public void Normalize_ForbidsPassWithoutSuccessOrFound()
+    {
+        // 执行失败却判 Pass → Error。
+        var failed = AlgorithmResultContract.Normalize(new AlgorithmResult { Success = false, Found = false, Verdict = AlgorithmOutcome.Pass });
+        Assert.Equal(AlgorithmOutcome.Error, failed.Verdict);
+        Assert.Equal("pass-on-failure", failed.ReasonCode);
+
+        // 未找到目标却判 Pass → Skipped（绝不 Pass）。
+        var noTarget = AlgorithmResultContract.Normalize(new AlgorithmResult { Success = true, Found = false, Verdict = AlgorithmOutcome.Pass });
+        Assert.Equal(AlgorithmOutcome.Skipped, noTarget.Verdict);
+        Assert.Equal("not-found-cannot-pass", noTarget.ReasonCode);
+
+        // 成功且找到目标 → Pass 保持不变。
+        var ok = AlgorithmResultContract.Normalize(new AlgorithmResult { Success = true, Found = true, Verdict = AlgorithmOutcome.Pass });
+        Assert.Equal(AlgorithmOutcome.Pass, ok.Verdict);
+    }
+
+    [Fact]
+    public void EvaluateGuards_FlagsEveryAntiPattern()
+    {
+        var pass = new AlgorithmResult { Success = true, Found = true, Verdict = AlgorithmOutcome.Pass };
+
+        Assert.Contains(AlgorithmResultContract.EvaluateGuards(pass, new AlgorithmGuardContext(ImageEmpty: true)), f => f.Code == "empty-image");
+        Assert.Contains(AlgorithmResultContract.EvaluateGuards(pass, new AlgorithmGuardContext(CalibrationValid: false)), f => f.Code == "calibration-invalid");
+        Assert.Contains(AlgorithmResultContract.EvaluateGuards(pass, new AlgorithmGuardContext(ModelLoaded: false)), f => f.Code == "model-load-failed");
+        Assert.Contains(AlgorithmResultContract.EvaluateGuards(pass, new AlgorithmGuardContext(UsedStaleResult: true)), f => f.Code == "stale-upstream-result");
+
+        // 干净上下文不产生任何问题。
+        Assert.Empty(AlgorithmResultContract.EvaluateGuards(pass, new AlgorithmGuardContext()));
+    }
+
+    [Fact]
+    public void ApplyGuards_NeverLeavesPassWhenAGuardTrips()
+    {
+        var pass = new AlgorithmResult { Success = true, Found = true, Verdict = AlgorithmOutcome.Pass, Backend = "onnx" };
+
+        var empty = AlgorithmResultContract.ApplyGuards(pass, new AlgorithmGuardContext(ImageEmpty: true));
+        Assert.Equal(AlgorithmOutcome.Invalid, empty.Verdict);
+        Assert.Contains("empty-image", empty.ReasonCode);
+
+        var model = AlgorithmResultContract.ApplyGuards(pass, new AlgorithmGuardContext(ModelLoaded: false));
+        Assert.Equal(AlgorithmOutcome.Error, model.Verdict);
+
+        var stale = AlgorithmResultContract.ApplyGuards(pass, new AlgorithmGuardContext(UsedStaleResult: true));
+        Assert.Equal(AlgorithmOutcome.Invalid, stale.Verdict);
+
+        var clean = AlgorithmResultContract.ApplyGuards(pass, new AlgorithmGuardContext());
+        Assert.Equal(AlgorithmOutcome.Pass, clean.Verdict);
+    }
 }

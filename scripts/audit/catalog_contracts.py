@@ -138,6 +138,11 @@ ALLOWED_CV_NODE_EXCEPTIONS = {
     ("RecognitionNodes.cs", "RecognitionImageHelpers", "CvtColor"),
 }
 
+# 架构分离 ratchet（2026-12）：节点层直调 OpenCV 的“历史登记”上限。只允许随迁移下降，
+# 不允许新增例外——新检测/测量实现必须放进 VisionStudio.Algorithms.* 包，经统一算法接口调用。
+# 校验见 audit_opencv_node_calls：len(ALLOWED_CV_NODE_EXCEPTIONS) 超过本预算即失败。
+NODE_LAYER_CV_CALL_BUDGET = 68
+
 
 def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
     node_sources = "\n".join(
@@ -187,7 +192,13 @@ def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
     generated_catalog_types = {x.get("type") for x in generated_catalog_items}
 
     migration_source = ctx.read_safe("backend/src/VisionStudio.Engine/NodeTypeMigration.cs")
-    migrated_types = set(re.findall(r'\["([a-z][\w.]+)"\]\s*=\s*new\(', migration_source))
+    # 只有"旧名 -> 新名"的重命名才是历史别名，应从当前执行器集合中排除；
+    # 恒等迁移（如 jlvision.imageOp -> jlvision.imageOp）是活跃类型的参数/端口 schema 迁移，
+    # 仍然需要目录与执行器存在，不能当作别名略过（否则会少算 3 个真实执行器）。
+    migrated_pairs = re.findall(
+        r'\["([a-z][\w.]+)"\]\s*=\s*new\(\s*"([a-z][\w.]+)"', migration_source
+    )
+    migrated_types = {old for old, new in migrated_pairs if old != new}
     for typ in executor_types:
         if typ in migrated_types:
             continue
@@ -483,6 +494,7 @@ def audit_opencv_node_calls(ctx: AuditContext) -> None:
     # 突击登记进 baseline（等于追认）。按"文件里是否存在 IVisionNodeExecutor 实现"判定，
     # 让门禁与语义一致，并对子目录（Nodes/Matching 等）递归生效。
     node_root = ctx.root / "backend/src/VisionStudio.Engine/Nodes"
+    total_direct_calls = 0
     for source in sorted(node_root.rglob("*.cs")):
         body = source.read_text(encoding="utf-8-sig")
         scan_body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
@@ -491,6 +503,7 @@ def audit_opencv_node_calls(ctx: AuditContext) -> None:
             continue
         for match in re.finditer(r"\bCv2\.(\w+)", scan_body):
             call = match.group(1)
+            total_direct_calls += 1
             enclosing_classes = re.findall(r"\bclass\s+(\w+)", scan_body[:match.start()])
             synthetic_polygon_drawing = (
                 source.name == "OpenCvNodes.cs"
@@ -508,7 +521,23 @@ def audit_opencv_node_calls(ctx: AuditContext) -> None:
         if "OpenCvSharp.Dnn" in body:
             ctx.fail(f"OpenCV DNN dependency remains in node: {source.name}")
 
-    ctx.ok("OpenCV node direct-call guard: no non-exempt algorithm calls")
+    registered = len(ALLOWED_CV_NODE_EXCEPTIONS)
+    if registered > NODE_LAYER_CV_CALL_BUDGET:
+        ctx.fail(
+            f"Node-layer OpenCV exception allowlist grew to {registered}, above the frozen budget "
+            f"{NODE_LAYER_CV_CALL_BUDGET}. New algorithm calls must move into a VisionStudio.Algorithms.* "
+            f"package and be invoked through the unified algorithm interfaces; only removal (progressive "
+            f"separation of node layer from algorithm layer) is allowed."
+        )
+    per_file: dict[str, int] = {}
+    for name, _cls, _call in ALLOWED_CV_NODE_EXCEPTIONS:
+        per_file[name] = per_file.get(name, 0) + 1
+    top_files = sorted(per_file.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+    ctx.ok(
+        f"OpenCV node direct-call guard: no non-exempt calls; {registered}/{NODE_LAYER_CV_CALL_BUDGET} legacy "
+        f"algorithm call-sites registered across {len(per_file)} files "
+        f"(top: {', '.join(f'{name}={count}' for name, count in top_files)}); scanned {total_direct_calls} direct Cv2 calls."
+    )
     jl_project = ctx.read_safe("backend/src/VisionStudio.Algorithms.JLVision/VisionStudio.Algorithms.JLVision.csproj")
     onnx_project = ctx.read_safe("backend/src/VisionStudio.Algorithms.Onnx/VisionStudio.Algorithms.Onnx.csproj")
     ocr_project = ctx.read_safe("backend/src/VisionStudio.Algorithms.Ocr/VisionStudio.Algorithms.Ocr.csproj")

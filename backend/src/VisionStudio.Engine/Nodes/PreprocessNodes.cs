@@ -646,7 +646,7 @@ public sealed class ImageFilterNode : IVisionNodeExecutor
             throw new InvalidOperationException("image.filter kernelSize must be between 1 and 31.");
 
         var effectiveKernel = method == "bilateral"
-            ? Math.Max(1, node.GetInt("diameter", 0) == 0 ? 5 : node.GetInt("diameter", 5))
+            ? Math.Max(1, BilateralFilter.ResolveDiameter(node.GetInt("diameter", 0), node.GetDouble("sigmaSpace", 25)))
             : PreprocessImageHelpers.OddKernel(requested, method == "median" ? 3 : 1, 31);
         if (maxKernelOps > 0)
         {
