@@ -15,13 +15,15 @@ public static partial class ScratchDetection
         var area = componentPixels.Count;
         int minX = width, minY = height, maxX = 0, maxY = 0;
         var darkCount = 0; var brightCount = 0;
+        double darkScore = 0; var brightScore = 0.0;
         var saturatedHits = 0;
         foreach (var index in componentPixels)
         {
             var x = index % width; var y = index / width;
             if (x < minX) minX = x; if (x > maxX) maxX = x;
             if (y < minY) minY = y; if (y > maxY) maxY = y;
-            if (polarityMap[index] == 1) darkCount++; else if (polarityMap[index] == 2) brightCount++;
+            if (polarityMap[index] == 1) { darkCount++; darkScore += response[index]; }
+            else if (polarityMap[index] == 2) { brightCount++; brightScore += response[index]; }
             if (saturatedDilated[index]) saturatedHits++;
         }
         var bboxWidth = maxX - minX + 1;
@@ -49,7 +51,7 @@ public static partial class ScratchDetection
         if (paths.Count == 0) paths = [BuildFallbackPath(componentPixels, width)];
         var branchCount = CountSkeletonBranches(skeletonPixels, skeleton, labels, label, width, height);
 
-        var polarity = darkCount >= brightCount ? "dark" : "bright";
+        var polarity = darkScore > brightScore || darkScore == brightScore && darkCount >= brightCount ? "dark" : "bright";
         var residual = polarity == "dark" ? darkResidual : brightResidual;
         var totalLength = paths.Sum(PolylineLength);
         var measurements = new List<Measurement>();
@@ -97,7 +99,7 @@ public static partial class ScratchDetection
         int[] labels, int label, int width, int height)
     {
         if (skeletonPixels.Count < 3) return 0;
-        var branches = 0;
+        var junctions = new HashSet<int>();
         foreach (var (x, y) in skeletonPixels)
         {
             var degree = 0;
@@ -105,7 +107,33 @@ public static partial class ScratchDetection
             {
                 if (labels[neighbor.Y * width + neighbor.X] == label) degree++;
             }
-            if (degree > 2) branches++;
+            if (degree > 2) junctions.Add(y * width + x);
+        }
+        if (junctions.Count == 0) return 0;
+
+        // 骨架交叉通常占相邻的 2~4 个像素；应按交点簇计数，不能把每个 junction 像素都当成独立分支。
+        var visited = new HashSet<int>();
+        var branches = 0;
+        foreach (var start in junctions)
+        {
+            if (!visited.Add(start)) continue;
+            branches++;
+            var queue = new Queue<int>();
+            queue.Enqueue(start);
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                var cx = current % width; var cy = current / width;
+                for (var dy = -1; dy <= 1; dy++)
+                for (var dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    var nx = cx + dx; var ny = cy + dy;
+                    if ((uint)nx >= (uint)width || (uint)ny >= (uint)height) continue;
+                    var neighbor = ny * width + nx;
+                    if (junctions.Contains(neighbor) && visited.Add(neighbor)) queue.Enqueue(neighbor);
+                }
+            }
         }
         return branches;
     }

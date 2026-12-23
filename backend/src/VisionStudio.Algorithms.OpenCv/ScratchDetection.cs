@@ -87,6 +87,7 @@ public static partial class ScratchDetection
         public double WidthUncertainty { get; set; }
         public double PositionUncertainty { get; set; }
         public double ContrastUncertainty { get; set; }
+        public string RejectionReason { get; set; } = "";
         public double[] WidthProfile { get; set; } = [];
         public IReadOnlyList<Point> Centerline { get; set; } = [];
     }
@@ -94,6 +95,7 @@ public static partial class ScratchDetection
     public sealed record DetectionResult(
         IReadOnlyList<Measurement> Accepted,
         IReadOnlyList<Measurement> AllCandidates,
+        IReadOnlyList<Measurement> MeasuredCandidates,
         float[] ResponseMap,
         double MaxResponse,
         double SaturatedPixelRatio,
@@ -101,7 +103,17 @@ public static partial class ScratchDetection
         string Verdict,
         int ConnectedComponentsBeforeBridge,
         int BridgedGapCount,
-        double MaxContrast);
+        double MaxContrast,
+        byte[] BinaryMask,
+        byte[] BridgedMask,
+        int[] ComponentLabels,
+        int ComponentCountAfterBridge,
+        int WeakPixelCount,
+        int StrongPixelCount,
+        int HysteresisPixelCount,
+        int MeasuredCandidateCount,
+        int BelowMinLengthCount,
+        IReadOnlyDictionary<string, int> RejectionCounts);
 
     public static DetectionResult Detect(
         byte[] pixels, int width, int height, Options options,
@@ -176,12 +188,25 @@ public static partial class ScratchDetection
         var weakThreshold = options.Hysteresis ? Math.Min(options.LowThreshold, options.HighThreshold) : strongThreshold;
         var weakMask = new byte[length];
         var strongMask = new byte[length];
+        var weakPixelCount = 0;
+        var strongPixelCount = 0;
         for (var i = 0; i < length; i++)
         {
-            if (combinedResponse[i] >= weakThreshold) weakMask[i] = 255;
-            if (combinedResponse[i] >= strongThreshold) strongMask[i] = 255;
+            if (combinedResponse[i] >= weakThreshold)
+            {
+                weakMask[i] = 255;
+                weakPixelCount++;
+            }
+            if (combinedResponse[i] >= strongThreshold)
+            {
+                strongMask[i] = 255;
+                strongPixelCount++;
+            }
         }
         var hysteresisMask = HysteresisFilter(weakMask, strongMask, width, height, cancellationToken);
+        var hysteresisPixelCount = 0;
+        for (var i = 0; i < length; i++)
+            if (hysteresisMask[i] != 0) hysteresisPixelCount++;
         var componentsBefore = CountComponents(hysteresisMask, width, height);
         var (mask, skeleton, gapCount) = BridgeGaps(hysteresisMask, width, height, options, cancellationToken);
 
@@ -204,7 +229,29 @@ public static partial class ScratchDetection
         }
         foreach (var candidate in candidates) Finalize(candidate, options);
 
+        var measuredCandidateCount = candidates.Count;
+        var belowMinLengthCount = candidates.Count(item => item.Length < options.MinLength);
+        foreach (var candidate in candidates)
+            if (candidate.Length < options.MinLength)
+                candidate.RejectionReason = "belowMinLength";
         var allCandidates = candidates.Where(item => item.Length >= options.MinLength).ToList();
+        var rejectionCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (belowMinLengthCount > 0)
+            rejectionCounts["belowMinLength"] = belowMinLengthCount;
+        foreach (var candidate in allCandidates)
+        {
+            var acceptedByRule = !options.SuppressNonScratch ||
+                candidate.Classification == "scratch" ||
+                candidate.Classification == "unknown" && candidate.Confidence >= options.MinConfidence;
+            if (acceptedByRule)
+            {
+                candidate.RejectionReason = "accepted";
+                continue;
+            }
+            var reason = "classification:" + candidate.Classification;
+            candidate.RejectionReason = reason;
+            rejectionCounts[reason] = rejectionCounts.GetValueOrDefault(reason) + 1;
+        }
         IEnumerable<Measurement> acceptedQuery = allCandidates;
         if (options.SuppressNonScratch)
             acceptedQuery = acceptedQuery.Where(item => item.Classification == "scratch" ||
@@ -221,8 +268,28 @@ public static partial class ScratchDetection
 
         var verdict = accepted.Any(item => item.Status == "fail") ? "fail"
             : accepted.Any(item => item.Status == "uncertain") ? "uncertain" : "pass";
-        return new DetectionResult(accepted, allCandidates, combinedResponse, maxResponse,
-            saturatedRatio, saturatedCount, verdict, componentsBefore, gapCount, maxContrast);
+        return new DetectionResult(
+            accepted,
+            allCandidates,
+            candidates,
+            combinedResponse,
+            maxResponse,
+            saturatedRatio,
+            saturatedCount,
+            verdict,
+            componentsBefore,
+            gapCount,
+            maxContrast,
+            hysteresisMask,
+            mask,
+            labels,
+            componentCount,
+            weakPixelCount,
+            strongPixelCount,
+            hysteresisPixelCount,
+            measuredCandidateCount,
+            belowMinLengthCount,
+            rejectionCounts);
     }
 
     private static void Validate(Options options)

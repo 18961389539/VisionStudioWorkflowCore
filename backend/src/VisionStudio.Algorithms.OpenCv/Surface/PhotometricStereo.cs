@@ -21,7 +21,10 @@ public sealed record PhotometricStereoResult(
     Mat ValidMask,
     Mat ConfidenceMap,
     double ConditionNumber,
-    double ValidRatio) : IDisposable
+    double ValidRatio,
+    int EffectiveBitDepth,
+    double EffectiveMaxValue,
+    bool HighBitAligned) : IDisposable
 {
     private int _ownedMask = 0x7F;
     private bool _disposed;
@@ -91,7 +94,8 @@ public static class PhotometricStereo
         double maxConditionNumber = 50.0,
         CancellationToken cancellationToken = default,
         int bitDepth = 0,
-        bool enableRobustRefinement = true)
+        bool enableRobustRefinement = true,
+        bool highBitAligned = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -143,7 +147,8 @@ public static class PhotometricStereo
                 throw new ArgumentException("roiMask size must match frames.");
         }
 
-        var (effSat, effShadow) = ResolveDynamicThresholds(orderedMats, saturationThreshold, shadowThreshold, bitDepth);
+        var (effSat, effShadow, effectiveBitDepth, effectiveMaxValue) =
+            ResolveDynamicThresholds(orderedMats, saturationThreshold, shadowThreshold, bitDepth, highBitAligned);
 
         var fFrames = new List<Mat>(kCount);
         Mat? darkF32 = null;
@@ -276,7 +281,9 @@ public static class PhotometricStereo
                 });
 
             var validRatio = totalRoiCount > 0 ? (double)totalValidCount / totalRoiCount : 0.0;
-            var result = new PhotometricStereoResult(nxMat, nyMat, nzMat, albedoMat, resMat, validMask, confMat, cond, validRatio);
+            var result = new PhotometricStereoResult(
+                nxMat, nyMat, nzMat, albedoMat, resMat, validMask, confMat, cond, validRatio,
+                effectiveBitDepth, effectiveMaxValue, highBitAligned);
             success = true;
             return result;
         }
@@ -306,11 +313,12 @@ public static class PhotometricStereo
         public long ValidCount;
     }
 
-    private static (double Saturation, double Shadow) ResolveDynamicThresholds(
+    private static (double Saturation, double Shadow, int EffectiveBitDepth, double EffectiveMaxValue) ResolveDynamicThresholds(
         List<Mat> orderedMats,
         double saturationThreshold,
         double shadowThreshold,
-        int bitDepth)
+        int bitDepth,
+        bool highBitAligned)
     {
         var maxDepth = orderedMats[0].Depth();
         for (var i = 1; i < orderedMats.Count; i++)
@@ -320,23 +328,23 @@ public static class PhotometricStereo
         }
 
         double maxScale;
+        int effectiveBitDepth;
         if (bitDepth > 0)
         {
-            maxScale = (1 << bitDepth) - 1;
+            effectiveBitDepth = bitDepth;
+            maxScale = highBitAligned && bitDepth < 16 ? 65535.0 : (1 << bitDepth) - 1;
         }
         else if (maxDepth == MatType.CV_8U)
         {
             maxScale = 255.0;
+            effectiveBitDepth = 8;
         }
         else if (maxDepth == MatType.CV_16U)
         {
-            var globalMax = 0.0;
-            foreach (var m in orderedMats)
-            {
-                Cv2.MinMaxLoc(m, out double _, out double mMax);
-                if (mMax > globalMax) globalMax = mMax;
-            }
-            maxScale = globalMax <= 1023.0 ? 1023.0 : (globalMax <= 4095.0 ? 4095.0 : 65535.0);
+            // Without camera/metadata, a 16-bit container has no brightness-dependent effective depth.
+            // Inferring 10/12/16 bit from the current maximum makes thresholds jump at code-value boundaries.
+            effectiveBitDepth = 16;
+            maxScale = 65535.0;
         }
         else if (maxDepth == MatType.CV_32F || maxDepth == MatType.CV_64F)
         {
@@ -347,10 +355,12 @@ public static class PhotometricStereo
                 if (mMax > globalMax) globalMax = mMax;
             }
             maxScale = globalMax <= 1.05 ? 1.0 : (globalMax <= 255.0 ? 255.0 : (globalMax <= 1023.0 ? 1023.0 : (globalMax <= 4095.0 ? 4095.0 : 65535.0)));
+            effectiveBitDepth = maxScale <= 1.05 ? 0 : maxScale <= 255.0 ? 8 : maxScale <= 1023.0 ? 10 : maxScale <= 4095.0 ? 12 : 16;
         }
         else
         {
             maxScale = 255.0;
+            effectiveBitDepth = 8;
         }
 
         double effSat;
@@ -371,7 +381,7 @@ public static class PhotometricStereo
             effShadow = shadowThreshold;
         }
 
-        return (effSat, effShadow);
+        return (effSat, effShadow, effectiveBitDepth, maxScale);
     }
 
     [SkipLocalsInit]
@@ -415,10 +425,12 @@ public static class PhotometricStereo
         var shadowF = (float)shadowThresh;
         var maxResF = (float)maxResidual;
         var invMaxResF = (float)(1.0 / maxResidual);
+        var outlierRelThreshold = (float)ResolveOutlierTriggerThreshold(maxResidual);
         var vSat = new Vector<float>(satF);
         var vShadow = new Vector<float>(shadowF);
         var vMaxRes = new Vector<float>(maxResF);
         var vInvMaxRes = new Vector<float>(invMaxResF);
+        var vOutlierRel = new Vector<float>(outlierRelThreshold);
         var vMinAlb = new Vector<float>(1e-6f);
         var vEps = new Vector<float>(1e-9f);
         var vOne = Vector<float>.One;
@@ -508,7 +520,9 @@ public static class PhotometricStereo
 
                     var relRes = Vector.SquareRoot(errSq / Vector.Max(vEps, iSq));
                     var resOk = Vector.LessThanOrEqual(relRes, vMaxRes);
-                    if (!Vector.EqualsAll(resOk, Vector<int>.AllBitsSet))
+                    var robustCheckRequired = enableRobustRefinement &&
+                        !Vector.EqualsAll(Vector.LessThanOrEqual(relRes, vOutlierRel), Vector<int>.AllBitsSet);
+                    if (!Vector.EqualsAll(resOk, Vector<int>.AllBitsSet) || robustCheckRequired)
                     {
                         ProcessScalarSpan(
                             x, x + vecWidth, kCount, frameRowPtrs, roiPtr,
@@ -614,25 +628,12 @@ public static class PhotometricStereo
                 if (!double.IsFinite(alb) || alb < 1e-6) continue;
                 solved = true;
 
-                if (enableRobustRefinement && relRes > maxResidual && nValid > minValidDirections)
+                if (enableRobustRefinement && nValid > minValidDirections)
                 {
-                    var curMask = mask;
-                    var curValid = nValid;
-                    while (relRes > maxResidual && curValid > minValidDirections)
-                    {
-                        var worstK = FindWorstOutlierLight(curMask, kCount, normLights, obsI, gx, gy, gz);
-                        if (worstK < 0) break;
-                        var nextMask = curMask & ~(1UL << worstK);
-                        var nextModel = GetOrBuildSubsetModel(nextMask, normLights, maxConditionNumber, localCache, sharedCache);
-                        if (!nextModel.IsValid || nextModel.PseudoInvD is null) break;
-
-                        EvaluateSubset(nextMask, kCount, nextModel.PseudoInvD, normLights, obsI, out var ngx, out var ngy, out var ngz, out var nalb, out var nRelRes);
-                        if (!double.IsFinite(nalb) || nalb < 1e-6) break;
-
-                        curMask = nextMask;
-                        curValid--;
-                        gx = ngx; gy = ngy; gz = ngz; alb = nalb; relRes = nRelRes;
-                    }
+                    TryRefineOutlierSubsets(
+                        mask, nValid, kCount, normLights, obsI, maxResidual, minValidDirections,
+                        maxConditionNumber, localCache, sharedCache,
+                        ref gx, ref gy, ref gz, ref alb, ref relRes);
 
                     if (relRes > maxResidual && nValid >= 4)
                     {
@@ -805,33 +806,223 @@ public static class PhotometricStereo
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static unsafe int FindWorstOutlierLight(
+    private static double ResolveOutlierTriggerThreshold(double maxResidual)
+        => Math.Clamp(maxResidual * 0.2, 0.02, 0.05);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe void TryRefineOutlierSubsets(
         ulong mask,
+        int nValid,
         int kCount,
         LightVec[] lights,
         double* obsI,
-        double gx,
-        double gy,
-        double gz)
+        double maxResidual,
+        int minValidDirections,
+        double maxConditionNumber,
+        Dictionary<ulong, LightSubsetModel> localCache,
+        ConcurrentDictionary<ulong, LightSubsetModel> sharedCache,
+        ref double gx,
+        ref double gy,
+        ref double gz,
+        ref double alb,
+        ref double relRes)
     {
-        var worstK = -1;
-        var worstScore = -1.0;
-        var m = mask;
-        while (m != 0)
+        var outlierThreshold = ResolveOutlierTriggerThreshold(maxResidual);
+        if (relRes <= outlierThreshold) return;
+
+        var minSubsetSupport = Math.Max(minValidDirections, (int)Math.Ceiling(nValid * 2.0 / 3.0));
+        var maxRemovals = Math.Min(2, nValid - minSubsetSupport);
+        if (maxRemovals <= 0) return;
+
+        ulong suspectMask = 0;
+        var scan = mask;
+        while (scan != 0)
         {
-            var k = BitOperations.TrailingZeroCount(m);
-            m &= m - 1;
+            var k = BitOperations.TrailingZeroCount(scan);
+            scan &= scan - 1;
             if (k >= kCount) break;
-            var l = lights[k];
-            var diff = obsI[k] - (l.X * gx + l.Y * gy + l.Z * gz);
-            var score = diff > 0 ? diff * 1.5 : -diff;
-            if (score > worstScore)
+
+            var light = lights[k];
+            var diff = obsI[k] - (light.X * gx + light.Y * gy + light.Z * gz);
+            var lightRel = Math.Abs(diff) / Math.Max(1e-6, Math.Abs(obsI[k]));
+            if (lightRel > outlierThreshold) suspectMask |= 1UL << k;
+        }
+        if (suspectMask == 0) return;
+
+        var singleValid = false;
+        var singleInliers = 0;
+        var singleGx = gx;
+        var singleGy = gy;
+        var singleGz = gz;
+        var singleAlb = alb;
+        var singleRelRes = relRes;
+        if (nValid - 1 >= minSubsetSupport)
+        {
+            var candidates = suspectMask;
+            while (candidates != 0)
             {
-                worstScore = score;
-                worstK = k;
+                var k = BitOperations.TrailingZeroCount(candidates);
+                candidates &= candidates - 1;
+                if (k >= kCount) break;
+
+                var candidateMask = mask & ~(1UL << k);
+                if (!TryEvaluateCandidate(
+                    candidateMask, mask, kCount, lights, obsI, outlierThreshold, maxConditionNumber, localCache, sharedCache,
+                    out var candidateGx, out var candidateGy, out var candidateGz,
+                    out var candidateAlb, out var candidateRelRes, out var candidateInliers))
+                    continue;
+
+                if (!singleValid || candidateRelRes < singleRelRes)
+                {
+                    singleValid = true;
+                    singleInliers = candidateInliers;
+                    singleGx = candidateGx;
+                    singleGy = candidateGy;
+                    singleGz = candidateGz;
+                    singleAlb = candidateAlb;
+                    singleRelRes = candidateRelRes;
+                }
             }
         }
-        return worstK;
+
+        var requiredGain = Math.Max(0.01, relRes * 0.25);
+        var acceptanceThreshold = Math.Max(0.01, outlierThreshold * 0.5);
+        var singleSufficient = singleValid &&
+            singleRelRes <= acceptanceThreshold &&
+            relRes - singleRelRes >= requiredGain;
+        if (singleSufficient)
+        {
+            gx = singleGx;
+            gy = singleGy;
+            gz = singleGz;
+            alb = singleAlb;
+            relRes = singleRelRes;
+            return;
+        }
+
+        var accepted = false;
+        var acceptedGx = singleGx;
+        var acceptedGy = singleGy;
+        var acceptedGz = singleGz;
+        var acceptedAlb = singleAlb;
+        var acceptedRelRes = singleValid ? singleRelRes : relRes;
+
+        if (maxRemovals >= 2 && nValid - 2 >= minSubsetSupport)
+        {
+            var pairValid = false;
+            var pairInliers = -1;
+            var pairAlb = double.PositiveInfinity;
+            var pairGx = 0.0;
+            var pairGy = 0.0;
+            var pairGz = 0.0;
+            var pairRelRes = double.PositiveInfinity;
+
+            var first = mask;
+            while (first != 0)
+            {
+                var a = BitOperations.TrailingZeroCount(first);
+                first &= first - 1;
+                var second = first;
+                while (second != 0)
+                {
+                    var b = BitOperations.TrailingZeroCount(second);
+                    second &= second - 1;
+                    var candidateMask = mask & ~((1UL << a) | (1UL << b));
+                    if (!TryEvaluateCandidate(
+                        candidateMask, mask, kCount, lights, obsI, outlierThreshold, maxConditionNumber, localCache, sharedCache,
+                        out var candidateGx, out var candidateGy, out var candidateGz,
+                        out var candidateAlb, out var candidateRelRes, out var candidateInliers))
+                        continue;
+                    if (candidateRelRes > acceptanceThreshold) continue;
+
+                    if (!pairValid ||
+                        candidateInliers > pairInliers ||
+                        candidateInliers == pairInliers && candidateAlb < pairAlb)
+                    {
+                        pairValid = true;
+                        pairInliers = candidateInliers;
+                        pairAlb = candidateAlb;
+                        pairGx = candidateGx;
+                        pairGy = candidateGy;
+                        pairGz = candidateGz;
+                        pairRelRes = candidateRelRes;
+                    }
+                }
+            }
+
+            var pairBeatsSingle = !singleValid ||
+                pairInliers > singleInliers ||
+                pairInliers == singleInliers && pairAlb < singleAlb;
+            if (pairValid && pairBeatsSingle && relRes - pairRelRes >= requiredGain)
+            {
+                accepted = true;
+                acceptedGx = pairGx;
+                acceptedGy = pairGy;
+                acceptedGz = pairGz;
+                acceptedAlb = pairAlb;
+                acceptedRelRes = pairRelRes;
+            }
+        }
+
+        if (!accepted)
+        {
+            accepted = singleValid;
+            acceptedGx = singleGx;
+            acceptedGy = singleGy;
+            acceptedGz = singleGz;
+            acceptedAlb = singleAlb;
+            acceptedRelRes = singleRelRes;
+        }
+
+        if (!accepted || relRes - acceptedRelRes < requiredGain) return;
+
+        gx = acceptedGx;
+        gy = acceptedGy;
+        gz = acceptedGz;
+        alb = acceptedAlb;
+        relRes = acceptedRelRes;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe bool TryEvaluateCandidate(
+        ulong candidateMask,
+        ulong validMask,
+        int kCount,
+        LightVec[] lights,
+        double* obsI,
+        double consensusThreshold,
+        double maxConditionNumber,
+        Dictionary<ulong, LightSubsetModel> localCache,
+        ConcurrentDictionary<ulong, LightSubsetModel> sharedCache,
+        out double gx,
+        out double gy,
+        out double gz,
+        out double alb,
+        out double relRes,
+        out int inlierCount)
+    {
+        gx = gy = gz = alb = relRes = 0;
+        inlierCount = 0;
+        var model = GetOrBuildSubsetModel(
+            candidateMask, lights, maxConditionNumber, localCache, sharedCache);
+        if (!model.IsValid || model.PseudoInvD is null) return false;
+
+        EvaluateSubset(
+            candidateMask, kCount, model.PseudoInvD, lights, obsI,
+            out gx, out gy, out gz, out alb, out relRes);
+        if (!double.IsFinite(alb) || alb < 1e-6 || !double.IsFinite(relRes)) return false;
+
+        var scan = validMask;
+        while (scan != 0)
+        {
+            var k = BitOperations.TrailingZeroCount(scan);
+            scan &= scan - 1;
+            var light = lights[k];
+            var predicted = light.X * gx + light.Y * gy + light.Z * gz;
+            var lightRel = Math.Abs(obsI[k] - predicted) / Math.Max(1e-6, Math.Abs(obsI[k]));
+            if (lightRel <= consensusThreshold) inlierCount++;
+        }
+        return true;
     }
 
     private static unsafe bool TrySolveUnweightedStack(

@@ -275,6 +275,27 @@ internal sealed partial class InspectionRun
             responseMat.SetArray(result.ResponseMap.Select(value => (byte)Math.Round(value)).ToArray());
             output["responseImage"] = VisionValue.Image(VisionImage.Own(responseMat.Clone()));
         }
+        using (var binaryMat = new Mat(height, width, MatType.CV_8UC1))
+        {
+            binaryMat.SetArray(result.BinaryMask);
+            output["binaryImage"] = VisionValue.Image(VisionImage.Own(binaryMat.Clone()));
+        }
+        using (var bridgedMat = new Mat(height, width, MatType.CV_8UC1))
+        {
+            bridgedMat.SetArray(result.BridgedMask);
+            output["bridgedBinaryImage"] = VisionValue.Image(VisionImage.Own(bridgedMat.Clone()));
+        }
+        var componentPixels = new byte[result.ComponentLabels.Length];
+        for (var i = 0; i < result.ComponentLabels.Length; i++)
+        {
+            var label = result.ComponentLabels[i];
+            componentPixels[i] = label > 0 ? (byte)((label * 47) % 251 + 1) : (byte)0;
+        }
+        using (var componentMat = new Mat(height, width, MatType.CV_8UC1))
+        {
+            componentMat.SetArray(componentPixels);
+            output["componentImage"] = VisionValue.Image(VisionImage.Own(componentMat.Clone()));
+        }
 
         // 叠加图：原图 + 严重度颜色中心线 + 编号 + 方向箭头。
         using var overlay = BuildScratchOverlay(gray, accepted);
@@ -322,6 +343,18 @@ internal sealed partial class InspectionRun
             .OrderByDescending(item => item.Length)
             .Take(200)
             .Select(ToScratchJson));
+        var componentSizes = new Dictionary<int, int>();
+        foreach (var label in result.ComponentLabels)
+        {
+            if (label <= 0) continue;
+            componentSizes[label] = componentSizes.GetValueOrDefault(label) + 1;
+        }
+        var topComponents = componentSizes
+            .OrderByDescending(pair => pair.Value)
+            .ThenBy(pair => pair.Key)
+            .Take(20)
+            .Select(pair => new { label = pair.Key, area = pair.Value })
+            .ToList();
         var evidenceJson = JsonSerializer.Serialize(new
         {
             algorithmVersion = "scratch-multiscale-v2",
@@ -333,7 +366,25 @@ internal sealed partial class InspectionRun
             saturatedPixelCount = result.SaturatedPixelCount,
             saturatedPixelRatio = Math.Round(result.SaturatedPixelRatio, 6),
             connectedComponentsBeforeBridge = result.ConnectedComponentsBeforeBridge,
+            connectedComponentsAfterBridge = result.ComponentCountAfterBridge,
             bridgedGapCount = result.BridgedGapCount,
+            stageCounts = new
+            {
+                weakPixels = result.WeakPixelCount,
+                strongPixels = result.StrongPixelCount,
+                hysteresisPixels = result.HysteresisPixelCount,
+                measuredCandidates = result.MeasuredCandidateCount,
+                belowMinLength = result.BelowMinLengthCount,
+                candidates = result.AllCandidates.Count,
+                accepted = accepted.Count
+            },
+            rejectionCounts = result.RejectionCounts,
+            topComponents,
+            centerlineLengths = result.MeasuredCandidates
+                .OrderByDescending(item => item.Length)
+                .Take(20)
+                .Select(item => Math.Round(item.Length, 3))
+                .ToList(),
             classificationCounts,
             maxResponse = Math.Round(result.MaxResponse, 4),
             verdict = result.Verdict
@@ -375,6 +426,8 @@ internal sealed partial class InspectionRun
         summaryExtra["classificationCounts"] = classificationCounts;
         summaryExtra["saturatedPixelRatio"] = Math.Round(result.SaturatedPixelRatio, 6);
         summaryExtra["bridgedGapCount"] = result.BridgedGapCount;
+        summaryExtra["connectedComponentsAfterBridge"] = result.ComponentCountAfterBridge;
+        summaryExtra["rejectionCounts"] = result.RejectionCounts;
         summaryExtra["enhanceMethod"] = options.EnhanceMethod;
         summaryExtra["polarity"] = options.Polarity;
         summaryExtra["orientationMode"] = options.OrientationMode;
@@ -512,6 +565,7 @@ internal sealed partial class InspectionRun
             contrast = Math.Round(item.Contrast, 3),
             continuity = Math.Round(item.Continuity, 4),
             branchCount = item.BranchCount,
+            rejectionReason = item.RejectionReason,
             stepEdgeRatio = Math.Round(item.StepEdgeRatio, 4),
             scratchScore = Math.Round(item.ScratchScore, 4),
             severity = item.Severity,

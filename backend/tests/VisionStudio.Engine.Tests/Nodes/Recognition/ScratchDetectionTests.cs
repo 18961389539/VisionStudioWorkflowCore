@@ -34,6 +34,17 @@ public sealed class ScratchDetectionTests : IDisposable
     private static List<JsonElement> Candidates(NodeExecutorResult result)
         => JsonDocument.Parse(result.Outputs["candidates"].Require<string>("candidates")).RootElement.EnumerateArray().Select(e => e.Clone()).ToList();
 
+    private static string RepositoryRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "backend", "VisionStudio.slnx"))) return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("Could not locate repository root.");
+    }
+
     [Fact]
     public async Task HorizontalDarkScratchIsMeasuredAndClassified()
     {
@@ -58,6 +69,82 @@ public sealed class ScratchDetectionTests : IDisposable
         Assert.True(item.TryGetProperty("area", out _));
         Assert.True(item.TryGetProperty("uncertainty", out var uncertainty));
         Assert.True(uncertainty.TryGetProperty("confidenceInterval", out _));
+    }
+
+    [Fact]
+    public async Task ShortBoundaryScratchNearMinLength_IsFoundWithoutRelaxingThresholds()
+    {
+        var imagePath = Path.Combine(RepositoryRoot(), "datasets", "scratch", "v1", "images", "scratch-boundary-short.png");
+        using var mat = Cv2.ImRead(imagePath, ImreadModes.Grayscale);
+        using var image = VisionImage.Own(mat.Clone());
+        var result = await Run(image, """{"low":4,"high":10,"minLength":20,"minCount":1,"light":false}""");
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"),
+            $"candidates={result.Outputs["candidates"].Require<string>("candidates")} evidence={result.Outputs["evidence"].Require<string>("evidence")}");
+        Assert.True(result.Outputs["count"].Require<long>("count") >= 1);
+    }
+
+    [Fact]
+    public async Task MinLengthBoundary_AcceptsAtThresholdAndRejectsOnePixelAboveWithStageEvidence()
+    {
+        using var image = Canvas();
+        Line(image, new Point(10, 48), new Point(70, 48), 100, 3);
+        var probe = await Run(image, JsonSerializer.Serialize(new { minLength = 1.0, polarity = "dark" }));
+        var measured = Scratches(probe)[0].GetProperty("length").GetDouble();
+        var threshold = (int)Math.Floor(measured);
+
+        var below = await Run(image, JsonSerializer.Serialize(new { minLength = threshold - 1.0, polarity = "dark" }));
+        var at = await Run(image, JsonSerializer.Serialize(new { minLength = (double)threshold, polarity = "dark" }));
+        var above = await Run(image, JsonSerializer.Serialize(new { minLength = threshold + 1.0, polarity = "dark" }));
+
+        Assert.True(below.Outputs["found"].Require<bool>("found"), $"measured={measured} threshold={threshold}");
+        Assert.True(at.Outputs["found"].Require<bool>("found"), $"measured={measured} threshold={threshold}");
+        Assert.False(above.Outputs["found"].Require<bool>("found"), $"measured={measured} threshold={threshold}");
+
+        using var evidence = JsonDocument.Parse(above.Outputs["evidence"].Require<string>("evidence"));
+        var stageCounts = evidence.RootElement.GetProperty("stageCounts");
+        Assert.True(stageCounts.GetProperty("belowMinLength").GetInt32() >= 1, evidence.RootElement.ToString());
+        Assert.True(evidence.RootElement.GetProperty("rejectionCounts").GetProperty("belowMinLength").GetInt32() >= 1);
+        Assert.True(evidence.RootElement.GetProperty("centerlineLengths").GetArrayLength() >= 1);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(45)]
+    [InlineData(90)]
+    [InlineData(135)]
+    public async Task ShortScratchesInMultipleDirections_AreDetectedAtMinLength(int angleDeg)
+    {
+        using var image = Canvas();
+        var radians = angleDeg * Math.PI / 180.0;
+        var dx = (int)Math.Round(20 * Math.Cos(radians));
+        var dy = (int)Math.Round(20 * Math.Sin(radians));
+        Line(image, new Point(48 - dx, 48 - dy), new Point(48 + dx, 48 + dy), 100, 3);
+        var result = await Run(image, """{"minLength":20,"polarity":"dark","low":2,"high":5}""");
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"),
+            $"angle={angleDeg} candidates={result.Outputs["candidates"].Require<string>("candidates")}");
+        var scratches = Scratches(result);
+        Assert.NotEmpty(scratches);
+        Assert.All(scratches, item => Assert.True(item.GetProperty("length").GetDouble() >= 20.0));
+    }
+
+    [Fact]
+    public async Task ShortScratchNearBorder_IsDetectedWhileTouchingBorderRemainsEdgeArtifact()
+    {
+        using var image = Canvas();
+        Line(image, new Point(8, 28), new Point(8, 68), 100, 3);
+        var result = await Run(image, """{"minLength":20,"polarity":"dark","low":2,"high":5}""");
+
+        Assert.True(result.Outputs["found"].Require<bool>("found"),
+            $"candidates={result.Outputs["candidates"].Require<string>("candidates")} evidence={result.Outputs["evidence"].Require<string>("evidence")}");
+        Assert.Equal("scratch", Scratches(result)[0].GetProperty("classification").GetString());
+
+        using var edgeImage = Canvas();
+        Line(edgeImage, new Point(2, 28), new Point(2, 68), 100, 3);
+        var edge = await Run(edgeImage, """{"minLength":20,"polarity":"dark","low":2,"high":5}""");
+        Assert.False(edge.Outputs["found"].Require<bool>("found"));
+        Assert.Contains(Candidates(edge), item => item.GetProperty("classification").GetString() == "edgeArtifact");
     }
 
     [Theory]
@@ -318,11 +405,21 @@ public sealed class ScratchDetectionTests : IDisposable
         var result = await Run(image, """{"minLength":10,"polarity":"dark"}""");
         Assert.Equal(96, result.Outputs["image"].Require<VisionImage>("image").Width);
         Assert.False(result.Outputs["responseImage"].Require<VisionImage>("responseImage").Mat.Empty());
+        Assert.False(result.Outputs["binaryImage"].Require<VisionImage>("binaryImage").Mat.Empty());
+        Assert.False(result.Outputs["bridgedBinaryImage"].Require<VisionImage>("bridgedBinaryImage").Mat.Empty());
+        Assert.False(result.Outputs["componentImage"].Require<VisionImage>("componentImage").Mat.Empty());
         Assert.False(result.Outputs["overlay"].Require<VisionImage>("overlay").Mat.Empty());
         using var evidence = JsonDocument.Parse(result.Outputs["evidence"].Require<string>("evidence"));
         Assert.Equal("scratch-multiscale-v2", evidence.RootElement.GetProperty("algorithmVersion").GetString());
         Assert.Equal("dark", evidence.RootElement.GetProperty("polarity").GetString());
         Assert.Equal(96, evidence.RootElement.GetProperty("width").GetInt32());
+        Assert.True(evidence.RootElement.GetProperty("connectedComponentsAfterBridge").GetInt32() >= 1);
+        Assert.True(evidence.RootElement.GetProperty("stageCounts").GetProperty("measuredCandidates").GetInt32() >= 1);
+        Assert.True(evidence.RootElement.GetProperty("topComponents").GetArrayLength() >= 1);
+        Assert.True(evidence.RootElement.GetProperty("centerlineLengths").GetArrayLength() >= 1);
+        Assert.True(evidence.RootElement.TryGetProperty("rejectionCounts", out var rejectionCounts));
+        Assert.Equal(JsonValueKind.Object, rejectionCounts.ValueKind);
+        Assert.Equal("accepted", Candidates(result)[0].GetProperty("rejectionReason").GetString());
     }
 
     [Fact]

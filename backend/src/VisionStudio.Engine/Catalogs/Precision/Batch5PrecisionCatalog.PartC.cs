@@ -340,7 +340,13 @@ public static partial class Batch5PrecisionCatalog
                 new("maxResidual", "Max Normalized Residual", "number", 0.20, 0.01, 2.0, 0.01, Group: "Quality", Description: "Max Normalized Residual (maxResidual) parameter."),
                 new("minValidDirections", "Min Valid Light Directions", "number", 3, 3, 16, 1, Group: "Quality", Description: "Min Valid Light Directions (minValidDirections) parameter.") { Integer = true },
                 new("maxConditionNumber", "Max Light Matrix Condition Number", "number", 50.0, 1.0, 1000.0, 1.0, Group: "Calibration", Description: "Max Light Matrix Condition Number (maxConditionNumber) parameter."),
-                new("bitDepth", "Bit Depth", "number", 0, 0, 16, 1, Group: "Quality", Description: "Input bit depth override (0 = auto from frame set).") { Integer = true }
+                new("bitDepth", "Bit Depth", "number", 0, 0, 16, 1, Group: "Quality", Description: "Input bit depth override (0 = auto from frame set).") { Integer = true },
+                new("uint16Alignment", "UInt16 Alignment", "select", "auto", Group: "Quality", Options:
+                [
+                    new("Auto (metadata first)", "auto"),
+                    new("Low / LSB aligned", "low"),
+                    new("High / MSB aligned", "high")
+                ], Description: "Alignment of 10/12-bit camera data stored in a 16-bit container. Auto prefers frame/image metadata and falls back to low alignment.")
             ],
             "Photometric stereo surface normal and albedo reconstruction from calibrated multi-light FrameSet with dark-field subtraction, light matrix rank/condition check, and shadow/saturation masking.",
             "builtin",
