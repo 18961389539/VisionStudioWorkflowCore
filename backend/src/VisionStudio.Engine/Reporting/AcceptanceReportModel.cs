@@ -1,3 +1,6 @@
+using System.Globalization;
+using VisionStudio.Abstractions;
+
 namespace VisionStudio.Engine.Reporting;
 
 public sealed record AcceptanceProjectInfo(
@@ -58,15 +61,17 @@ public sealed record AcceptanceDefectCategoryStat(
     string Category,
     int SampleCount,
     int OkCount,
-    int NgCount);
+    int NgCount,
+    int UnlabeledCount = 0);
 
 public sealed record AcceptanceQualityRates(
     int TotalValidated,
     int FalsePositiveCount,
-    double FalsePositiveRate,
+    double? FalsePositiveRate,
     int FalseNegativeCount,
-    double FalseNegativeRate,
-    double DetectionAccuracy);
+    double? FalseNegativeRate,
+    double? DetectionAccuracy,
+    QualityConfusionMatrix? ConfusionMatrix = null);
 
 public sealed record AcceptanceRepeatabilityInfo(
     string? StudyId,
@@ -76,7 +81,13 @@ public sealed record AcceptanceRepeatabilityInfo(
     double? StandardDeviation,
     double? Cpk,
     string QualityGrade,
-    string AccuracyClaim);
+    string AccuracyClaim,
+    string? Status = null,
+    string? ReasonCode = null,
+    bool Required = false,
+    bool Matched = false,
+    bool Valid = false,
+    string? Issue = null);
 
 public sealed record AcceptanceTaktStats(
     int SampleCount,
@@ -92,7 +103,7 @@ public sealed record AcceptanceStabilityInfo(
     int TotalRuns,
     int SuccessRuns,
     int FaultedRuns,
-    double UptimePercent,
+    double? UptimePercent,
     int LongestSuccessStreak,
     long DroppedFrames);
 
@@ -112,6 +123,25 @@ public sealed record AcceptanceSignOff(
     string SupplierRepresentative,
     string AcceptanceDate);
 
+/// <summary>验收报告证据绑定与拦截结果；任何 blocker 都会把正式结论降为 FAIL。</summary>
+public sealed record AcceptanceEvidenceBinding(
+    string StationId,
+    string? TraceSource,
+    int TraceCount,
+    string? JobId,
+    int? RecipeVersion,
+    string? WorkflowHash,
+    string? DependencyManifestHash,
+    string? DatasetId,
+    string? ValidationRunId,
+    DateTimeOffset? From,
+    DateTimeOffset? To,
+    string? MetrologyStudyId,
+    bool MetrologyRequired,
+    bool MetrologyMatched,
+    IReadOnlyList<string> Issues,
+    IReadOnlyList<string> Blockers);
+
 public sealed record AcceptanceReport(
     AcceptanceProjectInfo Project,
     AcceptanceHardwareConfig Hardware,
@@ -123,18 +153,39 @@ public sealed record AcceptanceReport(
     AcceptanceTaktStats Takt,
     AcceptanceStabilityInfo Stability,
     IReadOnlyList<AcceptanceFailureSample> FailureSamples,
-    AcceptanceSignOff SignOff);
+    AcceptanceSignOff SignOff,
+    AcceptanceEvidenceBinding? Evidence = null);
+
+public static class AcceptanceReportFormat
+{
+    public const string NoSample = "无样本";
+
+    public static string Percent(double? value, string empty = NoSample)
+        => value is { } rate
+            ? rate.ToString("P2", CultureInfo.InvariantCulture)
+            : empty;
+
+    public static string PercentValue(double? value, string empty = NoSample)
+        => value is { } rate
+            ? $"{(rate * 100).ToString("F2", CultureInfo.InvariantCulture)}%"
+            : empty;
+
+    public static string Number(double? value, string format = "F2", string empty = "-")
+        => value is { } number
+            ? number.ToString(format, CultureInfo.InvariantCulture)
+            : empty;
+}
 
 public static class AcceptanceReportBuilder
 {
     public static AcceptanceTaktStats ComputeTaktPercentiles(IReadOnlyList<double> durationsMs, double targetTaktMs)
     {
         if (durationsMs.Count == 0)
-            return new AcceptanceTaktStats(0, 0, 0, 0, 0, 0, targetTaktMs, MeetsTakt: true);
+            return new AcceptanceTaktStats(0, 0, 0, 0, 0, 0, targetTaktMs, MeetsTakt: false);
 
         var sorted = durationsMs.Where(d => double.IsFinite(d) && d >= 0).OrderBy(d => d).ToArray();
         if (sorted.Length == 0)
-            return new AcceptanceTaktStats(0, 0, 0, 0, 0, 0, targetTaktMs, MeetsTakt: true);
+            return new AcceptanceTaktStats(0, 0, 0, 0, 0, 0, targetTaktMs, MeetsTakt: false);
 
         return new AcceptanceTaktStats(
             SampleCount: sorted.Length,
@@ -152,26 +203,58 @@ public static class AcceptanceReportBuilder
         AcceptanceTaktStats takt,
         AcceptanceStabilityInfo stability,
         string customerRep,
-        string supplierRep)
+        string supplierRep,
+        AcceptanceRepeatabilityInfo? repeatability = null,
+        IReadOnlyList<string>? blockers = null)
     {
         var conditions = new List<string>();
         var failReasons = new List<string>();
+        if (blockers is { Count: > 0 })
+            failReasons.AddRange(blockers);
 
-        if (quality.TotalValidated == 0)
-            conditions.Add("尚未关联已完成的数据集验证记录，误检率/漏检率基于待验证状态。");
+        var matrix = quality.ConfusionMatrix;
+        var falseNegativeRate = matrix is not null ? matrix.FalseNegativeRate : quality.FalseNegativeRate;
+        var falsePositiveRate = matrix is not null ? matrix.FalsePositiveRate : quality.FalsePositiveRate;
+
+        if (quality.TotalValidated == 0 || (matrix?.JudgedTotal ?? quality.TotalValidated) == 0)
+            failReasons.Add("没有已判定的数据集验证样本，不能形成验收结论。");
         else
         {
-            if (quality.FalseNegativeRate > 0.01)
-                failReasons.Add($"漏检率 {quality.FalseNegativeRate:P2} 超过 1.00% 门限");
-            if (quality.FalsePositiveRate > 0.05)
-                conditions.Add($"误检率 {quality.FalsePositiveRate:P2} 偏高，建议持续优化光学/阈值");
+            if (falseNegativeRate is not { } fnr)
+                conditions.Add("无真 NG 样本，漏放率显示为无样本，不能据此宣称漏放达标。");
+            else if (fnr > 0.01)
+                failReasons.Add($"真 NG 漏放率 {AcceptanceReportFormat.Percent(fnr)} 超过 1.00% 门限");
+
+            if (falsePositiveRate is not { } fpr)
+                conditions.Add("无真 OK 样本，误检率显示为无样本，不能据此宣称误检达标。");
+            else if (fpr > 0.05)
+                conditions.Add($"真 OK 误检率 {AcceptanceReportFormat.Percent(fpr)} 偏高，建议持续优化光学/阈值");
+
+            if (matrix is { AutomaticCoverage: { } coverage } && coverage < 0.99)
+                conditions.Add($"自动判定覆盖率 {AcceptanceReportFormat.Percent(coverage)} 低于 99.00%，仍含待复核/异常/未知样本。");
         }
 
-        if (takt.SampleCount > 0 && !takt.MeetsTakt)
+        if (takt.SampleCount == 0)
+            failReasons.Add("验收时间窗内没有有效节拍样本。");
+        else if (!takt.MeetsTakt)
             failReasons.Add($"P95 节拍 {takt.P95Ms:F1}ms 超过目标节拍 {takt.TargetTaktMs:F1}ms");
 
-        if (stability.TotalRuns > 0 && stability.UptimePercent < 98.0)
-            conditions.Add($"连续运行稳定率 {stability.UptimePercent:F1}% 低于 98%");
+        if (stability.TotalRuns == 0 || stability.UptimePercent is null)
+            failReasons.Add("验收时间窗内没有有效运行稳定性样本。");
+        else if (stability.UptimePercent < 98.0)
+            conditions.Add($"连续运行稳定率 {stability.UptimePercent:F2}% 低于 98%");
+
+        var repeatabilityValid = repeatability is
+        {
+            Valid: true,
+            Status: "Completed",
+            AccuracyClaim: "Assessed",
+            QualityGrade: var grade
+        } && string.Equals(grade, "Pass", StringComparison.OrdinalIgnoreCase);
+        if (repeatability is { Required: true } && !repeatabilityValid)
+            failReasons.Add("已要求 MSA/重复性研究，但未提供有效且匹配的 Pass 研究。");
+        else if (!repeatabilityValid)
+            conditions.Add("未关联有效的重复性/MSA 研究，本报告不宣称重复精度通过。");
 
         var conclusion = failReasons.Count > 0
             ? "FAIL"

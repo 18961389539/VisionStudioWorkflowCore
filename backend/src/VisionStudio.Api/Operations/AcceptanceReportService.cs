@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
+using VisionStudio.Abstractions;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Metrology;
 using VisionStudio.Engine.Camera;
@@ -22,7 +23,11 @@ public sealed record GenerateAcceptanceReportRequest(
     string? MetrologyStudyId = null,
     double TargetTaktMs = 500.0,
     string CustomerRepresentative = "________________",
-    string SupplierRepresentative = "________________");
+    string SupplierRepresentative = "________________",
+    int? RecipeVersion = null,
+    DateTimeOffset? From = null,
+    DateTimeOffset? To = null,
+    bool RequireMetrologyStudy = false);
 
 /// <summary>
 /// 客户验收报告生成服务：
@@ -87,9 +92,16 @@ public sealed class AcceptanceReportService
             throw new ApiValidationException("ProjectName and EquipmentCode are required.");
 
         var reportId = $"FAT-{DateTimeOffset.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+        var issues = new List<string>();
+        var blockers = new List<string>();
+        var requestedJobId = string.IsNullOrWhiteSpace(request.JobId) ? null : request.JobId.Trim();
+        var requestedDatasetId = string.IsNullOrWhiteSpace(request.DatasetId) ? null : request.DatasetId.Trim();
+        var requestedValidationRunId = string.IsNullOrWhiteSpace(request.ValidationRunId) ? null : request.ValidationRunId.Trim();
+        var requestedStudyId = string.IsNullOrWhiteSpace(request.MetrologyStudyId) ? null : request.MetrologyStudyId.Trim();
 
         // 1. Hardware config (Cameras, Lights, Focus/Polarizer)
-        var cams = _cameras.List().Select(c => new AcceptanceCameraSpec(
+        var cameraSnapshot = _cameras.List();
+        var cams = cameraSnapshot.Select(c => new AcceptanceCameraSpec(
             c.Id, c.Name, c.Driver, c.Settings.ExposureUs, c.Settings.GainDb, c.Settings.OutputPixelFormat.ToString())).ToArray();
 
         var lightList = await _lights.ListAsync(ct);
@@ -109,41 +121,104 @@ public sealed class AcceptanceReportService
         string? jobName = null;
         int? recipeVersion = null;
         string? workflowId = null;
-        if (!string.IsNullOrWhiteSpace(request.JobId))
+        string? workflowHash = null;
+        string? dependencyManifestHash = null;
+        if (requestedJobId is null)
         {
-            var job = await _jobs.GetAsync(request.JobId, ct)
-                ?? throw new ApiNotFoundException($"Job '{request.JobId}' does not exist.");
-            jobName = job.Name;
-            recipeVersion = job.PublishedVersion ?? job.LatestVersion;
-            var versionSnapshot = recipeVersion.HasValue
-                ? await _jobs.GetVersionAsync(job.Id, recipeVersion.Value, ct)
-                : null;
-            workflowId = versionSnapshot?.Workflow.Id;
+            blockers.Add("未绑定配方/工单（JobId），无法确认发布版本、工作流哈希与依赖清单。");
+        }
+        else
+        {
+            var job = await _jobs.GetAsync(requestedJobId, ct);
+            if (job is null)
+            {
+                blockers.Add($"配方/工单 '{requestedJobId}' 不存在，无法绑定验收版本。");
+            }
+            else
+            {
+                jobName = job.Name;
+                recipeVersion = request.RecipeVersion ?? job.PublishedVersion ?? job.LatestVersion;
+                if (request.RecipeVersion is { } requestedVersion
+                    && !job.Versions.Any(v => v.Version == requestedVersion))
+                {
+                    blockers.Add($"配方版本 v{requestedVersion} 不属于工单 '{job.Id}'。");
+                }
+
+                var versionSnapshot = recipeVersion.HasValue
+                    ? await _jobs.GetVersionAsync(job.Id, recipeVersion.Value, ct)
+                    : null;
+                if (versionSnapshot is null)
+                {
+                    blockers.Add($"工单 '{job.Id}' 缺少可用于验收的配方版本快照。");
+                }
+                else
+                {
+                    workflowId = versionSnapshot.Workflow.Id;
+                    workflowHash = versionSnapshot.WorkflowHash;
+                    if (string.IsNullOrWhiteSpace(workflowHash))
+                        blockers.Add("配方版本缺少工作流哈希，不能作为可追溯验收证据。");
+                }
+
+                if (job.PublishedVersion is null)
+                {
+                    blockers.Add($"工单 '{job.Id}' 尚未发布，不能生成正式 PASS 验收报告。");
+                }
+                else if (recipeVersion != job.PublishedVersion)
+                {
+                    blockers.Add($"报告绑定版本 v{recipeVersion?.ToString() ?? "-"} 与生产发布版本 v{job.PublishedVersion} 不一致。");
+                }
+
+                dependencyManifestHash = job.PublishedDependencyManifestHash;
+                if (string.IsNullOrWhiteSpace(dependencyManifestHash))
+                    blockers.Add($"工单 '{job.Id}' 缺少发布依赖清单哈希，需重新发布后再验收。");
+            }
         }
         var swVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.63.0";
         var versions = new AcceptanceVersionInfo(
             SoftwareVersion: swVersion,
             RuntimeOs: Environment.OSVersion.ToString(),
-            JobId: request.JobId,
+            JobId: requestedJobId,
             JobName: jobName,
             RecipeVersion: recipeVersion,
             WorkflowId: workflowId,
-            WorkflowHash: null,
-            DependencyManifestHash: null);
+            WorkflowHash: workflowHash,
+            DependencyManifestHash: dependencyManifestHash);
 
         // 3. Traces -> Takt P50/P95/P99 & Stability & Failure samples
-        var recentTraces = await _traces.ListAsync(500, request.JobId, null, ct);
+        var from = request.From?.ToUniversalTime();
+        var to = request.To?.ToUniversalTime();
+        string? traceSource = null;
+        IReadOnlyList<RunTraceRecord> recentTraces = [];
+        if (from is null || to is null)
+        {
+            blockers.Add("验收时间窗不完整，必须同时提供 From 与 To。");
+        }
+        else if (from >= to)
+        {
+            blockers.Add("验收时间窗无效：From 必须早于 To。");
+        }
+        else if (requestedJobId is null || recipeVersion is null || string.IsNullOrWhiteSpace(workflowHash))
+        {
+            blockers.Add("缺少工单、配方版本或工作流哈希，已禁止混用工位/版本的追溯样本。");
+        }
+        else
+        {
+            traceSource = ResolveTraceSource(request.StationId);
+            recentTraces = await LoadTraceEvidenceAsync(
+                traceSource, requestedJobId, recipeVersion.Value, workflowHash, from.Value, to.Value, ct);
+            if (recentTraces.Count == 0)
+                blockers.Add($"指定工位 '{request.StationId}'、工单 '{requestedJobId}' v{recipeVersion}、工作流哈希与时间窗内没有追溯证据。");
+        }
+
         var durations = recentTraces.Select(t => t.TotalDurationMs).ToArray();
         var takt = AcceptanceReportBuilder.ComputeTaktPercentiles(durations, request.TargetTaktMs);
 
         var totalRuns = recentTraces.Count;
-        var successRuns = recentTraces.Count(t => string.Equals(t.ExecutionStatus, "Succeeded", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(t.Disposition, "OK", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(t.Disposition, "NG", StringComparison.OrdinalIgnoreCase));
+        var successRuns = recentTraces.Count(t => string.Equals(t.ExecutionStatus, "Complete", StringComparison.OrdinalIgnoreCase));
         var faultedRuns = totalRuns - successRuns;
-        var uptime = totalRuns > 0 ? Math.Round(100.0 * successRuns / totalRuns, 2) : 100.0;
+        double? uptime = totalRuns > 0 ? Math.Round(100.0 * successRuns / totalRuns, 2) : null;
         var longestStreak = ComputeLongestStreak(recentTraces);
-        var droppedFrames = cams.Sum(c => _cameras.List().FirstOrDefault(x => x.Id == c.Id)?.Acquisition.DriverDroppedFrames ?? 0);
+        var droppedFrames = cameraSnapshot.Sum(c => c.Acquisition.DriverDroppedFrames);
 
         var stability = new AcceptanceStabilityInfo(totalRuns, successRuns, faultedRuns, uptime, longestStreak, droppedFrames);
 
@@ -165,51 +240,190 @@ public sealed class AcceptanceReportService
 
         // 4. Dataset validation -> Defect categories & FP/FN rates
         var defectCategories = new List<AcceptanceDefectCategoryStat>();
-        var qualityRates = new AcceptanceQualityRates(0, 0, 0, 0, 0, 1.0);
-        if (!string.IsNullOrWhiteSpace(request.DatasetId))
+        var qualityRates = new AcceptanceQualityRates(0, 0, null, 0, null, null, new QualityConfusionMatrix());
+        var matrix = new QualityConfusionMatrix();
+        ValidationDatasetDetail? dataset = null;
+        if (requestedDatasetId is null)
         {
-            var ds = await _datasets.GetDatasetAsync(request.DatasetId, ct);
-            var okCount = ds.Items.Count(i => string.Equals(i.ExpectedDisposition, "OK", StringComparison.OrdinalIgnoreCase));
-            var ngCount = ds.Items.Count - okCount;
-            defectCategories.Add(new AcceptanceDefectCategoryStat(ds.Dataset.Name, ds.Items.Count, okCount, ngCount));
-
-            if (!string.IsNullOrWhiteSpace(request.ValidationRunId))
+            blockers.Add("未绑定验证数据集（DatasetId），无法形成质量证据。");
+        }
+        else
+        {
+            try
             {
-                var vRun = await _datasets.GetRunAsync(request.ValidationRunId, false, ct);
-                if (vRun.Summary is not null && vRun.Summary.Total > 0)
+                dataset = await _datasets.GetDatasetAsync(requestedDatasetId, ct);
+            }
+            catch (ApiNotFoundException)
+            {
+                blockers.Add($"验证数据集 '{requestedDatasetId}' 不存在。");
+            }
+        }
+
+        if (dataset is not null)
+        {
+            var okCount = dataset.Items.Count(i => string.Equals(i.ExpectedDisposition, "OK", StringComparison.OrdinalIgnoreCase));
+            var ngCount = dataset.Items.Count(i => string.Equals(i.ExpectedDisposition, "NG", StringComparison.OrdinalIgnoreCase));
+            var unlabeledCount = dataset.Items.Count - okCount - ngCount;
+            defectCategories.Add(new AcceptanceDefectCategoryStat(
+                dataset.Dataset.Name, dataset.Items.Count, okCount, ngCount, unlabeledCount));
+            if (dataset.Items.Count == 0)
+                blockers.Add($"验证数据集 '{requestedDatasetId}' 为空，不能作为验收质量证据。");
+        }
+
+        if (requestedValidationRunId is null)
+        {
+            blockers.Add("未绑定数据集验证运行（ValidationRunId），无法形成质量指标。");
+        }
+        else
+        {
+            try
+            {
+                var vRun = await _datasets.GetRunAsync(requestedValidationRunId, false, ct);
+                if (dataset is not null && !string.Equals(vRun.DatasetId, dataset.Dataset.Id, StringComparison.Ordinal))
+                    blockers.Add($"验证运行 '{vRun.RunId}' 属于数据集 '{vRun.DatasetId}'，与报告绑定数据集 '{dataset.Dataset.Id}' 不一致。");
+                if (!string.Equals(vRun.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+                    blockers.Add($"验证运行 '{vRun.RunId}' 状态为 {vRun.Status}，必须为 Completed 才能作为验收证据。");
+                if (vRun.CompletedCount <= 0)
+                    blockers.Add($"验证运行 '{vRun.RunId}' 没有完成样本。");
+                if (!string.IsNullOrWhiteSpace(workflowHash)
+                    && !string.Equals(vRun.WorkflowHash, workflowHash, StringComparison.OrdinalIgnoreCase))
+                    blockers.Add("验证运行工作流哈希与报告配方版本的发布哈希不一致。");
+                if (string.IsNullOrWhiteSpace(workflowHash))
+                    blockers.Add("无法核对验证运行与配方工作流哈希。");
+
+                if (vRun.Summary is null)
+                {
+                    blockers.Add($"验证运行 '{vRun.RunId}' 缺少验证摘要。");
+                }
+                else
                 {
                     var s = vRun.Summary;
-                    var total = s.Total;
-                    var fpr = Math.Round((double)s.FalseNg / total, 4);
-                    var fnr = Math.Round((double)s.FalseOk / total, 4);
-                    var acc = Math.Round((double)(total - s.FalseNg - s.FalseOk) / total, 4);
-                    qualityRates = new AcceptanceQualityRates(total, s.FalseNg, fpr, s.FalseOk, fnr, acc);
+                    if (s.ConfusionMatrix is not null)
+                    {
+                        matrix = s.ConfusionMatrix;
+                    }
+                    else
+                    {
+                        var results = await _datasets.GetResultsAsync(vRun.RunId, ct);
+                        matrix = results.Count > 0
+                            ? DatasetValidationStore.BuildSummary(results).ConfusionMatrix!
+                            : MatrixFromLegacySummary(s);
+                        issues.Add("验证摘要为旧格式，已按混淆矩阵/验证结果重新归一化。");
+                    }
+
+                    if (s.Completed <= 0 || matrix.JudgedTotal == 0)
+                        blockers.Add($"验证运行 '{vRun.RunId}' 没有已判定样本，已判定准确率无样本。");
+                    if (dataset is not null && vRun.CompletedCount < dataset.Items.Count)
+                        issues.Add($"验证运行仅完成 {vRun.CompletedCount}/{dataset.Items.Count} 个数据集样本。");
+
+                    qualityRates = new AcceptanceQualityRates(
+                        TotalValidated: s.Completed,
+                        FalsePositiveCount: matrix.FalseNg,
+                        FalsePositiveRate: matrix.FalsePositiveRate,
+                        FalseNegativeCount: matrix.FalseOk,
+                        FalseNegativeRate: matrix.FalseNegativeRate,
+                        DetectionAccuracy: matrix.JudgedAccuracy,
+                        ConfusionMatrix: matrix);
                 }
+            }
+            catch (ApiNotFoundException)
+            {
+                blockers.Add($"验证运行 '{requestedValidationRunId}' 不存在。");
             }
         }
 
         // 5. Metrology repeatability study
-        var repeatability = new AcceptanceRepeatabilityInfo(null, null, "mm", null, null, null, "未关联", "尚未关联重复性测量研究");
-        if (!string.IsNullOrWhiteSpace(request.MetrologyStudyId))
+        var metrologyMatched = false;
+        var repeatability = new AcceptanceRepeatabilityInfo(
+            StudyId: null,
+            StudyName: null,
+            Unit: "mm",
+            Mean: null,
+            StandardDeviation: null,
+            Cpk: null,
+            QualityGrade: "NotProvided",
+            AccuracyClaim: "NotAssessed",
+            Status: "NotProvided",
+            ReasonCode: "studyMissing",
+            Required: request.RequireMetrologyStudy,
+            Matched: false,
+            Valid: false,
+            Issue: request.RequireMetrologyStudy ? "已要求 MSA/重复性研究，但未提供研究 ID。" : "尚未关联重复性/MSA 研究。");
+        if (requestedStudyId is null)
         {
-            var study = await _metrology.GetAsync(request.MetrologyStudyId, ct);
+            if (request.RequireMetrologyStudy)
+                blockers.Add("已要求 MSA/重复性研究，但未提供研究 ID。");
+            else
+                issues.Add("未关联重复性/MSA 研究，报告不会宣称重复精度通过。");
+        }
+        else
+        {
+            var study = await _metrology.GetAsync(requestedStudyId, ct);
             if (study is not null)
             {
+                metrologyMatched = IsMetrologyEvidenceMatched(study, request.StationId, requestedJobId, recipeVersion, workflowHash);
+                var valid = metrologyMatched
+                    && study.Status == MetrologyStudyStatus.Completed
+                    && string.Equals(study.QualityGrade, "Pass", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(study.AccuracyClaim, "Assessed", StringComparison.OrdinalIgnoreCase);
+                var issue = valid
+                    ? null
+                    : $"计量研究状态={study.Status}，结论={study.QualityGrade}，精度声明={study.AccuracyClaim}，证据匹配={metrologyMatched}。";
                 repeatability = new AcceptanceRepeatabilityInfo(
                     StudyId: study.Id,
                     StudyName: study.Name,
-                    Unit: study.Statistics.Unit ?? "mm",
+                    Unit: study.Statistics.Unit ?? "未指定",
                     Mean: study.Statistics.Mean,
                     StandardDeviation: study.Statistics.StandardDeviation,
-                    Cpk: null,
+                    Cpk: study.Statistics.Cpk,
                     QualityGrade: study.QualityGrade,
-                    AccuracyClaim: study.AccuracyClaim);
+                    AccuracyClaim: study.AccuracyClaim,
+                    Status: study.Status.ToString(),
+                    ReasonCode: study.ReasonCode,
+                    Required: request.RequireMetrologyStudy,
+                    Matched: metrologyMatched,
+                    Valid: valid,
+                    Issue: issue);
+
+                if (!metrologyMatched)
+                    blockers.Add("已关联计量研究的工位/工单/配方版本/工作流哈希与报告绑定证据不一致。");
+                if (study.Status != MetrologyStudyStatus.Completed)
+                    blockers.Add($"计量研究 '{study.Id}' 状态为 {study.Status}，不能作为有效 MSA 证据。");
+                if (!valid && request.RequireMetrologyStudy)
+                    blockers.Add("已要求 MSA/重复性研究，但所关联研究未达到 Pass 且 AccuracyClaim=Assessed。");
+                else if (!valid)
+                    issues.Add("所关联计量研究不是有效的 Pass/Assessed 证据，本报告不宣称重复精度通过。");
+            }
+            else
+            {
+                blockers.Add($"计量研究 '{requestedStudyId}' 不存在。");
+                repeatability = repeatability with { Issue = $"计量研究 '{requestedStudyId}' 不存在。", Matched = false, Valid = false };
             }
         }
 
         // 6. Sign-off conclusion
+        var distinctIssues = issues.Distinct(StringComparer.Ordinal).ToArray();
+        var distinctBlockers = blockers.Distinct(StringComparer.Ordinal).ToArray();
         var signOff = AcceptanceReportBuilder.EvaluateConclusion(
-            qualityRates, takt, stability, request.CustomerRepresentative, request.SupplierRepresentative);
+            qualityRates, takt, stability, request.CustomerRepresentative, request.SupplierRepresentative,
+            repeatability, distinctBlockers);
+        var evidence = new AcceptanceEvidenceBinding(
+            StationId: request.StationId.Trim(),
+            TraceSource: traceSource,
+            TraceCount: recentTraces.Count,
+            JobId: requestedJobId,
+            RecipeVersion: recipeVersion,
+            WorkflowHash: workflowHash,
+            DependencyManifestHash: dependencyManifestHash,
+            DatasetId: requestedDatasetId,
+            ValidationRunId: requestedValidationRunId,
+            From: from,
+            To: to,
+            MetrologyStudyId: requestedStudyId,
+            MetrologyRequired: request.RequireMetrologyStudy,
+            MetrologyMatched: metrologyMatched,
+            Issues: distinctIssues,
+            Blockers: distinctBlockers);
 
         var report = new AcceptanceReport(
             Project: new AcceptanceProjectInfo(
@@ -225,7 +439,8 @@ public sealed class AcceptanceReportService
             Takt: takt,
             Stability: stability,
             FailureSamples: failureSamples,
-            SignOff: signOff);
+            SignOff: signOff,
+            Evidence: evidence);
 
         _reports[reportId] = report;
         await PersistAsync(report, ct);
@@ -277,7 +492,7 @@ public sealed class AcceptanceReportService
         int max = 0, cur = 0;
         foreach (var t in traces.OrderBy(x => x.StartedAt))
         {
-            if (string.IsNullOrEmpty(t.Error))
+            if (string.Equals(t.ExecutionStatus, "Complete", StringComparison.OrdinalIgnoreCase))
             {
                 cur++;
                 if (cur > max) max = cur;
@@ -285,6 +500,82 @@ public sealed class AcceptanceReportService
             else cur = 0;
         }
         return max;
+    }
+
+    private static string ResolveTraceSource(string stationId)
+    {
+        var normalized = ProductionRuntimeStationIds.Normalize(stationId);
+        return ProductionRuntimeStationIds.IsDefault(normalized)
+            ? "ProductionRuntime"
+            : $"ProductionRuntime:{normalized}";
+    }
+
+    private async Task<IReadOnlyList<RunTraceRecord>> LoadTraceEvidenceAsync(
+        string traceSource,
+        string jobId,
+        int recipeVersion,
+        string workflowHash,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        CancellationToken ct)
+    {
+        var all = new List<RunTraceRecord>();
+        var offset = 0;
+        while (true)
+        {
+            var page = await _traces.PageAsync(new TraceQuery(
+                Offset: offset,
+                Limit: 500,
+                JobId: jobId,
+                JobVersion: recipeVersion,
+                Source: traceSource,
+                From: from,
+                To: to,
+                IncludeReports: false,
+                WorkflowHash: workflowHash), ct);
+            all.AddRange(page.Items);
+            if (all.Count >= page.Total || page.Items.Count == 0) break;
+            offset += page.Items.Count;
+        }
+        return all;
+    }
+
+    private static QualityConfusionMatrix MatrixFromLegacySummary(ValidationRunSummary summary)
+        => new(
+            ExpectedOkTotal: summary.TrueOk + summary.FalseNg,
+            ExpectedNgTotal: summary.TrueNg + summary.FalseOk,
+            TrueOk: summary.TrueOk,
+            TrueNg: summary.TrueNg,
+            FalseOk: summary.FalseOk,
+            FalseNg: summary.FalseNg,
+            Review: summary.Review,
+            Error: summary.Errors,
+            Unknown: summary.Unknown);
+
+    private static bool IsMetrologyEvidenceMatched(
+        MetrologyStudy study,
+        string stationId,
+        string? jobId,
+        int? recipeVersion,
+        string? workflowHash)
+    {
+        var equipment = study.Equipment;
+        if (equipment is null || string.IsNullOrWhiteSpace(equipment.StationId))
+            return false;
+
+        var requestedStation = ProductionRuntimeStationIds.Normalize(stationId);
+        var studyStation = ProductionRuntimeStationIds.Normalize(equipment.StationId);
+        if (!string.Equals(requestedStation, studyStation, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!string.IsNullOrWhiteSpace(jobId)
+            && !string.Equals(equipment.JobId, jobId, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (recipeVersion.HasValue && equipment.RecipeVersion != recipeVersion)
+            return false;
+        if (!string.IsNullOrWhiteSpace(workflowHash)
+            && !string.Equals(equipment.WorkflowHash, workflowHash, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return true;
     }
 
     private async Task PersistAsync(AcceptanceReport report, CancellationToken ct)

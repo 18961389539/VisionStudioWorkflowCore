@@ -12,6 +12,8 @@ public static class AcceptanceExcelExporter
     public static byte[] Build(AcceptanceReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
+        var matrix = report.QualityRates.ConfusionMatrix;
+        var evidence = report.Evidence;
 
         var summary = new List<object[]>
         {
@@ -25,17 +27,38 @@ public static class AcceptanceExcelExporter
             new object[] { "版本信息", "软件版本", report.Versions.SoftwareVersion },
             new object[] { "版本信息", "工单 / 配方版本", $"{report.Versions.JobId ?? "-"} v{report.Versions.RecipeVersion?.ToString() ?? "-"}" },
             new object[] { "版本信息", "工作流哈希", report.Versions.WorkflowHash ?? "-" },
-            new object[] { "质量指标", "验证样本总数", report.QualityRates.TotalValidated },
-            new object[] { "质量指标", "误检率", $"{report.QualityRates.FalsePositiveRate:P2}" },
-            new object[] { "质量指标", "漏检率", $"{report.QualityRates.FalseNegativeRate:P2}" },
-            new object[] { "质量指标", "综合准确率", $"{report.QualityRates.DetectionAccuracy:P2}" },
+            new object[] { "版本信息", "依赖清单哈希", report.Versions.DependencyManifestHash ?? "-" },
+            new object[] { "证据绑定", "工位 / 追溯来源", $"{report.Project.StationId} / {evidence?.TraceSource ?? "-"}" },
+            new object[] { "证据绑定", "追溯时间窗", $"{evidence?.From?.ToString("u", CultureInfo.InvariantCulture) ?? "-"} ~ {evidence?.To?.ToString("u", CultureInfo.InvariantCulture) ?? "-"} ({evidence?.TraceCount ?? 0} 条)" },
+            new object[] { "证据绑定", "数据集 / 验证运行", $"{evidence?.DatasetId ?? "-"} / {evidence?.ValidationRunId ?? "-"}" },
+            new object[] { "证据绑定", "计量研究", $"{evidence?.MetrologyStudyId ?? "-"} (必需={evidence?.MetrologyRequired ?? false}, 匹配={evidence?.MetrologyMatched ?? false})" },
+            new object[] { "质量指标", "真 OK / 真 NG / 未标注", matrix is null ? "-" : $"{matrix.ExpectedOkTotal} / {matrix.ExpectedNgTotal} / {matrix.UnlabeledTotal}" },
+            new object[] { "质量指标", "验证完成样本数", report.QualityRates.TotalValidated },
+            new object[] { "质量指标", "误检数 / 误检率", $"{report.QualityRates.FalsePositiveCount} ({AcceptanceReportFormat.Percent(report.QualityRates.FalsePositiveRate)})" },
+            new object[] { "质量指标", "漏放数 / 漏放率", $"{report.QualityRates.FalseNegativeCount} ({AcceptanceReportFormat.Percent(report.QualityRates.FalseNegativeRate)})" },
+            new object[] { "质量指标", "已判定准确率", AcceptanceReportFormat.Percent(matrix?.JudgedAccuracy ?? report.QualityRates.DetectionAccuracy) },
+            new object[] { "质量指标", "自动判定覆盖率", AcceptanceReportFormat.Percent(matrix?.AutomaticCoverage) },
+            new object[] { "混淆矩阵", "TRUE_OK / TRUE_NG", matrix is null ? "-" : $"{matrix.TrueOk} / {matrix.TrueNg}" },
+            new object[] { "混淆矩阵", "FALSE_OK(漏放) / FALSE_NG(误检)", matrix is null ? "-" : $"{matrix.FalseOk} / {matrix.FalseNg}" },
+            new object[] { "混淆矩阵", "REVIEW / ERROR / UNKNOWN", matrix is null ? "-" : $"{matrix.Review} / {matrix.Error} / {matrix.Unknown}" },
+            new object[] { "混淆矩阵", "SKIPPED / CANCELLED", matrix is null ? "-" : $"{matrix.Skipped} / {matrix.Cancelled}" },
+            new object[] { "真 NG 分桶", "漏放 / 复核 / 异常占真 NG", matrix is null ? "-" : $"{AcceptanceReportFormat.Percent(matrix.FalseNegativeRate)} / {AcceptanceReportFormat.Percent(matrix.ExpectedNgReviewRate)} / {AcceptanceReportFormat.Percent(matrix.ExpectedNgErrorRate)}" },
             new object[] { "节拍指标", "P50 / P95 / P99 (ms)", $"{report.Takt.P50Ms:F1} / {report.Takt.P95Ms:F1} / {report.Takt.P99Ms:F1}" },
             new object[] { "节拍指标", "目标节拍 (ms)", report.Takt.TargetTaktMs },
-            new object[] { "稳定性", "运行总次数 / 成功率", $"{report.Stability.TotalRuns} / {report.Stability.UptimePercent:F2}%" },
-            new object[] { "重复精度", "等级 / 结论", $"{report.Repeatability.QualityGrade} ({report.Repeatability.AccuracyClaim})" },
+            new object[] { "稳定性", "运行总次数 / 成功率", $"{report.Stability.TotalRuns} / {AcceptanceReportFormat.PercentValue(report.Stability.UptimePercent)}" },
+            new object[] { "重复精度", "状态 / 等级 / 精度声明", $"{report.Repeatability.Status ?? "-"} / {report.Repeatability.QualityGrade} ({report.Repeatability.AccuracyClaim})" },
+            new object[] { "重复精度", "必需 / 匹配 / 有效", $"{report.Repeatability.Required} / {report.Repeatability.Matched} / {report.Repeatability.Valid}" },
+            new object[] { "重复精度", "原因码 / 说明", $"{report.Repeatability.ReasonCode ?? "-"} / {report.Repeatability.Issue ?? "-"}" },
             new object[] { "验收结论", "结论", report.SignOff.Conclusion },
             new object[] { "验收结论", "说明", report.SignOff.Summary },
         };
+        if (evidence is not null)
+        {
+            foreach (var issue in evidence.Issues)
+                summary.Add(["证据绑定", "提示", issue]);
+            foreach (var blocker in evidence.Blockers)
+                summary.Add(["证据绑定", "阻塞项", blocker]);
+        }
 
         var hardware = new List<object[]>
         {
@@ -183,6 +206,8 @@ public static class AcceptanceHtmlReportBuilder
     {
         ArgumentNullException.ThrowIfNull(report);
         static string H(string? s) => WebUtility.HtmlEncode(s ?? string.Empty);
+        var matrix = report.QualityRates.ConfusionMatrix;
+        var evidence = report.Evidence;
 
         var sb = new StringBuilder();
         sb.Append("""
@@ -217,6 +242,9 @@ public static class AcceptanceHtmlReportBuilder
         sb.Append($"<tr><th>项目名称</th><td>{H(report.Project.ProjectName)}</td><th>客户名称</th><td>{H(report.Project.CustomerName)}</td></tr>");
         sb.Append($"<tr><th>设备编号</th><td>{H(report.Project.EquipmentCode)}</td><th>产线 / 工位</th><td>{H(report.Project.LineName)} / {H(report.Project.StationId)}</td></tr>");
         sb.Append($"<tr><th>软件版本</th><td>{H(report.Versions.SoftwareVersion)}</td><th>配方版本</th><td>{H(report.Versions.JobId)} v{report.Versions.RecipeVersion}</td></tr>");
+        sb.Append($"<tr><th>工作流哈希</th><td>{H(report.Versions.WorkflowHash ?? "-")}</td><th>依赖清单哈希</th><td>{H(report.Versions.DependencyManifestHash ?? "-")}</td></tr>");
+        sb.Append($"<tr><th>验收时间窗</th><td>{H(evidence?.From?.ToString("yyyy-MM-dd HH:mm:ss") ?? "-")} ~ {H(evidence?.To?.ToString("yyyy-MM-dd HH:mm:ss") ?? "-")}</td><th>追溯来源 / 条数</th><td>{H(evidence?.TraceSource ?? "-")} / {evidence?.TraceCount ?? 0}</td></tr>");
+        sb.Append($"<tr><th>数据集 / 验证运行</th><td>{H(evidence?.DatasetId ?? "-")} / {H(evidence?.ValidationRunId ?? "-")}</td><th>计量研究</th><td>{H(evidence?.MetrologyStudyId ?? "-")}（必需={evidence?.MetrologyRequired ?? false}，匹配={evidence?.MetrologyMatched ?? false}）</td></tr>");
         sb.Append("</tbody></table>");
 
         sb.Append("<h2>2. 相机、镜头与光源配置</h2><table><thead><tr><th>类型</th><th>编号</th><th>名称</th><th>配置参数</th></tr></thead><tbody>");
@@ -234,13 +262,27 @@ public static class AcceptanceHtmlReportBuilder
             sb.Append("<tr><td colspan=\"5\">暂无绑定标定资产</td></tr>");
         sb.Append("</tbody></table>");
 
-        sb.Append("<h2>4. 缺陷类别与误检/漏检率</h2><table><thead><tr><th>验证样本数</th><th>误检数 / 误检率</th><th>漏检数 / 漏检率</th><th>综合准确率</th></tr></thead><tbody>");
-        sb.Append($"<tr><td>{report.QualityRates.TotalValidated}</td><td>{report.QualityRates.FalsePositiveCount} ({report.QualityRates.FalsePositiveRate:P2})</td><td>{report.QualityRates.FalseNegativeCount} ({report.QualityRates.FalseNegativeRate:P2})</td><td>{report.QualityRates.DetectionAccuracy:P2}</td></tr>");
+        sb.Append("<h2>4. 缺陷类别、混淆矩阵与自动覆盖率</h2>");
+        if (report.DefectCategories.Count > 0)
+        {
+            sb.Append("<table><thead><tr><th>类别</th><th>样本总数</th><th>OK</th><th>NG</th><th>未标注</th></tr></thead><tbody>");
+            foreach (var category in report.DefectCategories)
+                sb.Append($"<tr><td>{H(category.Category)}</td><td>{category.SampleCount}</td><td>{category.OkCount}</td><td>{category.NgCount}</td><td>{category.UnlabeledCount}</td></tr>");
+            sb.Append("</tbody></table>");
+        }
+        sb.Append("<table><tbody>");
+        sb.Append($"<tr><th>真 OK / 真 NG / 未标注</th><td>{(matrix is null ? "-" : $"{matrix.ExpectedOkTotal} / {matrix.ExpectedNgTotal} / {matrix.UnlabeledTotal}")}</td><th>验证完成样本数</th><td>{report.QualityRates.TotalValidated}</td></tr>");
+        sb.Append($"<tr><th>误检数 / 误检率（真 OK 判 NG）</th><td>{report.QualityRates.FalsePositiveCount} / {H(AcceptanceReportFormat.Percent(report.QualityRates.FalsePositiveRate))}</td><th>漏放数 / 漏放率（真 NG 判 OK）</th><td>{report.QualityRates.FalseNegativeCount} / {H(AcceptanceReportFormat.Percent(report.QualityRates.FalseNegativeRate))}</td></tr>");
+        sb.Append($"<tr><th>已判定准确率</th><td>{H(AcceptanceReportFormat.Percent(matrix?.JudgedAccuracy ?? report.QualityRates.DetectionAccuracy))}</td><th>自动判定覆盖率</th><td>{H(AcceptanceReportFormat.Percent(matrix?.AutomaticCoverage))}</td></tr>");
+        sb.Append($"<tr><th>TRUE_OK / TRUE_NG</th><td>{(matrix is null ? "-" : $"{matrix.TrueOk} / {matrix.TrueNg}")}</td><th>FALSE_OK / FALSE_NG</th><td>{(matrix is null ? "-" : $"{matrix.FalseOk} / {matrix.FalseNg}")}</td></tr>");
+        sb.Append($"<tr><th>REVIEW / ERROR / UNKNOWN</th><td>{(matrix is null ? "-" : $"{matrix.Review} / {matrix.Error} / {matrix.Unknown}")}</td><th>SKIPPED / CANCELLED</th><td>{(matrix is null ? "-" : $"{matrix.Skipped} / {matrix.Cancelled}")}</td></tr>");
+        sb.Append($"<tr><th>真 NG 漏放 / 复核 / 异常占比</th><td colspan=\"3\">{(matrix is null ? "-" : $"{AcceptanceReportFormat.Percent(matrix.FalseNegativeRate)} / {AcceptanceReportFormat.Percent(matrix.ExpectedNgReviewRate)} / {AcceptanceReportFormat.Percent(matrix.ExpectedNgErrorRate)}")}</td></tr>");
         sb.Append("</tbody></table>");
 
         sb.Append("<h2>5. 重复测量精度、节拍与连续运行稳定性</h2><table><tbody>");
-        sb.Append($"<tr><th>重复精度等级</th><td>{H(report.Repeatability.QualityGrade)} ({H(report.Repeatability.AccuracyClaim)})</td><th>节拍 (P50 / P95 / P99)</th><td>{report.Takt.P50Ms:F1} / {report.Takt.P95Ms:F1} / {report.Takt.P99Ms:F1} ms (目标 {report.Takt.TargetTaktMs:F0} ms)</td></tr>");
-        sb.Append($"<tr><th>运行总次数 / 稳定率</th><td>{report.Stability.TotalRuns} 次 / {report.Stability.UptimePercent:F2}%</td><th>最长连续成功 / 丢帧</th><td>{report.Stability.LongestSuccessStreak} 次 / {report.Stability.DroppedFrames} 帧</td></tr>");
+        sb.Append($"<tr><th>重复性状态 / 结论 / 精度声明</th><td>{H(report.Repeatability.Status ?? "-")} / {H(report.Repeatability.QualityGrade)} / {H(report.Repeatability.AccuracyClaim)}</td><th>节拍 (P50 / P95 / P99)</th><td>{report.Takt.P50Ms:F1} / {report.Takt.P95Ms:F1} / {report.Takt.P99Ms:F1} ms (目标 {report.Takt.TargetTaktMs:F0} ms)</td></tr>");
+        sb.Append($"<tr><th>重复性必需 / 匹配 / 有效</th><td>{report.Repeatability.Required} / {report.Repeatability.Matched} / {report.Repeatability.Valid}</td><th>原因码 / 说明</th><td>{H(report.Repeatability.ReasonCode ?? "-")} / {H(report.Repeatability.Issue ?? "-")}</td></tr>");
+        sb.Append($"<tr><th>运行总次数 / 稳定率</th><td>{report.Stability.TotalRuns} 次 / {H(AcceptanceReportFormat.PercentValue(report.Stability.UptimePercent))}</td><th>最长连续成功 / 丢帧</th><td>{report.Stability.LongestSuccessStreak} 次 / {report.Stability.DroppedFrames} 帧</td></tr>");
         sb.Append("</tbody></table>");
 
         sb.Append("<h2>6. 失败样本及原因</h2><table><thead><tr><th>RunId</th><th>判定</th><th>首错节点</th><th>原因</th></tr></thead><tbody>");
@@ -254,6 +296,20 @@ public static class AcceptanceHtmlReportBuilder
         sb.Append("<h1>客户验收结论与签字页</h1>");
         sb.Append($"<p>验收结论：<span class=\"badge {H(report.SignOff.Conclusion)}\">{H(report.SignOff.Conclusion)}</span></p>");
         sb.Append($"<p>{H(report.SignOff.Summary)}</p>");
+        if (evidence?.Blockers.Count > 0)
+        {
+            sb.Append("<h2>验收阻塞项</h2><ul>");
+            foreach (var blocker in evidence.Blockers)
+                sb.Append($"<li>{H(blocker)}</li>");
+            sb.Append("</ul>");
+        }
+        if (evidence?.Issues.Count > 0)
+        {
+            sb.Append("<h2>证据提示</h2><ul>");
+            foreach (var issue in evidence.Issues)
+                sb.Append($"<li>{H(issue)}</li>");
+            sb.Append("</ul>");
+        }
         if (report.SignOff.Conditions.Count > 0)
         {
             sb.Append("<ul>");

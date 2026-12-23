@@ -54,6 +54,11 @@ public sealed partial class TraceabilityStore
         }
         if (query.From is { } from) source = source.Where(x => x.StartedAt >= from);
         if (query.To is { } to) source = source.Where(x => x.StartedAt <= to);
+        if (!string.IsNullOrWhiteSpace(query.WorkflowHash))
+        {
+            var hash = query.WorkflowHash.Trim();
+            source = source.Where(x => x.WorkflowHash != null && x.WorkflowHash == hash);
+        }
         return source;
     }
 

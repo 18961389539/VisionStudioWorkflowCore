@@ -100,7 +100,8 @@ public sealed record TraceQuery(
     /// 是否在列表里带上逐节点报告（2026-10-26 性能）。默认 true 保持既有契约；
     /// 追溯面板按页展示时传 false——50 条记录各带几十份报告，实际只用得到选中那一条。
     /// </summary>
-    bool IncludeReports = true);
+    bool IncludeReports = true,
+    string? WorkflowHash = null);
 
 public sealed class TraceRetentionOptions
 {

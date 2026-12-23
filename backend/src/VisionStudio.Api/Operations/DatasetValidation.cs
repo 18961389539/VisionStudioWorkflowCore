@@ -43,9 +43,10 @@ public sealed record ValidationRunRequest(string? SourceWorkflowRunId = null, Wo
 
 public sealed record ValidationRunSummary(
     int Total, int Completed, int TrueOk, int TrueNg, int FalseOk, int FalseNg, int Errors,
-    double Accuracy, double? FalseOkRate, double? FalseNgRate,
+    double? Accuracy, double? FalseOkRate, double? FalseNgRate,
     double P50DurationMs, double P95DurationMs, double P99DurationMs, double MaxDurationMs,
-    int Review = 0, int Unknown = 0, VisionStudio.Abstractions.QualityMetricsSummary? QualityMetrics = null);
+    int Review = 0, int Unknown = 0, VisionStudio.Abstractions.QualityMetricsSummary? QualityMetrics = null,
+    VisionStudio.Abstractions.QualityConfusionMatrix? ConfusionMatrix = null);
 
 public sealed record ValidationResultRecord(
     string RunId,
@@ -412,10 +413,45 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
         var review = results.Count(x => x.Classification == "REVIEW");
         var unknown = results.Count(x => x.Classification == "UNKNOWN");
         var errors = results.Count(x => x.Classification == "ERROR");
-        var classified = trueOk + trueNg + falseOk + falseNg;
-        var expectedNg = results.Count(x => x.ExpectedDisposition == "NG" && x.Classification is "TRUE_NG" or "FALSE_OK");
-        var expectedOk = results.Count(x => x.ExpectedDisposition == "OK" && x.Classification is "TRUE_OK" or "FALSE_NG");
+        var skipped = results.Count(x => x.Classification == "SKIPPED");
+        var cancelled = results.Count(x => x.Classification == "CANCELLED");
+        var expectedOk = results.Count(x => x.ExpectedDisposition == "OK");
+        var expectedNg = results.Count(x => x.ExpectedDisposition == "NG");
+        var unlabeled = completed - expectedOk - expectedNg;
+        var expectedOkReview = results.Count(x => x.ExpectedDisposition == "OK" && x.Classification == "REVIEW");
+        var expectedNgReview = results.Count(x => x.ExpectedDisposition == "NG" && x.Classification == "REVIEW");
+        var expectedOkError = results.Count(x => x.ExpectedDisposition == "OK" && x.Classification == "ERROR");
+        var expectedNgError = results.Count(x => x.ExpectedDisposition == "NG" && x.Classification == "ERROR");
+        var expectedOkUnknown = results.Count(x => x.ExpectedDisposition == "OK" && x.Classification == "UNKNOWN");
+        var expectedNgUnknown = results.Count(x => x.ExpectedDisposition == "NG" && x.Classification == "UNKNOWN");
+        var expectedOkSkipped = results.Count(x => x.ExpectedDisposition == "OK" && x.Classification == "SKIPPED");
+        var expectedNgSkipped = results.Count(x => x.ExpectedDisposition == "NG" && x.Classification == "SKIPPED");
+        var expectedOkCancelled = results.Count(x => x.ExpectedDisposition == "OK" && x.Classification == "CANCELLED");
+        var expectedNgCancelled = results.Count(x => x.ExpectedDisposition == "NG" && x.Classification == "CANCELLED");
         var durations = results.Select(x => x.DurationMs).Where(x => x >= 0).OrderBy(x => x).ToArray();
+        var confusion = new VisionStudio.Abstractions.QualityConfusionMatrix(
+            ExpectedOkTotal: expectedOk,
+            ExpectedNgTotal: expectedNg,
+            UnlabeledTotal: unlabeled,
+            TrueOk: trueOk,
+            TrueNg: trueNg,
+            FalseOk: falseOk,
+            FalseNg: falseNg,
+            Review: review,
+            Error: errors,
+            Unknown: unknown,
+            Skipped: skipped,
+            Cancelled: cancelled,
+            ExpectedOkReview: expectedOkReview,
+            ExpectedNgReview: expectedNgReview,
+            ExpectedOkError: expectedOkError,
+            ExpectedNgError: expectedNgError,
+            ExpectedOkUnknown: expectedOkUnknown,
+            ExpectedNgUnknown: expectedNgUnknown,
+            ExpectedOkSkipped: expectedOkSkipped,
+            ExpectedNgSkipped: expectedNgSkipped,
+            ExpectedOkCancelled: expectedOkCancelled,
+            ExpectedNgCancelled: expectedNgCancelled);
 
         long okActual = 0, ngActual = 0, reviewActual = 0, errorActual = 0, unknownActual = 0, skippedActual = 0, cancelledActual = 0;
         foreach (var r in results)
@@ -437,11 +473,11 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
 
         return new ValidationRunSummary(
             completed, completed, trueOk, trueNg, falseOk, falseNg, errors,
-            classified == 0 ? 0 : (trueOk + trueNg) / (double)classified,
-            expectedNg == 0 ? null : falseOk / (double)expectedNg,
-            expectedOk == 0 ? null : falseNg / (double)expectedOk,
+            confusion.JudgedAccuracy,
+            confusion.FalseNegativeRate,
+            confusion.FalsePositiveRate,
             Percentile(durations, .50), Percentile(durations, .95), Percentile(durations, .99), durations.Length == 0 ? 0 : durations[^1],
-            review, unknown, qualityMetrics);
+            review, unknown, qualityMetrics, confusion);
     }
 
     public static string TopologyHash(WorkflowDefinition workflow)

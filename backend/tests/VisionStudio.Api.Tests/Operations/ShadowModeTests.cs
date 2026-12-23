@@ -179,9 +179,71 @@ public sealed class ShadowModeTests
 
         var snapshot = comparer.Snapshot();
         Assert.Equal(20_000, snapshot.TotalCompared);
-        Assert.Equal(1.0, snapshot.AgreementRate);
+        Assert.Null(snapshot.AgreementRate);
+        Assert.Equal(0, snapshot.ValidComparableCount);
+        Assert.Equal(20_000, snapshot.FrameMissingCount);
+        Assert.Equal(0.0, snapshot.FrameVerificationCoverageRate);
+        Assert.Null(snapshot.FrameSameRate);
         Assert.InRange(snapshot.PrimaryAverageDurationMs, 11.9, 12.1);
         Assert.InRange(snapshot.PrimaryP99DurationMs, 13.0, 14.1);
+    }
+
+    [Fact]
+    public void ShadowResultComparer_ReportsValidDenominatorCoverageAndSameFrameRateSeparately()
+    {
+        var withMismatch = new ShadowResultComparer();
+        for (var i = 0; i < 100; i++)
+        {
+            var primaryHash = $"primary-{i}";
+            var shadowHash = i switch
+            {
+                < 90 => primaryHash,
+                < 95 => $"shadow-{i}",
+                _ => null
+            };
+            withMismatch.RecordComparison("OK", 10, i < 9 ? "NG" : "OK", 12, true, primaryHash, shadowHash);
+        }
+
+        var snapshot = withMismatch.Snapshot();
+        Assert.Equal(100, snapshot.TotalCompared);
+        Assert.Equal(90, snapshot.ValidComparableCount);
+        Assert.Equal(9, snapshot.ComparableDisagreementCount);
+        Assert.Equal(81.0 / 90.0, snapshot.AgreementRate!.Value, 6);
+        Assert.Equal(95, snapshot.FrameConsistencyChecked);
+        Assert.Equal(90, snapshot.FrameConsistencyMatched);
+        Assert.Equal(5, snapshot.FrameConsistencyMismatched);
+        Assert.Equal(5, snapshot.FrameMissingCount);
+        Assert.Equal(0.95, snapshot.FrameVerificationCoverageRate!.Value, 6);
+        Assert.Equal(90.0 / 95.0, snapshot.FrameSameRate!.Value, 6);
+        Assert.Equal(90.0 / 95.0, snapshot.FrameConsistencyRate!.Value, 6);
+    }
+
+    [Fact]
+    public async Task ShadowRun_DoesNotFallBackToSharedFrameHash_WhenCandidateOmitsInputHash()
+    {
+        var executor = new FakeShadowExecutor((_, _) => Task.FromResult(
+            new WorkflowRunResult("sh-no-hash", true, 1.0, false, 0, 0, [], [], null, QualityDisposition: "OK")));
+        var service = new ShadowRunService(executor, new ShadowDisagreementStore());
+        service.StartShadow(new StartShadowRunRequest(
+            "st-hash", "job-p", 1, "job-c", 2,
+            new WorkflowDefinition("wf-safe", "Safe Candidate",
+                [new NodeDefinition("n1", "image.acquire", "Acquire", null, new())], []),
+            MinAvailableMemoryMb: 0));
+
+        var pixels = new byte[16 * 16];
+        Array.Fill(pixels, (byte)180);
+        using var frame = VisionStudio.Imaging.SharedImageFrame.FromRawGray8(pixels, 16, 16);
+        Assert.True(await service.EvaluateShadowFrameAsync(new ShadowPrimaryCycleInput(
+            "st-hash", "cyc-1", "run-1", "OK", 5.0,
+            SharedFrame: frame, PrimaryFrameHash: frame.ContentHash)));
+
+        var report = service.GetReport("st-hash");
+        Assert.Equal(0, report.Metrics.FrameConsistencyChecked);
+        Assert.Equal(1, report.Metrics.FrameMissingCount);
+        Assert.Equal(0.0, report.Metrics.FrameVerificationCoverageRate);
+        Assert.Null(report.Metrics.AgreementRate);
+        Assert.Null(report.Metrics.FrameSameRate);
+        Assert.Contains("未核验 1 帧", report.Summary);
     }
 
     [Fact]

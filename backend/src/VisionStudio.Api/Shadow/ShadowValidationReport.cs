@@ -38,6 +38,16 @@ public sealed record ShadowValidationReport(
         sb.AppendLine($"| P99 耗时 | {Metrics.PrimaryP99DurationMs:0.#}ms | {Metrics.ShadowP99DurationMs:0.#}ms |");
         sb.AppendLine($"| 判定不一致 | {Metrics.DisagreementCount} 件 | {Metrics.DisagreementCount} 件 |");
         sb.AppendLine();
+        sb.AppendLine("| 帧核验指标 | 值 |");
+        sb.AppendLine("| --- | --- |");
+        sb.AppendLine($"| 有效可比样本 | {Metrics.ValidComparableCount} |");
+        sb.AppendLine($"| 有效一致率 | {(Metrics.AgreementRate is { } agreement ? agreement.ToString("P2") : "无有效可比样本")} |");
+        sb.AppendLine($"| 有效可比差异 | {Metrics.ComparableDisagreementCount} |");
+        sb.AppendLine($"| 未核验（缺少一侧或双方摘要） | {Metrics.FrameMissingCount} |");
+        sb.AppendLine($"| 错帧（双方摘要不同） | {Metrics.FrameConsistencyMismatched} |");
+        sb.AppendLine($"| 帧核验覆盖率 | {(Metrics.FrameVerificationCoverageRate is { } coverage ? coverage.ToString("P2") : "无样本")} |");
+        sb.AppendLine($"| 同帧率 | {(Metrics.FrameSameRate is { } sameFrame ? sameFrame.ToString("P2") : "无有效可比样本")} |");
+        sb.AppendLine();
         sb.AppendLine($"说明：{Summary}");
         return sb.ToString();
     }

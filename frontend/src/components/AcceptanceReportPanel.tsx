@@ -1,11 +1,37 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Button, Card, Col, Descriptions, Divider, Input, InputNumber, Modal, Row, Select,
+  Alert, Button, Card, Checkbox, Col, Descriptions, Divider, Input, InputNumber, Modal, Row, Select,
   Space, Statistic, Table, Tag, Typography, message
 } from 'antd';
 import { apiJson } from '../services/apiClient';
-import { acceptanceReports as accApi, jobs as jobsApi, validation as valApi } from '../services/endpoints';
+import { acceptanceReports as accApi, jobs as jobsApi, metrology as metrologyApi, validation as valApi } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
+
+type ConfusionMatrix = {
+  expectedOkTotal?: number;
+  expectedNgTotal?: number;
+  unlabeledTotal?: number;
+  labeledTotal?: number;
+  judgedTotal?: number;
+  trueOk?: number;
+  trueNg?: number;
+  falseOk?: number;
+  falseNg?: number;
+  review?: number;
+  error?: number;
+  unknown?: number;
+  skipped?: number;
+  cancelled?: number;
+  expectedNgReview?: number;
+  expectedNgError?: number;
+  expectedNgUnknown?: number;
+  expectedNgSkipped?: number;
+  expectedNgCancelled?: number;
+  automaticCoverage?: number | null;
+  judgedAccuracy?: number | null;
+  falsePositiveRate?: number | null;
+  falseNegativeRate?: number | null;
+};
 
 type AcceptanceReport = {
   project: {
@@ -24,12 +50,53 @@ type AcceptanceReport = {
     optics: { focusActuatorId?: string | null; focusPositionMm?: number | null; polarizerMode?: string | null; polarizerAngleDeg?: number | null };
   };
   versions: { softwareVersion: string; jobId?: string | null; recipeVersion?: number | null; workflowId?: string | null };
-  qualityRates: { totalValidated: number; falsePositiveCount: number; falsePositiveRate: number; falseNegativeCount: number; falseNegativeRate: number; detectionAccuracy: number };
-  repeatability: { qualityGrade: string; accuracyClaim: string; unit: string; standardDeviation?: number | null };
+  qualityRates: {
+    totalValidated: number;
+    falsePositiveCount: number;
+    falsePositiveRate: number | null;
+    falseNegativeCount: number;
+    falseNegativeRate: number | null;
+    detectionAccuracy: number | null;
+    confusionMatrix?: ConfusionMatrix | null;
+  };
+  repeatability: {
+    studyId?: string | null;
+    studyName?: string | null;
+    qualityGrade: string;
+    accuracyClaim: string;
+    unit: string;
+    mean?: number | null;
+    standardDeviation?: number | null;
+    cpk?: number | null;
+    status?: string | null;
+    reasonCode?: string | null;
+    required?: boolean;
+    matched?: boolean;
+    valid?: boolean;
+    issue?: string | null;
+  };
   takt: { sampleCount: number; p50Ms: number; p95Ms: number; p99Ms: number; targetTaktMs: number; meetsTakt: boolean };
-  stability: { totalRuns: number; successRuns: number; faultedRuns: number; uptimePercent: number; longestSuccessStreak: number; droppedFrames: number };
+  stability: { totalRuns: number; successRuns: number; faultedRuns: number; uptimePercent: number | null; longestSuccessStreak: number; droppedFrames: number };
   failureSamples: { runId: string; disposition: string; failingNode?: string | null; reason: string }[];
   signOff: { conclusion: string; summary: string; conditions: string[]; customerRepresentative: string; supplierRepresentative: string; acceptanceDate: string };
+  evidence?: {
+    stationId: string;
+    traceSource?: string | null;
+    traceCount: number;
+    jobId?: string | null;
+    recipeVersion?: number | null;
+    workflowHash?: string | null;
+    dependencyManifestHash?: string | null;
+    datasetId?: string | null;
+    validationRunId?: string | null;
+    from?: string | null;
+    to?: string | null;
+    metrologyStudyId?: string | null;
+    metrologyRequired: boolean;
+    metrologyMatched: boolean;
+    issues: string[];
+    blockers: string[];
+  } | null;
 };
 
 type Props = {
@@ -37,6 +104,15 @@ type Props = {
   onClose?: () => void;
   embedded?: boolean;
 };
+
+function toLocalInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatRate(value?: number | null): string {
+  return value == null ? '无样本' : `${(value * 100).toFixed(2)}%`;
+}
 
 export default function AcceptanceReportPanel({ open = true, onClose, embedded = false }: Props) {
   const { lang } = useI18n();
@@ -51,24 +127,33 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
   const [jobId, setJobId] = useState<string>();
   const [datasetId, setDatasetId] = useState<string>();
   const [validationRunId, setValidationRunId] = useState<string>();
+  const [recipeVersion, setRecipeVersion] = useState<number>();
+  const [from, setFrom] = useState(() => toLocalInputValue(new Date(Date.now() - 24 * 60 * 60 * 1000)));
+  const [to, setTo] = useState(() => toLocalInputValue(new Date()));
+  const [metrologyStudyId, setMetrologyStudyId] = useState<string>();
+  const [requireMetrologyStudy, setRequireMetrologyStudy] = useState(false);
   const [customerRep, setCustomerRep] = useState('');
   const [supplierRep, setSupplierRep] = useState('');
 
   const [jobs, setJobs] = useState<{ id: string; name: string }[]>([]);
   const [datasets, setDatasets] = useState<{ id: string; name: string }[]>([]);
   const [runs, setRuns] = useState<{ runId: string; status: string }[]>([]);
+  const [recipeVersions, setRecipeVersions] = useState<{ version: number; published?: boolean }[]>([]);
+  const [metrologyStudies, setMetrologyStudies] = useState<{ id: string; name: string; status?: string; qualityGrade?: string }[]>([]);
   const [report, setReport] = useState<AcceptanceReport | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadRefs = useCallback(async () => {
     try {
-      const [jobList, dsList, existing] = await Promise.all([
+      const [jobList, dsList, existing, studies] = await Promise.all([
         apiJson<{ id: string; name: string }[]>(jobsApi.list),
         apiJson<{ id: string; name: string }[]>(valApi.datasets),
         apiJson<AcceptanceReport[]>(accApi.list),
+        apiJson<{ id: string; name: string; status?: string; qualityGrade?: string }[]>(metrologyApi.studies).catch(() => []),
       ]);
       setJobs(jobList);
       setDatasets(dsList);
+      setMetrologyStudies(Array.isArray(studies) ? studies : []);
       if (existing.length > 0 && !report) setReport(existing[0]);
       if (!jobId && jobList.length > 0) setJobId(jobList[0].id);
       if (!datasetId && dsList.length > 0) setDatasetId(dsList[0].id);
@@ -80,6 +165,26 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
   useEffect(() => {
     if (open) void loadRefs();
   }, [open, loadRefs]);
+
+  useEffect(() => {
+    if (!open || !jobId) {
+      setRecipeVersions([]);
+      setRecipeVersion(undefined);
+      return;
+    }
+    apiJson<{ publishedVersion?: number | null; latestVersion?: number | null; versions?: { version: number; published?: boolean }[] }>(
+      jobsApi.byId(jobId)
+    )
+      .then((job) => {
+        const versions = job.versions ?? [];
+        setRecipeVersions(versions);
+        setRecipeVersion(job.publishedVersion ?? job.latestVersion ?? versions[0]?.version);
+      })
+      .catch(() => {
+        setRecipeVersions([]);
+        setRecipeVersion(undefined);
+      });
+  }, [open, jobId]);
 
   useEffect(() => {
     if (!open || !datasetId) return;
@@ -103,8 +208,13 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
           equipmentCode,
           stationId,
           jobId: jobId || null,
+          recipeVersion: recipeVersion ?? null,
+          from: from ? new Date(from).toISOString() : null,
+          to: to ? new Date(to).toISOString() : null,
           datasetId: datasetId || null,
           validationRunId: validationRunId || null,
+          metrologyStudyId: metrologyStudyId || null,
+          requireMetrologyStudy,
           targetTaktMs,
           customerRepresentative: customerRep || '________________',
           supplierRepresentative: supplierRep || '________________',
@@ -150,6 +260,35 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
                 <Typography.Text type="secondary">{text('关联配方 / 工单', 'Job / Recipe')}</Typography.Text>
                 <Select allowClear style={{ width: '100%' }} value={jobId} options={jobs.map(j => ({ value: j.id, label: j.name }))} onChange={setJobId} />
               </div>
+              <Row gutter={8}>
+                <Col span={12}>
+                  <Typography.Text type="secondary">{text('配方版本', 'Recipe Version')}</Typography.Text>
+                  <Select
+                    allowClear
+                    style={{ width: '100%' }}
+                    value={recipeVersion}
+                    options={recipeVersions.map(v => ({
+                      value: v.version,
+                      label: `v${v.version}${v.published ? text(' (已发布)', ' (Published)') : ''}`,
+                    }))}
+                    onChange={setRecipeVersion}
+                  />
+                </Col>
+                <Col span={12}>
+                  <Typography.Text type="secondary">{text('目标节拍 (ms)', 'Target Takt (ms)')}</Typography.Text>
+                  <InputNumber style={{ width: '100%' }} min={20} max={10000} value={targetTaktMs} onChange={v => setTargetTaktMs(v ?? 500)} />
+                </Col>
+              </Row>
+              <Row gutter={8}>
+                <Col span={12}>
+                  <Typography.Text type="secondary">{text('时间窗起', 'Window From')}</Typography.Text>
+                  <Input type="datetime-local" value={from} onChange={e => setFrom(e.target.value)} />
+                </Col>
+                <Col span={12}>
+                  <Typography.Text type="secondary">{text('时间窗止', 'Window To')}</Typography.Text>
+                  <Input type="datetime-local" value={to} onChange={e => setTo(e.target.value)} />
+                </Col>
+              </Row>
               <div>
                 <Typography.Text type="secondary">{text('关联验证数据集', 'Validation Dataset')}</Typography.Text>
                 <Select allowClear style={{ width: '100%' }} value={datasetId} options={datasets.map(d => ({ value: d.id, label: d.name }))} onChange={setDatasetId} />
@@ -159,8 +298,22 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
                 <Select allowClear style={{ width: '100%' }} value={validationRunId} options={runs.map(r => ({ value: r.runId, label: r.runId }))} onChange={setValidationRunId} />
               </div>
               <div>
-                <Typography.Text type="secondary">{text('目标节拍 (ms)', 'Target Takt (ms)')}</Typography.Text>
-                <InputNumber style={{ width: '100%' }} min={20} max={10000} value={targetTaktMs} onChange={v => setTargetTaktMs(v ?? 500)} />
+                <Typography.Text type="secondary">{text('关联计量研究 (MSA)', 'Metrology Study (MSA)')}</Typography.Text>
+                <Select
+                  allowClear
+                  style={{ width: '100%' }}
+                  value={metrologyStudyId}
+                  options={metrologyStudies.map(s => ({
+                    value: s.id,
+                    label: `${s.name}${s.status ? ` · ${s.status}` : ''}${s.qualityGrade ? ` · ${s.qualityGrade}` : ''}`,
+                  }))}
+                  onChange={setMetrologyStudyId}
+                />
+              </div>
+              <div>
+                <Checkbox checked={requireMetrologyStudy} onChange={e => setRequireMetrologyStudy(e.target.checked)}>
+                  {text('要求有效的 MSA/重复性研究', 'Require a valid MSA/repeatability study')}
+                </Checkbox>
               </div>
               <Row gutter={8}>
                 <Col span={12}><Input placeholder={text('客户代表', 'Customer Rep')} value={customerRep} onChange={e => setCustomerRep(e.target.value)} /></Col>
@@ -199,17 +352,74 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
                 title={<Space><span>{text('验收结论', 'Conclusion')}:</span><Tag color={conclusionColor[report.signOff.conclusion]}>{report.signOff.conclusion}</Tag><span>{report.signOff.summary}</span></Space>}
               />
               <Row gutter={12} style={{ marginBottom: 12 }}>
-                <Col span={6}><Statistic title={text('误检率', 'FP Rate')} value={report.qualityRates.falsePositiveRate * 100} precision={2} suffix="%" /></Col>
-                <Col span={6}><Statistic title={text('漏检率', 'FN Rate')} value={report.qualityRates.falseNegativeRate * 100} precision={2} suffix="%" /></Col>
+                <Col span={6}><Statistic title={text('误检率', 'FP Rate')} value={formatRate(report.qualityRates.falsePositiveRate)} /></Col>
+                <Col span={6}><Statistic title={text('漏放率', 'FN Rate')} value={formatRate(report.qualityRates.falseNegativeRate)} /></Col>
                 <Col span={6}><Statistic title={text('P95 节拍', 'P95 Takt')} value={report.takt.p95Ms} precision={1} suffix="ms" /></Col>
-                <Col span={6}><Statistic title={text('运行稳定率', 'Uptime')} value={report.stability.uptimePercent} precision={2} suffix="%" /></Col>
+                <Col span={6}>
+                  <Statistic
+                    title={text('运行稳定率', 'Uptime')}
+                    value={report.stability.uptimePercent == null ? '无样本' : report.stability.uptimePercent}
+                    precision={report.stability.uptimePercent == null ? undefined : 2}
+                    suffix={report.stability.uptimePercent == null ? undefined : '%'}
+                  />
+                </Col>
               </Row>
               <Descriptions size="small" column={2} bordered style={{ marginBottom: 12 }}>
                 <Descriptions.Item label={text('项目 / 设备', 'Project / Equip')}>{report.project.projectName} ({report.project.equipmentCode})</Descriptions.Item>
+                <Descriptions.Item label={text('工位 / 时间窗', 'Station / Window')}>
+                  {report.evidence?.stationId ?? report.project.stationId}
+                  {report.evidence?.from ? ` · ${new Date(report.evidence.from).toLocaleString()}` : ''}
+                  {report.evidence?.to ? ` ~ ${new Date(report.evidence.to).toLocaleString()}` : ''}
+                </Descriptions.Item>
                 <Descriptions.Item label={text('软件 / 配方', 'SW / Recipe')}>{report.versions.softwareVersion} / v{report.versions.recipeVersion ?? '-'}</Descriptions.Item>
                 <Descriptions.Item label={text('P50 / P95 / P99 节拍', 'Takt P50/P95/P99')}>{`${report.takt.p50Ms} / ${report.takt.p95Ms} / ${report.takt.p99Ms} ms`}</Descriptions.Item>
-                <Descriptions.Item label={text('重复测量精度', 'Repeatability')}>{`${report.repeatability.qualityGrade} (${report.repeatability.accuracyClaim})`}</Descriptions.Item>
+                <Descriptions.Item label={text('已判定准确率', 'Judged Accuracy')}>{formatRate(report.qualityRates.confusionMatrix?.judgedAccuracy ?? report.qualityRates.detectionAccuracy)}</Descriptions.Item>
+                <Descriptions.Item label={text('自动判定覆盖率', 'Automatic Coverage')}>{formatRate(report.qualityRates.confusionMatrix?.automaticCoverage)}</Descriptions.Item>
+                <Descriptions.Item label={text('重复测量精度', 'Repeatability')}>
+                  {`${report.repeatability.qualityGrade} (${report.repeatability.accuracyClaim})${report.repeatability.studyName ? ` · ${report.repeatability.studyName}` : ''}`}
+                </Descriptions.Item>
+                <Descriptions.Item label={text('证据哈希', 'Evidence Hashes')}>
+                  {`WF: ${report.evidence?.workflowHash ?? '-'} / DEP: ${report.evidence?.dependencyManifestHash ?? '-'}`}
+                </Descriptions.Item>
               </Descriptions>
+              {report.qualityRates.confusionMatrix && (
+                <Descriptions size="small" column={3} bordered style={{ marginBottom: 12 }}>
+                  <Descriptions.Item label={text('真 OK / 真 NG 总数', 'Expected OK / NG')}>
+                    {`${report.qualityRates.confusionMatrix.expectedOkTotal} / ${report.qualityRates.confusionMatrix.expectedNgTotal}`}
+                  </Descriptions.Item>
+                  <Descriptions.Item label={text('判对 OK / NG', 'True OK / NG')}>
+                    {`${report.qualityRates.confusionMatrix.trueOk} / ${report.qualityRates.confusionMatrix.trueNg}`}
+                  </Descriptions.Item>
+                  <Descriptions.Item label={text('误判 OK / NG', 'False OK / NG')}>
+                    {`${report.qualityRates.confusionMatrix.falseOk} / ${report.qualityRates.confusionMatrix.falseNg}`}
+                  </Descriptions.Item>
+                  <Descriptions.Item label={text('待复核 / 异常 / 未知', 'Review / Error / Unknown')}>
+                    {`${report.qualityRates.confusionMatrix.review ?? 0} / ${report.qualityRates.confusionMatrix.error ?? 0} / ${report.qualityRates.confusionMatrix.unknown ?? 0}`}
+                  </Descriptions.Item>
+                  <Descriptions.Item label={text('真 NG 待复核 / 异常 / 未知', 'NG Review / Error / Unknown')}>
+                    {`${report.qualityRates.confusionMatrix.expectedNgReview ?? 0} / ${report.qualityRates.confusionMatrix.expectedNgError ?? 0} / ${report.qualityRates.confusionMatrix.expectedNgUnknown ?? 0}`}
+                  </Descriptions.Item>
+                  <Descriptions.Item label={text('未标注', 'Unlabeled')}>
+                    {report.qualityRates.confusionMatrix.unlabeledTotal ?? 0}
+                  </Descriptions.Item>
+                </Descriptions>
+              )}
+              {report.evidence && (report.evidence.blockers.length > 0 || report.evidence.issues.length > 0) && (
+                <Alert
+                  type={report.evidence.blockers.length > 0 ? 'error' : 'warning'}
+                  style={{ marginBottom: 12 }}
+                  title={text('证据校验', 'Evidence Validation')}
+                  description={
+                    <div>
+                      {report.evidence.blockers.map((item, index) => <div key={`b-${index}`}>· {item}</div>)}
+                      {report.evidence.issues.map((item, index) => <div key={`i-${index}`}>· {item}</div>)}
+                    </div>
+                  }
+                />
+              )}
+              {report.repeatability.issue && (
+                <Alert type="warning" style={{ marginBottom: 12 }} showIcon title={report.repeatability.issue} />
+              )}
               <Divider style={{ margin: '8px 0' }} />
               <Table
                 size="small"

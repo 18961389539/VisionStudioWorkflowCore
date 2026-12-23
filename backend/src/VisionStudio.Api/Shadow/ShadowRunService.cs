@@ -383,8 +383,8 @@ public sealed class ShadowRunService(
                 QualityDispositions.Resolve(shadowResult.Success, shadowResult.QualityDisposition));
             var primaryDisp = QualityDispositions.ToWireString(
                 QualityDispositions.Parse(input.PrimaryDisposition));
-            var primaryHash = input.PrimaryFrameHash ?? input.SharedFrame?.ContentHash;
-            var shadowHash = shadowResult.InputFrameHash ?? input.SharedFrame?.ContentHash;
+            var primaryHash = input.PrimaryFrameHash;
+            var shadowHash = shadowResult.InputFrameHash;
 
             var disagreed = state.Comparer.RecordComparison(
                 primaryDisp, input.PrimaryDurationMs, shadowDisp, shadowDuration, shadowResult.Success,
@@ -451,8 +451,12 @@ public sealed class ShadowRunService(
         var candidateLabel = state.Config.CandidateJobId is null
             ? "Candidate"
             : $"{state.Config.CandidateJobId} v{state.Config.CandidateJobVersion}";
-        var agreementText = metrics.AgreementRate is { } rate ? $"{rate:P1}" : "样本不足（尚无对比帧）";
-        var summary = $"已对比 {metrics.TotalCompared} 帧，一致率 {agreementText}，判定不一致 {metrics.DisagreementCount} 件（已自动加入复核列表）；"
+        var agreementText = metrics.AgreementRate is { } rate ? $"{rate:P1}" : "无有效可比样本";
+        var coverageText = metrics.FrameVerificationCoverageRate is { } coverage ? $"{coverage:P1}" : "无样本";
+        var sameFrameText = metrics.FrameSameRate is { } sameFrame ? $"{sameFrame:P1}" : "无有效可比样本";
+        var summary = $"已对比 {metrics.TotalCompared} 帧，有效可比 {metrics.ValidComparableCount} 帧，有效一致率 {agreementText}，有效可比差异 {metrics.ComparableDisagreementCount} 件；"
+            + $"原始判定差异 {metrics.DisagreementCount} 件（已自动加入复核列表）；帧核验覆盖率 {coverageText}，同帧率 {sameFrameText}，"
+            + $"未核验 {metrics.FrameMissingCount} 帧，错帧 {metrics.FrameConsistencyMismatched} 帧；"
             + $"正式平均 {metrics.PrimaryAverageDurationMs:0.#}ms / 候选平均 {metrics.ShadowAverageDurationMs:0.#}ms。";
 
         return new ShadowValidationReport(

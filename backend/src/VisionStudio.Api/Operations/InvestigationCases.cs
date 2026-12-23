@@ -422,8 +422,12 @@ public sealed class InvestigationCaseService(
             reasons.Add($"False OK regressed from {baseline.Summary.FalseOk} to {candidate.Summary.FalseOk}.");
         if (candidate.Summary.FalseNg > baseline.Summary.FalseNg)
             reasons.Add($"False NG regressed from {baseline.Summary.FalseNg} to {candidate.Summary.FalseNg}.");
-        if (candidate.Summary.Accuracy + 1e-9 < baseline.Summary.Accuracy)
-            reasons.Add($"Accuracy regressed from {baseline.Summary.Accuracy:P2} to {candidate.Summary.Accuracy:P2}.");
+        if (candidate.Summary.Accuracy is null)
+            reasons.Add("Candidate accuracy is not evaluable because no samples were judged.");
+        else if (baseline.Summary.Accuracy is { } baselineAccuracy
+            && candidate.Summary.Accuracy is { } candidateAccuracy
+            && candidateAccuracy + 1e-9 < baselineAccuracy)
+            reasons.Add($"Accuracy regressed from {baselineAccuracy:P2} to {candidateAccuracy:P2}.");
         if (baseline.WorkflowHash.Equals(candidate.WorkflowHash, StringComparison.OrdinalIgnoreCase))
             warnings.Add("Baseline and candidate workflow hashes are identical; the fix may live outside workflow JSON (plugin/model/runtime dependency). Confirm provenance separately.");
 

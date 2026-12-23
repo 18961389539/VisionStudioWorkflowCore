@@ -106,7 +106,11 @@ public sealed partial class SqliteSchemaMigrationRunner
             "run_traces.initial_disposition + reviewed_disposition + reviewed_at + reviewed_by + review_note + review_history_json"),
         // 2026-12-22（P0 AI缺陷类型覆盖率闭环）：支持多标签缺陷标注（DefectType/Severity/RegionId/Critical）。
         new(47, "Dataset item multi-label defect annotations", "", ApplyDatasetItemDefectAnnotationsAsync,
-            "validation_dataset_items.defect_annotations_json")
+            "validation_dataset_items.defect_annotations_json"),
+        // 2026-12-23（P0 影子复核）：未确认/非真值样本必须可落库为 UNLABELED，且旧标签、索引与外键
+        // 在事务内重建后逐行核对；任何不一致直接抛错让 runner 回滚。
+        new(48, "Dataset item UNLABELED disposition support", "", ApplyDatasetItemExpectedDispositionRebuildAsync,
+            "validation_dataset_items expected_disposition check includes UNLABELED (transactional rebuild)")
     ];
 
     private sealed class Migration

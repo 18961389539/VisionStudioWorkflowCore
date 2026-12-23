@@ -21,7 +21,12 @@ public sealed record ShadowComparisonMetrics(
     long FrameConsistencyChecked = 0,
     long FrameConsistencyMatched = 0,
     long FrameConsistencyMismatched = 0,
-    double FrameConsistencyRate = 1.0);
+    double? FrameConsistencyRate = null,
+    long ValidComparableCount = 0,
+    long ComparableDisagreementCount = 0,
+    long FrameMissingCount = 0,
+    double? FrameVerificationCoverageRate = null,
+    double? FrameSameRate = null);
 
 /// <summary>
 /// 影子运行结果比对器：使用统一 <see cref="QualityDisposition"/> 口径统计正式配方与候选配方的
@@ -40,6 +45,8 @@ public sealed class ShadowResultComparer(int durationWindowSize = ShadowResultCo
     private long _frameChecked;
     private long _frameMatched;
     private long _frameMismatched;
+    private long _frameMissing;
+    private long _comparableDisagreements;
     private readonly BoundedDurationWindow _primaryDurations = new(Math.Max(16, durationWindowSize));
     private readonly BoundedDurationWindow _shadowDurations = new(Math.Max(16, durationWindowSize));
 
@@ -74,13 +81,20 @@ public sealed class ShadowResultComparer(int durationWindowSize = ShadowResultCo
                 default: _shadowError++; break;
             }
             if (disagreed) _disagreements++;
-            if (!string.IsNullOrEmpty(primaryFrameHash) && !string.IsNullOrEmpty(shadowFrameHash))
+            if (!string.IsNullOrWhiteSpace(primaryFrameHash) && !string.IsNullOrWhiteSpace(shadowFrameHash))
             {
                 _frameChecked++;
-                if (string.Equals(primaryFrameHash, shadowFrameHash, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(primaryFrameHash.Trim(), shadowFrameHash.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
                     _frameMatched++;
+                    if (disagreed) _comparableDisagreements++;
+                }
                 else
                     _frameMismatched++;
+            }
+            else
+            {
+                _frameMissing++;
             }
             if (double.IsFinite(primaryDurationMs) && primaryDurationMs >= 0) _primaryDurations.Add(primaryDurationMs);
             if (double.IsFinite(shadowDurationMs) && shadowDurationMs >= 0) _shadowDurations.Add(shadowDurationMs);
@@ -104,7 +118,9 @@ public sealed class ShadowResultComparer(int durationWindowSize = ShadowResultCo
                 ShadowReview: _shadowReview,
                 ShadowError: _shadowError,
                 DisagreementCount: _disagreements,
-                AgreementRate: _total > 0 ? (double)(_total - _disagreements) / _total : null,
+                AgreementRate: _frameMatched > 0
+                    ? (double)(_frameMatched - _comparableDisagreements) / _frameMatched
+                    : null,
                 PrimaryAverageDurationMs: _primaryDurations.Average,
                 PrimaryP99DurationMs: _primaryDurations.Percentile(0.99),
                 ShadowAverageDurationMs: _shadowDurations.Average,
@@ -112,7 +128,12 @@ public sealed class ShadowResultComparer(int durationWindowSize = ShadowResultCo
                 FrameConsistencyChecked: _frameChecked,
                 FrameConsistencyMatched: _frameMatched,
                 FrameConsistencyMismatched: _frameMismatched,
-                FrameConsistencyRate: _frameChecked > 0 ? (double)_frameMatched / _frameChecked : 1.0);
+                FrameConsistencyRate: _frameChecked > 0 ? (double)_frameMatched / _frameChecked : null,
+                ValidComparableCount: _frameMatched,
+                ComparableDisagreementCount: _comparableDisagreements,
+                FrameMissingCount: _frameMissing,
+                FrameVerificationCoverageRate: _total > 0 ? (double)_frameChecked / _total : null,
+                FrameSameRate: _frameChecked > 0 ? (double)_frameMatched / _frameChecked : null);
         }
     }
 

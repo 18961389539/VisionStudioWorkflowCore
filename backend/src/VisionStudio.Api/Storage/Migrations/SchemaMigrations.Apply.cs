@@ -107,6 +107,120 @@ SET base_workflow_hash = COALESCE(base_workflow_hash, workflow_hash),
         await EnsureColumnAsync(connection, tx, "validation_dataset_items", "defect_annotations_json", "TEXT NOT NULL DEFAULT '[]'", ct);
     }
 
+    private static async Task ApplyDatasetItemExpectedDispositionRebuildAsync(
+        SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        if (!await TableExistsAsync(connection, tx, "validation_dataset_items", ct)) return;
+        await EnsureColumnAsync(connection, tx, "validation_dataset_items", "defect_annotations_json", "TEXT NOT NULL DEFAULT '[]'", ct);
+
+        var existingSql = await ReadTableSqlAsync(connection, tx, "validation_dataset_items", ct);
+        if (existingSql.Contains("'UNLABELED'", StringComparison.OrdinalIgnoreCase))
+        {
+            await EnsureDatasetItemSourceIndexAsync(connection, tx, ct);
+            await VerifyDatasetItemForeignKeysAsync(connection, tx, ct);
+            return;
+        }
+
+        const string columns = "dataset_id, item_id, source_kind, source_ref, expected_disposition, note, sort_order, added_at, defect_annotations_json";
+        await ExecuteAsync(connection, tx, "DROP TABLE IF EXISTS validation_dataset_items_v48;", ct);
+        await ExecuteAsync(connection, tx, """
+CREATE TABLE validation_dataset_items_v48 (
+    dataset_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL CHECK(source_kind IN ('TRACE','MEDIA')),
+    source_ref TEXT NOT NULL,
+    expected_disposition TEXT NOT NULL CHECK(expected_disposition IN ('OK','NG','UNLABELED')),
+    note TEXT NULL,
+    sort_order INTEGER NOT NULL,
+    added_at TEXT NOT NULL,
+    defect_annotations_json TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY(dataset_id,item_id),
+    UNIQUE(dataset_id,source_kind,source_ref),
+    FOREIGN KEY(dataset_id) REFERENCES validation_datasets(id) ON DELETE CASCADE
+);
+""", ct);
+        await ExecuteAsync(connection, tx, $"""
+INSERT INTO validation_dataset_items_v48 ({columns})
+SELECT {columns} FROM validation_dataset_items;
+""", ct);
+
+        var oldCount = await ScalarLongAsync(connection, tx, "SELECT COUNT(*) FROM validation_dataset_items;", ct);
+        var newCount = await ScalarLongAsync(connection, tx, "SELECT COUNT(*) FROM validation_dataset_items_v48;", ct);
+        if (oldCount != newCount)
+            throw new InvalidOperationException(
+                $"validation_dataset_items v48 rebuild row count mismatch: old={oldCount}, new={newCount}.");
+
+        var missingFromNew = await ScalarLongAsync(connection, tx,
+            $"SELECT EXISTS(SELECT {columns} FROM validation_dataset_items EXCEPT SELECT {columns} FROM validation_dataset_items_v48);", ct);
+        var extraInNew = await ScalarLongAsync(connection, tx,
+            $"SELECT EXISTS(SELECT {columns} FROM validation_dataset_items_v48 EXCEPT SELECT {columns} FROM validation_dataset_items);", ct);
+        if (missingFromNew != 0 || extraInNew != 0)
+            throw new InvalidOperationException(
+                $"validation_dataset_items v48 rebuild content mismatch: missingFromNew={missingFromNew}, extraInNew={extraInNew}.");
+
+        await ExecuteAsync(connection, tx, "DROP TABLE validation_dataset_items;", ct);
+        await ExecuteAsync(connection, tx, "ALTER TABLE validation_dataset_items_v48 RENAME TO validation_dataset_items;", ct);
+        await EnsureDatasetItemSourceIndexAsync(connection, tx, ct);
+
+        var indexCount = await ScalarLongAsync(connection, tx, """
+SELECT COUNT(*) FROM sqlite_master
+WHERE type='index' AND name='ix_validation_dataset_items_source' AND tbl_name='validation_dataset_items';
+""", ct);
+        if (indexCount != 1)
+            throw new InvalidOperationException("validation_dataset_items v48 rebuild did not restore ix_validation_dataset_items_source.");
+
+        await VerifyDatasetItemForeignKeysAsync(connection, tx, ct);
+    }
+
+    private static async Task<string> ReadTableSqlAsync(
+        SqliteConnection connection, SqliteTransaction tx, string table, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "SELECT sql FROM sqlite_master WHERE type='table' AND name=$name;";
+        command.Parameters.AddWithValue("$name", table);
+        return Convert.ToString(await command.ExecuteScalarAsync(ct)) ?? string.Empty;
+    }
+
+    private static async Task ExecuteAsync(
+        SqliteConnection connection, SqliteTransaction tx, string sql, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<long> ScalarLongAsync(
+        SqliteConnection connection, SqliteTransaction tx, string sql, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = sql;
+        return Convert.ToInt64(await command.ExecuteScalarAsync(ct));
+    }
+
+    private static async Task EnsureDatasetItemSourceIndexAsync(
+        SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        await ExecuteAsync(connection, tx,
+            "CREATE INDEX IF NOT EXISTS ix_validation_dataset_items_source ON validation_dataset_items(source_kind,source_ref);", ct);
+    }
+
+    private static async Task VerifyDatasetItemForeignKeysAsync(
+        SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "PRAGMA foreign_key_check(validation_dataset_items);";
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (await reader.ReadAsync(ct))
+        {
+            throw new InvalidOperationException(
+                $"validation_dataset_items v48 rebuild failed foreign_key_check for dataset '{reader.GetValue(0)}' / item '{reader.GetValue(1)}'.");
+        }
+    }
+
     private static async Task<bool> TableExistsAsync(SqliteConnection connection, SqliteTransaction tx, string table, CancellationToken ct)
     {
         await using var command = connection.CreateCommand();

@@ -241,9 +241,10 @@ public sealed class ProductRecipeStore(IVisionStudioDbFactory dbFactory, JobStor
     public static List<string> Evaluate(ValidationRunSummary s, ValidationAcceptancePolicy p)
     {
         var reasons=new List<string>();
-        if(s.Accuracy < p.MinimumAccuracy) reasons.Add($"Accuracy {s.Accuracy:P2} < {p.MinimumAccuracy:P2}");
-        var expectedNg = s.TrueNg + s.FalseOk;
-        var expectedOk = s.TrueOk + s.FalseNg;
+        if (s.Accuracy is not { } accuracy) reasons.Add("Accuracy is not evaluable because no samples were judged");
+        else if(accuracy < p.MinimumAccuracy) reasons.Add($"Accuracy {accuracy:P2} < {p.MinimumAccuracy:P2}");
+        var expectedNg = s.ConfusionMatrix?.ExpectedNgTotal ?? s.TrueNg + s.FalseOk;
+        var expectedOk = s.ConfusionMatrix?.ExpectedOkTotal ?? s.TrueOk + s.FalseNg;
         if (expectedNg < p.MinimumSamplesPerDisposition)
             reasons.Add($"Validation has {expectedNg} expected NG samples; at least {p.MinimumSamplesPerDisposition} are required to evaluate false-OK rate");
         else if (s.FalseOkRate is not { } falseOkRate)
