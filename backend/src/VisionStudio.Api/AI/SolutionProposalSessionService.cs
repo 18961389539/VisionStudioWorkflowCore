@@ -17,7 +17,10 @@ public sealed record SolutionUploadedSampleRequest(
     string? FileName = null,
     IReadOnlyList<string>? DefectTypes = null,
     string? ProductSerialNumber = null,
-    bool HasDepthChannel = false);
+    bool HasDepthChannel = false,
+    string? ProductionBatch = null,
+    string? CaptureGroupId = null,
+    string? ImageContentHash = null);
 
 public sealed record StartSolutionSessionRequest(
     string Requirement,
@@ -220,7 +223,14 @@ public sealed class SolutionProposalSessionService(
         if (session.RecommendedWorkflow is null)
             throw new ApiConflictException("当前方案没有可批准的工作流。");
 
-        var accepted = session.Iterations.Any(i => i.Accepted);
+        var recommendedHash = WorkflowDiffHelper.ComputeHash(session.RecommendedWorkflow);
+        var accepted = session.Iterations.Any(i =>
+            i.Accepted
+            && (session.AdoptedIterationIndex is null || i.IterationIndex == session.AdoptedIterationIndex)
+            && string.Equals(
+                i.WorkflowHash ?? WorkflowDiffHelper.ComputeHash(i.Workflow),
+                recommendedHash,
+                StringComparison.Ordinal));
         if (!accepted && !request.AcknowledgeUnaccepted)
             throw new ApiConflictException("当前方案尚未通过独立数据集验收；如需强制批准，请勾选确认人工复核 (acknowledgeUnaccepted=true)。");
 
@@ -449,6 +459,8 @@ public sealed class SolutionProposalSessionService(
             RecommendedPlanId = report.RecommendedPlanId,
             RecommendedWorkflow = report.RecommendedWorkflow,
             Summary = report.Summary,
+            AdoptedIterationIndex = report.AdoptedIterationIndex,
+            EvidenceIssues = report.EvidenceIssues,
             UpdatedAt = DateTimeOffset.UtcNow
         }, ct).ConfigureAwait(false);
     }
@@ -510,7 +522,10 @@ public sealed class SolutionProposalSessionService(
                     s.ExpectedDisposition,
                     ImageRef: imageRef,
                     DefectTypes: s.DefectTypes,
-                    ProductSerialNumber: s.ProductSerialNumber));
+                    ProductSerialNumber: s.ProductSerialNumber,
+                    ProductionBatch: s.ProductionBatch,
+                    CaptureGroupId: s.CaptureGroupId,
+                    ImageContentHash: s.ImageContentHash));
 
                 images.Add(new SampleImageInput(
                     s.SampleId,

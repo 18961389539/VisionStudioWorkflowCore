@@ -85,6 +85,24 @@ public sealed record FailureSampleAttribution(
     double? DurationMs = null,
     string? ErrorMessage = null);
 
+/// <summary>
+/// 单个数据集分区（迭代验证集或最终盲测集）的混淆矩阵证据。
+/// 零分母比率保持 null；未完成判定（复核/异常/未知/跳过/取消）单列并阻止宣称独立验收通过。
+/// </summary>
+public sealed record SolutionSetMetrics(
+    int SampleCount,
+    int JudgedCount,
+    double? JudgedAccuracy,
+    double? Coverage,
+    int FalseNegatives,
+    int FalsePositives,
+    double? FalseNegativeRate,
+    double? FalsePositiveRate,
+    int ReviewCount,
+    int ErrorCount,
+    double? P99CycleTimeMs,
+    IReadOnlyList<string> EvidenceIssues);
+
 public sealed record SolutionIterationRecord(
     int IterationIndex,
     string PlanId,
@@ -101,7 +119,10 @@ public sealed record SolutionIterationRecord(
     string FailureSummary,
     IReadOnlyList<FailureSampleAttribution> FailureAttributions,
     string FailureAnalysisSource,
-    DateTimeOffset Timestamp);
+    DateTimeOffset Timestamp,
+    SolutionSetMetrics? ValidationMetrics = null,
+    SolutionSetMetrics? FinalAcceptanceMetrics = null,
+    string? WorkflowHash = null);
 
 public sealed record SolutionTopologyDiff(
     IReadOnlyList<string> AddedNodes,
@@ -166,4 +187,6 @@ public sealed record SolutionProposalSession(
     string? ShadowStationId = null,
     int? AdoptedJobVersion = null,
     string? Summary = null,
-    string? Error = null);
+    string? Error = null,
+    int? AdoptedIterationIndex = null,
+    IReadOnlyList<string>? EvidenceIssues = null);

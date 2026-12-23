@@ -143,6 +143,9 @@ public sealed class HoldoutValidationService(DatasetTrialExecutor executor)
         }
 
         var primaryKeys = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var serialKeys = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var batchKeys = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var captureGroupKeys = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var contentHashes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var window = timeWindow is { Ticks: > 0 } ? timeWindow.Value : TimeSpan.FromMinutes(10);
 
@@ -153,12 +156,23 @@ public sealed class HoldoutValidationService(DatasetTrialExecutor executor)
             if (primaryKeys.TryGetValue(key, out var firstIdx)) Union(firstIdx, i);
             else primaryKeys[key] = i;
 
-            if (strategy != DatasetSplitStrategy.ByItem && !string.IsNullOrWhiteSpace(item.ImageContentHash))
+            // 实物编号、生产批次与采集组始终作为强隔离键：无论主策略是什么，
+            // 同一实物/批次/近重复图像都不能跨调参、验证与最终盲测集合。
+            UnionSharedKey(serialKeys, item.ProductSerialNumber, i);
+            UnionSharedKey(batchKeys, item.ProductionBatch, i);
+            UnionSharedKey(captureGroupKeys, item.CaptureGroupId, i);
+            if (!string.IsNullOrWhiteSpace(item.ImageContentHash))
             {
-                var hashKey = item.ImageContentHash.Trim();
-                if (contentHashes.TryGetValue(hashKey, out var hashIdx)) Union(hashIdx, i);
-                else contentHashes[hashKey] = i;
+                UnionSharedKey(contentHashes, item.ImageContentHash, i);
             }
+        }
+
+        void UnionSharedKey(Dictionary<string, int> keys, string? raw, int index)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var normalized = raw.Trim();
+            if (keys.TryGetValue(normalized, out var firstIdx)) Union(firstIdx, index);
+            else keys[normalized] = index;
         }
 
         var grouped = new Dictionary<int, List<OptimizationDatasetItem>>();

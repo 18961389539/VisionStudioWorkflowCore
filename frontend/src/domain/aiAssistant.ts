@@ -513,6 +513,21 @@ export type FailureSampleAttribution = {
   errorMessage?: string | null;
 };
 
+export type SolutionSetMetrics = {
+  sampleCount: number;
+  judgedCount: number;
+  judgedAccuracy?: number | null;
+  coverage?: number | null;
+  falseNegatives: number;
+  falsePositives: number;
+  falseNegativeRate?: number | null;
+  falsePositiveRate?: number | null;
+  reviewCount: number;
+  errorCount: number;
+  p99CycleTimeMs?: number | null;
+  evidenceIssues: string[];
+};
+
 export type SolutionIterationRecord = {
   iterationIndex: number;
   planId: string;
@@ -530,6 +545,9 @@ export type SolutionIterationRecord = {
   failureAttributions: FailureSampleAttribution[];
   failureAnalysisSource: string;
   timestamp: string;
+  validationMetrics?: SolutionSetMetrics | null;
+  finalAcceptanceMetrics?: SolutionSetMetrics | null;
+  workflowHash?: string | null;
 };
 
 export type SolutionParameterDiff = {
@@ -583,6 +601,8 @@ export type SolutionProposalSession = {
   adoptedJobVersion?: number | null;
   summary?: string | null;
   error?: string | null;
+  adoptedIterationIndex?: number | null;
+  evidenceIssues?: string[] | null;
   createdAt: string;
   updatedAt: string;
 };

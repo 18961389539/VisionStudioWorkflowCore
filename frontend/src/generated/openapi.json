@@ -6,7 +6,7 @@
   },
   "servers": [
     {
-      "url": "http://127.0.0.1:59966/"
+      "url": "http://127.0.0.1:58031/"
     }
   ],
   "paths": {
@@ -49016,6 +49016,36 @@
           },
           "rationale": {
             "type": "string"
+          },
+          "validationMetrics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SolutionSetMetrics"
+              }
+            ]
+          },
+          "finalAcceptanceMetrics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SolutionSetMetrics"
+              }
+            ]
+          },
+          "finalAcceptanceResult": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HoldoutValidationResult"
+              }
+            ]
           }
         }
       },
@@ -49138,6 +49168,32 @@
           "timestamp": {
             "type": "string",
             "format": "date-time"
+          },
+          "validationMetrics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SolutionSetMetrics"
+              }
+            ]
+          },
+          "finalAcceptanceMetrics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SolutionSetMetrics"
+              }
+            ]
+          },
+          "workflowHash": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -49456,6 +49512,24 @@
               "null",
               "string"
             ]
+          },
+          "adoptedIterationIndex": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "evidenceIssues": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -49573,6 +49647,24 @@
               "null",
               "string"
             ]
+          },
+          "productionBatch": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "captureGroupId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "imageContentHash": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -49588,6 +49680,124 @@
           "RolledBack",
           "Failed"
         ]
+      },
+      "SolutionSetMetrics": {
+        "required": [
+          "sampleCount",
+          "judgedCount",
+          "judgedAccuracy",
+          "coverage",
+          "falseNegatives",
+          "falsePositives",
+          "falseNegativeRate",
+          "falsePositiveRate",
+          "reviewCount",
+          "errorCount",
+          "p99CycleTimeMs",
+          "evidenceIssues"
+        ],
+        "type": "object",
+        "properties": {
+          "sampleCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "judgedCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "judgedAccuracy": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "coverage": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "falseNegatives": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "falsePositives": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "falseNegativeRate": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "falsePositiveRate": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "reviewCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "errorCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "p99CycleTimeMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "evidenceIssues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "SolutionTopologyDiff": {
         "required": [
@@ -49681,6 +49891,24 @@
           "hasDepthChannel": {
             "type": "boolean",
             "default": false
+          },
+          "productionBatch": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "captureGroupId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "imageContentHash": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

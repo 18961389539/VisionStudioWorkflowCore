@@ -7,7 +7,7 @@ import { apiJson } from '../services/apiClient';
 import { ai } from '../services/endpoints';
 import type {
   SolutionApprovalResult, SolutionIterationRecord, SolutionProposalSession,
-  SolutionRevisionEntry
+  SolutionRevisionEntry, SolutionSetMetrics
 } from '../domain/aiAssistant';
 import type { WorkflowPayload } from '../domain/types';
 import type { PrepareWorkflowChange } from '../hooks/useWorkflowChanges';
@@ -312,6 +312,9 @@ export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowC
           {session && <>
             {session.status === 'Running' && <Progress percent={session.progressPercent} status="active" />}
             {session.summary && <Alert type={session.status === 'NeedsManualReview' ? 'warning' : 'info'} showIcon style={{ marginBottom: 8 }} title={session.summary} />}
+            {session.evidenceIssues && session.evidenceIssues.length > 0 && (
+              <Alert type="warning" showIcon style={{ marginBottom: 8 }} title={session.evidenceIssues.join('；')} />
+            )}
 
             {session.parsedRequirement && (
               <Card size="small" type="inner" title={text('识别检测目标与算法推荐', 'Targets & Algorithm Recommendations')} style={{ marginBottom: 8 }}>
@@ -358,7 +361,7 @@ export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowC
             )}
 
             {session.iterations.length > 0 && (
-              <Card size="small" type="inner" title={text('自动参数搜索与独立数据集迭代验证', 'Parameter Search & Independent Holdout Iterations')} style={{ marginBottom: 8 }}>
+              <Card size="small" type="inner" title={text('自动参数搜索、迭代验证与最终盲测', 'Parameter Search, Validation & Final Blind Test')} style={{ marginBottom: 8 }}>
                 <Table<SolutionIterationRecord>
                   size="small"
                   pagination={false}
@@ -367,10 +370,19 @@ export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowC
                   columns={[
                     { title: text('轮次', 'Iter'), dataIndex: 'iterationIndex', width: 55 },
                     {
-                      title: text('独立验证准确率', 'Holdout Acc'),
+                      title: text('迭代验证准确率', 'Validation Acc'),
                       dataIndex: 'holdoutAccuracy',
                       width: 110,
                       render: (v?: number | null) => (v == null ? '-' : `${(v * 100).toFixed(1)}%`)
+                    },
+                    {
+                      title: text('最终盲测准确率', 'Final Blind Acc'),
+                      dataIndex: 'finalAcceptanceMetrics',
+                      width: 125,
+                      render: (m?: SolutionSetMetrics | null) =>
+                        m?.judgedAccuracy == null
+                          ? '-'
+                          : `${(m.judgedAccuracy * 100).toFixed(1)}%`
                     },
                     { title: 'FN / FP', width: 80, render: (_, r) => `${r.falseNegatives} / ${r.falsePositives}` },
                     {

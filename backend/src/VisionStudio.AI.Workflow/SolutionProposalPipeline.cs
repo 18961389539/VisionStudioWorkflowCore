@@ -12,7 +12,10 @@ public sealed record SolutionSampleInput(
     string ExpectedDisposition,
     string? ImageRef = null,
     IReadOnlyList<string>? DefectTypes = null,
-    string? ProductSerialNumber = null);
+    string? ProductSerialNumber = null,
+    string? ProductionBatch = null,
+    string? CaptureGroupId = null,
+    string? ImageContentHash = null);
 
 public sealed record SolutionProposalRequest(
     string Requirement,
@@ -37,7 +40,10 @@ public sealed record SolutionCandidateProposal(
     bool MeetsCycleBudget,
     bool EligibleForRecommendation,
     double Score,
-    string Rationale);
+    string Rationale,
+    SolutionSetMetrics? ValidationMetrics = null,
+    SolutionSetMetrics? FinalAcceptanceMetrics = null,
+    HoldoutValidationResult? FinalAcceptanceResult = null);
 
 public sealed record SolutionProposalReport(
     string ProposalId,
@@ -106,12 +112,22 @@ public sealed partial class SolutionProposalPipeline(
                 s.DefectTypes,
                 SourceKind: s.ImageRef is null ? null : "MEDIA",
                 SourceRef: s.ImageRef,
-                ProductSerialNumber: s.ProductSerialNumber))
+                ProductSerialNumber: s.ProductSerialNumber,
+                CaptureGroupId: s.CaptureGroupId,
+                ProductionBatch: s.ProductionBatch,
+                ImageContentHash: s.ImageContentHash))
             .ToArray();
 
-        var split = HoldoutValidationService.Split(datasetItems, holdoutFraction: 0.3);
-        var tuningItems = split.Tuning.Count > 0 ? split.Tuning : datasetItems;
-        var holdoutItems = split.Holdout;
+        var split = HoldoutValidationService.SplitThreeWay(
+            datasetItems,
+            tuningFraction: 0.6,
+            validationFraction: 0.2,
+            finalAcceptanceFraction: 0.2,
+            strategy: DatasetSplitStrategy.ByProductSerialNumber,
+            seed: "solution-proposal-v1");
+        var tuningItems = split.Tuning;
+        var validationItems = split.Validation;
+        var finalAcceptanceItems = split.FinalAcceptance;
 
         var proposals = new List<SolutionCandidateProposal>(blueprints.Length);
         foreach (var bp in blueprints)
@@ -143,40 +159,68 @@ public sealed partial class SolutionProposalPipeline(
                 continue;
             }
 
-            var adapter = new PlanSampleRunnerAdapter(bp.PlanId, bp.Workflow, sampleRunner);
-            var executor = new DatasetTrialExecutor(adapter);
-            var tuningTrial = await executor.ExecuteAsync(
-                $"prop-{bp.PlanId}", bp.PlanId, bp.TargetNodeId, new Dictionary<string, double>(), tuningItems, ct);
+            if (tuningItems.Count == 0 || validationItems.Count == 0)
+            {
+                proposals.Add(new SolutionCandidateProposal(
+                    bp.PlanId,
+                    bp.Name,
+                    bp.Algorithms,
+                    bp.Workflow,
+                    compiled,
+                    compileErrors,
+                    TuningTrial: null,
+                    HoldoutResult: null,
+                    Accuracy: null,
+                    CycleTimeMs: null,
+                    P99CycleTimeMs: null,
+                    MeetsCycleBudget: false,
+                    EligibleForRecommendation: false,
+                    Score: 0,
+                    Rationale: "独立数据集拆分证据不足（调参集或迭代验证集为空），不参与推荐。"));
+                continue;
+            }
 
+            var tuningAdapter = new PlanSampleRunnerAdapter(bp.PlanId, bp.Workflow, sampleRunner);
+            var tuningExecutor = new DatasetTrialExecutor(tuningAdapter);
+            var tuningTrial = await tuningExecutor.ExecuteAsync(
+                $"prop-tune-{bp.PlanId}", bp.PlanId, bp.TargetNodeId, new Dictionary<string, double>(), tuningItems, ct);
+
+            var validationOutcomes = new List<OptimizationSampleOutcome>();
+            var validationAdapter = new PlanSampleRunnerAdapter(bp.PlanId, bp.Workflow, sampleRunner, validationOutcomes);
+            var validationExecutor = new DatasetTrialExecutor(validationAdapter);
             var constraints = interpretation.Constraints with { MaxP99CycleTimeMs = maxCycleMs };
-            var holdoutSvc = new HoldoutValidationService(executor);
-            var holdoutResult = holdoutItems.Count > 0
-                ? await holdoutSvc.ValidateAsync(
-                    $"prop-{bp.PlanId}",
-                    bp.TargetNodeId,
-                    interpretation.Objective,
-                    constraints,
-                    new OptimizationCandidate(bp.PlanId, new Dictionary<string, double>()),
-                    holdoutItems,
-                    ct)
-                : null;
+            var holdoutSvc = new HoldoutValidationService(validationExecutor);
+            var holdoutResult = await holdoutSvc.ValidateAsync(
+                $"prop-validation-{bp.PlanId}",
+                bp.TargetNodeId,
+                interpretation.Objective,
+                constraints,
+                new OptimizationCandidate(bp.PlanId, new Dictionary<string, double>()),
+                validationItems,
+                ct,
+                ReviewDispositionPolicy.ExcludeFromJudged);
 
-            var evalTrial = holdoutResult?.Trial ?? tuningTrial;
-            var total = evalTrial.TruePositives + evalTrial.TrueNegatives + evalTrial.FalsePositives + evalTrial.FalseNegatives;
-            var accuracy = total > 0 ? (double)(evalTrial.TruePositives + evalTrial.TrueNegatives) / total : 0.0;
-            var p99 = evalTrial.P99CycleTimeMs ?? evalTrial.CycleTimeMs;
+            var evalTrial = holdoutResult.Trial ?? tuningTrial;
+            var validationMetrics = SolutionAcceptanceEvaluator.Evaluate(validationOutcomes, evalTrial, "validation");
+            var accuracy = validationMetrics.JudgedAccuracy;
+            var p99 = validationMetrics.P99CycleTimeMs;
             var meetsBudget = maxCycleMs is null || (p99 is not null && p99.Value <= maxCycleMs.Value);
-            var eligible = compiled && meetsBudget && (holdoutResult is null || holdoutResult.Passed);
+            var validationPassed = holdoutResult is { Performed: true, Passed: true }
+                && validationMetrics.EvidenceIssues.Count == 0;
+            var eligible = compiled && meetsBudget && validationPassed;
 
             var cycleFactor = maxCycleMs is > 0 && evalTrial.CycleTimeMs is { } cMs
                 ? Math.Max(0, 1.0 - cMs / (maxCycleMs.Value * 1.5))
                 : 0.5;
-            var score = Math.Round(accuracy * 0.8 + cycleFactor * 0.2, 4);
+            var score = Math.Round((accuracy ?? 0.0) * 0.8 + cycleFactor * 0.2, 4);
+            var accuracyText = accuracy is { } acc ? $"{acc:P1}" : "无样本";
             var rationale = eligible
-                ? $"精度={accuracy:P1}，平均节拍={evalTrial.CycleTimeMs:0.#}ms（P99={p99:0.#}ms），满足约束。"
+                ? $"精度={accuracyText}，平均节拍={evalTrial.CycleTimeMs:0.#}ms（P99={p99:0.#}ms），满足约束。"
                 : !meetsBudget
                     ? $"节拍超标：P99={p99:0.#}ms > 上限 {maxCycleMs:0.#}ms。"
-                    : $"独立样本验证未通过（精度={accuracy:P1}）。";
+                    : validationMetrics.EvidenceIssues.Count > 0
+                        ? $"独立验证证据不足：{string.Join("；", validationMetrics.EvidenceIssues)}"
+                        : $"独立样本验证未通过（精度={accuracyText}）。";
 
             proposals.Add(new SolutionCandidateProposal(
                 bp.PlanId,
@@ -193,22 +237,97 @@ public sealed partial class SolutionProposalPipeline(
                 meetsBudget,
                 eligible,
                 score,
-                rationale));
+                rationale,
+                validationMetrics));
         }
 
-        var recommended = proposals
+        var preliminary = proposals
             .Where(p => p.EligibleForRecommendation)
             .OrderByDescending(p => p.Score)
             .ThenBy(p => p.PlanId, StringComparer.Ordinal)
             .FirstOrDefault();
+        SolutionCandidateProposal? recommended = preliminary;
+        if (preliminary is not null)
+        {
+            var index = proposals.FindIndex(p => string.Equals(p.PlanId, preliminary.PlanId, StringComparison.Ordinal));
+            var bp = blueprints.Single(b => string.Equals(b.PlanId, preliminary.PlanId, StringComparison.Ordinal));
+            if (finalAcceptanceItems.Count == 0)
+            {
+                proposals[index] = preliminary with
+                {
+                    EligibleForRecommendation = false,
+                    Rationale = preliminary.Rationale + " 最终盲测集为空，证据不足，不能推荐。"
+                };
+                recommended = null;
+            }
+            else
+            {
+                var finalOutcomes = new List<OptimizationSampleOutcome>();
+                var finalAdapter = new PlanSampleRunnerAdapter(preliminary.PlanId, preliminary.Workflow, sampleRunner!, finalOutcomes);
+                var finalExecutor = new DatasetTrialExecutor(finalAdapter);
+                var finalSvc = new HoldoutValidationService(finalExecutor);
+                var constraints = interpretation.Constraints with { MaxP99CycleTimeMs = maxCycleMs };
+                var finalResult = await finalSvc.ValidateAsync(
+                    $"prop-final-{preliminary.PlanId}",
+                    bp.TargetNodeId,
+                    interpretation.Objective,
+                    constraints,
+                    new OptimizationCandidate(preliminary.PlanId, new Dictionary<string, double>()),
+                    finalAcceptanceItems,
+                    ct,
+                    ReviewDispositionPolicy.ExcludeFromJudged);
+                var finalTrial = finalResult.Trial ?? new OptimizationTrial(preliminary.PlanId);
+                var finalMetrics = SolutionAcceptanceEvaluator.Evaluate(finalOutcomes, finalTrial, "final-acceptance");
+                var finalPassed = finalResult is { Performed: true, Passed: true }
+                    && finalMetrics.EvidenceIssues.Count == 0;
+                if (finalPassed)
+                {
+                    proposals[index] = preliminary with
+                    {
+                        ValidationMetrics = preliminary.ValidationMetrics,
+                        FinalAcceptanceMetrics = finalMetrics,
+                        FinalAcceptanceResult = finalResult,
+                        Rationale = $"{preliminary.Rationale} 最终盲测通过（{SolutionAcceptanceEvaluator.Describe(finalMetrics)}）。"
+                    };
+                    recommended = proposals[index];
+                }
+                else
+                {
+                    var finalReason = finalMetrics.EvidenceIssues.Count > 0
+                        ? "最终盲测证据不足：" + string.Join("；", finalMetrics.EvidenceIssues)
+                        : $"最终盲测未通过（{SolutionAcceptanceEvaluator.Describe(finalMetrics)}）。";
+                    proposals[index] = preliminary with
+                    {
+                        EligibleForRecommendation = false,
+                        ValidationMetrics = preliminary.ValidationMetrics,
+                        FinalAcceptanceMetrics = finalMetrics,
+                        FinalAcceptanceResult = finalResult,
+                        Rationale = $"{preliminary.Rationale} {finalReason}"
+                    };
+                    for (var i = 0; i < proposals.Count; i++)
+                    {
+                        if (i != index && proposals[i].EligibleForRecommendation)
+                            proposals[i] = proposals[i] with
+                            {
+                                EligibleForRecommendation = false,
+                                Rationale = proposals[i].Rationale + " 最终盲测已用于冻结候选，本轮不推荐替代候选。"
+                            };
+                    }
+                    recommended = null;
+                }
+            }
+        }
 
         var table = proposals
             .Select(p => $"{p.PlanId}({p.Name}): 编译={(p.Compiled ? "通过" : "失败")}, 精度={(p.Accuracy is { } a ? $"{a:P1}" : "-")}, 节拍={(p.CycleTimeMs is { } t ? $"{t:0.#}ms" : "-")}, 推荐={(p.EligibleForRecommendation ? "候选" : "淘汰")}")
             .ToArray();
 
         var summary = recommended is null
-            ? $"已生成并评估 {proposals.Count} 套检测方案，暂无同时满足精度与节拍要求的推荐方案，请检查样本或放宽约束。"
-            : $"推荐方案 {recommended.PlanId}（{recommended.Name}）：精度={recommended.Accuracy:P1}，平均节拍={recommended.CycleTimeMs:0.#}ms，P99={recommended.P99CycleTimeMs:0.#}ms；需工程师确认后保存为配方。";
+            ? $"已生成并评估 {proposals.Count} 套检测方案，暂无同时满足数据集验证、最终盲测与节拍要求的推荐方案，请检查样本或放宽约束。"
+            : $"推荐方案 {recommended.PlanId}（{recommended.Name}）：独立验证精度={FormatAccuracy(recommended.Accuracy)}，"
+                + $"平均节拍={recommended.CycleTimeMs:0.#}ms，P99={recommended.P99CycleTimeMs:0.#}ms；"
+                + (recommended.FinalAcceptanceMetrics is { } fm ? $"最终盲测：{SolutionAcceptanceEvaluator.Describe(fm)}；" : string.Empty)
+                + "需工程师确认后保存为配方。";
 
         return new SolutionProposalReport(
             ProposalId: $"sol-{Guid.NewGuid():N}",
@@ -310,6 +429,9 @@ public sealed partial class SolutionProposalPipeline(
             : null;
     }
 
+    private static string FormatAccuracy(double? accuracy)
+        => accuracy is { } value ? $"{value:P1}" : "无样本";
+
     private static NodeDefinition Node(string id, string type, string name, double x, double y, Dictionary<string, object?> parameters)
     {
         var jsonParams = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -324,9 +446,18 @@ public sealed partial class SolutionProposalPipeline(
     private sealed class PlanSampleRunnerAdapter(
         string planId,
         WorkflowDefinition workflow,
-        ISolutionCandidateSampleRunner inner) : IOptimizationSampleRunner
+        ISolutionCandidateSampleRunner inner,
+        List<OptimizationSampleOutcome>? capture = null) : IOptimizationSampleRunner
     {
-        public Task<OptimizationSampleOutcome> RunAsync(OptimizationSampleRunRequest request, CancellationToken ct)
-            => inner.RunAsync(planId, workflow, request.Item, ct);
+        public async Task<OptimizationSampleOutcome> RunAsync(OptimizationSampleRunRequest request, CancellationToken ct)
+        {
+            var outcome = await inner.RunAsync(planId, workflow, request.Item, ct).ConfigureAwait(false);
+            if (capture is not null)
+            {
+                lock (capture)
+                    capture.Add(outcome);
+            }
+            return outcome;
+        }
     }
 }
