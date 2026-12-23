@@ -83,6 +83,20 @@ type OpticalDebugSessionInfo = {
   baselineRestored: boolean;
   status: string;
   pendingManualPrompt?: string | null;
+  pendingConfig?: OpticalCandidateConfig | null;
+  hardwareReadback?: {
+    cameraSettings: { exposureUs: number; gainDb: number };
+    cameraConnected: boolean;
+    lightChannels: LightChannelState[];
+    lightConnected?: boolean | null;
+    focusPositionMm?: number | null;
+    focusConnected?: boolean | null;
+    polarizerMode?: string | null;
+    polarizerAngleDeg?: number | null;
+    polarizerConnected?: boolean | null;
+    readAt: string;
+  } | null;
+  lastError?: string | null;
 };
 
 type Props = {
@@ -205,6 +219,8 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
       setSession(result.session);
       if (result.pausedForManualConfirmation) {
         void messageApi.info(result.manualPrompt || text('需要手动确认光学调节步骤', 'Manual optical adjustment required'));
+      } else if (!result.session.bestTrial) {
+        void messageApi.warning(text('自动优化完成，但没有满足硬约束的候选配置，未推荐或留用任何方案', 'Auto-tuning finished without a feasible candidate; nothing was recommended'));
       } else {
         void messageApi.success(text(`自动优化完成，共评估 ${result.trialsExecuted} 组参数`, `Auto-tuning completed (${result.trialsExecuted} trials)`));
       }
@@ -224,7 +240,11 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
         body: JSON.stringify({}),
       });
       setSession(info);
-      void messageApi.success(text('已确认手动调节', 'Manual step confirmed'));
+      if (info.pendingManualPrompt || info.status === 'AwaitingManualConfirmation') {
+        void messageApi.warning(info.lastError || info.pendingManualPrompt || text('手动调节尚未完成确认', 'Manual step is not confirmed yet'));
+      } else {
+        void messageApi.success(text(`已确认手动调节并完成一次有效试验（共 ${info.history.length} 条）`, `Manual step confirmed with one valid trial (${info.history.length} total)`));
+      }
     } catch (err) {
       void messageApi.error(err instanceof Error ? err.message : text('确认失败', 'Confirmation failed'));
     } finally {
@@ -240,7 +260,11 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
         method: 'POST',
       });
       setSession(info);
-      void messageApi.success(text('已恢复进入调试模式前的原始硬件配置', 'Restored original hardware baseline configuration'));
+      if (!info.baselineRestored) {
+        void messageApi.error(info.lastError || text('原始配置尚未确认恢复，请检查设备连接与手动步骤', 'Baseline restore was not verified; check device connection and manual steps'));
+      } else {
+        void messageApi.success(text('已恢复进入调试模式前的原始硬件配置', 'Restored original hardware baseline configuration'));
+      }
     } catch (err) {
       void messageApi.error(err instanceof Error ? err.message : text('恢复原始配置失败', 'Failed to restore baseline'));
     } finally {
@@ -301,7 +325,7 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
           style={{ marginBottom: 12 }}
           title={session.pendingManualPrompt}
           action={
-            <Button size="small" type="primary" onClick={() => void confirmManualStep()} loading={busy}>
+            <Button size="small" type="primary" onClick={() => void confirmManualStep()} loading={busy} data-testid="confirm-manual-btn">
               {text('已完成手动调节', 'Confirm Manual Step')}
             </Button>
           }

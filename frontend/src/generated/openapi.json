@@ -6,7 +6,7 @@
   },
   "servers": [
     {
-      "url": "http://127.0.0.1:58031/"
+      "url": "http://127.0.0.1:49401/"
     }
   ],
   "paths": {
@@ -14388,7 +14388,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OpticalTrialRecord"
+                  "$ref": "#/components/schemas/OpticalTrialOutcome"
                 }
               }
             }
@@ -36066,6 +36066,32 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "pendingConfig": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OpticalCandidateConfig"
+              }
+            ]
+          },
+          "hardwareReadback": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OpticalHardwareReadback"
+              }
+            ]
+          },
+          "lastError": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -36200,6 +36226,110 @@
           },
           "summary": {
             "type": "string"
+          }
+        }
+      },
+      "OpticalHardwareReadback": {
+        "required": [
+          "cameraId",
+          "cameraSettings",
+          "cameraConnected",
+          "lightControllerId",
+          "lightChannels",
+          "lightConnected",
+          "focusActuatorId",
+          "focusPositionMm",
+          "focusConnected",
+          "polarizerId",
+          "polarizerMode",
+          "polarizerAngleDeg",
+          "polarizerConnected",
+          "readAt"
+        ],
+        "type": "object",
+        "properties": {
+          "cameraId": {
+            "type": "string"
+          },
+          "cameraSettings": {
+            "$ref": "#/components/schemas/CameraSettings"
+          },
+          "cameraConnected": {
+            "type": "boolean"
+          },
+          "lightControllerId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lightChannels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LightChannelState"
+            }
+          },
+          "lightConnected": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "focusActuatorId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "focusPositionMm": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "focusConnected": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "polarizerId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "polarizerMode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PolarizerMode"
+              }
+            ]
+          },
+          "polarizerAngleDeg": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "polarizerConnected": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "readAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -36579,6 +36709,50 @@
               "string"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "OpticalTrialOutcome": {
+        "required": [
+          "trial",
+          "requiresManualAction",
+          "manualActionPrompt",
+          "pendingConfig",
+          "session"
+        ],
+        "type": "object",
+        "properties": {
+          "trial": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OpticalTrialRecord"
+              }
+            ]
+          },
+          "requiresManualAction": {
+            "type": "boolean"
+          },
+          "manualActionPrompt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "pendingConfig": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OpticalCandidateConfig"
+              }
+            ]
+          },
+          "session": {
+            "$ref": "#/components/schemas/OpticalDebugSessionInfo"
           }
         }
       },

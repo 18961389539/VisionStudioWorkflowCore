@@ -53,12 +53,34 @@ public sealed class OpticalTuningOptimizer(OpticalDebugSessionService sessions)
         var bestConfig = info.BestTrial?.Config ?? info.Current;
         var initialTrials = info.History.Count;
 
+        if (info.PendingManualPrompt is not null || info.Status == "AwaitingManualConfirmation")
+        {
+            return new OpticalAutoTuneResult(
+                Session: info,
+                BestTrial: info.BestTrial,
+                TrialsExecuted: 0,
+                PausedForManualConfirmation: true,
+                ManualPrompt: info.PendingManualPrompt);
+        }
+
+        OpticalAutoTuneResult PausedForManual(OpticalTrialOutcome outcome)
+        {
+            var latest = sessions.GetSession(sessionId);
+            return new OpticalAutoTuneResult(
+                Session: latest,
+                BestTrial: latest.BestTrial,
+                TrialsExecuted: latest.History.Count - initialTrials,
+                PausedForManualConfirmation: true,
+                ManualPrompt: outcome.ManualActionPrompt ?? latest.PendingManualPrompt);
+        }
+
         // Stage 0: Evaluate current baseline/starting point if no history yet
         if (info.History.Count == 0)
         {
-            var baselineTrial = await sessions.ApplyAndEvaluateAsync(
+            var baselineOutcome = await sessions.ApplyAndEvaluateAsync(
                 sessionId, "Baseline", bestConfig, weights, request.TargetRoi, request.BackgroundRoi, request.DefectObservation, ct);
-            bestConfig = baselineTrial.Config;
+            if (baselineOutcome.RequiresManualAction) return PausedForManual(baselineOutcome);
+            if (baselineOutcome.Trial is { } baselineTrial) bestConfig = baselineTrial.Config;
         }
 
         // Stage 1: Exposure time -> Effective gray range
@@ -68,12 +90,13 @@ public sealed class OpticalTuningOptimizer(OpticalDebugSessionService sessions)
             foreach (var exp in expCandidates)
             {
                 ct.ThrowIfCancellationRequested();
-                var trial = await sessions.ApplyAndEvaluateAsync(
+                var outcome = await sessions.ApplyAndEvaluateAsync(
                     sessionId,
                     "Exposure",
                     bestConfig with { ExposureUs = Math.Round(exp, 1) },
                     weights, request.TargetRoi, request.BackgroundRoi, request.DefectObservation, ct);
-                if (trial.IsBest) bestConfig = trial.Config;
+                if (outcome.RequiresManualAction) return PausedForManual(outcome);
+                if (outcome.Trial?.IsBest == true) bestConfig = outcome.Trial.Config;
             }
         }
 
@@ -84,12 +107,13 @@ public sealed class OpticalTuningOptimizer(OpticalDebugSessionService sessions)
             foreach (var gain in gainCandidates)
             {
                 ct.ThrowIfCancellationRequested();
-                var trial = await sessions.ApplyAndEvaluateAsync(
+                var outcome = await sessions.ApplyAndEvaluateAsync(
                     sessionId,
                     "Gain",
                     bestConfig with { GainDb = Math.Round(gain, 2) },
                     weights, request.TargetRoi, request.BackgroundRoi, request.DefectObservation, ct);
-                if (trial.IsBest) bestConfig = trial.Config;
+                if (outcome.RequiresManualAction) return PausedForManual(outcome);
+                if (outcome.Trial?.IsBest == true) bestConfig = outcome.Trial.Config;
             }
         }
 
@@ -103,12 +127,13 @@ public sealed class OpticalTuningOptimizer(OpticalDebugSessionService sessions)
                 var scaledChannels = bestConfig.LightChannels
                     .Select(ch => ch with { Enabled = true, Intensity = level })
                     .ToArray();
-                var trial = await sessions.ApplyAndEvaluateAsync(
+                var outcome = await sessions.ApplyAndEvaluateAsync(
                     sessionId,
                     "LightIntensity",
                     bestConfig with { LightChannels = scaledChannels },
                     weights, request.TargetRoi, request.BackgroundRoi, request.DefectObservation, ct);
-                if (trial.IsBest) bestConfig = trial.Config;
+                if (outcome.RequiresManualAction) return PausedForManual(outcome);
+                if (outcome.Trial?.IsBest == true) bestConfig = outcome.Trial.Config;
             }
         }
 
@@ -120,12 +145,13 @@ public sealed class OpticalTuningOptimizer(OpticalDebugSessionService sessions)
             foreach (var combo in combos)
             {
                 ct.ThrowIfCancellationRequested();
-                var trial = await sessions.ApplyAndEvaluateAsync(
+                var outcome = await sessions.ApplyAndEvaluateAsync(
                     sessionId,
                     "LightCombination",
                     bestConfig with { LightChannels = combo },
                     weights, request.TargetRoi, request.BackgroundRoi, request.DefectObservation, ct);
-                if (trial.IsBest) bestConfig = trial.Config;
+                if (outcome.RequiresManualAction) return PausedForManual(outcome);
+                if (outcome.Trial?.IsBest == true) bestConfig = outcome.Trial.Config;
             }
         }
 
@@ -136,22 +162,13 @@ public sealed class OpticalTuningOptimizer(OpticalDebugSessionService sessions)
             foreach (var pos in focusPositions)
             {
                 ct.ThrowIfCancellationRequested();
-                var trial = await sessions.ApplyAndEvaluateAsync(
+                var outcome = await sessions.ApplyAndEvaluateAsync(
                     sessionId,
                     "Focus",
                     bestConfig with { FocusPositionMm = Math.Round(pos, 3) },
                     weights, request.TargetRoi, request.BackgroundRoi, request.DefectObservation, ct);
-                if (trial.RequiresManualAction)
-                {
-                    var latest = sessions.GetSession(sessionId);
-                    return new OpticalAutoTuneResult(
-                        Session: latest,
-                        BestTrial: latest.BestTrial,
-                        TrialsExecuted: latest.History.Count - initialTrials,
-                        PausedForManualConfirmation: true,
-                        ManualPrompt: trial.ManualActionPrompt);
-                }
-                if (trial.IsBest) bestConfig = trial.Config;
+                if (outcome.RequiresManualAction) return PausedForManual(outcome);
+                if (outcome.Trial?.IsBest == true) bestConfig = outcome.Trial.Config;
             }
         }
 
@@ -168,22 +185,13 @@ public sealed class OpticalTuningOptimizer(OpticalDebugSessionService sessions)
             foreach (var (mode, angle) in polCandidates)
             {
                 ct.ThrowIfCancellationRequested();
-                var trial = await sessions.ApplyAndEvaluateAsync(
+                var outcome = await sessions.ApplyAndEvaluateAsync(
                     sessionId,
                     "Polarization",
                     bestConfig with { PolarizerMode = mode, PolarizerAngleDeg = angle },
                     weights, request.TargetRoi, request.BackgroundRoi, request.DefectObservation, ct);
-                if (trial.RequiresManualAction)
-                {
-                    var latest = sessions.GetSession(sessionId);
-                    return new OpticalAutoTuneResult(
-                        Session: latest,
-                        BestTrial: latest.BestTrial,
-                        TrialsExecuted: latest.History.Count - initialTrials,
-                        PausedForManualConfirmation: true,
-                        ManualPrompt: trial.ManualActionPrompt);
-                }
-                if (trial.IsBest) bestConfig = trial.Config;
+                if (outcome.RequiresManualAction) return PausedForManual(outcome);
+                if (outcome.Trial?.IsBest == true) bestConfig = outcome.Trial.Config;
             }
         }
 
@@ -199,30 +207,32 @@ public sealed class OpticalTuningOptimizer(OpticalDebugSessionService sessions)
             foreach (var mults in hdrSets)
             {
                 ct.ThrowIfCancellationRequested();
-                var trial = await sessions.ApplyAndEvaluateAsync(
+                var outcome = await sessions.ApplyAndEvaluateAsync(
                     sessionId,
                     "MultiExposureHDR",
                     bestConfig with { ExposureMultipliers = mults },
                     weights, request.TargetRoi, request.BackgroundRoi, request.DefectObservation, ct);
-                if (trial.IsBest) bestConfig = trial.Config;
+                if (outcome.RequiresManualAction) return PausedForManual(outcome);
+                if (outcome.Trial?.IsBest == true) bestConfig = outcome.Trial.Config;
             }
         }
 
-        // Apply best configuration as final state
+        // Only a constraint-passing candidate may be recommended or applied as final state.
         var finalSession = sessions.GetSession(sessionId);
-        if (finalSession.BestTrial is not null)
+        if (finalSession.BestTrial is { } best && best.Evaluation.PassesConstraints)
         {
-            await sessions.ApplyAndEvaluateAsync(
+            var verifyOutcome = await sessions.ApplyAndEvaluateAsync(
                 sessionId,
                 "FinalVerify",
-                finalSession.BestTrial.Config,
+                best.Config,
                 weights, request.TargetRoi, request.BackgroundRoi, request.DefectObservation, ct);
+            if (verifyOutcome.RequiresManualAction) return PausedForManual(verifyOutcome);
             finalSession = sessions.GetSession(sessionId);
         }
 
         return new OpticalAutoTuneResult(
             Session: finalSession,
-            BestTrial: finalSession.BestTrial,
+            BestTrial: finalSession.BestTrial is { Evaluation.PassesConstraints: true } bestTrial ? bestTrial : null,
             TrialsExecuted: finalSession.History.Count - initialTrials,
             PausedForManualConfirmation: false,
             ManualPrompt: null);

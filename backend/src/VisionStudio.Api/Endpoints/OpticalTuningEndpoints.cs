@@ -57,7 +57,7 @@ public static class OpticalTuningEndpoints
                 request.BackgroundRoi,
                 request.DefectObservation,
                 ct)))
-            .Produces<OpticalTrialRecord>().RequireDeviceEdit("optical.debug.evaluate", "camera");
+            .Produces<OpticalTrialOutcome>().RequireDeviceEdit("optical.debug.evaluate", "camera");
 
         api.MapPost("/sessions/{sessionId}/auto-optimize", async (
             string sessionId,
