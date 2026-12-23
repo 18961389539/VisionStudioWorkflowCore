@@ -55,7 +55,8 @@ public sealed class ImageColorConvertNode : IVisionNodeExecutor
         var outputs = new Dictionary<string, VisionValue>();
         try
         {
-            var useLegacyJl = sourceMat.Depth() == MatType.CV_8U
+            var useLegacyJl = VisionAlgorithmRuntime.SupportsJLVision
+                && sourceMat.Depth() == MatType.CV_8U
                 && whitePointRaw == "D65"
                 && space is "rgb" or "hsv" or "lab";
 
@@ -63,12 +64,7 @@ public sealed class ImageColorConvertNode : IVisionNodeExecutor
             if (useLegacyJl)
             {
                 backendUsed = "jlvision";
-                using var channels = ColorChannels.Create(source, space, order3);
-                foreach (var (key, value) in new[] { ("channel1", channels.First), ("channel2", channels.Second), ("channel3", channels.Third) })
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    outputs[key] = VisionValue.Image(VisionImage.Own(JLVisionImages.ToMat(value)));
-                }
+                PopulateLegacyJlvChannels(source, space, order3, outputs, cancellationToken);
             }
             else
             {
@@ -159,6 +155,28 @@ public sealed class ImageColorConvertNode : IVisionNodeExecutor
                 outputImage: ch1, outputColorSpace: space, algorithmBackend: backendUsed));
         }
         catch { foreach (var output in outputs.Values) (output.Value as IDisposable)?.Dispose(); throw; }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void PopulateLegacyJlvChannels(
+        VisionImage source,
+        string space,
+        string order3,
+        Dictionary<string, VisionValue> outputs,
+        CancellationToken cancellationToken)
+    {
+        using var channels = ColorChannels.Create(source, space, order3);
+        foreach (var (key, value) in new[]
+        {
+            ("channel1", channels.First),
+            ("channel2", channels.Second),
+            ("channel3", channels.Third)
+        })
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            outputs[key] = VisionValue.Image(VisionImage.Own(JLVisionImages.ToMat(value)));
+        }
     }
 
     private static (string Names, string RangeMode) DescribeSpace(string space, string whitePoint) => space switch

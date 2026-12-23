@@ -75,23 +75,15 @@ internal static class MorphologySupport
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        JLVisionOperators.MinMax(output, out var fullMin, out var fullMax);
-        var fullMean = JLVisionOperators.Mean(output, out var fullStd);
-        using var convertedGray = output.Channels() == 1 ? null : new Mat();
-        var gray = output;
-        if (output.Channels() != 1)
-        {
-            JLVisionOperators.CvtColor(output, convertedGray!, ColorConversionCodes.BGR2GRAY);
-            gray = convertedGray!;
-        }
-        var total = (long)output.Total();
-        var fullNonZero = JLVisionOperators.CountNonZero(gray);
-        var full = new MorphologyIntensityStats(total, fullMean, fullStd, fullMin, fullMax, fullNonZero,
-            total > 0 ? (double)fullNonZero / total : 0);
+        using var convertedGray = output.Channels() == 1 ? null : PreprocessNodeAlgorithms.ConvertToGray(output);
+        var gray = convertedGray ?? output;
+        var fullStats = PreprocessGapMath.Stats(gray, null);
+        var full = new MorphologyIntensityStats(fullStats.PixelCount, fullStats.Mean, fullStats.StdDev,
+            fullStats.Min, fullStats.Max, fullStats.NonZeroCount, fullStats.NonZeroRatio);
         if (mask is null)
             return (full, full, new Rect(0, 0, output.Width, output.Height), false);
 
-        var maskCount = (long)JLVisionOperators.CountNonZero(mask);
+        var maskCount = (long)Cv2.CountNonZero(mask);
         var bounds = maskCount > 0 ? VisionRoiOpenCvExtensions.BoundsOf(mask) : new Rect(0, 0, 0, 0);
         if (maskCount == 0)
             return (full, new MorphologyIntensityStats(0, 0, 0, 0, 0, 0, 0), bounds, true);

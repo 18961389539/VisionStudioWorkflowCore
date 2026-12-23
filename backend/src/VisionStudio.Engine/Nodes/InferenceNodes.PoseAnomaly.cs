@@ -209,9 +209,9 @@ var source = context.RequireImage("image").Mat;
         var overlay = new Mat();
         try
         {
-            if (source.Channels() == 1) JLVisionOperators.CvtColor(source, overlay, ColorConversionCodes.GRAY2BGR);
+            if (source.Channels() == 1) Cv2.CvtColor(source, overlay, ColorConversionCodes.GRAY2BGR);
             else if (source.Channels() == 3) source.CopyTo(overlay);
-            else if (source.Channels() == 4) JLVisionOperators.CvtColor(source, overlay, ColorConversionCodes.BGRA2BGR);
+            else if (source.Channels() == 4) Cv2.CvtColor(source, overlay, ColorConversionCodes.BGRA2BGR);
             else throw new InvalidOperationException($"Pose overlay supports 1, 3, or 4 channel images; received {source.Channels()}.");
 
             foreach (var pose in poses)
@@ -369,7 +369,7 @@ var source = context.RequireImage("image").Mat;
             using var mapMat = new Mat(contentHeight, contentWidth, MatType.CV_8UC1);
             mapMat.SetArray(normalized);
             heatmap = new Mat();
-            try { JLVisionOperators.Resize(mapMat, heatmap, new Size(source.Width, source.Height), 0, 0, InterpolationFlags.Linear); }
+            try { Cv2.Resize(mapMat, heatmap, new Size(source.Width, source.Height), 0, 0, InterpolationFlags.Linear); }
             catch { heatmap.Dispose(); heatmap = null; throw; }
         }
 

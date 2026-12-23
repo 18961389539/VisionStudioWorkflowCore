@@ -257,13 +257,13 @@ var source = context.RequireImage("image").Mat;
                 cancellationToken.ThrowIfCancellationRequested();
                 using var roi = new Mat(source, rectangle);
                 var view = new Mat();
-                try { JLVisionOperators.Resize(roi, view, new Size(inputWidth, inputHeight)); }
+                try { Cv2.Resize(roi, view, new Size(inputWidth, inputHeight)); }
                 catch { view.Dispose(); throw; }
                 views.Add(view);
                 if (includeHorizontalFlips)
                 {
                     var mirrored = new Mat();
-                    try { JLVisionOperators.MirrorHorizontal(view, mirrored); views.Add(mirrored); }
+                    try { Cv2.Flip(view, mirrored, FlipMode.Y); views.Add(mirrored); }
                     catch { mirrored.Dispose(); throw; }
                 }
             }
@@ -511,9 +511,9 @@ var source = context.RequireImage("image").Mat;
         var overlay = new Mat();
         try
         {
-            if (source.Channels() == 1) JLVisionOperators.CvtColor(source, overlay, ColorConversionCodes.GRAY2BGR);
+            if (source.Channels() == 1) Cv2.CvtColor(source, overlay, ColorConversionCodes.GRAY2BGR);
             else if (source.Channels() == 3) source.CopyTo(overlay);
-            else if (source.Channels() == 4) JLVisionOperators.CvtColor(source, overlay, ColorConversionCodes.BGRA2BGR);
+            else if (source.Channels() == 4) Cv2.CvtColor(source, overlay, ColorConversionCodes.BGRA2BGR);
             else throw new InvalidOperationException($"OBB overlay supports 1, 3, or 4 channel images; received {source.Channels()}.");
 
             for (var i = 0; i < boxes.Count; i++)

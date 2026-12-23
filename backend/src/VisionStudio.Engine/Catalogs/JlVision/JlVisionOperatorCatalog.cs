@@ -37,7 +37,7 @@ internal static class JlVisionOperatorCatalog
                     new("Spatial Geometry", "spatial")
                 ], Description: "Scopes jlvision.imageOp to a single functional group and validates that the selected operator belongs to it.") { Advanced = true },
                 new("operator", "Operator", "select", "abs", Group: "Operation", Options:
-                    [.. JlImageOperations.All.Values.Where(op => !op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.imageOp"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.imageOp", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision JlImage operator to run. Spatial operations use explicit pixel-affine mappings and also emit transform; other entries map to the native operation. Parameters adapt to the selected operation."),
                 new("compareWithOpenCv", "Compare With OpenCV", "boolean", false, Group: "Diagnostics",
@@ -77,7 +77,7 @@ internal static class JlVisionOperatorCatalog
             [
                 new("operator", "Operator", "select", "genImageGrayRamp", Group: "Operation", Options:
                     [
-                        .. JlImageOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                        .. JlVisionCatalogMetadata.ByNode["jlvision.imageGen"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                             .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key)),
                         new("Geometric Shapes (genGeometricShapes)", "genGeometricShapes"),
                         new("Noise Pattern (genNoise)", "genNoise"),
@@ -139,7 +139,7 @@ internal static class JlVisionOperatorCatalog
                 ,new("componentDetails", VisionDataType.String, Required: false),],
             [
                 new("feature", "Feature", "select", "area", Group: "Operation", Options:
-                    [.. JlRegionFeatures.All.Values.OrderBy(f => f.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.regionFeature"].Values.OrderBy(f => f.Key, StringComparer.Ordinal)
                         .Select(f => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.regionFeature", $"{f.Label} ({f.Key})", f.Key), f.Key))],
                     Description: "JLVision JlRegion feature to compute. Value is the primary number; Values carries every named component as JSON."),
                 new("size", "Size", "number", 5, 1, 511, 1, Group: "Parameters", Description: "Secondary integer argument (cpar for fuzzy features, kernel size for noise estimation)."),
@@ -168,7 +168,7 @@ internal static class JlVisionOperatorCatalog
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "complement", Group: "Operation", Options:
-                    [.. JlRegionOperations.All.Values.Where(op => !op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.regionOp"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.regionOp", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision JlRegion operator to run. The node generates a rectangular structuring element from Size for the structural morphology entries."),
                 new("size", "Size", "number", 5, 1, 511, 1, Group: "Parameters", Description: "Structuring element size (square), circle diameter, or generator width depending on the operator."),
@@ -202,7 +202,7 @@ internal static class JlVisionOperatorCatalog
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "genRectangle2", Group: "Operation", Options:
-                    [.. JlRegionOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.regionGen"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
                     Description: "JLVision JlRegion generator to run. The node synthesises a region without any input."),
                 new("size", "Size", "number", 5, 1, 511, 1, Group: "Parameters", Description: "Generator size: rectangle/ellipse radius, line end row, checker width, grid row step or point row depending on the operator."),
@@ -234,7 +234,7 @@ internal static class JlVisionOperatorCatalog
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "distancePp", Group: "Operation", Options:
-                    [.. JlGeometryOperations.All.Values.OrderBy(op => op.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.geometry"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.geometry", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision JlMisc geometry operator. Required parameters are validated per operator; angle results are radians. values carries numeric components and componentUnits records each component unit."),
                 new("row1", "Row 1", "number", 0, -1e9, 1e9, 0.5, Group: "Geometry", Description: "First point row / line A start row."),
@@ -273,7 +273,7 @@ internal static class JlVisionOperatorCatalog
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "transpose", Group: "Operation", Options:
-                    [.. JlMatrixOperations.All.Values.OrderBy(op => op.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.matrixOp"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
                     Description: "JLVision JlMatrix linear-algebra operator. Matrices are JSON arrays of rows."),
                 new("matrixA", "Matrix A", "textarea", "[[1,0],[0,1]]", Group: "Matrices", Description: "A wired matrixA takes precedence; otherwise the matrix below is used. Edit as a table or JSON.") { OverriddenByPorts = ["matrixA"] },
@@ -301,7 +301,7 @@ internal static class JlVisionOperatorCatalog
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "translate", Group: "Operation", Options:
-                    [.. JlHomMatOperations.All.Values.OrderBy(op => op.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.homMat"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key))],
                     Description: "JLVision JlHomMat2D operator. Matrices are built from the parameters below and returned as 3x3 JSON plus a platform Transform2D."),
                 new("tx", "Translation X", "number", 0, -1e9, 1e9, 0.1, Group: "Transform", Description: "Translation along the column axis."),
@@ -334,7 +334,7 @@ internal static class JlVisionOperatorCatalog
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "smoothContours", Group: "Operation", Options:
-                    [.. JlContourOperations.All.Values.Where(op => !op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.contourOp"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.contourOp", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision XLD contour operator, applied to each input contour; set/region operators use contour2 or region."),
                 new("backend", "Backend", "select", "auto", Group: "Operation",
@@ -448,7 +448,7 @@ internal static class JlVisionOperatorCatalog
             [
                 new("operator", "Operator", "select", "genCircle", Group: "Operation", Options:
                     [
-                        .. JlContourOperations.All.Values.Where(op => op.IgnoresInput).OrderBy(op => op.Key, StringComparer.Ordinal)
+                        .. JlVisionCatalogMetadata.ByNode["jlvision.contourGen"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                             .Select(op => new ParameterOption($"{op.Label} ({op.Key})", op.Key)),
                         new("Line segment (genLine)", "genLine"),
                         new("Circular arc (genArc)", "genArc"),
@@ -508,7 +508,7 @@ internal static class JlVisionOperatorCatalog
                 new("diagnostics", VisionDataType.String), new("next", VisionDataType.Control)],
             [
                 new("operator", "Operator", "select", "threshold", Group: "Operation", Options:
-                    [.. JlThresholdOperations.All.Values.OrderBy(op => op.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.threshold"].Values.OrderBy(op => op.Key, StringComparer.Ordinal)
                         .Select(op => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.threshold", $"{op.Label} ({op.Key})", op.Key), op.Key))],
                     Description: "JLVision threshold / segmentation operator. Image in, region out."),
                 new("min", "Min", "number", 0, -1e9, 1e9, 1, Group: "Threshold", Description: "Lower gray value (or low hysteresis threshold)."),
@@ -539,7 +539,7 @@ internal static class JlVisionOperatorCatalog
             "builtin", new VisionToolCapabilities(SupportsRoi: true, EmitsOverlay: true)),
 
         new("jlvision.contourFeature", "Contour Feature Extraction", "Measurement",
-            [new("exec", VisionDataType.Control), new("contour", VisionDataType.Contour), new("contour2", VisionDataType.Contour, Required: false) { RequiredWhen = new("feature", JlContourFeatures.All.Where(p => p.Value.NeedsSecond).Select(p => p.Key).ToArray()) }],
+            [new("exec", VisionDataType.Control), new("contour", VisionDataType.Contour), new("contour2", VisionDataType.Contour, Required: false) { RequiredWhen = new("feature", JlVisionCatalogMetadata.ByNode["jlvision.contourFeature"].Where(p => p.Value.NeedsSecond).Select(p => p.Key).ToArray()) }],
             [new("found", VisionDataType.Boolean), new("reason", VisionDataType.String),
                 new("value", VisionDataType.Double), new("valueKind", VisionDataType.String, Required: false), new("unit", VisionDataType.String, Required: false),
                 new("areaFeature", VisionDataType.String, Required: false), new("values", VisionDataType.String),
@@ -551,7 +551,7 @@ internal static class JlVisionOperatorCatalog
                 new("distanceDefinition", VisionDataType.String, Required: false),],
             [
                 new("feature", "Feature", "select", "areaCenter", Group: "Operation", Options:
-                    [.. JlContourFeatures.All.Values.OrderBy(f => f.Key, StringComparer.Ordinal)
+                    [.. JlVisionCatalogMetadata.ByNode["jlvision.contourFeature"].Values.OrderBy(f => f.Key, StringComparer.Ordinal)
                         .Select(f => new ParameterOption(JlVisionPreferredEntries.WithPreferredSuffix("jlvision.contourFeature", $"{f.Label} ({f.Key})", f.Key), f.Key))],
                     Description: "JLVision XLD contour feature. Value is the primary number, Values carries every named component."),
                 new("selectedIndex", "Computed Contour Index", "number", 0, 0, 9999, 1, Description: "Zero-based input contour index; the numeric result, contour output, point count and overlay all refer to this contour. Out-of-range values fail explicitly."),

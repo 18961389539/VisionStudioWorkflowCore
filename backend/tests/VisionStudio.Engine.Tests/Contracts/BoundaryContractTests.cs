@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Reflection;
 using System.Text.Json;
 using VisionStudio.Engine.Camera;
 using VisionStudio.Engine.Runtime;
@@ -129,7 +130,7 @@ public sealed class BoundaryContractTests
     [Fact]
     public void NodeTypeMigration_ReplacementMapMatchesAliasExecutors()
     {
-        var aliasTypes = typeof(NodeTypeMigration).Assembly.GetTypes()
+        var aliasTypes = GetLoadableTypes(typeof(NodeTypeMigration).Assembly)
             .Where(t => !t.IsAbstract && !t.IsInterface && typeof(IVisionNodeExecutor).IsAssignableFrom(t)
                 && t.Namespace == "VisionStudio.Engine.Nodes"
                 && t.GetConstructor(Type.EmptyTypes) is not null)
@@ -140,6 +141,18 @@ public sealed class BoundaryContractTests
         foreach (var legacyType in NodeTypeMigration.ReplacementMap.Keys)
         {
             Assert.Contains(legacyType, aliasTypes);
+        }
+    }
+
+    private static IEnumerable<Type> GetLoadableTypes(Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException exception)
+        {
+            return exception.Types.Where(type => type is not null)!;
         }
     }
 

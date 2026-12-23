@@ -163,7 +163,7 @@ internal static class OnnxInferenceHelpers
             throw DetectionReasons.Error(DetectionReasons.InvalidParameters, "ONNX padValue must be a finite number within [0,255].");
         using var bgr = new Mat();
         if (source.Channels() == 3) source.CopyTo(bgr);
-        else JLVisionOperators.CvtColor(source, bgr, source.Channels() switch
+        else Cv2.CvtColor(source, bgr, source.Channels() switch
         {
             1 => ColorConversionCodes.GRAY2BGR,
             4 => ColorConversionCodes.BGRA2BGR,
@@ -177,7 +177,7 @@ internal static class OnnxInferenceHelpers
                 throw new InvalidOperationException("ONNX preprocessing cannot enable crop and letterbox together.");
             var factor = Math.Max((double)width / bgr.Width, (double)height / bgr.Height);
             using var scaled = new Mat();
-            JLVisionOperators.Resize(bgr, scaled, new Size(Math.Max(width, (int)Math.Round(bgr.Width * factor)), Math.Max(height, (int)Math.Round(bgr.Height * factor))));
+            Cv2.Resize(bgr, scaled, new Size(Math.Max(width, (int)Math.Round(bgr.Width * factor)), Math.Max(height, (int)Math.Round(bgr.Height * factor))));
             using var cropped = new Mat(scaled, new Rect((scaled.Width - width) / 2, (scaled.Height - height) / 2, width, height));
             cropped.CopyTo(resized);
         }
@@ -188,7 +188,7 @@ internal static class OnnxInferenceHelpers
             var newW = Math.Max(1, (int)Math.Round(bgr.Width * factor));
             var newH = Math.Max(1, (int)Math.Round(bgr.Height * factor));
             using var scaled = new Mat();
-            JLVisionOperators.Resize(bgr, scaled, new Size(newW, newH));
+            Cv2.Resize(bgr, scaled, new Size(newW, newH));
             resized.Create(height, width, MatType.CV_8UC3);
             resized.SetTo(new Scalar(pad, pad, pad));
             var padX = (width - newW) / 2;
@@ -196,7 +196,7 @@ internal static class OnnxInferenceHelpers
             using var roi = new Mat(resized, new Rect(padX, padY, newW, newH));
             scaled.CopyTo(roi);
         }
-        else JLVisionOperators.Resize(bgr, resized, new Size(width, height));
+        else Cv2.Resize(bgr, resized, new Size(width, height));
         var pixels = checked(width * height);
         var swap = swapRB ?? node.GetBool("swapRB", false);
         // Split once and normalize each plane natively; per-pixel At<Vec3b> costs one managed/native

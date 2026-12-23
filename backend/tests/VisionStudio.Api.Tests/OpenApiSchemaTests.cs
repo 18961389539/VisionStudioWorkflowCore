@@ -2,9 +2,14 @@ using System.Text.Json;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization.Metadata;
 using VisionStudio.Abstractions;
+using VisionStudio.AI.Workflow;
 using VisionStudio.Api;
+using VisionStudio.Api.Optical;
+using VisionStudio.Api.Operations;
+using VisionStudio.Api.Shadow;
 using VisionStudio.Engine;
 using VisionStudio.Engine.Device;
+using VisionStudio.Engine.Reporting;
 using VisionStudio.Engine.Robot;
 
 namespace VisionStudio.Api.Tests;
@@ -32,7 +37,18 @@ public class OpenApiSchemaTests
         [typeof(UpgradePreflightBundle)],
         [typeof(ContractMigrationExecutionResult)],
         [typeof(FieldObservabilityReport)],
-        [typeof(ResultTraceChain)]
+        [typeof(ResultTraceChain)],
+        // 以下 DTO 在 2026-12-23 交付中新增/修改后进入 OpenAPI；一旦某个结构体默认值
+        // 让 schema 导出抛异常，整份 /openapi/v1.json 会 400，在这里能直接定位到类型。
+        [typeof(AcceptanceReport)],
+        [typeof(FailureAnalysisRecord)],
+        [typeof(ShadowValidationReport)],
+        [typeof(OpticalCandidateConfig)],
+        [typeof(OpticalTrialRecord)],
+        [typeof(OpticalDebugSessionInfo)],
+        [typeof(OpticalAutoTuneResult)],
+        [typeof(SolutionProposalSession)],
+        [typeof(SolutionProposalReport)]
     ];
 
     [Theory]

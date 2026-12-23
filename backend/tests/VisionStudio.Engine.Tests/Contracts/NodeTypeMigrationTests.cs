@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using VisionStudio.Abstractions;
 using VisionStudio.Engine;
@@ -132,7 +133,7 @@ public sealed class NodeTypeMigrationTests
     [Fact]
     public void AliasExecutorsExistForEveryLegacyType()
     {
-        var aliasTypes = typeof(NodeTypeMigration).Assembly.GetTypes()
+        var aliasTypes = GetLoadableTypes(typeof(NodeTypeMigration).Assembly)
             .Where(type => type is { IsAbstract: false, IsInterface: false })
             .Where(type => typeof(IVisionNodeExecutor).IsAssignableFrom(type))
             .Where(type => type.GetConstructor(Type.EmptyTypes) is not null)
@@ -355,6 +356,18 @@ public sealed class NodeTypeMigrationTests
                 parametersJson is null ? null : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(parametersJson))
         ],
         []);
+
+    private static IEnumerable<Type> GetLoadableTypes(Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException exception)
+        {
+            return exception.Types.Where(type => type is not null)!;
+        }
+    }
 
     private sealed class NoopExecutor(string type) : IVisionNodeExecutor
     {

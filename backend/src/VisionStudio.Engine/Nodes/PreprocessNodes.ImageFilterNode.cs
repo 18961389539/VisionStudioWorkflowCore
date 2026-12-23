@@ -116,8 +116,7 @@ public sealed class ImageFilterNode : IVisionNodeExecutor
         outputs["height"] = VisionValue.Integer(image.Height);
         outputs["channels"] = VisionValue.Integer(image.Mat.Channels());
         outputs["edgeLossRatio"] = VisionValue.Double(edgeLossRatio);
-        JLVisionOperators.MinMax(filteredMat, out double filterMin, out double filterMax);
-        var filterMean = JLVisionOperators.Mean(filteredMat);
+        var (filterMin, filterMax, filterMean) = PreprocessNodeAlgorithms.MeasureIntensity(filteredMat);
         outputs["meanIntensity"] = VisionValue.Double(filterMean);
         outputs["minIntensity"] = VisionValue.Double(filterMin);
         outputs["maxIntensity"] = VisionValue.Double(filterMax);

@@ -222,7 +222,7 @@ internal static class ImageFileWriter
                     _ => throw new InvalidOperationException("Unsupported channel count for the requested color conversion.")
                 };
                 using var converted = new Mat();
-                JLVisionOperators.CvtColor(result, converted, conversion);
+                Cv2.CvtColor(result, converted, conversion);
                 converted.CopyTo(result);
             }
             return result;

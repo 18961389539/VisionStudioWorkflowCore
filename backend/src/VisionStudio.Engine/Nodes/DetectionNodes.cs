@@ -18,6 +18,13 @@ public sealed class MultiBlobNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        return ExecuteCoreAsync(context, node, cancellationToken);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private ValueTask<NodeExecutorResult> ExecuteCoreAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
         // 与 region 家族一致：image / domainImage 二选一，region 输入再缩小分析域。
         var (sourceImage, scopedDomain) = RegionNodeHelpers.Source(context);
         var source = sourceImage.Mat;

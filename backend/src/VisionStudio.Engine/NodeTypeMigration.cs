@@ -92,15 +92,15 @@ public static class NodeTypeMigration
             // 分支参数保留。分流表从算子表的 IgnoresInput 动态生成，加/删生成器不需要改这里。
             ["jlvision.imageOp"] = new("jlvision.imageOp", [],
                 Branch: new("operator",
-                    JlImageOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, _ => "jlvision.imageGen", StringComparer.Ordinal),
+                    JlVisionCatalogMetadata.ByNode["jlvision.imageGen"].ToDictionary(p => p.Key, _ => "jlvision.imageGen", StringComparer.Ordinal),
                     DefaultTarget: null, RemoveSelector: false)),
             ["jlvision.regionOp"] = new("jlvision.regionOp", [],
                 Branch: new("operator",
-                    JlRegionOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, _ => "jlvision.regionGen", StringComparer.Ordinal),
+                    JlVisionCatalogMetadata.ByNode["jlvision.regionGen"].ToDictionary(p => p.Key, _ => "jlvision.regionGen", StringComparer.Ordinal),
                     DefaultTarget: null, RemoveSelector: false)),
             ["jlvision.contourOp"] = new("jlvision.contourOp", [],
                 Branch: new("operator",
-                    JlContourOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, _ => "jlvision.contourGen", StringComparer.Ordinal),
+                    JlVisionCatalogMetadata.ByNode["jlvision.contourGen"].ToDictionary(p => p.Key, _ => "jlvision.contourGen", StringComparer.Ordinal),
                     DefaultTarget: null, RemoveSelector: false))
         };
 

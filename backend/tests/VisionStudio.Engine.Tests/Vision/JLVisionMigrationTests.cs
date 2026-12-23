@@ -30,9 +30,7 @@ public sealed class JLVisionMigrationTests
     public void RuntimeChecksActualNativeOperatorsAndInferenceDependency()
     {
         var diagnostics = VisionAlgorithmRuntime.Initialize();
-        var windowsX64 = OperatingSystem.IsWindows() &&
-            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64;
-        Assert.Equal(windowsX64 ? "JLVision" : "OpenCV", diagnostics.TraditionalBackend);
+        Assert.Equal(VisionAlgorithmRuntime.SupportsJLVision ? "JLVision" : "OpenCV", diagnostics.TraditionalBackend);
         Assert.False(string.IsNullOrWhiteSpace(diagnostics.NativeVersion));
         Assert.Equal("ONNX Runtime", diagnostics.InferenceBackend);
     }

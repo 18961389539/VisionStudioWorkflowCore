@@ -138,17 +138,17 @@ public sealed class MorphologyNode : IVisionNodeExecutor
             }
             var (fgBefore, ccBefore) = PreprocessNodeAlgorithms.MeasureForegroundAndComponents(effectiveSource, mask);
 
-            using var element = customElement ?? JLVisionOperators.GetStructuringElement(
+            using var element = customElement ?? Cv2.GetStructuringElement(
                 shape switch { "ellipse" => MorphShapes.Ellipse, "cross" => MorphShapes.Cross, _ => MorphShapes.Rect },
                 new Size(kernel.Width, kernel.Height));
             customElement = null;
             var target = morphed!;
             switch (operation)
             {
-                case "erode": JLVisionOperators.Erode(effectiveSource, target, element, iterations: kernel.Iterations); break;
-                case "dilate": JLVisionOperators.Dilate(effectiveSource, target, element, iterations: kernel.Iterations); break;
-                case "close": JLVisionOperators.MorphologyEx(effectiveSource, target, MorphTypes.Close, element, iterations: kernel.Iterations); break;
-                default: JLVisionOperators.MorphologyEx(effectiveSource, target, MorphTypes.Open, element, iterations: kernel.Iterations); break;
+                case "erode": Cv2.Erode(effectiveSource, target, element, iterations: kernel.Iterations); break;
+                case "dilate": Cv2.Dilate(effectiveSource, target, element, iterations: kernel.Iterations); break;
+                case "close": Cv2.MorphologyEx(effectiveSource, target, MorphTypes.Close, element, iterations: kernel.Iterations); break;
+                default: Cv2.MorphologyEx(effectiveSource, target, MorphTypes.Open, element, iterations: kernel.Iterations); break;
             }
             output = PreprocessImageHelpers.ApplyMask(target, mask, cancellationToken);
             morphed = null;

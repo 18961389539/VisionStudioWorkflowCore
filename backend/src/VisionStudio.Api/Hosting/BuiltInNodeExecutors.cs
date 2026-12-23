@@ -33,12 +33,30 @@ public static class BuiltInNodeExecutors
 
     /// <summary>Concrete, publicly constructible node executors shipped with the engine assembly.</summary>
     public static IReadOnlyList<Type> Discover() =>
-        typeof(VisionNodeRegistry).Assembly.GetTypes()
+        LoadableTypes(typeof(VisionNodeRegistry).Assembly)
             .Where(type => type is { IsAbstract: false, IsInterface: false, IsGenericTypeDefinition: false })
             .Where(type => typeof(IVisionNodeExecutor).IsAssignableFrom(type))
             .Where(type => type.GetConstructors(BindingFlags.Public | BindingFlags.Instance).Length > 0)
             .OrderBy(type => type.FullName, StringComparer.Ordinal)
             .ToArray();
+
+    /// <summary>
+    /// Linux runs without the Windows-only VisionStudio.Algorithms.JLVision / JLVisionLib assemblies.
+    /// Engine still declares Windows-dependent helper types, so Assembly.GetTypes() would reject the
+    /// whole assembly; keep every type that can load. Platform-only executors still fail fast in the
+    /// dispatcher, and the catalog metadata keeps describing them.
+    /// </summary>
+    private static Type[] LoadableTypes(Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException ex)
+        {
+            return ex.Types.Where(type => type is not null).Cast<Type>().ToArray();
+        }
+    }
 
     /// <summary>
     /// Returns every inconsistency between the built-in catalog and the resolved executors.

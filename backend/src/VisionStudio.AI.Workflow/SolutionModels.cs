@@ -160,10 +160,10 @@ public sealed record SolutionProposalSession(
     string? RecommendedPlanId,
     WorkflowDefinition? RecommendedWorkflow,
     IReadOnlyList<SolutionRevisionEntry> Revisions,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
     string? ShadowSessionId = null,
     string? ShadowStationId = null,
     int? AdoptedJobVersion = null,
     string? Summary = null,
-    string? Error = null,
-    DateTimeOffset CreatedAt = default,
-    DateTimeOffset UpdatedAt = default);
+    string? Error = null);

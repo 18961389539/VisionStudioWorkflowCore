@@ -148,11 +148,23 @@ public sealed class ScriptWorkerSupervisorTests
 
     private static string LocateWorkerDll()
     {
-        // .../backend/tests/VisionStudio.Api.Tests/bin/<Configuration>/net10.0/
-        var baseDir = new DirectoryInfo(AppContext.BaseDirectory);
-        var configuration = baseDir.Parent?.Name ?? "Release";
-        var backend = baseDir.Parent?.Parent?.Parent?.Parent?.Parent?.FullName
-            ?? throw new InvalidOperationException("Could not resolve the backend directory from the test output path.");
-        return Path.Combine(backend, "src", "VisionStudio.Script.Worker", "bin", configuration, "net10.0", "VisionStudio.Script.Worker.dll");
+        var adjacent = Path.Combine(AppContext.BaseDirectory, "VisionStudio.Script.Worker.dll");
+        if (File.Exists(adjacent)) return adjacent;
+
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release";
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "backend", "VisionStudio.slnx")))
+            {
+                var worker = Path.Combine(directory.FullName, "backend", "src", "VisionStudio.Script.Worker",
+                    "bin", configuration, "net10.0", "VisionStudio.Script.Worker.dll");
+                if (File.Exists(worker)) return worker;
+            }
+            directory = directory.Parent;
+        }
+
+        throw new InvalidOperationException(
+            $"Could not locate VisionStudio.Script.Worker.dll from the test output path '{AppContext.BaseDirectory}'.");
     }
 }

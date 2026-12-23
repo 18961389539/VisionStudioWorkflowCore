@@ -8,8 +8,24 @@ Resolve reparse points (junctions / symlinks) to the final physical path. Non-ex
 fall back to the normalized lexical path, so pre-flight checks work before anything is created.
 A bounded loop guards against link cycles.
 #>
+function Get-NormalizedFullPath([string]$path) {
+    $full = [System.IO.Path]::GetFullPath($path)
+    $root = [System.IO.Path]::GetPathRoot($full)
+    if ($full.Length -gt $root.Length) {
+        $full = $full.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    }
+    return $full
+}
+
+function Get-PathComparison {
+    $runningOnWindows = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+        [System.Runtime.InteropServices.OSPlatform]::Windows)
+    if ($runningOnWindows) { return [System.StringComparison]::OrdinalIgnoreCase }
+    return [System.StringComparison]::Ordinal
+}
+
 function Resolve-RealPath([string]$path) {
-    $current = [System.IO.Path]::GetFullPath($path)
+    $current = Get-NormalizedFullPath $path
     for ($i = 0; $i -lt 32; $i++) {
         $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
         if ($item -and $item.LinkType) {
@@ -19,13 +35,13 @@ function Resolve-RealPath([string]$path) {
                 if (-not [System.IO.Path]::IsPathRooted([string]$target)) {
                     $target = Join-Path (Split-Path -Parent $current) ([string]$target)
                 }
-                $current = [System.IO.Path]::GetFullPath([string]$target)
+                $current = Get-NormalizedFullPath ([string]$target)
                 continue
             }
         }
         break
     }
-    return $current
+    return Get-NormalizedFullPath $current
 }
 
 <#
@@ -35,12 +51,13 @@ pre-flight needs: the data root must never be the output, inside it, an ancestor
 overlap any rollback/staging path (those get renamed, moved or deleted during the swap).
 #>
 function Test-PathOverlaps([string]$left, [string]$right) {
-    $a = (Resolve-RealPath $left).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-    $b = (Resolve-RealPath $right).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-    if ($a -eq $b) { return $true }
+    $a = Resolve-RealPath $left
+    $b = Resolve-RealPath $right
+    $comparison = Get-PathComparison
+    if ([string]::Equals($a, $b, $comparison)) { return $true }
     $sep = [System.IO.Path]::DirectorySeparatorChar
-    return $a.StartsWith($b + $sep, [System.StringComparison]::OrdinalIgnoreCase) -or
-           $b.StartsWith($a + $sep, [System.StringComparison]::OrdinalIgnoreCase)
+    return $a.StartsWith($b + $sep, $comparison) -or
+           $b.StartsWith($a + $sep, $comparison)
 }
 
 <#

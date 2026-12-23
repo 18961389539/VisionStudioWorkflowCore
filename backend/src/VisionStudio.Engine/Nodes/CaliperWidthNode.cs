@@ -18,6 +18,13 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        return ExecuteCoreAsync(context, node, cancellationToken);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private ValueTask<NodeExecutorResult> ExecuteCoreAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
         var source = context.RequireImage("image");
         if (source.Mat.Empty()) throw new InvalidOperationException("Caliper width measurement requires a non-empty image.");
         var search = SubpixelEdgeCore.ResolveSearchLine(context, node);

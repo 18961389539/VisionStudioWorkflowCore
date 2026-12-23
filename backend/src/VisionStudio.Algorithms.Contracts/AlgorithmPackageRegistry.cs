@@ -152,7 +152,7 @@ public sealed class AlgorithmPackageRegistry
                 "VisionStudio.Algorithms.Ocr.dll",
                 "VisionStudio.Algorithms.ThreeD.dll"
             };
-            if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+            if (VisionAlgorithmRuntime.SupportsJLVision)
                 candidateNames.Add("VisionStudio.Algorithms.JLVision.dll");
 
             foreach (var fileName in candidateNames)
@@ -179,7 +179,7 @@ public sealed class AlgorithmPackageRegistry
                 {
                     var pkgId = Path.GetFileName(dir);
                     if (pkgId.Equals(AlgorithmPackageIds.JlVision, StringComparison.OrdinalIgnoreCase) &&
-                        !(OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64))
+                        !VisionAlgorithmRuntime.SupportsJLVision)
                         continue;
 
                     foreach (var dll in Directory.GetFiles(dir, "VisionStudio.Algorithms.*.dll", SearchOption.TopDirectoryOnly))

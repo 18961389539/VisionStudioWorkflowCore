@@ -22,6 +22,7 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\VisionStudio.TestSupport\VisionStudio.TestSupport.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.Api\VisionStudio.Api.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.Plugin.Sample\VisionStudio.Plugin.Sample.csproj" />
     <!-- Worker 强制终止/自动重启回归测试需要真实 Plugin.Worker 进程随测试一起构建。 -->

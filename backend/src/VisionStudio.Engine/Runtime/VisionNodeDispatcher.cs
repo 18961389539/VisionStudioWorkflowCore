@@ -123,6 +123,7 @@ public sealed class VisionNodeDispatcher(
                         throw new InvalidOperationException($"[algorithm-package-unavailable] Node '{node.Type}' requires algorithm package '{requiredPackage}' (state={pkgStatus.State}): {pkgStatus.LoadError ?? "unavailable"}.");
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 var context = new NodeExecutionContext(inputs, workflowScope, runId, modelAssets)
                 {
                     WorkflowId = workflowId,
@@ -143,10 +144,11 @@ public sealed class VisionNodeDispatcher(
                     activity);
             }
         }
-        catch (DllNotFoundException ex) when (!Algorithms.VisionAlgorithmRuntime.SupportsJLVision &&
-            ex.Message.Contains("JLVisionCore", StringComparison.OrdinalIgnoreCase))
+        catch (Exception ex) when (!Algorithms.VisionAlgorithmRuntime.SupportsJLVision &&
+            IsJlVisionNativeLoadFailure(ex))
         {
-            // Some nodes invoke the native library only for specific parameters.
+            // Shared executors reach JLVision types on some parameter combinations. Missing native
+            // or managed JLVision assemblies are a platform limitation, not a node bug.
             var message = $"Node '{node.Type}' requires JLVision on Windows x64 for this configuration.";
             failed = true;
             activity?.SetStatus(ActivityStatusCode.Error, message);
@@ -205,6 +207,24 @@ public sealed class VisionNodeDispatcher(
                     try { disposable.Dispose(); } catch { /* preserve the contract error */ }
             throw;
         }
+    }
+
+    private static bool IsJlVisionNativeLoadFailure(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is OperationCanceledException) return false;
+            if (current is DllNotFoundException or FileNotFoundException or TypeLoadException
+                or BadImageFormatException or TypeInitializationException)
+            {
+                var text = current.Message + " " + current;
+                if (text.Contains("JLVisionCore", StringComparison.OrdinalIgnoreCase) ||
+                    text.Contains("JLVisionLib", StringComparison.OrdinalIgnoreCase) ||
+                    text.Contains("VisionStudio.Algorithms.JLVision", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>

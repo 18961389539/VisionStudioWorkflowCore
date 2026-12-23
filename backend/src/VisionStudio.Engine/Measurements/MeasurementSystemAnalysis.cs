@@ -169,7 +169,7 @@ public sealed record UncertaintyBudgetComponentInput(
     UncertaintyDistribution Distribution,
     double HalfWidthOrStdDev,
     double SensitivityCoefficient = 1.0,
-    double DegreesOfFreedom = double.PositiveInfinity,
+    double? DegreesOfFreedom = null,
     double Divisor = 0);
 
 /// <summary>GUM 不确定度预算单条分量计算结果。</summary>
@@ -183,7 +183,7 @@ public sealed record UncertaintyBudgetComponentResult(
     double StandardUncertainty,
     double VarianceContribution,
     double ContributionPercent,
-    double DegreesOfFreedom);
+    double? DegreesOfFreedom);
 
 /// <summary>GUM 测量不确定度预算汇总结果。</summary>
 public sealed record UncertaintyBudgetResult(
@@ -702,7 +702,8 @@ public static class MeasurementSystemAnalysis
                 throw new InvalidOperationException($"Component '{comp.Name}' HalfWidthOrStdDev must be finite and >= 0.");
             if (!double.IsFinite(comp.SensitivityCoefficient))
                 throw new InvalidOperationException($"Component '{comp.Name}' SensitivityCoefficient must be finite.");
-            if (comp.DegreesOfFreedom <= 0 || double.IsNaN(comp.DegreesOfFreedom))
+            var degreesOfFreedom = comp.DegreesOfFreedom ?? double.PositiveInfinity;
+            if (degreesOfFreedom <= 0 || double.IsNaN(degreesOfFreedom))
                 throw new InvalidOperationException($"Component '{comp.Name}' DegreesOfFreedom must be > 0 (or +Infinity).");
 
             var divisor = comp.Divisor > 0 && double.IsFinite(comp.Divisor)
@@ -725,8 +726,8 @@ public static class MeasurementSystemAnalysis
             if (isTypeA) typeAVariance += vi;
             else typeBVariance += vi;
 
-            if (double.IsFinite(comp.DegreesOfFreedom))
-                wsDenominator += (vi * vi) / comp.DegreesOfFreedom;
+            if (double.IsFinite(degreesOfFreedom))
+                wsDenominator += (vi * vi) / degreesOfFreedom;
 
             results.Add(new UncertaintyBudgetComponentResult(
                 comp.Name.Trim(),
@@ -738,7 +739,7 @@ public static class MeasurementSystemAnalysis
                 Round(ui),
                 vi,
                 0,
-                comp.DegreesOfFreedom));
+                double.IsFinite(degreesOfFreedom) ? degreesOfFreedom : null));
         }
 
         var uc = Math.Sqrt(totalVariance);

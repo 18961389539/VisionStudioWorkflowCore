@@ -478,7 +478,7 @@ public sealed class Doc03P1ContractTests
 
         var result = await new ContourExtractNode().ExecuteAsync(
             Ctx(new() { ["image"] = VisionValue.Image(image) }),
-            Def("contour.extract", """{"binarize":"direct","maxPoints":16,"maxCount":10,"minArea":0}"""),
+            Def("contour.extract", """{"binarize":"direct","approximation":"none","maxPoints":16,"maxCount":10,"minArea":0}"""),
             CancellationToken.None);
 
         Assert.Equal(1L, Convert.ToInt64(result.Outputs["sampledCount"].Value));

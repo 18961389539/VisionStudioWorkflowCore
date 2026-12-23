@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- xunit.execution 提供 XunitTestFramework / XunitTestFrameworkDiscoverer 扩展点。 -->
+    <PackageReference Include="xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VisionStudio.Algorithms.Contracts\VisionStudio.Algorithms.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="linux-jlvision-exclusions.txt" LogicalName="VisionStudio.TestSupport.linux-jlvision-exclusions.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="VisionStudio.Engine.Tests" />
+    <InternalsVisibleTo Include="VisionStudio.Api.Tests" />
+  </ItemGroup>
+</Project>

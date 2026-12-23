@@ -103,7 +103,7 @@ public sealed class ProductionConsoleConsistencyTests
     }
 
     [Fact]
-    public void StreakTracker_CountsConsecutiveSameTypeDefects_AndClearsOnNonNg()
+    public void StreakTracker_CountsConsecutiveSameTypeDefects_AndClearsOnExplicitOk()
     {
         var tracker = new ProductionStreakTracker();
         var config = new ProductionRuntimeConfig(ConsecutiveNgWarningThreshold: 0, ConsecutiveNgStopThreshold: 0);
@@ -119,7 +119,12 @@ public sealed class ProductionConsoleConsistencyTests
         Assert.Equal(new ProductionConsecutiveDefect("pit", 1), snapshot.ConsecutiveDefects[1]);
         Assert.Equal(new ProductionConsecutiveDefect("stain", 1), snapshot.ConsecutiveDefects[2]);
 
+        // REVIEW 不是明确 OK：按恢复策略保留连续 NG 与缺陷计数，只有明确 OK 才清零。
         tracker.OnSuccess("REVIEW", "r4", at, null, config);
+        Assert.Equal(3, tracker.Snapshot().ConsecutiveDefects.Count);
+        Assert.Equal(3, tracker.ConsecutiveNg);
+
+        tracker.OnSuccess("OK", "r5", at, null, config);
         Assert.Empty(tracker.Snapshot().ConsecutiveDefects);
         Assert.Equal(0, tracker.ConsecutiveNg);
     }

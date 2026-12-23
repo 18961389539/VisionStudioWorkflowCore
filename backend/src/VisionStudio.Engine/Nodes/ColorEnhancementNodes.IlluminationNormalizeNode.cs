@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
@@ -15,7 +14,9 @@ public sealed class IlluminationNormalizeNode : IVisionNodeExecutor
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-        var window = ColorChannels.Window(node, 51);
+        var window = node.GetInt("windowSize", 51);
+        if (window is < 3 or > 255 || window % 2 == 0)
+            throw new InvalidOperationException("Window size must be an odd integer in 3..255.");
         var target = node.GetDouble("targetMean", 128);
         var minimum = node.GetDouble("minBackground", 1);
         if (!double.IsFinite(target) || target is < 0 or > 255 || !double.IsFinite(minimum) || minimum is <= 0 or > 255)
@@ -87,10 +88,9 @@ public sealed class IlluminationNormalizeNode : IVisionNodeExecutor
             else flatFieldVersion = "unversioned";
         }
 
-        using var grayNative = ColorChannels.Gray(source);
+        using var gray = RecognitionImageHelpers.ToGray8(source.Mat);
         var started = Stopwatch.StartNew();
         var qualityBefore = ctx.QualityBefore;
-        using var gray = JLVisionImages.ToMat(grayNative);
         using var gray32 = new Mat();
         gray.ConvertTo(gray32, MatType.CV_32F);
 
@@ -113,8 +113,7 @@ public sealed class IlluminationNormalizeNode : IVisionNodeExecutor
         var (distAfterJson, _) = SummarizeDistribution(output);
         var illuminationDrift = referenceMean > 0 ? (beforeMean - referenceMean) / referenceMean : 0d;
 
-        using var outputNative = JLVisionImages.FromMat(output);
-        var result = DefectNodeHelpers.ImageResult(outputNative, new()
+        var result = DefectNodeHelpers.ImageResult(output.Clone(), new()
         {
             ["windowSize"] = window, ["requestedWindowSize"] = requestedWindow,
             ["targetMean"] = target, ["minBackground"] = minimum,

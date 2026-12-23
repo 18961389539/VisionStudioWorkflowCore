@@ -545,7 +545,7 @@ public sealed class ContourFromMaskNode : IVisionNodeExecutor
                 cancellationToken: cancellationToken));
         }
 
-        var regionArea = (double)JLVisionOperators.CountNonZero(binary);
+        var regionArea = (double)Cv2.CountNonZero(binary);
         var isEmptyMask = regionArea <= 0d;
         var netContourArea = results.Sum(c => c.IsHole ? -c.Area : c.Area);
         var totalPerimeter = results.Sum(c => c.Perimeter);

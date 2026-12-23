@@ -12,6 +12,14 @@ public sealed class ColorDifferenceNode : IVisionNodeExecutor
     public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        return ExecuteCoreAsync(context, node, cancellationToken);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private ValueTask<NodeExecutorResult> ExecuteCoreAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var (source, scoped) = RegionNodeHelpers.Source(context);
         // 度量在参考校验之前确定：失败诊断也要报告实际请求的公式，而不是固定写 CIE76。
         var metricName = CoordinateValidation.RequireNonEmpty(node.GetString("metric", "CIE76"), "metric").Trim().ToUpperInvariant() switch

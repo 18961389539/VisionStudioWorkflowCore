@@ -12,6 +12,13 @@ internal static class FlatFieldCorrection
     internal static ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        return ExecuteCoreAsync(context, node, token);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static ValueTask<NodeExecutorResult> ExecuteCoreAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken token)
+    {
         var source = context.Require<VisionImage>("image");
         if (source.Mat.Empty()) throw new InvalidOperationException("Flat-field correction requires a non-empty image.");
         PreprocessContract.ValidateImageGeometry(node.Type, source.Mat);

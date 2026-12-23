@@ -94,12 +94,40 @@ try {
     Assert-True (-not (Test-PublishPathsSeparated -Output $q03Output -Staging $q03Staging -Previous $q03Previous -DataRoot (Join-Path $q03Previous 'upgrade-checkpoints'))) "data root inside the previous package path is rejected"
     Assert-True (-not (Test-PublishPathsSeparated -Output $q03Output -Staging $q03Staging -Previous $q03Previous -DataRoot $work)) "data root containing the package is rejected"
     Assert-True (-not (Test-PublishPathsSeparated -Output $q03Output -Staging $q03Staging -Previous $q03Previous -DataRoot (Join-Path $q03Output 'data'))) "data root inside the package is still rejected"
-    # Reparse point (junction) aliasing the previous directory must not smuggle the data root in.
+    # Reparse points (Windows junctions, POSIX symlinks) must resolve before overlap checks.
+    $runningOnWindows = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+        [System.Runtime.InteropServices.OSPlatform]::Windows)
+    function New-PathAlias([string]$alias, [string]$target) {
+        if ($runningOnWindows) {
+            New-Item $alias -ItemType Junction -Target $target | Out-Null
+        }
+        else {
+            New-Item $alias -ItemType SymbolicLink -Target $target | Out-Null
+        }
+    }
+
+    New-Item $q03Output -ItemType Directory -Force | Out-Null
     New-Item $q03Previous -ItemType Directory -Force | Out-Null
-    $q03Junction = Join-Path $work 'data-junction'
-    New-Item $q03Junction -ItemType Junction -Target $q03Previous | Out-Null
-    Assert-True (-not (Test-PublishPathsSeparated -Output $q03Output -Staging $q03Staging -Previous $q03Previous -DataRoot $q03Junction)) "junction aliasing the previous package path is rejected"
-    Assert-True (-not (Test-Path $q03Output)) "the Q03 guard itself creates nothing"
+    New-Item $q03SafeData -ItemType Directory -Force | Out-Null
+    $previousAlias = Join-Path $work 'data-alias-previous'
+    $currentAlias = Join-Path $work 'data-alias-current'
+    $safeAlias = Join-Path $work 'data-alias-safe'
+    New-PathAlias $previousAlias $q03Previous
+    New-PathAlias $currentAlias $q03Output
+    New-PathAlias $safeAlias $q03SafeData
+    Assert-True (-not (Test-PublishPathsSeparated -Output $q03Output -Staging $q03Staging -Previous $q03Previous -DataRoot $previousAlias)) "alias to the previous package path is rejected"
+    Assert-True (-not (Test-PublishPathsSeparated -Output $q03Output -Staging $q03Staging -Previous $q03Previous -DataRoot $currentAlias)) "alias to the current package path is rejected"
+    Assert-True (Test-PublishPathsSeparated -Output $q03Output -Staging $q03Staging -Previous $q03Previous -DataRoot $safeAlias) "alias to a separate external data root passes"
+    if (-not $runningOnWindows) {
+        Assert-True (-not (Test-PathOverlaps (Join-Path $work 'CaseRoot') (Join-Path $work 'caseroot'))) "Linux path comparison remains case-sensitive"
+    }
+
+    $guardOutput = Join-Path $work 'q03-guard-output'
+    $guardStaging = "$guardOutput.staging-test"
+    $guardPrevious = "$guardOutput.previous"
+    $guardData = Join-Path $work 'q03-guard-data'
+    Assert-True (Test-PublishPathsSeparated -Output $guardOutput -Staging $guardStaging -Previous $guardPrevious -DataRoot $guardData) "guard passes a new non-overlapping layout"
+    Assert-True (-not (Test-Path $guardOutput) -and -not (Test-Path $guardStaging) -and -not (Test-Path $guardPrevious) -and -not (Test-Path $guardData)) "the Q03 guard itself creates nothing"
 }
 finally {
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue

@@ -2,6 +2,7 @@
 // image.channel 的通道提取/加权/统计，以及 image.morphology 的灰度转换、结构元素与前景统计。
 // 节点层只做参数解析、校验与输出装配，纯像素操作集中在这里。
 
+using System.Runtime.InteropServices;
 using OpenCvSharp;
 
 namespace VisionStudio.Algorithms;
@@ -164,6 +165,79 @@ internal static class PreprocessNodeAlgorithms
         }
         if (count == 0) return (0, 0, 0);
         return (minVal, maxVal, sum / count);
+    }
+
+    /// <summary>整图强度统计；彩色输入按 JLVision 旧口径先转灰度再统计。</summary>
+    public static (double Min, double Max, double Mean) MeasureIntensity(Mat mat)
+    {
+        if (mat.Empty()) return (0, 0, 0);
+        using var gray = mat.Channels() == 1 ? null : ConvertToGray(mat);
+        return MeasureFiniteChannelStats(gray ?? mat);
+    }
+
+    /// <summary>
+    /// 8 位单通道 Otsu 阈值（仅在可选掩膜内统计），均匀图像返回 0。
+    /// 与旧 JLVision Otsu 一致：取首个使类间方差最大的阈值索引。
+    /// </summary>
+    public static double OtsuLevel8(Mat gray, Mat? mask, CancellationToken cancellationToken)
+    {
+        if (gray.Empty()) throw new InvalidOperationException("Otsu requires a non-empty image.");
+        if (gray.Depth() != MatType.CV_8U || gray.Channels() != 1)
+            throw new InvalidOperationException(
+                $"Otsu requires an 8-bit single-channel grayscale image; received depth {gray.Depth()} channels {gray.Channels()}.");
+        var useMask = mask is not null && !mask.Empty();
+        if (useMask && (mask!.Depth() != MatType.CV_8U || mask.Channels() != 1 || mask.Rows != gray.Rows || mask.Cols != gray.Cols))
+            throw new InvalidOperationException("Otsu mask must be an 8-bit single-channel image matching the input size.");
+
+        var rows = gray.Rows;
+        var cols = gray.Cols;
+        var histogram = new long[256];
+        var grayRow = new byte[cols];
+        var maskRow = useMask ? new byte[cols] : null;
+        long total = 0;
+        var minObserved = 255;
+        var maxObserved = 0;
+        for (var y = 0; y < rows; y++)
+        {
+            if ((y & 31) == 0) cancellationToken.ThrowIfCancellationRequested();
+            Marshal.Copy(gray.Ptr(y), grayRow, 0, cols);
+            if (maskRow is not null) Marshal.Copy(mask!.Ptr(y), maskRow, 0, cols);
+            for (var x = 0; x < cols; x++)
+            {
+                if (maskRow is not null && maskRow[x] == 0) continue;
+                var value = grayRow[x];
+                histogram[value]++;
+                total++;
+                if (value < minObserved) minObserved = value;
+                if (value > maxObserved) maxObserved = value;
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (total == 0) throw new InvalidOperationException("Otsu statistics contain no pixels.");
+        if (minObserved == maxObserved) return 0;
+
+        var sumAll = 0d;
+        for (var i = minObserved; i <= maxObserved; i++) sumAll += (double)i * histogram[i];
+        double weightBackground = 0, sumBackground = 0, bestVariance = -1;
+        var threshold = minObserved;
+        for (var t = minObserved; t < maxObserved; t++)
+        {
+            weightBackground += histogram[t];
+            if (weightBackground <= 0) continue;
+            var weightForeground = total - weightBackground;
+            if (weightForeground <= 0) break;
+            sumBackground += (double)t * histogram[t];
+            var meanBackground = sumBackground / weightBackground;
+            var meanForeground = (sumAll - sumBackground) / weightForeground;
+            var delta = meanBackground - meanForeground;
+            var variance = weightBackground * weightForeground * delta * delta;
+            if (variance > bestVariance)
+            {
+                bestVariance = variance;
+                threshold = t;
+            }
+        }
+        return threshold;
     }
 
     /// <summary>形态学 gray 通道策略：4 通道按 BGRA→GRAY，否则 BGR→GRAY；返回新 Mat 由调用方释放。</summary>

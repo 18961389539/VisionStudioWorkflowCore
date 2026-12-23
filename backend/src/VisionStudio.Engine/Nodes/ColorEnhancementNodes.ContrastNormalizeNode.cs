@@ -95,7 +95,8 @@ public sealed class ContrastNormalizeNode : IVisionNodeExecutor
             if (effectiveMask is not null && ColorEnhancementNodeAlgorithms.CountNonZero(effectiveMask) <= 0)
                 throw new InvalidOperationException("image.contrastNormalize.emptyMask: mask/ROI selects no pixels.");
 
-            var useLegacyJl = sourceMat.Depth() == MatType.CV_8U
+            var useLegacyJl = VisionAlgorithmRuntime.SupportsJLVision
+                && sourceMat.Depth() == MatType.CV_8U
                 && method is "minmax" or "percentile"
                 && referenceMode == "auto"
                 && channelMode == "gray"
@@ -105,78 +106,9 @@ public sealed class ContrastNormalizeNode : IVisionNodeExecutor
 
             if (useLegacyJl)
             {
-                using var gray = ColorChannels.Gray(source);
-                using var domain = gray.GetDomain();
-                gray.MinMaxGray(domain, tail, out double min, out double max, out double _);
-                var rangeCollapsed = max <= min;
-                if (rangeCollapsed && emptyPolicy == "fail")
-                    throw new InvalidOperationException("image.contrastNormalize found a uniform image (zero contrast) and emptyPolicy=fail.");
-                var scaleUsed = rangeCollapsed ? 0d : (high - low) / (max - min);
-                var offsetUsed = rangeCollapsed ? low : low - min * scaleUsed;
-                using var real = gray.ConvertImageType("real");
-                using var stretched = rangeCollapsed ? real.CopyImage() : real.ScaleImage(scaleUsed, offsetUsed);
-                using var lo = real.ScaleImage(0d, low);
-                using var hi = real.ScaleImage(0d, high);
-                using var lower = rangeCollapsed ? (low == high ? lo.CopyImage() : stretched.CopyImage()) : stretched.MaxImage(lo);
-                using var clamped = rangeCollapsed ? (low == high ? hi.CopyImage() : lower.CopyImage()) : lower.MinImage(hi);
-                using var output = clamped.ConvertImageType("byte");
-                cancellationToken.ThrowIfCancellationRequested();
-                using var outputMat = JLVisionImages.ToMat(output);
-                var saturation = PreprocessP1Diagnostics.ByteSaturation(outputMat, 255);
-                var outRange = PreprocessP1Diagnostics.Range(outputMat);
-                var dynBefore = Math.Max(0d, max - min);
-                var dynAfter = Math.Max(0d, outRange.Max - outRange.Min);
-                var dynRatio = dynBefore > 1e-9 ? dynAfter / dynBefore : 1d;
-                var clippedCount = saturation.Low + saturation.High;
-                var clippedRatio = outputMat.Total() == 0 ? 0d : (double)clippedCount / outputMat.Total();
-                var qualityFields = qualityBefore is { } before
-                    ? PreprocessP1Diagnostics.QualityDeltaFields(before,
-                        PreprocessP1Diagnostics.MeasureQuality(outputMat, null, cancellationToken), "full image")
-                    : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
-                var diag = PreprocessP1Diagnostics.Diagnostics(Type, "contrastNormalize",
-                    [
-                        .. PreprocessP1Diagnostics.DepthFields(sourceMat, outputMat, null, 1d),
-                        .. qualityFields,
-                        ("processingTimeMs", started.Elapsed.TotalMilliseconds),
-                        ("method", method), ("referenceMode", referenceMode), ("channelMode", channelMode),
-                        ("ignoreZeroBackground", ignoreZeroBackground), ("lockedMode", false),
-                        ("inputMin", min), ("inputMax", max), ("rangeCollapsed", rangeCollapsed),
-                        ("tailPercent", tail), ("outputMin", low), ("outputMax", high), ("emptyPolicy", emptyPolicy),
-                        ("scaleUsed", scaleUsed), ("offsetUsed", offsetUsed),
-                        ("dynamicRangeBefore", dynBefore), ("dynamicRangeAfter", dynAfter), ("dynamicRangeRatio", dynRatio),
-                        ("clippedPixelCount", clippedCount), ("clippedRatio", clippedRatio),
-                        ("zeroContrastStrategy", rangeCollapsed ? (low == high ? "constant-outputMin" : "passthrough") : "linear-stretch"),
-                        ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High), ("saturatedRatio", saturation.Ratio)
-                    ]);
-                var result = DefectNodeHelpers.ImageResult(output, new() { ["inputMin"] = min, ["inputMax"] = max, ["rangeCollapsed"] = max <= min, ["tailPercent"] = tail, ["emptyPolicy"] = emptyPolicy, ["diagnostics"] = diag });
-                var outputs = new Dictionary<string, VisionValue>(result.Outputs)
-                {
-                    ["inputMin"] = VisionValue.Double(min),
-                    ["inputMax"] = VisionValue.Double(max),
-                    ["scaleUsed"] = VisionValue.Double(scaleUsed),
-                    ["offsetUsed"] = VisionValue.Double(offsetUsed),
-                    ["saturatedPixelCount"] = VisionValue.Integer(clippedCount),
-                    ["clippedRatio"] = VisionValue.Double(clippedRatio),
-                    ["dynamicRangeBefore"] = VisionValue.Double(dynBefore),
-                    ["dynamicRangeAfter"] = VisionValue.Double(dynAfter),
-                    ["dynamicRangeRatio"] = VisionValue.Double(dynRatio),
-                    ["diagnostics"] = VisionValue.String(diag)
-                };
-                var owned = outputs["image"].Require<VisionImage>("image");
-                var meanIntensity = JLVisionOperators.Mean(owned.Mat);
-                outputs["meanIntensity"] = VisionValue.Double(meanIntensity);
-                var summary = new Dictionary<string, object?>(result.Summary)
-                {
-                    ["meanIntensity"] = meanIntensity,
-                    ["method"] = method,
-                    ["referenceMode"] = referenceMode,
-                    ["clippedRatio"] = clippedRatio,
-                    ["dynamicRangeBefore"] = dynBefore,
-                    ["dynamicRangeAfter"] = dynAfter,
-                    ["dynamicRangeRatio"] = dynRatio
-                };
-                return ValueTask.FromResult(PreprocessContract.Finish(ctx, result with { Outputs = outputs, Summary = summary },
-                    outputImage: owned, outputColorSpace: "gray", algorithmBackend: "jlvision"));
+                return ExecuteLegacyJl(
+                    ctx, source, sourceMat, tail, low, high, method, referenceMode, channelMode,
+                    ignoreZeroBackground, emptyPolicy, started, qualityBefore, cancellationToken);
             }
 
             // Unified multi-depth / multi-channel / zscore / fixed-locked / masked path
@@ -279,6 +211,98 @@ public sealed class ContrastNormalizeNode : IVisionNodeExecutor
         {
             combinedMask?.Dispose();
         }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private ValueTask<NodeExecutorResult> ExecuteLegacyJl(
+        PreprocessContext ctx,
+        VisionImage source,
+        Mat sourceMat,
+        double tail,
+        double low,
+        double high,
+        string method,
+        string referenceMode,
+        string channelMode,
+        bool ignoreZeroBackground,
+        string emptyPolicy,
+        Stopwatch started,
+        PreprocessP1Diagnostics.QualitySnapshot? qualityBefore,
+        CancellationToken cancellationToken)
+    {
+        using var gray = ColorChannels.Gray(source);
+        using var domain = gray.GetDomain();
+        gray.MinMaxGray(domain, tail, out double min, out double max, out double _);
+        var rangeCollapsed = max <= min;
+        if (rangeCollapsed && emptyPolicy == "fail")
+            throw new InvalidOperationException("image.contrastNormalize found a uniform image (zero contrast) and emptyPolicy=fail.");
+        var scaleUsed = rangeCollapsed ? 0d : (high - low) / (max - min);
+        var offsetUsed = rangeCollapsed ? low : low - min * scaleUsed;
+        using var real = gray.ConvertImageType("real");
+        using var stretched = rangeCollapsed ? real.CopyImage() : real.ScaleImage(scaleUsed, offsetUsed);
+        using var lo = real.ScaleImage(0d, low);
+        using var hi = real.ScaleImage(0d, high);
+        using var lower = rangeCollapsed ? (low == high ? lo.CopyImage() : stretched.CopyImage()) : stretched.MaxImage(lo);
+        using var clamped = rangeCollapsed ? (low == high ? hi.CopyImage() : lower.CopyImage()) : lower.MinImage(hi);
+        using var output = clamped.ConvertImageType("byte");
+        cancellationToken.ThrowIfCancellationRequested();
+        using var outputMat = JLVisionImages.ToMat(output);
+        var saturation = PreprocessP1Diagnostics.ByteSaturation(outputMat, 255);
+        var outRange = PreprocessP1Diagnostics.Range(outputMat);
+        var dynBefore = Math.Max(0d, max - min);
+        var dynAfter = Math.Max(0d, outRange.Max - outRange.Min);
+        var dynRatio = dynBefore > 1e-9 ? dynAfter / dynBefore : 1d;
+        var clippedCount = saturation.Low + saturation.High;
+        var clippedRatio = outputMat.Total() == 0 ? 0d : (double)clippedCount / outputMat.Total();
+        var qualityFields = qualityBefore is { } before
+            ? PreprocessP1Diagnostics.QualityDeltaFields(before,
+                PreprocessP1Diagnostics.MeasureQuality(outputMat, null, cancellationToken), "full image")
+            : new (string Key, object? Value)[] { ("qualityDeltaReported", false) };
+        var diag = PreprocessP1Diagnostics.Diagnostics(Type, "contrastNormalize",
+            [
+                .. PreprocessP1Diagnostics.DepthFields(sourceMat, outputMat, null, 1d),
+                .. qualityFields,
+                ("processingTimeMs", started.Elapsed.TotalMilliseconds),
+                ("method", method), ("referenceMode", referenceMode), ("channelMode", channelMode),
+                ("ignoreZeroBackground", ignoreZeroBackground), ("lockedMode", false),
+                ("inputMin", min), ("inputMax", max), ("rangeCollapsed", rangeCollapsed),
+                ("tailPercent", tail), ("outputMin", low), ("outputMax", high), ("emptyPolicy", emptyPolicy),
+                ("scaleUsed", scaleUsed), ("offsetUsed", offsetUsed),
+                ("dynamicRangeBefore", dynBefore), ("dynamicRangeAfter", dynAfter), ("dynamicRangeRatio", dynRatio),
+                ("clippedPixelCount", clippedCount), ("clippedRatio", clippedRatio),
+                ("zeroContrastStrategy", rangeCollapsed ? (low == high ? "constant-outputMin" : "passthrough") : "linear-stretch"),
+                ("saturatedLowPixels", saturation.Low), ("saturatedHighPixels", saturation.High), ("saturatedRatio", saturation.Ratio)
+            ]);
+        var result = DefectNodeHelpers.ImageResult(output, new() { ["inputMin"] = min, ["inputMax"] = max, ["rangeCollapsed"] = max <= min, ["tailPercent"] = tail, ["emptyPolicy"] = emptyPolicy, ["diagnostics"] = diag });
+        var outputs = new Dictionary<string, VisionValue>(result.Outputs)
+        {
+            ["inputMin"] = VisionValue.Double(min),
+            ["inputMax"] = VisionValue.Double(max),
+            ["scaleUsed"] = VisionValue.Double(scaleUsed),
+            ["offsetUsed"] = VisionValue.Double(offsetUsed),
+            ["saturatedPixelCount"] = VisionValue.Integer(clippedCount),
+            ["clippedRatio"] = VisionValue.Double(clippedRatio),
+            ["dynamicRangeBefore"] = VisionValue.Double(dynBefore),
+            ["dynamicRangeAfter"] = VisionValue.Double(dynAfter),
+            ["dynamicRangeRatio"] = VisionValue.Double(dynRatio),
+            ["diagnostics"] = VisionValue.String(diag)
+        };
+        var owned = outputs["image"].Require<VisionImage>("image");
+        var meanIntensity = JLVisionOperators.Mean(owned.Mat);
+        outputs["meanIntensity"] = VisionValue.Double(meanIntensity);
+        var summary = new Dictionary<string, object?>(result.Summary)
+        {
+            ["meanIntensity"] = meanIntensity,
+            ["method"] = method,
+            ["referenceMode"] = referenceMode,
+            ["clippedRatio"] = clippedRatio,
+            ["dynamicRangeBefore"] = dynBefore,
+            ["dynamicRangeAfter"] = dynAfter,
+            ["dynamicRangeRatio"] = dynRatio
+        };
+        return ValueTask.FromResult(PreprocessContract.Finish(ctx, result with { Outputs = outputs, Summary = summary },
+            outputImage: owned, outputColorSpace: "gray", algorithmBackend: "jlvision"));
     }
 
 }

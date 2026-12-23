@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using JLVisionLib;
 using OpenCvSharp;
 using VisionStudio.Algorithms;
 using VisionStudio.Engine.Camera;
@@ -15,7 +14,9 @@ public sealed class ImageSharpenNode : IVisionNodeExecutor
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-        var window = ColorChannels.Window(node, 5);
+        var window = node.GetInt("windowSize", 5);
+        if (window is < 3 or > 255 || window % 2 == 0)
+            throw new InvalidOperationException("Window size must be an odd integer in 3..255.");
         var amount = node.GetDouble("amount", 1);
         if (!double.IsFinite(amount) || amount is < 0 or > 10)
             throw new InvalidOperationException("Sharpen amount must be finite in 0..10.");
@@ -45,8 +46,7 @@ public sealed class ImageSharpenNode : IVisionNodeExecutor
         var beforeSnapshot = PreprocessP1Diagnostics.MeasureQuality(source.Mat, null, cancellationToken);
         var qualityBefore = ctx.ReportQualityDelta ? beforeSnapshot : (PreprocessP1Diagnostics.QualitySnapshot?)null;
 
-        using var grayNative = ColorChannels.Gray(source);
-        using var gray = JLVisionImages.ToMat(grayNative);
+        using var gray = RecognitionImageHelpers.ToGray8(source.Mat);
         using var gray32 = new Mat();
         gray.ConvertTo(gray32, MatType.CV_32F);
 
@@ -64,8 +64,7 @@ public sealed class ImageSharpenNode : IVisionNodeExecutor
         sharpened.ConvertTo(output, MatType.CV_8U);
         cancellationToken.ThrowIfCancellationRequested();
 
-        using var outputNative = JLVisionImages.FromMat(output);
-        var result = DefectNodeHelpers.ImageResult(outputNative, new()
+        var result = DefectNodeHelpers.ImageResult(output.Clone(), new()
         {
             ["windowSize"] = window, ["method"] = method, ["amount"] = amount,
             ["amountUsed"] = amountUsed, ["maxOvershoot"] = maxOvershoot,

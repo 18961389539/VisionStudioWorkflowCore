@@ -140,10 +140,10 @@ var source = context.RequireImage("image").Mat;
                 // non-uniform strides cannot represent letterbox padding at all.
                 var maskMapping = OnnxInferenceHelpers.ResolveLetterboxMapMapping(source.Width, source.Height, width, height, inputWidth, inputHeight);
                 using var cropped = UnletterboxMask(modelMask, maskMapping);
-                JLVisionOperators.Resize(cropped, mask, new Size(source.Width, source.Height), 0, 0, InterpolationFlags.Nearest);
+                Cv2.Resize(cropped, mask, new Size(source.Width, source.Height), 0, 0, InterpolationFlags.Nearest);
             }
             else
-                JLVisionOperators.Resize(modelMask, mask, new Size(source.Width, source.Height), 0, 0, InterpolationFlags.Nearest);
+                Cv2.Resize(modelMask, mask, new Size(source.Width, source.Height), 0, 0, InterpolationFlags.Nearest);
         }
         catch { mask.Dispose(); throw; }
         var overlay = BuildOverlay(source, mask, maskClassOffset: 0, backgroundClass: effectiveBackgroundClass);
@@ -211,9 +211,9 @@ var source = context.RequireImage("image").Mat;
         var overlay = new Mat();
         try
         {
-            if (source.Channels() == 1) JLVisionOperators.CvtColor(source, overlay, ColorConversionCodes.GRAY2BGR);
+            if (source.Channels() == 1) Cv2.CvtColor(source, overlay, ColorConversionCodes.GRAY2BGR);
             else if (source.Channels() == 3) source.CopyTo(overlay);
-            else if (source.Channels() == 4) JLVisionOperators.CvtColor(source, overlay, ColorConversionCodes.BGRA2BGR);
+            else if (source.Channels() == 4) Cv2.CvtColor(source, overlay, ColorConversionCodes.BGRA2BGR);
             else throw new InvalidOperationException($"Segmentation overlay supports 1, 3, or 4 channel images; received {source.Channels()}.");
             // Zero-copy row spans: the old GetArray/SetArray round trip copied the whole frame
             // through managed memory just to blend the labelled pixels in place.
@@ -557,7 +557,8 @@ public sealed class OnnxInstanceSegmentationNode : IVisionNodeExecutor
         var x1 = Math.Clamp((int)Math.Ceiling(right), x0 + 1, width);
         var y1 = Math.Clamp((int)Math.Ceiling(bottom), y0 + 1, height);
         using var roi = new Mat(maskMat, new Rect(x0, y0, x1 - x0, y1 - y0));
-        JLVisionOperators.FindContours(roi, out Point[][] rings, out double[] ringAreas, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        Cv2.FindContours(roi, out Point[][] rings, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        var ringAreas = rings.Select(r => Cv2.ContourArea(r, false)).ToArray();
         var best = -1;
         var bestArea = 0d;
         for (var i = 0; i < rings.Length; i++)

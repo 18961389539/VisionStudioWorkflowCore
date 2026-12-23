@@ -13,18 +13,18 @@ internal static class OperatorParameterForms
         // notes/usage 必须同口径过滤，否则下面的对账断言会红。
         var notes = item.Type switch
         {
-            "jlvision.imageOp" => JlImageOperations.All.Where(p => !p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note + (p.Value.NeedsStructuringElement ? "; size=自动结构元尺寸（未连接 image2 时）" : "")),
-            "jlvision.imageGen" => JlImageOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.regionOp" => JlRegionOperations.All.Where(p => !p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note + (p.Value.NeedsStructuringElement ? "; size=自动结构元尺寸" : "")),
-            "jlvision.regionGen" => JlRegionOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.regionFeature" => JlRegionFeatures.All.ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.geometry" => JlGeometryOperations.All.ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.matrixOp" => JlMatrixOperations.All.ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.homMat" => JlHomMatOperations.All.ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.contourOp" => JlContourOperations.All.Where(p => !p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.contourGen" => JlContourOperations.All.Where(p => p.Value.IgnoresInput).ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.threshold" => JlThresholdOperations.All.ToDictionary(p => p.Key, p => p.Value.Note),
-            "jlvision.contourFeature" => JlContourFeatures.All.ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.imageOp" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note + (p.Value.NeedsStructuringElement ? "; size=自动结构元尺寸（未连接 image2 时）" : "")),
+            "jlvision.imageGen" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.regionOp" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note + (p.Value.NeedsStructuringElement ? "; size=自动结构元尺寸" : "")),
+            "jlvision.regionGen" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.regionFeature" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.geometry" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.matrixOp" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.homMat" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.contourOp" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.contourGen" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.threshold" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
+            "jlvision.contourFeature" => JlVisionCatalogMetadata.ByNode[item.Type].ToDictionary(p => p.Key, p => p.Value.Note),
             _ => throw new InvalidOperationException(item.Type)
         };
         // Fail visibly if a table is extended without regenerating its consumed-argument metadata.
@@ -41,10 +41,10 @@ internal static class OperatorParameterForms
             var operations = usage.Where(pair => pair.Value.Contains(parameter.Name)).Select(pair => pair.Key).ToArray();
             if (item.Type == "jlvision.contourFeature" && parameter.Name == "selectedIndex") operations = usage.Keys.ToArray();
             if (item.Type == "jlvision.contourFeature" && parameter.Name == "secondIndex")
-                operations = JlContourFeatures.All.Where(pair => pair.Value.NeedsSecond).Select(pair => pair.Key).ToArray();
+                operations = JlVisionCatalogMetadata.ByNode[item.Type].Where(pair => pair.Value.NeedsSecond).Select(pair => pair.Key).ToArray();
             if (item.Type == "jlvision.matrixOp" && parameter.Name == "matrixA") operations = usage.Keys.Where(key => key != "create").ToArray();
             if (item.Type == "jlvision.matrixOp" && parameter.Name == "matrixB")
-                operations = JlMatrixOperations.All.Where(pair => pair.Value.NeedsB).Select(pair => pair.Key).ToArray();
+                operations = JlVisionCatalogMetadata.ByNode[item.Type].Where(pair => pair.Value.NeedsB).Select(pair => pair.Key).ToArray();
             if (parameter.Name == controller) operations = usage.Keys.ToArray();
             return parameter with
             {

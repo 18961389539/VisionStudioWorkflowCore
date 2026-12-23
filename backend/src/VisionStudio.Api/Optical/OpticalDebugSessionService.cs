@@ -39,9 +39,9 @@ public sealed record OpticalTrialRecord(
     OpticalCandidateConfig Config,
     OpticalEvaluationResult Evaluation,
     bool IsBest,
+    DateTimeOffset RecordedAt,
     bool RequiresManualAction = false,
-    string? ManualActionPrompt = null,
-    DateTimeOffset RecordedAt = default);
+    string? ManualActionPrompt = null);
 
 public sealed record OpticalDebugSessionInfo(
     string SessionId,

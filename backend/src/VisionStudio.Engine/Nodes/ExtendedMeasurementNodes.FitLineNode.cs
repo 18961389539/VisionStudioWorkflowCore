@@ -219,7 +219,8 @@ public sealed partial class FitLineNode : IVisionNodeExecutor
             }
         }
 
-        var useLegacyPath = fitMethod == "tukey" && fitWeights is null && maxLines == 1;
+        var useLegacyPath = VisionAlgorithmRuntime.SupportsJLVision
+            && fitMethod == "tukey" && fitWeights is null && maxLines == 1;
         LineFittingMethods.Result fitResult;
         MultiLineSelection? multiLineSelection = null;
         if (maxLines > 1)
