@@ -95,6 +95,18 @@ public sealed record VisionRunOptions(
 
     /// <summary>本周期的队列、超时、内存和并行度。为空时不额外收紧。</summary>
     public RealtimeResourcePolicy? Realtime { get; init; }
+
+    /// <summary>为 true 时在运行结束后保留首张采集/输入图像为引用计数共享帧（Shadow Mode 使用）。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CaptureShadowFrame { get; init; } = false;
+
+    /// <summary>Shadow Mode 注入的只读共享帧；存在时候选配方自动替换相机采集节点而不再触发相机。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SharedImageFrame? InjectedShadowFrame { get; init; }
+
+    /// <summary>为 true 时运行时硬性禁止一切外部设备写入或副作用节点执行（Shadow Mode 安全守卫）。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ForbidSideEffects { get; init; } = false;
 }
 
 public sealed record ControlFlowDecision(
@@ -142,6 +154,9 @@ public sealed record WorkflowRunResult(
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public RunImageArtifacts? DeferredArtifacts { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SharedImageFrame? CapturedShadowFrame { get; init; }
+    public string? InputFrameHash { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public DateTimeOffset? StartedAt { get; init; }
 

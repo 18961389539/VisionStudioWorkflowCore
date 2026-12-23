@@ -119,6 +119,130 @@ public sealed class ShadowModeTests
         Assert.Equal(2, reviewDataset.Items.Count);
     }
 
+    [Fact]
+    public async Task ShadowRun_BoundedQueue_And_SharedFrameConsistency_Handles10000FramesWithoutBlocking()
+    {
+        var seenHashes = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var executor = new FakeShadowExecutor((wf, frame) =>
+        {
+            Assert.NotNull(frame.SharedFrame);
+            using var img = frame.SharedFrame!.AcquireVisionImage();
+            seenHashes.Add(VisionStudio.Imaging.SharedImageFrame.ComputeContentHash(img.Mat));
+            return Task.FromResult(new WorkflowRunResult(
+                $"sh-{frame.CycleId}", true, 1.0, false, 0, 0, [], [], null,
+                QualityDisposition: "OK")
+            {
+                InputFrameHash = VisionStudio.Imaging.SharedImageFrame.ComputeContentHash(img.Mat)
+            });
+        });
+
+        var service = new ShadowRunService(executor, new ShadowDisagreementStore());
+        var safeWorkflow = new WorkflowDefinition("wf-safe", "Safe Candidate", [
+            new NodeDefinition("n1", "image.acquire", "Acquire", null, new())
+        ], []);
+        service.StartShadow(new StartShadowRunRequest(
+            "st-10k", "job-p", 1, "job-c", 2, safeWorkflow,
+            MaxConcurrentShadowRuns: 2, MaxQueueDepth: 10_000, MinAvailableMemoryMb: 0));
+
+        var pixels = new byte[32 * 32];
+        Array.Fill(pixels, (byte)180);
+        using var sharedFrame = VisionStudio.Imaging.SharedImageFrame.FromRawGray8(pixels, 32, 32);
+        var expectedHash = sharedFrame.ContentHash;
+
+        for (var i = 0; i < 10_000; i++)
+        {
+            Assert.True(service.TryEnqueueShadowFrame(new ShadowPrimaryCycleInput(
+                "st-10k", $"cyc-{i}", $"run-{i}", "OK", 10.0,
+                FrameReference: $"f-{i}", SharedFrame: sharedFrame, PrimaryFrameHash: expectedHash)));
+        }
+
+        await service.WaitForIdleAsync("st-10k", CancellationToken.None);
+        var report = service.GetReport("st-10k");
+        Assert.Equal(10_000, report.Metrics.TotalCompared);
+        Assert.Equal(10_000, report.Metrics.FrameConsistencyChecked);
+        Assert.Equal(10_000, report.Metrics.FrameConsistencyMatched);
+        Assert.Equal(0, report.Metrics.FrameConsistencyMismatched);
+        Assert.Equal(1.0, report.Metrics.FrameConsistencyRate);
+        Assert.All(seenHashes, h => Assert.Equal(expectedHash, h));
+    }
+
+    [Fact]
+    public void ShadowResultComparer_ZeroSamplesReturnsNullAgreementRate_AndDurationWindowIsBounded()
+    {
+        var comparer = new ShadowResultComparer(durationWindowSize: 128);
+        var empty = comparer.Snapshot();
+        Assert.Equal(0, empty.TotalCompared);
+        Assert.Null(empty.AgreementRate);
+
+        for (var i = 0; i < 20_000; i++)
+            comparer.RecordComparison("OK", 10.0 + (i % 5), "OK", 12.0 + (i % 5), true);
+
+        var snapshot = comparer.Snapshot();
+        Assert.Equal(20_000, snapshot.TotalCompared);
+        Assert.Equal(1.0, snapshot.AgreementRate);
+        Assert.InRange(snapshot.PrimaryAverageDurationMs, 11.9, 12.1);
+        Assert.InRange(snapshot.PrimaryP99DurationMs, 13.0, 14.1);
+    }
+
+    [Fact]
+    public async Task ShadowDisagreementStore_PersistsInSqlite_LabelsUnreviewedAsUnlabeled_AndGatesAcceptanceDatasetToConfirmed()
+    {
+        using var env = new TempWebHostEnvironment();
+        var db = new SqliteMetadataDatabase(env);
+        var traces = new TraceabilityStore(db, env, new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions { OkReplaySampleEvery = 1 }));
+        var datasets = new DatasetValidationStore(db, traces, null!);
+
+        var wf = new WorkflowDefinition("wf-gt", "GT", [
+            new NodeDefinition("n1", "image.synthetic", "Source", null, new())
+        ], []);
+        await traces.RecordAsync(
+            new WorkflowRunResult("run-gt-1", true, 10, false, 0, 0, [], [], null, QualityDisposition: "NG",
+                ReplayInput: new ReplayInputArtifact([1, 2, 3, 4], "n1", 2, 2)),
+            wf, new RunTraceContext("AdHoc"), default);
+        await traces.RecordAsync(
+            new WorkflowRunResult("run-gt-2", true, 10, false, 0, 0, [], [], null, QualityDisposition: "REVIEW",
+                ReplayInput: new ReplayInputArtifact([1, 2, 3, 4], "n1", 2, 2)),
+            wf, new RunTraceContext("AdHoc"), default);
+
+        var store1 = new ShadowDisagreementStore(db);
+        store1.Record(new ShadowDisagreementRecord(
+            "diff-1", "sess-1", "st-1", "cyc-1", "run-gt-1", "frame-1", "NG", "OK", 10, 12, DateTimeOffset.UtcNow));
+        store1.Record(new ShadowDisagreementRecord(
+            "diff-2", "sess-1", "st-1", "cyc-2", "run-gt-2", "frame-2", "REVIEW", "OK", 10, 12, DateTimeOffset.UtcNow));
+
+        // 未人工确认前：不能创建正式验收数据集，但可创建待标注复核数据集（全部标记为 UNLABELED）
+        await Assert.ThrowsAsync<ApiConflictException>(() =>
+            store1.CreateReviewDatasetAsync(datasets, "acceptance-empty", "sess-1", default, confirmedOnly: true));
+
+        var pendingDs = await store1.CreateReviewDatasetAsync(datasets, "pending-review-ds", "sess-1", default, confirmedOnly: false);
+        Assert.Equal(2, pendingDs.Items.Count);
+        Assert.All(pendingDs.Items, item => Assert.Equal("UNLABELED", item.ExpectedDisposition));
+
+        // 人工复核第一条：实际产品合格（候选 OK 才是真值，正式 NG 属于误判）
+        store1.ReviewDisagreement("diff-1", new ReviewShadowDisagreementRequest(
+            HumanDisposition: "OK",
+            ReviewedBy: "qa-engineer",
+            DefectCategory: "false-reject",
+            ReviewNote: "Confirmed good part; primary threshold too strict",
+            Confirm: true));
+
+        // 模拟软件重启：新建 ShadowDisagreementStore 实例从 SQLite 恢复
+        var store2 = new ShadowDisagreementStore(db);
+        var restored = store2.List("sess-1");
+        Assert.Equal(2, restored.Count);
+        var confirmed = Assert.Single(restored, x => x.DisagreementId == "diff-1");
+        Assert.Equal(ShadowReviewStatus.Confirmed, confirmed.ReviewStatus);
+        Assert.Equal("OK", confirmed.HumanDisposition);
+        Assert.Equal("qa-engineer", confirmed.ReviewedBy);
+        Assert.Equal("false-reject", confirmed.DefectCategory);
+
+        // 只有经过人工确认的样本才能进入正式验收数据集，且 ExpectedDisposition 使用人工真值 OK
+        var acceptanceDs = await store2.CreateReviewDatasetAsync(datasets, "acceptance-confirmed", "sess-1", default, confirmedOnly: true);
+        var acceptedItem = Assert.Single(acceptanceDs.Items);
+        Assert.Equal("run-gt-1", acceptedItem.SourceRef);
+        Assert.Equal("OK", acceptedItem.ExpectedDisposition);
+    }
+
     private static WorkflowRunResult OkResult(double ms)
         => new("sh-ok", true, ms, false, 0, 0, [], [], null, QualityDisposition: "OK");
 

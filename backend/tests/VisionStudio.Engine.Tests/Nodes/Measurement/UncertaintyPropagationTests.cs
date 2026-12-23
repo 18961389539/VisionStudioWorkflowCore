@@ -136,4 +136,46 @@ public sealed class UncertaintyPropagationTests
         Assert.Equal(10.14, res.Outputs["upperBound"].Require<double>("upperBound"), 9);
         Assert.Equal("REVIEW", res.Outputs["decision"].Require<string>("decision"));
     }
+
+    [Fact]
+    public async Task D06_GuardbandRules_SimpleVsIso14253_1()
+    {
+        var ctx = new NodeExecutionContext(new Dictionary<string, VisionValue>
+        {
+            ["values"] = VisionValue.NumberList([10.015]),
+            ["standardUncertainties"] = VisionValue.NumberList([0.005])
+        });
+
+        var isoNode = BuildNode(new()
+        {
+            ["model"] = "scale",
+            ["scaleFactor"] = 1.0,
+            ["independent"] = true,
+            ["coverageFactor"] = 2.0,
+            ["enableTolerance"] = true,
+            ["lowerSpec"] = 9.98,
+            ["upperSpec"] = 10.02,
+            ["guardbandRule"] = "iso14253_1",
+            ["sourceIdsJson"] = """["cal_a"]"""
+        });
+        var isoRes = await new UncertaintyPropagationNode().ExecuteAsync(ctx, isoNode, CancellationToken.None);
+        Assert.Equal(9.99, isoRes.Outputs["acceptanceLower"].Require<double>("acceptanceLower"), 9);
+        Assert.Equal(10.01, isoRes.Outputs["acceptanceUpper"].Require<double>("acceptanceUpper"), 9);
+        Assert.Equal("REVIEW", isoRes.Outputs["decision"].Require<string>("decision"));
+
+        var simpleNode = BuildNode(new()
+        {
+            ["model"] = "scale",
+            ["scaleFactor"] = 1.0,
+            ["independent"] = true,
+            ["coverageFactor"] = 2.0,
+            ["enableTolerance"] = true,
+            ["lowerSpec"] = 9.98,
+            ["upperSpec"] = 10.02,
+            ["guardbandRule"] = "simple",
+            ["sourceIdsJson"] = """["cal_a"]"""
+        });
+        var simpleRes = await new UncertaintyPropagationNode().ExecuteAsync(ctx, simpleNode, CancellationToken.None);
+        Assert.Equal("OK", simpleRes.Outputs["decision"].Require<string>("decision"));
+    }
 }

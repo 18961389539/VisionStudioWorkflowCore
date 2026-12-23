@@ -80,7 +80,8 @@ public sealed class VisionNodeDispatcher(
         double? loopElapsedMs = null,
         bool dryRun = false,
         int defaultNodeTimeoutMs = 0,
-        int queueTimeoutMs = 0)
+        int queueTimeoutMs = 0,
+        Func<IVisionImage>? injectedFrameFactory = null)
     {
         var registration = registry.Require(node.Type);
         var ports = Ports(registration.Catalog);
@@ -129,7 +130,8 @@ public sealed class VisionNodeDispatcher(
                     EnclosingLoopId = enclosingLoopId,
                     LoopIteration = loopIteration,
                     LoopTotal = loopTotal,
-                    LoopElapsedMs = loopElapsedMs
+                    LoopElapsedMs = loopElapsedMs,
+                    InjectedFrameFactory = injectedFrameFactory
                 };
                 result = await ExecuteWithTimeoutAsync(
                     registration,

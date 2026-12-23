@@ -4,17 +4,6 @@ import json
 import re
 from .context import AuditContext
 
-# 随端点增长同步（2026-12-17）：Endpoints 模块真实映射均为唯一路由，无重复/临时路由。
-# 380 = 377 + 告警处置三端点（unack / operator-call / operator-call/resolve）；
-# 382 = 380 + 交接班备注读写（GET / POST /api/production/handoff-notes，易用性 P0-P2 批次 715ff49）；
-# 388 = 382 + 节点兼容性与升级前检查 6 端点（catalog/contracts*, upgrade/preflight, upgrade/reports*, workflows/migrate-contracts）。
-# 391 = 388 + 插件程序集 SHA-256 白名单 3 端点（GET/POST/DELETE /api/plugin-assembly-allowlist）。
-# 393 = 391 + 升级兼容性附加 2 端点。
-# 421 = 393 + AI 视觉调试助手（/api/ai/*）、计量分析（/api/metrology/*）与生产运维控制台（/api/production/*）
-#       28 个端点（e054d21 批次；Endpoints 模块内无重复路由，由下方去重断言锁定）。
-# 444 = 421 + 工位握手同步与结果发布（StationHandshakeEndpoints）等 16 个生产/工位端点。
-EXPECTED_ROUTE_COUNT = 445
-
 
 def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     program = ctx.read_safe("backend/src/VisionStudio.Api/Program.cs")
@@ -115,12 +104,38 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
 
     route_pairs = re.findall(r'\.Map(Get|Post|Put|Delete|Patch)\("([^"]+)"', endpoint_sources)
     normalized_routes = [(method.lower(), path) for method, path in route_pairs]
-    if len(normalized_routes) != len(set(normalized_routes)):
-        duplicates = sorted({x for x in normalized_routes if normalized_routes.count(x) > 1})
+    actual_routes = set(normalized_routes)
+    # 重复检测必须计入 MapGroup 前缀：不同路由组各自 MapGet("/") 是合法映射，
+    # 只按裸路径比较会产生假阳性（如 /api/acceptance-reports 与 /api/failure-analysis）。
+    grouped_routes: list[tuple[str, str]] = []
+    for p in (ctx.root / "backend/src/VisionStudio.Api/Endpoints").glob("*.cs"):
+        source = p.read_text(encoding="utf-8")
+        groups = re.findall(r'\.MapGroup\("([^"]+)"\)', source)
+        prefix = groups[0] if groups else ""
+        for method, path in re.findall(r'\.Map(Get|Post|Put|Delete|Patch)\("([^"]+)"', source):
+            full_path = f"{prefix.rstrip('/')}/{path.lstrip('/')}" if prefix else path
+            grouped_routes.append((method.lower(), full_path))
+    if len(grouped_routes) != len(set(grouped_routes)):
+        duplicates = sorted({x for x in grouped_routes if grouped_routes.count(x) > 1})
         ctx.fail(f"Duplicate endpoint mappings: {duplicates}")
-    if len(set(normalized_routes)) != EXPECTED_ROUTE_COUNT:
-        ctx.fail(f"Full route inventory changed unexpectedly: expected {EXPECTED_ROUTE_COUNT}, got {len(set(normalized_routes))}")
-    ctx.ok(f"Full endpoint inventory: {len(set(normalized_routes))}")
+
+    inventory = json.loads(ctx.read_safe("contracts/api-route-inventory.json"))
+    if inventory.get("version") != "v0.63":
+        ctx.fail(f"API route inventory version is not v0.63: {inventory.get('version')}")
+    expected_routes = {
+        (item.get("method", "").lower(), item.get("path", ""))
+        for item in inventory.get("routes", [])
+    }
+    missing = sorted(expected_routes - actual_routes)
+    added = sorted(actual_routes - expected_routes)
+    if missing or added:
+        parts = []
+        if missing:
+            parts.append("missing=" + ", ".join(f"{m.upper()} {p}" for m, p in missing))
+        if added:
+            parts.append("added=" + ", ".join(f"{m.upper()} {p}" for m, p in added))
+        ctx.fail(f"Full route inventory drift detected: {'; '.join(parts)}")
+    ctx.ok(f"Full endpoint inventory: {len(actual_routes)}")
 
     if len(program.splitlines()) > 80:
         ctx.fail(f"Program.cs remains a God file: {len(program.splitlines())} lines")

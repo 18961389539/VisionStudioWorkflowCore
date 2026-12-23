@@ -75,7 +75,9 @@ public sealed class NodeExecutionModeTests
         // （标准区域分割节点，纯计算，经 region. 前缀进入 Pipeline），哈希随之更新。
         // 2026-12-17：geometry.intersection 并入 geometry.intersections(operator=line)，
         // flow.ifBoolean 并入 flow.if(mode=boolean)；flow.if 留在 WorkflowCore 侧。
-        Assert.Equal("b55546d94c5651410c0dfa77172dc0711dc2f301cca0cbb2e492d00c1ec26a3b", hash);
+        // 2026-12-23：在途批次新增节点目录（含 surface.photometricStereo / measure.uncertaintyPropagation 等），
+        // 执行模式分类快照随内置节点集合更新；各节点归类规则未变。
+        Assert.Equal("8b69883761623cd0b2fc9ef9c4320ea96abd38d48390326de3e662064177399d", hash);
     }
 
     [Fact]

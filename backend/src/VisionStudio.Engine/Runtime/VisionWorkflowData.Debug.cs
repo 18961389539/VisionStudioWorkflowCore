@@ -5,6 +5,8 @@ public sealed partial class VisionWorkflowData
     public DebugRunMode DebugMode { get; private set; } = DebugRunMode.Full;
     public string? TargetNodeId { get; private set; }
     public bool AllowSideEffects { get; private set; }
+    public bool ForbidSideEffects { get; private set; }
+    public SharedImageFrame? InjectedShadowFrame { get; private set; }
     public bool DryRunSideEffects { get; private set; }
     private HashSet<string> _dryRunNodeIds = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _conditionalSideEffectNodeIds = new(StringComparer.OrdinalIgnoreCase);
@@ -24,6 +26,8 @@ public sealed partial class VisionWorkflowData
         DebugMode = options.Mode;
         TargetNodeId = options.TargetNodeId;
         AllowSideEffects = options.AllowSideEffects;
+        ForbidSideEffects = options.ForbidSideEffects;
+        InjectedShadowFrame = options.InjectedShadowFrame;
         DryRunSideEffects = options.Mode != DebugRunMode.Full && options.DryRunSideEffects;
         _dryRunNodeIds = options.Mode != DebugRunMode.Full && options.DryRunNodeIds is { Count: > 0 }
             ? new HashSet<string>(options.DryRunNodeIds, StringComparer.OrdinalIgnoreCase)
@@ -55,6 +59,7 @@ public sealed partial class VisionWorkflowData
 
     public bool ShouldBlockConditionalSideEffect(NodeDefinition node)
     {
+        if (ForbidSideEffects && RequiresSideEffectApproval(node)) return true;
         if (DebugMode == DebugRunMode.Full || AllowSideEffects || IsDryRunNode(node)) return false;
         if (!_conditionalSideEffectNodeIds.Contains(node.Id)) return false;
         if (string.Equals(node.Id, Volatile.Read(ref _explicitSingleNodeId), StringComparison.OrdinalIgnoreCase))

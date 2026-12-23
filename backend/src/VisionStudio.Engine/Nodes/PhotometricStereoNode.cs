@@ -44,6 +44,7 @@ public sealed class PhotometricStereoNode : IVisionNodeExecutor
         var maxResidual = node.GetDouble("maxResidual", 0.20);
         var minValidDirs = node.GetInt("minValidDirections", 3);
         var maxCond = node.GetDouble("maxConditionNumber", 50.0);
+        var bitDepth = node.GetInt("bitDepth", 0);
 
         using var res = PhotometricStereo.Reconstruct(
             frames,
@@ -55,7 +56,8 @@ public sealed class PhotometricStereoNode : IVisionNodeExecutor
             maxResidual,
             minValidDirs,
             maxCond,
-            cancellationToken);
+            cancellationToken,
+            bitDepth);
 
         var diag = CoordinateValidation.Diagnostics(
             Type,
@@ -66,13 +68,13 @@ public sealed class PhotometricStereoNode : IVisionNodeExecutor
 
         var outputs = new Dictionary<string, VisionValue>
         {
-            ["normalX"] = VisionValue.Image(VisionImage.Own(res.NormalX.Clone())),
-            ["normalY"] = VisionValue.Image(VisionImage.Own(res.NormalY.Clone())),
-            ["normalZ"] = VisionValue.Image(VisionImage.Own(res.NormalZ.Clone())),
-            ["albedo"] = VisionValue.Image(VisionImage.Own(res.Albedo.Clone())),
-            ["residual"] = VisionValue.Image(VisionImage.Own(res.Residual.Clone())),
-            ["validMask"] = VisionValue.Image(VisionImage.Own(res.ValidMask.Clone())),
-            ["confidenceMap"] = VisionValue.Image(VisionImage.Own(res.ConfidenceMap.Clone())),
+            ["normalX"] = VisionValue.Image(VisionImage.Own(res.TakeNormalX())),
+            ["normalY"] = VisionValue.Image(VisionImage.Own(res.TakeNormalY())),
+            ["normalZ"] = VisionValue.Image(VisionImage.Own(res.TakeNormalZ())),
+            ["albedo"] = VisionValue.Image(VisionImage.Own(res.TakeAlbedo())),
+            ["residual"] = VisionValue.Image(VisionImage.Own(res.TakeResidual())),
+            ["validMask"] = VisionValue.Image(VisionImage.Own(res.TakeValidMask())),
+            ["confidenceMap"] = VisionValue.Image(VisionImage.Own(res.TakeConfidenceMap())),
             ["conditionNumber"] = VisionValue.Double(res.ConditionNumber),
             ["validRatio"] = VisionValue.Double(res.ValidRatio),
             ["diagnostics"] = VisionValue.String(diag)

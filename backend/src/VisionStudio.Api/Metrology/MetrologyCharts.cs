@@ -19,6 +19,8 @@ public static class MetrologyCharts
     public const string OperatorComparison = "operatorComparison";
     public const string GrrContribution = "grrContribution";
     public const string LoadingError = "loadingError";
+    public const string UncertaintyContribution = "uncertaintyContribution";
+    public const string GuardbandDecision = "guardbandDecision";
 
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
@@ -77,6 +79,27 @@ public static class MetrologyCharts
                     AddLoadingError(charts, loads, stats, unit);
                     AddXbarR(charts, loads, stats, unit);
                 }
+                AddHistogram(charts, samples, stats, unit);
+                break;
+
+            case MetrologyStudyType.GaugeCapability:
+                if (referenceValue is { } gcReference && double.IsFinite(gcReference))
+                    AddBiasTrend(charts, samples, gcReference, stats, unit);
+                AddHistogram(charts, samples, stats, unit);
+                break;
+
+            case MetrologyStudyType.ProcessCapability:
+                AddHistogram(charts, samples, stats, unit);
+                break;
+
+            case MetrologyStudyType.UncertaintyBudget:
+                AddUncertaintyContribution(charts, stats);
+                if (samples.Count >= 2)
+                    AddHistogram(charts, samples, stats, unit);
+                break;
+
+            case MetrologyStudyType.Guardband:
+                AddGuardbandChart(charts, samples, stats, unit);
                 AddHistogram(charts, samples, stats, unit);
                 break;
         }
@@ -358,6 +381,49 @@ public static class MetrologyCharts
             [new MetrologyChartSeries("装夹均值偏移 ± 装夹内 SD", points)],
             [new MetrologyChartReferenceLine("总均值", 0)],
             $"装夹内 SD={Format(stats.RepeatabilityStdDev ?? double.NaN)}；总 SD={Format((stats.ExpandedUncertainty ?? double.NaN) / 3)}；误差条为每次装夹内样本标准差。"));
+    }
+
+    private static void AddUncertaintyContribution(List<MetrologyChart> charts, MetrologyStatistics stats)
+    {
+        if (stats.UncertaintyComponents is not { Count: > 0 } components) return;
+        var ordered = components.OrderByDescending(c => c.ContributionPercent).ToArray();
+        var points = ordered
+            .Select((c, idx) => new MetrologyChartPoint(idx + 1, Round(c.ContributionPercent), c.Name))
+            .ToArray();
+        charts.Add(new MetrologyChart(
+            UncertaintyContribution,
+            "不确定度分量方差贡献率（Pareto）",
+            "bar",
+            "不确定度分量",
+            "方差贡献率（%）",
+            [new MetrologyChartSeries("方差贡献率 %", points)],
+            Summary: $"u_c={Format(stats.CombinedUncertainty ?? double.NaN)}；k={Format(stats.CoverageFactor ?? double.NaN)}；U={Format(stats.ExpandedUncertainty ?? double.NaN)}。"));
+    }
+
+    private static void AddGuardbandChart(List<MetrologyChart> charts, IReadOnlyList<MetrologySample> samples,
+        MetrologyStatistics stats, string? unit)
+    {
+        if (samples.Count == 0 || stats.AcceptanceLower is null || stats.AcceptanceUpper is null) return;
+        var points = Downsample(samples
+            .Select((sample, index) => new MetrologyChartPoint(index + 1, Round(sample.Value), $"#{sample.Index}"))
+            .ToList(), 200);
+        var refLines = new List<MetrologyChartReferenceLine>
+        {
+            new("接收下限 AL", Round(stats.AcceptanceLower.Value)),
+            new("接收上限 AU", Round(stats.AcceptanceUpper.Value))
+        };
+        if (stats.RejectionLower is { } rl) refLines.Add(new("拒收下限 RL", Round(rl)));
+        if (stats.RejectionUpper is { } ru) refLines.Add(new("拒收上限 RU", Round(ru)));
+
+        charts.Add(new MetrologyChart(
+            GuardbandDecision,
+            "临界尺寸保护带判定分布",
+            "line",
+            "样本序号",
+            unit is null ? "测量值" : $"测量值（{unit}）",
+            [new MetrologyChartSeries("实测值", points)],
+            refLines,
+            $"保护带 g={Format(stats.GuardbandWidth ?? double.NaN)}；合格 {stats.ConformantCount ?? 0} / 待复核 {stats.ReviewCount ?? 0} / 不合格 {stats.NonConformantCount ?? 0}。"));
     }
 
     private static List<MetrologyChartPoint> Downsample(List<MetrologyChartPoint> points, int maxPoints)

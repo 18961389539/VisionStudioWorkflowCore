@@ -51,7 +51,9 @@ public sealed class ProductionRuntimeService
         IWebHostEnvironment? env = null,
         IConfiguration? configuration = null,
         ILogger<DeviceActionSafetyStore>? safetyLogger = null,
-        ProductionSafetyLedgerRegistry? safetyLedgers = null)
+        ProductionSafetyLedgerRegistry? safetyLedgers = null,
+        VisionStudio.Api.Shadow.ShadowRunService? shadowRunService = null,
+        VisionStudio.Api.Security.AuditEventStore? audit = null)
     {
         _leases = leases;
         _logger = logger;
@@ -86,7 +88,9 @@ public sealed class ProductionRuntimeService
             _executionSlotGate,
             PublishStationResult,
             _safetyLedgers,
-            hostRealtime);
+            hostRealtime,
+            shadowRunService,
+            audit);
 
         _defaultStation = new ProductionStationRuntime(
             ProductionRuntimeStationIds.DefaultStationId,
@@ -132,6 +136,9 @@ public sealed class ProductionRuntimeService
     public Task<ProductionRuntimeStatus> RecoverAsync(CancellationToken ct)
         => _defaultStation.RecoverAsync(ct);
 
+    public Task<ProductionRuntimeStatus> ResetConsecutiveNgAsync(string actor, string? reason, CancellationToken ct)
+        => _defaultStation.ResetConsecutiveNgAsync(actor, reason, ct);
+
     public Task ResolveUnknownDeviceActionsAsync(DeviceActionResolutionRequest request, string operatorName, CancellationToken ct)
         => _defaultStation.ResolveUnknownDeviceActionsAsync(request, operatorName, ct);
 
@@ -174,6 +181,14 @@ public sealed class ProductionRuntimeService
     {
         var station = GetExistingOrThrow(stationId);
         var status = await station.RecoverAsync(ct);
+        return ProductionStationRuntimeStatus.From(station.StationId, status);
+    }
+
+    public async Task<ProductionStationRuntimeStatus> ResetConsecutiveNgAsync(
+        string stationId, string actor, string? reason, CancellationToken ct)
+    {
+        var station = GetExistingOrThrow(stationId);
+        var status = await station.ResetConsecutiveNgAsync(actor, reason, ct);
         return ProductionStationRuntimeStatus.From(station.StationId, status);
     }
 

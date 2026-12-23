@@ -869,6 +869,26 @@ export const messages = {
     zh: '同一标准件多次装夹，分离夹持内重复性与装夹间误差。',
     en: 'Repeated clamp/unclamp of the same part, separating within-load repeatability from between-load error.'
   },
+  'metrology.studyType.gaugeCapability': { zh: 'Cg/Cgk 量具能力', en: 'Gauge capability (Cg/Cgk)' },
+  'metrology.studyType.gaugeCapability.hint': {
+    zh: 'Type 1 量具研究：按 20% 公差宽度与偏倚评估量具能力 Cg 与 Cgk（建议 ≥ 1.33）。',
+    en: 'Type 1 gauge study evaluating Cg and Cgk against 20% tolerance width and bias (>= 1.33).'
+  },
+  'metrology.studyType.processCapability': { zh: 'Cp/Cpk 过程能力', en: 'Process capability (Cp/Cpk)' },
+  'metrology.studyType.processCapability.hint': {
+    zh: '按规格上下限 LSL/USL 评估过程能力 Cp、Cpk、Cpu 与 Cpl（建议 ≥ 1.33）。',
+    en: 'Evaluate process capability Cp, Cpk, Cpu, and Cpl against specification limits LSL/USL.'
+  },
+  'metrology.studyType.uncertaintyBudget': { zh: '不确定度预算 (GUM)', en: 'Uncertainty budget (GUM)' },
+  'metrology.studyType.uncertaintyBudget.hint': {
+    zh: '汇总 Type A 与 Type B 分量，计算合成标准不确定度 u_c、有效自由度与扩展不确定度 U。',
+    en: 'Combine Type A and Type B components to compute u_c, effective degrees of freedom, and expanded U.'
+  },
+  'metrology.studyType.guardband': { zh: '临界尺寸保护带判定', en: 'Guardband decision' },
+  'metrology.studyType.guardband.hint': {
+    zh: '依据 ISO 14253-1 / ASME / ILAC-G8 收紧合格接收限，区分合格、待复核与不合格。',
+    en: 'Tighten acceptance limits by expanded uncertainty U per ISO 14253-1 / ASME / ILAC-G8.'
+  },
   'metrology.acquisition.live': { zh: '真实重新采集', en: 'Live reacquire' },
   'metrology.acquisition.live.hint': {
     zh: '要求每个样本带唯一 captureId；缺少采集证据时后端直接判 Invalid。',
@@ -911,7 +931,9 @@ export const messages = {
   'metrology.chart.linearityBias': { zh: '偏倚分布图（各参考值）', en: 'Bias distribution by reference' },
   'metrology.chart.operatorComparison': { zh: '操作员对比图（各工件均值）', en: 'Operator comparison (part means)' },
   'metrology.chart.grrContribution': { zh: 'GR&R 贡献率图（%Study Variation）', en: 'GR&R contribution (%Study Variation)' },
-  'metrology.chart.loadingError': { zh: '装夹误差分布', en: 'Loading error distribution' }
+  'metrology.chart.loadingError': { zh: '装夹误差分布', en: 'Loading error distribution' },
+  'metrology.chart.uncertaintyContribution': { zh: '不确定度分量方差贡献率', en: 'Uncertainty variance contribution' },
+  'metrology.chart.guardbandDecision': { zh: '临界尺寸保护带判定分布', en: 'Guardband decision distribution' }
 } as const;
 
 export type MessageKey = keyof typeof messages;

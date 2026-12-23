@@ -36,7 +36,7 @@ public static class MetrologyCalculator
         ValidateSamples(samples);
         var unit = NormalizeUnit(request.Unit);
         var evidence = AssessEvidence(request.AcquisitionMode, samples);
-        if (samples.Length == 0)
+        if (samples.Length == 0 && request.StudyType != MetrologyStudyType.UncertaintyBudget)
             return Invalid("noSamples", evidence, "至少需要 1 个样本；能力验证建议 25 个以上，1000 次连续测量也可直接导入。", unit);
 
         return request.StudyType switch
@@ -47,6 +47,10 @@ public static class MetrologyCalculator
             MetrologyStudyType.Linearity => EvaluateLinearity(request, samples, evidence, unit),
             MetrologyStudyType.Stability => EvaluateStability(request, samples, evidence, unit),
             MetrologyStudyType.LoadingRepeatability => EvaluateLoadingRepeatability(request, samples, evidence, unit),
+            MetrologyStudyType.GaugeCapability => EvaluateGaugeCapability(request, samples, evidence, unit),
+            MetrologyStudyType.ProcessCapability => EvaluateProcessCapability(request, samples, evidence, unit),
+            MetrologyStudyType.UncertaintyBudget => EvaluateUncertaintyBudget(request, samples, evidence, unit),
+            MetrologyStudyType.Guardband => EvaluateGuardbandStudy(request, samples, evidence, unit),
             _ => throw new ApiValidationException($"Unsupported metrology study type '{request.StudyType}'.")
         };
     }
@@ -384,6 +388,326 @@ public static class MetrologyCalculator
         statistics = WithCharts(statistics, request, samples);
         var claim = percentTolerance is not null ? "Assessed" : "NotAssessed";
         return Finish(grade, reason, statistics, evidence, claim, request.AcquisitionMode);
+    }
+
+    private static MetrologyEvaluation EvaluateGaugeCapability(
+        MetrologyStudyRequest request, IReadOnlyList<MetrologySample> samples, MetrologyEvidence evidence, string unit)
+    {
+        if (request.ReferenceValue is not { } reference || !double.IsFinite(reference))
+            return Invalid("referenceMissing", evidence, "Cg/Cgk 量具能力分析必须提供标准件参考值 ReferenceValue。", unit);
+        var tolerance = ResolveTolerance(request);
+        if (tolerance is not > 0)
+            return Invalid("toleranceMissing", evidence, "Cg/Cgk 量具能力分析必须提供公差 Tolerance（或上下限 LowerLimit/UpperLimit）。", unit);
+
+        var values = samples.Select(sample => sample.Value).ToArray();
+        var share = request.GaugeToleranceShare ?? 0.20;
+        var sigmaSpan = request.GaugeStudySigma ?? 6.0;
+        GaugeCapabilityResult gc;
+        try
+        {
+            gc = MeasurementSystemAnalysis.GaugeCapability(values, reference, tolerance.Value, share, sigmaSpan);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiValidationException($"Gauge capability input is invalid: {ex.Message}");
+        }
+
+        var resolution = MeasurementSystemAnalysis.Resolution(values, tolerance.Value);
+        var grade = !gc.Estimated
+            ? (gc.Verdict == "out-of-spec" ? GradeFail : GradeUncertain)
+            : gc.Verdict switch
+            {
+                "capable" => GradePass,
+                "marginal" => GradeUncertain,
+                _ => GradeFail
+            };
+        var reason = !gc.Estimated ? gc.Verdict : gc.Verdict switch
+        {
+            "capable" => "gaugeCapable",
+            "marginal" => "gaugeMarginal",
+            _ => "gaugeNotCapable"
+        };
+
+        var statistics = new MetrologyStatistics(
+            samples.Count,
+            gc.Mean,
+            double.IsFinite(gc.StdDev) ? gc.StdDev : 0,
+            Round(values.Min()),
+            Round(values.Max()),
+            Round(values.Max() - values.Min()),
+            Bias: gc.Bias,
+            BiasPercent: Round(PercentOf(gc.Bias, tolerance)),
+            RepeatabilityStdDev: double.IsFinite(gc.StdDev) ? gc.StdDev : null,
+            PercentTolerance: double.IsFinite(gc.StdDev) ? Round(sigmaSpan * gc.StdDev / tolerance.Value * 100.0) : null,
+            Detail: FormattableString.Invariant(
+                $"Type 1 量具能力（{share:P0} 公差 / {sigmaSpan:0}σ）：Cg={(double.IsFinite(gc.Cg) ? Fmt(gc.Cg) : "N/A")}，Cgk={(double.IsFinite(gc.Cgk) ? Fmt(gc.Cgk) : "N/A")}，偏倚={Fmt(gc.Bias)}，标准差={(double.IsFinite(gc.StdDev) ? Fmt(gc.StdDev) : "N/A")}；判定={gc.Verdict}。{(gc.Message is null ? "" : " " + gc.Message)}"),
+            Unit: unit,
+            MeasurementResolution: resolution.EstimatedResolution,
+            ResolutionAdequate: resolution.Adequate,
+            ResolutionVerdict: resolution.Verdict,
+            Cg: NullIfNaN(gc.Cg),
+            Cgk: NullIfNaN(gc.Cgk));
+        statistics = WithCharts(statistics, request, samples);
+        return Finish(grade, reason, statistics, evidence, "Assessed", request.AcquisitionMode);
+    }
+
+    private static MetrologyEvaluation EvaluateProcessCapability(
+        MetrologyStudyRequest request, IReadOnlyList<MetrologySample> samples, MetrologyEvidence evidence, string unit)
+    {
+        if (!TryResolveLimits(request, out var lsl, out var usl))
+            return Invalid("specLimitsMissing", evidence, "Cp/Cpk 过程能力分析必须提供规格下限 LowerLimit 与规格上限 UpperLimit（或 ReferenceValue + Tolerance）。", unit);
+
+        var values = samples.Select(sample => sample.Value).ToArray();
+        CapabilityResult cap;
+        try
+        {
+            cap = MeasurementSystemAnalysis.Capability(values, lsl, usl);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiValidationException($"Process capability input is invalid: {ex.Message}");
+        }
+
+        var resolution = MeasurementSystemAnalysis.Resolution(values, usl - lsl);
+        var grade = !cap.Estimated
+            ? (cap.Verdict == "out-of-spec" ? GradeFail : GradeUncertain)
+            : cap.Verdict switch
+            {
+                "capable" => GradePass,
+                "marginal" => GradeUncertain,
+                _ => GradeFail
+            };
+        var reason = !cap.Estimated ? cap.Verdict : cap.Verdict switch
+        {
+            "capable" => "processCapable",
+            "marginal" => "processMarginal",
+            _ => "processNotCapable"
+        };
+
+        var statistics = new MetrologyStatistics(
+            samples.Count,
+            cap.Mean,
+            double.IsFinite(cap.StdDev) ? cap.StdDev : 0,
+            Round(values.Min()),
+            Round(values.Max()),
+            Round(values.Max() - values.Min()),
+            Bias: request.ReferenceValue is { } refVal ? Round(cap.Mean - refVal) : null,
+            PercentTolerance: double.IsFinite(cap.StdDev) ? Round(6 * cap.StdDev / (usl - lsl) * 100.0) : null,
+            Detail: FormattableString.Invariant(
+                $"过程能力（LSL={Fmt(lsl)}, USL={Fmt(usl)}）：Cp={(double.IsFinite(cap.Cp) ? Fmt(cap.Cp) : "N/A")}，Cpk={(double.IsFinite(cap.Cpk) ? Fmt(cap.Cpk) : "N/A")}，Cpu={(double.IsFinite(cap.Cpu) ? Fmt(cap.Cpu) : "N/A")}，Cpl={(double.IsFinite(cap.Cpl) ? Fmt(cap.Cpl) : "N/A")}；判定={cap.Verdict}。{(cap.Message is null ? "" : " " + cap.Message)}"),
+            Unit: unit,
+            MeasurementResolution: resolution.EstimatedResolution,
+            ResolutionAdequate: resolution.Adequate,
+            ResolutionVerdict: resolution.Verdict,
+            Cp: NullIfNaN(cap.Cp),
+            Cpk: NullIfNaN(cap.Cpk),
+            Cpu: NullIfNaN(cap.Cpu),
+            Cpl: NullIfNaN(cap.Cpl));
+        statistics = WithCharts(statistics, request, samples);
+        return Finish(grade, reason, statistics, evidence, "Assessed", request.AcquisitionMode);
+    }
+
+    private static MetrologyEvaluation EvaluateUncertaintyBudget(
+        MetrologyStudyRequest request, IReadOnlyList<MetrologySample> samples, MetrologyEvidence evidence, string unit)
+    {
+        var components = new List<UncertaintyBudgetComponentInput>(request.UncertaintyComponents ?? []);
+        var values = samples.Select(sample => sample.Value).ToArray();
+        if (values.Length >= 2 && !components.Any(c =>
+                string.Equals(c.Category?.Trim(), "TypeA", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(c.Category?.Trim(), "A", StringComparison.OrdinalIgnoreCase)))
+        {
+            var (_, sd) = MeanAndStdDev(values);
+            components.Insert(0, new UncertaintyBudgetComponentInput(
+                "重复性 (Type A)",
+                "TypeA",
+                UncertaintyDistribution.Normal,
+                sd / Math.Sqrt(values.Length),
+                1.0,
+                values.Length - 1));
+        }
+
+        if (components.Count == 0)
+            return Invalid("budgetComponentsMissing", evidence, "测量不确定度预算至少需要 1 个不确定度分量，或提供 ≥2 个重复测量样本以自动生成 Type A 分量。", unit);
+
+        UncertaintyBudgetResult budget;
+        try
+        {
+            budget = MeasurementSystemAnalysis.UncertaintyBudget(components, request.CoverageFactor);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiValidationException($"Uncertainty budget input is invalid: {ex.Message}");
+        }
+
+        var (mean, stdDev) = values.Length > 0 ? MeanAndStdDev(values) : (0d, 0d);
+        var min = values.Length > 0 ? values.Min() : 0d;
+        var max = values.Length > 0 ? values.Max() : 0d;
+        var tolerance = ResolveTolerance(request);
+        var percentTolerance = tolerance is > 0 ? (2.0 * budget.ExpandedUncertainty) / tolerance.Value * 100.0 : (double?)null;
+
+        string grade;
+        string reason;
+        string claim;
+        if (request.AccuracyRequirement is > 0)
+        {
+            claim = "Assessed";
+            if (budget.ExpandedUncertainty <= request.AccuracyRequirement.Value)
+            {
+                grade = GradePass;
+                reason = "uncertaintyWithinRequirement";
+            }
+            else
+            {
+                grade = GradeFail;
+                reason = "uncertaintyExceeded";
+            }
+        }
+        else if (percentTolerance is not null)
+        {
+            claim = "Assessed";
+            grade = percentTolerance <= 25.0 ? GradePass : percentTolerance <= 33.3 ? GradeUncertain : GradeFail;
+            reason = percentTolerance <= 25.0 ? "turAdequate" : percentTolerance <= 33.3 ? "turMarginal" : "turInsufficient";
+        }
+        else
+        {
+            claim = "NotAssessed";
+            grade = GradeUncertain;
+            reason = "accuracyRequirementMissing";
+        }
+
+        var effDf = double.IsFinite(budget.EffectiveDegreesOfFreedom) ? Fmt(budget.EffectiveDegreesOfFreedom) : "∞";
+        var statistics = new MetrologyStatistics(
+            samples.Count,
+            Round(mean),
+            Round(stdDev),
+            Round(min),
+            Round(max),
+            Round(max - min),
+            ExpandedUncertainty: budget.ExpandedUncertainty,
+            PercentTolerance: Round(percentTolerance),
+            Detail: FormattableString.Invariant(
+                $"GUM 不确定度预算（{budget.Components.Count} 个分量）：合成标准不确定度 u_c={Fmt(budget.CombinedStandardUncertainty)}，有效自由度 ν_eff={effDf}，包含因子 k={Fmt(budget.CoverageFactor)}，扩展不确定度 U={Fmt(budget.ExpandedUncertainty)}；Type A 占比 {Fmt(budget.TypeAVariancePercent)}%，Type B 占比 {Fmt(budget.TypeBVariancePercent)}%。"),
+            Unit: unit,
+            CoverageFactor: budget.CoverageFactor,
+            CombinedUncertainty: budget.CombinedStandardUncertainty,
+            EffectiveDegreesOfFreedom: NullIfNaN(double.IsFinite(budget.EffectiveDegreesOfFreedom) ? budget.EffectiveDegreesOfFreedom : double.NaN),
+            TypeAVariancePercent: budget.TypeAVariancePercent,
+            TypeBVariancePercent: budget.TypeBVariancePercent,
+            UncertaintyComponents: budget.Components);
+        statistics = WithCharts(statistics, request, samples);
+
+        if (samples.Count == 0)
+            return new MetrologyEvaluation(MetrologyStudyStatus.Completed, grade, reason, statistics, evidence, claim);
+
+        return Finish(grade, reason, statistics, evidence, claim, request.AcquisitionMode);
+    }
+
+    private static MetrologyEvaluation EvaluateGuardbandStudy(
+        MetrologyStudyRequest request, IReadOnlyList<MetrologySample> samples, MetrologyEvidence evidence, string unit)
+    {
+        if (!TryResolveLimits(request, out var lsl, out var usl))
+            return Invalid("specLimitsMissing", evidence, "临界尺寸保护带判定必须提供规格下限 LowerLimit 与规格上限 UpperLimit（或 ReferenceValue + Tolerance）。", unit);
+
+        var values = samples.Select(sample => sample.Value).ToArray();
+        var (mean, sd) = MeanAndStdDev(values);
+
+        double? expanded = request.ExpandedUncertainty;
+        double? coverage = request.CoverageFactor;
+        if (expanded is null && request.UncertaintyComponents is { Count: > 0 })
+        {
+            var budget = MeasurementSystemAnalysis.UncertaintyBudget(request.UncertaintyComponents, request.CoverageFactor);
+            expanded = budget.ExpandedUncertainty;
+            coverage = budget.CoverageFactor;
+        }
+        else if (expanded is null)
+        {
+            coverage ??= 2.0;
+            expanded = coverage.Value * sd;
+        }
+
+        var rule = request.GuardbandRule ?? GuardbandRule.Iso14253_1;
+        var multiplier = request.GuardbandMultiplier ?? 1.0;
+
+        GuardbandResult gb;
+        try
+        {
+            gb = MeasurementSystemAnalysis.EvaluateGuardbandBatch(values, lsl, usl, expanded.Value, rule, multiplier);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiValidationException($"Guardband input is invalid: {ex.Message}");
+        }
+
+        var grade = gb.Verdict switch
+        {
+            "Conformant" => GradePass,
+            "NonConformant" => GradeFail,
+            _ => GradeUncertain
+        };
+        var reason = gb.Verdict switch
+        {
+            "Conformant" => "guardbandConformant",
+            "NonConformant" => "guardbandNonConformant",
+            _ => "guardbandReview"
+        };
+
+        var turText = double.IsFinite(gb.Tur) ? Fmt(gb.Tur) : "∞";
+        var statistics = new MetrologyStatistics(
+            samples.Count,
+            Round(mean),
+            Round(sd),
+            Round(values.Min()),
+            Round(values.Max()),
+            Round(values.Max() - values.Min()),
+            ExpandedUncertainty: gb.ExpandedUncertainty,
+            PercentTolerance: Round((2.0 * gb.ExpandedUncertainty) / (usl - lsl) * 100.0),
+            Detail: FormattableString.Invariant(
+                $"临界尺寸保护带判定（{gb.Rule}，倍率 {Fmt(gb.Multiplier)}）：规格 [{Fmt(lsl)}, {Fmt(usl)}]，扩展不确定度 U={Fmt(gb.ExpandedUncertainty)}，保护带宽度 g={Fmt(gb.GuardbandWidth)}，接收限 [{Fmt(gb.AcceptanceLower)}, {Fmt(gb.AcceptanceUpper)}]，TUR={turText}；合格 {gb.ConformantCount} / 待复核 {gb.ReviewCount} / 不合格 {gb.NonConformantCount}。"),
+            Unit: unit,
+            CoverageFactor: coverage,
+            AcceptanceLower: gb.AcceptanceLower,
+            AcceptanceUpper: gb.AcceptanceUpper,
+            RejectionLower: gb.RejectionLower,
+            RejectionUpper: gb.RejectionUpper,
+            GuardbandWidth: gb.GuardbandWidth,
+            Tur: double.IsFinite(gb.Tur) ? gb.Tur : null,
+            GuardbandVerdict: gb.Verdict,
+            ConformantCount: gb.ConformantCount,
+            ReviewCount: gb.ReviewCount,
+            NonConformantCount: gb.NonConformantCount);
+        statistics = WithCharts(statistics, request, samples);
+        return Finish(grade, reason, statistics, evidence, "Assessed", request.AcquisitionMode);
+    }
+
+    private static double? ResolveTolerance(MetrologyStudyRequest request)
+    {
+        if (request.Tolerance is > 0) return request.Tolerance.Value;
+        if (request.LowerLimit is { } lsl && request.UpperLimit is { } usl
+            && double.IsFinite(lsl) && double.IsFinite(usl) && usl > lsl)
+            return usl - lsl;
+        return null;
+    }
+
+    private static bool TryResolveLimits(MetrologyStudyRequest request, out double lsl, out double usl)
+    {
+        if (request.LowerLimit is { } lower && request.UpperLimit is { } upper
+            && double.IsFinite(lower) && double.IsFinite(upper) && upper > lower)
+        {
+            lsl = lower;
+            usl = upper;
+            return true;
+        }
+        if (request.ReferenceValue is { } reference && request.Tolerance is > 0
+            && double.IsFinite(reference) && double.IsFinite(request.Tolerance.Value))
+        {
+            var half = request.Tolerance.Value / 2.0;
+            lsl = reference - half;
+            usl = reference + half;
+            return true;
+        }
+        lsl = 0;
+        usl = 0;
+        return false;
     }
 
     private static MetrologyEvaluation Finish(

@@ -1165,6 +1165,7 @@ export const sharedParameterGroups: Record<string, string> = {
   "Density": "密度归一化",
   "Depth": "深度设置",
   "Export": "导出信息",
+  "Guardband": "保护带判定",
   "Features": "特征权重",
   "Fill": "孔洞填充",
   "Foreground": "前景设置",

@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Threading.Channels;
 using VisionStudio.Abstractions;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Engine;
 using VisionStudio.Engine.Runtime;
+using VisionStudio.Imaging;
 
 namespace VisionStudio.Api.Shadow;
 
@@ -17,7 +19,9 @@ public sealed record ShadowPrimaryCycleInput(
     long? HardwareFrameId = null,
     byte[]? ImageBytes = null,
     int Width = 0,
-    int Height = 0);
+    int Height = 0,
+    SharedImageFrame? SharedFrame = null,
+    string? PrimaryFrameHash = null);
 
 public interface IShadowWorkflowExecutor
 {
@@ -29,23 +33,45 @@ public interface IShadowWorkflowExecutor
 
 public sealed class RunnerShadowWorkflowExecutor(IVisionWorkflowRunner runner) : IShadowWorkflowExecutor
 {
-    public Task<WorkflowRunResult> ExecuteShadowAsync(
+    public async Task<WorkflowRunResult> ExecuteShadowAsync(
         WorkflowDefinition candidateWorkflow,
         ShadowPrimaryCycleInput frameInput,
         CancellationToken ct)
     {
         var runId = $"shadow-{Guid.NewGuid():N}";
-        return runner.RunAsync(
-            candidateWorkflow,
-            new VisionRunOptions(DebugRunMode.Full)
-            {
-                CaptureReplayInput = false,
-                Trace = new ExecutionTraceContext(
-                    FrameId: frameInput.FrameReference ?? frameInput.HardwareFrameId?.ToString(),
-                    HostTimestamp: DateTimeOffset.UtcNow)
-            },
-            runId,
-            ct);
+        SharedImageFrame? localFrame = null;
+        var effectiveFrame = frameInput.SharedFrame;
+        if (effectiveFrame is null &&
+            frameInput.ImageBytes is { Length: > 0 } &&
+            frameInput.Width > 0 &&
+            frameInput.Height > 0)
+        {
+            localFrame = SharedImageFrame.FromRawGray8(frameInput.ImageBytes, frameInput.Width, frameInput.Height);
+            effectiveFrame = localFrame;
+        }
+
+        try
+        {
+            return await runner.RunAsync(
+                candidateWorkflow,
+                new VisionRunOptions(DebugRunMode.Full)
+                {
+                    CaptureReplayInput = false,
+                    AllowSideEffects = false,
+                    DryRunSideEffects = false,
+                    ForbidSideEffects = true,
+                    InjectedShadowFrame = effectiveFrame,
+                    Trace = new ExecutionTraceContext(
+                        FrameId: frameInput.FrameReference ?? frameInput.HardwareFrameId?.ToString(),
+                        HostTimestamp: DateTimeOffset.UtcNow)
+                },
+                runId,
+                ct);
+        }
+        finally
+        {
+            localFrame?.Dispose();
+        }
     }
 }
 
@@ -72,20 +98,129 @@ public sealed class ShadowRunService(
         : this(new RunnerShadowWorkflowExecutor(runner), disagreements, datasets, logger)
     { }
 
-    private sealed class ShadowSessionState(
-        ShadowRunConfig config,
-        ShadowResourceLimiter limiter,
-        DateTimeOffset startedAt)
+    private sealed record ShadowQueuedItem(
+        ShadowPrimaryCycleInput Input,
+        IDisposable? FrameLease,
+        TaskCompletionSource<bool>? Completion,
+        CancellationToken CallerCt);
+
+    private sealed class ShadowSessionState : IDisposable
     {
-        public ShadowRunConfig Config { get; } = config;
-        public ShadowResourceLimiter Limiter { get; } = limiter;
+        public ShadowRunConfig Config { get; }
+        public ShadowResourceLimiter Limiter { get; }
         public ShadowResultComparer Comparer { get; } = new();
-        public DateTimeOffset StartedAt { get; } = startedAt;
+        public DateTimeOffset StartedAt { get; }
         public DateTimeOffset? StoppedAt { get; set; }
         public bool Active { get; set; } = true;
+        public Channel<ShadowQueuedItem> Queue { get; }
+        public CancellationTokenSource ShutdownCts { get; } = new();
+        public Task[] Workers { get; }
+
+        private int _pendingCount;
+        private readonly object _idleSync = new();
+        private TaskCompletionSource<bool>? _idleTcs;
+
+        public ShadowSessionState(
+            ShadowRunConfig config,
+            ShadowResourceLimiter limiter,
+            DateTimeOffset startedAt,
+            Func<ShadowSessionState, ShadowQueuedItem, Task> workerHandler)
+        {
+            Config = config;
+            Limiter = limiter;
+            StartedAt = startedAt;
+            Queue = Channel.CreateBounded<ShadowQueuedItem>(
+                new BoundedChannelOptions(Math.Max(1, config.MaxQueueDepth))
+                {
+                    FullMode = BoundedChannelFullMode.Wait,
+                    SingleReader = false,
+                    SingleWriter = false
+                });
+            var workerCount = Math.Max(1, config.MaxConcurrentShadowRuns);
+            Workers = Enumerable.Range(0, workerCount)
+                .Select(_ => Task.Run(() => RunWorkerAsync(workerHandler)))
+                .ToArray();
+        }
+
+        public void IncrementPending() => Interlocked.Increment(ref _pendingCount);
+
+        public void DecrementPending()
+        {
+            if (Interlocked.Decrement(ref _pendingCount) == 0)
+            {
+                lock (_idleSync)
+                {
+                    _idleTcs?.TrySetResult(true);
+                    _idleTcs = null;
+                }
+            }
+        }
+
+        public Task WaitForIdleAsync(CancellationToken ct)
+        {
+            if (Volatile.Read(ref _pendingCount) == 0)
+                return Task.CompletedTask;
+
+            TaskCompletionSource<bool> tcs;
+            lock (_idleSync)
+            {
+                if (Volatile.Read(ref _pendingCount) == 0)
+                    return Task.CompletedTask;
+                _idleTcs ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                tcs = _idleTcs;
+            }
+            return tcs.Task.WaitAsync(ct);
+        }
+
+        private async Task RunWorkerAsync(Func<ShadowSessionState, ShadowQueuedItem, Task> workerHandler)
+        {
+            try
+            {
+                await foreach (var item in Queue.Reader.ReadAllAsync(ShutdownCts.Token).ConfigureAwait(false))
+                {
+                    try
+                    {
+                        await workerHandler(this, item).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        item.FrameLease?.Dispose();
+                        DecrementPending();
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 会话停止时正常退出；排空剩余队列中的租约句柄防止原生内存泄漏。
+            }
+            finally
+            {
+                while (Queue.Reader.TryRead(out var leftover))
+                {
+                    Limiter.CancelQueued();
+                    leftover.FrameLease?.Dispose();
+                    leftover.Completion?.TrySetResult(false);
+                    DecrementPending();
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            Active = false;
+            Queue.Writer.TryComplete();
+            ShutdownCts.Cancel();
+            ShutdownCts.Dispose();
+        }
     }
 
     private readonly ConcurrentDictionary<string, ShadowSessionState> _sessions = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool IsSessionActive(string? stationId)
+    {
+        var normalized = ProductionRuntimeStationIds.Normalize(stationId);
+        return _sessions.TryGetValue(normalized, out var state) && state.Active;
+    }
 
     public ShadowValidationReport StartShadow(StartShadowRunRequest request)
     {
@@ -113,7 +248,9 @@ public sealed class ShadowRunService(
             config.MaxQueueDepth,
             config.MinAvailableMemoryMb,
             availableMemoryMbProvider);
-        var state = new ShadowSessionState(config, limiter, DateTimeOffset.UtcNow);
+        var state = new ShadowSessionState(config, limiter, DateTimeOffset.UtcNow, ProcessQueuedItemAsync);
+        if (_sessions.TryGetValue(stationId, out var previous))
+            previous.Dispose();
         _sessions[stationId] = state;
         return BuildReport(state);
     }
@@ -125,12 +262,45 @@ public sealed class ShadowRunService(
             throw new ApiNotFoundException($"No shadow session found for station '{normalized}'.");
         state.Active = false;
         state.StoppedAt = DateTimeOffset.UtcNow;
+        state.Queue.Writer.TryComplete();
+        state.ShutdownCts.Cancel();
         return BuildReport(state);
     }
 
     /// <summary>
-    /// 正式生产周期完成后触发影子运行（非阻塞、异常隔离、资源受限时自动跳过）。
-    /// 返回是否已调度执行（资源不足或未开启时返回 false）。
+    /// 正式生产周期完成后非阻塞入队影子任务（有界队列、引用计数共享帧、资源受限时自动跳过）。
+    /// </summary>
+    public bool TryEnqueueShadowFrame(ShadowPrimaryCycleInput input)
+    {
+        var normalized = ProductionRuntimeStationIds.Normalize(input.StationId);
+        if (!_sessions.TryGetValue(normalized, out var state) || !state.Active)
+            return false;
+
+        if (!state.Limiter.TryEnqueue())
+            return false;
+
+        var lease = input.SharedFrame?.TryAcquireLease();
+        if (input.SharedFrame is not null && lease is null)
+        {
+            state.Limiter.CancelQueued();
+            return false;
+        }
+
+        state.IncrementPending();
+        var item = new ShadowQueuedItem(input, lease, Completion: null, CancellationToken.None);
+        if (!state.Queue.Writer.TryWrite(item))
+        {
+            state.Limiter.CancelQueued();
+            lease?.Dispose();
+            state.DecrementPending();
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 正式生产周期完成后触发影子运行并等待该帧在有界后台队列中完成（用于测试与同步验证）。
     /// </summary>
     public Task<bool> EvaluateShadowFrameAsync(ShadowPrimaryCycleInput input, CancellationToken ct = default)
     {
@@ -141,19 +311,54 @@ public sealed class ShadowRunService(
         if (!state.Limiter.TryEnqueue())
             return Task.FromResult(false);
 
-        if (!state.Limiter.TryEnterExecution())
+        var lease = input.SharedFrame?.TryAcquireLease();
+        if (input.SharedFrame is not null && lease is null)
+        {
+            state.Limiter.CancelQueued();
             return Task.FromResult(false);
+        }
 
-        return ExecuteIsolatedAsync(state, input, ct);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        state.IncrementPending();
+        var item = new ShadowQueuedItem(input, lease, tcs, ct);
+        if (!state.Queue.Writer.TryWrite(item))
+        {
+            state.Limiter.CancelQueued();
+            lease?.Dispose();
+            state.DecrementPending();
+            return Task.FromResult(false);
+        }
+
+        return tcs.Task;
+    }
+
+    public Task WaitForIdleAsync(string? stationId, CancellationToken ct = default)
+    {
+        var normalized = ProductionRuntimeStationIds.Normalize(stationId);
+        if (!_sessions.TryGetValue(normalized, out var state))
+            return Task.CompletedTask;
+        return state.WaitForIdleAsync(ct);
+    }
+
+    private async Task ProcessQueuedItemAsync(ShadowSessionState state, ShadowQueuedItem item)
+    {
+        if (!state.Limiter.TryEnterExecution())
+        {
+            item.Completion?.TrySetResult(false);
+            return;
+        }
+
+        var ok = await ExecuteIsolatedAsync(state, item.Input, item.CallerCt, state.ShutdownCts.Token).ConfigureAwait(false);
+        item.Completion?.TrySetResult(ok);
     }
 
     private async Task<bool> ExecuteIsolatedAsync(
-        ShadowSessionState state, ShadowPrimaryCycleInput input, CancellationToken ct)
+        ShadowSessionState state, ShadowPrimaryCycleInput input, CancellationToken callerCt, CancellationToken sessionCt)
     {
         var sw = Stopwatch.StartNew();
         try
         {
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(callerCt, sessionCt);
             if (state.Config.ShadowBudgetMs > 0)
                 budget.CancelAfter(state.Config.ShadowBudgetMs);
 
@@ -162,7 +367,7 @@ public sealed class ShadowRunService(
             {
                 shadowResult = await executor.ExecuteShadowAsync(state.Config.CandidateWorkflow, input, budget.Token);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex) when (ex is not OperationCanceledException || !sessionCt.IsCancellationRequested)
             {
                 sw.Stop();
                 logger?.LogWarning(ex, "Shadow run failed for station {Station} cycle {CycleId}; primary production is unaffected.",
@@ -178,9 +383,12 @@ public sealed class ShadowRunService(
                 QualityDispositions.Resolve(shadowResult.Success, shadowResult.QualityDisposition));
             var primaryDisp = QualityDispositions.ToWireString(
                 QualityDispositions.Parse(input.PrimaryDisposition));
+            var primaryHash = input.PrimaryFrameHash ?? input.SharedFrame?.ContentHash;
+            var shadowHash = shadowResult.InputFrameHash ?? input.SharedFrame?.ContentHash;
 
             var disagreed = state.Comparer.RecordComparison(
-                primaryDisp, input.PrimaryDurationMs, shadowDisp, shadowDuration, shadowResult.Success);
+                primaryDisp, input.PrimaryDurationMs, shadowDisp, shadowDuration, shadowResult.Success,
+                primaryHash, shadowHash);
             if (disagreed)
             {
                 disagreements.Record(new ShadowDisagreementRecord(
@@ -220,13 +428,16 @@ public sealed class ShadowRunService(
         return disagreements.List(sessionId, take);
     }
 
+    public ShadowDisagreementRecord ReviewDisagreement(string disagreementId, ReviewShadowDisagreementRequest request)
+        => disagreements.ReviewDisagreement(disagreementId, request);
+
     public async Task<ValidationDatasetDetail> CreateReviewDatasetAsync(
-        string? stationId, string datasetName, CancellationToken ct)
+        string? stationId, string datasetName, CancellationToken ct, bool confirmedOnly = false)
     {
         if (datasets is null) throw new InvalidOperationException("DatasetValidationStore is not configured.");
         var normalized = ProductionRuntimeStationIds.Normalize(stationId);
         var sessionId = _sessions.TryGetValue(normalized, out var state) ? state.Config.ShadowSessionId : null;
-        return await disagreements.CreateReviewDatasetAsync(datasets, datasetName, sessionId, ct);
+        return await disagreements.CreateReviewDatasetAsync(datasets, datasetName, sessionId, ct, confirmedOnly);
     }
 
     private ShadowValidationReport BuildReport(ShadowSessionState state)
@@ -240,7 +451,8 @@ public sealed class ShadowRunService(
         var candidateLabel = state.Config.CandidateJobId is null
             ? "Candidate"
             : $"{state.Config.CandidateJobId} v{state.Config.CandidateJobVersion}";
-        var summary = $"已对比 {metrics.TotalCompared} 帧，一致率 {metrics.AgreementRate:P1}，判定不一致 {metrics.DisagreementCount} 件（已自动加入复核列表）；"
+        var agreementText = metrics.AgreementRate is { } rate ? $"{rate:P1}" : "样本不足（尚无对比帧）";
+        var summary = $"已对比 {metrics.TotalCompared} 帧，一致率 {agreementText}，判定不一致 {metrics.DisagreementCount} 件（已自动加入复核列表）；"
             + $"正式平均 {metrics.PrimaryAverageDurationMs:0.#}ms / 候选平均 {metrics.ShadowAverageDurationMs:0.#}ms。";
 
         return new ShadowValidationReport(

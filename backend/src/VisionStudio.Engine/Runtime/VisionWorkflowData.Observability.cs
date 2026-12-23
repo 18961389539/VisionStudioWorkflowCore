@@ -121,6 +121,19 @@ public sealed partial class VisionWorkflowData
         return released;
     }
 
+    public SharedImageFrame? CaptureFirstImageFrame()
+    {
+        var reports = SnapshotReports();
+        foreach (var report in reports)
+        {
+            if (!OutputsByNode.TryGetValue(report.NodeId, out var outputs)) continue;
+            if (!outputs.TryGetValue("image", out var value) || value.Type != VisionDataType.Image || value.Value is not IVisionImage image) continue;
+            if (image.NativeImage is not Mat mat || mat.Empty()) continue;
+            return SharedImageFrame.FromMat(mat);
+        }
+        return null;
+    }
+
     public ReplayInputArtifact? BuildReplayInput()
     {
         var reports = SnapshotReports();

@@ -60,4 +60,26 @@ describe('metrology charts', () => {
     render(<MetrologyChartFigure chart={chart} />);
     expect(screen.getByText('装夹误差分布')).toBeTruthy();
   });
+
+  it('renders uncertainty contribution and guardband charts', () => {
+    const extraCharts: MetrologyChart[] = [
+      {
+        key: 'uncertaintyContribution',
+        title: 'Uncertainty',
+        kind: 'bar',
+        series: [{ name: 'pct', points: [{ x: 1, y: 65, label: 'TypeA' }, { x: 2, y: 35, label: 'TypeB' }] }],
+      },
+      {
+        key: 'guardbandDecision',
+        title: 'Guardband',
+        kind: 'line',
+        series: [{ name: 'val', points: [{ x: 1, y: 10.0 }, { x: 2, y: 10.015 }] }],
+        referenceLines: [{ name: 'AL', value: 9.986 }, { name: 'AU', value: 10.014 }],
+      },
+    ];
+    const { container } = render(<MetrologyCharts charts={extraCharts} />);
+    expect(screen.getByText('不确定度分量方差贡献率')).toBeTruthy();
+    expect(screen.getByText('临界尺寸保护带判定分布')).toBeTruthy();
+    expect(container.querySelectorAll('svg')).toHaveLength(2);
+  });
 });

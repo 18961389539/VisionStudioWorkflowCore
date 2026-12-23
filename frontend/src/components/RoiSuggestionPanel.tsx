@@ -30,7 +30,7 @@ export function RoiSuggestionPanel({
   const top3 = candidates.slice(0, 3);
 
   return (
-    <div data-testid="roi-suggestion-panel" style={{ padding: 10, border: '1px solid var(--vs-border, #d9d9d9)', borderRadius: 6 }}>
+    <div data-testid="roi-suggestion-panel" style={{ padding: 10, border: '1px solid var(--vs-border-panel)', borderRadius: 6 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
         <strong>{text('自动 ROI 推荐', 'Auto ROI Suggestion')}</strong>
         <Button size="small" onClick={onCancel}>{text('取消', 'Cancel')}</Button>
@@ -50,7 +50,7 @@ export function RoiSuggestionPanel({
       ) : (
         <Space direction="vertical" style={{ width: '100%' }}>
           {top3.map((c) => (
-            <div key={c.candidateId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 6, background: 'var(--vs-surface-2, #fafafa)', borderRadius: 4 }}>
+            <div key={c.candidateId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 6, background: 'var(--vs-bg-card)', borderRadius: 4 }}>
               <div>
                 <Tag color="blue">{c.candidateId}</Tag>
                 <span style={{ fontSize: 12 }}>

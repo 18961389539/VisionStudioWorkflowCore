@@ -13,6 +13,21 @@ public sealed record ProductionNgRecoveryRecord(
     string RecoveredByDisposition,
     DateTimeOffset RecoveredAt);
 
+public sealed record PersistedProductionStreakState(
+    long ConsecutiveNg,
+    long MaxConsecutiveNg,
+    long ConsecutiveError,
+    int ConsecutiveOkForRecovery,
+    DateTimeOffset? LastOkAt,
+    DateTimeOffset? LastNgAt,
+    bool NgWarning,
+    bool StopRequested,
+    string? StopReason,
+    string? LastNgRunId,
+    ProductionNgRecoveryRecord? LastRecovery,
+    IReadOnlyDictionary<string, long>? Defects,
+    IReadOnlyDictionary<string, long>? ConsecutiveSameDefects);
+
 /// <summary>一次周期结果对连续计数器的副作用，供运行时决定报警/停机（纯数据，便于测试）。</summary>
 public sealed record ProductionStreakUpdate(
     bool NgWarningRaised = false,
@@ -49,6 +64,7 @@ public sealed class ProductionStreakTracker
     private long _consecutiveNg;
     private long _maxConsecutiveNg;
     private long _consecutiveError;
+    private int _consecutiveOkForRecovery;
     private DateTimeOffset? _lastOkAt;
     private DateTimeOffset? _lastNgAt;
     private bool _ngWarning;
@@ -71,6 +87,7 @@ public sealed class ProductionStreakTracker
         _consecutiveNg = 0;
         _maxConsecutiveNg = 0;
         _consecutiveError = 0;
+        _consecutiveOkForRecovery = 0;
         _lastOkAt = null;
         _lastNgAt = null;
         _ngWarning = false;
@@ -105,31 +122,31 @@ public sealed class ProductionStreakTracker
         var isOk = parsed == VisionStudio.Abstractions.QualityDisposition.Ok;
         var ngWarningRaised = false;
         var ngWarningCleared = false;
+        var errorWarningRaised = false;
         var errorWarningCleared = false;
         var ngStopRequested = false;
         var ngRecovered = false;
-
-        if (_consecutiveError > 0 || _errorWarning)
-        {
-            _consecutiveError = 0;
-            if (_errorWarning) { _errorWarning = false; errorWarningCleared = true; }
-        }
 
         var normalizedDefects = NormalizeDefects(defectTypes);
         RecordSlidingWindows(at, isNg ? normalizedDefects : []);
 
         if (isNg)
         {
+            if (_consecutiveError > 0 || _errorWarning)
+            {
+                _consecutiveError = 0;
+                if (_errorWarning) { _errorWarning = false; errorWarningCleared = true; }
+            }
+
+            _consecutiveOkForRecovery = 0;
             _lastNgAt = at;
             _lastNgRunId = runId;
             _consecutiveNg++;
             _maxConsecutiveNg = Math.Max(_maxConsecutiveNg, _consecutiveNg);
 
-            // 1. 连续 NG 期间累计缺陷
             foreach (var key in normalizedDefects)
                 _defects[key] = _defects.TryGetValue(key, out var count) ? count + 1 : 1;
 
-            // 2. 严格连续同类型缺陷：仅本周期出现的缺陷继续递增，未出现的类型清零
             var present = new HashSet<string>(normalizedDefects, StringComparer.OrdinalIgnoreCase);
             foreach (var existingKey in _consecutiveSameDefects.Keys.Where(k => !present.Contains(k)).ToArray())
                 _consecutiveSameDefects.Remove(existingKey);
@@ -154,47 +171,82 @@ public sealed class ProductionStreakTracker
                 ngStopRequested = true;
             }
         }
-        else
+        else if (isOk)
         {
+            if (_consecutiveError > 0 || _errorWarning)
+            {
+                _consecutiveError = 0;
+                if (_errorWarning) { _errorWarning = false; errorWarningCleared = true; }
+            }
+
+            _lastOkAt = at;
             if (_consecutiveNg > 0 || _ngWarning)
             {
-                if (_consecutiveNg > 0)
+                var shouldRecover = config.NgRecoveryPolicy switch
                 {
-                    _lastRecovery = new ProductionNgRecoveryRecord(
-                        _consecutiveNg, _lastNgRunId, runId, normalized, at);
-                    ngRecovered = true;
+                    ProductionNgRecoveryPolicy.ManualReset => false,
+                    ProductionNgRecoveryPolicy.ConsecutiveOk => ++_consecutiveOkForRecovery >= Math.Max(1, config.ConsecutiveOkRecoveryCount),
+                    _ => true // OnlyOk, IgnoreUnjudged, FailClosed: explicit OK recovers immediately
+                };
+
+                if (shouldRecover)
+                {
+                    if (_consecutiveNg > 0)
+                    {
+                        _lastRecovery = new ProductionNgRecoveryRecord(
+                            _consecutiveNg, _lastNgRunId, runId, normalized, at);
+                        ngRecovered = true;
+                    }
+                    _consecutiveNg = 0;
+                    _consecutiveOkForRecovery = 0;
+                    _defects.Clear();
+                    _consecutiveSameDefects.Clear();
+                    if (_ngWarning) { _ngWarning = false; ngWarningCleared = true; }
                 }
-                _consecutiveNg = 0;
-                _defects.Clear();
-                _consecutiveSameDefects.Clear();
-                if (_ngWarning) { _ngWarning = false; ngWarningCleared = true; }
             }
-            if (isOk) _lastOkAt = at;
+            else
+            {
+                _consecutiveOkForRecovery = 0;
+            }
+        }
+        else
+        {
+            // REVIEW / UNKNOWN / SKIPPED / CANCELLED 等非 OK、非 NG 判定：
+            // 绝不清除 _consecutiveNg 与 _ngWarning，防止待复核或未知结果中断连续 NG 统计或意外解除报警。
+            if (config.NgRecoveryPolicy == ProductionNgRecoveryPolicy.FailClosed)
+            {
+                _consecutiveError++;
+                if (config.ConsecutiveErrorWarningThreshold > 0
+                    && _consecutiveError >= config.ConsecutiveErrorWarningThreshold
+                    && !_errorWarning)
+                {
+                    _errorWarning = true;
+                    errorWarningRaised = true;
+                }
+            }
+            else if (_consecutiveError > 0 || _errorWarning)
+            {
+                _consecutiveError = 0;
+                if (_errorWarning) { _errorWarning = false; errorWarningCleared = true; }
+            }
         }
 
         return new ProductionStreakUpdate(
             NgWarningRaised: ngWarningRaised,
             NgWarningCleared: ngWarningCleared,
+            ErrorWarningRaised: errorWarningRaised,
             ErrorWarningCleared: errorWarningCleared,
             NgStopRequested: ngStopRequested,
             NgRecovered: ngRecovered);
     }
 
-    /// <summary>记录一次失败周期（ERROR）：累计连续异常；失败结果不是 NG，会中断 NG 连续段。</summary>
+    /// <summary>记录一次失败周期（ERROR）：累计连续异常；执行失败不是明确 OK，不清除连续 NG 计数与报警。</summary>
     public ProductionStreakUpdate OnError(DateTimeOffset at, ProductionRuntimeConfig config)
     {
-        var ngWarningCleared = false;
         var errorWarningRaised = false;
 
         RecordSlidingWindows(at, []);
-
-        if (_consecutiveNg > 0 || _ngWarning)
-        {
-            _consecutiveNg = 0;
-            _defects.Clear();
-            _consecutiveSameDefects.Clear();
-            if (_ngWarning) { _ngWarning = false; ngWarningCleared = true; }
-        }
+        _consecutiveOkForRecovery = 0;
 
         _consecutiveError++;
         if (config.ConsecutiveErrorWarningThreshold > 0
@@ -206,8 +258,73 @@ public sealed class ProductionStreakTracker
         }
 
         return new ProductionStreakUpdate(
-            NgWarningCleared: ngWarningCleared,
+            NgWarningCleared: false,
             ErrorWarningRaised: errorWarningRaised);
+    }
+
+    /// <summary>工程师手动确认恢复连续 NG 计数与报警。</summary>
+    public ProductionStreakUpdate ManualResetNgStreak(string operatorId, string? reason, DateTimeOffset at)
+    {
+        var hadNg = _consecutiveNg > 0;
+        var hadWarning = _ngWarning;
+        if (hadNg)
+        {
+            _lastRecovery = new ProductionNgRecoveryRecord(
+                _consecutiveNg,
+                _lastNgRunId,
+                $"manual:{operatorId}",
+                string.IsNullOrWhiteSpace(reason) ? "MANUAL_RESET" : $"MANUAL_RESET:{reason.Trim()}",
+                at);
+        }
+
+        _consecutiveNg = 0;
+        _consecutiveOkForRecovery = 0;
+        _defects.Clear();
+        _consecutiveSameDefects.Clear();
+        _ngWarning = false;
+        _stopRequested = false;
+        _stopReason = null;
+
+        return new ProductionStreakUpdate(
+            NgWarningCleared: hadWarning,
+            NgRecovered: hadNg);
+    }
+
+    public PersistedProductionStreakState ExportState() => new(
+        _consecutiveNg,
+        _maxConsecutiveNg,
+        _consecutiveError,
+        _consecutiveOkForRecovery,
+        _lastOkAt,
+        _lastNgAt,
+        _ngWarning,
+        _stopRequested,
+        _stopReason,
+        _lastNgRunId,
+        _lastRecovery,
+        new Dictionary<string, long>(_defects, StringComparer.OrdinalIgnoreCase),
+        new Dictionary<string, long>(_consecutiveSameDefects, StringComparer.OrdinalIgnoreCase));
+
+    public void RestoreState(PersistedProductionStreakState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        _consecutiveNg = state.ConsecutiveNg;
+        _maxConsecutiveNg = state.MaxConsecutiveNg;
+        _consecutiveError = state.ConsecutiveError;
+        _consecutiveOkForRecovery = state.ConsecutiveOkForRecovery;
+        _lastOkAt = state.LastOkAt;
+        _lastNgAt = state.LastNgAt;
+        _ngWarning = state.NgWarning;
+        _stopRequested = state.StopRequested;
+        _stopReason = state.StopReason;
+        _lastNgRunId = state.LastNgRunId;
+        _lastRecovery = state.LastRecovery;
+        _defects.Clear();
+        if (state.Defects is not null)
+            foreach (var (k, v) in state.Defects) _defects[k] = v;
+        _consecutiveSameDefects.Clear();
+        if (state.ConsecutiveSameDefects is not null)
+            foreach (var (k, v) in state.ConsecutiveSameDefects) _consecutiveSameDefects[k] = v;
     }
 
     public long ConsecutiveNg => _consecutiveNg;

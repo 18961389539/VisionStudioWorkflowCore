@@ -20,6 +20,8 @@ public static class EndpointMapping
         app.MapTemplateAssetEndpoints();
         app.MapMatchingEndpoints();
         app.MapCameraEndpoints();
+        app.MapLightControllerEndpoints();
+        app.MapOpticalTuningEndpoints();
         app.MapCameraFeatureProfileEndpoints();
         app.MapCameraSynchronizationEndpoints();
         app.MapMediaEndpoints();
@@ -37,6 +39,8 @@ public static class EndpointMapping
         app.MapRecipeDeliveryEndpoints();
         app.MapTraceEndpoints();
         app.MapInvestigationEndpoints();
+        app.MapFailureAnalysisEndpoints();
+        app.MapAcceptanceReportEndpoints();
         app.MapSpcEndpoints();
         app.MapMetrologyEndpoints();
         app.MapReplayEndpoints();

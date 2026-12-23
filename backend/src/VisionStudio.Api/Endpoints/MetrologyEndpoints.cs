@@ -2,6 +2,7 @@
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Metrology;
 using VisionStudio.Api.Security;
+using VisionStudio.Api.Spc;
 
 namespace VisionStudio.Api.Endpoints;
 
@@ -90,6 +91,29 @@ public static class MetrologyEndpoints
             }
         }).Produces(StatusCodes.Status200OK).ProducesProblem(StatusCodes.Status501NotImplemented)
             .RequireResultsRead("metrology.read", "metrology");
+
+        app.MapGet("/api/metrology/datasets/{dataset}/samples", async (
+            string dataset, DateTimeOffset? from, DateTimeOffset? to, int? limit,
+            SpcSeriesReader seriesReader, CancellationToken ct) =>
+        {
+            var series = await seriesReader.ReadSeriesAsync(dataset, from, to, limit ?? 1000, ct);
+            var samples = series.Samples
+                .Select((point, idx) => new MetrologySample(
+                    idx + 1,
+                    point.Value,
+                    Load: point.RecordKey,
+                    CaptureId: point.RecordId,
+                    MeasuredAt: point.Timestamp))
+                .ToArray();
+            return Results.Ok(new
+            {
+                dataset = series.Dataset,
+                sampleCount = samples.Length,
+                recordsRead = series.RecordsRead,
+                truncated = series.Truncated,
+                samples
+            });
+        }).RequireResultsRead("metrology.read", "metrology");
 
         return app;
     }

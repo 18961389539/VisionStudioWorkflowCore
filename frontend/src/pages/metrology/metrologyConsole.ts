@@ -14,7 +14,37 @@ export type MetrologyStudyType =
   | 'Bias'
   | 'Linearity'
   | 'Stability'
-  | 'LoadingRepeatability';
+  | 'LoadingRepeatability'
+  | 'GaugeCapability'
+  | 'ProcessCapability'
+  | 'UncertaintyBudget'
+  | 'Guardband';
+
+export type UncertaintyDistribution = 'Normal' | 'Rectangular' | 'Triangular' | 'UShaped';
+export type GuardbandRule = 'Iso14253_1' | 'AsmeB89_7_3_1' | 'IlacG8' | 'SimpleAcceptance' | 'CustomMultiplier';
+
+export interface UncertaintyBudgetComponentInput {
+  name: string;
+  category: string;
+  distribution: UncertaintyDistribution;
+  halfWidthOrStdDev: number;
+  sensitivityCoefficient?: number;
+  degreesOfFreedom?: number;
+  divisor?: number;
+}
+
+export interface UncertaintyBudgetComponentResult {
+  name: string;
+  category: string;
+  distribution: UncertaintyDistribution;
+  halfWidthOrStdDev: number;
+  divisor: number;
+  sensitivityCoefficient: number;
+  standardUncertainty: number;
+  varianceContribution: number;
+  contributionPercent: number;
+  degreesOfFreedom: number;
+}
 
 export type MetrologyAcquisitionMode = 'FixedImageRepeat' | 'LiveReacquire';
 export type MetrologyStudyStatus = 'Completed' | 'Invalid';
@@ -134,6 +164,27 @@ export interface MetrologyStatistics {
   orderingBasis?: string | null;
   periodOrder?: string[] | null;
   charts?: MetrologyChart[] | null;
+  cg?: number | null;
+  cgk?: number | null;
+  cp?: number | null;
+  cpk?: number | null;
+  cpu?: number | null;
+  cpl?: number | null;
+  combinedUncertainty?: number | null;
+  effectiveDegreesOfFreedom?: number | null;
+  typeAVariancePercent?: number | null;
+  typeBVariancePercent?: number | null;
+  uncertaintyComponents?: UncertaintyBudgetComponentResult[] | null;
+  acceptanceLower?: number | null;
+  acceptanceUpper?: number | null;
+  rejectionLower?: number | null;
+  rejectionUpper?: number | null;
+  guardbandWidth?: number | null;
+  tur?: number | null;
+  guardbandVerdict?: string | null;
+  conformantCount?: number | null;
+  reviewCount?: number | null;
+  nonConformantCount?: number | null;
 }
 
 export interface MetrologyEvidence {
@@ -188,6 +239,13 @@ export interface MetrologyStudyRequest {
   notes?: string | null;
   unit?: string | null;
   periodOrder?: string[] | null;
+  gaugeStudySigma?: number | null;
+  gaugeToleranceShare?: number | null;
+  uncertaintyComponents?: UncertaintyBudgetComponentInput[] | null;
+  coverageFactor?: number | null;
+  guardbandRule?: GuardbandRule | null;
+  guardbandMultiplier?: number | null;
+  expandedUncertainty?: number | null;
 }
 
 const chartTitleKeys: Record<string, MessageKey> = {
@@ -201,6 +259,8 @@ const chartTitleKeys: Record<string, MessageKey> = {
   operatorComparison: 'metrology.chart.operatorComparison',
   grrContribution: 'metrology.chart.grrContribution',
   loadingError: 'metrology.chart.loadingError',
+  uncertaintyContribution: 'metrology.chart.uncertaintyContribution',
+  guardbandDecision: 'metrology.chart.guardbandDecision',
 };
 
 export function chartTitleKey(key: string): MessageKey | null {
@@ -208,7 +268,16 @@ export function chartTitleKey(key: string): MessageKey | null {
 }
 
 export const studyTypes: readonly MetrologyStudyType[] = [
-  'Repeatability', 'GageRr', 'Bias', 'Linearity', 'Stability', 'LoadingRepeatability',
+  'Repeatability',
+  'GageRr',
+  'Bias',
+  'Linearity',
+  'Stability',
+  'LoadingRepeatability',
+  'GaugeCapability',
+  'ProcessCapability',
+  'UncertaintyBudget',
+  'Guardband',
 ];
 
 export const studyTypeKeys: Record<MetrologyStudyType, { label: MessageKey; hint: MessageKey }> = {
@@ -221,6 +290,10 @@ export const studyTypeKeys: Record<MetrologyStudyType, { label: MessageKey; hint
     label: 'metrology.studyType.loadingRepeatability',
     hint: 'metrology.studyType.loadingRepeatability.hint',
   },
+  GaugeCapability: { label: 'metrology.studyType.gaugeCapability', hint: 'metrology.studyType.gaugeCapability.hint' },
+  ProcessCapability: { label: 'metrology.studyType.processCapability', hint: 'metrology.studyType.processCapability.hint' },
+  UncertaintyBudget: { label: 'metrology.studyType.uncertaintyBudget', hint: 'metrology.studyType.uncertaintyBudget.hint' },
+  Guardband: { label: 'metrology.studyType.guardband', hint: 'metrology.studyType.guardband.hint' },
 };
 
 export const acquisitionModeKeys: Record<MetrologyAcquisitionMode, { label: MessageKey; hint: MessageKey }> = {

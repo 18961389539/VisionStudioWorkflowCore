@@ -102,6 +102,26 @@ public static class MetrologyReportBuilder
         AppendMetric(builder, "MissingReferenceSamples", study.Statistics.MissingReferenceSamples);
         AppendMetric(builder, "MinReplicatesPerReference", study.Statistics.MinReplicatesPerReference);
         AppendMetric(builder, "OutOfControlSubgroups", study.Statistics.OutOfControlSubgroups);
+        AppendMetric(builder, "Cg", study.Statistics.Cg);
+        AppendMetric(builder, "Cgk", study.Statistics.Cgk);
+        AppendMetric(builder, "Cp", study.Statistics.Cp);
+        AppendMetric(builder, "Cpk", study.Statistics.Cpk);
+        AppendMetric(builder, "Cpu", study.Statistics.Cpu);
+        AppendMetric(builder, "Cpl", study.Statistics.Cpl);
+        AppendMetric(builder, "CombinedUncertainty", study.Statistics.CombinedUncertainty);
+        AppendMetric(builder, "EffectiveDegreesOfFreedom", study.Statistics.EffectiveDegreesOfFreedom);
+        AppendMetric(builder, "TypeAVariancePercent", study.Statistics.TypeAVariancePercent);
+        AppendMetric(builder, "TypeBVariancePercent", study.Statistics.TypeBVariancePercent);
+        AppendMetric(builder, "AcceptanceLower", study.Statistics.AcceptanceLower);
+        AppendMetric(builder, "AcceptanceUpper", study.Statistics.AcceptanceUpper);
+        AppendMetric(builder, "RejectionLower", study.Statistics.RejectionLower);
+        AppendMetric(builder, "RejectionUpper", study.Statistics.RejectionUpper);
+        AppendMetric(builder, "GuardbandWidth", study.Statistics.GuardbandWidth);
+        AppendMetric(builder, "Tur", study.Statistics.Tur);
+        AppendText(builder, "GuardbandVerdict", study.Statistics.GuardbandVerdict);
+        AppendMetric(builder, "ConformantCount", study.Statistics.ConformantCount);
+        AppendMetric(builder, "ReviewCount", study.Statistics.ReviewCount);
+        AppendMetric(builder, "NonConformantCount", study.Statistics.NonConformantCount);
         AppendText(builder, "OrderingBasis", study.Statistics.OrderingBasis);
         if (study.Statistics.PeriodOrder is { Count: > 0 } periods)
             builder.Append("- PeriodOrder: ").AppendLine(string.Join(" → ", periods));
@@ -252,6 +272,21 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
         AppendHtmlMetric(builder, "MissingReferenceSamples", Format(study.Statistics.MissingReferenceSamples));
         AppendHtmlMetric(builder, "MinReplicatesPerReference", Format(study.Statistics.MinReplicatesPerReference));
         AppendHtmlMetric(builder, "OutOfControlSubgroups", Format(study.Statistics.OutOfControlSubgroups));
+        AppendHtmlMetric(builder, "Cg", Format(study.Statistics.Cg));
+        AppendHtmlMetric(builder, "Cgk", Format(study.Statistics.Cgk));
+        AppendHtmlMetric(builder, "Cp", Format(study.Statistics.Cp));
+        AppendHtmlMetric(builder, "Cpk", Format(study.Statistics.Cpk));
+        AppendHtmlMetric(builder, "Cpu", Format(study.Statistics.Cpu));
+        AppendHtmlMetric(builder, "Cpl", Format(study.Statistics.Cpl));
+        AppendHtmlMetric(builder, "CombinedUncertainty", Format(study.Statistics.CombinedUncertainty));
+        AppendHtmlMetric(builder, "EffectiveDegreesOfFreedom", Format(study.Statistics.EffectiveDegreesOfFreedom));
+        AppendHtmlMetric(builder, "TypeAVariancePercent", Format(study.Statistics.TypeAVariancePercent));
+        AppendHtmlMetric(builder, "TypeBVariancePercent", Format(study.Statistics.TypeBVariancePercent));
+        AppendHtmlMetric(builder, "AcceptanceLower", Format(study.Statistics.AcceptanceLower));
+        AppendHtmlMetric(builder, "AcceptanceUpper", Format(study.Statistics.AcceptanceUpper));
+        AppendHtmlMetric(builder, "GuardbandWidth", Format(study.Statistics.GuardbandWidth));
+        AppendHtmlMetric(builder, "Tur", Format(study.Statistics.Tur));
+        AppendHtmlMetric(builder, "GuardbandVerdict", study.Statistics.GuardbandVerdict ?? "—");
         AppendHtmlMetric(builder, "OrderingBasis", study.Statistics.OrderingBasis ?? "—");
         AppendHtmlMetric(builder, "PeriodOrder", study.Statistics.PeriodOrder is { Count: > 0 } periods
             ? string.Join(" → ", periods) : "—");
@@ -321,6 +356,14 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
             "稳定性：按周期子组计算均值（周期排序依据见 OrderingBasis/PeriodOrder）；对子组序号做最小二乘趋势斜率；控制带=子组总均值±3σ（σ 为全部样本的样本标准差）；越限子组数=子组均值超出控制带的数量。",
         MetrologyStudyType.LoadingRepeatability =>
             "重复装夹：装夹内标准差 s_w=√(SSW/df_w)，装夹间标准差 s_b=√(各次装夹均值的样本方差)，总标准差 s_total=√(s_w²+s_b²)；公差占比=6·s_total/允许值×100；扩展不确定度 U=3·s_total（k=3）。",
+        MetrologyStudyType.GaugeCapability =>
+            "Type 1 量具能力（Cg / Cgk）：默认按 20% 公差宽度与 6σ 跨度计算 Cg=(0.20·T)/(6s)，Cgk=(0.10·T−|偏倚|)/(3s)。",
+        MetrologyStudyType.ProcessCapability =>
+            "过程能力（Cp / Cpk）：Cp=(USL−LSL)/(6s)，Cpu=(USL−均值)/(3s)，Cpl=(均值−LSL)/(3s)，Cpk=min(Cpu, Cpl)。",
+        MetrologyStudyType.UncertaintyBudget =>
+            "GUM 测量不确定度预算：按分布折算 Type A / Type B 标准不确定度 u_i，合成 u_c=√Σu_i²，Welch-Satterthwaite 计算有效自由度 ν_eff 与包含因子 k，扩展不确定度 U=k·u_c。",
+        MetrologyStudyType.Guardband =>
+            "临界尺寸保护带判定（ISO 14253-1 / ASME B89.7.3.1 / ILAC-G8）：依据扩展不确定度 U 收紧合格接收限 [LSL+g, USL−g]，区分合格、保护带待复核与不合格。",
         _ => "未知试验类型。"
     };
 
@@ -340,6 +383,14 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
                 "越限子组数=0 → Pass，否则 Fail（stabilityOutOfControl）；子组少于 2 个 → Invalid；精度声明固定为 NotAssessed（稳定性不直接给出精度合格声明）。",
             MetrologyStudyType.LoadingRepeatability =>
                 "6·s_total/允许值 ≤10% → Pass；10%~30% → Uncertain；>30% → Fail；无允许值 → Uncertain；装夹少于 2 次 → Invalid。",
+            MetrologyStudyType.GaugeCapability =>
+                "Cg≥1.33 且 Cgk≥1.33 → Pass；1.00~1.33 → Uncertain；<1.00 → Fail。",
+            MetrologyStudyType.ProcessCapability =>
+                "Cpk≥1.33 → Pass；1.00~1.33 → Uncertain；<1.00 → Fail。",
+            MetrologyStudyType.UncertaintyBudget =>
+                "若提供 AccuracyRequirement 则要求 U≤AccuracyRequirement；否则按 2U/Tolerance≤25%（TUR≥4:1）→ Pass，25%~33.3% → Uncertain，>33.3% → Fail。",
+            MetrologyStudyType.Guardband =>
+                "全部样本落入接收限 [LSL+g, USL−g] → Pass；落入保护带内 → Uncertain；超出拒收限 → Fail。",
             _ => "按试验类型判定。"
         };
         return criteria + FormattableString.Invariant(

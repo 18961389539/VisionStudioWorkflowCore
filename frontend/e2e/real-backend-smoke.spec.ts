@@ -123,7 +123,7 @@ test('真后端：登录 → 目录 → 运行 → 追溯 → 节点 span 闭环
   expect(trace.runId).toBe(result.runId);
   expect(trace.workflowId).toBe(workflow.id);
   expect(trace.executionStatus).toBe('Complete');
-  expect(trace.disposition).toBe('OK');
+  expect(trace.disposition).toBe('UNKNOWN');
   expect(trace.nodeCount).toBe(3);
 
   // 6) 遥测闭环：埋点（ActivitySource）→ 消费者（NodeSpanBuffer）→ 端点。
@@ -216,6 +216,87 @@ test('真后端：失败流程返回失败报告并落一条 Failed 追溯', asy
   expect(trace.disposition).toBe('ERROR');
   expect(trace.error ?? '').not.toBe('');
 });
+
+function dispositionWorkflow(pass: boolean, review: boolean) {
+  const stamp = Date.now();
+  return {
+    id: `e2e-disposition-${pass ? 'pass' : 'fail'}-${review ? 'review' : 'direct'}-${stamp}`,
+    name: `E2E 质量判定 ${pass ? 'pass' : 'fail'}/${review ? 'review' : 'direct'} ${stamp}`,
+    nodes: [
+      {
+        id: 'pass-const',
+        type: 'value.number',
+        name: 'Pass Constant',
+        position: { x: 60, y: 120 },
+        parameters: { value: pass ? 0 : 1 }
+      },
+      {
+        id: 'review-const',
+        type: 'value.number',
+        name: 'Review Constant',
+        position: { x: 320, y: 120 },
+        parameters: { value: review ? 0 : 1 }
+      },
+      {
+        id: 'result-1',
+        type: 'flow.result',
+        name: 'Result Disposition',
+        position: { x: 600, y: 120 },
+        parameters: {
+          okLabel: 'OK',
+          ngLabel: 'NG',
+          reviewLabel: 'REVIEW',
+          sticky: false,
+          reset: false
+        }
+      }
+    ],
+    edges: [
+      { id: 'c1', sourceNodeId: 'pass-const', sourcePort: 'next', targetNodeId: 'review-const', targetPort: 'exec', kind: 'control' },
+      { id: 'c2', sourceNodeId: 'review-const', sourcePort: 'next', targetNodeId: 'result-1', targetPort: 'exec', kind: 'control' },
+      { id: 'd1', sourceNodeId: 'pass-const', sourcePort: 'isZero', targetNodeId: 'result-1', targetPort: 'pass', kind: 'data' },
+      { id: 'd2', sourceNodeId: 'review-const', sourcePort: 'isZero', targetNodeId: 'result-1', targetPort: 'review', kind: 'data' }
+    ]
+  };
+}
+
+for (const scenario of [
+  { pass: true, review: false, expected: 'OK' },
+  { pass: false, review: false, expected: 'NG' },
+  { pass: false, review: true, expected: 'REVIEW' }
+] as const) {
+  test(`真后端：flow.result 显式质量判定产出 ${scenario.expected} 追溯`, async ({ request }) => {
+    await connect(request);
+    const workflow = dispositionWorkflow(scenario.pass, scenario.review);
+
+    const validate = await request.post(`${API}/api/validate`, { data: workflow });
+    const validateBody = await validate.text();
+    expect(validate.ok(), `POST /api/validate 失败：${validateBody.slice(0, 400)}`).toBeTruthy();
+
+    const run = await request.post(`${API}/api/run`, { data: workflow });
+    const runBody = await run.text();
+    expect(run.ok(), `POST /api/run 失败：${runBody.slice(0, 400)}`).toBeTruthy();
+    const result = JSON.parse(runBody) as {
+      runId: string;
+      success: boolean;
+      error?: string | null;
+      nodeReports: unknown[];
+    };
+    expect(result.success, `流程执行失败：${result.error ?? 'no error message'}`).toBeTruthy();
+    expect(result.nodeReports).toHaveLength(3);
+
+    const traceResponse = await request.get(`${API}/api/traces/${result.runId}`);
+    expect(traceResponse.ok()).toBeTruthy();
+    const trace = (await traceResponse.json()) as {
+      executionStatus: string;
+      disposition: string;
+      nodeCount: number;
+    };
+    expect(trace.executionStatus).toBe('Complete');
+    expect(trace.disposition).toBe(scenario.expected);
+    expect(trace.nodeCount).toBe(3);
+  });
+}
 
 function observeAlarmRevisions(page: Page): Set<string> {
   const revisions = new Set<string>();

@@ -5,7 +5,7 @@ namespace VisionStudio.Api.Endpoints;
 
 public static class ShadowEndpoints
 {
-    public sealed record CreateShadowReviewDatasetRequest(string? StationId, string Name);
+    public sealed record CreateShadowReviewDatasetRequest(string? StationId, string Name, bool ConfirmedOnly = false);
 
     public static IEndpointRouteBuilder MapShadowEndpoints(this IEndpointRouteBuilder app)
     {
@@ -37,11 +37,19 @@ public static class ShadowEndpoints
             .Produces<IReadOnlyList<ShadowDisagreementRecord>>()
             .RequireOperator("shadow.disagreements.read", "shadow");
 
+        app.MapPost("/api/shadow/disagreements/{disagreementId}/review", (
+                string disagreementId,
+                ReviewShadowDisagreementRequest request,
+                ShadowRunService shadow) =>
+            Results.Ok(shadow.ReviewDisagreement(disagreementId, request)))
+            .Produces<ShadowDisagreementRecord>()
+            .RequireEngineer("shadow.disagreements.review", "shadow");
+
         app.MapPost("/api/shadow/disagreements/dataset", async (
                 CreateShadowReviewDatasetRequest request,
                 ShadowRunService shadow,
                 CancellationToken ct) =>
-            Results.Ok(await shadow.CreateReviewDatasetAsync(request.StationId, request.Name, ct)))
+            Results.Ok(await shadow.CreateReviewDatasetAsync(request.StationId, request.Name, ct, request.ConfirmedOnly)))
             .Produces<ValidationDatasetDetail>()
             .RequireEngineer("shadow.disagreements.dataset", "shadow");
 

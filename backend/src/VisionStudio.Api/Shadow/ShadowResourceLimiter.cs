@@ -67,6 +67,11 @@ public sealed class ShadowResourceLimiter(
         return true;
     }
 
+    public void CancelQueued()
+    {
+        Interlocked.Decrement(ref _queuedRuns);
+    }
+
     public void ExitExecution()
     {
         Interlocked.Decrement(ref _activeRuns);

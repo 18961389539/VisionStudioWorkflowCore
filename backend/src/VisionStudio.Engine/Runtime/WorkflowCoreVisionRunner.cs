@@ -67,6 +67,8 @@ public sealed class WorkflowCoreVisionRunner(
             var deferEncoding = options?.Artifacts?.DeferEncoding == true;
             var preview = deferEncoding ? null : data.BuildPreview();
             var replayInput = deferEncoding || options?.CaptureReplayInput == false ? null : data.BuildReplayInput();
+            var capturedShadowFrame = options?.CaptureShadowFrame == true ? data.CaptureFirstImageFrame() : null;
+            var inputFrameHash = options?.InjectedShadowFrame?.ContentHash ?? capturedShadowFrame?.ContentHash;
             var overlays = data.SnapshotOverlays();
 
             var reachedTarget = options?.Mode switch
@@ -127,6 +129,8 @@ public sealed class WorkflowCoreVisionRunner(
                 replayInput)
             {
                 DeferredArtifacts = artifacts,
+                CapturedShadowFrame = capturedShadowFrame,
+                InputFrameHash = inputFrameHash,
                 StartedAt = startedAt,
                 NodeImages = data.SnapshotNodeImages(),
                 CaliperDiagnostics = data.SnapshotCaliperDiagnostics(),

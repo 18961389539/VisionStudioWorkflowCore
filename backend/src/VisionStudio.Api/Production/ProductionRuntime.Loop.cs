@@ -117,10 +117,12 @@ internal sealed partial class ProductionStationRuntime
                         // A02：生产循环的真实派发携带生产租约令牌——令牌被换代/撤销后，
                         // 旧周期的后续设备命令在派发边界被拒绝。
                         using var commandScope = DeviceCommandOwnership.Enter(_lease);
+                        var captureShadowFrame = _shadowRunService?.IsSessionActive(_stationId) == true;
                         result = await _runner.RunAsync(
                             locked.Workflow,
                             new VisionRunOptions(DebugRunMode.Full, TimeoutMs: remainingMs, Artifacts: writer.ArtifactOptions)
                             {
+                                CaptureShadowFrame = captureShadowFrame,
                                 Trace = new ExecutionTraceContext(
                                     RecipeVersion: locked.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
                                     FrameId: triggerEvent?.EventId,
@@ -287,6 +289,25 @@ internal sealed partial class ProductionStationRuntime
                 ProductSn: productSn);
             NotifyCycleCompleted(locked, result, disposition, sessionId, cycleId, captureId, productSn, traceLink);
 
+            using (var capturedFrame = result.CapturedShadowFrame)
+            {
+                if (capturedFrame is not null && _shadowRunService?.IsSessionActive(_stationId) == true)
+                {
+                    _shadowRunService.TryEnqueueShadowFrame(new VisionStudio.Api.Shadow.ShadowPrimaryCycleInput(
+                        StationId: _stationId,
+                        CycleId: cycleId,
+                        PrimaryRunId: result.RunId,
+                        PrimaryDisposition: disposition,
+                        PrimaryDurationMs: result.TotalDurationMs,
+                        FrameReference: captureId,
+                        HardwareFrameId: hardwareFrameId,
+                        Width: capturedFrame.Width,
+                        Height: capturedFrame.Height,
+                        SharedFrame: capturedFrame,
+                        PrimaryFrameHash: result.InputFrameHash ?? capturedFrame.ContentHash));
+                }
+            }
+
             if (result.Success)
             {
                 ProductionStreakUpdate streakUpdate;
@@ -345,8 +366,20 @@ internal sealed partial class ProductionStationRuntime
                 if (streakUpdate.ErrorWarningCleared)
                     await _alarms.RecoverAsync("PROD-CONSECUTIVE-ERROR", _alarmSource, CancellationToken.None);
                 if (streakUpdate.NgRecovered && recovery is not null)
+                {
                     _logger.LogInformation("Consecutive NG streak recovered after {Count} NG part(s) by run {RunId} ({Disposition}).",
                         recovery.PreviousConsecutiveNg, result.RunId, recovery.RecoveredByDisposition);
+                    if (_audit is not null)
+                    {
+                        await _audit.RecordSystemEventAsync(
+                            "production.ng-streak.recovered",
+                            "production",
+                            $"{_stationId}:prev={recovery.PreviousConsecutiveNg}:by={recovery.RecoveredByDisposition}",
+                            "system",
+                            result.RunId,
+                            CancellationToken.None);
+                    }
+                }
                 if (streakUpdate.NgStopRequested)
                 {
                     // 连续 NG 停机请求：沿用运行时既有的安全停止路径（锁定 Faulted、等待人工核对后 Recover），

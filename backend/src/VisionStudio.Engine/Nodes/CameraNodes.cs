@@ -15,6 +15,44 @@ public sealed class AcquireImageNode(CameraManager cameraManager, IReplayInputRe
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
 
+        if (context.InjectedFrameFactory is { } injectedFactory)
+        {
+            var injected = injectedFactory() as VisionImage
+                ?? throw new InvalidOperationException("Injected shadow frame must be a VisionImage.");
+            return NodeOutputContracts.CreateOwnedResult(injected, () =>
+            {
+                // 影子注入帧的来源标识；与节点参数默认相机（virtual-1）解耦，
+                // 避免把影子运行上下文误写成 catalog 的参数默认值。
+                var shadowCameraId = node.Parameters is not null
+                    && node.Parameters.TryGetValue("cameraId", out var configuredCamera)
+                    && configuredCamera.ValueKind == System.Text.Json.JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(configuredCamera.GetString())
+                        ? configuredCamera.GetString()!
+                        : "shadow-shared-frame";
+                var shadowTimestamp = DateTimeOffset.UtcNow.ToString("O");
+                var shadowDiag = CoordinateValidation.Diagnostics(Type,
+                    ("cameraId", shadowCameraId), ("shadowInjected", true),
+                    ("width", injected.Width), ("height", injected.Height));
+                return new NodeExecutorResult(
+                    new Dictionary<string, VisionValue>
+                    {
+                        ["image"] = VisionValue.Image(injected),
+                        ["sequence"] = VisionValue.Integer(0),
+                        ["timestamp"] = VisionValue.String(shadowTimestamp),
+                        ["cameraId"] = VisionValue.String(shadowCameraId),
+                        ["width"] = VisionValue.Integer(injected.Width),
+                        ["height"] = VisionValue.Integer(injected.Height),
+                        ["diagnostics"] = VisionValue.String(shadowDiag)
+                    },
+                    new Dictionary<string, object?>
+                    {
+                        ["camera"] = shadowCameraId,
+                        ["size"] = $"{injected.Width}x{injected.Height}",
+                        ["shadowInjected"] = true,
+                        ["diagnostics"] = shadowDiag
+                    });
+            }, cancellationToken);
+        }
 
         var replayInputPath = node.GetString("__replayInputPath", string.Empty);
         if (!string.IsNullOrWhiteSpace(replayInputPath))

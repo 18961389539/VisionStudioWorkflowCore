@@ -136,6 +136,95 @@ public sealed record LoadingRepeatabilityResult(
     double TotalStdDev,
     string Verdict);
 
+/// <summary>Type 1 量具能力分析结果（Cg / Cgk）。</summary>
+public sealed record GaugeCapabilityResult(
+    int Samples,
+    double Reference,
+    double Tolerance,
+    double ToleranceShare,
+    double SigmaSpan,
+    double Mean,
+    double StdDev,
+    double Bias,
+    double Cg,
+    double Cgk,
+    string Verdict,
+    bool Estimated = true,
+    bool ResolutionRisk = false,
+    string? Message = null);
+
+/// <summary>不确定度分量概率分布。</summary>
+public enum UncertaintyDistribution
+{
+    Normal,
+    Rectangular,
+    Triangular,
+    UShaped
+}
+
+/// <summary>GUM 不确定度预算单条分量输入。</summary>
+public sealed record UncertaintyBudgetComponentInput(
+    string Name,
+    string Category,
+    UncertaintyDistribution Distribution,
+    double HalfWidthOrStdDev,
+    double SensitivityCoefficient = 1.0,
+    double DegreesOfFreedom = double.PositiveInfinity,
+    double Divisor = 0);
+
+/// <summary>GUM 不确定度预算单条分量计算结果。</summary>
+public sealed record UncertaintyBudgetComponentResult(
+    string Name,
+    string Category,
+    UncertaintyDistribution Distribution,
+    double HalfWidthOrStdDev,
+    double Divisor,
+    double SensitivityCoefficient,
+    double StandardUncertainty,
+    double VarianceContribution,
+    double ContributionPercent,
+    double DegreesOfFreedom);
+
+/// <summary>GUM 测量不确定度预算汇总结果。</summary>
+public sealed record UncertaintyBudgetResult(
+    double CombinedStandardUncertainty,
+    double EffectiveDegreesOfFreedom,
+    double CoverageFactor,
+    double ExpandedUncertainty,
+    double TypeAVariancePercent,
+    double TypeBVariancePercent,
+    IReadOnlyList<UncertaintyBudgetComponentResult> Components);
+
+/// <summary>临界尺寸保护带判定规范。</summary>
+public enum GuardbandRule
+{
+    Iso14253_1,
+    AsmeB89_7_3_1,
+    IlacG8,
+    SimpleAcceptance,
+    CustomMultiplier
+}
+
+/// <summary>临界尺寸保护带判定结果。</summary>
+public sealed record GuardbandResult(
+    double Lsl,
+    double Usl,
+    double ExpandedUncertainty,
+    GuardbandRule Rule,
+    double Multiplier,
+    double GuardbandWidth,
+    double AcceptanceLower,
+    double AcceptanceUpper,
+    double RejectionLower,
+    double RejectionUpper,
+    double Tur,
+    double? Measurement = null,
+    string? Verdict = null,
+    int TotalSamples = 0,
+    int ConformantCount = 0,
+    int ReviewCount = 0,
+    int NonConformantCount = 0);
+
 /// <summary>一份测量系统分析报告，可渲染为 Markdown 用于“自动生成测量验证报告”。</summary>
 public sealed record MsaReport(
     string Title,
@@ -147,7 +236,10 @@ public sealed record MsaReport(
     CapabilityResult? Capability = null,
     string? Notes = null,
     ResolutionResult? Resolution = null,
-    LoadingRepeatabilityResult? LoadingRepeatability = null);
+    LoadingRepeatabilityResult? LoadingRepeatability = null,
+    GaugeCapabilityResult? GaugeCapability = null,
+    UncertaintyBudgetResult? UncertaintyBudget = null,
+    GuardbandResult? Guardband = null);
 
 /// <summary>
 /// 独立 MSA（测量系统分析）模块：重复性/再现性/GR&amp;R、偏倚、线性、稳定性、Cp/Cpk、
@@ -507,6 +599,298 @@ public static class MeasurementSystemAnalysis
         return new LoadingRepeatabilityResult(loads.Count, repeats, Round(within), Round(between), Round(total), verdict);
     }
 
+    /// <summary>
+    /// Type 1 量具能力分析（Cg / Cgk）：同一标准件连续重复测量，默认按 20% 公差宽度与 6σ 研究跨度计算。
+    /// Cg = (toleranceShare * T) / (sigmaSpan * s)，Cgk = (toleranceShare * T / 2 - |bias|) / ((sigmaSpan / 2) * s)。
+    /// </summary>
+    public static GaugeCapabilityResult GaugeCapability(
+        IReadOnlyList<double> data,
+        double reference,
+        double tolerance,
+        double toleranceShare = 0.20,
+        double sigmaSpan = 6.0)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (!double.IsFinite(reference))
+            throw new InvalidOperationException("Gauge capability requires finite reference.");
+        if (!double.IsFinite(tolerance) || !(tolerance > 0))
+            throw new InvalidOperationException("Gauge capability requires finite tolerance > 0.");
+        if (!double.IsFinite(toleranceShare) || toleranceShare <= 0 || toleranceShare > 1)
+            throw new InvalidOperationException("Gauge capability toleranceShare must be in (0, 1].");
+        if (!double.IsFinite(sigmaSpan) || !(sigmaSpan > 0))
+            throw new InvalidOperationException("Gauge capability sigmaSpan must be > 0.");
+
+        if (data.Count == 0 || data.Any(v => !double.IsFinite(v)))
+            return new GaugeCapabilityResult(data.Count, reference, tolerance, toleranceShare, sigmaSpan,
+                double.NaN, double.NaN, double.NaN, double.NaN, double.NaN,
+                "invalid-data", Estimated: false,
+                Message: "Measurement data contains NaN or Infinity; Cg/Cgk cannot be computed.");
+
+        if (data.Count < 2)
+            return new GaugeCapabilityResult(data.Count, reference, tolerance, toleranceShare, sigmaSpan,
+                Round(data[0]), double.NaN, Round(data[0] - reference), double.NaN, double.NaN,
+                "insufficient-samples", Estimated: false,
+                Message: "At least 2 samples are required to estimate Cg/Cgk.");
+
+        var mean = data.Average();
+        var sd = SampleStdDev(data);
+        var bias = mean - reference;
+        var studyWidth = tolerance * toleranceShare;
+
+        if (sd <= 0)
+        {
+            var outOfBand = Math.Abs(bias) > studyWidth / 2.0;
+            return new GaugeCapabilityResult(data.Count, reference, tolerance, toleranceShare, sigmaSpan,
+                Round(mean), Round(sd), Round(bias), double.NaN, double.NaN,
+                outOfBand ? "out-of-spec" : "not-estimable", Estimated: false, ResolutionRisk: true,
+                Message: outOfBand
+                    ? "All measurements are identical and bias exceeds half of the gauge study tolerance band."
+                    : "All measurements are identical (zero variation); Cg/Cgk cannot be reliably estimated.");
+        }
+
+        var cg = studyWidth / (sigmaSpan * sd);
+        var cgk = (studyWidth / 2.0 - Math.Abs(bias)) / ((sigmaSpan / 2.0) * sd);
+        var verdict = cg >= 1.33 && cgk >= 1.33 ? "capable"
+            : cg >= 1.0 && cgk >= 1.0 ? "marginal"
+            : "not-capable";
+
+        var distinct = data.Distinct().Count();
+        var resolutionRisk = distinct <= 1 || (distinct <= 2 && data.Count >= 5);
+
+        return new GaugeCapabilityResult(
+            data.Count,
+            Round(reference),
+            Round(tolerance),
+            toleranceShare,
+            sigmaSpan,
+            Round(mean),
+            Round(sd),
+            Round(bias),
+            Round(cg),
+            Round(cgk),
+            verdict,
+            Estimated: true,
+            ResolutionRisk: resolutionRisk,
+            Message: resolutionRisk ? "Very few distinct measurement values observed; verify measurement system resolution." : null);
+    }
+
+    /// <summary>
+    /// GUM 测量不确定度预算：汇总 Type A 与 Type B 分量，计算合成标准不确定度 u_c、
+    /// Welch-Satterthwaite 有效自由度 ν_eff、包含因子 k 与扩展不确定度 U。
+    /// </summary>
+    public static UncertaintyBudgetResult UncertaintyBudget(
+        IReadOnlyList<UncertaintyBudgetComponentInput> components,
+        double? coverageFactor = null)
+    {
+        ArgumentNullException.ThrowIfNull(components);
+        if (components.Count == 0)
+            throw new InvalidOperationException("Uncertainty budget requires at least 1 component.");
+        if (coverageFactor is { } kOverride && (!double.IsFinite(kOverride) || kOverride <= 0))
+            throw new InvalidOperationException("Coverage factor must be positive and finite.");
+
+        var results = new List<UncertaintyBudgetComponentResult>(components.Count);
+        double totalVariance = 0;
+        double typeAVariance = 0;
+        double typeBVariance = 0;
+        double wsDenominator = 0;
+
+        foreach (var comp in components)
+        {
+            if (string.IsNullOrWhiteSpace(comp.Name))
+                throw new InvalidOperationException("Every uncertainty component requires a non-empty Name.");
+            if (!double.IsFinite(comp.HalfWidthOrStdDev) || comp.HalfWidthOrStdDev < 0)
+                throw new InvalidOperationException($"Component '{comp.Name}' HalfWidthOrStdDev must be finite and >= 0.");
+            if (!double.IsFinite(comp.SensitivityCoefficient))
+                throw new InvalidOperationException($"Component '{comp.Name}' SensitivityCoefficient must be finite.");
+            if (comp.DegreesOfFreedom <= 0 || double.IsNaN(comp.DegreesOfFreedom))
+                throw new InvalidOperationException($"Component '{comp.Name}' DegreesOfFreedom must be > 0 (or +Infinity).");
+
+            var divisor = comp.Divisor > 0 && double.IsFinite(comp.Divisor)
+                ? comp.Divisor
+                : comp.Distribution switch
+                {
+                    UncertaintyDistribution.Normal => 1.0,
+                    UncertaintyDistribution.Rectangular => Math.Sqrt(3.0),
+                    UncertaintyDistribution.Triangular => Math.Sqrt(6.0),
+                    UncertaintyDistribution.UShaped => Math.Sqrt(2.0),
+                    _ => 1.0
+                };
+
+            var ui = Math.Abs(comp.SensitivityCoefficient) * (comp.HalfWidthOrStdDev / divisor);
+            var vi = ui * ui;
+            totalVariance += vi;
+
+            var isTypeA = string.Equals(comp.Category?.Trim(), "TypeA", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(comp.Category?.Trim(), "A", StringComparison.OrdinalIgnoreCase);
+            if (isTypeA) typeAVariance += vi;
+            else typeBVariance += vi;
+
+            if (double.IsFinite(comp.DegreesOfFreedom))
+                wsDenominator += (vi * vi) / comp.DegreesOfFreedom;
+
+            results.Add(new UncertaintyBudgetComponentResult(
+                comp.Name.Trim(),
+                isTypeA ? "TypeA" : "TypeB",
+                comp.Distribution,
+                Round(comp.HalfWidthOrStdDev),
+                Round(divisor),
+                Round(comp.SensitivityCoefficient),
+                Round(ui),
+                vi,
+                0,
+                comp.DegreesOfFreedom));
+        }
+
+        var uc = Math.Sqrt(totalVariance);
+        var effectiveDf = wsDenominator > 0 && uc > 0
+            ? Math.Pow(uc, 4) / wsDenominator
+            : double.PositiveInfinity;
+
+        var k = coverageFactor ?? (double.IsFinite(effectiveDf)
+            ? TCritical95((int)Math.Clamp(Math.Floor(effectiveDf), 1, int.MaxValue))
+            : 2.0);
+        var expanded = k * uc;
+
+        var finalized = results.Select(r => r with
+        {
+            VarianceContribution = Round(r.VarianceContribution),
+            ContributionPercent = totalVariance > 0 ? Round(r.VarianceContribution / totalVariance * 100.0) : 0.0
+        }).ToArray();
+
+        return new UncertaintyBudgetResult(
+            Round(uc),
+            double.IsFinite(effectiveDf) ? Round(effectiveDf) : double.PositiveInfinity,
+            Round(k),
+            Round(expanded),
+            totalVariance > 0 ? Round(typeAVariance / totalVariance * 100.0) : 0.0,
+            totalVariance > 0 ? Round(typeBVariance / totalVariance * 100.0) : 0.0,
+            finalized);
+    }
+
+    /// <summary>
+    /// 临界尺寸保护带判定（ISO 14253-1 / ASME B89.7.3.1 / ILAC-G8）：
+    /// 依据扩展不确定度 U 与保护带倍率收紧合格接收限 [LSL+g, USL-g] 并放宽拒收限 [LSL-g, USL+g]。
+    /// </summary>
+    public static GuardbandResult EvaluateGuardband(
+        double lsl,
+        double usl,
+        double expandedUncertainty,
+        double? measurement = null,
+        GuardbandRule rule = GuardbandRule.Iso14253_1,
+        double customMultiplier = 1.0)
+    {
+        if (!double.IsFinite(lsl) || !double.IsFinite(usl) || !(usl > lsl))
+            throw new InvalidOperationException("Guardband requires finite LSL < USL.");
+        if (!double.IsFinite(expandedUncertainty) || expandedUncertainty < 0)
+            throw new InvalidOperationException("Guardband requires finite expandedUncertainty >= 0.");
+        if (!double.IsFinite(customMultiplier) || customMultiplier < 0)
+            throw new InvalidOperationException("Guardband customMultiplier must be finite and >= 0.");
+        if (measurement is { } m && !double.IsFinite(m))
+            throw new InvalidOperationException("Guardband measurement must be finite.");
+
+        var multiplier = rule switch
+        {
+            GuardbandRule.SimpleAcceptance => 0.0,
+            GuardbandRule.Iso14253_1 => 1.0,
+            GuardbandRule.IlacG8 => 1.0,
+            GuardbandRule.AsmeB89_7_3_1 => customMultiplier,
+            GuardbandRule.CustomMultiplier => customMultiplier,
+            _ => 1.0
+        };
+
+        var guardbandWidth = multiplier * expandedUncertainty;
+        var acceptanceLower = lsl + guardbandWidth;
+        var acceptanceUpper = usl - guardbandWidth;
+        var rejectionLower = lsl - guardbandWidth;
+        var rejectionUpper = usl + guardbandWidth;
+        var tur = expandedUncertainty > 0 ? (usl - lsl) / (2.0 * expandedUncertainty) : double.PositiveInfinity;
+
+        string? verdict = null;
+        int conformant = 0, review = 0, nonConformant = 0;
+        if (measurement is { } val)
+        {
+            verdict = ClassifyGuardband(val, acceptanceLower, acceptanceUpper, rejectionLower, rejectionUpper);
+            if (verdict == "Conformant") conformant = 1;
+            else if (verdict == "NonConformant") nonConformant = 1;
+            else review = 1;
+        }
+
+        return new GuardbandResult(
+            Round(lsl),
+            Round(usl),
+            Round(expandedUncertainty),
+            rule,
+            Round(multiplier),
+            Round(guardbandWidth),
+            Round(acceptanceLower),
+            Round(acceptanceUpper),
+            Round(rejectionLower),
+            Round(rejectionUpper),
+            double.IsFinite(tur) ? Round(tur) : double.PositiveInfinity,
+            measurement is { } mv ? Round(mv) : null,
+            verdict,
+            measurement is null ? 0 : 1,
+            conformant,
+            review,
+            nonConformant);
+    }
+
+    /// <summary>批量样本的保护带判定统计。</summary>
+    public static GuardbandResult EvaluateGuardbandBatch(
+        IReadOnlyList<double> measurements,
+        double lsl,
+        double usl,
+        double expandedUncertainty,
+        GuardbandRule rule = GuardbandRule.Iso14253_1,
+        double customMultiplier = 1.0)
+    {
+        ArgumentNullException.ThrowIfNull(measurements);
+        if (measurements.Any(v => !double.IsFinite(v)))
+            throw new InvalidOperationException("Guardband batch requires finite measurements.");
+
+        var baseResult = EvaluateGuardband(lsl, usl, expandedUncertainty, null, rule, customMultiplier);
+        int conformant = 0, review = 0, nonConformant = 0;
+        foreach (var val in measurements)
+        {
+            var v = ClassifyGuardband(val, baseResult.AcceptanceLower, baseResult.AcceptanceUpper,
+                baseResult.RejectionLower, baseResult.RejectionUpper);
+            if (v == "Conformant") conformant++;
+            else if (v == "NonConformant") nonConformant++;
+            else review++;
+        }
+
+        var overallVerdict = measurements.Count == 0
+            ? null
+            : nonConformant > 0
+                ? "NonConformant"
+                : review > 0
+                    ? "GuardbandReview"
+                    : "Conformant";
+
+        return baseResult with
+        {
+            Verdict = overallVerdict,
+            TotalSamples = measurements.Count,
+            ConformantCount = conformant,
+            ReviewCount = review,
+            NonConformantCount = nonConformant
+        };
+    }
+
+    private static string ClassifyGuardband(
+        double value,
+        double acceptanceLower,
+        double acceptanceUpper,
+        double rejectionLower,
+        double rejectionUpper)
+    {
+        if (acceptanceLower <= acceptanceUpper && value >= acceptanceLower && value <= acceptanceUpper)
+            return "Conformant";
+        if (value < rejectionLower || value > rejectionUpper)
+            return "NonConformant";
+        return "GuardbandReview";
+    }
+
     /// <summary>自动生成测量验证报告（Markdown）。</summary>
     public static string RenderMarkdown(MsaReport report)
     {
@@ -572,6 +956,34 @@ public static class MeasurementSystemAnalysis
             sb.AppendLine("## Loading Repeatability (fixture clamp/unclamp)");
             sb.AppendFormat("- Loads x Repeats: {0}x{1}  Within SD: {2}  Between SD: {3}  Total SD: {4}  Verdict: {5}\n",
                 loading.Loads, loading.RepeatsPerLoad, loading.WithinLoadStdDev, loading.BetweenLoadStdDev, loading.TotalStdDev, loading.Verdict);
+            sb.AppendLine();
+        }
+        if (report.GaugeCapability is { } gc)
+        {
+            sb.AppendLine("## Gauge Capability (Cg / Cgk)");
+            sb.AppendFormat("- Status: {0}  (estimated={1}, resolutionRisk={2})\n", gc.Verdict, gc.Estimated, gc.ResolutionRisk);
+            if (gc.Estimated)
+                sb.AppendFormat("- Cg: {0}  Cgk: {1}  Bias: {2}  StdDev: {3}\n", gc.Cg, gc.Cgk, gc.Bias, gc.StdDev);
+            if (!string.IsNullOrWhiteSpace(gc.Message))
+                sb.Append("- ").AppendLine(gc.Message);
+            sb.AppendLine();
+        }
+        if (report.UncertaintyBudget is { } budget)
+        {
+            sb.AppendLine("## Uncertainty Budget (GUM)");
+            sb.AppendFormat("- Combined u_c: {0}  k: {1}  Expanded U: {2}  v_eff: {3}\n",
+                budget.CombinedStandardUncertainty, budget.CoverageFactor, budget.ExpandedUncertainty, budget.EffectiveDegreesOfFreedom);
+            sb.AppendFormat("- Type A: {0}%  Type B: {1}%\n", budget.TypeAVariancePercent, budget.TypeBVariancePercent);
+            sb.AppendLine();
+        }
+        if (report.Guardband is { } gb)
+        {
+            sb.AppendLine("## Guardband Decision");
+            sb.AppendFormat("- Rule: {0}  LSL/USL: [{1}, {2}]  Acceptance: [{3}, {4}]  TUR: {5}\n",
+                gb.Rule, gb.Lsl, gb.Usl, gb.AcceptanceLower, gb.AcceptanceUpper, gb.Tur);
+            if (!string.IsNullOrWhiteSpace(gb.Verdict))
+                sb.AppendFormat("- Verdict: {0}  (Conformant={1}, Review={2}, NonConformant={3})\n",
+                    gb.Verdict, gb.ConformantCount, gb.ReviewCount, gb.NonConformantCount);
             sb.AppendLine();
         }
         if (!string.IsNullOrWhiteSpace(report.Notes))

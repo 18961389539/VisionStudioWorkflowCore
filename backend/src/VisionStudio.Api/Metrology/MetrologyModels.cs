@@ -16,7 +16,15 @@ public enum MetrologyStudyType
     /// <summary>长时间稳定性（子组均值趋势 + 控制带）。</summary>
     Stability,
     /// <summary>标准件重新装夹测试（夹持内 / 装夹间误差分离）。</summary>
-    LoadingRepeatability
+    LoadingRepeatability,
+    /// <summary>Type 1 量具能力分析（Cg / Cgk）。</summary>
+    GaugeCapability,
+    /// <summary>过程能力分析（Cp / Cpk / Cpu / Cpl）。</summary>
+    ProcessCapability,
+    /// <summary>GUM 测量不确定度预算（Type A / Type B 合成与有效自由度）。</summary>
+    UncertaintyBudget,
+    /// <summary>临界尺寸保护带判定（ISO 14253-1 / ASME B89.7.3.1 / ILAC-G8）。</summary>
+    Guardband
 }
 
 /// <summary>
@@ -89,7 +97,14 @@ public sealed record MetrologyStudyRequest(
     MetrologyEquipmentContext? Equipment = null,
     string? Notes = null,
     string? Unit = null,
-    IReadOnlyList<string>? PeriodOrder = null);
+    IReadOnlyList<string>? PeriodOrder = null,
+    double? GaugeStudySigma = null,
+    double? GaugeToleranceShare = null,
+    IReadOnlyList<UncertaintyBudgetComponentInput>? UncertaintyComponents = null,
+    double? CoverageFactor = null,
+    GuardbandRule? GuardbandRule = null,
+    double? GuardbandMultiplier = null,
+    double? ExpandedUncertainty = null);
 
 /// <summary>采集证据评估。Status：Proven / FixedImageOnly / Missing / Insufficient / Conflicted。</summary>
 public sealed record MetrologyEvidence(
@@ -154,7 +169,28 @@ public sealed record MetrologyStatistics(
     IReadOnlyList<LinearityReferenceSummary>? LinearityReferences = null,
     string? OrderingBasis = null,
     IReadOnlyList<string>? PeriodOrder = null,
-    IReadOnlyList<MetrologyChart>? Charts = null);
+    IReadOnlyList<MetrologyChart>? Charts = null,
+    double? Cg = null,
+    double? Cgk = null,
+    double? Cp = null,
+    double? Cpk = null,
+    double? Cpu = null,
+    double? Cpl = null,
+    double? CombinedUncertainty = null,
+    double? EffectiveDegreesOfFreedom = null,
+    double? TypeAVariancePercent = null,
+    double? TypeBVariancePercent = null,
+    IReadOnlyList<UncertaintyBudgetComponentResult>? UncertaintyComponents = null,
+    double? AcceptanceLower = null,
+    double? AcceptanceUpper = null,
+    double? RejectionLower = null,
+    double? RejectionUpper = null,
+    double? GuardbandWidth = null,
+    double? Tur = null,
+    string? GuardbandVerdict = null,
+    int? ConformantCount = null,
+    int? ReviewCount = null,
+    int? NonConformantCount = null);
 
 /// <summary>图表数据点。X 为数值轴（柱状图/直方图用序号或区间中心），Label 为分类/时间标签。</summary>
 public sealed record MetrologyChartPoint(

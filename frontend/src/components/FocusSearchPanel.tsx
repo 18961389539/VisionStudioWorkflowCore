@@ -30,7 +30,7 @@ export function FocusSearchPanel({
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
 
   return (
-    <div data-testid="focus-search-panel" style={{ padding: 10, border: '1px solid var(--vs-border, #d9d9d9)', borderRadius: 6 }}>
+    <div data-testid="focus-search-panel" style={{ padding: 10, border: '1px solid var(--vs-border-panel)', borderRadius: 6 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <strong>{text('最佳焦点搜索', 'Best Focus Search')}</strong>
         <Space size={4}>

@@ -63,19 +63,26 @@ public sealed partial class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             memoryBefore = ExecutionDiagnostics.SampleWorkingSet();
             hostTimestamp = DateTimeOffset.UtcNow;
             // A02：节点执行前重入所有权环境——真实派发（写设备/机器人指令/相机触发）据此校验租约代次。
-            using var ownership = DeviceCommandOwnership.Enter(data.Ownership);
+            // Shadow Mode（ForbidSideEffects=true）强制剥夺设备写入租约并拦截一切外部设备写节点。
+            using var ownership = DeviceCommandOwnership.Enter(data.ForbidSideEffects ? null : data.Ownership);
+            if (data.ForbidSideEffects && IsShadowForbiddenNode(node.Type))
+                throw new InvalidOperationException(
+                    $"Shadow Mode 禁止执行外部设备写入或控制节点 '{node.Id}' ({node.Type})。");
             if (data.ShouldBlockConditionalSideEffect(node))
                 throw new InvalidOperationException(
                     $"Debug run would execute conditional branch node '{node.Id}' ({node.Type}) with external side effects. " +
                     "Approve with AllowSideEffects=true, or enable DryRunSideEffects / __dryRun to mock side effects.");
-            var dryRun = data.IsDryRunNode(node) && data.RequiresSideEffectApproval(node);
+            var dryRun = !data.ForbidSideEffects && data.IsDryRunNode(node) && data.RequiresSideEffectApproval(node);
             inputs = dispatcher.ResolveInputs(data, node);
+            var injectedFrameFactory = data.InjectedShadowFrame is { } injectedFrame
+                ? (Func<IVisionImage>)(() => injectedFrame.AcquireVisionImage())
+                : null;
             NodeExecutorResult result;
             using (captureCaliperDiagnostic ? CaliperCircleDiagnosticCapture.Begin(diagnostic => caliperDiagnostic = diagnostic) : null)
             using (captureCaliperEdgeDiagnostic ? CaliperEdgeDiagnosticCapture.Begin(diagnostic => caliperEdgeDiagnostic = diagnostic) : null)
                 result = await dispatcher.ExecuteAsync(node, inputs, data.WorkflowScope, cancellationToken, data.RunId, data.ModelAssets,
                     data.Definition.Id, data.DebugMode != DebugRunMode.Full, enclosingLoopId, loopIteration, loopTotal, loopElapsedMs, dryRun,
-                    data.Realtime?.DefaultNodeTimeoutMs ?? 0);
+                    data.Realtime?.DefaultNodeTimeoutMs ?? 0, injectedFrameFactory: injectedFrameFactory);
             if (FlowSemantics.IsTry(node.Type))
                 result = await ExecuteTryBodyAsync(data, node, result, cancellationToken,
                     enclosingLoopId, loopIteration, loopTotal, loopElapsedMs);
@@ -214,6 +221,15 @@ public sealed partial class VisionNodeRuntime(VisionNodeDispatcher dispatcher)
             if (ReferenceEquals(effectiveException, ex)) throw;
             throw effectiveException;
         }
+    }
+
+    private static bool IsShadowForbiddenNode(string? nodeType)
+    {
+        var type = (nodeType ?? string.Empty).Trim().ToLowerInvariant();
+        if (type.StartsWith("device.", StringComparison.Ordinal)) return true;
+        if (type.StartsWith("plc.", StringComparison.Ordinal)) return true;
+        if (type.StartsWith("robot.", StringComparison.Ordinal)) return true;
+        return type is "camera.trigger" or "camera.setexposure" or "camera.setgain" or "io.write";
     }
 
     private static string ForEachFailureText(string loopId, int index, int? sourceIndex, string nodeId, Exception exception)

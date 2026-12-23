@@ -73,6 +73,34 @@ public sealed partial class AuditEventStore
         await EnqueueAsync(entry, ct);
     }
 
+    public Task RecordSystemEventAsync(
+        string action,
+        string resource,
+        string? target,
+        string actor,
+        string? correlationId = null,
+        CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var atText = now.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        var entry = new AuditChainEntry(
+            0,
+            atText,
+            null,
+            NormalizeNullable(actor) ?? "system",
+            "System",
+            action,
+            resource,
+            "SYSTEM",
+            "/internal/production/ng-streak",
+            200,
+            true,
+            NormalizeNullable(target),
+            NormalizeNullable(correlationId),
+            null);
+        return EnqueueAsync(entry, ct);
+    }
+
     private async Task PersistBatchAsync(IReadOnlyList<PendingAudit> batch, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);

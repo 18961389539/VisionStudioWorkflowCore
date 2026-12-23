@@ -22,6 +22,7 @@ import AiManualOptimizationSection from './AiManualOptimizationSection';
 import AiNodeDiagnosisGenericPanel from './AiNodeDiagnosisGenericPanel';
 import AiOptimizationReportCard from './AiOptimizationReportCard';
 import AiSuggestionUndoModal from './AiSuggestionUndoModal';
+import AiSolutionProposalTab from './AiSolutionProposalTab';
 import AiWorkflowDraftTab from './AiWorkflowDraftTab';
 import { useAiSuggestionUndo } from './useAiSuggestionUndo';
 import {
@@ -662,6 +663,14 @@ export default function AiAssistantPanel({
               </Col>
             </Row>}
         </>
+      },
+      {
+        key: 'solution', label: text('AI 自动生成方案', 'AI Solution Pipeline'),
+        children: <AiSolutionProposalTab
+          text={text}
+          datasets={datasets}
+          prepareWorkflowChange={prepareWorkflowChange}
+          onApplied={onApplied} />
       },
       {
         key: 'workflow', label: text('自然语言生成流程', 'Natural-language workflow'),

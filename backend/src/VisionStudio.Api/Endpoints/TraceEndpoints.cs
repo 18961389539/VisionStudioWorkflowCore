@@ -70,8 +70,24 @@ public static class TraceEndpoints
             .Produces<FailureSignatureAnalysis>();
 
         app.MapPut("/api/traces/{runId}/disposition", async (
-            string runId, UpdateDispositionRequest request, HttpContext context, TraceabilityStore traces, CancellationToken ct) =>
-            Results.Ok(await traces.UpdateDispositionAsync(runId, request, ct, context.User.Identity?.Name)))
+            string runId,
+            UpdateDispositionRequest request,
+            HttpContext context,
+            TraceabilityStore traces,
+            VisionStudio.Api.Operations.FailureAnalysisCenterService failureAnalysis,
+            CancellationToken ct) =>
+        {
+            var existing = await traces.GetAsync(runId, ct);
+            var previousDisposition = existing?.Disposition ?? "UNKNOWN";
+            var updated = await traces.UpdateDispositionAsync(runId, request, ct, context.User.Identity?.Name);
+            if ((string.Equals(previousDisposition, "NG", StringComparison.OrdinalIgnoreCase) && string.Equals(updated.Disposition, "OK", StringComparison.OrdinalIgnoreCase))
+                || (string.Equals(previousDisposition, "OK", StringComparison.OrdinalIgnoreCase) && string.Equals(updated.Disposition, "NG", StringComparison.OrdinalIgnoreCase)))
+            {
+                // 判定修正已成功落库；失败分析是旁路增强，不能推翻主写结果。
+                try { await failureAnalysis.AnalyzeTraceAsync(runId, previousDisposition, updated.Disposition, ct); } catch { /* best-effort: 主写成功，旁路分析失败不回滚 */ }
+            }
+            return Results.Ok(updated);
+        })
             .RequireOperator("trace.disposition.update", "trace")
             .Produces<RunTraceRecord>();
 

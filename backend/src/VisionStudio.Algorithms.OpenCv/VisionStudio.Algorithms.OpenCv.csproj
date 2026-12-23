@@ -3,6 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Description>OpenCV 传统视觉算法包：几何拟合、形态学、预处理、标定分析与匹配</Description>
   </PropertyGroup>
   <ItemGroup>

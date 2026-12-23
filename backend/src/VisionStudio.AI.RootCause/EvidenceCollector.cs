@@ -6,7 +6,9 @@ public static class EvidenceCollector
     public static IReadOnlyList<RootCauseEvidenceItem> Collect(
         IReadOnlyList<RootCauseObservationSample> anomaly,
         ImageQualityTrendSummary trends,
-        RecipeAndCalibrationAnalysis changes)
+        RecipeAndCalibrationAnalysis changes,
+        IReadOnlyList<ReplayVerificationResult>? replayVerifications = null,
+        IReadOnlyList<RootCauseConfirmation>? confirmations = null)
     {
         var items = new List<RootCauseEvidenceItem>();
         var representativeRun = anomaly.FirstOrDefault(s => s.IsNg) ?? anomaly.FirstOrDefault();
@@ -21,6 +23,9 @@ public static class EvidenceCollector
         foreach (var e in changes.ExposureChanges)
             items.Add(new RootCauseEvidenceItem(e.EventId, "Exposure", e.Summary, e.TargetType ?? "Camera", e.TargetId, e.LinkUrl ?? traceLink, e.Timestamp));
 
+        foreach (var e in changes.GainChanges)
+            items.Add(new RootCauseEvidenceItem(e.EventId, "Gain", e.Summary, e.TargetType ?? "Camera", e.TargetId, e.LinkUrl ?? traceLink, e.Timestamp));
+
         if (trends.Exposure is { ChangedSignificantly: true } exp)
         {
             items.Add(new RootCauseEvidenceItem(
@@ -28,6 +33,15 @@ public static class EvidenceCollector
                 $"相机曝光均值变化 {exp.RelativeDeltaPercent:+0.#;-0.#;0}%（{exp.BaselineMean:0.#} → {exp.AnomalyMean:0.#} us）",
                 "RunTrace", representativeRun?.RunId, traceLink, representativeRun?.Timestamp,
                 exp.RelativeDeltaPercent, exp.MetricName, exp.BaselineMean, exp.AnomalyMean));
+        }
+
+        if (trends.Gain is { ChangedSignificantly: true } gain)
+        {
+            items.Add(new RootCauseEvidenceItem(
+                "ev-gain-trend", "Gain",
+                $"相机增益均值变化 {gain.RelativeDeltaPercent:+0.#;-0.#;0}%（{gain.BaselineMean:0.##} → {gain.AnomalyMean:0.##}）",
+                "RunTrace", representativeRun?.RunId, traceLink, representativeRun?.Timestamp,
+                gain.RelativeDeltaPercent, gain.MetricName, gain.BaselineMean, gain.AnomalyMean));
         }
 
         if (trends.MeanBrightness is { ChangedSignificantly: true } bright)
@@ -112,6 +126,42 @@ public static class EvidenceCollector
                 $"ev-defect-{pair.Key}", "DefectSurge",
                 $"缺陷 '{pair.Key}' 比例由 {pair.Value.BaselineRate:P1} 升至 {pair.Value.AnomalyRate:P1}",
                 "RunTrace", representativeRun?.RunId, traceLink, representativeRun?.Timestamp));
+        }
+
+        if (replayVerifications is not null)
+        {
+            foreach (var rv in replayVerifications)
+            {
+                var summary = string.IsNullOrWhiteSpace(rv.Summary)
+                    ? $"使用 {rv.TargetBaselineVersion ?? "基线参数"} 回放 {rv.ReplayedSampleCount} 帧异常图像：NG 率 {rv.OriginalNgRate:P1} → {rv.ReplayedNgRate:P1}（{(rv.Improved ? "结果明显改善" : "未见明显改善")}）"
+                    : rv.Summary!;
+                items.Add(new RootCauseEvidenceItem(
+                    $"ev-replay-{rv.SuspectId}",
+                    $"Replay:{rv.SuspectId}",
+                    summary,
+                    "ReplayVerification",
+                    rv.SuspectId,
+                    traceLink,
+                    rv.VerifiedAt));
+            }
+        }
+
+        if (confirmations is not null)
+        {
+            foreach (var c in confirmations)
+            {
+                var methodText = c.Method == RootCauseConfirmationMethod.ControlledReVerification ? "受控复验" : "工程师确认";
+                var who = string.IsNullOrWhiteSpace(c.ConfirmedBy) ? "" : $"（确认人：{c.ConfirmedBy}）";
+                var notes = string.IsNullOrWhiteSpace(c.Notes) ? "" : $"：{c.Notes}";
+                items.Add(new RootCauseEvidenceItem(
+                    $"ev-confirm-{c.SuspectId}",
+                    $"Confirmation:{c.SuspectId}",
+                    $"已通过{methodText}{who}{notes}",
+                    "Confirmation",
+                    c.SuspectId,
+                    null,
+                    c.ConfirmedAt));
+            }
         }
 
         return items;

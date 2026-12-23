@@ -85,7 +85,19 @@ public sealed class UncertaintyPropagationNode : IVisionNodeExecutor
         var enableTolerance = node.GetBool("enableTolerance", false);
         var lowerSpec = node.GetDouble("lowerSpec", 0);
         var upperSpec = node.GetDouble("upperSpec", 0);
+        var guardbandRuleStr = node.GetString("guardbandRule", "iso14253_1").Trim().ToLowerInvariant();
+        var guardbandRule = guardbandRuleStr switch
+        {
+            "iso14253_1" or "iso14253-1" => Measurements.GuardbandRule.Iso14253_1,
+            "asmeb89_7_3_1" or "asme" => Measurements.GuardbandRule.AsmeB89_7_3_1,
+            "ilac_g8" or "ilacg8" => Measurements.GuardbandRule.IlacG8,
+            "simple" or "simpleacceptance" => Measurements.GuardbandRule.SimpleAcceptance,
+            "custom" or "custommultiplier" => Measurements.GuardbandRule.CustomMultiplier,
+            _ => throw new InvalidOperationException($"measure.uncertaintyPropagation unsupported guardbandRule '{guardbandRuleStr}'.")
+        };
+        var guardbandMultiplier = node.GetDouble("guardbandMultiplier", 1.0);
 
+        Measurements.GuardbandResult? guardband = null;
         string decision;
         if (res.MissingSource || res.EstimateOnly)
         {
@@ -99,13 +111,35 @@ public sealed class UncertaintyPropagationNode : IVisionNodeExecutor
         {
             if (!double.IsFinite(lowerSpec) || !double.IsFinite(upperSpec) || lowerSpec > upperSpec)
                 throw new InvalidOperationException("measure.uncertaintyPropagation requires finite lowerSpec <= upperSpec.");
+            if (!double.IsFinite(guardbandMultiplier) || guardbandMultiplier < 0)
+                throw new InvalidOperationException("measure.uncertaintyPropagation requires finite guardbandMultiplier >= 0.");
 
-            if (res.LowerBound >= lowerSpec && res.UpperBound <= upperSpec)
-                decision = "OK";
-            else if (res.UpperBound < lowerSpec || res.LowerBound > upperSpec)
-                decision = "NG";
+            if (upperSpec > lowerSpec)
+            {
+                guardband = Measurements.MeasurementSystemAnalysis.EvaluateGuardband(
+                    lowerSpec,
+                    upperSpec,
+                    res.ExpandedUncertainty,
+                    res.Value,
+                    guardbandRule,
+                    guardbandMultiplier);
+
+                decision = guardband.Verdict switch
+                {
+                    "Conformant" => "OK",
+                    "NonConformant" => "NG",
+                    _ => "REVIEW"
+                };
+            }
             else
-                decision = "REVIEW";
+            {
+                if (res.LowerBound >= lowerSpec && res.UpperBound <= upperSpec)
+                    decision = "OK";
+                else if (res.UpperBound < lowerSpec || res.LowerBound > upperSpec)
+                    decision = "NG";
+                else
+                    decision = "REVIEW";
+            }
         }
 
         var contributionsJson = JsonSerializer.Serialize(new
@@ -132,6 +166,10 @@ public sealed class UncertaintyPropagationNode : IVisionNodeExecutor
             ("unit", res.Unit),
             ("method", res.Method),
             ("decision", decision),
+            ("guardbandRule", guardbandRuleStr),
+            ("acceptanceLower", guardband?.AcceptanceLower),
+            ("acceptanceUpper", guardband?.AcceptanceUpper),
+            ("tur", guardband?.Tur),
             ("missingSource", res.MissingSource),
             ("estimateOnly", res.EstimateOnly));
 
@@ -147,6 +185,14 @@ public sealed class UncertaintyPropagationNode : IVisionNodeExecutor
             ["decision"] = VisionValue.String(decision),
             ["diagnostics"] = VisionValue.String(diagnostics)
         };
+        if (guardband is not null)
+        {
+            outputs["acceptanceLower"] = VisionValue.Double(guardband.AcceptanceLower);
+            outputs["acceptanceUpper"] = VisionValue.Double(guardband.AcceptanceUpper);
+            outputs["guardbandWidth"] = VisionValue.Double(guardband.GuardbandWidth);
+            if (double.IsFinite(guardband.Tur))
+                outputs["tur"] = VisionValue.Double(guardband.Tur);
+        }
 
         var summary = new Dictionary<string, object?>
         {

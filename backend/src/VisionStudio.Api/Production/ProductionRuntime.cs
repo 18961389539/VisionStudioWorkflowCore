@@ -34,6 +34,8 @@ internal sealed partial class ProductionStationRuntime
     private readonly RuntimeWorkloadGate _workloads;
     private readonly SemaphoreSlim? _executionSlotGate;
     private readonly RealtimeResourcePolicy _hostRealtime;
+    private readonly VisionStudio.Api.Shadow.ShadowRunService? _shadowRunService;
+    private readonly VisionStudio.Api.Security.AuditEventStore? _audit;
     private readonly Action<ProductionStationResultSnapshot>? _onCycleCompleted;
     private readonly ProductionTriggerQueue? _triggerQueue;
     private SemaphoreSlim _triggerSignal = new(0);
@@ -115,6 +117,8 @@ internal sealed partial class ProductionStationRuntime
         _workloads = shared.Workloads;
         _executionSlotGate = shared.ExecutionSlotGate;
         _hostRealtime = shared.HostRealtime;
+        _shadowRunService = shared.ShadowRunService;
+        _audit = shared.Audit;
         _onCycleCompleted = shared.OnCycleCompleted;
         _triggerQueue = triggerQueue;
         if (safetyStore is not null) _safetyLedgers?.Register(_stationId, safetyStore);
@@ -364,6 +368,32 @@ internal sealed partial class ProductionStationRuntime
 
     public IReadOnlyList<ProductionTriggerEvent> ListTriggers()
         => _triggerQueue?.List() ?? [];
+
+    public async Task<ProductionRuntimeStatus> ResetConsecutiveNgAsync(string actor, string? reason, CancellationToken ct)
+    {
+        ProductionStreakUpdate update;
+        long previousNg;
+        lock (_stateSync)
+        {
+            previousNg = _streak.ConsecutiveNg;
+            update = _streak.ManualResetNgStreak(actor, reason, DateTimeOffset.UtcNow);
+        }
+
+        if (update.NgWarningCleared)
+            await _alarms.RecoverAsync("PROD-CONSECUTIVE-NG", _alarmSource, ct);
+        await _alarms.RecoverAsync("PROD-CONSECUTIVE-NG-STOP", _alarmSource, ct);
+
+        if (_audit is not null)
+        {
+            await _audit.RecordSystemEventAsync(
+                "production.ng-streak.manual-reset",
+                "production",
+                $"{_stationId}:prev={previousNg}:reason={reason ?? "none"}",
+                actor,
+                ct: ct);
+        }
+        return Status;
+    }
 
     public async Task DeleteConfigAsync(CancellationToken ct)
     {

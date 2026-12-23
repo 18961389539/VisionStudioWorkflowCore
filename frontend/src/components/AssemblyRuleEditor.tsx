@@ -209,7 +209,7 @@ export function AssemblyRuleEditor({
   const unitMismatch = ref.ids.length > 0 && parsedRuleSet.unit.toLowerCase() !== ref.unit.toLowerCase();
 
   return (
-    <div data-testid="assembly-rule-editor" style={{ padding: '8px 10px', border: '1px solid var(--vs-border, #d9d9d9)', borderRadius: 6, marginBottom: 8 }}>
+    <div data-testid="assembly-rule-editor" style={{ padding: '8px 10px', border: '1px solid var(--vs-border-panel)', borderRadius: 6, marginBottom: 8 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
         <strong>{text('装配规则编辑器', 'Assembly Rule Editor')}</strong>
         <Space size={4}>

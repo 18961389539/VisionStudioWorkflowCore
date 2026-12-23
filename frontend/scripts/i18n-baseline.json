@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-11",
-  "messageKeys": 682,
-  "inlineBilingual": 3307,
-  "hardcoded": 1449,
+  "generatedAt": "2026-12-23",
+  "messageKeys": 732,
+  "inlineBilingual": 5053,
+  "hardcoded": 1358,
   "files": [
     {
       "file": "src/components/CaliperEdgeDiagnosticsPanel.tsx",
@@ -20,11 +20,6 @@
       "inlineBilingual": 0
     },
     {
-      "file": "src/components/DiagnosticsPanel.tsx",
-      "hardcoded": 42,
-      "inlineBilingual": 0
-    },
-    {
       "file": "src/components/ReplayDebuggerPanel.tsx",
       "hardcoded": 41,
       "inlineBilingual": 0
@@ -35,13 +30,13 @@
       "inlineBilingual": 0
     },
     {
-      "file": "src/components/StationSetupWizard.tsx",
-      "hardcoded": 38,
-      "inlineBilingual": 0
+      "file": "src/components/DiagnosticsPanel.tsx",
+      "hardcoded": 40,
+      "inlineBilingual": 15
     },
     {
-      "file": "src/hooks/useEditorGraphOperations.ts",
-      "hardcoded": 37,
+      "file": "src/components/StationSetupWizard.tsx",
+      "hardcoded": 38,
       "inlineBilingual": 0
     },
     {
@@ -57,12 +52,7 @@
     {
       "file": "src/components/ImageViewerToolbar.tsx",
       "hardcoded": 31,
-      "inlineBilingual": 7
-    },
-    {
-      "file": "src/components/StoragePanel.tsx",
-      "hardcoded": 31,
-      "inlineBilingual": 0
+      "inlineBilingual": 10
     },
     {
       "file": "src/components/MatchingAutoTuneReport.tsx",
@@ -117,12 +107,12 @@
     {
       "file": "src/components/WorkflowImagePreview.tsx",
       "hardcoded": 23,
-      "inlineBilingual": 0
+      "inlineBilingual": 4
     },
     {
       "file": "src/editor/EditorShell.tsx",
       "hardcoded": 23,
-      "inlineBilingual": 24
+      "inlineBilingual": 11
     },
     {
       "file": "src/components/TemplateAssetPicker.tsx",
@@ -132,11 +122,6 @@
     {
       "file": "src/i18n/catalog.ts",
       "hardcoded": 21,
-      "inlineBilingual": 0
-    },
-    {
-      "file": "src/components/EditorPanels.tsx",
-      "hardcoded": 20,
       "inlineBilingual": 0
     },
     {
@@ -157,7 +142,7 @@
     {
       "file": "src/components/VisionNode.tsx",
       "hardcoded": 19,
-      "inlineBilingual": 0
+      "inlineBilingual": 1
     },
     {
       "file": "src/domain/stationConfigDraft.ts",
@@ -207,7 +192,7 @@
     {
       "file": "src/components/FrameTreePanel.tsx",
       "hardcoded": 15,
-      "inlineBilingual": 0
+      "inlineBilingual": 1
     },
     {
       "file": "src/domain/metrologyObjects.ts",
@@ -227,7 +212,7 @@
     {
       "file": "src/components/useNodeConfigurationDialogModel.ts",
       "hardcoded": 13,
-      "inlineBilingual": 0
+      "inlineBilingual": 11
     },
     {
       "file": "src/components/WorkflowPickerModal.tsx",
@@ -257,7 +242,7 @@
     {
       "file": "src/editor/ProductionShell.tsx",
       "hardcoded": 10,
-      "inlineBilingual": 0
+      "inlineBilingual": 1
     },
     {
       "file": "src/hooks/useEditorWorkflowDocument.ts",
@@ -337,7 +322,7 @@
     {
       "file": "src/components/CanvasEditingToolbar.tsx",
       "hardcoded": 6,
-      "inlineBilingual": 22
+      "inlineBilingual": 31
     },
     {
       "file": "src/components/InstanceSegmentationPackagePicker.tsx",
@@ -442,7 +427,7 @@
     {
       "file": "src/components/EditorCanvasArea.tsx",
       "hardcoded": 2,
-      "inlineBilingual": 17
+      "inlineBilingual": 22
     },
     {
       "file": "src/components/NodeDescription.tsx",
@@ -485,11 +470,6 @@
       "inlineBilingual": 0
     },
     {
-      "file": "src/App.tsx",
-      "hardcoded": 1,
-      "inlineBilingual": 0
-    },
-    {
       "file": "src/components/cameraPanelShared.ts",
       "hardcoded": 1,
       "inlineBilingual": 0
@@ -497,7 +477,7 @@
     {
       "file": "src/components/EditorHeader.tsx",
       "hardcoded": 1,
-      "inlineBilingual": 30
+      "inlineBilingual": 35
     },
     {
       "file": "src/components/handEyeWizardShared.ts",
@@ -540,29 +520,94 @@
       "inlineBilingual": 0
     },
     {
+      "file": "src/App.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 5
+    },
+    {
+      "file": "src/components/AcceptanceReportPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 34
+    },
+    {
+      "file": "src/components/AiAssistantPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 120
+    },
+    {
+      "file": "src/components/AiManualOptimizationSection.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 23
+    },
+    {
+      "file": "src/components/AiNodeDiagnosisGenericPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 25
+    },
+    {
+      "file": "src/components/AiOptimizationReportCard.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 28
+    },
+    {
+      "file": "src/components/AiSolutionProposalTab.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 56
+    },
+    {
+      "file": "src/components/AiSuggestionUndoModal.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 24
+    },
+    {
+      "file": "src/components/AiWorkflowDraftTab.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 17
+    },
+    {
+      "file": "src/components/AssemblyRuleEditor.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 15
+    },
+    {
+      "file": "src/components/BatchReplaceDialog.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 9
+    },
+    {
       "file": "src/components/CalibrationHandEye3DWizard.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 118
+      "inlineBilingual": 126
+    },
+    {
+      "file": "src/components/CalibrationHandEyePanels.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 74
     },
     {
       "file": "src/components/CalibrationHandEyeWizard.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 109
+      "inlineBilingual": 114
     },
     {
       "file": "src/components/CalibrationIntrinsicsWizard.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 135
+      "inlineBilingual": 137
     },
     {
       "file": "src/components/CalibrationPanel.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 59
+      "inlineBilingual": 86
     },
     {
       "file": "src/components/CameraDiagnosticsTab.tsx",
       "hardcoded": 0,
       "inlineBilingual": 81
+    },
+    {
+      "file": "src/components/CameraIntrinsicsInsightsPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 87
     },
     {
       "file": "src/components/CameraMediaTab.tsx",
@@ -610,6 +655,41 @@
       "inlineBilingual": 71
     },
     {
+      "file": "src/components/DualCameraExtrinsicsWizard.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 76
+    },
+    {
+      "file": "src/components/EditorPanels.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 24
+    },
+    {
+      "file": "src/components/FailureAnalysisCenter.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 42
+    },
+    {
+      "file": "src/components/FocusSearchPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 10
+    },
+    {
+      "file": "src/components/GridRectificationPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 24
+    },
+    {
+      "file": "src/components/HandEye3DInsightPanels.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 40
+    },
+    {
+      "file": "src/components/ImageDebugWindow.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 7
+    },
+    {
       "file": "src/components/InvestigationPanel.tsx",
       "hardcoded": 0,
       "inlineBilingual": 49
@@ -625,24 +705,39 @@
       "inlineBilingual": 80
     },
     {
+      "file": "src/components/MetrologyModelPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 15
+    },
+    {
       "file": "src/components/ModelAssetPanel.tsx",
       "hardcoded": 0,
       "inlineBilingual": 66
     },
     {
+      "file": "src/components/MorphologyPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 18
+    },
+    {
       "file": "src/components/NodeConfigurationDialog.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 36
+      "inlineBilingual": 43
     },
     {
       "file": "src/components/NodeConfigurationDialogView.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 181
+      "inlineBilingual": 213
     },
     {
       "file": "src/components/NodeExecutionResult.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 133
+      "inlineBilingual": 150
+    },
+    {
+      "file": "src/components/NodeGuideView.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 1
     },
     {
       "file": "src/components/NodeUsageHints.tsx",
@@ -670,6 +765,11 @@
       "inlineBilingual": 15
     },
     {
+      "file": "src/components/OpticalTuningWorkspace.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 57
+    },
+    {
       "file": "src/components/ParameterReuseDialog.tsx",
       "hardcoded": 0,
       "inlineBilingual": 11
@@ -677,7 +777,12 @@
     {
       "file": "src/components/ParameterTuningPanel.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 61
+      "inlineBilingual": 74
+    },
+    {
+      "file": "src/components/PlanarCalibrationPreview.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 7
     },
     {
       "file": "src/components/PluginPackagePanel.tsx",
@@ -695,6 +800,11 @@
       "inlineBilingual": 11
     },
     {
+      "file": "src/components/ProductionHealthPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 26
+    },
+    {
       "file": "src/components/ProductionRecipeRollouts.tsx",
       "hardcoded": 0,
       "inlineBilingual": 51
@@ -707,7 +817,7 @@
     {
       "file": "src/components/PropertyPanel.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 68
+      "inlineBilingual": 75
     },
     {
       "file": "src/components/PublicationReadiness.tsx",
@@ -718,6 +828,11 @@
       "file": "src/components/RobotPanel.tsx",
       "hardcoded": 0,
       "inlineBilingual": 64
+    },
+    {
+      "file": "src/components/RoiSuggestionPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 8
     },
     {
       "file": "src/components/RunComparisonSummary.tsx",
@@ -737,7 +852,12 @@
     {
       "file": "src/components/SecurityAdminPanel.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 107
+      "inlineBilingual": 111
+    },
+    {
+      "file": "src/components/StoragePanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 45
     },
     {
       "file": "src/components/SwitchCaseEditor.tsx",
@@ -747,7 +867,27 @@
     {
       "file": "src/components/Toolbox.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 42
+      "inlineBilingual": 65
+    },
+    {
+      "file": "src/components/UpgradePreflightModal.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 74
+    },
+    {
+      "file": "src/components/useAiSuggestionUndo.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 16
+    },
+    {
+      "file": "src/components/useValidRegionOverlay.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 2
+    },
+    {
+      "file": "src/components/ValidationCurvePanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 13
     },
     {
       "file": "src/components/WorkflowChangeSummaryView.tsx",
@@ -755,9 +895,29 @@
       "inlineBilingual": 10
     },
     {
+      "file": "src/components/WorkflowModeBanner.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 6
+    },
+    {
       "file": "src/components/WorkflowModulePanel.tsx",
       "hardcoded": 0,
       "inlineBilingual": 47
+    },
+    {
+      "file": "src/components/WorkflowPerformancePanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 31
+    },
+    {
+      "file": "src/components/WorkflowVersionDiffPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 18
+    },
+    {
+      "file": "src/components/WorldPlanePanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 14
     },
     {
       "file": "src/domain/alarmGuidance.ts",
@@ -770,29 +930,119 @@
       "inlineBilingual": 31
     },
     {
+      "file": "src/domain/metrologyModel.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 11
+    },
+    {
+      "file": "src/domain/productionHealth.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 24
+    },
+    {
       "file": "src/domain/scriptSignature.ts",
       "hardcoded": 0,
       "inlineBilingual": 47
     },
     {
+      "file": "src/domain/validationCurves.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 10
+    },
+    {
+      "file": "src/domain/workflowDiffView.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 1
+    },
+    {
+      "file": "src/domain/workflowMode.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 12
+    },
+    {
+      "file": "src/domain/workflowPerformanceView.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 1
+    },
+    {
       "file": "src/editor/appEditorMenus.tsx",
       "hardcoded": 0,
-      "inlineBilingual": 93
+      "inlineBilingual": 106
     },
     {
       "file": "src/editor/nodeConfigurationState.ts",
       "hardcoded": 0,
-      "inlineBilingual": 48
+      "inlineBilingual": 49
     },
     {
       "file": "src/editor/toolboxModel.ts",
       "hardcoded": 0,
-      "inlineBilingual": 50
+      "inlineBilingual": 60
+    },
+    {
+      "file": "src/hooks/useEditorGraphOperations.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 39
+    },
+    {
+      "file": "src/hooks/useEditorShellActions.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 13
     },
     {
       "file": "src/hooks/useRunController.ts",
       "hardcoded": 0,
       "inlineBilingual": 54
+    },
+    {
+      "file": "src/pages/metrology/MetrologyPage.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 95
+    },
+    {
+      "file": "src/pages/production/AlarmPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 14
+    },
+    {
+      "file": "src/pages/production/DeviceStatusPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 11
+    },
+    {
+      "file": "src/pages/production/InspectionImagePanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 14
+    },
+    {
+      "file": "src/pages/production/InspectionResultPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 7
+    },
+    {
+      "file": "src/pages/production/MeasurementResultPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 66
+    },
+    {
+      "file": "src/pages/production/ProductionPage.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 60
+    },
+    {
+      "file": "src/pages/production/ProductionStatisticsPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 22
+    },
+    {
+      "file": "src/pages/production/RecipeSwitchPanel.tsx",
+      "hardcoded": 0,
+      "inlineBilingual": 40
+    },
+    {
+      "file": "src/pages/production/useProductionConsole.ts",
+      "hardcoded": 0,
+      "inlineBilingual": 4
     },
     {
       "file": "src/services/apiErrors.ts",

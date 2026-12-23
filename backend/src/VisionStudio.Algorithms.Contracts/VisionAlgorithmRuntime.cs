@@ -93,6 +93,7 @@ public static class VisionAlgorithmRuntime
         new("color.classify", "opencv"),
         new("image.denoise", "opencv"),
         new("image.stitch", "opencv"),
+        new("surface.photometricStereo", "opencv"),
         new("defect.referenceCompare", "hybrid"),
 
         // JLVision 传统算子（精确登记）

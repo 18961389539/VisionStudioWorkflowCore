@@ -574,4 +574,89 @@ public sealed class MetrologyCalculatorTests
         Assert.Contains("线性回归图", chartsXml);
         Assert.NotNull(archive.GetEntry("xl/worksheets/sheet3.xml"));
     }
+
+    [Fact]
+    public void GaugeCapability_ComputesCgCgkAndVerdict()
+    {
+        var samples = Enumerable.Range(0, 25)
+            .Select(i => new MetrologySample(i, 10.0005 + ((i % 5) - 2) * 0.0005,
+                CaptureId: $"cg-{i}", ImageHash: $"cg-h-{i}"))
+            .ToArray();
+        var request = new MetrologyStudyRequest("Cg/Cgk 量具能力", MetrologyStudyType.GaugeCapability,
+            MetrologyAcquisitionMode.LiveReacquire, samples, ReferenceValue: 10.000, Tolerance: 0.04, Unit: "mm");
+
+        var result = MetrologyCalculator.Evaluate(request);
+
+        Assert.Equal(MetrologyStudyStatus.Completed, result.Status);
+        Assert.True(result.Statistics.Cg > 1.33);
+        Assert.True(result.Statistics.Cgk > 1.33);
+        Assert.Equal("Pass", result.QualityGrade);
+        Assert.Equal("gaugeCapable", result.ReasonCode);
+    }
+
+    [Fact]
+    public void ProcessCapability_ComputesCpCpkWithLimits()
+    {
+        var samples = Enumerable.Range(0, 30)
+            .Select(i => new MetrologySample(i, 10.000 + ((i % 5) - 2) * 0.001,
+                CaptureId: $"cpk-{i}", ImageHash: $"cpk-h-{i}"))
+            .ToArray();
+        var request = new MetrologyStudyRequest("Cp/Cpk 过程能力", MetrologyStudyType.ProcessCapability,
+            MetrologyAcquisitionMode.LiveReacquire, samples, LowerLimit: 9.980, UpperLimit: 10.020, Unit: "mm");
+
+        var result = MetrologyCalculator.Evaluate(request);
+
+        Assert.Equal(MetrologyStudyStatus.Completed, result.Status);
+        Assert.True(result.Statistics.Cp > 1.33);
+        Assert.True(result.Statistics.Cpk > 1.33);
+        Assert.Equal("Pass", result.QualityGrade);
+    }
+
+    [Fact]
+    public void UncertaintyBudget_CombinesTypeAAndTypeBComponents()
+    {
+        var samples = Enumerable.Range(0, 10)
+            .Select(i => new MetrologySample(i, 10.000 + ((i % 3) - 1) * 0.001,
+                CaptureId: $"ub-{i}", ImageHash: $"ub-h-{i}"))
+            .ToArray();
+        var request = new MetrologyStudyRequest("GUM 不确定度预算", MetrologyStudyType.UncertaintyBudget,
+            MetrologyAcquisitionMode.LiveReacquire, samples, Tolerance: 0.04, Unit: "mm",
+            UncertaintyComponents:
+            [
+                new UncertaintyBudgetComponentInput("分辨力", "TypeB", UncertaintyDistribution.Rectangular, 0.0005),
+                new UncertaintyBudgetComponentInput("标准件校准", "TypeB", UncertaintyDistribution.Normal, 0.0005)
+            ]);
+
+        var result = MetrologyCalculator.Evaluate(request);
+
+        Assert.Equal(MetrologyStudyStatus.Completed, result.Status);
+        Assert.True(result.Statistics.CombinedUncertainty > 0);
+        Assert.True(result.Statistics.ExpandedUncertainty > result.Statistics.CombinedUncertainty);
+        Assert.Equal(3, result.Statistics.UncertaintyComponents!.Count);
+        Assert.Contains(result.Statistics.Charts!, c => c.Key == MetrologyCharts.UncertaintyContribution);
+    }
+
+    [Fact]
+    public void Guardband_ClassifiesConformantReviewAndNonConformant()
+    {
+        var samples = new[]
+        {
+            new MetrologySample(0, 10.000, CaptureId: "gb-0", ImageHash: "gb-h-0"),
+            new MetrologySample(1, 10.016, CaptureId: "gb-1", ImageHash: "gb-h-1"),
+        };
+        var request = new MetrologyStudyRequest("临界尺寸保护带", MetrologyStudyType.Guardband,
+            MetrologyAcquisitionMode.LiveReacquire, samples, LowerLimit: 9.980, UpperLimit: 10.020,
+            ExpandedUncertainty: 0.006, GuardbandRule: GuardbandRule.Iso14253_1, Unit: "mm");
+
+        var result = MetrologyCalculator.Evaluate(request);
+
+        Assert.Equal(MetrologyStudyStatus.Completed, result.Status);
+        Assert.Equal(9.986, result.Statistics.AcceptanceLower!.Value, 6);
+        Assert.Equal(10.014, result.Statistics.AcceptanceUpper!.Value, 6);
+        Assert.Equal(1, result.Statistics.ConformantCount);
+        Assert.Equal(1, result.Statistics.ReviewCount);
+        Assert.Equal(0, result.Statistics.NonConformantCount);
+        Assert.Equal("Uncertain", result.QualityGrade);
+        Assert.Contains(result.Statistics.Charts!, c => c.Key == MetrologyCharts.GuardbandDecision);
+    }
 }

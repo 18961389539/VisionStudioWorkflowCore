@@ -354,7 +354,9 @@ export const metrology = {
   study: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}`),
   reportMarkdown: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}/report.md`),
   reportHtml: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}/report.html`),
-  exportXlsx: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}/export.xlsx`)
+  exportXlsx: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}/export.xlsx`),
+  datasetSamples: (dataset: string, limit = 1000) =>
+    apiUrl(`metrology/datasets/${encodeURIComponent(dataset)}/samples?limit=${limit}`)
 } as const;
 
 // ── media ─────────────────────────────────────────────────────────────────────
@@ -471,6 +473,12 @@ export const ai = {
   optimizationSession: (id: string) => apiUrl(`ai/optimization/sessions/${encodeURIComponent(id)}`),
   optimizationSessionAdopt: (id: string) => apiUrl(`ai/optimization/sessions/${encodeURIComponent(id)}/adopt`),
   optimizationSessionReject: (id: string) => apiUrl(`ai/optimization/sessions/${encodeURIComponent(id)}/reject`),
+  solutionSessions: apiUrl('ai/solutions/sessions'),
+  solutionSession: (id: string) => apiUrl(`ai/solutions/sessions/${encodeURIComponent(id)}`),
+  solutionSessionShadow: (id: string) => apiUrl(`ai/solutions/sessions/${encodeURIComponent(id)}/shadow`),
+  solutionSessionApprove: (id: string) => apiUrl(`ai/solutions/sessions/${encodeURIComponent(id)}/approve`),
+  solutionSessionRollback: (id: string) => apiUrl(`ai/solutions/sessions/${encodeURIComponent(id)}/rollback`),
+  solutionSessionReject: (id: string) => apiUrl(`ai/solutions/sessions/${encodeURIComponent(id)}/reject`),
   suggestions: (take = 100) => apiUrl(`ai/suggestions?take=${take}`),
   suggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}`),
   applySuggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}/apply`),
@@ -515,3 +523,42 @@ export const upgrade = {
   report: (bundleId: string) => apiUrl(`upgrade/reports/${encodeURIComponent(bundleId)}`),
   migrateContracts: apiUrl('workflows/migrate-contracts')
 } as const;
+
+// ── lights & optical tuning ──────────────────────────────────────────────────
+export const lights = {
+  list: apiUrl('lights'),
+  byId: (id: string) => apiUrl(`lights/${encodeURIComponent(id)}`),
+  connect: (id: string) => apiUrl(`lights/${encodeURIComponent(id)}/connect`),
+  disconnect: (id: string) => apiUrl(`lights/${encodeURIComponent(id)}/disconnect`),
+  channels: (id: string) => apiUrl(`lights/${encodeURIComponent(id)}/channels`),
+  actuators: apiUrl('optical/actuators')
+} as const;
+
+export const opticalTuning = {
+  sessions: apiUrl('optical-tuning/sessions'),
+  session: (sessionId: string) => apiUrl(`optical-tuning/sessions/${encodeURIComponent(sessionId)}`),
+  evaluate: (sessionId: string) => apiUrl(`optical-tuning/sessions/${encodeURIComponent(sessionId)}/evaluate`),
+  autoOptimize: (sessionId: string) => apiUrl(`optical-tuning/sessions/${encodeURIComponent(sessionId)}/auto-optimize`),
+  confirmManual: (sessionId: string) => apiUrl(`optical-tuning/sessions/${encodeURIComponent(sessionId)}/confirm-manual`),
+  restoreBaseline: (sessionId: string) => apiUrl(`optical-tuning/sessions/${encodeURIComponent(sessionId)}/restore-baseline`)
+} as const;
+
+// ── failure-analysis-center ──────────────────────────────────────────────────
+export const failureAnalysis = {
+  list: (query?: string) => apiUrl(query ? `failure-analysis?${query}` : 'failure-analysis'),
+  byId: (analysisId: string) => apiUrl(`failure-analysis/${encodeURIComponent(analysisId)}`),
+  analyzeTrace: (runId: string) => apiUrl(`failure-analysis/analyze-trace/${encodeURIComponent(runId)}`),
+  verifyDataset: (analysisId: string) => apiUrl(`failure-analysis/${encodeURIComponent(analysisId)}/verify-dataset`),
+  promoteCandidate: (analysisId: string) => apiUrl(`failure-analysis/${encodeURIComponent(analysisId)}/promote-candidate`)
+} as const;
+
+// ── customer-acceptance-reports ──────────────────────────────────────────────
+export const acceptanceReports = {
+  list: apiUrl('acceptance-reports'),
+  generate: apiUrl('acceptance-reports/generate'),
+  byId: (reportId: string) => apiUrl(`acceptance-reports/${encodeURIComponent(reportId)}`),
+  exportExcel: (reportId: string) => apiUrl(`acceptance-reports/${encodeURIComponent(reportId)}/export/excel`),
+  exportPdf: (reportId: string) => apiUrl(`acceptance-reports/${encodeURIComponent(reportId)}/export/pdf`),
+  previewHtml: (reportId: string) => apiUrl(`acceptance-reports/${encodeURIComponent(reportId)}/preview.html`)
+} as const;
+

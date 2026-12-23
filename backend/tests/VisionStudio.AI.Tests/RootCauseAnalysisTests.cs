@@ -66,6 +66,9 @@ public sealed class RootCauseAnalysisTests
         Assert.NotNull(report.PrimarySuspect);
         Assert.Equal("光照条件变化", report.PrimarySuspect!.Title);
         Assert.Equal(RootCauseConclusionKind.CorrelatedSuspect, report.PrimarySuspect.ConclusionKind);
+        Assert.Equal(EvidenceLevel.L2_StatisticallyCorrelated, report.PrimarySuspect.EvidenceLevel);
+        Assert.InRange(report.PrimarySuspect.EvidenceScore, 1, 50);
+        Assert.NotEmpty(report.PrimarySuspect.ScoreBreakdown);
         Assert.NotEmpty(report.PrimarySuspect.SupportingEvidence);
         Assert.All(report.PrimarySuspect.SupportingEvidence, ev => Assert.StartsWith("/api/traces/", ev.LinkUrl));
         Assert.Contains("相机曝光参数未变化", report.UnchangedControls);
@@ -75,7 +78,7 @@ public sealed class RootCauseAnalysisTests
     }
 
     [Fact]
-    public void Analyze_RecipeAndCalibrationAndFrameLoss_ClassifiedAsConfirmedCause()
+    public void Analyze_RecipeAndFrameLossWithoutConfirmation_NotClassifiedAsConfirmedCause()
     {
         var t0 = new DateTimeOffset(2026, 12, 22, 10, 0, 0, TimeSpan.Zero);
         var samples = new List<RootCauseObservationSample>();
@@ -100,10 +103,131 @@ public sealed class RootCauseAnalysisTests
 
         Assert.NotNull(report.PrimarySuspect);
         Assert.Equal("配方版本变更", report.PrimarySuspect!.Title);
-        Assert.Equal(RootCauseConclusionKind.ConfirmedCause, report.PrimarySuspect.ConclusionKind);
+        Assert.Equal(RootCauseConclusionKind.CorrelatedSuspect, report.PrimarySuspect.ConclusionKind);
+        Assert.Equal(EvidenceLevel.L2_StatisticallyCorrelated, report.PrimarySuspect.EvidenceLevel);
+        Assert.DoesNotContain(report.Suspects, s => s.ConclusionKind == RootCauseConclusionKind.ConfirmedCause);
         Assert.Contains(report.PrimarySuspect.SupportingEvidence, ev => ev.LinkUrl == "/api/jobs/job-rc/versions/2");
-        Assert.Contains(report.Suspects, s => s.SuspectId == "camera-frame-loss" && s.ConclusionKind == RootCauseConclusionKind.ConfirmedCause);
+        Assert.Contains(report.Suspects, s => s.SuspectId == "camera-frame-loss" && s.EvidenceLevel == EvidenceLevel.L2_StatisticallyCorrelated);
         Assert.Contains(report.Suspects, s => s.SuspectId == "defect-type-surge" && s.ConclusionKind == RootCauseConclusionKind.CorrelatedSuspect);
         Assert.Contains(report.Suspects, s => s.SuspectId == "plc-cycle-anomaly" && s.ConclusionKind == RootCauseConclusionKind.CorrelatedSuspect);
+    }
+
+    [Fact]
+    public void Analyze_PostAnomalyTroubleshootingChange_NotMisclassifiedAsRootCause()
+    {
+        var t0 = new DateTimeOffset(2026, 12, 22, 10, 0, 0, TimeSpan.Zero);
+        var samples = new List<RootCauseObservationSample>();
+        for (var i = 0; i < 20; i++)
+        {
+            samples.Add(new RootCauseObservationSample(
+                $"b-{i}", t0.AddSeconds(i * 10), "OK",
+                CameraExposureUs: 4000, MeanBrightness: 120, JobId: "job-1", JobVersion: 1));
+        }
+        var anomalyStart = t0.AddSeconds(200);
+        for (var i = 0; i < 20; i++)
+        {
+            samples.Add(new RootCauseObservationSample(
+                $"a-{i}", anomalyStart.AddSeconds(i * 10), i % 2 == 0 ? "NG" : "OK",
+                CameraExposureUs: 4000, MeanBrightness: 90, JobId: "job-1", JobVersion: 1));
+        }
+
+        // 异常开始后 2 分钟，工程师排查时修改了配方
+        var events = new[]
+        {
+            new RootCauseTimelineEvent(
+                "ev-post-recipe",
+                anomalyStart.AddMinutes(2),
+                "RecipeChanged",
+                "排查期间调整配方参数 v1 -> v2",
+                "JobVersion",
+                "job-1:v2")
+        };
+
+        var service = new RootCauseAnalysisService();
+        var report = service.Analyze(new RootCauseAnalysisRequest("NG率升高", Samples: samples, Events: events));
+
+        Assert.DoesNotContain(report.Suspects, s => s.SuspectId == "recipe-change");
+        Assert.NotNull(report.PostAnomalyChanges);
+        Assert.Single(report.PostAnomalyChanges!);
+        Assert.Equal("ev-post-recipe", report.PostAnomalyChanges![0].EventId);
+    }
+
+    [Fact]
+    public void Analyze_CameraGainChange_DetectedWithRubricScore()
+    {
+        var t0 = new DateTimeOffset(2026, 12, 22, 11, 0, 0, TimeSpan.Zero);
+        var samples = new List<RootCauseObservationSample>();
+        for (var i = 0; i < 15; i++)
+        {
+            samples.Add(new RootCauseObservationSample(
+                $"gb-{i}", t0.AddSeconds(i * 5), "OK",
+                CameraExposureUs: 5000, CameraGain: 1.0, MeanBrightness: 110));
+        }
+        for (var i = 0; i < 15; i++)
+        {
+            samples.Add(new RootCauseObservationSample(
+                $"ga-{i}", t0.AddSeconds(75 + i * 5), i % 3 == 0 ? "NG" : "OK",
+                CameraExposureUs: 5000, CameraGain: 2.5, MeanBrightness: 145));
+        }
+
+        var service = new RootCauseAnalysisService();
+        var report = service.Analyze(new RootCauseAnalysisRequest("增益变化测试", Samples: samples));
+
+        var gainSuspect = Assert.Single(report.Suspects, s => s.SuspectId == "gain-change");
+        Assert.Equal(EvidenceLevel.L2_StatisticallyCorrelated, gainSuspect.EvidenceLevel);
+        Assert.Equal(RootCauseConclusionKind.CorrelatedSuspect, gainSuspect.ConclusionKind);
+        Assert.True(gainSuspect.EvidenceScore > 0);
+        Assert.Contains(gainSuspect.ScoreBreakdown, f => f.Name == "L1 变化检测与时序先验" && f.Points > 0);
+    }
+
+    [Fact]
+    public void ApplyReplayVerificationAndConfirm_UpgradesL3ThenL4ConfirmedCause()
+    {
+        var t0 = new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
+        var samples = new List<RootCauseObservationSample>();
+        for (var i = 0; i < 20; i++)
+        {
+            samples.Add(new RootCauseObservationSample(
+                $"rb-{i}", t0.AddSeconds(i * 5), "OK",
+                JobId: "job-9", JobVersion: 1));
+        }
+        for (var i = 0; i < 20; i++)
+        {
+            samples.Add(new RootCauseObservationSample(
+                $"ra-{i}", t0.AddSeconds(100 + i * 5), i % 4 == 0 ? "NG" : "OK",
+                JobId: "job-9", JobVersion: 2));
+        }
+
+        var service = new RootCauseAnalysisService();
+        var initial = service.Analyze(new RootCauseAnalysisRequest("配方变更验证", Samples: samples));
+        var l2Score = initial.PrimarySuspect!.EvidenceScore;
+        Assert.Equal(EvidenceLevel.L2_StatisticallyCorrelated, initial.PrimarySuspect.EvidenceLevel);
+        Assert.Equal(RootCauseConclusionKind.CorrelatedSuspect, initial.PrimarySuspect.ConclusionKind);
+
+        // L3: 使用旧配方 v1 回放异常图像，NG 率从 25% 降至 0%
+        var afterReplay = service.ApplyReplayVerification(initial.ReportId, new ReplayVerificationResult(
+            SuspectId: "recipe-change",
+            TargetBaselineVersion: "v1",
+            ReplayedSampleCount: 20,
+            OriginalNgRate: 0.25,
+            ReplayedNgRate: 0.0,
+            Improved: true));
+
+        Assert.NotNull(afterReplay);
+        Assert.Equal(EvidenceLevel.L3_ReplayVerified, afterReplay!.PrimarySuspect!.EvidenceLevel);
+        Assert.Equal(RootCauseConclusionKind.CorrelatedSuspect, afterReplay.PrimarySuspect.ConclusionKind);
+        Assert.Equal(l2Score + 25, afterReplay.PrimarySuspect.EvidenceScore);
+
+        // L4: 工程师确认后才升级为 ConfirmedCause
+        var afterConfirm = service.ConfirmSuspect(initial.ReportId, new RootCauseConfirmation(
+            SuspectId: "recipe-change",
+            Method: RootCauseConfirmationMethod.EngineerConfirmed,
+            ConfirmedBy: "eng-alice",
+            Notes: "已回滚至 v1 并复测 50 件全部 OK"));
+
+        Assert.NotNull(afterConfirm);
+        Assert.Equal(EvidenceLevel.L4_Confirmed, afterConfirm!.PrimarySuspect!.EvidenceLevel);
+        Assert.Equal(RootCauseConclusionKind.ConfirmedCause, afterConfirm.PrimarySuspect.ConclusionKind);
+        Assert.Equal(l2Score + 50, afterConfirm.PrimarySuspect.EvidenceScore);
     }
 }

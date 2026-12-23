@@ -10,6 +10,7 @@ public sealed record SignalTrendDelta(
 
 public sealed record ImageQualityTrendSummary(
     SignalTrendDelta? Exposure,
+    SignalTrendDelta? Gain,
     SignalTrendDelta? MeanBrightness,
     SignalTrendDelta? Sharpness,
     SignalTrendDelta? EdgeStrength,
@@ -21,7 +22,7 @@ public sealed record ImageQualityTrendSummary(
     int AnomalyDroppedFrames,
     IReadOnlyDictionary<string, (double BaselineRate, double AnomalyRate)> DefectRateChanges);
 
-/// <summary>对比基线期与异常期的图像质量、相机曝光、模板匹配、工件偏移、缺陷分布、PLC节拍与丢帧趋势。</summary>
+/// <summary>对比基线期与异常期的图像质量、相机曝光/增益、模板匹配、工件偏移、缺陷分布、PLC节拍与丢帧趋势。</summary>
 public static class ImageQualityTrendAnalyzer
 {
     public static ImageQualityTrendSummary Analyze(
@@ -29,6 +30,7 @@ public static class ImageQualityTrendAnalyzer
         IReadOnlyList<RootCauseObservationSample> anomaly)
     {
         var exposure = Compare("CameraExposureUs", baseline, anomaly, s => s.CameraExposureUs, minRelPercent: 3.0);
+        var gain = Compare("CameraGain", baseline, anomaly, s => s.CameraGain, minRelPercent: 5.0);
         var brightness = Compare("MeanBrightness", baseline, anomaly, s => s.MeanBrightness, minRelPercent: 8.0);
         var sharpness = Compare("Sharpness", baseline, anomaly, s => s.Sharpness, minRelPercent: 10.0);
         var edgeStrength = Compare("EdgeStrength", baseline, anomaly, s => s.EdgeStrength, minRelPercent: 10.0);
@@ -59,7 +61,7 @@ public static class ImageQualityTrendAnalyzer
         }
 
         return new ImageQualityTrendSummary(
-            exposure, brightness, sharpness, edgeStrength, circleInliers,
+            exposure, gain, brightness, sharpness, edgeStrength, circleInliers,
             templateScore, partOffset, plcCycle, baseDropped, anomDropped, defectChanges);
     }
 

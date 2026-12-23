@@ -19,6 +19,9 @@ export function useEditorPanels() {
   const [modelPackagesOpen, setModelPackagesOpen] = useState(false);
   const [modelAssetsOpen, setModelAssetsOpen] = useState(false);
   const [tuningOpen, setTuningOpen] = useState(false);
+  const [opticalTuningOpen, setOpticalTuningOpen] = useState(false);
+  const [failureAnalysisOpen, setFailureAnalysisOpen] = useState(false);
+  const [acceptanceReportOpen, setAcceptanceReportOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [modulesOpen, setModulesOpen] = useState(false);
   const [calibrationOpen, setCalibrationOpen] = useState(false);
@@ -33,12 +36,12 @@ export function useEditorPanels() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const anyOpen = pluginsOpen || camerasOpen || robotsOpen || devicesOpen || jobsOpen || tracesOpen
-    || commandOpen || validationOpen || modelPackagesOpen || modelAssetsOpen || tuningOpen || modulesOpen || aiOpen
+    || commandOpen || validationOpen || modelPackagesOpen || modelAssetsOpen || tuningOpen || opticalTuningOpen || failureAnalysisOpen || acceptanceReportOpen || modulesOpen || aiOpen
     || calibrationOpen || framesOpen || productionOpen || spcOpen || diagnosticsOpen || storageOpen || securityOpen || hardwareProvenanceOpen
     || aboutOpen || shortcutsOpen;
 
   const openers = useMemo<PanelOpeners>(() => ({
-    setCalibrationOpen, setTracesOpen, setJobsOpen, setValidationOpen, setTuningOpen, setModulesOpen, setAiOpen,
+    setCalibrationOpen, setTracesOpen, setJobsOpen, setValidationOpen, setTuningOpen, setOpticalTuningOpen, setFailureAnalysisOpen, setAcceptanceReportOpen, setModulesOpen, setAiOpen,
     setCamerasOpen, setRobotsOpen, setDevicesOpen, setProductionOpen, setSpcOpen, setDiagnosticsOpen, setStorageOpen, setSecurityOpen, setPluginsOpen,
     setModelPackagesOpen, setModelAssetsOpen, setFramesOpen, setHardwareProvenanceOpen, setShortcutsOpen, setAboutOpen
   }), []);
@@ -47,7 +50,7 @@ export function useEditorPanels() {
     pluginsOpen, setPluginsOpen, camerasOpen, setCamerasOpen, robotsOpen, setRobotsOpen, devicesOpen, setDevicesOpen,
     jobsOpen, setJobsOpen, tracesOpen, setTracesOpen, traceRunId, setTraceRunId, commandOpen, setCommandOpen,
     validationOpen, setValidationOpen, modelPackagesOpen, setModelPackagesOpen, modelAssetsOpen, setModelAssetsOpen,
-    tuningOpen, setTuningOpen, modulesOpen, setModulesOpen, calibrationOpen, setCalibrationOpen, framesOpen, setFramesOpen,
+    tuningOpen, setTuningOpen, opticalTuningOpen, setOpticalTuningOpen, failureAnalysisOpen, setFailureAnalysisOpen, acceptanceReportOpen, setAcceptanceReportOpen, modulesOpen, setModulesOpen, calibrationOpen, setCalibrationOpen, framesOpen, setFramesOpen,
     aiOpen, setAiOpen,
     productionOpen, setProductionOpen, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, hardwareProvenanceOpen, setHardwareProvenanceOpen,
     aboutOpen, setAboutOpen, shortcutsOpen, setShortcutsOpen,

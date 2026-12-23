@@ -459,6 +459,140 @@ export function isCircleDiagnosticResponse(value: unknown): value is CircleDiagn
     && Array.isArray(candidate.analysis?.recommendations);
 }
 
+export type ParsedInspectionTarget = {
+  targetId: string;
+  name: string;
+  category: string;
+  defectKeywords: string[];
+  requires3D: boolean;
+  recommendedLocalization?: string | null;
+  recommendedAlgorithms?: string[] | null;
+  priority: number;
+};
+
+export type RequirementParseResult = {
+  requirement: string;
+  targets: ParsedInspectionTarget[];
+  allowedRotationDeg: number;
+  maxCycleTimeMs?: number | null;
+  zeroEscapeRequired: boolean;
+  minAccuracy: number;
+  maxFalsePositiveRate: number;
+  reasoningSource: string;
+  notes: string[];
+};
+
+export type ImageQualityReport = {
+  analyzedCount: number;
+  averageBrightness: number;
+  averageContrast: number;
+  averageSharpness: number;
+  maxOverexposedRatio: number;
+  maxUnderexposedRatio: number;
+  qualityGrade: string;
+  issues: string[];
+  preprocessingRecommendations: string[];
+};
+
+export type AlgorithmRecommendation = {
+  targetId: string;
+  targetName: string;
+  localizationAlgorithm: string;
+  detectionAlgorithms: string[];
+  rationale: string;
+};
+
+export type FailureSampleAttribution = {
+  sampleId: string;
+  expectedDisposition: string;
+  actualDisposition: string;
+  failureKind: string;
+  suspectedCause: string;
+  suggestedAction: string;
+  durationMs?: number | null;
+  errorMessage?: string | null;
+};
+
+export type SolutionIterationRecord = {
+  iterationIndex: number;
+  planId: string;
+  candidateName: string;
+  workflow: WorkflowPayload;
+  parameterValues: Record<string, number>;
+  tuningAccuracy?: number | null;
+  holdoutAccuracy?: number | null;
+  falseNegatives: number;
+  falsePositives: number;
+  cycleTimeMs?: number | null;
+  p99CycleTimeMs?: number | null;
+  accepted: boolean;
+  failureSummary: string;
+  failureAttributions: FailureSampleAttribution[];
+  failureAnalysisSource: string;
+  timestamp: string;
+};
+
+export type SolutionParameterDiff = {
+  nodeId: string;
+  parameterName: string;
+  oldValue?: string | null;
+  newValue?: string | null;
+};
+
+export type SolutionTopologyDiff = {
+  addedNodes: string[];
+  removedNodes: string[];
+  modifiedNodes: string[];
+  addedEdges: string[];
+  removedEdges: string[];
+};
+
+export type SolutionRevisionEntry = {
+  revisionId: string;
+  action: string;
+  actor: string;
+  summary: string;
+  workflowHash: string;
+  workflowSnapshot?: WorkflowPayload | null;
+  parameterDiffs: SolutionParameterDiff[];
+  topologyDiff?: SolutionTopologyDiff | null;
+  iterationIndex?: number | null;
+  createdJobVersion?: number | null;
+  timestamp: string;
+};
+
+export type SolutionProposalSession = {
+  sessionId: string;
+  requirement: string;
+  datasetId?: string | null;
+  cameraId: string;
+  jobId?: string | null;
+  baseJobVersion?: number | null;
+  status: string;
+  currentStage: string;
+  progressPercent: number;
+  parsedRequirement?: RequirementParseResult | null;
+  imageQuality?: ImageQualityReport | null;
+  algorithmRecommendations: AlgorithmRecommendation[];
+  iterations: SolutionIterationRecord[];
+  recommendedPlanId?: string | null;
+  recommendedWorkflow?: WorkflowPayload | null;
+  revisions: SolutionRevisionEntry[];
+  shadowSessionId?: string | null;
+  shadowStationId?: string | null;
+  adoptedJobVersion?: number | null;
+  summary?: string | null;
+  error?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SolutionApprovalResult = {
+  session: SolutionProposalSession;
+  jobId?: string | null;
+  createdJobVersion?: number | null;
+};
+
 export function isWorkflowDraftResult(value: unknown): value is WorkflowDraftResult {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Partial<WorkflowDraftResult>;

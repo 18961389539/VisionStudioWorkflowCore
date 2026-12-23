@@ -544,7 +544,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     for token in ["VisionStationHandshakeSession", "DuplicateCycle", "StaleCycle", "CameraTimeout", "SoftwareRestart", "AckTimeout", "ReconnectedResync", "Restore("]:
         if token not in station_session:
             ctx.fail(f"Item 14 station handshake state machine token missing: {token}")
-    for token in ["StationHandshakeService", "HasPersistedChange", "PersistLocked", "StationHandshake:Path", "StationHandshake:HistoryCapacity", "Reconnect", "Resync"]:
+    for token in ["StationHandshakeService", "HasPersistedChange", "PersistStationLocked", "StationHandshake:Path", "StationHandshake:HistoryCapacity", "Reconnect", "Resync"]:
         if token not in station_service:
             ctx.fail(f"Item 14 station handshake persistence service token missing: {token}")
     for token in ["MapStationHandshakeEndpoints", "/api/station-handshake", "/trigger", "/frame-acquired", "/complete", "/publish", "/ack", "/read-result", "/reconnect", "/resync", "RequireAuthorization"]:

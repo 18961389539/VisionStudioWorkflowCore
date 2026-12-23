@@ -24,6 +24,9 @@ const DatasetValidationPanel = lazy(() => import('./DatasetValidationPanel'));
 const ModelPackagePanel = lazy(() => import('./ModelPackagePanel'));
 const ModelAssetPanel = lazy(() => import('./ModelAssetPanel'));
 const ParameterTuningPanel = lazy(() => import('./ParameterTuningPanel'));
+const OpticalTuningWorkspace = lazy(() => import('./OpticalTuningWorkspace'));
+const FailureAnalysisCenter = lazy(() => import('./FailureAnalysisCenter'));
+const AcceptanceReportPanel = lazy(() => import('./AcceptanceReportPanel'));
 const AiAssistantPanel = lazy(() => import('./AiAssistantPanel'));
 const WorkflowModulePanel = lazy(() => import('./WorkflowModulePanel'));
 const CalibrationPanel = lazy(() => import('./CalibrationPanel'));
@@ -73,6 +76,12 @@ export type EditorPanelsProps = {
   onOpenTrace?: (runId: string) => void;
   tuningOpen: boolean;
   setTuningOpen: (value: boolean) => void;
+  opticalTuningOpen?: boolean;
+  setOpticalTuningOpen?: (value: boolean) => void;
+  failureAnalysisOpen?: boolean;
+  setFailureAnalysisOpen?: (value: boolean) => void;
+  acceptanceReportOpen?: boolean;
+  setAcceptanceReportOpen?: (value: boolean) => void;
   aiOpen: boolean;
   setAiOpen: (value: boolean) => void;
   catalog: NodeCatalogItem[];
@@ -112,7 +121,7 @@ export default memo(function EditorPanels({
   tracesOpen, setTracesOpen, traceRunId, setTraceRunId, onSelectNode,
   modelPackagesOpen, setModelPackagesOpen, modelAssetsOpen, setModelAssetsOpen,
   validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget, onOpenValidation, onCloseValidation, onOpenTrace,
-  tuningOpen, setTuningOpen, aiOpen, setAiOpen, catalog, selectedId, messageApi,
+  tuningOpen, setTuningOpen, opticalTuningOpen, setOpticalTuningOpen, failureAnalysisOpen, setFailureAnalysisOpen, acceptanceReportOpen, setAcceptanceReportOpen, aiOpen, setAiOpen, catalog, selectedId, messageApi,
   modulesOpen, setModulesOpen, insertModule, upgradeSelectedModule,
   productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, onOpenProduction, onCloseProduction,
   spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen,
@@ -145,6 +154,9 @@ export default memo(function EditorPanels({
       <LazyPanel open={validationOpen} label={text('数据集验证', 'Dataset validation')} onClose={onCloseValidation ?? (() => setValidationOpen(false))}><DatasetValidationPanel open onClose={onCloseValidation ?? (() => setValidationOpen(false))} currentWorkflow={workflowPayload}
         initialWorkflow={validationWorkflow} autoLinkRecipe={validationRecipeTarget} onOpenTrace={onOpenTrace} /></LazyPanel>
       <LazyPanel open={tuningOpen} label={text('参数调优', 'Parameter tuning')} onClose={() => setTuningOpen(false)}><ParameterTuningPanel open onClose={() => setTuningOpen(false)} currentWorkflow={workflowPayload} catalog={catalog} initialNodeId={selectedId} prepareWorkflowChange={prepareWorkflowChange} onApplied={() => { setTuningOpen(false); messageApi.success(text('已将调优后的候选方案应用到设计器', 'Applied the tuned candidate to the designer')); }} /></LazyPanel>
+      <LazyPanel open={Boolean(opticalTuningOpen)} label={text('多光源自动调试', 'Optical tuning workspace')} onClose={() => setOpticalTuningOpen?.(false)}><OpticalTuningWorkspace open onClose={() => setOpticalTuningOpen?.(false)} /></LazyPanel>
+      <LazyPanel open={Boolean(failureAnalysisOpen)} label={text('检测失败分析中心', 'Failure analysis center')} onClose={() => setFailureAnalysisOpen?.(false)}><FailureAnalysisCenter open onClose={() => setFailureAnalysisOpen?.(false)} /></LazyPanel>
+      <LazyPanel open={Boolean(acceptanceReportOpen)} label={text('客户验收报告', 'Customer acceptance report')} onClose={() => setAcceptanceReportOpen?.(false)}><AcceptanceReportPanel open onClose={() => setAcceptanceReportOpen?.(false)} /></LazyPanel>
       <LazyPanel open={aiOpen} label={text('AI 调试助手', 'AI debug assistant')} onClose={() => setAiOpen(false)}><AiAssistantPanel open onClose={() => setAiOpen(false)} currentWorkflow={workflowPayload} catalog={catalog} initialNodeId={selectedId} prepareWorkflowChange={prepareWorkflowChange} onApplied={() => { setAiOpen(false); messageApi.success(text('AI 候选已应用到设计器，未保存也未发布', 'AI candidate applied to the designer; not saved or published')); }} /></LazyPanel>
       <LazyPanel open={modulesOpen} label={text('流程模块', 'Workflow modules')} onClose={() => setModulesOpen(false)}><WorkflowModulePanel open onClose={() => setModulesOpen(false)} currentWorkflow={workflowPayload} selectedNodeId={selectedId} selectedNodeType={selectedTypeKey} prepareWorkflowChange={prepareWorkflowChange} onInsertModule={insertModule} onUpgradeSelected={upgradeSelectedModule} /></LazyPanel>
       <LazyPanel open={productionOpen} label={text('生产运行', 'Production')} onClose={onCloseProduction ?? (() => setProductionOpen(false))}><ProductionPanel open

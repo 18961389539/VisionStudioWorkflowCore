@@ -11,6 +11,9 @@ const ProductionShell = lazy(() => import('./editor/ProductionShell'));
 const ProductionPage = lazy(() => import('./pages/production/ProductionPage'));
 const MetrologyPage = lazy(() => import('./pages/metrology/MetrologyPage'));
 const SpcDashboard = lazy(() => import('./components/SpcDashboard'));
+const OpticalTuningWorkspace = lazy(() => import('./components/OpticalTuningWorkspace'));
+const FailureAnalysisCenter = lazy(() => import('./components/FailureAnalysisCenter'));
+const AcceptanceReportPanel = lazy(() => import('./components/AcceptanceReportPanel'));
 
 function LoadingView() {
   const { t } = useI18n();
@@ -75,6 +78,15 @@ export default function App() {
   </ErrorBoundary>;
   if (view === 'metrology') return <ErrorBoundary variant="panel" scope={text('计量中心', 'Metrology')}>
     <Suspense fallback={<LoadingView />}><MetrologyPage /></Suspense>
+  </ErrorBoundary>;
+  if (view === 'optical-tuning') return <ErrorBoundary variant="panel" scope={text('多光源自动调试', 'Optical tuning')}>
+    <Suspense fallback={<LoadingView />}><OpticalTuningWorkspace open embedded /></Suspense>
+  </ErrorBoundary>;
+  if (view === 'failure-analysis') return <ErrorBoundary variant="panel" scope={text('检测失败分析中心', 'Failure analysis center')}>
+    <Suspense fallback={<LoadingView />}><FailureAnalysisCenter open embedded /></Suspense>
+  </ErrorBoundary>;
+  if (view === 'acceptance-report') return <ErrorBoundary variant="panel" scope={text('客户验收报告', 'Acceptance report')}>
+    <Suspense fallback={<LoadingView />}><AcceptanceReportPanel open embedded /></Suspense>
   </ErrorBoundary>;
   return <HostView view={view} stationId={view === 'operator' ? query.get('stationId') ?? undefined : undefined}
     kiosk={view === 'operator' && ['1', 'true'].includes(query.get('kiosk') ?? '')} />;

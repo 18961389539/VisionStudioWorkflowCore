@@ -61,6 +61,16 @@ public static class ProductionEndpoints
         app.MapPost("/api/production/recover", async (ProductionRuntimeService production, CancellationToken ct) =>
             Results.Ok(await production.RecoverAsync(ct))).Produces<ProductionRuntimeStatus>().RequireOperator("production.recover", "production");
 
+        app.MapPost("/api/production/ng-streak/reset", async (
+            ResetNgStreakRequest? request, HttpContext http, ProductionRuntimeService production, CancellationToken ct) =>
+        {
+            var actor = http.User.Identity?.Name ?? "engineer";
+            return Results.Ok(await production.ResetConsecutiveNgAsync(actor, request?.Reason, ct));
+        })
+            .Produces<ProductionRuntimeStatus>()
+            .RequireEngineer("production.ng-streak.reset", "production")
+            .WithAudit("production.ng-streak.reset", "production");
+
         app.MapPost("/api/production/device-actions/resolve", async (DeviceActionResolutionRequest request, HttpContext http,
             ProductionRuntimeService production, DeviceActionAuthorizationService authorization, CancellationToken ct) =>
         {
@@ -234,6 +244,17 @@ public static class ProductionEndpoints
             Results.Ok(await production.RecoverAsync(stationId, ct)))
             .Produces<ProductionStationRuntimeStatus>().RequireOperator("production.recover", "production");
 
+        app.MapPost("/api/production/runtimes/{stationId}/ng-streak/reset", async (
+            string stationId, ResetNgStreakRequest? request, HttpContext http, ProductionRuntimeService production, CancellationToken ct) =>
+        {
+            AuditContext.SetTarget(http, stationId);
+            var actor = http.User.Identity?.Name ?? "engineer";
+            return Results.Ok(await production.ResetConsecutiveNgAsync(stationId, actor, request?.Reason, ct));
+        })
+            .Produces<ProductionStationRuntimeStatus>()
+            .RequireEngineer("production.ng-streak.reset", "production")
+            .WithAudit("production.ng-streak.reset", "production");
+
         app.MapPost("/api/production/runtimes/{stationId}/trigger", (string stationId,
             [FromHeader(Name = "Idempotency-Key")] string? eventId, HttpContext http, ProductionRuntimeService production) =>
         {
@@ -297,6 +318,8 @@ public static class ProductionEndpoints
 
         return app;
     }
+
+    public sealed record ResetNgStreakRequest(string? Reason = null);
 
     private static string? AlarmSourceForStation(string? stationId)
         => string.IsNullOrWhiteSpace(stationId) || ProductionRuntimeStationIds.IsDefault(stationId)

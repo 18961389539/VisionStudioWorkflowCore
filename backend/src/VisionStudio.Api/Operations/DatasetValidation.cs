@@ -460,7 +460,9 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
     private static string NormalizeExpected(string value)
     {
         var normalized = (value ?? string.Empty).Trim().ToUpperInvariant();
-        return normalized is "OK" or "NG" ? normalized : throw new ApiValidationException("Expected disposition must be OK or NG.");
+        return normalized is "OK" or "NG" or "UNLABELED"
+            ? normalized
+            : throw new ApiValidationException("Expected disposition must be OK, NG, or UNLABELED.");
     }
     private static string NormalizeKind(string value)
     {
@@ -580,6 +582,7 @@ public sealed class DatasetValidationService(DatasetValidationStore store, Trace
         ("NG", "NG") => "TRUE_NG",
         ("NG", "OK") => "FALSE_OK",
         ("OK", "NG") => "FALSE_NG",
+        ("UNLABELED", _) => "UNLABELED",
         _ => "ERROR"
     };
 }

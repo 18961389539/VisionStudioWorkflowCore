@@ -44,6 +44,21 @@ public sealed record ProductionStationResultSnapshot(
     /// <summary>PLC请求 → 工站周期 → 相机真实帧 → 视觉运行 → 结果发布 → PLC确认完整追溯链。</summary>
     VisionStudio.Engine.Device.ProductionCycleTraceLink? TraceLink = null);
 
+/// <summary>连续 NG 报警/计数的恢复策略。</summary>
+public enum ProductionNgRecoveryPolicy
+{
+    /// <summary>只有明确 OK 才恢复连续 NG 计数并清除报警；REVIEW/UNKNOWN 等保持原计数。</summary>
+    OnlyOk = 0,
+    /// <summary>连续指定数量 OK 后才恢复。</summary>
+    ConsecutiveOk = 1,
+    /// <summary>需要工程师手动确认恢复（自动周期不清除计数与报警）。</summary>
+    ManualReset = 2,
+    /// <summary>REVIEW/UNKNOWN 等未判定结果保持原计数，明确 OK 才恢复。</summary>
+    IgnoreUnjudged = 3,
+    /// <summary>未判定结果按异常处理（累计连续异常，同时保持连续 NG 计数）。</summary>
+    FailClosed = 4
+}
+
 public sealed record ProductionRuntimeConfig(
     string? JobId = null,
     bool AutoStart = false,
@@ -87,6 +102,15 @@ public sealed record ProductionRuntimeConfig(
 {
     /// <summary>周期级实时与资源边界。为空时使用宿主 <c>Production:Realtime</c>。</summary>
     public RealtimeResourcePolicy? Realtime { get; init; }
+
+    /// <summary>连续 NG 报警与计数的恢复策略（默认 OnlyOk，避免 REVIEW/UNKNOWN 中断统计）。</summary>
+    public ProductionNgRecoveryPolicy NgRecoveryPolicy { get; init; } = ProductionNgRecoveryPolicy.OnlyOk;
+
+    /// <summary>当 <see cref="NgRecoveryPolicy"/> 为 ConsecutiveOk 时，恢复所需的连续 OK 数量。</summary>
+    public int ConsecutiveOkRecoveryCount { get; init; } = 1;
+
+    /// <summary>旧配置升级时未显式指定恢复策略，提示工程师确认。</summary>
+    public bool RequiresRecoveryPolicyConfirmation { get; init; } = false;
 }
 
 public sealed record ProductionRuntimeStatus(
@@ -430,6 +454,15 @@ public sealed class ProductionRuntimeConfigStore
                 TriggerTimeoutMs = defaults.TriggerTimeoutMs
             };
         }
+        if (!HasProperty(document.RootElement, "ngRecoveryPolicy"))
+        {
+            config = config with
+            {
+                NgRecoveryPolicy = ProductionNgRecoveryPolicy.OnlyOk,
+                ConsecutiveOkRecoveryCount = 1,
+                RequiresRecoveryPolicyConfirmation = true
+            };
+        }
         return config;
     }
 
@@ -490,6 +523,8 @@ public sealed class ProductionRuntimeConfigStore
         if (config.SynchronizationGuardRecoveryTimeoutMs < 1000 || config.SynchronizationGuardRecoveryTimeoutMs > 600000) throw new ApiValidationException("SynchronizationGuardRecoveryTimeoutMs must be 1000..600000.");
         if (config.ConsecutiveNgWarningThreshold is < 0 or > 1_000_000) throw new ApiValidationException("ConsecutiveNgWarningThreshold must be 0..1000000 (0 disables the warning).");
         if (config.ConsecutiveNgStopThreshold is < 0 or > 1_000_000) throw new ApiValidationException("ConsecutiveNgStopThreshold must be 0..1000000 (0 disables the stop request).");
+        if (config.ConsecutiveOkRecoveryCount is < 1 or > 10_000) throw new ApiValidationException("ConsecutiveOkRecoveryCount must be 1..10000.");
+        if (!Enum.IsDefined(config.NgRecoveryPolicy)) throw new ApiValidationException("NgRecoveryPolicy is invalid.");
         if (config.ConsecutiveErrorWarningThreshold is < 0 or > 1_000_000) throw new ApiValidationException("ConsecutiveErrorWarningThreshold must be 0..1000000 (0 disables the warning).");
     }
 }

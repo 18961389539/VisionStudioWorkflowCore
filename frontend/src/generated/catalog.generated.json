@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "fe73bd64ade254cce0c65c7e4d71e96493199e068cd5a08ca24418a93a1a7c80",
+  "hash": "ae6fdba776c220eb3b42252fe8f2f7d510aeb44e9324c17dae31ccf963991ded",
   "items": [
     {
       "type": "image.acquire",
@@ -76681,6 +76681,49 @@
           ]
         },
         {
+          "name": "guardbandRule",
+          "label": "Guardband Rule",
+          "type": "select",
+          "defaultValue": "iso14253_1",
+          "options": [
+            {
+              "label": "ISO 14253-1",
+              "value": "iso14253_1"
+            },
+            {
+              "label": "ASME B89.7.3.1",
+              "value": "asmeb89_7_3_1"
+            },
+            {
+              "label": "ILAC-G8",
+              "value": "ilac_g8"
+            },
+            {
+              "label": "Simple Acceptance",
+              "value": "simple"
+            },
+            {
+              "label": "Custom Multiplier",
+              "value": "custom"
+            }
+          ],
+          "group": "Guardband",
+          "description": "Guardband decision rule applied when tolerance limits are enabled.",
+          "advanced": true
+        },
+        {
+          "name": "guardbandMultiplier",
+          "label": "Guardband Multiplier",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 100,
+          "step": 0.1,
+          "group": "Guardband",
+          "description": "Custom guardband multiplier (used by the custom rule; must be >= 0).",
+          "advanced": true
+        },
+        {
           "name": "sourceIdsJson",
           "label": "Source IDs JSON",
           "type": "text",
@@ -122237,6 +122280,18 @@
           "step": 1,
           "group": "Calibration",
           "description": "Max Light Matrix Condition Number (maxConditionNumber) parameter."
+        },
+        {
+          "name": "bitDepth",
+          "label": "Bit Depth",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 16,
+          "step": 1,
+          "group": "Quality",
+          "description": "Input bit depth override (0 = auto from frame set).",
+          "integer": true
         },
         {
           "name": "roi",

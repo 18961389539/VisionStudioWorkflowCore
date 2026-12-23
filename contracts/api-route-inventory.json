@@ -1,0 +1,1981 @@
+{
+  "version": "v0.63",
+  "routes": [
+    {
+      "method": "delete",
+      "path": "/api/calibration/wizard/handeye/sessions/{sessionId}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/calibration/wizard/handeye3d/sessions/{sessionId}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/calibration/wizard/sessions/{sessionId}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/calibration/wizard/sessions/{sessionId}/views/{index:int}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/camera-feature-profiles/{id}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/camera-sync/groups/{id}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/debug/sessions/{sessionId}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/devices/{id}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/hardware-provenance/{kind}/{id}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/media/items"
+    },
+    {
+      "method": "delete",
+      "path": "/api/media/linked-sources"
+    },
+    {
+      "method": "delete",
+      "path": "/api/metrology/studies/{id}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/model-assets/{id}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/model-packages/{id}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/notifications/credentials/{name}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/plugin-assembly-allowlist/{pluginId}/{assemblySha256}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/plugin-packages/{id}/versions/{version}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/plugin-publishers/{thumbprint}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/production/runtimes/{stationId}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/scripts/approvals/{sourceSha256}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/storage/backups/{backupId}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/template-assets/{id}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/validation/datasets/{datasetId}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/validation/datasets/{datasetId}/items/{itemId}"
+    },
+    {
+      "method": "delete",
+      "path": "/api/workflows/{id}"
+    },
+    {
+      "method": "delete",
+      "path": "/sessions/{sessionId}"
+    },
+    {
+      "method": "get",
+      "path": "/"
+    },
+    {
+      "method": "get",
+      "path": "/api/ai/diagnostics/advisors"
+    },
+    {
+      "method": "get",
+      "path": "/api/ai/optimization/sessions"
+    },
+    {
+      "method": "get",
+      "path": "/api/ai/optimization/sessions/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/ai/root-cause/{reportId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/ai/solutions/sessions"
+    },
+    {
+      "method": "get",
+      "path": "/api/ai/solutions/sessions/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/ai/status"
+    },
+    {
+      "method": "get",
+      "path": "/api/ai/suggestions"
+    },
+    {
+      "method": "get",
+      "path": "/api/ai/suggestions/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/alarms"
+    },
+    {
+      "method": "get",
+      "path": "/api/alarms/summary"
+    },
+    {
+      "method": "get",
+      "path": "/api/audit"
+    },
+    {
+      "method": "get",
+      "path": "/api/auth/me"
+    },
+    {
+      "method": "get",
+      "path": "/api/auth/status"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibration/providers"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibration/wizard/handeye/sessions"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibration/wizard/handeye/sessions/{sessionId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibration/wizard/handeye3d/sessions"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibration/wizard/handeye3d/sessions/{sessionId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibration/wizard/sessions/{sessionId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibration/wizard/sessions/{sessionId}/export"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibration/wizard/sessions/{sessionId}/hints"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibrations"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibrations/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibrations/{id}/published"
+    },
+    {
+      "method": "get",
+      "path": "/api/calibrations/{id}/versions/{version:int}"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-feature-profiles"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-feature-profiles/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-intrinsics"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-intrinsics/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-intrinsics/{id}/published"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-intrinsics/{id}/versions/{version:int}"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/commissioning-tests/{testId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/commissioning-tests/{testId}/report"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/commissioning-tests/{testId}/report.html"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/gige-network-tests/{testId}/report"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/groups"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/groups/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/groups/{id}/commissioning-tests"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/groups/{id}/gige-network-diagnostics"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/groups/{id}/ptp-diagnostics"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/groups/{id}/statistics"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/groups/{id}/status"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/runs"
+    },
+    {
+      "method": "get",
+      "path": "/api/camera-sync/runs/{runId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/cameras"
+    },
+    {
+      "method": "get",
+      "path": "/api/cameras/adapters"
+    },
+    {
+      "method": "get",
+      "path": "/api/cameras/discover"
+    },
+    {
+      "method": "get",
+      "path": "/api/cameras/{id}/commissioning"
+    },
+    {
+      "method": "get",
+      "path": "/api/cameras/{id}/features"
+    },
+    {
+      "method": "get",
+      "path": "/api/cameras/{id}/preview"
+    },
+    {
+      "method": "get",
+      "path": "/api/cameras/{id}/transport-telemetry"
+    },
+    {
+      "method": "get",
+      "path": "/api/catalog"
+    },
+    {
+      "method": "get",
+      "path": "/api/catalog/contracts"
+    },
+    {
+      "method": "get",
+      "path": "/api/catalog/contracts/{nodeType}"
+    },
+    {
+      "method": "get",
+      "path": "/api/catalog/meta"
+    },
+    {
+      "method": "get",
+      "path": "/api/critical-actions/approvals"
+    },
+    {
+      "method": "get",
+      "path": "/api/critical-actions/approvals/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/debug/sessions/{sessionId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/device-address-templates"
+    },
+    {
+      "method": "get",
+      "path": "/api/device-profiles"
+    },
+    {
+      "method": "get",
+      "path": "/api/devices"
+    },
+    {
+      "method": "get",
+      "path": "/api/devices/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/devices/{id}/tags/{tagId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/diagnostics/assets"
+    },
+    {
+      "method": "get",
+      "path": "/api/diagnostics/bundle"
+    },
+    {
+      "method": "get",
+      "path": "/api/diagnostics/events"
+    },
+    {
+      "method": "get",
+      "path": "/api/diagnostics/metrics"
+    },
+    {
+      "method": "get",
+      "path": "/api/diagnostics/node-durations"
+    },
+    {
+      "method": "get",
+      "path": "/api/diagnostics/node-spans"
+    },
+    {
+      "method": "get",
+      "path": "/api/diagnostics/run-counters"
+    },
+    {
+      "method": "get",
+      "path": "/api/diagnostics/summary"
+    },
+    {
+      "method": "get",
+      "path": "/api/diagnostics/vision-health"
+    },
+    {
+      "method": "get",
+      "path": "/api/hand-eye-calibrations"
+    },
+    {
+      "method": "get",
+      "path": "/api/hand-eye-calibrations/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/hand-eye-calibrations/{id}/published"
+    },
+    {
+      "method": "get",
+      "path": "/api/hand-eye-calibrations/{id}/versions/{version:int}"
+    },
+    {
+      "method": "get",
+      "path": "/api/hand-eye3d-calibrations"
+    },
+    {
+      "method": "get",
+      "path": "/api/hand-eye3d-calibrations/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/hand-eye3d-calibrations/{id}/published"
+    },
+    {
+      "method": "get",
+      "path": "/api/hand-eye3d-calibrations/{id}/versions/{version:int}"
+    },
+    {
+      "method": "get",
+      "path": "/api/hardware-provenance"
+    },
+    {
+      "method": "get",
+      "path": "/api/hardware-provenance/{kind}/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/health"
+    },
+    {
+      "method": "get",
+      "path": "/api/host-mode"
+    },
+    {
+      "method": "get",
+      "path": "/api/investigations"
+    },
+    {
+      "method": "get",
+      "path": "/api/investigations/for-trace/{runId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/investigations/trends"
+    },
+    {
+      "method": "get",
+      "path": "/api/investigations/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/investigations/{id}/verification-evidence"
+    },
+    {
+      "method": "get",
+      "path": "/api/jobs"
+    },
+    {
+      "method": "get",
+      "path": "/api/jobs/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/jobs/{id}/dependencies"
+    },
+    {
+      "method": "get",
+      "path": "/api/jobs/{id}/dependencies/validate"
+    },
+    {
+      "method": "get",
+      "path": "/api/jobs/{id}/parameters"
+    },
+    {
+      "method": "get",
+      "path": "/api/jobs/{id}/versions/{fromVersion:int}/diff/{toVersion:int}"
+    },
+    {
+      "method": "get",
+      "path": "/api/jobs/{id}/versions/{version:int}"
+    },
+    {
+      "method": "get",
+      "path": "/api/jobs/{id}/versions/{version:int}/parameterization"
+    },
+    {
+      "method": "get",
+      "path": "/api/jobs/{id}/versions/{version:int}/validation-candidates"
+    },
+    {
+      "method": "get",
+      "path": "/api/lights"
+    },
+    {
+      "method": "get",
+      "path": "/api/lights/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/collections"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/integrity"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/items"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/linked-sources"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/linked-sources/items"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/linked-sources/preview"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/linked-sources/thumbnail"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/manifest"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/preview"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/sources"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/status"
+    },
+    {
+      "method": "get",
+      "path": "/api/media/thumbnail"
+    },
+    {
+      "method": "get",
+      "path": "/api/metrology/datasets/{dataset}/samples"
+    },
+    {
+      "method": "get",
+      "path": "/api/metrology/studies"
+    },
+    {
+      "method": "get",
+      "path": "/api/metrology/studies/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/metrology/studies/{id}/export.xlsx"
+    },
+    {
+      "method": "get",
+      "path": "/api/metrology/studies/{id}/report.html"
+    },
+    {
+      "method": "get",
+      "path": "/api/metrology/studies/{id}/report.md"
+    },
+    {
+      "method": "get",
+      "path": "/api/metrology/studies/{id}/report.pdf"
+    },
+    {
+      "method": "get",
+      "path": "/api/model-assets"
+    },
+    {
+      "method": "get",
+      "path": "/api/model-assets/gc/preview"
+    },
+    {
+      "method": "get",
+      "path": "/api/model-assets/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/model-assets/{id}/references"
+    },
+    {
+      "method": "get",
+      "path": "/api/model-assets/{id}/versions/{version:int}"
+    },
+    {
+      "method": "get",
+      "path": "/api/model-assets/{id}/versions/{version:int}/blob"
+    },
+    {
+      "method": "get",
+      "path": "/api/model-assets/{id}/versions/{version:int}/export"
+    },
+    {
+      "method": "get",
+      "path": "/api/model-packages"
+    },
+    {
+      "method": "get",
+      "path": "/api/model-packages/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/modules"
+    },
+    {
+      "method": "get",
+      "path": "/api/modules/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/modules/{id}/versions/{version:int}"
+    },
+    {
+      "method": "get",
+      "path": "/api/notifications/credentials"
+    },
+    {
+      "method": "get",
+      "path": "/api/observability/field"
+    },
+    {
+      "method": "get",
+      "path": "/api/observability/traces/{runId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/optical/actuators"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugin-assembly-allowlist"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugin-benchmarks"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugin-benchmarks/{runId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugin-benchmarks/{runId}/ci-spec"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugin-packages"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugin-publishers"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugin-workers"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugin-workers/performance"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugins"
+    },
+    {
+      "method": "get",
+      "path": "/api/plugins/sdk"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/config"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/device-actions/pending"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/handoff-notes"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/operator-console"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/operator-layout/{jobId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/operator-preview"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/ptp-guard"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/recipe-deliveries"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/recipe-rollouts"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/recipe-rollouts/latest-by-station"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/runtimes"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/runtimes/{stationId}/config"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/runtimes/{stationId}/device-actions/pending"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/runtimes/{stationId}/latest-result"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/runtimes/{stationId}/status"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/runtimes/{stationId}/triggers"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/stations"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/stations/local"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/status"
+    },
+    {
+      "method": "get",
+      "path": "/api/production/synchronization-guard"
+    },
+    {
+      "method": "get",
+      "path": "/api/robot-simulators/tcp"
+    },
+    {
+      "method": "get",
+      "path": "/api/robot-traces"
+    },
+    {
+      "method": "get",
+      "path": "/api/robot-traces/{traceId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/robots"
+    },
+    {
+      "method": "get",
+      "path": "/api/runs/{runId}/images"
+    },
+    {
+      "method": "get",
+      "path": "/api/runs/{runId}/nodes/{nodeId}/caliper-diagnostics"
+    },
+    {
+      "method": "get",
+      "path": "/api/runs/{runId}/nodes/{nodeId}/caliper-edge-diagnostics"
+    },
+    {
+      "method": "get",
+      "path": "/api/runs/{runId}/nodes/{nodeId}/image"
+    },
+    {
+      "method": "get",
+      "path": "/api/runs/{runId}/overlays"
+    },
+    {
+      "method": "get",
+      "path": "/api/runs/{runId}/preview"
+    },
+    {
+      "method": "get",
+      "path": "/api/script-workers"
+    },
+    {
+      "method": "get",
+      "path": "/api/scripts/approvals"
+    },
+    {
+      "method": "get",
+      "path": "/api/security/audit/verify"
+    },
+    {
+      "method": "get",
+      "path": "/api/security/service-tokens"
+    },
+    {
+      "method": "get",
+      "path": "/api/security/users"
+    },
+    {
+      "method": "get",
+      "path": "/api/shadow/disagreements"
+    },
+    {
+      "method": "get",
+      "path": "/api/shadow/report"
+    },
+    {
+      "method": "get",
+      "path": "/api/shadow/report/export"
+    },
+    {
+      "method": "get",
+      "path": "/api/spc/datasets"
+    },
+    {
+      "method": "get",
+      "path": "/api/spc/series"
+    },
+    {
+      "method": "get",
+      "path": "/api/storage/backups"
+    },
+    {
+      "method": "get",
+      "path": "/api/storage/capacity"
+    },
+    {
+      "method": "get",
+      "path": "/api/storage/schema"
+    },
+    {
+      "method": "get",
+      "path": "/api/storage/status"
+    },
+    {
+      "method": "get",
+      "path": "/api/template-assets"
+    },
+    {
+      "method": "get",
+      "path": "/api/template-assets/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/api/template-assets/{id}/versions/{version:int}/blob"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/page"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/stats"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}/compare"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}/dependencies"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}/failure-signature"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}/observability"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}/overlays"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}/preview"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}/replay/context"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}/replay/input"
+    },
+    {
+      "method": "get",
+      "path": "/api/traces/{runId}/workflow"
+    },
+    {
+      "method": "get",
+      "path": "/api/upgrade/reports"
+    },
+    {
+      "method": "get",
+      "path": "/api/upgrade/reports/{bundleId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/validation/datasets"
+    },
+    {
+      "method": "get",
+      "path": "/api/validation/datasets/{datasetId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/validation/datasets/{datasetId}/runs"
+    },
+    {
+      "method": "get",
+      "path": "/api/validation/runs/{runId}"
+    },
+    {
+      "method": "get",
+      "path": "/api/validation/runs/{runId}/workflow"
+    },
+    {
+      "method": "get",
+      "path": "/api/workflows"
+    },
+    {
+      "method": "get",
+      "path": "/api/workflows/legacy-nodes"
+    },
+    {
+      "method": "get",
+      "path": "/api/workflows/{id}"
+    },
+    {
+      "method": "get",
+      "path": "/healthz"
+    },
+    {
+      "method": "get",
+      "path": "/sessions"
+    },
+    {
+      "method": "get",
+      "path": "/sessions/{sessionId}"
+    },
+    {
+      "method": "get",
+      "path": "/{analysisId}"
+    },
+    {
+      "method": "get",
+      "path": "/{reportId}"
+    },
+    {
+      "method": "get",
+      "path": "/{reportId}/export/excel"
+    },
+    {
+      "method": "get",
+      "path": "/{reportId}/export/pdf"
+    },
+    {
+      "method": "get",
+      "path": "/{reportId}/preview.html"
+    },
+    {
+      "method": "get",
+      "path": "/{stationId}"
+    },
+    {
+      "method": "patch",
+      "path": "/api/model-assets/{id}"
+    },
+    {
+      "method": "post",
+      "path": "/analyze-trace/{runId}"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/diagnostics/circle"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/diagnostics/node"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/optimization/plan"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/optimization/rank"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/optimization/roi"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/optimization/sessions"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/optimization/sessions/{id}/adopt"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/optimization/sessions/{id}/reject"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/root-cause/analyze"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/root-cause/{reportId}/confirm"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/root-cause/{reportId}/replay-verify"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/solutions/propose"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/solutions/sessions"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/solutions/sessions/{id}/approve"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/solutions/sessions/{id}/reject"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/solutions/sessions/{id}/rollback"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/solutions/sessions/{id}/shadow"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/suggestions/{id}/apply"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/suggestions/{id}/reject"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/suggestions/{id}/undo"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/workflows/draft"
+    },
+    {
+      "method": "post",
+      "path": "/api/ai/workflows/validate"
+    },
+    {
+      "method": "post",
+      "path": "/api/alarms/operator-call"
+    },
+    {
+      "method": "post",
+      "path": "/api/alarms/operator-call/resolve"
+    },
+    {
+      "method": "post",
+      "path": "/api/alarms/{id}/ack"
+    },
+    {
+      "method": "post",
+      "path": "/api/alarms/{id}/unack"
+    },
+    {
+      "method": "post",
+      "path": "/api/auth/auto-login"
+    },
+    {
+      "method": "post",
+      "path": "/api/auth/bootstrap"
+    },
+    {
+      "method": "post",
+      "path": "/api/auth/change-password"
+    },
+    {
+      "method": "post",
+      "path": "/api/auth/login"
+    },
+    {
+      "method": "post",
+      "path": "/api/auth/logout"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/capture-grid"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/solve"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/dual-camera/solve"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/handeye/sessions"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/handeye/solve"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/handeye3d/sessions"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/handeye3d/solve"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/sessions"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/sessions/import"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/sessions/{sessionId}/calibrate"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/sessions/{sessionId}/disable-outliers"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/sessions/{sessionId}/preview"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/sessions/{sessionId}/views"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/sessions/{sessionId}/views/from-image"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibration/wizard/sessions/{sessionId}/views/{index:int}/enabled"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibrations"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibrations/{id}/rollback/{version:int}"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibrations/{id}/versions"
+    },
+    {
+      "method": "post",
+      "path": "/api/calibrations/{id}/versions/{version:int}/publish"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-feature-profiles/capture"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-feature-profiles/import"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-feature-profiles/{profileId}/apply/{cameraId}"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-intrinsics"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-intrinsics/{id}/rollback/{version:int}"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-intrinsics/{id}/versions"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-intrinsics/{id}/versions/{version:int}/publish"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-sync/commissioning-tests/{testId}/cancel"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-sync/groups/{id}/commissioning-tests"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-sync/groups/{id}/gige-network-tests"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-sync/groups/{id}/schedule"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-sync/groups/{id}/trigger"
+    },
+    {
+      "method": "post",
+      "path": "/api/camera-sync/groups/{id}/validate"
+    },
+    {
+      "method": "post",
+      "path": "/api/cameras/file"
+    },
+    {
+      "method": "post",
+      "path": "/api/cameras/vendor"
+    },
+    {
+      "method": "post",
+      "path": "/api/cameras/{id}/close"
+    },
+    {
+      "method": "post",
+      "path": "/api/cameras/{id}/open"
+    },
+    {
+      "method": "post",
+      "path": "/api/cameras/{id}/start"
+    },
+    {
+      "method": "post",
+      "path": "/api/cameras/{id}/stop"
+    },
+    {
+      "method": "post",
+      "path": "/api/cameras/{id}/trigger"
+    },
+    {
+      "method": "post",
+      "path": "/api/compile"
+    },
+    {
+      "method": "post",
+      "path": "/api/critical-actions/approvals/{id}/approve"
+    },
+    {
+      "method": "post",
+      "path": "/api/critical-actions/approvals/{id}/reject"
+    },
+    {
+      "method": "post",
+      "path": "/api/debug/run"
+    },
+    {
+      "method": "post",
+      "path": "/api/debug/sessions"
+    },
+    {
+      "method": "post",
+      "path": "/api/debug/sessions/{sessionId}/continue"
+    },
+    {
+      "method": "post",
+      "path": "/api/debug/sessions/{sessionId}/run-node"
+    },
+    {
+      "method": "post",
+      "path": "/api/devices/register/modbus-tcp"
+    },
+    {
+      "method": "post",
+      "path": "/api/devices/register/s7"
+    },
+    {
+      "method": "post",
+      "path": "/api/devices/{id}/connect"
+    },
+    {
+      "method": "post",
+      "path": "/api/devices/{id}/disconnect"
+    },
+    {
+      "method": "post",
+      "path": "/api/devices/{id}/read-all"
+    },
+    {
+      "method": "post",
+      "path": "/api/diagnostics/field-package"
+    },
+    {
+      "method": "post",
+      "path": "/api/diagnostics/vision-health/evaluate"
+    },
+    {
+      "method": "post",
+      "path": "/api/frames/resolve"
+    },
+    {
+      "method": "post",
+      "path": "/api/hand-eye-calibrations"
+    },
+    {
+      "method": "post",
+      "path": "/api/hand-eye-calibrations/{id}/rollback/{version:int}"
+    },
+    {
+      "method": "post",
+      "path": "/api/hand-eye-calibrations/{id}/versions"
+    },
+    {
+      "method": "post",
+      "path": "/api/hand-eye-calibrations/{id}/versions/{version:int}/publish"
+    },
+    {
+      "method": "post",
+      "path": "/api/hand-eye3d-calibrations"
+    },
+    {
+      "method": "post",
+      "path": "/api/hand-eye3d-calibrations/{id}/rollback/{version:int}"
+    },
+    {
+      "method": "post",
+      "path": "/api/hand-eye3d-calibrations/{id}/versions"
+    },
+    {
+      "method": "post",
+      "path": "/api/hand-eye3d-calibrations/{id}/versions/{version:int}/publish"
+    },
+    {
+      "method": "post",
+      "path": "/api/investigations/from-trace/{runId}"
+    },
+    {
+      "method": "post",
+      "path": "/api/investigations/{id}/verification-evidence"
+    },
+    {
+      "method": "post",
+      "path": "/api/jobs"
+    },
+    {
+      "method": "post",
+      "path": "/api/jobs/{id}/clone"
+    },
+    {
+      "method": "post",
+      "path": "/api/jobs/{id}/parameterization/resolve"
+    },
+    {
+      "method": "post",
+      "path": "/api/jobs/{id}/rollback/{version:int}"
+    },
+    {
+      "method": "post",
+      "path": "/api/jobs/{id}/run"
+    },
+    {
+      "method": "post",
+      "path": "/api/jobs/{id}/versions"
+    },
+    {
+      "method": "post",
+      "path": "/api/jobs/{id}/versions/{version:int}/publish"
+    },
+    {
+      "method": "post",
+      "path": "/api/jobs/{id}/versions/{version:int}/validation"
+    },
+    {
+      "method": "post",
+      "path": "/api/leases/{kind}/{id}/release"
+    },
+    {
+      "method": "post",
+      "path": "/api/lights/{id}/connect"
+    },
+    {
+      "method": "post",
+      "path": "/api/lights/{id}/disconnect"
+    },
+    {
+      "method": "post",
+      "path": "/api/matching/auto-tune"
+    },
+    {
+      "method": "post",
+      "path": "/api/media/bulk"
+    },
+    {
+      "method": "post",
+      "path": "/api/media/collections"
+    },
+    {
+      "method": "post",
+      "path": "/api/media/import"
+    },
+    {
+      "method": "post",
+      "path": "/api/media/linked-sources"
+    },
+    {
+      "method": "post",
+      "path": "/api/media/maintenance"
+    },
+    {
+      "method": "post",
+      "path": "/api/media/manifest/verify"
+    },
+    {
+      "method": "post",
+      "path": "/api/metrology/studies"
+    },
+    {
+      "method": "post",
+      "path": "/api/model-assets"
+    },
+    {
+      "method": "post",
+      "path": "/api/model-assets/extract"
+    },
+    {
+      "method": "post",
+      "path": "/api/model-assets/gc"
+    },
+    {
+      "method": "post",
+      "path": "/api/model-assets/import"
+    },
+    {
+      "method": "post",
+      "path": "/api/model-assets/{id}/versions"
+    },
+    {
+      "method": "post",
+      "path": "/api/model-packages/import"
+    },
+    {
+      "method": "post",
+      "path": "/api/model-packages/preflight"
+    },
+    {
+      "method": "post",
+      "path": "/api/model-packages/{id}/smoke"
+    },
+    {
+      "method": "post",
+      "path": "/api/modules/expand"
+    },
+    {
+      "method": "post",
+      "path": "/api/modules/extract"
+    },
+    {
+      "method": "post",
+      "path": "/api/modules/validate"
+    },
+    {
+      "method": "post",
+      "path": "/api/modules/{id}/versions"
+    },
+    {
+      "method": "post",
+      "path": "/api/notifications/credentials"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-assembly-allowlist"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-benchmarks"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-benchmarks/{runId}/cancel"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-packages/install"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-packages/preflight"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-packages/{id}/rollback"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-packages/{id}/versions/{version}/select"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-publishers/trust"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-workers/{pluginId}/performance/reset"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugin-workers/{pluginId}/restart"
+    },
+    {
+      "method": "post",
+      "path": "/api/plugins/rescan"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/device-actions/resolve"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/handoff-notes"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/ng-streak/reset"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/recipe-deliveries"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/recipe-deliveries/{id}/publish"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/recipe-preflight"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/recipe-rollouts"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/recipe-switch"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/recover"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/runtimes/start-all"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/runtimes/stop-all"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/runtimes/{stationId}/device-actions/resolve"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/runtimes/{stationId}/ng-streak/reset"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/runtimes/{stationId}/recover"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/runtimes/{stationId}/start"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/runtimes/{stationId}/stop"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/runtimes/{stationId}/trigger"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/start"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/stations/control"
+    },
+    {
+      "method": "post",
+      "path": "/api/production/stop"
+    },
+    {
+      "method": "post",
+      "path": "/api/recipes"
+    },
+    {
+      "method": "post",
+      "path": "/api/robots/{id}/ack/{commandId:long}"
+    },
+    {
+      "method": "post",
+      "path": "/api/robots/{id}/connect"
+    },
+    {
+      "method": "post",
+      "path": "/api/robots/{id}/disconnect"
+    },
+    {
+      "method": "post",
+      "path": "/api/robots/{id}/reset"
+    },
+    {
+      "method": "post",
+      "path": "/api/robots/{id}/stop"
+    },
+    {
+      "method": "post",
+      "path": "/api/robots/{id}/target"
+    },
+    {
+      "method": "post",
+      "path": "/api/run"
+    },
+    {
+      "method": "post",
+      "path": "/api/script-workers/restart"
+    },
+    {
+      "method": "post",
+      "path": "/api/scripts/approvals"
+    },
+    {
+      "method": "post",
+      "path": "/api/scripts/complete"
+    },
+    {
+      "method": "post",
+      "path": "/api/scripts/format"
+    },
+    {
+      "method": "post",
+      "path": "/api/scripts/validate"
+    },
+    {
+      "method": "post",
+      "path": "/api/security/service-tokens"
+    },
+    {
+      "method": "post",
+      "path": "/api/security/service-tokens/{id}/revoke"
+    },
+    {
+      "method": "post",
+      "path": "/api/security/service-tokens/{id}/rotate"
+    },
+    {
+      "method": "post",
+      "path": "/api/security/users"
+    },
+    {
+      "method": "post",
+      "path": "/api/security/users/{id}/reset-password"
+    },
+    {
+      "method": "post",
+      "path": "/api/security/users/{id}/unlock"
+    },
+    {
+      "method": "post",
+      "path": "/api/shadow/disagreements/dataset"
+    },
+    {
+      "method": "post",
+      "path": "/api/shadow/disagreements/{disagreementId}/review"
+    },
+    {
+      "method": "post",
+      "path": "/api/shadow/start"
+    },
+    {
+      "method": "post",
+      "path": "/api/shadow/stop"
+    },
+    {
+      "method": "post",
+      "path": "/api/storage/backups"
+    },
+    {
+      "method": "post",
+      "path": "/api/storage/cleanup"
+    },
+    {
+      "method": "post",
+      "path": "/api/storage/maintenance/recover"
+    },
+    {
+      "method": "post",
+      "path": "/api/storage/restore"
+    },
+    {
+      "method": "post",
+      "path": "/api/template-assets"
+    },
+    {
+      "method": "post",
+      "path": "/api/template-assets/{id}/versions"
+    },
+    {
+      "method": "post",
+      "path": "/api/traces/{runId}/replay"
+    },
+    {
+      "method": "post",
+      "path": "/api/tuning/preview"
+    },
+    {
+      "method": "post",
+      "path": "/api/upgrade/preflight"
+    },
+    {
+      "method": "post",
+      "path": "/api/validate"
+    },
+    {
+      "method": "post",
+      "path": "/api/validation/datasets"
+    },
+    {
+      "method": "post",
+      "path": "/api/validation/datasets/{datasetId}/items"
+    },
+    {
+      "method": "post",
+      "path": "/api/validation/datasets/{datasetId}/runs"
+    },
+    {
+      "method": "post",
+      "path": "/api/validation/runs/{runId}/cancel"
+    },
+    {
+      "method": "post",
+      "path": "/api/workflows/legacy-nodes/migrate"
+    },
+    {
+      "method": "post",
+      "path": "/api/workflows/migrate-contracts"
+    },
+    {
+      "method": "post",
+      "path": "/api/workflows/{id}/overwrite"
+    },
+    {
+      "method": "post",
+      "path": "/generate"
+    },
+    {
+      "method": "post",
+      "path": "/sessions"
+    },
+    {
+      "method": "post",
+      "path": "/sessions/{sessionId}/auto-optimize"
+    },
+    {
+      "method": "post",
+      "path": "/sessions/{sessionId}/confirm-manual"
+    },
+    {
+      "method": "post",
+      "path": "/sessions/{sessionId}/evaluate"
+    },
+    {
+      "method": "post",
+      "path": "/sessions/{sessionId}/restore-baseline"
+    },
+    {
+      "method": "post",
+      "path": "/{analysisId}/promote-candidate"
+    },
+    {
+      "method": "post",
+      "path": "/{analysisId}/verify-dataset"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/ack"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/cancel"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/complete"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/disconnect"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/exception"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/fail"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/fault"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/frame-acquired"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/publish"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/read-result"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/recipe"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/reconnect"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/reset"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/resync"
+    },
+    {
+      "method": "post",
+      "path": "/{stationId}/trigger"
+    },
+    {
+      "method": "put",
+      "path": "/api/camera-sync/groups/{id}"
+    },
+    {
+      "method": "put",
+      "path": "/api/cameras/{id}/commissioning"
+    },
+    {
+      "method": "put",
+      "path": "/api/cameras/{id}/features/{key}"
+    },
+    {
+      "method": "put",
+      "path": "/api/cameras/{id}/settings"
+    },
+    {
+      "method": "put",
+      "path": "/api/devices/{id}/settings"
+    },
+    {
+      "method": "put",
+      "path": "/api/devices/{id}/tags"
+    },
+    {
+      "method": "put",
+      "path": "/api/devices/{id}/tags/{tagId}"
+    },
+    {
+      "method": "put",
+      "path": "/api/hardware-provenance/{kind}/{id}"
+    },
+    {
+      "method": "put",
+      "path": "/api/investigations/{id}"
+    },
+    {
+      "method": "put",
+      "path": "/api/jobs/{id}/parameters"
+    },
+    {
+      "method": "put",
+      "path": "/api/lights/{id}/channels"
+    },
+    {
+      "method": "put",
+      "path": "/api/production/config"
+    },
+    {
+      "method": "put",
+      "path": "/api/production/operator-layout/{jobId}"
+    },
+    {
+      "method": "put",
+      "path": "/api/production/runtimes/{stationId}/config"
+    },
+    {
+      "method": "put",
+      "path": "/api/robots/{id}/settings"
+    },
+    {
+      "method": "put",
+      "path": "/api/security/users/{id}"
+    },
+    {
+      "method": "put",
+      "path": "/api/traces/{runId}/disposition"
+    },
+    {
+      "method": "put",
+      "path": "/api/validation/datasets/{datasetId}/items/{itemId}"
+    },
+    {
+      "method": "put",
+      "path": "/api/workflows/{id}"
+    }
+  ]
+}

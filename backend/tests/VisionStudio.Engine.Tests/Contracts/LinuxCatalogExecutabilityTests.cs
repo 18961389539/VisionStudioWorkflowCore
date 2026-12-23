@@ -48,6 +48,8 @@ public sealed class LinuxCatalogExecutabilityTests
         "roi.",
         // 精确条目：Barcode 质量分级是纯托管评分（ZXing 解码后的几何/对比度统计），无原生后端。
         "recognition.barcodeQuality",
+        // 精确条目：装配关系规则判定是纯托管几何/拓扑评估，无原生后端。
+        "inspection.assemblyRelation",
     ];
 
     /// <summary>跨平台可执行但依赖外部设备/驱动的节点前缀。</summary>

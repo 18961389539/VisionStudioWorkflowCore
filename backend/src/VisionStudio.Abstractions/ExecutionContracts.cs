@@ -102,6 +102,11 @@ public sealed class NodeExecutionContext
     /// <summary>Workflow plan identity of this execution; null when the caller does not track one.</summary>
     public string? WorkflowScope { get; }
 
+    /// <summary>
+    /// 可选的只读共享图像帧提供器（Shadow Mode 同帧注入使用）：存在时采集节点直接借用该帧而不触发相机硬件。
+    /// </summary>
+    public Func<IVisionImage>? InjectedFrameFactory { get; init; }
+
     /// <summary>Identity of this run, distinct from the reusable compiled plan scope.</summary>
     public string? RunId { get; }
 

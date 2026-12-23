@@ -24,7 +24,9 @@ internal sealed record ProductionStationSharedServices(
     SemaphoreSlim? ExecutionSlotGate,
     Action<ProductionStationResultSnapshot>? OnCycleCompleted,
     ProductionSafetyLedgerRegistry? SafetyLedgers,
-    RealtimeResourcePolicy HostRealtime);
+    RealtimeResourcePolicy HostRealtime,
+    VisionStudio.Api.Shadow.ShadowRunService? ShadowRunService = null,
+    VisionStudio.Api.Security.AuditEventStore? Audit = null);
 
 /// <summary>
 /// Owns one production station's persisted device-action safety state machine (intent registration,

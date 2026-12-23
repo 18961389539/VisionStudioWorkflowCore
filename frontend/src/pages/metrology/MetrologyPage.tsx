@@ -4,14 +4,15 @@ import {
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { apiJson } from '../../services/apiClient';
-import { metrology } from '../../services/endpoints';
+import { metrology, spc } from '../../services/endpoints';
 import { useI18n } from '../../i18n/provider';
 import type { MessageKey, MessageParams } from '../../i18n';
 import {
   acquisitionModeKeys, formatMeasure, gradeColor, gradeKey, isMetrologyStudy, isMetrologyStudySummary,
   parseSamplesCsv, studyTypeKeys, studyTypes,
-  type MetrologyAcquisitionMode, type MetrologyEquipmentContext, type MetrologyParseError,
+  type GuardbandRule, type MetrologyAcquisitionMode, type MetrologyEquipmentContext, type MetrologyParseError,
   type MetrologyStudy, type MetrologyStudyRequest, type MetrologyStudySummary, type MetrologyStudyType,
+  type UncertaintyBudgetComponentInput,
 } from './metrologyConsole';
 import MetrologyCharts from './MetrologyCharts';
 import './metrology.css';
@@ -63,6 +64,26 @@ function statisticsRows(study: MetrologyStudy): StatisticRow[] {
     { key: 'missingReferences', label: 'MissingReferenceSamples', value: formatMeasure(stats.missingReferenceSamples) },
     { key: 'minReplicates', label: 'MinReplicatesPerReference', value: formatMeasure(stats.minReplicatesPerReference) },
     { key: 'outOfControl', label: 'OutOfControlSubgroups', value: formatMeasure(stats.outOfControlSubgroups) },
+    { key: 'cg', label: 'Cg', value: formatMeasure(stats.cg) },
+    { key: 'cgk', label: 'Cgk', value: formatMeasure(stats.cgk) },
+    { key: 'cp', label: 'Cp', value: formatMeasure(stats.cp) },
+    { key: 'cpk', label: 'Cpk', value: formatMeasure(stats.cpk) },
+    { key: 'cpu', label: 'Cpu', value: formatMeasure(stats.cpu) },
+    { key: 'cpl', label: 'Cpl', value: formatMeasure(stats.cpl) },
+    { key: 'combinedUncertainty', label: 'CombinedUncertainty (u_c)', value: formatMeasure(stats.combinedUncertainty) },
+    { key: 'effectiveDf', label: 'EffectiveDegreesOfFreedom (ν_eff)', value: formatMeasure(stats.effectiveDegreesOfFreedom) },
+    { key: 'typeAVariance', label: 'TypeAVariancePercent', value: formatMeasure(stats.typeAVariancePercent) },
+    { key: 'typeBVariance', label: 'TypeBVariancePercent', value: formatMeasure(stats.typeBVariancePercent) },
+    { key: 'acceptanceLower', label: 'AcceptanceLower (AL)', value: formatMeasure(stats.acceptanceLower) },
+    { key: 'acceptanceUpper', label: 'AcceptanceUpper (AU)', value: formatMeasure(stats.acceptanceUpper) },
+    { key: 'rejectionLower', label: 'RejectionLower (RL)', value: formatMeasure(stats.rejectionLower) },
+    { key: 'rejectionUpper', label: 'RejectionUpper (RU)', value: formatMeasure(stats.rejectionUpper) },
+    { key: 'guardbandWidth', label: 'GuardbandWidth (g)', value: formatMeasure(stats.guardbandWidth) },
+    { key: 'tur', label: 'TUR', value: formatMeasure(stats.tur) },
+    { key: 'guardbandVerdict', label: 'GuardbandVerdict', value: stats.guardbandVerdict ?? '—' },
+    { key: 'conformantCount', label: 'ConformantCount', value: stats.conformantCount != null ? String(stats.conformantCount) : '—' },
+    { key: 'reviewCount', label: 'ReviewCount', value: stats.reviewCount != null ? String(stats.reviewCount) : '—' },
+    { key: 'nonConformantCount', label: 'NonConformantCount', value: stats.nonConformantCount != null ? String(stats.nonConformantCount) : '—' },
     { key: 'orderingBasis', label: 'OrderingBasis', value: stats.orderingBasis ?? '—' },
     { key: 'periodOrder', label: 'PeriodOrder', value: stats.periodOrder?.length ? stats.periodOrder.join(' → ') : '—' },
   ];
@@ -227,7 +248,7 @@ function CreateStudyModal({ open, onClose, onCreated }: {
   onCreated: (study: MetrologyStudy) => void;
 }) {
   const { lang, t } = useI18n();
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const text = useCallback((zh: string, en: string) => (lang === 'en' ? en : zh), [lang]);
   const samplePlaceholder = text('10.001\\n10.003\\n10.000\\n\\n或：value,captureId,imageHash,appraiser,part,trial,load,reference\\n10.001,cap-001,hash-001,A,P1,1,load-1,10.000', '10.001\\n10.003\\n10.000\\n\\nor: value,captureId,imageHash,appraiser,part,trial,load,reference\\n10.001,cap-001,hash-001,A,P1,1,load-1,10.000');
   const [messageApi, contextHolder] = message.useMessage();
   const [name, setName] = useState('');
@@ -236,7 +257,17 @@ function CreateStudyModal({ open, onClose, onCreated }: {
   const [samplesText, setSamplesText] = useState('');
   const [referenceValue, setReferenceValue] = useState<number | null>(null);
   const [tolerance, setTolerance] = useState<number | null>(null);
+  const [lowerLimit, setLowerLimit] = useState<number | null>(null);
+  const [upperLimit, setUpperLimit] = useState<number | null>(null);
   const [accuracyRequirement, setAccuracyRequirement] = useState<number | null>(null);
+  const [gaugeStudySigma, setGaugeStudySigma] = useState<number>(6);
+  const [guardbandRule, setGuardbandRule] = useState<GuardbandRule>('Iso14253_1');
+  const [guardbandMultiplier, setGuardbandMultiplier] = useState<number | null>(1.0);
+  const [expandedUncertainty, setExpandedUncertainty] = useState<number | null>(null);
+  const [uncertaintyJson, setUncertaintyJson] = useState('');
+  const [datasetList, setDatasetList] = useState<string[]>([]);
+  const [selectedDataset, setSelectedDataset] = useState<string>();
+  const [importing, setImporting] = useState(false);
   const [unit, setUnit] = useState('');
   // 不预置 calibrationStatus=Valid：未核对标定资产时必须显示“未提供”，
   // 否则报告会伪造一个现场并未验证的标定状态。
@@ -246,12 +277,64 @@ function CreateStudyModal({ open, onClose, onCreated }: {
   const parsed = useMemo(() => parseSamplesCsv(samplesText), [samplesText]);
   const updateEquipment = (patch: MetrologyEquipmentContext) => setEquipment((current) => ({ ...current, ...patch }));
 
+  useEffect(() => {
+    if (!open) return;
+    void apiJson<{ dataset: string }[]>(`${spc.datasets}?limit=50`, {
+      errorLabel: text('读取测量数据集列表失败', 'Failed to load measurement datasets'),
+      parse: (raw) => Array.isArray(raw) ? raw.filter((item): item is { dataset: string } => typeof item?.dataset === 'string') : [],
+    }).then((items) => setDatasetList(items.map((item) => item.dataset))).catch(() => setDatasetList([]));
+  }, [open, text]);
+
+  const importFromDataset = async () => {
+    if (!selectedDataset) return;
+    setImporting(true);
+    try {
+      const result = await apiJson<{ samples: { value: number; captureId?: string | null; load?: string | null }[] }>(
+        metrology.datasetSamples(selectedDataset, 1000),
+        {
+          errorLabel: text('导入数据集样本失败', 'Failed to import dataset samples'),
+          parse: (raw) => raw as { samples: { value: number; captureId?: string | null; load?: string | null }[] },
+        },
+      );
+      if (!result.samples?.length) {
+        messageApi.warning(text('该数据集中没有可用数值样本。', 'No numeric samples found in dataset.'));
+        return;
+      }
+      const lines = ['value,captureId,load', ...result.samples.map((s) => `${s.value},${s.captureId ?? ''},${s.load ?? ''}`)];
+      setSamplesText(lines.join('\n'));
+      messageApi.success(text(`已导入 ${result.samples.length} 条测量样本。`, `Imported ${result.samples.length} samples.`));
+    } catch (reason) {
+      messageApi.error(reason instanceof Error ? reason.message : text('导入失败', 'Import failed'));
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const submit = async () => {
     if (!name.trim()) { messageApi.warning(text('请输入试验名称。', 'Study name is required.')); return; }
-    if (parsed.samples.length < 2) { messageApi.warning(text('至少需要 2 个有效样本。', 'At least 2 valid samples are required.')); return; }
+    if (studyType !== 'UncertaintyBudget' && parsed.samples.length < 2) {
+      messageApi.warning(text('至少需要 2 个有效样本。', 'At least 2 valid samples are required.'));
+      return;
+    }
+    let uncertaintyComponents: UncertaintyBudgetComponentInput[] | undefined;
+    if (uncertaintyJson.trim()) {
+      try {
+        const raw = JSON.parse(uncertaintyJson);
+        if (!Array.isArray(raw)) throw new Error('Expected JSON array');
+        uncertaintyComponents = raw as UncertaintyBudgetComponentInput[];
+      } catch {
+        messageApi.warning(text('不确定度分量 JSON 格式无效。', 'Invalid uncertainty components JSON.'));
+        return;
+      }
+    }
     const request: MetrologyStudyRequest = {
       name: name.trim(), studyType, acquisitionMode, samples: parsed.samples,
-      referenceValue, tolerance, accuracyRequirement,
+      referenceValue, tolerance, lowerLimit, upperLimit, accuracyRequirement,
+      gaugeStudySigma: studyType === 'GaugeCapability' ? gaugeStudySigma : undefined,
+      guardbandRule: studyType === 'Guardband' ? guardbandRule : undefined,
+      guardbandMultiplier: studyType === 'Guardband' ? guardbandMultiplier : undefined,
+      expandedUncertainty: studyType === 'Guardband' ? expandedUncertainty : undefined,
+      uncertaintyComponents,
       unit: unit.trim() || undefined,
       equipment: {
         ...equipment,
@@ -326,7 +409,65 @@ function CreateStudyModal({ open, onClose, onCreated }: {
         <InputNumber value={accuracyRequirement} onChange={setAccuracyRequirement} style={{ width: '100%' }}
           placeholder={text('未提供则不承诺精度', 'Not assessed when empty')} step={0.001} />
       </label>
+      {(studyType === 'ProcessCapability' || studyType === 'Guardband' || studyType === 'GaugeCapability') && <>
+        <label>{text('规格下限 / LSL', 'Lower limit (LSL)')}
+          <InputNumber value={lowerLimit} onChange={setLowerLimit} style={{ width: '100%' }}
+            placeholder="9.980" step={0.001} />
+        </label>
+        <label>{text('规格上限 / USL', 'Upper limit (USL)')}
+          <InputNumber value={upperLimit} onChange={setUpperLimit} style={{ width: '100%' }}
+            placeholder="10.020" step={0.001} />
+        </label>
+      </>}
+      {studyType === 'GaugeCapability' && (
+        <label>{text('研究跨度 / Sigma Span', 'Study sigma span')}
+          <Select<number> value={gaugeStudySigma} onChange={setGaugeStudySigma}
+            options={[{ value: 6, label: '6σ (AIAG / Minitab)' }, { value: 4, label: '4σ (VDA / Bosch)' }]} />
+        </label>
+      )}
+      {studyType === 'Guardband' && <>
+        <label>{text('保护带规范 / Guardband Rule', 'Guardband rule')}
+          <Select<GuardbandRule> value={guardbandRule} onChange={setGuardbandRule}
+            options={[
+              { value: 'Iso14253_1', label: 'ISO 14253-1 (g = U)' },
+              { value: 'AsmeB89_7_3_1', label: 'ASME B89.7.3.1' },
+              { value: 'IlacG8', label: 'ILAC-G8' },
+              { value: 'SimpleAcceptance', label: 'Simple Acceptance (g = 0)' },
+              { value: 'CustomMultiplier', label: 'Custom Multiplier' },
+            ]} />
+        </label>
+        <label>{text('保护带倍率 / Multiplier', 'Guardband multiplier')}
+          <InputNumber value={guardbandMultiplier} onChange={setGuardbandMultiplier} style={{ width: '100%' }}
+            min={0} step={0.1} />
+        </label>
+        <label>{text('扩展不确定度 U（留空则按 2s 估算）', 'Expanded uncertainty U (optional)')}
+          <InputNumber value={expandedUncertainty} onChange={setExpandedUncertainty} style={{ width: '100%' }}
+            min={0} step={0.0001} />
+        </label>
+      </>}
     </div>
+
+    {(studyType === 'UncertaintyBudget' || studyType === 'Guardband') && (
+      <label className="metrology-samples-input">
+        {text('不确定度分量 JSON（可选，Type A 可由样本自动生成）', 'Uncertainty components JSON (optional)')}
+        <Input.TextArea value={uncertaintyJson} onChange={(event) => setUncertaintyJson(event.target.value)} rows={4}
+          placeholder={text('[{"name":"分辨力","category":"TypeB","distribution":"Rectangular","halfWidthOrStdDev":0.0005}]', '[{"name":"Resolution","category":"TypeB","distribution":"Rectangular","halfWidthOrStdDev":0.0005}]')} />
+      </label>
+    )}
+
+    {datasetList.length > 0 && (
+      <div className="metrology-sample-status" style={{ marginBottom: 8 }}>
+        <Space>
+          <span>{text('从测量数据集导入：', 'Import from dataset:')}</span>
+          <Select value={selectedDataset} onChange={setSelectedDataset} style={{ minWidth: 220 }}
+            placeholder={text('选择卡尺/测量数据集', 'Select dataset')}
+            options={datasetList.map((d) => ({ value: d, label: d }))} />
+          <Button size="small" loading={importing} disabled={!selectedDataset} onClick={() => void importFromDataset()}>
+            {text('导入样本', 'Import samples')}
+          </Button>
+        </Space>
+      </div>
+    )}
 
     <label className="metrology-samples-input">{text('样本数据（每行一个实测值，或带表头 CSV）', 'Samples (one value per line, or CSV with header)')}
       <Input.TextArea value={samplesText} onChange={(event) => setSamplesText(event.target.value)} rows={8}

@@ -396,6 +396,23 @@ public static class VisionStudioServiceRegistration
         string dataRoot)
     {
         services.AddSingleton<CameraManager>();
+        services.AddSingleton(_ =>
+        {
+            var manager = new LightControllerManager();
+            manager.Register(new SimulatedLightController("light-sim-1", "Simulated 4-CH LED Controller", channelCount: 4));
+            return manager;
+        });
+        services.AddSingleton(_ =>
+        {
+            var registry = new OpticalActuatorRegistry();
+            registry.RegisterFocus(new SimulatedFocusActuatorDevice("focus-sim-1", "Simulated Motorized Focus Lens"));
+            registry.RegisterPolarizer(new SimulatedPolarizerDevice("polarizer-sim-1", "Simulated Motorized Polarizer"));
+            return registry;
+        });
+        services.AddSingleton<VisionStudio.Api.Optical.OpticalDebugSessionService>();
+        services.AddSingleton<VisionStudio.Api.Optical.OpticalTuningOptimizer>();
+        services.AddSingleton<VisionStudio.Api.Operations.FailureAnalysisCenterService>();
+        services.AddSingleton<VisionStudio.Api.Operations.AcceptanceReportService>();
         services.AddSingleton<CameraFeatureProfileStore>(sp => new CameraFeatureProfileStore(sp.GetRequiredService<IVisionStudioDbFactory>()));
         var cameraAdapters = configuration.GetSection("CameraAdapters").Get<CameraAdapterOptions>() ?? new CameraAdapterOptions();
         services.AddSingleton(_ => new BaslerPylonCameraAdapterProvider(cameraAdapters.BaslerAssemblyPath));
@@ -659,6 +676,9 @@ public static class VisionStudioServiceRegistration
         services.AddSingleton(_ => new NodeTuningAdvisorRegistry());
         services.AddSingleton<NaturalLanguageWorkflowBuilder>();
         services.AddSingleton<VisionStudio.Api.AI.AiAssistantService>();
+        services.AddSingleton(_ => new VisionStudio.Api.AI.SolutionProposalStore(
+            Path.Combine(dataRoot, "ai", "solutions")));
+        services.AddSingleton<VisionStudio.Api.AI.SolutionProposalSessionService>();
         services.AddSingleton(_ => new VisionStudio.Optimization.OptimizationHistoryStore(
             Path.Combine(dataRoot, "optimization"),
             configuration.GetValue("Ai:Optimization:MaxSessionRecords", 200)));
